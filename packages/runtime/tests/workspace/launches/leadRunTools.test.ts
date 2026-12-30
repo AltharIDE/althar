@@ -13,6 +13,7 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
 import { shelve } from '../../../src/workspace/tasks/scratch'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { setUpOf } from '../../../src/workspace/launches/setups'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { isLocal, mayDraw, shotOf, shotWords } from '../../../src/store/artifacts/screenshots'
@@ -78,7 +79,7 @@ const setUps = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId} ORDER BY rowid`
-    return rows.map((row) => (row.setup === null ? null : (JSON.parse(row.setup) as Record<string, unknown>)))
+    return rows.map((row) => setUpOf(row.setup))
   })
 
 const setupItems = (threadId: string) =>

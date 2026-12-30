@@ -44,7 +44,7 @@ fn chosen(kept: Vec<Kept>, places: Vec<places::Place>) -> Option<Chosen> {
 }
 
 /// A task's worker, where its plan puts it on one.
-fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+pub(super) fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE state = 'accepted' AND task_id = ?1
       ORDER BY decided_at DESC, rowid DESC LIMIT 1";
     let worker: Option<Option<String>> = first(connection, plan, [task_id], |row| row.get(0))?;
@@ -139,7 +139,7 @@ impl Launches {
         }
         // A task's folder is set up before anything runs from it, however it came back: here, or as it opened, or before.
         if let Some(task_id) = task_id {
-            parts.setups.ready(task_id).await?;
+            parts.setups.ready(task_id).await;
         }
         let project = self.project(&asked.project_id, task_id).await?;
         let places = project.named(asked.repository.as_deref(), task_id.is_some())?;
@@ -193,11 +193,10 @@ impl Launches {
         let run = run.ok_or_else(|| no_way_to_run(vec![binding.name.clone()], None))?;
         // An aside of start_task's that really runs is a task from here, its copy set up first.
         if let (BuildsAs::Becomes, Some(task_id)) = (stands, &asked.task_id) {
-            parts.setups.owes(task_id).await?;
             let (instance, id) = (parts.instance.clone(), task_id.clone());
             let becomes = move |writing: &Writing<'_>| become_task(writing, &instance, &id);
             parts.ledger.write(None, becomes).await?;
-            parts.setups.ready(task_id).await?;
+            parts.setups.ready(task_id).await;
         }
         let title = self.title_of(asked.task_id.clone()).await?;
         // Where it runs, in words: what the task is, or the branch its copy is of, which may be the one before Work toward
@@ -220,7 +219,10 @@ impl Launches {
         .await
     }
 
-    async fn title_of(&self, task_id: Option<String>) -> Result<Option<String>, ReadError> {
+    pub(super) async fn title_of(
+        &self,
+        task_id: Option<String>,
+    ) -> Result<Option<String>, ReadError> {
         let Some(task_id) = task_id else {
             return Ok(None);
         };

@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
 use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
 use althar_connectors::http::{Fetch, NoReply, Request, Response};
 use althar_connectors::model::{ChangeRequest, CheckState, Product};
@@ -27,6 +29,7 @@ use althar_rt_place::connections::{
 use althar_rt_place::going::NothingGoes;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::secrets::{InMemory, Secrets as _};
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
@@ -35,7 +38,9 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Lead, Told};
+use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
+use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
@@ -105,10 +110,10 @@ impl Lead for Recorder {
         *self.running.lock().unwrap()
     }
 
-    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, ActError>> {
+    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, Failed>> {
         Box::pin(async move {
             if std::mem::take(&mut *self.fails.lock().unwrap()) {
-                return Err(ActError::owed("a lead that can’t be told"));
+                return Err(ActError::owed("a lead that can’t be told").into());
             }
             let waiting = keep(told.clone());
             let (input, anew) = self.ledger.write(None, waiting).await?;
@@ -116,13 +121,13 @@ impl Lead for Recorder {
                 self.told.lock().unwrap().push(told);
             }
             if std::mem::take(&mut *self.stops.lock().unwrap()) {
-                return Err(ActError::owed("what comes after a stop"));
+                return Err(ActError::owed("what comes after a stop").into());
             }
             Ok(input)
         })
     }
 
-    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, ActError>> {
+    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
         Box::pin(async { Ok(*self.starts.lock().unwrap()) })
     }
 }
@@ -274,6 +279,21 @@ impl Stage {
         self.home.background.settled().await;
     }
 
+    /// Time goes by a look at a time until nothing is under way: what waits for a merge to land reads the record between its
+    /// looks, so it may not sleep again until after the clock has moved.
+    pub async fn lands(&self) {
+        let settled = self.home.background.settled();
+        tokio::pin!(settled);
+        loop {
+            self.home.clock.advance(LANDING_EVERY).await;
+            let a_moment = tokio::time::sleep(Duration::from_millis(5));
+            tokio::select! {
+                () = &mut settled => return,
+                () = a_moment => {}
+            }
+        }
+    }
+
     /// What its lead was told since this was last asked: each in its words, and whether as a note.
     pub fn told(&self) -> Vec<(String, bool)> {
         let told = std::mem::take(&mut *self.lead.told.lock().unwrap());
@@ -340,6 +360,17 @@ async fn begin(
         worktree_root: home.root().join("trees"),
         room: Room::default(),
     }));
+    let setups = Setups::new(setups::Parts {
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        launch: id("rt", 1).as_str().into(),
+        processes: Processes::new(&home.background, Variables::of_this_process()),
+        shell: None,
+        within: None,
+        teardown_within: None,
+        background: home.background.clone(),
+        scope: home.scope.child(),
+    });
     let local = Local::new(local::Parts {
         git: git.clone(),
         ledger: home.ledger.clone(),
@@ -347,6 +378,7 @@ async fn begin(
         worktree_root: home.root().join("trees"),
         room: Room::default(),
         folders,
+        setups,
     });
     let config = Config {
         worktree_root: home.root().join("trees"),

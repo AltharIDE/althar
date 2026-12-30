@@ -13,6 +13,7 @@ use althar_rt_store::items::Content;
 use althar_rules::shell::short_command;
 use althar_wire::generated::{Launch as WireLaunch, LaunchEnded};
 
+use super::preview::Preview;
 use super::printed::{Printed, ending_line};
 
 /// What a run was asked for of the code host: what there it runs a copy of.
@@ -79,6 +80,8 @@ pub(super) struct Launch {
     pub mark: FolderMark,
     pub started_at: String,
     pub stderr: StderrTail,
+    /// How what it serves is read, where it runs on a worker.
+    pub preview: Option<Preview>,
     /// The end of what it printed, both streams.
     pub printed: Arc<Mutex<Printed>>,
     pub now: Mutex<Now>,

@@ -21,8 +21,9 @@ use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, changes, connections, devices, folders, home, keeps, launches, live_lane,
-    marks, models, plans, presets, projects, repositories, rules as project_rules, runs, search,
-    sending, sessions, settings, skills, task_folders, tasks, threads, tools, workspace,
+    marks, models, plans, presets, previews, projects, repositories, rules as project_rules, runs,
+    search, sending, sessions, settings, skills, task_folders, tasks, terminals, threads, tools,
+    workspace,
 };
 
 /// The API, as far as it is served.
@@ -152,7 +153,20 @@ served! {
     answer PlaceOfCode => launches::place_of_code;
     answer ListLaunches => runs::list_launches;
     answer ReadLaunchOutput => runs::read_launch_output;
+    answer ReadLaunchPreview => previews::read_launch_preview;
+    answer OpenLaunchPreviewSocket => previews::open_launch_preview_socket;
+    stream ReadLaunchPreviewSocket => previews::read_launch_preview_socket;
+    answer WriteLaunchPreviewSocket => previews::write_launch_preview_socket;
+    answer CloseLaunchPreviewSocket => previews::close_launch_preview_socket;
     answer GetRunnableRefs => runs::get_runnable_refs;
+    command OpenTerminal gives(
+        "id", "projectId", "taskId", "launchId", "folder", "where", "title", "busy", "startedAt", "exited"
+    ) => terminals::open_terminal;
+    answer ListTerminals => terminals::list_terminals;
+    stream AttachTerminal => terminals::attach_terminal;
+    answer WriteTerminal => terminals::write_terminal;
+    answer ResizeTerminal => terminals::resize_terminal;
+    command CloseTerminal => terminals::close_terminal;
     answer GetTaskFindings => search::get_task_findings;
     answer GetLineComments => search::get_line_comments;
     answer ListClientDevices => projects::list_client_devices;
@@ -296,6 +310,9 @@ served! {
     answer ListPresets => presets::list_presets;
     command SetDefaultEffort => models::set_default_effort;
     command SetModelBlocked => models::set_model_blocked;
+    command SetModel => models::set_model;
+    command SetEffort => models::set_effort;
+    command SetAgent => models::set_agent;
     command SetAgentOff => models::set_agent_off;
     command UndoTheModelMove => models::undo_the_model_move;
     answer GetAgentCatalog => models::get_agent_catalog;
@@ -321,6 +338,7 @@ served! {
     answer SayPresence => live_lane::say_presence;
     command StartSession => sessions::start_session;
     command Send => sending::send;
+    command SwitchAgent => sending::switch_agent;
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;

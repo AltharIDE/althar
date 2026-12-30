@@ -21,6 +21,7 @@ use althar_git::{Git, GitFailed};
 use althar_kit::files::there;
 use althar_record::json::Json;
 use althar_record::{Fact, Writing, fields, set};
+use althar_rt_place::setups::{Setups, Torn};
 use althar_rt_place::worktrees::bring_back::KEPT;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::removal::{Stayed, aside_of, erase, take};
@@ -46,7 +47,12 @@ async fn keep(git: &Git, checkout: &Path, name: &str, anyway: bool) -> Result<()
 
 /// Removes a folder's checkout, once its last commit is kept, and the review copy beside it. `unreadable` says the person
 /// chose to remove one git can't read, or that isn't what was made there, knowing whatever is in it goes.
-pub(super) async fn remove(git: &Git, folder: &Folder, unreadable: bool) -> Result<(), Stayed> {
+pub(super) async fn remove(
+    git: &Git,
+    setups: &Setups,
+    folder: &Folder,
+    unreadable: bool,
+) -> Result<(), Stayed> {
     // What a removal that stopped half way left of it goes first.
     erase(&aside_of(&folder.path)).await?;
     if !folder.writes {
@@ -69,17 +75,47 @@ pub(super) async fn remove(git: &Git, folder: &Folder, unreadable: bool) -> Resu
         return Ok(());
     }
     let its_own = is_worktree_of(git, &folder.repository, &folder.path).await;
+    if !its_own && !unreadable {
+        let not = "it isn’t the worktree that was made there".to_owned();
+        return Err(Stayed::Left(not));
+    }
+    tear_down(git, setups, folder, unreadable).await?;
     if its_own {
         // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
         keep(git, &folder.path, &kept, unreadable).await?;
-    } else if !unreadable {
-        let not = "it isn’t the worktree that was made there".to_owned();
-        return Err(Stayed::Left(not));
     }
     remove_copy(git, folder, &kept, unreadable).await?;
     let repository = its_own.then_some(folder.repository.as_path());
     take(git, &folder.path, repository).await?;
     forget(git, folder).await;
+    Ok(())
+}
+
+/// Undoes what a folder's setup started outside it, in it, as its repository's teardown says, before it goes: it goes all the
+/// same where that fails. A teardown has minutes, and what is in the folder was looked at before it: a file nobody was told
+/// of, written there meanwhile, keeps the folder, and is counted the next time it is looked at.
+async fn tear_down(
+    git: &Git,
+    setups: &Setups,
+    folder: &Folder,
+    unreadable: bool,
+) -> Result<(), Stayed> {
+    let left = |why: String| Err(Stayed::Left(why));
+    let Some(teardown) = setups.teardown_of(&folder.id).await else {
+        return Ok(());
+    };
+    let before = git.uncommitted_whole(&folder.path).await;
+    if setups.run_teardown(&teardown).await == Torn::Cut {
+        return left("Althar stopped as it was torn down".to_owned());
+    }
+    if unreadable {
+        return Ok(());
+    }
+    let (before, now) = (before?, git.uncommitted_whole(&folder.path).await?);
+    let new = now.iter().filter(|file| !before.contains(file)).count();
+    if new > 0 {
+        return left(format!("{new} files changed in it as it was torn down"));
+    }
     Ok(())
 }
 

@@ -8637,7 +8637,7 @@ pub(crate) mod setup_project_folders {
 
     /// `kit.setup.taskFolders.ask.unpushed`
     pub(crate) fn task_folders_ask_unpushed(n: f64) -> String {
-        match crate::formats::EN_GB.plural(n) { Plural::One => String::from("Its 1 commit stays on its branch, on this computer."), _ => format!("Its {} commits stay on its branch, on this computer.", crate::formats::EN_GB.number(n)), }
+        match crate::formats::EN_GB.plural(n) { Plural::One => String::from("1 commit in a submodule, pushed nowhere, goes with it."), _ => format!("{} commits in its submodules, pushed nowhere, go with it.", crate::formats::EN_GB.number(n)), }
     }
 
     /// `kit.setup.taskFolders.ask.unreadable`

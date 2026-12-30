@@ -274,9 +274,14 @@ impl Inner {
                 .write(None, move |writing| works_in(writing, &id, to, &actor_id))
                 .await?;
             self.going.moved(thread_id).await;
-            if to == To::Worktree {
-                self.setups.begin(task_id);
-            }
+        }
+        // A new worktree is set up; so is one torn down to move, which stays after all.
+        let again = match (&moved, to) {
+            (Moved::Moved, to) => to == To::Worktree,
+            _ => self.setups.is_undone(task_id).await?,
+        };
+        if again {
+            self.setups.begin(task_id);
         }
         self.touch(task_id).await?;
         Ok(moved)

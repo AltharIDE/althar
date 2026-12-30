@@ -61,6 +61,16 @@ pub fn list_processes() -> Option<Listing> {
     platform::list()
 }
 
+/// Every process by name, which only Windows' terminals need, as they can't say what runs in them; none elsewhere, or
+/// where they can't be listed.
+pub(crate) fn named_processes() -> Option<Vec<super::terminal::Named>> {
+    #[cfg(windows)]
+    let named = platform::named();
+    #[cfg(not(windows))]
+    let named = None;
+    named
+}
+
 /// When the system says process `pid` started, as the TypeScript writes it (see the module); none where it can't
 /// say, as for a process that has gone. On a Mac only for this user's processes, which every process Althar starts is.
 pub fn started_at(pid: u32) -> Option<String> {

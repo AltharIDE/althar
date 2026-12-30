@@ -13,6 +13,7 @@ import { Launches } from '../../../src/workspace/launches/launches'
 import { DRAFTING_MS } from '../../../src/workspace/tasks/needsYou'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { setUpOf } from '../../../src/workspace/launches/setups'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { findTasks } from '../../../src/workspace/tasks/search'
@@ -134,7 +135,8 @@ const cardOf = (projectId: string, taskId: string) =>
 const setUps = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    return yield* sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`
+    const rows = yield* sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`
+    return rows.map((row) => ({ setup: setUpOf(row.setup) }))
   })
 
 /** How many turns its lead has had. */

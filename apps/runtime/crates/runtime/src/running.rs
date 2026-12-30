@@ -9,6 +9,10 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, Reads};
 use futures_util::future::BoxFuture;
 
+/// Whether tasks' leads run here. Until they do, what is said on a pull request isn't heard: it is left for a runtime whose
+/// leads can be told it.
+pub const LEADS_RUN: bool = false;
+
 /// The coordinators.
 pub struct Coordinators(pub Reads);
 

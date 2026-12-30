@@ -28,6 +28,9 @@ althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 reqwest.workspace = true
 regex.workspace = true

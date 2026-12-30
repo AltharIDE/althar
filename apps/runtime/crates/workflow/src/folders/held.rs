@@ -92,54 +92,22 @@ async fn is_as_made(git: &Git, folder: &Folder) -> bool {
         && at_its_top(git, &folder.path).await
 }
 
-/// The repositories of its submodules a worktree keeps for itself, which go with it.
-fn own_modules(git_folder: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    let mut left = vec![git_folder.join("modules")];
-    while let Some(next) = left.pop() {
-        let entries = match std::fs::read_dir(&next) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        if next.join("HEAD").is_file() {
-            // Its own submodules are kept inside it the same way.
-            left.push(next.join("modules"));
-            found.push(next);
-            continue;
-        }
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                left.push(entry.path());
-            }
-        }
-    }
-    Ok(found)
-}
-
 /// How many commits go with a folder that are nowhere else: a submodule's never pushed, whose repository a worktree keeps
 /// for itself, and those made in a copy meant to be read. None where it can't be told.
 async fn commits_lost(git: &Git, folder: &Folder) -> Option<i64> {
-    if !folder.writes && is_read_copy(&folder.path) {
-        let heads = ["rev-list", "--no-walk", "HEAD", "--branches"];
-        let heads = git.git(&folder.path, heads).await.ok()?;
-        let mut lost = 0;
-        for head in heads.lines() {
-            // Asked of the repository it was made from: what it doesn't have was made here.
-            let known = format!("{head}^{{commit}}");
-            let known = git.git(&folder.repository, ["cat-file", "-e", &known]);
-            lost += i64::from(known.await.is_err());
-        }
+    let from = folder.base_commit.as_deref();
+    let inside = git.commits_in_submodules(&folder.path, from).await.ok()?;
+    let mut lost = i64::try_from(inside).unwrap_or(i64::MAX);
+    if folder.writes || !is_read_copy(&folder.path) {
         return Some(lost);
     }
-    let own = git.git(&folder.path, ["rev-parse", "--absolute-git-dir"]);
-    let own = PathBuf::from(own.await.ok()?);
-    let modules = on_disk(move || own_modules(&own)).await?.ok()?;
-    let mut lost = 0;
-    for module in modules {
-        let count = ["rev-list", "--count", "--all", "HEAD", "--not", "--remotes"];
-        lost += git.git(&module, count).await.ok()?.parse::<i64>().ok()?;
+    let heads = ["rev-list", "--no-walk", "HEAD", "--branches"];
+    let heads = git.git(&folder.path, heads).await.ok()?;
+    for head in heads.lines() {
+        // Asked of the repository it was made from: what it doesn't have was made here.
+        let known = format!("{head}^{{commit}}");
+        let known = git.git(&folder.repository, ["cat-file", "-e", &known]);
+        lost += i64::from(known.await.is_err());
     }
     Some(lost)
 }
@@ -150,7 +118,7 @@ async fn lost_in(git: &Git, folder: &Folder, handed: &[Handed]) -> Option<Folder
     if !is_as_made(git, folder).await {
         return unreadable;
     }
-    let Ok(changed) = git.uncommitted_files(&folder.path).await else {
+    let Ok(changed) = git.uncommitted_whole(&folder.path).await else {
         return unreadable;
     };
     let kept = |file: &&String| !handed_as(handed, &folder.path, file);

@@ -22,7 +22,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, until } from '../../support/support'
 
 /*
  * A task holds as many changes as it needs (a task is a conversation plus
@@ -589,6 +589,36 @@ describe('a task with several changes', () => {
       assert.strictEqual(git(first?.path ?? '', 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
       assert.strictEqual(git(working, 'rev-parse', branch), head)
       assert.isTrue(Option.isSome(Option.some(github)))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('drops no change, nor keeps one together with another, while a submodule in it holds what is nowhere else', () => {
+    const { working, bare, github } = onGitHub()
+    const cloning = ['-c', 'protocol.file.allow=always', 'submodule']
+    git(working, ...cloning, 'add', '-q', repository(), 'library')
+    git(working, 'commit', '-q', '-m', 'Use the library')
+    git(working, 'push', '-q', bare, 'HEAD')
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* (yield* Sessions).stop(task.threadId)
+      yield* callTool(task.lead, 'start_change', { name: 'Docs' })
+      yield* callTool(task.lead, 'start_change', { name: 'Lane heights' })
+      const docs = (yield* foldersOf(task.taskId)).find((one) => one.name === 'Docs') ?? assert.fail('no change')
+      git(docs.path, ...cloning, 'update', '-q', '--init')
+      const library = join(docs.path, 'library')
+      writeFileSync(join(library, 'draft.md'), 'half\n')
+      const refuses = (words: string) =>
+        Effect.gen(function* () {
+          const drop = callTool(task.lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' })
+          const joining = callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane heights' })
+          for (const refused of [yield* drop, yield* joining]) assert.include(refused, words)
+          assert.isTrue(existsSync(library))
+        })
+      yield* refuses('library/draft.md')
+      git(library, 'add', '-A')
+      git(library, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'A draft')
+      git(docs.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-a', '-m', 'Move the library on')
+      yield* refuses('A submodule in “Docs” has commits pushed nowhere')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

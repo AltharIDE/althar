@@ -1,4 +1,5 @@
-//! What the person runs, and what is left of it: nothing it started outlives it, however it ends, or the runtime does.
+//! What the person runs, in a run or a terminal, and what is left of it: nothing it started outlives it, however it ends, or
+//! the runtime does.
 
 #![cfg(unix)]
 
@@ -408,4 +409,64 @@ fn a_link_at_the_copies_name_is_never_followed() {
     window.stop();
     assert!(theirs.join("work.txt").exists());
     assert!(linked.join(".runs").exists());
+}
+
+/// Opens a terminal, and in it starts what goes on: its shell's process, and that of what runs in front of it.
+fn busy_terminal(project: &Project, window: &mut Window) -> (u32, u32) {
+    for name in ["own", "child"] {
+        let _ = std::fs::remove_file(project.root.join(name));
+    }
+    let id = "term_first0001";
+    let mut asked = json!({ "id": id, "projectId": ones("proj"), "cols": 80, "rows": 24 });
+    asked["taskId"] = Value::Null;
+    let opened = window.call("OpenTerminal", asked).unwrap();
+    assert_eq!(opened["exited"], Value::Null);
+    let said = project.root.display();
+    let line = format!("echo $$ > {said}/own; sh -c 'echo $$ > {said}/child; exec sleep 600'\r");
+    window
+        .call("WriteTerminal", json!({ "id": id, "data": line }))
+        .unwrap();
+    (project.pid("own"), project.pid("child"))
+}
+
+#[test]
+fn a_terminal_goes_whole_with_the_runtime_killed_or_stopped() {
+    let project = Project::running("exec sleep 600\n");
+    let mut window = project.open();
+    let (own, child) = busy_terminal(&project, &mut window);
+    assert!(own != child && runs(own) && runs(child));
+    window.crash();
+    gone(own);
+    gone(child);
+    let mut window = project.open();
+    let listed = window.call("ListTerminals", json!({ "projectId": ones("proj") }));
+    assert_eq!(listed, Ok(json!([])));
+    let (own, child) = busy_terminal(&project, &mut window);
+    window.stop();
+    gone(own);
+    gone(child);
+}
+
+#[test]
+fn each_screen_hears_of_the_terminals_as_they_open_and_close() {
+    let project = Project::running("exec sleep 600\n");
+    let mut window = project.open();
+    window.ask("WatchLive", json!({}));
+    busy_terminal(&project, &mut window);
+    let last = |window: &mut Window| {
+        window.call("ListLaunches", asked()).unwrap();
+        let said = window.heard.iter().rfind(|one| one["_tag"] == "Terminals");
+        said.map(|one| one["terminals"].clone())
+    };
+    until("heard what runs in it", || {
+        let all = last(&mut window)?;
+        (all[0]["title"] == "sleep" && all[0]["busy"] == true).then_some(())
+    });
+    window
+        .call("CloseTerminal", json!({ "id": "term_first0001" }))
+        .unwrap();
+    until("heard that it is gone", || {
+        (last(&mut window) == Some(json!([]))).then_some(())
+    });
+    window.stop();
 }

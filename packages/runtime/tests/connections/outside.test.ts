@@ -17,7 +17,7 @@ import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import { Runs } from '../../src/workflow/runs/runs'
 import * as Runtime from '../../src/runtime'
-import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, until } from '../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, settle, until } from '../support/support'
 
 /*
  * The rest of what reaching outside involves: a task from an issue in its
@@ -403,6 +403,8 @@ describe('a task that ends on its branch', () => {
       execFileSync('git', ['remote', 'set-url', 'origin', 'git@github.com:meridian/api.git'], { cwd: working })
       const { task, projectId } = yield* onItsBranch(working)
       yield* connect('github')
+      // What follows its lead's turn has the task to itself and then writes: over before a transaction here asks for the task.
+      yield* settle()
       // Its run still going, as the person interrupting its lead leaves it; its lead about to carry on once it has a place.
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE runs SET state = 'running' WHERE task_id = ${task.taskId}`

@@ -20,7 +20,7 @@ import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { Setups } from '../../../src/workspace/launches/setups'
+import { setUpOf, Setups } from '../../../src/workspace/launches/setups'
 import { callTool, copiedAs, items, repository, runtime, until } from '../../support/support'
 import { copyInto } from '../../../src/workspace/launches/fromCheckout'
 import {
@@ -202,7 +202,7 @@ describe('how a setup’s line runs', () => {
       verbatim: true,
     })
     assert.strictEqual(shellFor('x', 'linux', '/usr/bin/bash').command, '/usr/bin/bash')
-    assert.deepStrictEqual(shellFor('x', 'darwin', '/bin/zsh').args, ['-i', '-l', '-c', 'exec 2>&1\n(\nx\n)'])
+    assert.deepStrictEqual(shellFor('x', 'darwin', '/bin/zsh').args, ['-i', '-l', '-c', 'exec 2>&1\nset +m\n(\nx\n)'])
   })
 
   it('gives way to zsh on a Mac and sh elsewhere where the shell isn’t a POSIX one, or isn’t a path', () => {
@@ -229,6 +229,11 @@ describe('the end of what a setup printed', () => {
     assert.strictEqual(long.length, 4001)
     assert.isTrue(long.startsWith('…a'))
     assert.isTrue(long.endsWith('END'))
+  })
+
+  it('leaves out what looks like a credential, coloured or cut through', () => {
+    assert.strictEqual(lastLinesOf('DB_\u001b[31mPASSWORD=made-up\u001b[0m\nready'), 'DB_PASSWORD=[REDACTED]\nready')
+    assert.isTrue(lastLinesOf(`PASSWORD=made-up${'a'.repeat(5000)}\nready`).endsWith('PASSWORD=[REDACTED]\nready'))
   })
 })
 
@@ -609,7 +614,7 @@ describe('a task whose lead works on a worker, or whose worktree is gone', () =>
       const { task, lead } = yield* taskIn(repository())
       yield* until(
         sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.taskId}`,
-        (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+        (rows) => rows.length > 0 && rows.every((one) => setUpOf(one.setup) !== null),
       )
       yield* onWorker(task.taskId)
       const told = yield* (yield* Setups).told(task.taskId)
@@ -673,7 +678,7 @@ describe('a setup the person emptied', () => {
       const { project, task, lead } = yield* taskIn(repository())
       yield* until(
         sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.taskId}`,
-        (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+        (rows) => rows.length > 0 && rows.every((one) => setUpOf(one.setup) !== null),
       )
       const projects = yield* Projects
       const [binding] = yield* projects.repositories(project.projectId)

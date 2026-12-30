@@ -173,6 +173,11 @@ impl Functions {
         self.on_record.with_room(&self.git, room).await;
     }
 
+    /// Moves a task to Local, Althar stopping once `begun` is there: how that failed.
+    pub async fn cut_short(&self, task: &str, begun: &Path) -> String {
+        self.on_record.cut_short(task, begun).await
+    }
+
     /// Brings a task's folders back, asked while another is.
     pub async fn back(&self, task: &str) -> Result<bool, Value> {
         self.on_record.back(task).await

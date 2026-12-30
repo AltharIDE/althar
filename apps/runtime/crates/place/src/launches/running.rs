@@ -9,17 +9,16 @@ use althar_agents::processes::{Owned, SpawnOptions, clean_up, remove_fully};
 use althar_kit::background::{Latch, Loop, Scope};
 use althar_kit::errors::LaunchRefusedWhy;
 use althar_kit::files::FolderMark;
-use althar_kit::js::Decoder;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rules::reach::RunCommand;
 use althar_rules::system::Platform;
-use tokio::io::AsyncReadExt as _;
 use tokio::process::{ChildStdin, ChildStdout};
 
 use super::launch::{Copied, Ended, Launch, Now, ShownLaunch, locked};
 use super::places::{Binding, Kept, refused};
-use super::printed::{Printed, serving_at};
+use super::preview::{preview_address, preview_port};
+use super::printed::{Printed, read_output, serving_at};
 use super::recording::Over;
 use super::run_process::{COMPOSE, RUN, WORK, compose_of, line_of, run_spec, work_of};
 use super::{Launches, on_disk};
@@ -109,7 +108,11 @@ pub(super) async fn remove_copy(copy: PathBuf) {
 impl Launches {
     /// What starts in a folder of a task's own worktree is told the Compose stack the task's folder names, as its setup,
     /// its agents and its teardown are; nothing in the person's checkout, Local, or another tool's folder.
-    async fn stack_in(&self, task_id: &str, folder: &Path) -> Result<Option<String>, ReadError> {
+    pub(super) async fn stack_in(
+        &self,
+        task_id: &str,
+        folder: &Path,
+    ) -> Result<Option<String>, ReadError> {
         let (task_id, device_id) = (task_id.to_owned(), self.0.parts.instance.device_id.clone());
         let read = move |connection: &rusqlite::Connection| {
             rows(
@@ -125,7 +128,7 @@ impl Launches {
         Ok(found.and_then(|path| compose_of(&Path::new(&path).parent()?.to_string_lossy())))
     }
 
-    async fn is_there(&self, project_id: &str) -> Result<bool, ReadError> {
+    pub(super) async fn has_project(&self, project_id: &str) -> Result<bool, ReadError> {
         let project_id = project_id.to_owned();
         let read = move |connection: &rusqlite::Connection| {
             let there = "SELECT 1 FROM projects WHERE id = ?1 AND archived_at IS NULL";
@@ -221,6 +224,7 @@ impl Launches {
             mark,
             started_at,
             stderr: owned.stderr_tail(),
+            preview: None,
             printed,
             now: Mutex::new(Now::default()),
             stop: Latch::default(),
@@ -243,7 +247,7 @@ impl Launches {
         self.0.runs.add(launch.clone());
         // Removing a project also stops its runs. If that happened while this one was starting and wasn't on the list yet,
         // it is stopped here.
-        let there = self.is_there(&launch.project_id).await;
+        let there = self.has_project(&launch.project_id).await;
         if !matches!(there, Ok(true)) {
             drop(starting);
             launch.closed.wait().await;
@@ -368,6 +372,18 @@ impl Launches {
     async fn watch_serving(&self, launch: &Arc<Launch>, looping: Loop) {
         for _ in 0..SERVING_TRIES {
             if let Some(url) = serving_at(&launch.printed()) {
+                // On a worker, what its window opens is its preview, on that port there.
+                let url = match &launch.preview {
+                    None => url,
+                    Some(preview) => {
+                        let Some(port) = preview_port(&url) else {
+                            return;
+                        };
+                        let port = *preview.port.get_or_init(|| port);
+                        tracing::debug!(port, "A run on a worker says where it answers");
+                        preview_address(&launch.project_id, &launch.id)
+                    }
+                };
                 let answers = async {
                     // Not one stopping, or that never came to run: it answers nowhere.
                     launch.posted.wait().await;
@@ -395,16 +411,4 @@ impl Launches {
             }
         }
     }
-}
-
-/// Reads what a run prints as it comes, so it never waits on a full pipe; the end of it alone is kept.
-async fn read_output(mut from: ChildStdout, printed: Arc<Mutex<Printed>>) {
-    let mut buffer = vec![0; 16 * 1024];
-    let mut decoder = Decoder::default();
-    while let Ok(count @ 1..) = from.read(&mut buffer).await {
-        let text = decoder.read(&buffer[..count]);
-        locked(&printed).add(&text);
-    }
-    let rest = decoder.end();
-    locked(&printed).add(&rest);
 }

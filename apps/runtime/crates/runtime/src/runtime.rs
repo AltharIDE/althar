@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
@@ -16,10 +17,12 @@ use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::errors::change_said;
-use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
+use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
+use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
@@ -28,7 +31,7 @@ use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
-use althar_rt_place::setups::Setups;
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -45,7 +48,6 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
-use althar_rt_workflow::changes::lead::NobodyLeads;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
@@ -63,6 +65,7 @@ use crate::connections;
 use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
+use crate::leads::Leads;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -267,12 +270,18 @@ impl Runtime {
             scope: scope.child(),
         });
         let projects = Projects::new(ledger.clone(), queries.git.clone(), launch.instance.clone());
-        let setups = Setups::new(
-            ledger.clone(),
-            launch.instance.clone(),
-            background.clone(),
-            scope.child(),
-        );
+        let setups = Setups::open(setups::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch: launch.id.as_str().into(),
+            processes: agents.processes.clone(),
+            shell: std::env::var("SHELL").ok(),
+            within: None,
+            teardown_within: None,
+            background: background.clone(),
+            scope: scope.child(),
+        })
+        .await;
         let tasks = Tasks::new(tasks::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -322,6 +331,14 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
+            sessions: sessions.clone(),
+            agents: agents.services.clone(),
+            policies: policies.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+        });
+        out_of_usage.follow(&follow_ups, scope);
         let fetches = Fetches::new(
             connections.clone(),
             queries.git.clone(),
@@ -345,8 +362,18 @@ impl Runtime {
             scope: scope.child(),
         })
         .await;
+        let terminals = Terminals::begin(terminals::Parts {
+            places: Arc::new(launches.clone()),
+            opens: Arc::new(Computers),
+            env: Variables::of_this_process(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let going: Arc<dyn Going> = Arc::new(AllGo {
-            launches: LaunchesGo(launches.clone()),
+            launches: LaunchesGo {
+                launches: launches.clone(),
+                terminals: terminals.clone(),
+            },
             sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
         });
         let local = Arc::new(Local::new(local::Parts {
@@ -356,6 +383,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             room: Room::default(),
             folders: task_folders.clone(),
+            setups: setups.clone(),
         }));
         let course = Arc::new(Course::new(course::Parts {
             ledger: ledger.clone(),
@@ -383,6 +411,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             folders: task_folders.clone(),
             going: going.clone(),
+            setups: setups.clone(),
             disks: Disks::default(),
             background: background.clone(),
             scope: scope.child(),
@@ -403,8 +432,10 @@ impl Runtime {
             policies: policies.clone(),
             follow_ups: follow_ups.clone(),
             going: going.clone(),
-            // No session of this runtime's leads yet: what is said on a pull request waits for one that does.
-            lead: Arc::new(NobodyLeads),
+            lead: Arc::new(Leads {
+                sessions: sessions.clone(),
+                instance: launch.instance.clone(),
+            }),
             launch_id: launch.id.clone(),
             agents: credited,
             models: Arc::new(catalog),
@@ -440,6 +471,7 @@ impl Runtime {
         follow_ups.resume().await;
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
+        out_of_usage.begin(background, scope);
         let services = Services {
             queries,
             projects,
@@ -453,6 +485,8 @@ impl Runtime {
             folders,
             going,
             launches,
+            terminals,
+            previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
             after_open,
             ledger: ledger.clone(),

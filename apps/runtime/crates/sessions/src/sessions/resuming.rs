@@ -94,7 +94,7 @@ impl Core {
     ) -> Result<bool, SessionError> {
         let held = self.on(thread_id).map(|running| HeldLead {
             session_id: running.session_id.clone(),
-            next_lead: running.now().next_lead.clone(),
+            next_lead: running.now().moves.next_lead.clone(),
         });
         let thread = thread_id.to_owned();
         let read = self.reads.run(Lane::Interactive, move |connection| {

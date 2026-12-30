@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use althar_agents::connection::SessionEvent;
 use althar_kit::background::{Listening, Scope};
 use althar_protocol::Caller;
-use althar_rt_place::launches::wire_of;
+use althar_rt_place::launches::{terminals, wire_of};
 use althar_rt_read::looked_at;
 use althar_rt_store::live::{LeftShown, LiveEvent, StreamKind, Streaming};
 use althar_rt_store::presence::{Place, Present};
@@ -20,8 +20,9 @@ use althar_wire::generated::{
     BackgroundCommand, BackgroundCommandEnded, HeardEvent, HeardEventBackground,
     HeardEventCommands, HeardEventContext, HeardEventLaunches, HeardEventOutput,
     HeardEventPlanUsage, HeardEventPresence, HeardEventStreaming, HeardEventStreamingKind,
-    HeardLiveLaneEvent, HeardLiveLaneEventCommands, HeardLiveLaneEventPlanUsage, Launch, PlanUsage,
-    PresencePlace, SayPresencePayload,
+    HeardEventTerminals, HeardLiveLaneEvent, HeardLiveLaneEventCommands,
+    HeardLiveLaneEventPlanUsage, Launch, PlanUsage, PresencePlace, SayPresencePayload,
+    ShownTerminal,
 };
 use althar_wire::server::Answered;
 use futures_util::{Stream, stream};
@@ -41,6 +42,8 @@ enum Watched {
     PlanUsage(Arc<PlanUsage>),
     /// A project's runs, all of them.
     Launches(String, Vec<Launch>),
+    /// A project's terminals, all of them.
+    Terminals(String, Vec<ShownTerminal>),
 }
 
 /// What a watched event is of: a newer one of the same thing says all it said, whole. None for what no client is sent.
@@ -353,9 +356,10 @@ pub(crate) fn among_changes(event: HeardLiveLaneEvent) -> Option<HeardEvent> {
             extra: event.extra,
         }),
         HeardLiveLaneEvent::Launches(event) => HeardEvent::Launches(event),
+        HeardLiveLaneEvent::Terminals(event) => HeardEvent::Terminals(event),
         HeardLiveLaneEvent::Output(event) => HeardEvent::Output(event),
         HeardLiveLaneEvent::Presence(event) => HeardEvent::Presence(event),
-        // Said by parts this runtime hasn't yet: terminals, drafts and the cloud account.
+        // Said by parts this runtime hasn't yet: drafts and the cloud account.
         _ => return None,
     })
 }
@@ -377,6 +381,7 @@ impl Watching {
         let (said, usage): (Listening<LiveEvent>, _) =
             (services.live.listen(), services.agents.plan_usage.told());
         let mut runs = services.launches.watch();
+        let mut terminals = services.terminals.watch();
         let now = services.presence.now();
         let background = services.background.clone();
         let mut sight = Sight {
@@ -412,7 +417,8 @@ impl Watching {
         });
         let hears = held.clone();
         background.run("Watch.launches", &scope, move |looping| async move {
-            while let Some(changed) = runs.next().await {
+            loop {
+                let changed = runs.next().await;
                 let round = async {
                     for (project, runs) in changed {
                         let runs = runs.iter().map(wire_of).collect();
@@ -420,6 +426,20 @@ impl Watching {
                             format!("Launches:{project}"),
                             Watched::Launches(project, runs),
                         );
+                    }
+                };
+                looping.round(round).await;
+            }
+        });
+        let hears = held.clone();
+        background.run("Watch.terminals", &scope, move |looping| async move {
+            loop {
+                let changed = terminals.next().await;
+                let round = async {
+                    for (project, all) in changed {
+                        let all = all.iter().map(terminals::wire_of).collect();
+                        let key = format!("Terminals:{project}");
+                        hears.put(key, Watched::Terminals(project, all));
                     }
                 };
                 looping.round(round).await;
@@ -450,6 +470,14 @@ impl Watching {
                             tag: Default::default(),
                             launches,
                             project_id,
+                            extra: Default::default(),
+                        }))
+                    }
+                    Watched::Terminals(project_id, terminals) => {
+                        Some(HeardLiveLaneEvent::Terminals(HeardEventTerminals {
+                            tag: Default::default(),
+                            project_id,
+                            terminals,
                             extra: Default::default(),
                         }))
                     }

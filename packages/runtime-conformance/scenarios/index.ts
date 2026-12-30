@@ -4,6 +4,7 @@ import { commands } from './commands'
 import { connections } from './connections'
 import { folders } from './folders'
 import { keeps } from './keeps'
+import { leads } from './leads'
 import { made } from './made'
 import { marks } from './marks'
 import { openings } from './openings'
@@ -16,10 +17,12 @@ import { pushes } from './pushes'
 import { reads } from './reads'
 import { rules } from './rules'
 import { runs } from './runs'
+import { setups } from './setups'
 import { settings } from './settings'
 import { shipping } from './shipping'
 import { stacks } from './stacks'
 import { tasks } from './tasks'
+import { terminals } from './terminals'
 import { tools } from './tools'
 import { turns } from './turns'
 import { waiting } from './waiting'
@@ -48,6 +51,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...commands,
   ...waiting,
   ...turns,
+  ...leads,
   ...runs,
+  ...setups,
+  ...terminals,
   ...tasks,
 ]

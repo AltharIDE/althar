@@ -66,7 +66,7 @@ const ON_WORKER: &str = "This task runs on a worker, and Althar can't start its 
 const GOAL_CHANGED: &str = "The goal changed before the lead started.";
 
 /// Why nothing starts on a thread whose undo a crash left between the files and the record.
-fn undo_prepared(agent_id: &str) -> SessionFailed {
+pub(super) fn undo_prepared(agent_id: &str) -> SessionFailed {
     SessionFailed {
         reason: "A chat undo recovery is still prepared.".to_owned(),
         ..SessionFailed::said(
@@ -126,6 +126,13 @@ fn slept_on(
         |row| row.get(0),
     )?;
     Ok(found.flatten())
+}
+
+/// A brief being written, once it is.
+async fn written(writing: Work<Result<Opening, ReadError>>) -> Result<Opening, SessionError> {
+    let written = writing.join().await.done();
+    let written = written.unwrap_or_else(|| Err(ReadError::Owed("a brief")));
+    Ok(written?)
 }
 
 impl Core {
@@ -227,15 +234,6 @@ impl Core {
         let mut writing = early.then(|| self.write_brief(loaded.thread.clone(), Why::Start, false));
         let session_id = self.begin(starts, &loaded, &agent.id, &account).await?;
         starts.recorded.open();
-        *made = Some(Unstarted {
-            project_id: loaded.thread.project_id().to_owned(),
-            thread_id: thread_id.clone(),
-            session_id: session_id.clone(),
-            agent_id: agent.id.clone(),
-            agent_name: agent.name.clone(),
-            model: starts.asked.model.clone(),
-            effort: starts.asked.effort.clone(),
-        });
         let connecting = Connecting {
             loaded,
             session_id: session_id.clone(),
@@ -244,6 +242,7 @@ impl Core {
             model: starts.asked.model.clone(),
             effort: starts.asked.effort.clone(),
         };
+        *made = Some(connecting.unstarted());
         let connected = self.connect(&connecting, &call).await?;
         // Every session starts from a brief, even the first on a task. Stopped as it is written, it isn't waited for, and the
         // session never takes the thread.
@@ -281,7 +280,7 @@ impl Core {
 
     /// Fails, and says why in the thread, where its task runs on a worker: none of its agents, a reviewer's either, may start
     /// on this computer instead, and nothing starts them there yet.
-    async fn runs_here(&self, starts: &Starts) -> Result<(), SessionError> {
+    pub(super) async fn runs_here(&self, starts: &Starts) -> Result<(), SessionError> {
         let Asked {
             thread_id,
             agent_id,
@@ -312,13 +311,7 @@ impl Core {
         call: &StartCall,
     ) -> Result<Opening, SessionError> {
         let agent_id = &starts.asked.agent_id;
-        let written = async {
-            let written = writing.join().await.done();
-            written
-                .unwrap_or_else(|| Err(ReadError::Owed("a brief")))
-                .map_err(SessionError::from)
-        };
-        let brief = call.unless_off(agent_id, written).await?;
+        let brief = call.unless_off(agent_id, written(writing)).await?;
         self.goal_holds(starts).await?;
         Ok(brief)
     }
@@ -334,6 +327,16 @@ impl Core {
         let writing = async move { core.briefs.opening_brief(&thread, &why, goes_on).await };
         self.background
             .fork("Sessions.writeBrief", &self.scope, writing)
+    }
+
+    /// A session's brief, written now, for one that waits for it.
+    pub(super) async fn brief_of(
+        self: &Arc<Self>,
+        thread: ThreadContext,
+        why: Why,
+        goes_on: bool,
+    ) -> Result<Opening, SessionError> {
+        written(self.write_brief(thread, why, goes_on)).await
     }
 
     /// Fails where the goal it is started for changed since.

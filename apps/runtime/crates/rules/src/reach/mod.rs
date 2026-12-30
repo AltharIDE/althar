@@ -14,7 +14,7 @@ mod scripts;
 pub use hosts::{hosts_of_remote, hosts_of_tracker};
 
 pub use running::{RunCommand, run_command_in, setup_in};
-pub use scripts::Script;
+pub use scripts::{Installed, Script};
 
 use native::native_in;
 use scripts::Repository;
@@ -64,6 +64,19 @@ pub fn scripts_in(folder: &str, root: &str, machine: &Machine) -> Vec<Script> {
         disk: machine.disk.as_ref(),
     };
     repository.scripts()
+}
+
+/// Where the install the lockfile of the repository in `folder` names keeps its packages, from its root. It waits on the
+/// disk.
+pub fn installed_in(folder: &str, root: &str, machine: &Machine) -> Option<Installed> {
+    let system = machine.system(None, None);
+    let repository = Repository {
+        folder,
+        root,
+        paths: &system.paths,
+        disk: machine.disk.as_ref(),
+    };
+    repository.installed()
 }
 
 /// What installs the packages of the repository in `folder`, as what is in it says, whether or not it says how it runs: its

@@ -17,6 +17,7 @@ mod said;
 mod same_content;
 mod ssh_hosts;
 mod stands_on;
+mod submodules;
 mod support;
 mod trust;
 mod vectors;

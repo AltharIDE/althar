@@ -4,8 +4,13 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-use althar_kit::js::{self, patterns};
+use althar_kit::js::{self, Decoder, patterns};
+use tokio::io::AsyncReadExt as _;
+use tokio::process::ChildStdout;
+
+use super::launch::locked;
 
 /// How much of the end of what a command prints is kept, in JavaScript's units: what is read for where it answers and how
 /// it ended.
@@ -141,4 +146,16 @@ pub fn tail_of(path: &Path) -> String {
         |_| String::new(),
         |bytes| String::from_utf8_lossy(&bytes).into_owned(),
     )
+}
+
+/// Reads what a run prints as it comes, so it never waits on a full pipe; the end of it alone is kept.
+pub(crate) async fn read_output(mut from: ChildStdout, printed: Arc<Mutex<Printed>>) {
+    let mut buffer = vec![0; 16 * 1024];
+    let mut decoder = Decoder::default();
+    while let Ok(count @ 1..) = from.read(&mut buffer).await {
+        let text = decoder.read(&buffer[..count]);
+        locked(&printed).add(&text);
+    }
+    let rest = decoder.end();
+    locked(&printed).add(&rest);
 }
