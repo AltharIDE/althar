@@ -3441,7 +3441,12 @@ export class Sessions extends Context.Service<
       const wakeGoal = (running: Running, revision: number, lead?: GoalLead) =>
         Effect.gen(function* () {
           const { threadId } = running.thread
-          if (running.stopping || (yield* runnableGoal(threadId))?.revision !== revision) return
+          if ((yield* runnableGoal(threadId))?.revision !== revision) return
+          // One on its way out takes nothing up: once it has gone, another does.
+          if (running.stopping) {
+            yield* Deferred.await(running.ended)
+            return yield* kickGoal(threadId, revision, lead)
+          }
           if (running.deliveryHeld === 'transient' && running.heldTurn !== undefined) {
             const sql = yield* SqlClient.SqlClient
             const [held] = yield* sql<{ goalRound: number }>`SELECT goal_round FROM turn_deliveries WHERE id = ${running.heldTurn}`
@@ -3455,7 +3460,7 @@ export class Sessions extends Context.Service<
           yield* Queue.offer(running.wake, undefined)
         })
 
-      const kickGoal = (threadId: string, revision: number, lead?: GoalLead) =>
+      const kickGoal = (threadId: string, revision: number, lead?: GoalLead): Effect.Effect<void, never, Store> =>
         Effect.gen(function* () {
           const goal = yield* runnableGoal(threadId)
           if (goal?.revision !== revision) return
