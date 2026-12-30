@@ -143,6 +143,10 @@ impl Local {
     ) -> Result<Placed, ActError> {
         let mut unused = Vec::new();
         for spot in self.spots(task_id).await? {
+            if spot.kind == Kind::Checkout && spot.state == "ready" {
+                self.held_still(&spot).await?;
+                continue;
+            }
             let made = spot.kind == Kind::Worktree && spot.state == "ready" && !spot.returned;
             if made && !self.begun(&spot).await {
                 unused.push(spot);

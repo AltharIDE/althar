@@ -98,6 +98,26 @@ impl Inner {
         attempt_id: Option<&str>,
         asked: StuckInfo,
     ) -> Result<bool, ActError> {
+        self.asks_about(run, attempt_id, (asked, false)).await
+    }
+
+    /// As [`Self::stuck`], of a step that needed the person and was let go on: it still waits on them as it stands, its call
+    /// answered, and asks anew.
+    pub async fn stuck_again(
+        &self,
+        run: &Run,
+        attempt_id: &str,
+        asked: StuckInfo,
+    ) -> Result<bool, ActError> {
+        self.asks_about(run, Some(attempt_id), (asked, true)).await
+    }
+
+    async fn asks_about(
+        &self,
+        run: &Run,
+        attempt_id: Option<&str>,
+        (asked, carried_on): (StuckInfo, bool),
+    ) -> Result<bool, ActError> {
         let mut told = asked;
         if told.why() == "failed_to_start"
             && let Some(why) = start_why(told.detail())
@@ -133,7 +153,8 @@ impl Inner {
         if let Some((attempt_id, key)) = cause.clone() {
             let other = other.clone();
             if let Some(title) = self.read(move |connection| other(connection, &key)).await? {
-                return self.waits_on_cause(run, attempt_id, &told, &title).await;
+                let attempt = (attempt_id, carried_on);
+                return self.waits_on_cause(run, attempt, &told, &title).await;
             }
         }
         // The model it was on, so handing the step on can leave out the one that failed.
@@ -168,7 +189,8 @@ impl Inner {
             {
                 return Ok(Asked::By(title));
             }
-            if !asks(writing, &run, attempt.as_deref(), &told, (&system, &person))? {
+            let of = (attempt.as_deref(), carried_on);
+            if !asks(writing, &run, of, &told, (&system, &person))? {
                 return Ok(Asked::Not);
             }
             touch_card(writing, &run.task)?;
@@ -179,9 +201,17 @@ impl Inner {
         });
         match (opened.await?, cause) {
             (Asked::By(title), Some((attempt_id, _))) => {
-                self.waits_on_cause(run, attempt_id, &told, &title).await
+                self.waits_on_cause(run, (attempt_id, carried_on), &told, &title)
+                    .await
             }
-            (asked, _) => Ok(matches!(asked, Asked::Now)),
+            (Asked::Now, _) => {
+                // Its path is looked at from now on, as it may go with no one pressing anything.
+                if told.why() == "local_cause" {
+                    self.holds_changed.offer(());
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
         }
     }
 
@@ -191,7 +221,7 @@ impl Inner {
     async fn waits_on_cause(
         &self,
         run: &Run,
-        attempt_id: &str,
+        (attempt_id, carried_on): (&str, bool),
         told: &StuckInfo,
         title: &str,
     ) -> Result<bool, ActError> {
@@ -212,7 +242,7 @@ impl Inner {
         let held = self.write(move |writing| {
             // Only a step still at work: both the agent's warning and its turn's end look into one failure, and the second to see
             // it finds the step held already, or gone on.
-            if !run.is_at_work(writing, &attempt)? || !run.reads_going(writing)? {
+            if !run.is_at_work(writing, &attempt, carried_on)? || !run.reads_going(writing)? {
                 return Ok(false);
             }
             let until = iso_of_millis(writing.millis() + EVERY.as_millis() as i64);
@@ -259,7 +289,7 @@ impl Inner {
 fn asks(
     writing: &Writing<'_>,
     run: &Run,
-    attempt_id: Option<&str>,
+    (attempt_id, carried_on): (Option<&str>, bool),
     told: &StuckInfo,
     (system, person): (&str, &str),
 ) -> Result<bool, ActError> {
@@ -283,7 +313,7 @@ fn asks(
     // task's call, or asked about, already.
     if told.why() == "local_cause"
         && let Some(attempt_id) = attempt_id
-        && !run.is_at_work(writing, attempt_id)?
+        && !run.is_at_work(writing, attempt_id, carried_on)?
     {
         return Ok(false);
     }

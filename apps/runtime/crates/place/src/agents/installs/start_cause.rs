@@ -104,10 +104,10 @@ pub fn local_found_in(
         cause.kind,
         LocalCauseKind::NotAFolder | LocalCauseKind::Config
     );
-    let stray = folder.filter(|_| looked).and_then(|folder| {
-        let stray = stray_in(names, folder, cause.path.as_deref(), Path::new(home))?;
-        Some(stray.to_string_lossy().into_owned())
-    });
+    let stray = (looked)
+        .then(|| stray_in(names, folder, cause.path.as_deref(), Path::new(home)))
+        .flatten()
+        .map(|stray| stray.to_string_lossy().into_owned());
     let kind = match stray {
         Some(_) => LocalCauseKind::NotAFolder,
         None => cause.kind,

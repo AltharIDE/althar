@@ -99,10 +99,11 @@ fn roots_of(folder: &Path) -> Vec<PathBuf> {
 /// Where a file stands where an agent reads a folder: one of its own folders in a project (`names`, its entry's
 /// `project_folders`) in the checkout it starts in, the folders up to the repository's root, or the repository's own
 /// checkout every worktree shares. A path the agent named is looked at first, and the first of its folders that is a file
-/// is the one in the way. None where nothing is out of place, or it is somewhere Althar can't see.
+/// is the one in the way: all there is to look at for a task that has no folder yet. None where nothing is out of place, or it
+/// is somewhere Althar can't see.
 pub fn stray_in(
     names: &[String],
-    folder: &Path,
+    folder: Option<&Path>,
     named: Option<&str>,
     home: &Path,
 ) -> Option<PathBuf> {
@@ -117,9 +118,7 @@ pub fn stray_in(
             }
         }
     }
-    if names.is_empty() {
-        return None;
-    }
+    let folder = folder.filter(|_| !names.is_empty())?;
     let start = resolve(folder);
     let roots = roots_of(&start);
     let top = roots.first().unwrap_or(&start).clone();

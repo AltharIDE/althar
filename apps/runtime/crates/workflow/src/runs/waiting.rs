@@ -5,6 +5,8 @@ use althar_kit::js::date_parse;
 use althar_record::fields;
 use althar_record::json::Json;
 
+use super::leading::Onto;
+
 /// A step's wait, as it is kept.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Waiting {
@@ -41,6 +43,32 @@ impl Waiting {
     pub fn how(&self) -> &str {
         self.place.text_of("how").unwrap_or_default()
     }
+}
+
+/// How a first step starts: on its plan's lead, or on the `lead` picked for it as it was carried on before its folder was made.
+pub(super) fn starts_on(lead: Option<&Onto>) -> Json {
+    let lead = lead.map(|lead| {
+        fields! {
+            "agentId" => &lead.agent_id,
+            "model" => lead.model.clone(),
+            "effort" => lead.effort.clone(),
+            "accountId" if lead.account_id.clone(),
+        }
+    });
+    fields! { "how" => "start", "lead" if lead }
+}
+
+/// The lead picked for a first step that waits, where not its plan's.
+pub(super) fn picked_in(place: &Json) -> Option<Onto> {
+    let lead = place.get("lead")?;
+    let text = |name: &str| lead.text_of(name).map(str::to_owned);
+    Some(Onto {
+        agent_id: text("agentId")?,
+        model: text("model"),
+        effort: text("effort"),
+        account_id: text("accountId"),
+        said: None,
+    })
 }
 
 /// When a wait began, in milliseconds; `now` where that can't be read.

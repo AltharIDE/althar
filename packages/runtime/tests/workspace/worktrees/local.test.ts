@@ -19,6 +19,7 @@ import {
   giveBackSpot,
   holderOf,
   localTakenFor,
+  moveToWorktree,
   place,
   type Placed,
   placeBroughtBack,
@@ -755,6 +756,92 @@ describe('a task moved to a worktree before it starts, its checkout taken', () =
   })
 })
 
+describe('a move out of a checkout cut short once it has gone back', () => {
+  /** A task that took its checkout, and whose worktree can't be made: a file is where task folders go. */
+  const cutShort = (work: (root: string, folders: string) => void) => {
+    const root = repository()
+    const folders = join(mkdtempSync(join(tmpdir(), 'althar-in-the-way-')), 'worktrees')
+    const layer = Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { localEvery: Duration.hours(1), worktreeRoot: folders })))
+    const cut = Effect.gen(function* () {
+      const task = yield* drafted(yield* opened(root), 'Fix the login')
+      yield* place(task.taskId, 'checkout')
+      const taken = yield* spotOf(task.taskId)
+      work(root, folders)
+      rmSync(folders, { recursive: true, force: true })
+      writeFileSync(folders, 'in the way\n')
+      assert.strictEqual((yield* Effect.exit(place(task.taskId, 'worktree')))._tag, 'Failure')
+      // The checkout is the person's again, and the record says so.
+      assert.strictEqual(branchOf(root), 'main')
+      assert.notStrictEqual((yield* spotOf(task.taskId)).returnedAt, null)
+      return { ...task, taken }
+    })
+    return { root, folders, layer, cut }
+  }
+
+  it.live('takes the checkout again where its plan is Local once more, never working on the person’s own branch', () => {
+    const { root, layer, cut } = cutShort(() => {})
+    return Effect.gen(function* () {
+      const task = yield* cut
+      assert.deepStrictEqual(yield* place(task.taskId, 'checkout'), { kind: 'ready' })
+      const again = yield* spotOf(task.taskId)
+      assert.deepInclude(again, { kind: 'checkout', state: 'ready', returnedAt: null, returnsTo: 'main', branch: task.taken.branch })
+      assert.strictEqual(branchOf(root), again.branch)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('makes the worktree on its branch, with what was committed there, once it can', () => {
+    const { root, folders, layer, cut } = cutShort((root) => {
+      writeFileSync(join(root, 'README.md'), '# Mine\n')
+      git(root, 'commit', '-q', '-am', 'Mine')
+    })
+    return Effect.gen(function* () {
+      const task = yield* cut
+      const tip = git(root, 'rev-parse', task.taken.branch)
+      rmSync(folders)
+      // Whichever way its plan says by now: with work on its branch, it never starts anew.
+      assert.deepStrictEqual(yield* place(task.taskId, 'checkout'), { kind: 'ready' })
+      const moved = yield* spotOf(task.taskId)
+      assert.deepInclude(moved, { kind: null, state: 'ready', returnedAt: null, branch: task.taken.branch })
+      assert.strictEqual(git(moved.path, 'rev-parse', 'HEAD'), tip)
+      assert.strictEqual(branchOf(root), 'main')
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('carries a running task’s move on as it is tried again', () => {
+    const { root, folders, layer } = cutShort(() => {})
+    return Effect.gen(function* () {
+      const task = yield* drafted(yield* opened(root), 'Fix the login')
+      yield* place(task.taskId, 'checkout')
+      rmSync(folders, { recursive: true, force: true })
+      writeFileSync(folders, 'in the way\n')
+      assert.strictEqual((yield* Effect.exit(moveToWorktree(task.taskId)))._tag, 'Failure')
+      assert.deepInclude(yield* spotOf(task.taskId), { kind: 'checkout', movingTo: 'worktree' })
+      assert.notStrictEqual((yield* spotOf(task.taskId)).returnedAt, null)
+      rmSync(folders)
+      assert.deepStrictEqual(yield* moveToWorktree(task.taskId), { kind: 'moved' })
+      const moved = yield* spotOf(task.taskId)
+      assert.deepInclude(moved, { kind: null, state: 'ready', returnedAt: null, movingTo: null })
+      assert.strictEqual(branchOf(moved.path), moved.branch)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('takes a checkout the person switched away since again, before its first step starts there', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const task = yield* drafted(yield* opened(root), 'Fix the login')
+      yield* place(task.taskId, 'checkout')
+      const taken = yield* spotOf(task.taskId)
+      git(root, 'switch', '-q', 'main')
+      assert.deepStrictEqual(yield* place(task.taskId, 'checkout'), { kind: 'ready' })
+      assert.strictEqual(branchOf(root), taken.branch)
+      // On a branch of theirs, they are asked first, as for any checkout.
+      git(root, 'switch', '-q', '-c', 'mine')
+      assert.strictEqual((yield* place(task.taskId, 'checkout')).kind, 'asks')
+      assert.strictEqual(branchOf(root), 'mine')
+    }).pipe(Effect.provide(byHand()))
+  })
+})
+
 describe('a Local plan', () => {
   const person = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -879,6 +966,34 @@ describe('a Local plan', () => {
       assert.strictEqual(branchOf(root), 'main')
       assert.strictEqual(git(moved.path, 'branch', '--show-current'), taken.branch)
       assert.deepInclude(yield* stands, { state: 'held', holdReason: 'machine_busy' })
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('starts on the lead picked as it was resumed, once it has the checkout it still waited for', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const tasks = yield* Tasks
+      const projectId = yield* opened(root)
+      const first = yield* started(projectId, 'Dark mode [lead:finish]')
+      const second = yield* started(projectId, 'Fix the login [lead:wait]')
+      yield* until(cardOf(projectId, second.taskId), (card) => card?.waitsForCheckout != null, 'it waits for the checkout')
+      yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: second.taskId })
+      yield* tasks.resume({
+        envelope: yield* Runtime.envelope('task.resume', {}),
+        taskId: second.taskId,
+        lead: { agentId: 'claude-code', model: 'large', effort: 'high' },
+      })
+      yield* until(attemptOf(second.taskId), (now) => now?.holdReason === 'checkout', 'it waits again')
+      yield* merged(first.taskId)
+      const sql = yield* SqlClient.SqlClient
+      const [session] = yield* until(
+        sql<{ agentId: string; model: string | null; effort: string | null }>`
+          SELECT agent_id, model, effort FROM provider_sessions WHERE thread_id = ${second.threadId}`,
+        (rows) => rows[0] !== undefined && rows[0].effort !== null,
+        'its lead starts',
+      )
+      assert.deepStrictEqual({ ...session }, { agentId: 'claude-code', model: 'large', effort: 'high' })
+      assert.strictEqual(branchOf(root), (yield* spotOf(second.taskId)).branch)
     }).pipe(Effect.provide(withQueries()))
   })
 

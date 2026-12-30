@@ -265,6 +265,11 @@ describe('a cause still in the way', () => {
       kind: 'no_permission',
       path: 'C:\\repo\\lock',
     })
+    // git names a path on Windows with `/`, and one in the person's home may be said with `~`.
+    expect(localCauseOf("fatal: could not create leading directories of 'C:/Users/me/worktrees/repo/.git': Not a directory")).toMatchObject(
+      { kind: 'not_a_folder', path: 'C:/Users/me/worktrees/repo/.git' },
+    )
+    expect(localCauseOf("ENOTDIR: not a directory, mkdir '~\\worktrees\\repo'")).toMatchObject({ path: '~\\worktrees\\repo' })
     // A hook's own refusal is left alone, and the next line is the agent's.
     expect(localCauseOf("PreToolUse hook failed: EISDIR\nENOTDIR: not a directory, open '/repo/.codex'")).toMatchObject({
       kind: 'not_a_folder',
@@ -286,6 +291,19 @@ describe('a cause still in the way', () => {
     expect(await stillThere({ kind: 'config', said: 'invalid settings' })).toBeUndefined()
     expect(await stillThere({ kind: 'read_only', path: file, said: 'read-only' })).toBeUndefined()
     expect(await stillThere({ kind: 'not_a_folder', path: '~/no/such', said: 'not a directory' })).toBe(false)
+    // One in the person's home, as a card keeps it: shortened to `~`, on Windows with its own `\\`.
+    const before = { HOME: process.env['HOME'], USERPROFILE: process.env['USERPROFILE'] }
+    Object.assign(process.env, { HOME: folder, USERPROFILE: folder })
+    try {
+      for (const path of ['~/blocked', '~\\blocked']) {
+        expect(await stillThere({ kind: 'not_a_folder', path, said: 'not a directory' })).toBe(true)
+        expect(await strayIn('codex', null, `${path}/repo`)).toBe(file)
+      }
+    } finally {
+      for (const [name, was] of Object.entries(before))
+        if (was === undefined) delete process.env[name]
+        else process.env[name] = was
+    }
     rmSync(folder, { recursive: true, force: true })
   })
 })

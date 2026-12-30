@@ -133,7 +133,7 @@ fn what_is_in_the_way_in_a_checkout_is_found() {
         let said = path.to_str().expect("text");
         let strays: Vec<Option<String>> = ["codex", "claude-code", "opencode", "other"]
             .into_iter()
-            .map(|id| stray_in(&folders(id), &folder, named.map(|_| said), home))
+            .map(|id| stray_in(&folders(id), Some(&folder), named.map(|_| said), home))
             .map(|found| {
                 let found = found?;
                 let within = found.strip_prefix(&root).expect("within");

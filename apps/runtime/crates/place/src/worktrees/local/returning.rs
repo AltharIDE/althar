@@ -196,6 +196,11 @@ impl Local {
         if spot.kind != Kind::Checkout || !spot.returned {
             return Ok(());
         }
+        self.onto_branch(spot, when).await
+    }
+
+    /// A worktree on a task's branch, its checkout given back already: its folder from here on.
+    pub(super) async fn onto_branch(&self, spot: &Spot, when: &str) -> Result<(), ActError> {
         let own = self.task_folder_of(spot).await?.join(&spot.binding_slug);
         let worktree = self.free_folder(&own, &own).await;
         let added = restore_worktree(&self.git, &spot.repository, &worktree, &spot.branch);
@@ -205,7 +210,7 @@ impl Local {
             Ok(Kept {
                 set: set!("folders";
                     "kind" => None::<String>, "path" => path, "returns_to" => None::<String>, "returned_at" => None::<String>,
-                    "setup" => None::<String>
+                    "moving_to" => None::<String>, "setup" => None::<String>
                 ),
                 fact: "folder.restored",
                 payload: Some(fields! { "worksIn" => "worktree" }),
@@ -230,14 +235,13 @@ impl Local {
     }
 
     /// A Local task of a project brought back (DEV-108), whose checkout went back as the project was removed, or was let go
-    /// as it was: placed again before its lead starts, so it never starts in the checkout as it is now, on another branch,
+    /// as it was, or one whose move out of its checkout was cut short once that had gone back: placed again before its lead starts, so it never starts in the checkout as it is now, on another branch,
     /// or another task's. A checkout still on the task's branch, as one let go with changes is, is the task's again; else
     /// the task carries on in a worktree of its own on its branch, as one reopened does. A settled task's is left as it is.
     /// Whether any moved to a worktree, to be set up.
     pub async fn place_brought_back(&self, task_id: &str) -> Result<bool, ActError> {
-        let back = |spot: &Spot| spot.kind == Kind::Checkout && spot.returned && !spot.is_over();
         let mut spots = self.spots(task_id).await?;
-        spots.retain(back);
+        spots.retain(Spot::gave_back);
         if spots.is_empty() {
             return Ok(false);
         }
@@ -245,24 +249,12 @@ impl Local {
             let mut moved = false;
             for was in &spots {
                 // Read again under the lock: placed meanwhile, by another lead starting at once, it is as it is now.
-                let Some(spot) = self.spot(&was.id).await?.filter(back) else {
+                let Some(spot) = self.spot(&was.id).await?.filter(Spot::gave_back) else {
                     continue;
                 };
-                let on = self.git.current_branch(&spot.repository).await;
-                if on.as_ref() == Some(&spot.branch) {
-                    let branch = spot.branch.clone();
-                    let kept = move |_: &Writing<'_>| {
-                        Ok(Kept {
-                            set: set!("folders"; "returned_at" => None::<String>),
-                            fact: "folder.taken",
-                            payload: Some(fields! { "branch" => branch, "broughtBack" => true }),
-                        })
-                    };
-                    self.keep(&spot, kept, None).await?;
-                    continue;
-                }
-                self.reopened(&spot, "when the project was removed").await?;
-                moved = true;
+                moved |= self
+                    .resettled(&spot, "when the project was removed")
+                    .await?;
             }
             Ok(moved)
         };

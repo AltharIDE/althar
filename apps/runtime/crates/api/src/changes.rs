@@ -1,27 +1,22 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
 use althar_wire::generated::{
-    AnswerStuckPayload, AnswerStuckPayloadAnswer, AttachPullRequestPayload, Attachment,
-    AttachmentKind, ClosePullRequestPayload, ClosePullRequestSuccess, LeaveMergeLinePayload,
-    MarkReadyPayload, MergeHerePayload, MergeNotePayload, MergeNoteSuccess, MergePayload,
-    MergePayloadHow, MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload, PushHerePayload,
-    PushPayload, RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload, ShipPayload,
-    ShipRoute, StopListeningPayload,
+    AttachPullRequestPayload, Attachment, AttachmentKind, ClosePullRequestPayload,
+    ClosePullRequestSuccess, LeaveMergeLinePayload, MarkReadyPayload, MergeHerePayload,
+    MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
+    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
+    ReplacePullRequestPayload, RouteShipPayload, ShipPayload, ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
 use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
-use althar_record::fields;
-use althar_record::json::Json;
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::ActError;
 use althar_rt_workflow::changes::ship::MergeHow;
-use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::line::Pressed;
 
 use crate::commanded::Commanded;
 use crate::errors::change_failed;
-use crate::sessions::sender;
 
 /// `RefreshTask`.
 pub async fn refresh_task(asked: Commanded<RefreshTaskPayload>) -> Answered<()> {
@@ -173,41 +168,6 @@ pub async fn route_ship(asked: Commanded<RouteShipPayload>) -> Answered<()> {
     let (changes, given) = (&asked.services.changes, asked.payload);
     let routed = changes.route_ship(cause, given.task_id, route(&given.route));
     routed.await.map_err(change_failed(asked.caller.rules.tag))
-}
-
-/// `AnswerStuck`: a Ship's that couldn't go up. A step an agent runs carries on with the sessions.
-pub async fn answer_stuck(asked: Commanded<AnswerStuckPayload>) -> Answered<()> {
-    let failed = change_failed(asked.caller.rules.tag);
-    let given = &asked.payload;
-    let answer = serde_json::to_string(&given.answer).unwrap_or_default();
-    let kept = Json::parse(&answer).unwrap_or(Json::Null);
-    let answer = match &given.answer {
-        AnswerStuckPayloadAnswer::Retry(retry) => {
-            // In the order its schema has them, as the record keeps it.
-            let retry = fields! {
-                "kind" => "retry",
-                "agentId" => retry.agent_id.as_str(),
-                "accountId" if retry.account_id.clone(),
-                "model" if retry.model.clone(),
-                "effort" if retry.effort.clone(),
-            };
-            StuckAnswer::Retry(retry)
-        }
-        AnswerStuckPayloadAnswer::Abandon(_) => StuckAnswer::Abandon(kept.clone()),
-        AnswerStuckPayloadAnswer::Tell(tell) => {
-            StuckAnswer::Retry(fields! { "kind" => "tell", "note" => tell.note.as_str() })
-        }
-        AnswerStuckPayloadAnswer::Wait(_) => StuckAnswer::Wait,
-    };
-    let id = given.attention_id.clone();
-    let payload = fields! { "attentionId" => id.as_str(), "answer" => kept };
-    let said = asked.envelope("attention.answer_stuck", payload);
-    let sender = Some(sender(&asked.caller.identity.role));
-    let answered = asked
-        .services
-        .changes
-        .answer_stuck(said, sender, id, answer);
-    answered.await.map_err(failed)
 }
 
 /// `MergeWhenGreen`: the pull request waits in line at the head the person saw, and merges once its checks pass.

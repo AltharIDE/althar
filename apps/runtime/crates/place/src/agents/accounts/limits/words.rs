@@ -219,7 +219,8 @@ impl OutStep {
         }
     }
 
-    fn waits(self) -> &'static str {
+    /// That it does, or they do.
+    pub fn waits(self) -> &'static str {
         match self {
             Self::Settle => "wait",
             _ => "waits",
