@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
-use althar_domain::{PlanState, kinds};
+use althar_domain::{AggregateType, PlanState, kinds};
 use althar_kit::clock::iso_of_millis;
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::states::Move;
 use althar_record::states::plans::{PlanFact, propose_plan};
-use althar_record::{Writing, fields, set};
+use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::settings::plans_and_reviews;
 use althar_rt_store::cards::post_card;
 use althar_rt_store::reads::rows;
@@ -39,7 +39,7 @@ pub struct Proposal {
     pub end_chosen: bool,
     /// It waits until someone starts it, with no countdown.
     pub held: bool,
-    /// Proposed by a tool that starts it right after (`Plans::start_unless_theirs`), which its proposal says for good: left
+    /// Proposed by a tool that starts it right after (`Plans::start_unless_theirs`), which a fact of it says for good: left
     /// held where Althar stopped in between, or its run couldn't be made, it is nobody's hold, and the tool called again
     /// starts it.
     pub at_once: bool,
@@ -202,9 +202,20 @@ pub(super) fn propose(
         "reason" => proposal.reason.clone(),
         "end" => parameters.get("end").cloned().unwrap_or(Json::Null),
         "startsAt" => starts_at,
-        "atOnce" if proposal.at_once.then_some(true),
     };
     propose_plan(writing, &plan_id, columns, fact, payload)?;
+    if proposal.at_once {
+        writing.record(&Fact {
+            project_id: Some(&proposal.project_id),
+            aggregate_type: AggregateType::TaskPlan,
+            aggregate_id: &plan_id,
+            revision: 1,
+            kind: "task_plan.starts_at_once",
+            payload: fields! {},
+            actor_id,
+            command_id: None,
+        })?;
+    }
     if let Some(preset) = preset {
         preset.seats(writing, (&proposal.project_id, task), actor_id)?;
     }

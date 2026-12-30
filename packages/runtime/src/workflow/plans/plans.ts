@@ -123,7 +123,7 @@ export class Plans extends Context.Service<
       /** Refused (`PlanIsTheirs`), in the same transaction, where the plan it would replace is held or was changed by the person. */
       readonly sparesTheirs?: boolean
       /**
-       * Proposed by a tool that starts it right after (`startUnlessTheirs`), which its proposal says for good: left held where
+       * Proposed by a tool that starts it right after (`startUnlessTheirs`), which a fact of it says for good: left held where
        * Althar stopped in between, or its run couldn't be made, it is nobody's hold, and the tool called again starts it.
        */
       readonly atOnce?: boolean
@@ -443,11 +443,19 @@ export class Plans extends Context.Service<
                       reason: input.reason,
                       end: parameters.end,
                       startsAt,
-                      ...(input.atOnce === true ? { atOnce: true } : {}),
                     },
                     actorId: input.actorId,
                   },
                 )
+                if (input.atOnce === true)
+                  yield* fact({
+                    projectId: input.projectId,
+                    aggregateType: 'task_plan',
+                    aggregateId: planId,
+                    revision: 1,
+                    type: 'task_plan.starts_at_once',
+                    actorId: input.actorId,
+                  })
                 if (from !== undefined) yield* seated(input, from.preset, input.actorId)
               }),
             )

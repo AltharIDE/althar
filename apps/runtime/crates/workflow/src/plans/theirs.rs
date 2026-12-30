@@ -22,7 +22,7 @@ const TOUCHED: &str = "EXISTS (SELECT 1 FROM record_events e WHERE e.aggregate_t
 
 /// Whether a tool proposed the plan `p` to start at once.
 const AT_ONCE: &str = "EXISTS (SELECT 1 FROM record_events o WHERE o.aggregate_type = 'task_plan' AND o.aggregate_id = p.id
-    AND o.type = 'task_plan.proposed' AND json_extract(o.payload, '$.atOnce') = 1)";
+    AND o.type = 'task_plan.starts_at_once')";
 
 /// Which plan is asked about: the one a task has waiting, or one by its id.
 #[derive(Clone, Copy)]

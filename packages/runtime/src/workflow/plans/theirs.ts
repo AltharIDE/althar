@@ -33,7 +33,7 @@ export const heldForThem = (instance: Althar) =>
     const sql = yield* SqlClient.SqlClient
     return sql`(p.starts_at IS NULL AND (${yield* touched(instance)} OR NOT EXISTS (
       SELECT 1 FROM record_events o WHERE o.aggregate_type = 'task_plan' AND o.aggregate_id = p.id
-        AND o.type = 'task_plan.proposed' AND json_extract(o.payload, '$.atOnce') = 1)))`
+        AND o.type = 'task_plan.starts_at_once')))`
   })
 
 /** A plan waiting to start, a task's or the one named, that is the person's now: held for them, or changed by them. */
