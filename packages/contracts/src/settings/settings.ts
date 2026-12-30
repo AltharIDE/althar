@@ -67,7 +67,9 @@ export type SettingChanger = typeof SettingChanger.Type
  * One setting a change moved: its words as the screen shows them, and what it was and is in a few words (a list or an
  * object is never its whole self here), and `changes`, what moved, a line for each thing in plain words (`Turned on
  * Kimi K3.1 Pro in OpenCode`, `Default effort for Claude Opus 5.5: high → xhigh`). A change kept before `changes`
- * existed has none, and its line says only that the setting moved.
+ * existed has none, and its line says only that the setting moved. On a card, `widens` is on each setting whose move is
+ * what waits for the person, as it lets agents do more: those come first, and a card never folds their lines away. A card
+ * where none says so, as a workspace from before kept, shows every line.
  */
 export const SettingMove = Schema.Struct({
   key: Schema.String,
@@ -75,6 +77,7 @@ export const SettingMove = Schema.Struct({
   before: Schema.String,
   after: Schema.String,
   changes: Schema.optional(Schema.Array(Schema.String)),
+  widens: Schema.optional(Schema.Boolean),
 })
 export type SettingMove = typeof SettingMove.Type
 
@@ -99,7 +102,7 @@ export const SettingChangeCard = Schema.Struct({
   loosens: Schema.Boolean,
   /** The person's words it acted on, where it did. */
   words: Schema.NullOr(Schema.String),
-  /** Why the agent asks, on a card. */
+  /** Why the agent asks, on a card, in the agent's own words. */
   why: Schema.NullOr(Schema.String),
   /**
    * asked: a card waiting for the person; done: made, with Undo; undone; declined: the person said not now; moot: the setting

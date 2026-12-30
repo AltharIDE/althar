@@ -503,6 +503,8 @@ interface SettingChangeText {
   where: (section: string, project: string | null) => string
   /** Where it was made, and the person's words it acted on. */
   asAsked: (where: string, quote: string) => string
+  /** Why the agent asks, on a card: its own words, never Althar's. */
+  agentSays: (why: string) => string
   /** The person's words, cut short. */
   cut: (quote: string) => string
   /** A change kept before it had its lines: what it was and is. */
@@ -526,6 +528,7 @@ const settingChange: SettingChangeText = {
   moot: 'Nothing to do.',
   where: (section, project) => (project === null ? `Settings › ${section}` : `${project} › ${section}`),
   asAsked: (where, quote) => `${where}, as you asked: “${quote}”`,
+  agentSays: (why) => `The agent says: “${why}”`,
   cut: (quote) => `${quote}…`,
   moved: (label, before, after) => `${label}: ${before} → ${after}`,
   changed: (label) => `${label} changed`,
