@@ -10,10 +10,10 @@ const BOOKS = '$listed.projects.1.id'
 /** Offline from the start, so what begins waits whole for a place (ADR-060): a plan up to a run admitted in the record. */
 const offline: ReadonlyArray<Step> = [{ online: false }, { call: 'ListProjects', keep: 'listed' }]
 
-const started = (title: string, more: Readonly<Record<string, unknown>> = {}): Step => ({
+const started = (title: string, more: Readonly<Record<string, unknown>> = {}, keep = 'task'): Step => ({
   call: 'StartTask',
   with: { projectId: BOOKS, title, steps: [lead, review], repositories: ['ledger'], ...more },
-  keep: 'task',
+  keep,
 })
 
 /** Its thread and its card. */
@@ -87,11 +87,11 @@ export const plans: ReadonlyArray<Scenario> = [
     seed: 'opened',
     steps: [
       ...offline,
-      { ...started('Round the amounts'), keep: 'one' },
+      started('Round the amounts', {}, 'one'),
       { do: 'advance', ms: 1_000 },
-      { ...started('Sort the entries', { repositories: ['reports'] }), keep: 'two' },
+      started('Sort the entries', { repositories: ['reports'] }, 'two'),
       { do: 'advance', ms: 1_000 },
-      { ...started('Close the month'), keep: 'three' },
+      started('Close the month', {}, 'three'),
       { watch: ['$three.threadId'] },
       { call: 'GetPlaces' },
       { call: 'GetBoard', with: { projectId: BOOKS } },
