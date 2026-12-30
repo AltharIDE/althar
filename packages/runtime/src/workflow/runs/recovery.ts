@@ -37,6 +37,7 @@ import {
   type TaskRefused,
   type UnknownAgent,
 } from '../../kit/errors/errors'
+import { answerCommand, answerKept, askedAgain, asPicked, couldNotStart, pickedBy } from './keptAnswers'
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
@@ -66,6 +67,7 @@ import {
   type StuckAnswer,
   type StuckInfo,
   type StuckWhy,
+  type Waiting,
   decodeHold,
   everLed,
 } from './runRecords'
@@ -660,9 +662,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 !(yield* going(current))
               )
                 return false
+              // Who it goes to stays with it until they have started, so a restart hands it on still.
+              const place = { how: 'handed', info, answer } as const satisfies Place
+              const output = info.step === 'review' ? null : JSON.stringify({ place, since: yield* timestamp } satisfies Waiting)
               const revision = yield* moveAttempt(held.attemptId, {
                 to: 'admitted',
-                set: { holdReason: null, output: null },
+                set: { holdReason: null, output },
                 by: 'runRecovery.handOverHeld',
               })
               yield* fact({
@@ -685,10 +690,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             carryOn(current, held.attemptId, info, answer, input.envelope, undefined, undefined, undefined, 'underway'),
           )
           if (carried._tag === 'Failure')
-            yield* refusedOr(
-              carried.cause,
-              stuck(current, { id: held.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
-            )
+            yield* refusedOr(carried.cause, stuck(current, { id: held.attemptId }, couldNotStart(info, answer, carried.cause)))
         })
         if (info.step === 'review') {
           // A review asks for its own place as its new round starts.
@@ -720,7 +722,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       current: RunRow,
       attemptId: string | null,
       info: StuckInfo,
-      answer: Exclude<StuckAnswer, { readonly kind: 'wait' }>,
+      answered: Exclude<StuckAnswer, { readonly kind: 'wait' }>,
       envelope: CommandEnvelope,
       model?: string | null,
       /** Why it carries on so, where Althar says: in place of the thread's own line for a switch. */
@@ -748,6 +750,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 nodeId: string
                 state: string
               }>`SELECT id, node_id, state FROM node_attempts WHERE id = ${attemptId}`
+        // Tried again on an agent that couldn't start, it goes on what was picked for it then.
+        const answer = asPicked(info, answered)
         // The account and model the person picked, where they did; a model Althar chose comes first.
         const accountId = answer.kind === 'retry' ? answer.accountId : undefined
         const on = model ?? (answer.kind === 'retry' ? answer.model : undefined)
@@ -901,7 +905,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is. Not where it reported
         // as it was handed on: the agent that reported stays its lead, and isn't told to carry on with what it finished.
         if (!(yield* stillOpen)) return
-        const { lead, kept } = yield* firstLead(current, info, answer, model, effort)
+        const first = yield* firstLead(current, info, answer, model, effort)
+        const { kept } = first
+        const lead = first.lead ?? (answer.kind === 'tell' ? info.picked : undefined)
         // Never placed, its lead starts nowhere yet: what it is told waits for it in its thread.
         if (info.step === 'implement' && attemptId !== null && !(yield* placeAgain(current, attemptId, kept))) {
           if (answer.kind === 'tell')
@@ -920,7 +926,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           lead === undefined ? on : lead.model,
           said,
           lead === undefined ? (effort ?? (answer.kind === 'retry' ? answer.effort : undefined)) : lead.effort,
-          accountId,
+          accountId ?? lead?.accountId,
           about,
           attemptId,
         )
@@ -928,8 +934,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           const message = 'The agent is waiting for its worker.'
           return yield* new SessionFailed({ agentId: answer.kind === 'retry' ? answer.agentId : '', reason: message, summary: message })
         }
-        if (!(yield* resume(sessionId))) return
-        if (answer.kind === 'tell')
+        // The words before the step says it runs, which is when it stops keeping them.
+        if (answer.kind === 'tell' && (yield* stillOpen))
           yield* sessions.send({
             envelope: envelope,
             threadId: current.threadId,
@@ -937,7 +943,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             sender: sender ?? { kind: 'internal' },
             ...(answer.quiet === true ? { quiet: true } : {}),
           })
-        else
+        if (!(yield* resume(sessionId))) return
+        if (answer.kind !== 'tell')
           yield* sessions.send({
             envelope: envelope,
             threadId: current.threadId,
@@ -971,7 +978,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const { implement } = yield* stepsOf(run)
         const retry = answer.kind === 'retry' ? answer : undefined
         const agentId = retry?.agentId ?? info.agentId
-        if (agentId === null || (retry === undefined && agentId === implement?.agentId && info.model === undefined)) return none
+        if (agentId === null) return none
+        if (retry === undefined && agentId === implement?.agentId && info.model === undefined && info.picked === undefined) return none
         const before = info.agentId === agentId ? info : undefined
         // The plan's model and effort are for its lead, and only where no session on the thread has its own.
         const sql = yield* SqlClient.SqlClient
@@ -979,11 +987,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const planned = implement?.agentId === agentId && held === undefined ? implement : undefined
         const asked = model === undefined ? retry?.model : model
         const thinks = effort === undefined ? retry?.effort : effort
+        const accountId = retry === undefined ? info.picked?.accountId : retry.accountId
         const lead: PickedLead = {
           agentId,
           model: asked === undefined ? (before?.model ?? planned?.model ?? null) : asked,
           effort: thinks === undefined ? (before?.effort ?? planned?.effort ?? null) : thinks,
-          ...(retry?.accountId === undefined ? {} : { accountId: retry.accountId }),
+          ...(accountId === undefined ? {} : { accountId }),
         }
         const asPlanned =
           agentId === implement?.agentId &&
@@ -1149,7 +1158,6 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               }),
             )
         }
-        const lead = input.lead ?? (yield* lastLead(current))
         // The run's latest attempt: the one stopping cut short, unless it stopped between two steps; with the agent it ran on,
         // where it started one, since a step handed to another agent keeps its node's first.
         const [latest] = yield* sql<{
@@ -1159,15 +1167,24 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           input: string
           state: string
           stopped: number | null
+          attemptId: string
+          output: string | null
           ranOn: string | null
           ranModel: string | null
         }>`
             SELECT n.node_key, n.iteration, n.config, a.input, a.state, json_extract(a.output, '$.stopped') AS stopped,
-              s.agent_id AS ran_on, s.model AS ran_model
+              a.id AS attempt_id, a.output, s.agent_id AS ran_on, s.model AS ran_model
             FROM node_attempts a JOIN nodes n ON n.id = a.node_id LEFT JOIN provider_sessions s ON s.id = a.provider_session_id
             WHERE n.execution_id = ${current.executionId} ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1`
         const cut = latest !== undefined && latest.state === 'cancelled' && latest.stopped === 1 ? latest : undefined
         const step = cut === undefined ? undefined : stepOf(cut.nodeKey)
+        // An answer it still waited to start with is its lead's too: what they said, and who they picked.
+        const answered = cut === undefined ? undefined : answerKept(cut.output)
+        if (cut !== undefined && answered !== undefined) yield* keepWords(current, cut.attemptId, answered)
+        const lead =
+          input.lead ??
+          (answered === undefined ? undefined : pickedBy(answered.place.info, answered.place.answer)) ??
+          (yield* lastLead(current))
         const config = JSON.parse(cut?.config ?? '{}') as { agentId?: string; model?: string | null }
         // A review a stop cut short on a branch with nothing built isn't carried on: its lead does the work instead, and the
         // thread says why the review didn't start.
@@ -1272,6 +1289,22 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       })
 
     /**
+     * What the person told a step that isn't started with it after all: theirs in the task's thread, where whichever agent
+     * leads it next reads it first.
+     */
+    const keepWords = (current: RunRow, attemptId: string, { place, since }: NonNullable<ReturnType<typeof answerKept>>) =>
+      Effect.gen(function* () {
+        if (place.answer.kind !== 'tell') return
+        yield* sessions.send({
+          envelope: yield* envelope('thread.send', { placed: attemptId }, answerCommand(attemptId, since)),
+          threadId: current.threadId,
+          body: place.answer.note,
+          sender: (place.how === 'answered' ? place.sender : undefined) ?? { kind: 'internal' },
+          ...(place.answer.quiet === true ? { quiet: true } : {}),
+        })
+      }).pipe(Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not keep what a step was told', cause))))
+
+    /**
      * A step running when Althar stopped carries on by itself, as the
      * person's resume would carry it on, and the thread says so in a line.
      * A lead that asked the person a question still waits on them. A step
@@ -1302,8 +1335,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           admittedAt: string
           input: string
           state: string
+          output: string | null
         }>`
-            SELECT r.task_id, n.node_key, n.id AS node_id, a.id AS attempt_id, n.iteration, a.admitted_at, a.input, a.state,
+            SELECT r.task_id, n.node_key, n.id AS node_id, a.id AS attempt_id, n.iteration, a.admitted_at, a.input, a.state, a.output,
               -- The agent it ran on, on its model; one not started yet, the plan's for the step (Althar's own, none).
               coalesce(s.agent_id, json_extract(n.config, '$.agentId')) AS ran_on,
               CASE WHEN s.id IS NULL THEN json_extract(n.config, '$.model') ELSE s.model END AS ran_model
@@ -1320,6 +1354,16 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           if (step.state === 'waiting_attention') {
             if ((yield* lastCarried(current, '$.restarted', step.nodeId))?.crashed === true) continue
             yield* sql.withTransaction(unstuck(current))
+          }
+          // Let into its place as the person had answered, but stopped before its agent had started: it goes on with that answer.
+          const answered = step.state === 'admitted' ? answerKept(step.output) : undefined
+          if (answered !== undefined) {
+            if (yield* restartedAgain(current, step)) {
+              yield* keepWords(current, step.attemptId, answered)
+              const { info, answer } = answered.place
+              yield* stuck(current, { id: step.attemptId }, askedAgain(info, answer, { why: 'restarted', detail: null }))
+            } else yield* sql.withTransaction(waitForPlace(current, step.attemptId, { ...answered.place, restarted: true }, answered.since))
+            continue
           }
           // A lead that asked the person a question still waits on them: their answer carries the step on.
           if (step.nodeKey !== 'review' && (yield* asking(current.threadId))) {
@@ -1365,6 +1409,16 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       ),
     )
 
+    /** Said first, so a crash while the step starts counts as one soon after; after a crash, it says so for the next. */
+    const sayRestarted = ({ current, nodeId }: Interrupted) =>
+      addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
+        source: 'runtime',
+        severity: 'info',
+        title: 'Carried on after Althar restarted.',
+        restarted: nodeId,
+        ...(instance.afterCrash ? { crashed: true } : {}),
+      })
+
     /**
      * Carries on a step a restart stopped, as the person's resume does: the
      * lead's step on the lead, its model and effort, told to carry on; a
@@ -1390,14 +1444,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 out.value.accountId,
               )
             : Effect.gen(function* () {
-                // Said first, so a crash while it starts counts as one soon after; after a crash, it says so for the next.
-                yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
-                  source: 'runtime',
-                  severity: 'info',
-                  title: 'Carried on after Althar restarted.',
-                  restarted: step.nodeId,
-                  ...(instance.afterCrash ? { crashed: true } : {}),
-                })
+                yield* sayRestarted(step)
                 const carrying = yield* envelope('thread.send', { threadId: current.threadId, restarted: step.attemptId })
                 yield* carryOn(
                   current,
@@ -2084,6 +2131,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       readAnswer,
       carryOn,
       carryOnAfterRestart,
+      keepWords,
+      sayRestarted,
       handOverHeld,
       holds,
       interrupted,

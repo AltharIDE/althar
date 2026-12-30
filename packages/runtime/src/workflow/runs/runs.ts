@@ -24,6 +24,7 @@ import { type DecisionSender, envelope } from '../../store/records/envelope'
 import { NoChangeToOpen, NotFound, NotInWorkspace, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
+import { answerCommand, couldNotStart } from './keptAnswers'
 import { keptGoing } from '../../store/instance/failures'
 import { branchOnFirstWrite, unbranched } from '../../workspace/worktrees/firstWrite'
 import { FollowUps, type PersonSaid, type SessionEnd, type TurnEnd, type TurnStart } from '../../store/records/followUps'
@@ -646,7 +647,7 @@ export class Runs extends Context.Service<
               providerSessionId: sessionId,
               startedAt: yield* timestamp,
               // One that waited, for a place or a reset, starts with nothing said yet.
-              ...(fresh || now.attempt === 'held' ? { output: null } : {}),
+              ...(fresh || now.attempt === 'held' || now.attempt === 'admitted' ? { output: null } : {}),
             },
             by: 'Runs.started',
           })
@@ -3184,6 +3185,8 @@ export class Runs extends Context.Service<
         answered,
         carryOn,
         carryOnAfterRestart,
+        keepWords,
+        sayRestarted,
         handOverHeld,
         holds,
         interrupted,
@@ -3356,9 +3359,10 @@ export class Runs extends Context.Service<
                 })
                 return current
               }
+              // What the person answered stays with it until its agent has started: a start that fails, or a restart, loses none of it.
               const revision = yield* moveAttempt(row.attemptId, {
                 to: 'admitted',
-                set: { holdReason: null, output: null },
+                set: { holdReason: null, ...(place.how === 'answered' || place.how === 'handed' ? {} : { output: null }) },
                 by: 'Runs.startPlaced',
               })
               // How long it waited, in milliseconds: what the first turn of the session it starts counts as waiting for a place.
@@ -3407,13 +3411,14 @@ export class Runs extends Context.Service<
             case 'answered':
             case 'handed': {
               // As one carried on at once: an agent that can't start leaves the step needing the person, not admitted with nothing at work.
+              if (place.restarted === true) yield* sayRestarted({ ...row, current })
               const carried = yield* Effect.exit(
                 carryOn(
                   current,
                   row.attemptId,
                   place.info,
                   place.answer,
-                  yield* envelope('thread.send', { placed: row.attemptId }),
+                  yield* envelope('thread.send', { placed: row.attemptId }, answerCommand(row.attemptId, waited.since)),
                   undefined,
                   undefined,
                   undefined,
@@ -3424,10 +3429,9 @@ export class Runs extends Context.Service<
               if (carried._tag === 'Failure')
                 yield* Effect.andThen(
                   letRefusalThrough(carried.cause),
-                  stuck(
-                    current,
-                    { id: row.attemptId },
-                    { ...place.info, why: 'failed_to_start', detail: summarize(carried.cause) || null },
+                  Effect.andThen(
+                    keepWords(current, row.attemptId, { place, since: waited.since }),
+                    stuck(current, { id: row.attemptId }, couldNotStart(place.info, place.answer, carried.cause)),
                   ),
                 )
               return
