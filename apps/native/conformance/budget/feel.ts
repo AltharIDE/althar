@@ -151,7 +151,8 @@ const evenness = (all: ReadonlyArray<Seen>, ms = Number.POSITIVE_INFINITY): Figu
 const evenly = (all: ReadonlyArray<Judder>, unit: 'px' | 'ms', seen: ReadonlyArray<Seen>): Figures => {
   const worked = seen.flatMap(({ showed = [] }) => showed.flatMap((one) => one.worked ?? []))
   return {
-    'display, Hz': round(1000 / (seen[0]?.showed?.[0]?.every ?? Number.NaN)),
+    'display, Hz': round(1000 / (seen.flatMap(({ showed = [] }) => showed)[0]?.every ?? Number.NaN)),
+    "seen, by the system's word": seen.every(({ seenIndeed }) => seenIndeed) ? 1 : 0,
     frames: median(all.map(({ frames }) => frames)),
     missed: median(all.map(({ missed }) => missed)),
     'behind, ms': round(median(all.map(({ lag }) => lag))),

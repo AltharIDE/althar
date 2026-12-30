@@ -39,20 +39,21 @@ test('a frame of the page is seen as it is presented, drawn at its own time, wit
     ...(submitted === undefined ? [] : [of(local, 'SubmitCompositorFrameToPresentationCompositorFrame', 'b', submitted, pid)]),
     of(local, 'PipelineReporter', 'e', to, pid),
   ]
-  const scrolled = (ms: number, visual_offset_y: number): Traced => ({
+  const scrolled = (ms: number, provided_to_compositor_delta_y: number): Traced => ({
     name: 'InputHandlerProxy::HandleGestureScrollUpdate_Result',
     ph: 'X',
     pid: 7,
     ts: ms * 1000,
-    args: { scroll_deltas: { visual_offset_y } },
+    args: { scroll_deltas: { provided_to_compositor_delta_y } },
   })
   const heard = [
     { name: 'felt', ph: 'I', pid: 7, ts: 100_000, args: {} },
     scrolled(90, 500),
-    scrolled(112, 490),
-    scrolled(118, 470),
+    scrolled(112, 10),
+    scrolled(118, 20),
     ...frame('0x1', 105, 115, 133),
-    // Another process's, and one that was never submitted.
+    // The page's own part of the first, begun a frame before; another process's; and one that was never submitted.
+    ...frame('0x3', 88, 114, 133),
     ...frame('0x1', 105, 115, 134, 8),
     ...frame('0x2', 121, undefined, 140),
     ...frame('0x2', 141, 144, 167),

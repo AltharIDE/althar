@@ -26,6 +26,8 @@ export interface Seen {
   readonly late?: ReadonlyArray<number>
   /** What each frame was of, for judder.ts. */
   readonly showed?: ReadonlyArray<Showed>
+  /** Whether the system said when each was seen, as it was: by a display's beat alone, one that came late isn't told from one in time. */
+  readonly seenIndeed?: boolean
 }
 
 /** A frame that was seen, in ms from when the act began. */
@@ -74,10 +76,11 @@ const electronKey = (name: string) =>
 /** Acts in the native app, through its driver. */
 export const insideNative = (driver: NativeDriver) => {
   const felt = async (what: string) => {
-    const { frames, letters, late, showed } = (await driver.ask(`felt ${what}`)) as {
+    const { frames, letters, late, showed, seen_by } = (await driver.ask(`felt ${what}`)) as {
       frames: number[]
       letters: number[]
       late: number[]
+      seen_by: string
       showed: {
         began: number
         handed: number
@@ -92,6 +95,7 @@ export const insideNative = (driver: NativeDriver) => {
     return {
       ...seen(frames, letters),
       late,
+      seenIndeed: seen_by === 'system',
       showed: showed.flatMap(({ began, handed, waited, seen: at, every, timed, scrolled }) =>
         at === null ? [] : [{ at, timed, scrolled: scrolled - from, worked: handed - began - waited, every: every ?? 1000 / 60 }],
       ),
@@ -120,7 +124,7 @@ export interface Traced {
   readonly ts: number
   readonly args: {
     readonly event_latency?: { readonly event_type?: string }
-    readonly scroll_deltas?: { readonly visual_offset_y?: number }
+    readonly scroll_deltas?: { readonly provided_to_compositor_delta_y?: number }
   }
 }
 
@@ -133,12 +137,14 @@ export interface Traced {
 export const showedIn = (heard: ReadonlyArray<Traced>, since: number, every: number): ReadonlyArray<Showed> => {
   const page = heard.findLast(({ name }) => name === 'felt')?.pid
   const ours = heard.filter(({ pid }) => pid === page).toSorted((one, other) => one.ts - other.ts)
-  const scrolls = ours.flatMap(({ name, ts, args }) =>
-    name === 'InputHandlerProxy::HandleGestureScrollUpdate_Result' && args.scroll_deltas?.visual_offset_y !== undefined
-      ? [{ ts, to: args.scroll_deltas.visual_offset_y }]
-      : [],
-  )
-  const from = scrolls.findLast(({ ts }) => ts < since)?.to ?? scrolls[0]?.to ?? 0
+  // Summed as the native app's are: an offset would be of whichever box took it.
+  let to = 0
+  const scrolls = ours.flatMap(({ name, ts, args }) => {
+    const by = name === 'InputHandlerProxy::HandleGestureScrollUpdate_Result' && args.scroll_deltas?.provided_to_compositor_delta_y
+    if (typeof by !== 'number' || ts < since) return []
+    to += by
+    return [{ ts, to }]
+  })
   const begun = new Map<string, { timed: number; submitted?: number }>()
   const shown: Showed[] = []
   for (const { name, ph, id2, ts } of ours) {
@@ -151,11 +157,18 @@ export const showedIn = (heard: ReadonlyArray<Traced>, since: number, every: num
       begun.delete(id)
       if (frame.submitted === undefined || ts < since) continue
       const { submitted, timed } = frame
-      const to = scrolls.findLast((scroll) => scroll.ts <= submitted)?.to ?? from
-      shown.push({ at: (ts - since) / 1000, timed: (timed - since) / 1000, scrolled: Math.abs(to - from), every })
+      const gone = scrolls.findLast((scroll) => scroll.ts <= submitted)?.to ?? 0
+      shown.push({ at: (ts - since) / 1000, timed: (timed - since) / 1000, scrolled: Math.abs(gone), every })
     }
   }
-  return shown.toSorted((one, other) => one.at - other.at)
+  // The compositor's and the page's own part of one frame are each told of: what is seen is the later of the two.
+  const seen: Showed[] = []
+  for (const one of shown.toSorted((a, b) => a.at - b.at || a.timed - b.timed)) {
+    const last = seen.at(-1)
+    if (last === undefined || one.at - last.at > every / 4) seen.push(one)
+    else seen[seen.length - 1] = { ...last, timed: Math.max(last.timed, one.timed), scrolled: Math.max(last.scrolled, one.scrolled) }
+  }
+  return seen
 }
 
 /**
@@ -319,6 +332,7 @@ export const insideElectron = async (driver: ElectronDriver) => {
         kept.map((one) => one - began),
         letters,
       ),
+      seenIndeed: true,
       showed: showedIn(heard, began * 1000, every),
     }
   }
