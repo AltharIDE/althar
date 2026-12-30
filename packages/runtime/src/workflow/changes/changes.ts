@@ -330,6 +330,12 @@ export class Changes extends Context.Service<
      */
     changeNow(taskId: string, url: string): Effect.Effect<ChangeRequest, unknown>
     /**
+     * Whether the checks that failed on a commit of the task's pull request at `url` are run again yet by Althar, as it does
+     * once in case they failed by chance (ADR-041). It looks at the pull request first, so that is so whoever saw them fail
+     * before the other: listening, or a Ship waiting to merge on them.
+     */
+    checksRunAgain(taskId: string, url: string, head: string): Effect.Effect<boolean, unknown>
+    /**
      * Points a running task's change at another branch to work toward, or back at its repository's default with null (a
      * task is a conversation plus parts, "Changing the branch a task works toward"), between its lead's turns. Nothing pushed
      * yet, its branch is rebased onto the new one; a conflict stops the rebase, which is its lead's to finish. Pushed, its
@@ -1104,6 +1110,7 @@ export class Changes extends Context.Service<
         ranAgain,
         read,
         roundUnderWay,
+        runAgainYet,
         sayOn,
         shortNameOf,
         tellLead,
@@ -2068,6 +2075,17 @@ export class Changes extends Context.Service<
             ),
           ),
         changeNow: (taskId, url) => provide(changeNow(taskId, url)),
+        checksRunAgain: (taskId, url, head) =>
+          provide(
+            Effect.gen(function* () {
+              const { link } = yield* current(taskId, url)
+              const now = yield* Clock.currentTimeMillis
+              polledAt.set(link.id, now)
+              yield* listenTo(link, now)
+              const looked = (yield* linksOf(taskId)).find((one) => one.id === link.id)
+              return looked !== undefined && (yield* runAgainYet(looked, head))
+            }),
+          ),
         mergeHere: (taskId, heads, stands = Effect.void) =>
           provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, mergeHere(taskId, heads))))),
         pushHere: (taskId, stands = Effect.void, heads) =>

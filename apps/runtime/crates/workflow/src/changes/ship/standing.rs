@@ -40,7 +40,7 @@ pub(super) enum Stood {
         on: Vec<String>,
         unstarted: bool,
     },
-    /// A required check failed: which.
+    /// A required check failed, and Althar runs it again no more: which.
     Failed(Vec<String>),
 }
 
@@ -155,7 +155,7 @@ impl Listening {
 
     /// Where it stands. `refused`: its host refused to merge it or put it in its queue, so its checks are read though its branch
     /// has a queue; those it is held to only missing are checks that haven't started, which it waits for as long as its caller
-    /// lets it. `at`: the commit it merges at.
+    /// lets it. One that failed is waited for as well while Althar runs it again, as it does once. `at`: the commit it merges at.
     pub(super) async fn merge_standing(
         &self,
         on: &Reached,
@@ -201,7 +201,14 @@ impl Listening {
             _ => true,
         };
         Ok(match need_of(&ran, &required) {
-            Need::Failing(which) => Stood::Failed(which),
+            Need::Failing(which) => match self.run_again_yet(&on.link, at).await {
+                true => Stood::Waiting {
+                    target: read.target,
+                    on: which,
+                    unstarted: false,
+                },
+                false => Stood::Failed(which),
+            },
             Need::Pending(on) => Stood::Waiting {
                 target: read.target,
                 on,

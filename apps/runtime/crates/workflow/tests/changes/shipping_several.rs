@@ -342,9 +342,11 @@ async fn a_stack_merges_once_each_of_it_passes_its_own_checks_and_none_of_it_pas
     assert_eq!(on.numbers(), [2, 3], "{:?}", on.lines());
 
     let on = stacked().await;
-    let failed = [check(CheckState::Failed)];
-    on.stage.host.set_checks(2, &failed);
-    on.waits().await;
+    // Run again once by Althar, it fails again.
+    for state in [CheckState::Failed, CheckState::Running, CheckState::Failed] {
+        on.stage.host.set_checks(2, &[check(state)]);
+        on.waits().await;
+    }
     assert_eq!(on.times(), 0);
     let said = "Not merged: test failed on PR #2, so it stays ready for review.";
     assert!(on.says(said), "{:?}", on.lines());

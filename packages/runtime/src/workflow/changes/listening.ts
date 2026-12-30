@@ -915,6 +915,17 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         return { at: row.at, started: started !== undefined, startedId, again: row.id === `rerun:${sha}` ? ':again' : `:${row.id}` }
       })
 
+    /**
+     * Whether the checks that failed on a commit of a pull request aren't over yet as far as Althar goes, by its last look: it
+     * ran them again, and they run now, or it will once the others on it have ended, as its lead's to see through (ADR-041).
+     */
+    const runAgainYet = (link: LinkRow, sha: string) =>
+      Effect.gen(function* () {
+        const { checks } = yield* decodeSnapshot(link.snapshot)
+        if (link.listening !== 1 || checks?.sha !== sha || checks.outcome !== 'running') return false
+        return (yield* ranAgain(link, sha)) !== null || (yield* fixingOn(link))?.open === true
+      })
+
     /** Keeps that the lead ran checks on this commit again: its outcome is heard afresh, as Althar's own rerun's is. */
     const leadRanAgain = (link: LinkRow, sha: string) =>
       Effect.gen(function* () {
@@ -1669,6 +1680,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       ranAgain,
       read,
       roundUnderWay,
+      runAgainYet,
       sayOn,
       shortNameOf,
       tellLead,
