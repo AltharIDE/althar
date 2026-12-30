@@ -33,6 +33,12 @@
       "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
     },
     {
+      "at": "feed › * and relaunch.objects.card task#*",
+      "scenario": "plans that count down: held where they came due while Althar was closed, but for one that waits for a task, and started as their time comes",
+      "other": "(nothing)",
+      "reason": "A plan's card, not moved by the launch that holds another: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
+    },
+    {
       "at": "feed › * and relaunch.objects.item item_*",
       "other": "(nothing)",
       "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."

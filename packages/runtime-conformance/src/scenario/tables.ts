@@ -121,6 +121,7 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
     const last = {
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
+      plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),
     }
     return Object.fromEntries(Object.entries(last).filter((kept): kept is [string, string] => typeof kept[1] === 'string'))
   }) ?? {}

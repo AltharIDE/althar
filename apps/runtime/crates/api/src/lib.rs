@@ -37,12 +37,14 @@ mod session_words;
 mod sessions;
 mod settings;
 mod skills;
+mod starting;
 mod task_folders;
 mod tasks;
 mod terminals;
 mod threads;
 mod tool_words;
 mod tools;
+mod work_words;
 mod workspace;
 
 use std::path::PathBuf;
@@ -74,6 +76,7 @@ use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
+use althar_rt_workflow::plans::Plans;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
 use futures_util::future::BoxFuture;
@@ -130,6 +133,8 @@ pub struct Services {
     pub projects: Projects,
     /// What makes the projects' tasks, each with its worktrees.
     pub tasks: Tasks,
+    /// The tasks' plans, until each begins.
+    pub plans: Plans,
     /// Where the tasks work, as it changes, and with it their course as the person steers it.
     pub checkouts: Checkouts,
     /// The tasks' folders, as they come back to be opened.

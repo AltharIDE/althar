@@ -167,6 +167,8 @@ pub struct Window {
     answered: HashMap<String, Value>,
     /// What its streams gave, taken in as it waits for an answer.
     pub heard: Vec<Value>,
+    /// What the runtime told the app beside its answers.
+    pub told: Vec<Value>,
 }
 
 impl Window {
@@ -179,6 +181,7 @@ impl Window {
             asked: 0,
             answered: HashMap::new(),
             heard: Vec::new(),
+            told: Vec::new(),
         }
     }
 
@@ -207,6 +210,10 @@ impl Window {
                 };
             }
             let (on, said) = self.app.next();
+            if on == 0 {
+                self.told.push(said);
+                continue;
+            }
             if on == 1 && said[1]["_tag"] == "Chunk" {
                 let values = said[1]["values"].as_array().unwrap();
                 self.heard.extend(values.iter().cloned());

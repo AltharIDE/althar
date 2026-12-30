@@ -254,14 +254,7 @@ export const turns: ReadonlyArray<Scenario> = [
     seed: 'opened',
     turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }], [{ say: 'They are in cents.' }]] },
     // Looked at as time goes: a clock moved on at once reads as a computer that slept, when nothing stalls.
-    steps: [
-      ...opened,
-      said('What are amounts in?'),
-      works,
-      ...Array.from({ length: 11 }, () => works),
-      goesBy,
-      { call: 'GetHome' },
-    ],
+    steps: [...opened, said('What are amounts in?'), works, ...Array.from({ length: 11 }, () => works), goesBy, { call: 'GetHome' }],
   },
   {
     name: 'a command a coordinator leaves running past its turn, which goes with its session',

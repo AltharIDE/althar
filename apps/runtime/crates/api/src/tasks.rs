@@ -23,7 +23,7 @@ use crate::commands::cause;
 use crate::errors::{act_failed, read_failed};
 
 /// The issues a task is made from, each once, in the order given: the first by itself, then the others.
-fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<String> {
+pub(crate) fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     let named = issue.into_iter().map(str::to_owned);
     for one in named.chain(issues.unwrap_or_default().iter().cloned()) {
@@ -36,6 +36,15 @@ fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<String> {
     all
 }
 
+/// What the person asked for, as a task they made says it: what they wrote.
+pub(crate) fn words_of(title: &str, description: Option<&str>) -> Option<String> {
+    let words = [title, description.unwrap_or_default()];
+    let words: Vec<&str> = (words.into_iter())
+        .filter(|part| !js::trim(part).is_empty())
+        .collect();
+    (!words.is_empty()).then(|| words.join("\n\n"))
+}
+
 /// `CreateTask`.
 pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSummary> {
     let services = asked.services.clone();
@@ -45,11 +54,6 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
         return Err(failed(ActError::owed("reading an issue from its tracker")));
     }
     let (title, description) = (given.title.as_str(), given.description.as_deref());
-    // What the person asked for: what they wrote.
-    let request: Vec<&str> = [title, description.unwrap_or_default()]
-        .into_iter()
-        .filter(|part| !js::trim(part).is_empty())
-        .collect();
     let payload = fields! {
         "projectId" => given.project_id.as_str(),
         "title" => title,
@@ -59,7 +63,7 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
     let task = NewTask {
         description: given.description.clone(),
         repositories: given.repositories.clone().unwrap_or_default(),
-        request: Some(request.join("\n\n")),
+        request: words_of(title, description),
         ..NewTask::called(envelope, &given.project_id, title)
     };
     let cause = cause(&asked.caller.identity, &asked.command_id);

@@ -11,6 +11,7 @@
 
 mod adopting;
 mod checking;
+pub mod connectivity;
 mod errors;
 pub mod fetches;
 mod guarded;
