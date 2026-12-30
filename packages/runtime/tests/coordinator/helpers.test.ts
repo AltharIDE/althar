@@ -253,12 +253,14 @@ describe('a lead’s helpers', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
-  it.live('keep the lead’s report from being allowed while one is at work, though everything is allowed, and say why', () => {
+  it.live('keep the lead’s report from being allowed while one is at work, as a tool it isn’t given, though everything is allowed', () => {
     const agent = script({
       lead: [
         [
           { call: 'start_helper', input: { name: 'Look', brief: 'Look around slowly. [lead:slowly]', model: 'Claude Large' } },
           { call: 'finish_step', asks: 'codex', input: { summary: 'Done.' }, refused: true },
+          // Althar's, but a reviewer's: its server has none for a lead.
+          { call: 'report_review', asks: 'codex', input: { verdict: 'pass', summary: 'Fine.' }, refused: true },
         ],
         // Told why, as Codex's answer to a refusal says nothing of it.
         [{ say: 'I wait for it.' }],
@@ -298,11 +300,15 @@ describe('a lead’s helpers', () => {
         (count) => count === 2,
       )
       const decided = yield* sql<{ title: string; outcome: string; reason: string | null }>`
-        SELECT r.title, d.outcome, d.reason FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id`
+        SELECT r.title, d.outcome, d.reason FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id ORDER BY d.decided_at, d.rowid`
       assert.deepStrictEqual(
         decided.map(({ title, outcome }) => [title, outcome.startsWith('allow')]),
-        [['althar: finish_step', false]],
+        [
+          ['althar: finish_step', false],
+          ['althar: report_review', false],
+        ],
       )
+      assert.strictEqual(decided[1]?.reason, 'Althar has no tool called report_review.')
       assert.include(decided[0]?.reason ?? '', 'Your helpers are still at work: "Look"')
       assert.include(agent.given[1]?.prompt ?? '', 'Your helpers are still at work: "Look"')
       played(agent)

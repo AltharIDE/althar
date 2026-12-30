@@ -238,14 +238,24 @@ const FROM_ALTHAR: ReadonlyArray<string> = ['sdk', 'dynamic']
 export const fromAlthar = (source: unknown): boolean => typeof source === 'string' && FROM_ALTHAR.includes(source)
 
 /**
- * The tool of Althar's own server a permission request asks for, by its name there, which a role that only
- * reads may call: only where everything the bridge can say agrees. `call` is the call the request is about, as
- * the bridge named it (`namedCall`, on the request or on the tool call it follows); `meta`, the `_meta` of the
- * request's own tool call; `offered`, whether Althar offered the session a tool of that name, without which it is none.
+ * The tool a permission request asks Althar's own server for, whether the server has one of that name for the session or not:
+ * only where everything the bridge can say agrees. `call` is the call the request is about, as the bridge named it
+ * (`namedCall`, on the request or on the tool call it follows); `meta`, the `_meta` of the request's own tool call.
  *
  * Claude Code's request says the server that serves the tool, by its name as written and by where its definition came
  * from (`mcpServer`, Agent SDK 0.3.274): Althar's is the one of its name that the session was started with. A request
  * that doesn't say is none of Althar's.
+ */
+export const askedOfAlthar = (call: McpCall | undefined, meta: unknown, names: ToolNames | undefined): string | undefined => {
+  if (names === undefined || call?.server !== ALTHAR) return undefined
+  if (names !== 'meta') return call.tool
+  const server = serverSaid(meta)
+  return server?.['name'] === ALTHAR && fromAlthar(server['source']) ? call.tool : undefined
+}
+
+/**
+ * The tool of Althar's own a permission request asks for, by its name there, which a role that only reads may call: one asked
+ * of Althar's server (`askedOfAlthar`), where Althar offered the session a tool of that name (`offered`).
  */
 export const ownToolAsked = (
   call: McpCall | undefined,
@@ -253,9 +263,6 @@ export const ownToolAsked = (
   names: ToolNames | undefined,
   offered: (tool: string) => boolean,
 ): string | undefined => {
-  const tool = ownToolOf(call)
-  if (tool === undefined || names === undefined || !offered(tool)) return undefined
-  if (names !== 'meta') return tool
-  const server = serverSaid(meta)
-  return server?.['name'] === ALTHAR && fromAlthar(server['source']) ? tool : undefined
+  const tool = askedOfAlthar(call, meta, names)
+  return tool !== undefined && OWN_TOOL.test(tool) && offered(tool) ? tool : undefined
 }

@@ -947,15 +947,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
             onPermission: (request) =>
               Effect.gen(function* () {
-                // A tool of Althar's this session's guards refuse it now is refused here too, in their words, whatever its role
-                // and whatever is allowed. It stays a server's tool, so it isn't read as the file or the command it is said to be.
-                const { althar, ...asked } =
+                // A tool of Althar's this session's guards refuse it now, or its role has none of, is refused here too, in its
+                // server's words, whatever its role and whatever is allowed. It stays a server's tool, so it isn't read as the file or the command it is said to be.
+                const { althar, unoffered, ...asked } =
                   activeWorker === undefined || localRoot === undefined ? request : onWorkspace(request, activeWorker.path, localRoot)
-                if (althar === undefined) return yield* permissions.decide(held, asked)
-                const refused = yield* tools.refusal(althar)
-                return yield* refused === null
+                const tool = althar ?? unoffered
+                if (tool === undefined) return yield* permissions.decide(held, asked)
+                const refused = yield* tools.refusal(tool)
+                return yield* refused === null && althar !== undefined
                   ? permissions.decide(held, { ...asked, althar })
-                  : permissions.decide(held, { ...asked, mcp: { server: 'althar', tool: althar } }, refused)
+                  : permissions.decide(held, { ...asked, mcp: { server: 'althar', tool } }, refused ?? undefined)
               }),
             offersTool: tools.offers,
             permissions: definition.permissions,

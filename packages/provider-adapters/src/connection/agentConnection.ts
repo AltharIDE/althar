@@ -35,7 +35,7 @@ import {
   type SaidAs,
   streams,
 } from '../servers/callSaid'
-import { altharToolOf, type McpCall, ownToolAsked, type ToolNames, UNKNOWN_SERVER } from '../servers/mcpCalls'
+import { altharToolOf, askedOfAlthar, type McpCall, ownToolAsked, type ToolNames, UNKNOWN_SERVER } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -128,6 +128,11 @@ export interface PermissionRequest {
    * or its input.
    */
   readonly althar?: string
+  /**
+   * The tool it asks Althar's own server for, by the same word of the bridge's, where Althar offered the session none of that
+   * name: it is none of Althar's own (`mcp` says it too), which no role may call, as the server would refuse it.
+   */
+  readonly unoffered?: string
 }
 
 /**
@@ -446,15 +451,18 @@ const whoseTool = (
   heard: CallSaid,
   names: ToolNames | undefined,
   offered: (tool: string) => boolean,
-): Pick<PermissionRequest, 'althar' | 'mcp' | 'claimed' | 'serverFrom'> => {
+): Pick<PermissionRequest, 'althar' | 'unoffered' | 'mcp' | 'claimed' | 'serverFrom'> => {
   const own = heard.changed !== true && heard.named === true
-  const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
+  const meta = { claudeCode: { mcpServer: heard.server } }
+  const althar = own ? ownToolAsked(heard.call, meta, names, offered) : undefined
   if (althar !== undefined) return { althar }
+  const unoffered = own ? askedOfAlthar(heard.call, meta, names) : undefined
   // One that only reads as Althar's own, in any case, is held as a call to anyone's server, never as no call.
   const mcp = heard.call ?? markedOnly(heard)
   if (mcp === undefined) return {}
   return {
     mcp,
+    ...(unoffered === undefined ? {} : { unoffered }),
     ...(heard.named === true ? {} : { claimed: true as const }),
     ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}),
   }
@@ -628,9 +636,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const streamed = !asks && streams(names)
       const whose = whoseTool(heard, names, offered)
       const served = whose.althar !== undefined || whose.mcp !== undefined
-      const replaced = ({ kind, rawInput, paths, althar, mcp, claimed, serverFrom }: PermissionRequest) =>
+      const replaced = ({ kind, rawInput, paths, althar, unoffered, mcp, claimed, serverFrom }: PermissionRequest) =>
         (own.kind != null && kindOf(own.kind) !== kind) ||
         whose.althar !== althar ||
+        whose.unoffered !== unoffered ||
         whose.serverFrom !== serverFrom ||
         whose.claimed !== claimed ||
         whose.mcp?.server !== mcp?.server ||

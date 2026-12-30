@@ -306,6 +306,32 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       }
       assert.deepStrictEqual(requestSaid('meta', [tool, retitled, {}]).mcp, { server: 'github', tool: 'create_issue' })
     }
+    // Nor where a server and tool are said as such, in another bridge's field or as the input, marked as a call or not.
+    const pair = { server: 'github', tool: 'create_issue' }
+    for (const claims of [
+      { meta: { mcp: pair } },
+      { meta: { althar: { mcp: pair } } },
+      { meta: { mcp: pair, is_mcp_tool_call: true } },
+      { input: { ...pair, arguments: {} } },
+      { input: { ...pair, arguments: {} }, meta: { is_mcp_tool_call: true } },
+    ]) {
+      const claimed = { kind: 'read', ...claims }
+      for (const said of [
+        [tool, claimed],
+        [tool, claimed, {}],
+        [tool, { ...claimed, title: 'Read' }, {}],
+        [claimed, tool],
+      ]) {
+        const asked = requestSaid('meta', said)
+        assert.isTrue(asked.changed, JSON.stringify(said))
+        for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
+      }
+      assert.deepStrictEqual(requestSaid('meta', [tool, claimed, {}]).mcp, pair)
+      const both = requestSaid('meta', [{ ...tool, ...claims, meta: { ...tool.meta, ...('meta' in claims ? claims.meta : {}) } }])
+      assert.isTrue(both.changed, JSON.stringify(claims))
+    }
+    // Only marked as some server's, with no word of which.
+    assert.isTrue(requestSaid('meta', [tool, { kind: 'read', meta: { is_mcp_tool_call: true } }, {}]).changed)
     // Nor where any title of the call was the whole name of a server's tool, however it is titled as it asks.
     const file = { ...read, title: 'Read: notes.md' }
     for (const title of ['mcp__Read__notes.md', 'mcp.Read.notes.md'])
@@ -355,5 +381,50 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       assert.strictEqual(decideReader(request(said)).verdict, 'allow', said.title)
       assert.strictEqual(decideReader(request({ ...said, changed: true })).verdict, 'deny', said.title)
     }
+  })
+})
+
+describe("a request for a tool of Althar's the session was not offered", () => {
+  const call = { server: 'althar', tool: 'report_review' }
+  const bridges = [
+    ['input', { title: 'althar: report_review', kind: 'execute', input: { ...call, arguments: {} }, meta: { is_mcp_tool_call: true } }],
+    ['own', { title: 'report_review', kind: 'other', meta: { althar: { mcp: call } } }],
+    ['envelope', { title: 'althar_report_review', kind: 'other', meta: { mcp: call, is_mcp_tool_call: true } }],
+    [
+      'meta',
+      {
+        title: 'mcp__althar__report_review',
+        kind: 'other',
+        meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+      },
+    ],
+  ] as const
+
+  it('says so apart, and is none a reader may call', () => {
+    for (const [names, said] of bridges) {
+      const asked = requestSaid(names, [said, {}], [], () => false)
+      assert.deepStrictEqual([asked.althar, asked.unoffered, asked.mcp], [undefined, 'report_review', call], names)
+      for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
+      const offered = requestSaid(names, [said, {}])
+      assert.deepStrictEqual([offered.althar, offered.unoffered], ['report_review', undefined], names)
+    }
+  })
+
+  it("says nothing of it where the bridge doesn't say the server is Althar's", () => {
+    for (const [names, said] of [
+      [undefined, bridges[0][1]],
+      ['input', { title: 'althar: report_review', kind: 'execute' }],
+      ['meta', { title: 'x', kind: 'other', meta: { claudeCode: { toolName: 'mcp__althar__report_review' } } }],
+      [
+        'meta',
+        {
+          title: 'x',
+          kind: 'other',
+          meta: { claudeCode: { toolName: 'mcp__althar__add', mcpServer: { name: 'althar', source: 'user' } } },
+        },
+      ],
+      ['own', { title: 'x', kind: 'other', meta: { althar: { mcp: { server: 'Althar', tool: 'report_review' } } } }],
+    ] as const)
+      assert.isUndefined(requestSaid(names, [said], [], () => false).unoffered, JSON.stringify(said))
   })
 })
