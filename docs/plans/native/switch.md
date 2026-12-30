@@ -16,23 +16,29 @@ update to the native app needs, so it isn't the last Electron version. Below, th
 
 ## 1. Main takes the native app
 
-**In two pull requests, of one commit each:** the squash would else carry the messages of 3,200 commits, 700 KB.
-`node apps/native/scripts/landing.ts` makes both branches here from the port's, again whenever it or main moves, and pushes nothing.
+**In three pull requests, of one commit each:** the squash would else carry the messages of 3,200 commits, 700 KB.
+`node apps/native/scripts/landing.ts` makes the three branches here from the port's, again whenever it or main moves, and
+pushes nothing.
 
-1. **`land/shared`,** on main: what the native app shares with the Electron app, some 550 files, so every check sees each of them.
-   Tried on main as it is: it installs from the lockfile, nothing fails in lint, types, the measures or CI's scripts, and the desktop
-   app's 5,014 tests pass, its coverage over its gate. The rest of it is what `post-merge` ran on the port's branch.
-2. **`land/native`,** on that: `apps/native`, its workflows, `release.yml`, which reads there which app goes out, and six tests that
-   open its files. Some 3,700 files, and the tree is the port's own.
+1. **`land/shared`,** on main: what the native app shares with the Electron app, some 1,100 files, so every check sees each
+   of them. It installs from the lockfile, `cargo metadata --locked` takes its Cargo files, and the measures and CI's
+   scripts' tests pass.
+2. **`land/native`,** on that: `apps/native`, its workflows, `release.yml`, which reads there which app goes out, and the
+   tests that open its files. Some 3,900 files.
+3. **`land/runtime`,** on that: the runtime in Rust (`apps/runtime`), `packages/runtime-conformance`, `runtime.yml`, and the
+   tests, scripts and configs that open them. Some 1,900 files, and the tree is the port's own.
 
-Not the app first: `native.yml` runs on any pull request with `apps/native` in it, and drives the app through the shared half. No release
-is cut between the two.
+Not the app first: `native.yml` runs on any pull request with `apps/native` in it, and drives the app through the shared half.
+No release is cut between the first two. The runtime comes last, as neither needs it, and the first two are made to stand
+without it: the root `Cargo.toml` and `Cargo.lock`, `bun.lock` and the scripts name nothing that isn't there.
 
-In one, #1617 changes some 4,250 files, and GitHub starts no workflow for files past the first 3,000: `harness`, `ui`, `host`, `site`,
-`brand` and `report` last ran on it on 22 December, and the gate on a pull request, which reads the same list, wouldn't miss them. The
-merge queue reads git and would run them, then for the first time. `gh workflow run post-merge.yml --ref <branch>` runs it all before.
+GitHub starts no workflow for a pull request's files past its first 3,000. In one, #1617 changes some 6,900, and in two,
+`land/shared` had 3,015. Some workflows' last runs on it are old for that, and the gate on a pull request, which reads the
+same list, wouldn't miss them; the merge queue reads git and would run them, then for the first time. `land/native` is past
+them too, which is let be: GitHub lists files by path, so its workflows have started well before. `gh workflow run
+post-merge.yml --ref <branch>` runs it all before.
 
-**By hand:** the review and the merge. **After it:** `native-generated` runs on each merge, and the packages, the budget and the web
+**By hand:** the reviews and the merges. **After them:** `native-generated` runs on each merge, and the packages, the budget and the web
 content each Sunday. `release.json` names no version, so a release stays Electron's.
 
 ## 2. The last Electron release, 0.14.0
@@ -195,7 +201,7 @@ As of 27 December ([the hand-off](handoff.md) has it beside everything else):
 
 | Before | What | Who |
 | --- | --- | --- |
-| 1 | The two pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at 7cd7458e1 (run 51737292616) | the lead, then the owner |
+| 1 | The three pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at 7cd7458e1 (run 51737292616) | the lead, then the owner |
 | 2 | `release/0.13`, which isn't cut; 0.14.0's notes and release | the owner |
 | 2 | Whether the Electron app goes on shipping the GLSL grammar, whose project states no licence; the native one leaves it out, so a shader in a C++ string has no colours | the owner |
 | 3 | A whole `native.yml`, `native-package`, `native-web` and `native-budget` on the commit to be tagged. All four last passed whole on the branch at a00e092ae, on 27 December (runs 52094354483, 52094359217, 52094361512 and 52094356898), and `native-package` again at 65615618c (52145366214) and `native` at 807f4b45c (52159198204), with the last mends | whoever tags it |

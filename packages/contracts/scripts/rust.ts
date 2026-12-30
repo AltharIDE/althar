@@ -1296,8 +1296,12 @@ ${tableEntries.join('\n')}
 
 const check = process.argv.includes('--check')
 const wanted = new Map([...files].map(([file, text]) => [join(generated, file), text]))
-wanted.set(methodsFile, methodsRust)
-wanted.set(testTable, table)
+// The native app's two, where the app is: it comes to main after this (apps/native/scripts/landing.ts).
+const app = existsSync(native)
+if (app) {
+  wanted.set(methodsFile, methodsRust)
+  wanted.set(testTable, table)
+}
 const stale: Array<string> = []
 for (const [path, text] of wanted) {
   const now = existsSync(path) ? readFileSync(path, 'utf8') : undefined
@@ -1313,7 +1317,7 @@ if (check) {
   }
 } else {
   mkdirSync(generated, { recursive: true })
-  mkdirSync(join(native, 'tests/support'), { recursive: true })
+  if (app) mkdirSync(join(native, 'tests/support'), { recursive: true })
   for (const file of extra) rmSync(join(generated, file))
   for (const path of stale) writeFileSync(path, wanted.get(path)!)
 }
