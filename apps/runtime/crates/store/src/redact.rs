@@ -22,6 +22,7 @@ fn pattern(written: &str) -> Option<Regex> {
 /// a provider's token, a URL's key, and its user and password.
 ///
 /// Each with its value named where the shape alone doesn't say it is one: a word may follow `Basic`, and start as a key does.
+/// What a header's value starts after is named too: the header's name, or a quote.
 static SHAPED: LazyLock<[(Option<Regex>, &str); 6]> = LazyLock::new(|| {
     [
         (
@@ -33,11 +34,15 @@ static SHAPED: LazyLock<[(Option<Regex>, &str); 6]> = LazyLock::new(|| {
         ),
         (
             pattern(concat!(
-                r"(?-u:\b)((?i-u:Bearer|Basic))[",
+                r##"(?<before>(?i-u:authorization|[-_](?:auth|token))\\?["'`]?["##,
+                space!(),
+                r"]*[:=][",
+                space!(),
+                r##"]*\\?["'`]?|["'`])?(?-u:\b)(?<how>(?i-u:Bearer|Basic))["##,
                 space!(),
                 r"]+(?<value>[A-Za-z0-9+/_.=-]+)"
             )),
-            "$1 [REDACTED]",
+            "$before$how [REDACTED]",
         ),
         (
             pattern(r"(?-u:\b)(?<value>sk-[A-Za-z0-9_-]{8,})"),
@@ -134,18 +139,56 @@ fn is_name(character: char) -> bool {
 /// Only what has a credential's own shape, taken out: for words Althar wrote itself, which name files and lines
 /// (`passwd:1`) as [`redact`]'s `name: value` would misread.
 pub fn redact_credentials(text: &str) -> String {
-    without_shaped(text, |_| true)
+    without_shaped(text, |_, _| true)
 }
 
-/// The same of words people read as they were written, as a pull request's description: `basic checks`, `?token=…` and a
-/// class named `sk-loading` stay. Only what follows them that is long and has a digit, as a credential is, is taken out.
+/// The same of words people read as they were written, as a pull request's title and description: `basic checks`, `?token=…`
+/// and a class named `sk-loading` stay. Only what follows them that is long and has a digit, as a credential is, is taken out;
+/// after `basic` and `bearer`, words that may come before any others, only one a header holds, or that names no file.
 pub fn redact_in_prose(text: &str) -> String {
-    let is_one =
-        |value: &str| value.len() >= 16 && value.contains(|one: char| one.is_ascii_digit());
-    without_shaped(text, is_one)
+    without_shaped(text, |value, before| match before {
+        None => is_secret(value),
+        Some(before) => bears(value, before),
+    })
 }
 
-fn without_shaped(text: &str, is_one: impl Fn(&str) -> bool) -> String {
+fn is_secret(value: &str) -> bool {
+    value.len() >= 16 && value.contains(|one: char| one.is_ascii_digit())
+}
+
+/// Whether what follows `Basic` or `Bearer` is a credential, by what stands before them and what it looks like.
+fn bears(value: &str, before: &str) -> bool {
+    // By a header's name, all but a word that stands for one, as `Authorization: Bearer token` says how it is sent.
+    if before.contains([':', '=']) {
+        let plain = |one: char| one.is_ascii_lowercase() || matches!(one, '.' | '-');
+        return value.len() >= 16 || !value.chars().all(plain);
+    }
+    is_secret(value) && (!before.is_empty() || !names_file(value))
+}
+
+/// Whether a value reads as a file's path or name, or words joined as one is (`tests/e2e/login.spec.ts`): mostly letters, in
+/// parts, which go on as they began. What is encoded or made at random goes from small letters to capitals and digits all
+/// along.
+fn names_file(value: &str) -> bool {
+    let parts = value.split(['/', '.', '_', '-']);
+    let parts = parts.filter(|part| !part.is_empty()).count();
+    let letters = value.bytes().filter(u8::is_ascii_alphabetic).count();
+    let turns = value.bytes().zip(value.bytes().skip(1));
+    let turns = turns.filter(|(one, next)| match one {
+        b'a'..=b'z' => next.is_ascii_uppercase() || next.is_ascii_digit(),
+        b'A'..=b'Z' => next.is_ascii_digit(),
+        b'0'..=b'9' => next.is_ascii_alphabetic(),
+        _ => false,
+    });
+    !value.contains(['+', '='])
+        && parts > 1
+        && letters * 2 > value.len()
+        && turns.count() * 4 < value.len()
+}
+
+/// `text` without what has a credential's shape; where that alone doesn't say so, only a value `is_one` takes for one, given
+/// with what stands before it, where that says something.
+fn without_shaped(text: &str, is_one: impl Fn(&str, Option<&str>) -> bool) -> String {
     let mut said = text.to_owned();
     for (shape, stands) in SHAPED.iter() {
         let Some(shape) = shape else {
@@ -153,8 +196,11 @@ fn without_shaped(text: &str, is_one: impl Fn(&str) -> bool) -> String {
         };
         let taken = |found: &Captures<'_>| {
             let mut out = String::new();
+            // One that may be borne has a scheme, whether or not anything stands before it.
+            let how = found.name("how");
+            let before = how.map(|_| found.name("before").map_or("", |before| before.as_str()));
             match found.name("value") {
-                Some(value) if !is_one(value.as_str()) => out.push_str(&found[0]),
+                Some(value) if !is_one(value.as_str(), before) => out.push_str(&found[0]),
                 _ => found.expand(stands, &mut out),
             }
             out

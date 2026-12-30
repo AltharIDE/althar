@@ -3,6 +3,7 @@
 //! issues it is for, and who opened it.
 
 use althar_kit::js::{is_space, patterns, trim};
+use althar_rt_store::redact::redact_in_prose;
 
 use super::credit::credit_line;
 use super::said_words::name_in_line;
@@ -164,14 +165,14 @@ fn without_key<'a>(words: &'a str, key: &str) -> &'a str {
     }
 }
 
-/// The words given for a pull request's title, as its task's title too: on one line, without an agent's credit, and without
-/// what Althar puts in front by the project's naming (the issue's key, `After #12:`), so it isn't there twice. Empty where
-/// nothing is left.
+/// The words given for a pull request's title, as its task's title too: on one line, without an agent's credit or what
+/// looks like a credential, and without what Althar puts in front by the project's naming (the issue's key, `After #12:`), so it
+/// isn't there twice. Empty where nothing is left.
 pub fn title_words(text: &str, agents: &[String], key: Option<&str>) -> String {
     let lines: Vec<_> = (text.split('\n'))
         .filter(|line| !credit_line(line, agents))
         .collect();
-    let mut words = trim(&SPACES.replace_all(&lines.join(" "), " ")).to_owned();
+    let mut words = redact_in_prose(trim(&SPACES.replace_all(&lines.join(" "), " ")));
     loop {
         let mut less = AFTER.without_first(&words);
         if let Some(key) = key {

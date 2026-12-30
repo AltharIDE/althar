@@ -314,6 +314,24 @@ async fn after_a_merge_the_next_has_only_what_came_after_on_a_branch_from_main_a
 }
 
 #[tokio::test]
+async fn no_part_of_what_a_pull_request_says_goes_out_with_a_credential() {
+    let on = Ready::new().await;
+    let made_up = "made-up-4-a-test-".repeat(2);
+    let set = format!("UPDATE tasks SET title = 'Round up, not sk-{made_up}'");
+    on.stage.run(&set);
+    on.open().await.unwrap();
+    on.merges(2).await;
+    on.commits("c.txt", &format!("Send `Bearer {made_up}` on"));
+    on.open().await.unwrap();
+    let opened = on.opened();
+    assert_eq!(opened[0].title, "Round up, not [REDACTED]");
+    assert_eq!(opened[1].title, "After #2: Round up, not [REDACTED]");
+    // What it says of itself is made of its commits.
+    let said = &opened[1].body;
+    assert!(said.contains("Send `Bearer [REDACTED]` on"), "{said}");
+}
+
+#[tokio::test]
 async fn after_a_close_the_next_is_the_branch_as_it_is() {
     let on = Ready::new().await;
     on.open().await.unwrap();
