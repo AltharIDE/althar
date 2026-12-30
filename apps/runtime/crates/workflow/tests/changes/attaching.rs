@@ -517,3 +517,31 @@ async fn nothing_goes_onto_a_branch_others_build_on_but_by_the_person_s_push() {
         assert_eq!(on.there(THEIRS), ours);
     }
 }
+
+#[tokio::test]
+async fn a_fork_s_own_default_branch_is_what_was_offered_and_a_protected_one_of_it_isn_t() {
+    for protected in [false, true] {
+        let on = beside_a_fork().await;
+        let (fork, listing) = (["you", "api"], FakeListing::default());
+        on.stage.host.add_repository_as(&fork, THEIRS, listing);
+        git(&on.work, &["remote", "rename", "origin", "upstream"]);
+        let origin = "https://github.com/you/api.git";
+        git(&on.work, &["remote", "add", "origin", origin]);
+        on.stage
+            .run("UPDATE repository_bindings SET change_target = 'upstream'");
+        let on = at_its_end_on(on, "3").await;
+        if protected {
+            on.stage.host.protect(THEIRS);
+        }
+        let there = || head(&on.root.path().join("fork.git"), THEIRS);
+        let before = there();
+        match (ends(&on, TaskEnd::Draft).await, protected) {
+            (Ok(_), false) => assert_eq!(there(), head(&on.work, "HEAD")),
+            (Err(Failed::Refused(why)), true) => {
+                assert_eq!(why, ONLY_THEIRS.replace("#2", "#3"));
+                assert_eq!(there(), before);
+            }
+            (other, _) => panic!("{protected}: {other:?}"),
+        }
+    }
+}

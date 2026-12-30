@@ -281,7 +281,7 @@ impl Listening {
         };
         let to = host.push_target(&its_own).await;
         let to = git_target(to.map_err(host_said)?);
-        let guarded = others_build_on(host.as_ref(), &its_own, &now.source).await;
+        let guarded = others_build_on(host.as_ref(), &repository.path, &its_own, &now.source).await;
         let guarded = guarded.map_err(host_said)?;
         // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
         let tip = self.fetched(&row, (&to, contributors), &now.source).await;

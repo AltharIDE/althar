@@ -19,6 +19,7 @@ use althar_rt_store::{ActError, ReadError};
 use super::ending::Over;
 use super::records::{Attempt, Run, attempt_state};
 use super::standing::Stood;
+use super::unread::is_away;
 use crate::changes::Inner;
 use crate::changes::pushed::sent_to;
 use crate::changes::reaching::Reached;
@@ -62,7 +63,13 @@ fn is_rerouted(failed: &Failed) -> bool {
     matches!(**code, ErrorCode::ShipRefused { why: NotShipping })
 }
 
-/// Its host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+/// Whether its host didn't answer as it was to merge, so it may have merged or not: the next look says which.
+fn is_unanswered(failed: &Failed) -> bool {
+    let uncertain = matches!(failed, Failed::Act(ActError::Refused(code)) if matches!(**code, ErrorCode::OutwardUncertain));
+    uncertain || is_away(failed)
+}
+
+/// Its host's plain no, or a head that moved as it merged: a denial is said as it is.
 fn is_plain_no(failed: &Failed) -> bool {
     match failed {
         Failed::Host(ConnectorFailed { reason, .. }) => *reason == Reason::Rejected,
@@ -282,6 +289,7 @@ impl Inner {
         if !matches!(going, Ok(Going::Waits)) {
             self.ships.refused().remove(&key);
             self.ships.unseen().remove(&key);
+            self.ships.unanswered().remove(&key);
         }
         going
     }
@@ -391,6 +399,24 @@ impl Inner {
             self.cut()?;
             if is_rerouted(&failed) {
                 return Ok(Going::Rerouted);
+            }
+            if is_unanswered(&failed) {
+                let (since, first) = {
+                    let mut unanswered = self.ships.unanswered();
+                    let first = !unanswered.contains_key(key);
+                    (*unanswered.entry(key.to_owned()).or_insert(at), first)
+                };
+                if ((at - since) as f64) < listening.every * CHECKS_START_WITHIN {
+                    tracing::warn!(error = %failed, "A Ship’s merge had no answer: it is looked at again");
+                    if first {
+                        let name = on.seen.name();
+                        let said = format!(
+                            "{name}’s host didn’t answer as it was to merge, so Althar looks again."
+                        );
+                        self.note(run, "info", said).await?;
+                    }
+                    return Ok(Going::Waits);
+                }
             }
             // Refused outright while checks it is held to run or haven't started, it waits on them after all; refused as they turned
             // green, before it read them again, it is sent once more.

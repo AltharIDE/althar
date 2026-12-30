@@ -643,15 +643,25 @@ export const lastRerunAt = (rows: ReadonlyArray<{ readonly at: string; readonly 
 export type PushedBy = 'person' | 'althar' | 'ship' | 'lead'
 
 /**
- * Whether only the person's own Push goes to a pull request's branch, `onto` on `own`: what others build on, as the branch a
- * task was attached to can be, its repository's default (develop, into main) or one its host protects.
+ * Whether a pull request into `into`, from `branch` of `own`, is from its own repository's default branch: a fork's is what its
+ * author offered.
  */
-export const isGuarded = (snapshot: Snapshot, onto: string, own: { readonly defaultBranch: string }) =>
-  snapshot.guarded === true || onto === own.defaultBranch
+const isItsDefault = (into: ReadonlyArray<string>, own: Pick<Repository, 'path' | 'defaultBranch'>, branch: string) =>
+  branch === own.defaultBranch && samePath(own.path, into)
 
-/** Whether a branch is its repository's default, or one its host protects: one that is gone is neither. */
-export const othersBuildOn = (host: CodeHost, own: Repository, branch: string) =>
-  branch === own.defaultBranch
+/**
+ * Whether only the person's own Push goes to a pull request's branch, `onto` on `own`: what others build on, as the branch a
+ * task was attached to can be, its own repository's default (develop, into main) or one its host protects.
+ */
+export const isGuarded = (snapshot: Snapshot, onto: string, own: Pick<Repository, 'path' | 'defaultBranch'>) =>
+  snapshot.guarded === true || isItsDefault(snapshot.repository, own, onto)
+
+/**
+ * Whether others build on the branch a pull request is from: its own repository's default, or one its host protects, in a fork
+ * too. One that is gone is neither.
+ */
+export const othersBuildOn = (host: CodeHost, into: ReadonlyArray<string>, own: Repository, branch: string) =>
+  isItsDefault(into, own, branch)
     ? Effect.succeed(true)
     : host.isProtected === undefined
       ? Effect.succeed(false)
@@ -665,7 +675,7 @@ export const othersBuildOn = (host: CodeHost, own: Repository, branch: string) =
 export const guardedNow = (snapshot: Snapshot, onto: string, own: Repository, host: CodeHost) =>
   isGuarded(snapshot, onto, own) || snapshot.attached !== true
     ? Effect.succeed(isGuarded(snapshot, onto, own))
-    : othersBuildOn(host, own, onto)
+    : othersBuildOn(host, snapshot.repository, own, onto)
 
 /** One of a task's pull requests, the folder its work is in, and where that goes. */
 export interface PushingTo {

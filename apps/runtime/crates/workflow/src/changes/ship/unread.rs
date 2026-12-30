@@ -21,7 +21,7 @@ struct Known {
 }
 
 /// Whether its host didn't answer, or won't for a while, rather than say no.
-fn is_away(failed: &Failed) -> bool {
+pub(super) fn is_away(failed: &Failed) -> bool {
     matches!(failed, Failed::Host(failed) if matches!(failed.reason, Reason::Unreachable | Reason::RateLimited))
 }
 

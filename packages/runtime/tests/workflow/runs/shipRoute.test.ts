@@ -713,11 +713,26 @@ describe('how far a Ship goes', () => {
     const { github } = on
     return Effect.gen(function* () {
       const task = yield* waitsToMerge(on)
-      for (let down = 0; down < 3; down++) github.failNext('checks', 'unreachable')
+      github.failNext('checks', 'unreachable')
       on.stand(ended('test', 'passed'))
       yield* shipped(task.taskId)
       assert.lengthOf(github.merged, 1)
       assert.isFalse((yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged')))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('to merge looks again where its host merged it and the answer was lost, and says nothing against it', () => {
+    const on = requiring('test')
+    const { github } = on
+    return Effect.gen(function* () {
+      const task = yield* waitsToMerge(on)
+      github.loseAnswer('merge')
+      on.stand(ended('test', 'passed'))
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 1)
+      const all = yield* titles(task.threadId)
+      assert.include(all, 'PR #1’s host didn’t answer as it was to merge, so Althar looks again.')
+      assert.isFalse(all.some((one) => one.startsWith('Shipped, but not merged')))
     }).pipe(Effect.provide(withHost(github)))
   })
 

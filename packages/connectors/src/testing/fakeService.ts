@@ -364,8 +364,8 @@ export interface FakeControls {
     status?: number,
     said?: { readonly message?: string; readonly after?: number; readonly undone?: boolean },
   ): void
-  /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: `openChange` so far. */
-  loseAnswer(method: 'openChange'): void
+  /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: these two so far. */
+  loseAnswer(method: 'openChange' | 'merge'): void
   /** Every change opened, with every comment on it, Althar's included. */
   readonly changes: ReadonlyArray<ChangeRequest>
   /** The ids of the checks Althar ran again, in order. */
@@ -971,7 +971,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         }
         mergesAsked.push({ number: change.number, how: 'merge', method, head: change.headSha })
         if (!landsLater) land(change.number)
-        return Effect.succeed(changeNumbered(change.number))
+        return answered('merge', changeNumbered(change.number))
       }),
     ...(product === 'github'
       ? {

@@ -417,6 +417,72 @@ async fn a_host_that_is_down_is_waited_for_and_then_said() {
     assert_eq!(on.times(), 1, "{:?}", on.lines());
 }
 
+const UNANSWERED: &str = "PR #2’s host didn’t answer as it was to merge, so Althar looks again.";
+
+/// One whose checks passed, whose host fails as it is to merge.
+async fn unanswered(reason: Reason) -> Ready {
+    let on = requires().await;
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.stage
+        .host
+        .fail_next("merge", reason, FakeFailure::default());
+    on.ship("merge").await.unwrap();
+    assert_eq!(on.lines(), [UNANSWERED]);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    on
+}
+
+#[tokio::test]
+async fn a_merge_its_host_didn_t_answer_is_looked_at_again_and_never_sent_while_it_may_still_land()
+{
+    // It went through.
+    let on = unanswered(Reason::Unreachable).await;
+    on.stage.host.merge_by_hand(2);
+    on.looks_at_its_merge().await;
+    assert_eq!(on.lines(), [UNANSWERED]);
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    assert_eq!(on.times(), 0);
+
+    // It didn't: asked for again only once the first can't land any more.
+    let on = unanswered(Reason::Unreachable).await;
+    on.looks_at_its_merge().await;
+    assert_eq!(on.times(), 0);
+    let refused = on.reroutes("ready").await.unwrap_err();
+    assert!(is_refused(refused, ShipRefusal::Merging));
+    on.waits().await;
+    assert_eq!(on.times(), 0);
+    on.waits().await;
+    assert_eq!(on.times(), 1, "{:?}", on.lines());
+    assert_eq!(on.lines()[0], UNANSWERED);
+    assert!(!on.lines().iter().any(|line| line.contains("not merged")));
+}
+
+#[tokio::test]
+async fn a_merge_never_answered_is_said_once_ten_minutes_have_passed() {
+    let on = unanswered(Reason::Unreachable).await;
+    let down = || {
+        on.stage
+            .host
+            .fail_next("merge", Reason::Unreachable, FakeFailure::default());
+    };
+    for _ in 0..19 {
+        down();
+        on.waits().await;
+    }
+    assert_eq!(on.lines(), [UNANSWERED]);
+    down();
+    on.waits().await;
+    down();
+    on.waits().await;
+    let lines = on.lines();
+    assert!(
+        lines[1].starts_with("Shipped, but not merged: "),
+        "{lines:?}"
+    );
+    assert_eq!((lines.len(), on.times()), (2, 0));
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
 #[tokio::test]
 async fn what_someone_pushed_while_it_waited_isn_t_merged_for_it() {
     let on = requires().await;

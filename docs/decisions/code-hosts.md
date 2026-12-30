@@ -275,7 +275,9 @@ far as a push (a draft stays one, a new pull request opens as one), ready
 for review (an open draft is marked ready, a new one opens ready), or
 merged, once the checks main requires pass: a required check still running
 holds the merge, an optional one never does, and a failed one ends the Ship
-at ready with a line saying why. The route is the one the person chose for
+at ready with a line saying why. A host that doesn't answer is asked again
+for ten minutes, before the merge and after one sent whose answer was lost:
+it may have merged or not, and the next look says which. The route is the one the person chose for
 this Ship from Ship's chevron, else the task's own: the person's default
 (Make this my default), else its plan's review and its ending; no review
 where it has no reviewer, and no further than ready where main needs
@@ -349,11 +351,12 @@ on the repository a fork sends its pull requests to.
 - **Each push goes to the pull request's own branch** by its name on the
   host, whatever the task's branch is called here, as a plain push.
   Publishing opens nothing new for an attached pull request.
-- **One from a branch others build on**, its repository's default (develop,
+- **One from a branch others build on**, its own repository's default (develop,
   into main) or one its host protects, is attached all the same, but only
   the person's own Push goes there. A plan's end, a Ship, a lead's commits
   and the merge line's update each say so and leave it to them, and nothing
-  on it is held for a Ship.
+  on it is held for a Ship. A fork's own default branch is what its author
+  offered, so work goes there, unless the host protects it.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
 - **Where its work went upstream:** when a task's pull request on its fork

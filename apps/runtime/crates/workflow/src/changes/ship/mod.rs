@@ -43,6 +43,8 @@ pub(super) struct Ships {
     wakes: Mutex<HashMap<String, Arc<Queue<()>>>>,
     /// The pull requests, by run and address, whose host refused them while their checks ran: since when.
     refused: Mutex<HashMap<String, i64>>,
+    /// Those, by the same, whose host didn't answer as they were to merge: since when.
+    unanswered: Mutex<HashMap<String, i64>>,
     /// Those, by the same, that couldn't be looked at: since when, and the checks seen red on them.
     unseen: Mutex<HashMap<String, (i64, Vec<String>)>>,
 }
@@ -54,6 +56,12 @@ impl Ships {
 
     fn refused(&self) -> MutexGuard<'_, HashMap<String, i64>> {
         self.refused.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn unanswered(&self) -> MutexGuard<'_, HashMap<String, i64>> {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn unseen(&self) -> MutexGuard<'_, HashMap<String, (i64, Vec<String>)>> {
