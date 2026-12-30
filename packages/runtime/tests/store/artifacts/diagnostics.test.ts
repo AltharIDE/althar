@@ -121,4 +121,20 @@ describe('words people read as they were written', () => {
       'Sent `Bearer [REDACTED]`, [REDACTED] and /x?token=[REDACTED]&a=1 to https://[REDACTED]@host.test/x.',
     )
   })
+
+  it('keep a file’s name after basic or bearer, and lose what a header holds or what is encoded', () => {
+    const plain =
+      'auth: adds basic tests/e2e/login.spec.ts checks, bearer src/auth/BearerToken2.test.tsx and `Authorization: Bearer token`.'
+    assert.strictEqual(redactInProse(plain), plain)
+    const long = 'words-4-'.repeat(3)
+    for (const [text, said] of [
+      [`Authorization: Bearer ${long}`, 'Authorization: Bearer [REDACTED]'],
+      ['proxy-authorization=basic MADEup', 'proxy-authorization=basic [REDACTED]'],
+      [`{"authorization": "Basic ${long}"}`, '{"authorization": "Basic [REDACTED]"}'],
+      [`-H 'bearer ${long}'`, "-H 'bearer [REDACTED]'"],
+      ['by basic V29yZHM6bWFkZS11cC1mb3ItYS10ZXN0', 'by basic [REDACTED]'],
+      ['a bearer Wm9yZHM2.bWFkZS11/cC1mb3I_dGVz4dA', 'a bearer [REDACTED]'],
+    ] as const)
+      assert.strictEqual(redactInProse(text), said)
+  })
 })
