@@ -895,8 +895,8 @@
     "packages/runtime/tests/sessions/standIn.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
-      "owed": "Standing in for a step that stalled, and a planned lead out of usage as its step starts, come with the runs (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/steps.ts"],
+      "owed": "Standing in for a step that stalled comes with the runs (R4)."
     },
     "packages/runtime/tests/sessions/teamLead.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
@@ -1741,9 +1741,10 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/settings.ts",
         "packages/runtime-conformance/scenarios/reads.ts",
-        "packages/runtime-conformance/scenarios/plans.ts"
+        "packages/runtime-conformance/scenarios/plans.ts",
+        "packages/runtime-conformance/scenarios/steps.ts"
       ],
-      "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4); until then no agent of a task starts, and the places are held by the module's own tests."
+      "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4)."
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
