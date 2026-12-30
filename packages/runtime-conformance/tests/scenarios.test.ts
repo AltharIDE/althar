@@ -10,6 +10,7 @@ import { compare, owed, reference, report, run, servedOnly, underTest, within } 
  * to. ALTHAR_SCENARIO_TIMES runs each so many times, and ALTHAR_SCENARIOS_SERVED=1 only those whose calls the Rust
  * runtime serves (apps/runtime/owed.json): the others say it doesn't yet, and nothing of the two. One that starts on an
  * empty profile isn't among them either, as the Rust runtime opens only a profile a released Althar opened first.
+ * ALTHAR_SCENARIOS_PART=2/3 runs the second of three parts of them, so several machines share them.
  */
 
 const pair = [reference(), underTest()] as const
@@ -22,8 +23,17 @@ const those = () => {
   return opens.filter((scenario) => scenario.steps.every((step) => !('call' in step) || !missing.has(step.call)))
 }
 
+/** Every so-many-th scenario, so an area whose scenarios are long is shared among the parts. */
+const part = () => {
+  const said = process.env.ALTHAR_SCENARIOS_PART ?? '1/1'
+  const [at = 0, of = 0] = said.split('/').map(Number)
+  if (!(Number.isInteger(at) && Number.isInteger(of) && at >= 1 && at <= of))
+    throw new Error(`ALTHAR_SCENARIOS_PART is a part of so many, as 2/3, not ${said}`)
+  return those().filter((_, index) => index % of === at - 1)
+}
+
 describe(`${pair[0].name} and ${pair[1].name}`, () => {
-  for (const scenario of those())
+  for (const scenario of part())
     for (let time = 1; time <= times; time++)
       it.live(times === 1 ? scenario.name : `${scenario.name} (${time} of ${times})`, () =>
         Effect.gen(function* () {
