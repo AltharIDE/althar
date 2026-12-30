@@ -3,7 +3,9 @@
 
 use althar_connectors::products::info_of;
 use althar_git::redact::redacted;
-use althar_kit::errors::{ErrorCode as Code, MergeRefusal, OpenRefusal, PushRefusal, ShipRefusal};
+use althar_kit::errors::{
+    ChangeRefusedWhy, ErrorCode as Code, MergeRefusal, OpenRefusal, PushRefusal, ShipRefusal,
+};
 use althar_kit::js::patterns;
 use althar_rt_workflow::failed::{PushRefused, RefusedBy, SignInRefused};
 use althar_words::args::{Merge, Push};
@@ -127,6 +129,10 @@ pub fn code_words(code: &Code) -> Option<String> {
             };
             said.to_owned()
         }
+        Code::ChangeRefused {
+            why: ChangeRefusedWhy::QueueHeld,
+            ..
+        } => errors.work.change_refused.queue_held(),
         Code::CantMerge {
             why,
             into,

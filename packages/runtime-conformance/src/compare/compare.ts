@@ -68,9 +68,14 @@ export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray
   ].filter((difference) => !waived.some((let_) => let_(difference)))
 }
 
-/** Those of them where a scenario has the two compared: all of them, unless it says where (`Scenario.compared`). */
+/**
+ * Those of them where a scenario has the two compared: all of them, unless it says where (`Scenario.compared`). How often a row
+ * there was written is left out too, as a look beside it writes the same row.
+ */
 export const within = ({ compared }: Pick<Scenario, 'compared'>, differences: ReadonlyArray<Difference>): ReadonlyArray<Difference> =>
-  compared === undefined ? differences : differences.filter(({ at }) => compared.some((place) => at.startsWith(place)))
+  compared === undefined
+    ? differences
+    : differences.filter(({ at }) => compared.some((place) => at.startsWith(place)) && !at.endsWith(' › revision'))
 
 const SHOWN = 40
 

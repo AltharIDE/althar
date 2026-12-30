@@ -43,7 +43,6 @@ const checks = (number: number, state: 'running' | 'passed', at: string) =>
   }) as const
 const sweep = { do: 'advance', ms: 30_000 } as const
 const soon = { do: 'advance', ms: 1_000 } as const
-const thread = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
 
 /** What a Ship does and says, its host asked for what and how often: not when, beside it, what listens to the host looks. */
 const does = [
@@ -56,7 +55,7 @@ const does = [
   'decisions',
   'tasks',
 ]
-const compared = ['disk', ...does.map((table) => `database › ${table} `)]
+const compared = ['answers', 'disk', ...does.map((table) => `database › ${table} `)]
 
 /** Ship, how far it goes, and what a person says of one that is under way or couldn't go up. */
 export const shipping: ReadonlyArray<Scenario> = [
@@ -64,6 +63,7 @@ export const shipping: ReadonlyArray<Scenario> = [
     name: 'a task’s later commits shipped to its open pull request, and to the next one after it merged, and refused where nothing waits',
     seed: 'fresh',
     folders,
+    compared,
     steps: [
       ...opened,
       { call: 'Ship', with: goes('push'), refused: true },
@@ -80,7 +80,6 @@ export const shipping: ReadonlyArray<Scenario> = [
       { call: 'Ship', with: { ...goes('push'), change: 'nobody’s' }, refused: true },
       { call: 'Ship', with: goes('push') },
       soon,
-      thread,
       sweep,
     ],
   },
@@ -106,13 +105,13 @@ export const shipping: ReadonlyArray<Scenario> = [
       soon,
       checks(1, 'passed', 'three'),
       sweep,
-      thread,
     ],
   },
   {
     name: 'a Ship its host refused, tried again, and gone on without',
     seed: 'fresh',
     folders,
+    compared,
     steps: [
       ...opened,
       ...merged(1),
@@ -128,13 +127,13 @@ export const shipping: ReadonlyArray<Scenario> = [
       soon,
       { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'abandon' } } },
       soon,
-      thread,
     ],
   },
   {
     name: 'a pull request merged now with what waits here, at the head the person saw',
     seed: 'fresh',
     folders,
+    compared,
     steps: [
       ...opened,
       { byHand: commits('b.txt', 'two') },
@@ -144,7 +143,6 @@ export const shipping: ReadonlyArray<Scenario> = [
       { call: 'RefreshTask', with: task },
       { call: 'Merge', with: { ...task, head: '$two', how: 'now' } },
       soon,
-      thread,
     ],
   },
 ]
