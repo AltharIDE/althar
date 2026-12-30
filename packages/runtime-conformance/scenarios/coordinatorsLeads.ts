@@ -68,6 +68,8 @@ const noRun: Step = { beside: [{ refuses: 'INSERT', of: 'runs' }] }
 const runsAgain: Step = { beside: [{ takes: 'runs' }] }
 const noStart: Step = { beside: [{ refuses: 'UPDATE', of: 'task_plans' }] }
 const startsAgain: Step = { beside: [{ takes: 'task_plans' }] }
+const noPicture: Step = { beside: [{ refuses: 'INSERT', of: 'thread_items', when: "NEW.kind = 'artifact'" }] }
+const pictureAgain: Step = { beside: [{ takes: 'thread_items' }], during: true }
 
 const failed = { refused: true } as const
 
@@ -427,6 +429,19 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       said('Again.'),
       works,
     ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator cut off once its artifact had started, before its thread showed it: the same call shows it, once',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ ...artifact('Checkout statuses'), ...failed }, { say: 'It failed.' }],
+        [artifact('Checkout statuses'), artifact('Checkout statuses'), { say: 'It is being drawn.' }],
+      ],
+      lead: [atWork],
+    },
+    steps: [...opened, noPicture, said('Draw the checkout statuses.'), works, pictureAgain, during(said('Again.')), works],
     leftAtWork: true,
   },
 ]

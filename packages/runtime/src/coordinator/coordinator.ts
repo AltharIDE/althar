@@ -1761,6 +1761,31 @@ export class Coordinator extends Context.Service<
           return yield* oneAtATime(created.taskId, drawArtifact(access, asked, { created, lead, title }))
         })
 
+      /**
+       * The thread that started an artifact shows it, as its chat draws it and once it is drawn (ADR-104), once: under what the
+       * turn that called it says, rather than in one of its own.
+       */
+      const showArtifact = (access: ToolAccess, created: { readonly taskId: string; readonly threadId: string }, title: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [shown] = yield* sql<{ id: string }>`
+            SELECT id FROM thread_items WHERE thread_id = ${access.threadId} AND kind = 'artifact' AND subject_id = ${created.taskId} LIMIT 1`
+          if (shown !== undefined) return
+          const place = {
+            projectId: access.projectId as ProjectId,
+            threadId: access.threadId,
+            sessionId: access.sessionId,
+            ...(access.turnId == null ? {} : { deliveryId: access.turnId }),
+          }
+          yield* addItem(place, 'artifact', {
+            taskId: created.taskId,
+            threadId: created.threadId,
+            projectId: access.projectId,
+            title,
+            version: null,
+          })
+        })
+
       const drawArtifact = (
         access: ToolAccess,
         asked: typeof ArtifactAsked.Type,
@@ -1777,7 +1802,11 @@ export class Coordinator extends Context.Service<
         Effect.gen(function* () {
           const { state } = yield* taskOf(access, created.taskId)
           if (state === 'abandoned') return discardedBefore(title)
-          if (state !== 'draft') return `${title} is being drawn already, in its own chat.`
+          if (state !== 'draft') {
+            // Cut off once it had started, before its item was kept: the thread shows it from now.
+            yield* showArtifact(access, created, title)
+            return `${title} is being drawn already, in its own chat.`
+          }
           // Called again, unsure the first worked, the plan it made stands: started now where it wasn't, as where Althar stopped in
           // between, unless the person held or changed it since. Nor is one of theirs replaced.
           const proposal = createHash('sha256')
@@ -1808,21 +1837,7 @@ export class Coordinator extends Context.Service<
             return theirs.held
               ? `${title} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
               : `${title} is planned already, so nothing changed: its chat starts when its countdown ends, unless the person holds or changes it.`
-          // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104).
-          // Of the turn that called it, so it stands under what that turn says rather than in one of its own.
-          const place = {
-            projectId: access.projectId as ProjectId,
-            threadId: access.threadId,
-            sessionId: access.sessionId,
-            ...(access.turnId == null ? {} : { deliveryId: access.turnId }),
-          }
-          yield* addItem(place, 'artifact', {
-            taskId: created.taskId,
-            threadId: created.threadId,
-            projectId: access.projectId,
-            title,
-            version: null,
-          })
+          yield* showArtifact(access, created, title)
           return `Started the artifact ${title}: its own chat draws it now. It shows in this thread as a picture, under what you say, and in the project's Artifacts, where the person opens it and talks to it. It is not a task or an aside. Say so in a sentence, without repeating its title or what it will show at length; don't draw it yourself.`
         })
 

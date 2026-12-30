@@ -40,12 +40,15 @@ export interface Changed {
   readonly set: Readonly<Record<string, unknown>>
 }
 
-/** The store turns down every such write of a table, as where Althar stopped just before it, until it takes them again. */
-export type Refusing = { readonly refuses: 'INSERT' | 'UPDATE'; readonly of: string } | { readonly takes: string }
+/**
+ * The store turns down every such write of a table, or only those `when` says of, as where Althar stopped just before it, until
+ * it takes them again.
+ */
+export type Refusing = { readonly refuses: 'INSERT' | 'UPDATE'; readonly of: string; readonly when?: string } | { readonly takes: string }
 
 const refusing = (one: Refusing) =>
   'refuses' in one
-    ? `CREATE TRIGGER "refused_${one.of}" BEFORE ${one.refuses} ON "${one.of}" BEGIN SELECT RAISE(ABORT, 'Failed to execute statement'); END`
+    ? `CREATE TRIGGER "refused_${one.of}" BEFORE ${one.refuses} ON "${one.of}" ${one.when === undefined ? '' : `WHEN ${one.when} `}BEGIN SELECT RAISE(ABORT, 'Failed to execute statement'); END`
     : `DROP TRIGGER "refused_${one.takes}"`
 
 /**
