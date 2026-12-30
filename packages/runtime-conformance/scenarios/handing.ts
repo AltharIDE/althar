@@ -1,5 +1,5 @@
 import type { Scenario } from '../src/index'
-import { goesBy, type Step } from './turns'
+import { goesBy, opened, said, type Step } from './turns'
 
 const lead = { key: 'implement', agentId: 'claude-code', model: null, skipped: false } as const
 
@@ -101,5 +101,42 @@ export const handing: ReadonlyArray<Scenario> = [
       during(goesBy),
       ...looked,
     ],
+  },
+  {
+    name: 'a lead asks the person before it goes on, and their words start it again',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [
+        [
+          { call: 'wait_for_person', input: { question: ' \n ' }, refused: true },
+          { call: 'wait_for_person', input: { question: 'x', make_it_a_task: true } },
+          { call: 'wait_for_person', input: { question: ' Whole cents,\n or  tenths? ' } },
+          { call: 'wait_for_person', input: { question: 'And the old ones?' } },
+          { say: 'I wait.' },
+        ],
+        [{ steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...under,
+      during(goesBy),
+      ...looked,
+      { call: 'GetHome', during: true },
+      {
+        call: 'AnswerStuck',
+        with: { attentionId: '$shown.attention.0.id', answer: { kind: 'tell', note: 'Whole cents.' } },
+        during: true,
+      },
+      during(goesBy),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a coordinator that asks as a lead does is told to ask in its thread',
+    seed: 'opened',
+    turns: { coordinator: [[{ call: 'wait_for_person', input: { question: 'Whole cents?' }, refused: true }]] },
+    steps: [...opened, said('Round the amounts.'), goesBy],
   },
 ]
