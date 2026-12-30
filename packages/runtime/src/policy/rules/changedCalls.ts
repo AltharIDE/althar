@@ -38,6 +38,27 @@ export const SAID_TOO_MUCH =
 /** A tool's name that says no server apart, as `github_merge_pull_request` or `merge_pull_request`. */
 const BARE = /^[A-Za-z][\w./-]*$/
 
+/** The server's tool a name is, or may be where it says no server apart; undefined for any other words. */
+const toolNamed = ({ words, call }: NonNullable<PermissionRequest['saidAs']>[number]): McpCall | undefined =>
+  call ?? (BARE.test(words) ? { server: words.split(/[_./-]/)[0]!, tool: words } : undefined)
+
+const holds = (whole: unknown, part: unknown): boolean => {
+  const [all, some] = [Object.entries(whole ?? {}), Object.entries(part ?? {})].map((each) => each.map((one) => JSON.stringify(one)))
+  return all!.length > some!.length && some!.every((one) => all!.includes(one))
+}
+
+/**
+ * The inputs the agent gave a changed call as this tool, which are all that may be shown as what the tool acts on: the others
+ * were given to something else it said the call was. One that only began another, as an input does while it streams in, is left out.
+ */
+export const inputsGiven = (request: PermissionRequest, tool: McpCall): ReadonlyArray<unknown> => {
+  const own = (request.saidAs ?? []).flatMap((one) => {
+    const named = toolNamed(one)
+    return named?.server === tool.server && named.tool === tool.tool ? (one.inputs ?? []) : []
+  })
+  return own.filter((one) => !own.some((other) => holds(other, one)))
+}
+
 /**
  * The call as each thing it was said to be, for the rules to read: a server's tool with each input the call was given, as no
  * telling which was whose; a command, which a name on its own may be a tool's instead of; and each kind it was, with each
@@ -51,10 +72,11 @@ export const readAsSaid = (request: PermissionRequest): ReadonlyArray<Permission
   const paths = [...new Set([...request.paths, ...(request.saidPaths ?? [])])]
   const inputs = [...new Set([request.rawInput, ...(request.saidInputs ?? [])])]
   const asTool = (call: McpCall) => inputs.map((rawInput) => ({ ...bare, mcp: call, rawInput }))
-  const names = (request.saidAs ?? []).flatMap(({ words, call }): ReadonlyArray<PermissionRequest> => {
-    if (call !== undefined) return asTool(call)
+  const names = (request.saidAs ?? []).flatMap((one): ReadonlyArray<PermissionRequest> => {
+    const { words, call } = one
+    const tool = toolNamed(one)
     const command = { ...bare, kind: 'execute' as const, title: words, rawInput: { command: words } }
-    return BARE.test(words) ? [command, ...asTool({ server: words.split(/[_./-]/)[0]!, tool: words })] : [command]
+    return [...(call === undefined ? [command] : []), ...(tool === undefined ? [] : asTool(tool))]
   })
   const kinds = [...new Set([request.kind, ...(request.saidKinds ?? [])])].flatMap((kind) => [
     { ...bare, kind, paths, rawInput: undefined },

@@ -108,7 +108,7 @@ export interface PermissionRequest {
   readonly named?: string
   /** Where it changed, everything the agent said it is, for the person to see before they decide it. */
   readonly saidAs?: ReadonlyArray<SaidAs>
-  /** Where it changed, every input it was given, any of which may be the input of any of those. */
+  /** Where it changed, every input it was given, before that too: any of them may be the input of any of those. */
   readonly saidInputs?: ReadonlyArray<unknown>
   /** Where it changed, every kind it was said to be, and every path it was said to touch. */
   readonly saidKinds?: ReadonlyArray<ToolKind>

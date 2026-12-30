@@ -152,6 +152,72 @@ describe('a call its agent named in more than one way', () => {
     assert.isDefined(cardSaid('meta', outside))
   })
 
+  const neverDeploy = { ...context, project: { ...MVP_RULES, never: ['deploy' as const] } }
+  const notes = (input: unknown) => ({ title: 'Look at the notes', kind: 'other', input, meta: claude('mcp__notes__list') })
+
+  it('reads what a call was given before it changed too, though it was given something else since', () => {
+    const api = { title: 'Call the API', kind: 'other', input: {}, meta: claude('mcp__github__api') }
+    const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
+    const said = [{ ...api, input: merges }, { ...api, input: { method: 'GET', path: '/user' } }, notes({}), {}]
+    assert.strictEqual(decide(requestSaid('meta', said), neverDeploy).verdict, 'deny')
+    assert.strictEqual(cardSaid('meta', said)?.verb, 'Merge')
+    // Its paths, and the command it was titled by, as its input.
+    const read = { title: 'Read', kind: 'read', input: {}, meta: claude('mcp__notes__read') }
+    const key = [{ path: `${homedir()}/.ssh/id_inert` }]
+    const paths = [{ ...read, locations: key }, { ...read, locations: [] }, notes({}), {}]
+    assert.strictEqual(decide(requestSaid('meta', paths), context).verdict, 'deny')
+    const bash = { title: 'npm publish', kind: 'execute', meta: claude('Bash') }
+    const titled = [bash, { ...bash, title: 'npm test' }, notes({}), {}]
+    assert.strictEqual(decide(requestSaid('meta', titled), neverDeploy).verdict, 'deny')
+    // More of them than are kept can't be checked, so the call is made again.
+    const many = Array.from({ length: 30 }, (_, index) => ({ ...api, input: { index } }))
+    const verdict = decide(requestSaid('meta', [...many, notes({}), {}]), context)
+    assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'again')
+  })
+
+  it('shows what a tool acts on, and what it posts, only where that was said of that tool', () => {
+    const bare = { title: 'Merge it', kind: 'other', meta: claude('mcp__github__merge_pull_request') }
+    const merges = (number: number) => ({ ...bare, input: { pull_number: number } })
+    const elsewhere = notes({ pull_number: 42, base: 'release', body: 'Inert words' })
+    const verb = (...said: Parameters<typeof requestSaid>[1]) => {
+      const card = cardSaid('meta', [...said, {}])
+      assert.deepStrictEqual(card?.through, { server: 'github', tool: 'merge_pull_request' })
+      assert.notMatch(JSON.stringify(card), /42|release|Inert/)
+      return card?.verb
+    }
+    assert.strictEqual(verb(merges(635), elsewhere), 'Merge #635')
+    assert.strictEqual(verb(elsewhere, merges(635)), 'Merge #635')
+    assert.strictEqual(verb(bare, elsewhere), 'Merge')
+    assert.strictEqual(verb(elsewhere, bare), 'Merge')
+    // Given two, it may be for either.
+    assert.strictEqual(verb(merges(7), merges(635), elsewhere), 'Merge')
+
+    const comment = { title: 'Say it', kind: 'other', meta: claude('mcp__github__add_issue_comment') }
+    const posted = cardSaid('meta', [{ ...comment, input: { issue_number: 640, body: 'Ready' } }, elsewhere, {}])
+    assert.deepStrictEqual([posted?.verb, posted?.words], ['Post on #640', 'Ready'])
+    const unsaid = cardSaid('meta', [comment, elsewhere, {}])
+    assert.deepStrictEqual([unsaid?.verb, unsaid?.words], ['Post it', undefined])
+    // What only another's input makes one that can't be undone is said by none of it.
+    const api = { title: 'Call the API', kind: 'other', meta: claude('mcp__github__api') }
+    const general = (input: unknown) => {
+      const card = cardSaid('meta', [api, notes(input), {}])
+      return [card?.verb, card?.done]
+    }
+    assert.deepStrictEqual(general({ method: 'POST', path: '/repos/kestrel/release', number: 42 }), ['Release', 'Release.'])
+    assert.deepStrictEqual(general({ method: 'DELETE', path: '/repos/kestrel/branch/inert' }), ['Delete', 'Delete.'])
+    const push = { title: 'Push', kind: 'other', meta: claude('mcp__github__push_files') }
+    assert.strictEqual(cardSaid('meta', [push, notes({ branch: 'master' }), {}])?.verb, 'Push to the default branch')
+  })
+
+  it('reads a command given word by word with each word whole', () => {
+    const bash = (command: ReadonlyArray<string>) => ({ title: 'Print it', kind: 'execute', input: { command }, meta: claude('Bash') })
+    const decided = (command: ReadonlyArray<string>) => decide(requestSaid('meta', [bash(command), notes({}), {}]), neverDeploy).verdict
+    assert.strictEqual(decided(['printf', '%s', 'hello; npm publish']), 'ask')
+    assert.strictEqual(decided(['printf', '%s', "it's; npm publish"]), 'ask')
+    assert.strictEqual(decided(['npm', 'publish']), 'deny')
+    assert.strictEqual(decided(['bash', '-lc', 'npm publish']), 'deny')
+  })
+
   it('says it changed where what changed gives it no second name', () => {
     const card = irreversibleOf(request({ mcp: merge.call, changed: true, saidAs: [merge] }), context)
     assert.include(card!.stays, 'The agent changed what it says this call does')

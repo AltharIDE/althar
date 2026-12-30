@@ -100,6 +100,43 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
     )
   })
 
+  const theirs = (tool: string) => ({ title: `github: ${tool}`, mcp: { server: 'github', tool } })
+
+  it("is refused for a tool of someone else's server that may write, whatever kind it is said to be", () => {
+    const tools = [
+      ['create_issue', {}],
+      ['merge_pull_request', { pull_number: 635 }],
+      // By a first word that may read, and what else it says or is given.
+      ['get_or_create_issue', {}],
+      ['resolve_review_thread', {}],
+      ['browser_click', {}],
+      ['query', { sql: 'DELETE FROM inert' }],
+      ['graphql', { query: 'mutation { addComment(input: {}) { id } }' }],
+      ['api', { method: 'POST', path: '/inert' }],
+    ] as const
+    for (const { name, options } of READERS)
+      for (const [tool, rawInput] of tools)
+        for (const kind of ['read', 'search', 'think', 'fetch', 'execute', 'other', 'edit'] as const) {
+          const asked = request({ ...theirs(tool), kind, rawInput: { ...rawInput, command: 'git log' } })
+          assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${kind} ${tool}`)
+        }
+  })
+
+  it("is allowed for a tool of someone else's server that only reads, by the rules of any read", () => {
+    const key = '~/.ssh/id_inert'
+    for (const { name, options } of READERS)
+      for (const tool of ['get_issue', 'list_merge_requests', 'searchIssues', 'read_file'])
+        for (const kind of ['read', 'search', 'think', 'fetch'] as const) {
+          const asked = request({ ...theirs(tool), kind, rawInput: { issue_number: 635 } })
+          const said = `${name} ${kind} ${tool}`
+          // A server may be anywhere, so a reader held off the network reaches none.
+          assert.strictEqual(decideReader(asked, options).verdict, 'offline' in options ? 'deny' : 'allow', said)
+          assert.strictEqual(decideReader({ ...asked, rawInput: { path: key }, paths: [key] }, options).verdict, 'deny', said)
+          // Never as a command its input holds.
+          assert.strictEqual(decideReader({ ...asked, kind: 'execute', rawInput: { command: 'git log' } }, options).verdict, 'deny', said)
+        }
+  })
+
   it('is refused, as any call is, once what was said of the call changed', () => {
     for (const said of [
       { kind: 'execute', title: 'git log' },

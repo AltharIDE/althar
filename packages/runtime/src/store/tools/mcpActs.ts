@@ -94,6 +94,23 @@ const DELETES = new Set(['delete', 'remove', 'force', 'reset', 'archive', 'purge
 const HISTORY = new Set(['branch', 'ref', 'repository', 'repo', 'tag', 'file', 'files', 'commit', 'project'])
 const DEFAULT_BRANCHES = new Set(['main', 'master', 'trunk', 'develop'])
 
+/** What begins the name of a tool that only reads, wherever its server is: none that may also change what it names, or act on a page. */
+const LOOKS = new Set(['get', 'list', 'search', 'read', 'fetch', 'find', 'describe', 'view', 'show', 'lookup'])
+/** What says such a tool does something else besides: `get_or_create_issue`, `find_and_replace`. */
+const BESIDES = new Set(
+  'and or then create update delete remove edit replace write insert upsert add submit approve send publish'.split(' '),
+)
+
+/**
+ * Whether a server's tool only reads, plainly, for a role that may do no more: by its name alone, as nothing its agent says of
+ * the call besides is proof of it. Stricter than `acts`, which tells what the person is asked about: a name that doesn't say
+ * is no read, nor is a general `graphql`, `api` or `query`, which may send anything.
+ */
+export const onlyReads = ({ tool }: McpCall): boolean => {
+  const words = wordsInName(tool)
+  return words.length > 0 && LOOKS.has(words[0]!) && !words.some((each) => BESIDES.has(each))
+}
+
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
 
 /** A general call (`graphql`, `api`) read by what it sends: a mutation's name, or a method and path. */
@@ -111,13 +128,19 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
-/** What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too. */
-export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
+/**
+ * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
+ * Where the arguments may be another call's (`given` false), they still say what kind it could be, and its words say none of them.
+ */
+export const mcpActOf = (call: McpCall, rawInput: unknown, given = true): McpAct => {
   const input = record(mcpArgumentsOf(rawInput))
+  const told = given ? input : {}
   const name = wordsInName(call.tool)
   const general = name.length === 1 && (name[0] === 'graphql' || name[0] === 'api') ? generalOf(input) : undefined
   const words = general ?? name
-  const target = targetOf(input)
+  const target = targetOf(told)
+  /** What it does in full, or by the one word that says its kind where the rest are of arguments that may not be its own. */
+  const full = (word: string) => capital(given || general === undefined ? words.join(' ') : word)
   const on = target === undefined ? '' : ` ${target}`
   const base = { server: call.server, tool: call.tool }
   const reads =
@@ -134,15 +157,16 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
       kind: 'publish',
       verb: `Merge${on}`,
       done: `Merged${on}`,
-      stays: `Its commits stay in ${stringOf(input, ['base', 'base_branch', 'into']) ?? 'the base branch'}’s history; only a revert takes them out.`,
+      stays: `Its commits stay in ${stringOf(told, ['base', 'base_branch', 'into']) ?? 'the base branch'}’s history; only a revert takes them out.`,
     }
-  if (words.some((each) => PUBLISHES.has(each)) && !words.includes('draft'))
+  const publishes = words.find((each) => PUBLISHES.has(each))
+  if (publishes !== undefined && !words.includes('draft'))
     return {
       ...base,
       acts: true,
       kind: 'publish',
-      verb: capital(words.find((each) => PUBLISHES.has(each))!) + on,
-      done: `${capital(words.join(' '))}${on}`,
+      verb: capital(publishes) + on,
+      done: full(publishes) + on,
       stays: 'It reaches everyone at once, and what went out stays out.',
     }
   const deletes = words.find((each) => DELETES.has(each))
@@ -151,25 +175,27 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
       ...base,
       acts: true,
       kind: 'history',
-      verb: capital(words.join(' ')) + on,
-      done: capital(words.join(' ')) + on,
+      verb: full(deletes) + on,
+      done: full(deletes) + on,
       stays: 'What it takes away is gone for everyone who shares it.',
     }
   const branch = stringOf(input, ['branch', 'ref'])
   const writes = words.includes('push') || words.includes('file') || words.includes('files')
-  if (writes && branch !== undefined && DEFAULT_BRANCHES.has(branch))
+  if (writes && branch !== undefined && DEFAULT_BRANCHES.has(branch)) {
+    const place = given ? branch : 'the default branch'
     return {
       ...base,
       acts: true,
       kind: 'history',
-      verb: `Push to ${branch}`,
-      done: `Pushed to ${branch}`,
-      stays: `It’s in ${branch}’s history at once; only a revert takes it out.`,
+      verb: `Push to ${place}`,
+      done: `Pushed to ${place}`,
+      stays: `It’s in ${place}’s history at once; only a revert takes it out.`,
     }
+  }
   // A draft, or a review still pending, is no one's to read yet: it posts when submitted.
   const unsent = words.includes('draft') || (words.includes('pending') && !words.includes('submit'))
   if (words.some((each) => POSTS.has(each)) && !unsent) {
-    const said = wordsOf(input)
+    const said = wordsOf(told)
     return {
       ...base,
       acts: true,

@@ -1375,7 +1375,8 @@ export interface Hold {
  * where every command in it does, but one is enough to read it.
  */
 export const runsInside = (request: PermissionRequest, hold: Hold): boolean => {
-  if (request.kind !== 'execute') return false
+  // A tool of the person's server runs where the server does, whatever kind it is said to be and whatever its input holds.
+  if (request.kind !== 'execute' || request.mcp !== undefined) return false
   const command = commandIn(request.rawInput)
   if (command === undefined || command.trim() === '') return false
   if (hold.unsandboxed && field(request.rawInput, 'dangerouslyDisableSandbox') === true) return false

@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import type { Irreversible } from '@althar/contracts'
 import type { PermissionRequest } from '@althar/provider-adapters'
 
 import { mcpActOf } from '../../store/tools/mcpActs'
-import { CHANGED_CALL, namedTwice, readAsSaid } from './changedCalls'
+import { CHANGED_CALL, inputsGiven, namedTwice, readAsSaid } from './changedCalls'
 import type { RuleContext } from './ruleContext'
 import { commandOf } from './rulePaths'
 import { AS_ROOT_REASON, lastingKept } from './rules'
@@ -71,17 +73,31 @@ const COMMANDS: Readonly<Record<Rule, (context: RuleContext) => Omit<Irreversibl
 export const irreversibleOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
   for (const one of [request, ...readAsSaid(request)]) {
     const card = cardOf(one, context)
-    if (card !== undefined)
-      return request.changed === true ? { ...card, stays: `${namedTwice(request) ?? CHANGED_CALL} ${card.stays}` } : card
+    if (card === undefined) continue
+    if (request.changed !== true) return card
+    const said = cardGiven(request, one, context) ?? card
+    return { ...said, stays: `${namedTwice(request) ?? CHANGED_CALL} ${said.stays}` }
   }
   return undefined
 }
 
-const cardOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
+/**
+ * The card of a changed call read as one of the tools it was said to be. The rules read each tool with every input, but the card
+ * shows only what that tool itself was given to act on, or to post, and none of it where it was given more than one.
+ */
+const cardGiven = (request: PermissionRequest, one: PermissionRequest, context: RuleContext): Irreversible | undefined => {
+  if (one.mcp === undefined) return undefined
+  const cards = inputsGiven(request, one.mcp).flatMap((rawInput) => cardOf({ ...one, rawInput }, context) ?? [])
+  const same = cards.every((card) => isDeepStrictEqual(card, cards[0]))
+  return cards.length > 0 && same ? cards[0] : cardOf(one, context, false)
+}
+
+/** `given` is whether the input was given to the very tool the request calls, without which the card shows nothing of it. */
+const cardOf = (request: PermissionRequest, context: RuleContext, given = true): Irreversible | undefined => {
   const lasting = lastingKept(request, context)
   if (lasting === undefined) return undefined
   if (request.mcp !== undefined) {
-    const act = mcpActOf(request.mcp, request.rawInput)
+    const act = mcpActOf(request.mcp, request.rawInput, given)
     if (act.kind === undefined || act.stays === undefined) return undefined
     return {
       kind: act.kind,
