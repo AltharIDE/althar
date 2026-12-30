@@ -223,6 +223,9 @@ describe('a call its agent named in more than one way', () => {
       [notes({}), first, later, notes({}), {}],
       // One the other tool was given before, too.
       [notes(later.input), first, later, {}],
+      [notes(later.input), first, later, notes({}), {}],
+      // Under a title that names no tool, it is no more certain.
+      [notes({}), first, { ...later, title: 'Say it again' }, notes({}), {}],
     ]) {
       const card = cardSaid('meta', said)
       assert.deepStrictEqual([card?.verb, card?.words], ['Post it', undefined], JSON.stringify(said))

@@ -250,6 +250,29 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       { ...plain, kind: 'edit' },
     ])
       assert.strictEqual(decideReader(requestSaid(undefined, [titled, last])).verdict, 'deny', JSON.stringify(last))
+    // Its bridge may say it is a tool of the agent's own only as it asks, with the file or without: the title was only a title.
+    const opens = { kind: 'read', title: titled.title }
+    const local = (toolName: string) => ({ claudeCode: { toolName } })
+    for (const said of [
+      [opens, { ...read, meta: local('Read') }],
+      [opens, { ...titled, meta: local('Read') }, {}],
+      [opens, { meta: local('Read') }, { ...plain, meta: local('Read') }],
+    ])
+      assert.strictEqual(decideReader(requestSaid('meta', said)).verdict, 'allow', JSON.stringify(said))
+    const edits = requestSaid('meta', [
+      { kind: 'edit', title: 'Edit: notes.md' },
+      { kind: 'edit', input: { file_path: 'notes.md' }, meta: local('Edit') },
+    ])
+    assert.deepStrictEqual([edits.changed, edits.mcp], [undefined, undefined])
+    // Not by another tool than its title says, a server's, or where the bridge says a server serves it.
+    for (const meta of [
+      local('Bash'),
+      local('mcp__Read__notes.md'),
+      { claudeCode: { toolName: 'Read', mcpServer: { name: 'Read', source: 'user' } } },
+      { ...local('Read'), is_mcp_tool_call: true },
+      { ...local('Read'), mcp: { server: 'Read', tool: 'notes.md' } },
+    ])
+      assert.strictEqual(decideReader(requestSaid('meta', [opens, { ...read, meta }])).verdict, 'deny', JSON.stringify(meta))
     // A server said of what Claude Code's bridge named a tool of its own: in the same message, or another, whichever is first.
     const tool = { ...read, title: 'Read', meta: { claudeCode: { toolName: 'Read' } } }
     const mcpServer = { name: 'notes', source: 'user' }

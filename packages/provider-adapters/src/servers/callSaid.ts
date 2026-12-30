@@ -83,6 +83,8 @@ export interface CallSaid {
   readonly saidAs?: ReadonlyArray<SaidAs>
   /** Every input it was given, from its start: once it changed, any may be the input of any name. */
   readonly saidInputs?: ReadonlyArray<unknown>
+  /** Those of them a message gave without saying which tool's they are, though the same was given to one in another: any tool's, perhaps. */
+  readonly saidLoose?: ReadonlyArray<unknown>
   /** The kinds it was said to be, and the paths it was said to touch, in the same way. */
   readonly saidKinds?: ReadonlyArray<string>
   readonly saidPaths?: ReadonlyArray<string>
@@ -314,7 +316,13 @@ const toolSaid = (call: McpCall, source?: unknown): SaidAs => ({
  * gives an input names; or, until anything said of the call disagreed, the call as it now is. A message that names two says of
  * neither that the input is its.
  */
-const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard: CallSaid, disagrees: boolean): ReadonlyArray<SaidAs> => {
+const saidOf = (
+  known: CallSaid,
+  own: Said,
+  names: ToolNames | undefined,
+  heard: CallSaid,
+  disagrees: boolean,
+): { readonly saidAs: ReadonlyArray<SaidAs>; readonly loose: boolean } => {
   const has = heard.rawInput === undefined ? {} : { inputs: [heard.rawInput] }
   const gives = own.input !== undefined && own.input !== null
   const given = gives && disagreement({}, own, names) === undefined ? has : {}
@@ -360,7 +368,11 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
     const inputs = (one.inputs ?? []).reduce(withInput, kept)
     each.set(keyOf(one), { ...one, ...(inputs.length === 0 ? {} : { inputs }) })
   }
-  return [...each.values()]
+  // What a call was given before anything disagreed is what it then was; since, only what a message names a tool for is that tool's.
+  const tied = agreed
+    ? (call ?? name ?? own.title) != null
+    : now.some((one) => one.inputs !== undefined && (one.call !== undefined || one.words === name))
+  return { saidAs: [...each.values()], loose: gives && !tied }
 }
 
 /** Whether an input is some of another's fields, each as the other has it. */
@@ -375,7 +387,7 @@ const begins = (part: unknown, whole: unknown): boolean =>
  * since, none does: a request may have shown the last, and one shown is whole.
  */
 const wasPart = (known: CallSaid, now: unknown, names: ToolNames | undefined): boolean =>
-  streams(names) && known.askedOnce !== true && begins(known.rawInput, now)
+  streams(names) && known.askedOnce !== true && begins(known.rawInput, now) && !isDeepStrictEqual(known.rawInput, now)
 
 /**
  * The inputs given so far with one more, each once. One past those that are kept tells that there were more, and is no more
@@ -405,9 +417,16 @@ const onlyTitled = ({ names, byInput, wholeName, server, tool }: CallSaid): bool
 /**
  * A call and a message of it, where they only read a file they title it by, as `Read: notes.md`: titled `Read notes.md`, so it
  * reads as no server's tool, whatever else it is titled before or after. Only where nothing else says it is one, its kind is a
- * read, the server would be called as agents title a read, and the tool by the one file all of it says it reads.
+ * read, the server would be called as agents title a read, and the tool by the one file all of it says it reads. Or where
+ * Claude Code's bridge then names the tool of its own that title begins with, which settles it, whatever that tool does.
  */
-const asFileRead = (known: CallSaid, own: Said): readonly [CallSaid, Said] => {
+const asFileRead = (known: CallSaid, own: Said, names: ToolNames | undefined): readonly [CallSaid, Said] => {
+  const { call: _, wrote: __, ...rest } = known
+  const tool = names === 'meta' ? toolNameIn(own.meta) : undefined
+  if (tool !== undefined && known.call !== undefined && known.changed !== true && onlyTitled(known) && heldAlone(own, tool)) {
+    const titled = inTitle(known.title ?? '')
+    return titled?.server === tool ? [{ ...rest, title: `${titled.server} ${titled.tool}` }, own] : [known, own]
+  }
   const alone = heldAlone(own)
   const reads = (own.kind ?? known.kind) === 'read' && (known.kind ?? 'read') === 'read'
   if (known.changed === true || !alone || !reads || !onlyTitled(known)) return [known, own]
@@ -422,14 +441,24 @@ const asFileRead = (known: CallSaid, own: Said): readonly [CallSaid, Said] => {
   }
   const [before, now] = [plain(known.title), plain(own.title)]
   if (known.call !== undefined && before === undefined) return [known, own]
-  const { call: _, wrote: __, ...rest } = known
   return [before === undefined ? known : { ...rest, title: before }, now === undefined ? own : { ...own, title: now }]
 }
 
-/** Whether a message says nothing of a call being a server's but by its title, and that not as a tool's whole name. */
-const heldAlone = (own: Said): boolean => {
+/**
+ * Whether a message says nothing of a call being a server's but by its title, and that not as a tool's whole name. `local` is
+ * the tool of the agent's own its bridge names it.
+ */
+const heldAlone = (own: Said, local?: string): boolean => {
   const { own: althar, envelope } = pairsSaid(own.meta)
-  const said = [althar, envelope, toolNameIn(own.meta), servedIn(own.meta), mcpCallInInput(own.input), fromTitle(own.title ?? '')]
+  const tool = toolNameIn(own.meta)
+  const said = [
+    althar,
+    envelope,
+    tool === local ? undefined : tool,
+    servedIn(own.meta),
+    mcpCallInInput(own.input),
+    fromTitle(own.title ?? ''),
+  ]
   return !marksInput(own.meta) && said.every((one) => one === undefined)
 }
 
@@ -439,7 +468,7 @@ const heldAlone = (own: Said): boolean => {
  * alone, never by what was said before it. `asks` is whether the message is a request.
  */
 export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined, asks = false): CallSaid => {
-  const [known, own] = asFileRead(was, says)
+  const [known, own] = asFileRead(was, says, names)
   const disagrees = disagreement(known, own, names)
   const kept: CallSaid = disagrees === 'call' ? (known.title === undefined ? {} : { title: known.title }) : known
   const bridge = stated(own, names)
@@ -481,14 +510,15 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     ...(asks || known.askedOnce === true ? { askedOnce: true } : {}),
   }
   // All of it from the call's start, though it is judged only once it changed: what it was before that may be what it does.
-  const saidAs = saidOf(known, own, names, heard, disagrees !== undefined)
+  const { saidAs, loose } = saidOf(known, own, names, heard, disagrees !== undefined)
   // A part of its input sent late, which `heard` didn't take, is no other input.
   // Nor is a part it streamed, once the rest came, but where a name keeps it as its own.
   const part =
     wasPart(known, heard.rawInput, names) &&
     !saidAs.some(({ inputs }) => inputs?.some((input) => isDeepStrictEqual(input, known.rawInput)) === true)
-  const before = (known.saidInputs ?? []).filter((input) => !part || !isDeepStrictEqual(input, known.rawInput))
-  const saidInputs = withInput(before, heard.rawInput)
+  const whole = (inputs: ReadonlyArray<unknown> = []) => inputs.filter((input) => !part || !isDeepStrictEqual(input, known.rawInput))
+  const saidInputs = withInput(whole(known.saidInputs), heard.rawInput)
+  const saidLoose = loose ? withInput(whole(known.saidLoose), heard.rawInput) : whole(known.saidLoose)
   const saidKinds = withAll(known.saidKinds, heard.kind === undefined ? [] : [heard.kind])
   const saidPaths = withAll(known.saidPaths, pathsIn(heard.locations))
   const more =
@@ -497,6 +527,7 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     ...heard,
     saidAs: saidAs.slice(0, SAID_KEPT),
     saidInputs: saidInputs.slice(0, SAID_KEPT),
+    ...(saidLoose.length === 0 ? {} : { saidLoose: saidLoose.slice(0, SAID_KEPT) }),
     saidKinds: saidKinds.slice(0, SAID_KEPT),
     saidPaths: saidPaths.slice(0, PATHS_KEPT),
     ...(more ? { saidMore: true } : {}),
@@ -512,7 +543,7 @@ export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
   // What it is now, and everything a request about it is judged by besides.
   const does = (said: CallSaid) => {
     const now = [said.title, said.kind, said.rawInput, said.locations, said.call, said.server, said.names]
-    return JSON.stringify([...now, said.saidAs, said.saidInputs, said.saidKinds, said.saidPaths, said.saidMore])
+    return JSON.stringify([...now, said.saidAs, said.saidInputs, said.saidLoose, said.saidKinds, said.saidPaths, said.saidMore])
   }
   return before.changed !== true || does(before) !== does(heard)
 }
