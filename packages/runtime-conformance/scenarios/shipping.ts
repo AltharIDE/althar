@@ -43,6 +43,8 @@ const checks = (number: number, state: 'running' | 'passed', to: string) =>
   }) as const
 const sweep = { do: 'advance', ms: 30_000 } as const
 const soon = { do: 'advance', ms: 1_000 } as const
+const minute = { do: 'advance', ms: 60_000 } as const
+const tells = (body: string) => ({ call: 'Send', with: { threadId: '$task.threadId', body, disposition: 'after_current' } }) as const
 
 /** A turn Althar's own words began, over: what was committed in it is its lead's, not the person's by hand. */
 const turned: ReadonlyArray<Put> = [
@@ -200,6 +202,43 @@ export const shipping: ReadonlyArray<Scenario> = [
       { byHand: commits('e.txt', 'five', '--date', '2026-12-01T12:00:00Z') },
       ...pushesAgain,
       { call: 'Merge', with: { ...task, head: '$two' }, refused: true },
+    ],
+  },
+  {
+    name: 'what a lead commits in a turn the person’s words began, held for Ship as it ends, and a branch its folder was left on, a change of its own',
+    seed: 'fresh',
+    folders,
+    compared: [...compared, 'database › folders ', 'database › record_events ', 'database › turn_deliveries ', 'database › user_inputs '],
+    turns: {
+      lead: [[{ say: 'Ready.' }], [{ commit: 'b.txt', message: 'two' }, { say: 'Done.' }], [{ say: 'It is.' }], [{ say: 'Still.' }]],
+    },
+    steps: [
+      ...opened,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      tells('Retry twice.'),
+      minute,
+      { byHand: [{ git: ['switch', '-q', '-c', 'by-its-lead'], at: worktree }] },
+      tells('Is it there?'),
+      minute,
+      { byHand: [{ git: ['switch', '-q', '--detach'], at: worktree }] },
+      tells('And now?'),
+      minute,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'what the person committed by hand, held for Ship as its lead’s next turn begins, before the lead commits on top of it',
+    seed: 'fresh',
+    folders,
+    compared: [...compared, 'database › folders ', 'database › record_events ', 'database › turn_deliveries '],
+    turns: { lead: [[{ say: 'Ready.' }], [{ commit: 'b.txt', message: 'two' }, { say: 'Done.' }]] },
+    steps: [
+      ...opened,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
+      { byHand: commits('c.txt', 'mine', '--date', '2026-12-01T12:00:00Z') },
+      tells('Retry twice.'),
+      minute,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
 ]

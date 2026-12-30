@@ -23,6 +23,7 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
+use super::after_end::Ends;
 use super::keeping;
 use super::lead::Lead;
 use super::pace::{Listened, listen_due};
@@ -129,6 +130,8 @@ pub(super) struct Listening {
     pub branches: KeyedLock,
     /// One task attached to a pull request at a time: by no name.
     pub attaching: KeyedLock,
+    /// What waits for a lead to be done after its turn, and what was said of it.
+    pub ends: Ends,
     pub pace: PaceKept,
 }
 

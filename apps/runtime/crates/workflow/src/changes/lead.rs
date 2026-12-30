@@ -1,6 +1,8 @@
 //! A task's lead, as its pull request's listening tells it what was heard (`tellLead`, `tellUntold`, `withdrawChecks`,
 //! packages/runtime/src/workflow/changes/listening.ts, changes.ts). The agent is behind [`Lead`]: the layer above starts it.
 
+use std::time::Duration;
+
 use althar_connectors::model::{ChangeState, CheckState};
 use althar_domain::AggregateType;
 use althar_record::json::sha256_hex;
@@ -17,6 +19,8 @@ use futures_util::future::BoxFuture;
 use super::checks::{Part, ran_again};
 use super::heard::{self, Heard};
 use super::look::{Look, Looked};
+use super::records::Link;
+use super::turns::Listening;
 use crate::failed::Failed;
 
 /// What a task's lead is told, by the runtime rather than the person: quietly, with no message of theirs shown.
@@ -31,6 +35,17 @@ pub struct Told {
     pub body: String,
     /// It needs nothing of the lead now: it starts no turn, and is read with its next.
     pub note: bool,
+}
+
+/// How waiting for an agent to be done ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Idle {
+    /// It is done.
+    Idle,
+    /// It has no session any more.
+    Gone,
+    /// It is at work still.
+    Late,
 }
 
 /// The agents that lead tasks.
@@ -48,6 +63,12 @@ pub trait Lead: Send + Sync {
 
     /// Starts it again, on the agent it was last on; false where it has no session to start again from.
     fn start_last(&self, thread_id: String) -> BoxFuture<'_, Result<bool, Failed>>;
+
+    /// Waits for the agent on a thread to be done, a turn of its own and what it left running too: once it is, once it is gone,
+    /// or once it has been at work for `within` still.
+    fn until_idle(&self, _thread_id: String, _within: Duration) -> BoxFuture<'_, Idle> {
+        Box::pin(async { Idle::Gone })
+    }
 
     /// A project's code host has more of its work than its agents were last told: those that wait for that look again
     /// (`hostMoved`).
@@ -77,20 +98,25 @@ impl Lead for NobodyLeads {
 }
 
 /// A message that told a task's lead the checks on a pull request failed, and where it is.
-struct Sent {
-    id: String,
+pub(super) struct Sent {
+    pub id: String,
     thread_id: String,
     project_id: String,
     state: String,
 }
 
-fn checks_sent(connection: &Connection, link_id: &str) -> Result<Vec<Sent>, ReadError> {
+pub(super) fn checks_sent(
+    connection: &Connection,
+    link_id: &str,
+    since: &str,
+) -> Result<Vec<Sent>, ReadError> {
     rows(
         connection,
         "SELECT i.id, i.thread_id, i.project_id, i.state FROM observations o
             JOIN user_inputs i ON i.id = json_extract(o.payload, '$.inputId')
-            WHERE o.subject_type = 'external_link' AND o.subject_id = ?1 AND o.kind = 'checks_sent' ORDER BY o.observed_at",
-        [link_id],
+            WHERE o.subject_type = 'external_link' AND o.subject_id = ?1 AND o.kind = 'checks_sent' AND o.observed_at >= ?2
+            ORDER BY o.observed_at",
+        [link_id, since],
         |row| {
             Ok(Sent {
                 id: row.get(0)?,
@@ -109,7 +135,8 @@ pub fn withdraw_checks(
     system_id: &str,
     link_id: &str,
 ) -> Result<(), ActError> {
-    let sent = writing.read(|connection| Ok::<_, ActError>(checks_sent(connection, link_id)?))?;
+    let sent =
+        writing.read(|connection| Ok::<_, ActError>(checks_sent(connection, link_id, "")?))?;
     for one in sent {
         if !matches!(one.state.as_str(), "queued" | "noted") {
             continue;
@@ -154,7 +181,13 @@ pub(super) struct Telling {
     pub note: bool,
 }
 
-impl Look<'_> {
+/// One of a task's pull requests, to tell its lead of.
+pub(super) struct ToLead<'a> {
+    pub of: &'a Listening,
+    pub link: &'a Link,
+}
+
+impl ToLead<'_> {
     /// The command what this look heard is told by. One look to the next is told apart by when the last was over, which one a
     /// stop cut short leaves as it was.
     fn told_by(&self, body: &str, note: bool) -> String {
@@ -171,6 +204,7 @@ impl Look<'_> {
         type Kept = (String, String, String);
         let read = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
         let all: Vec<Kept> = self
+            .of
             .read(move |connection| {
             rows(
                 connection,
@@ -193,15 +227,18 @@ impl Look<'_> {
     /// Hears that a message told it this pull request's checks failed.
     async fn sent(&self, input_id: &str) -> Result<(), Failed> {
         let payload = fields! { "inputId" => input_id };
-        self.hear("checks_sent", format!("sent:{input_id}"), payload, None)
-            .await?;
+        let sent = Heard::new("checks_sent", format!("sent:{input_id}"), payload);
+        let (link, system) = (self.link.clone(), self.of.instance.system_id.clone());
+        let hearing =
+            move |writing: &Writing<'_>| heard::hear(writing, &system, &link, &sent, None);
+        self.of.ledger.write(None, hearing).await?;
         Ok(())
     }
 
     /// Tells the task's lead, quietly, when it has a session; whether it takes it. What needs nothing of it now starts no
     /// turn, and waits for no place among the agents at work: its lead reads it with its next turn. So is all of it for a
     /// task merged or settled, or a pull request merged or closed: nothing Althar says starts its lead.
-    pub(super) async fn tell_lead(&self, parts: &[Part], how: Telling) -> Result<bool, Failed> {
+    pub(super) async fn tell(&self, parts: &[Part], how: Telling) -> Result<bool, Failed> {
         let lead = &self.of.lead;
         if parts.is_empty() {
             return Ok(true);
@@ -210,7 +247,10 @@ impl Look<'_> {
             return Ok(false);
         }
         let task = self.link.task_id.clone();
-        let led = self.read(move |connection| led(connection, &task)).await?;
+        let led = self
+            .of
+            .read(move |connection| led(connection, &task))
+            .await?;
         let Some((thread_id, state)) =
             led.filter(|(_, state)| matches!(state.as_str(), "open" | "done"))
         else {
@@ -256,6 +296,17 @@ impl Look<'_> {
         }
         // Whether its lead takes it: one with no session to start again from doesn't.
         Ok(running || note || lead.start_last(thread_id).await?)
+    }
+}
+
+impl Look<'_> {
+    /// Tells the task's lead what this look heard ([`ToLead::tell`]).
+    pub(super) async fn tell_lead(&self, parts: &[Part], how: Telling) -> Result<bool, Failed> {
+        let to = ToLead {
+            of: self.of,
+            link: self.link,
+        };
+        to.tell(parts, how).await
     }
 
     /// Failing checks on the pull request's head that are its lead's to see through (ADR-070), with nothing on its thread
@@ -319,7 +370,7 @@ impl Look<'_> {
         // twice.
         let id = self.link.id.clone();
         let sent = self
-            .read(move |connection| checks_sent(connection, &id))
+            .read(move |connection| checks_sent(connection, &id, ""))
             .await?;
         if let Some(waiting) = sent.into_iter().find(|one| one.state == "queued") {
             let lead = &self.of.lead;

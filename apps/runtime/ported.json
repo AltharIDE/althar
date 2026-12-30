@@ -1775,13 +1775,8 @@
       "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4)."
     },
     "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
-      "rust": [
-        "apps/runtime/crates/workflow/src/runs/kept_answers.rs"
-      ],
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/answers.ts",
-        "packages/runtime-conformance/scenarios/holds.ts"
-      ],
+      "rust": ["apps/runtime/crates/workflow/src/runs/kept_answers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/answers.ts", "packages/runtime-conformance/scenarios/holds.ts"],
       "owed": "What a restart or a stop leaves waiting for a place, and HandOverHeld. They come with recovery, ResumeTask and HandOverHeld."
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
@@ -2194,9 +2189,13 @@
       "vectors": ["apps/runtime/crates/api/tests/vectors/changeWords.json"]
     },
     "packages/runtime/tests/workflow/changes/changesPushes.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs", "apps/runtime/crates/workflow/tests/changes/outward.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
-      "owed": "What a lead asks the person to push comes with its tools, and what goes up by itself as its turn ends with sessions."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/pushing.rs",
+        "apps/runtime/crates/workflow/tests/changes/outward.rs",
+        "apps/runtime/crates/workflow/tests/changes/ends.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/shipping.ts"],
+      "owed": "What a lead asks the person to push comes with its tools."
     },
     "packages/runtime/tests/workflow/changes/changeHostEdges.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs"],
@@ -2225,18 +2224,16 @@
       "owed": "A fork's branch goes to the fork and its pull request where the project says; one already open upstream is followed as any is (attaching.rs), not yet tried from a fork's clone."
     },
     "packages/runtime/tests/workflow/changes/otherBranches.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
-      "owed": "Which branches a lead switched to become changes of their own as its turn ends, `followBranches`, comes with sessions."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs", "apps/runtime/crates/workflow/tests/changes/ends.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/shipping.ts"]
     },
     "packages/runtime/tests/workflow/changes/changesMergeNeeds.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/merging.rs"],
       "owed": "Merging past a queue is held; what merging needs, read again only as something happens on it, reaching the board as one list, isn't yet."
     },
     "packages/runtime/tests/workflow/changes/nextBranch.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
-      "owed": "What a lead's turn ending makes of a folder moved and not recorded, in `followBranches`, comes with sessions."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs", "apps/runtime/crates/workflow/tests/changes/ends.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"]
     },
     "packages/runtime/tests/workflow/changes/localMerge.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/merging_here.rs", "apps/runtime/crates/workflow/tests/changes/pushing.rs"],

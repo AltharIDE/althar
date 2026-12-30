@@ -10,6 +10,7 @@ use althar_rt_store::reads::{first, rows};
 
 use crate::changes::Changes;
 use crate::changes::aside::lines;
+use crate::changes::ship::pressing::texts;
 use crate::changes::shipping::Heads;
 use crate::changes::turns::Listening;
 use crate::failed::Failed;
@@ -296,6 +297,11 @@ impl Changes {
     /// Keeps where each of a task's worktrees is, as a run of it ends ([`Listening::rest`]).
     pub(crate) async fn rests(&self, task_id: &str) {
         self.0.listening.rest(task_id).await;
+    }
+
+    /// Where each of a task's worktrees is, by its id, as a turn begins; none of one that can't be read.
+    pub(crate) async fn heads_now(&self, task_id: &str) -> Result<Json, Failed> {
+        Ok(texts(&self.0.listening.heads_at_press(task_id).await?))
     }
 }
 

@@ -62,7 +62,7 @@ use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::{self, Runs, mend_stranded_ships};
+use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -352,6 +352,8 @@ impl Runtime {
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
         let failures = Failures::default();
+        // What a turn begins on is the runs' to keep, which are made below.
+        let begins = TurnsBegin::default();
         let shared = sessions::Shared {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -372,6 +374,7 @@ impl Runtime {
             tools: served,
             later: later.clone(),
             busy: busy.clone(),
+            begins: begins.clone(),
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
@@ -499,6 +502,7 @@ impl Runtime {
             lead: Arc::new(Leads {
                 sessions: sessions.clone(),
                 instance: launch.instance.clone(),
+                clock: background.clock().clone(),
             }),
             launch_id: launch.id.clone(),
             agents: credited,
@@ -511,6 +515,7 @@ impl Runtime {
         });
         changes.reconcile().await;
         changes.begin();
+        changes.follow_ends();
         changes.sweep();
         let runs = Runs::new(runs::Parts {
             ledger: ledger.clone(),
@@ -537,6 +542,7 @@ impl Runtime {
             steps: runs.steps(),
         };
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
+        begins.is(&runs);
         runs.follow(&follow_ups, scope);
         runs.begin();
         // No review of a pull request is led here yet.

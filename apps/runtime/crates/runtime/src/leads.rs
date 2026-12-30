@@ -1,20 +1,27 @@
 //! The tasks' leads, as their pull requests' listening tells them what was heard (`Lead`), over this runtime's sessions.
 
+use std::time::Duration;
+
+use althar_kit::clock::SharedClock;
 use althar_record::{Envelope, fields};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::Instance;
-use althar_rt_workflow::changes::lead::{Lead, Told};
+use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
 use althar_rt_workflow::failed::Failed;
 use futures_util::future::BoxFuture;
 
 use crate::running::LEADS_RUN;
 
+/// How often a thread's agent is looked at while something waits for it to be done.
+const IDLE_EVERY: Duration = Duration::from_millis(250);
+
 /// The agents that lead tasks.
 pub struct Leads {
     pub sessions: Sessions,
     pub instance: Instance,
+    pub clock: SharedClock,
 }
 
 /// An agent that didn't start said why in its thread: here it is only that it didn't.
@@ -59,6 +66,21 @@ impl Lead for Leads {
         Box::pin(async move {
             self.sessions.may_run(&thread_id).await?;
             (self.sessions.start_last(&thread_id).await).map_err(failed)
+        })
+    }
+
+    fn until_idle(&self, thread_id: String, within: Duration) -> BoxFuture<'_, Idle> {
+        Box::pin(async move {
+            let began = self.clock.now_millis();
+            let within = i64::try_from(within.as_millis()).unwrap_or(i64::MAX);
+            loop {
+                match self.sessions.is_busy(&thread_id) {
+                    None => return Idle::Gone,
+                    Some(false) => return Idle::Idle,
+                    Some(true) if self.clock.now_millis() - began >= within => return Idle::Late,
+                    Some(true) => self.clock.sleep(IDLE_EVERY).await,
+                }
+            }
         })
     }
 
