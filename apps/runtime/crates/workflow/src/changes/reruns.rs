@@ -1,6 +1,7 @@
 //! A commit's checks run again (`host.rerun`, packages/runtime/src/workflow/changes/listening.ts). Once: that it is asked is
 //! kept before its host is, so a stop in the middle leaves neither a second run nor an end nobody hears.
 
+use althar_connectors::dates::date_parse;
 use althar_connectors::model::{Check, CheckState};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
@@ -8,11 +9,11 @@ use althar_record::rusqlite::Connection;
 use althar_record::{Writing, fields, sql};
 use althar_rt_place::code_hosts::checks::Outcome;
 use althar_rt_read::Reading;
-use althar_rt_read::standing::checks_on;
+use althar_rt_read::standing::{STUCK_AFTER, checks_on};
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Lane, ReadError};
 
-use super::checks::{ended_at, ran_again};
+use super::checks::{ended_at, ran_again, running_since};
 use super::heard::{Heard, hear, line};
 use super::look::Look;
 use super::records::{Link, links_of};
@@ -128,7 +129,14 @@ fn again_on(
         Some(checks) if checks.outcome == Outcome::Running => {}
         _ => return Ok(Again::Unseen),
     }
-    // Others still run. Once all have ended the failed ones are run again, where they are its lead's to see through; those only
+    // Others still run, for good where one waits for someone, as a manual approval does: past the time checks are stuck, what
+    // failed is over.
+    let since = running_since(connection, &link.id, sha)?;
+    let since = since.and_then(|(since, _)| date_parse(&since));
+    if since.is_some_and(|since| now - since >= STUCK_AFTER) {
+        return Ok(Again::Over(names(failing)));
+    }
+    // Once all have ended the failed ones are run again, where they are its lead's to see through; those only
     // cancelled whoever's they are, and only where none failed.
     if is_under_way(connection, &link.task_id, Some(seen.url()))? {
         return Ok(Again::Over(names(failing)));

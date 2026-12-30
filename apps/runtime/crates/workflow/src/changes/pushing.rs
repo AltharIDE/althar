@@ -192,7 +192,8 @@ impl Listening {
             return Err(Failed::Refused(KEPT_OPEN.into()));
         }
         self.is_here(task_id).await?;
-        if held {
+        // One a Ship never sends waits for none of what is held elsewhere in the task.
+        if held && !self.is_theirs(task_id, url).await {
             return Err(ErrorCode::ShipRefused {
                 why: ShipRefusal::Held,
             }
@@ -214,6 +215,11 @@ impl Listening {
         self.push_up(task_id, &of, seen, Sent::Asked).await
     }
 
+    async fn is_theirs(&self, task_id: &str, url: Option<&str>) -> bool {
+        let on = self.current(task_id, url).await;
+        on.is_ok_and(|on| on.seen.is("guarded"))
+    }
+
     /// Pushes a commit of the task's branch to one of its open pull requests as Ship does, past what holds it: taken out of its
     /// merge queue first, which locks its branch.
     pub(super) async fn push_shipped(
@@ -224,6 +230,7 @@ impl Listening {
     ) -> Result<(), Failed> {
         self.out_of_queue(task_id, url).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
+        self.not_onto_theirs(task_id, &of).await?;
         self.push_up(task_id, &of, head, Sent::Asked).await
     }
 
@@ -237,6 +244,7 @@ impl Listening {
     ) -> Result<bool, Failed> {
         self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
+        self.not_onto_theirs(task_id, &of).await?;
         if of.folder.held_at.is_some() {
             return Ok(false);
         }

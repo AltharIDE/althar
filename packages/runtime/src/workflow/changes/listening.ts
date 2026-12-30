@@ -935,6 +935,24 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         }
       })
 
+    /** Since when the checks on this commit have run, and for how long: as they first showed so, or were run `again` since. */
+    const runningOn = (link: LinkRow, sha: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const [since] = yield* sql<{ at: string }>`
+            SELECT observed_at AS at FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
+              AND kind = 'checks_running' AND json_extract(payload, '$.id') = ${`running:${sha}`} LIMIT 1`
+        if (since === undefined) return null
+        // Run again since, its clock starts with that attempt: a rerun long after the head was pushed isn't stuck at once.
+        const reruns = yield* sql<{ at: string; payload: string }>`
+            SELECT observed_at AS at, payload FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
+              AND kind = 'checks_rerun'`
+        const rerunAt = lastRerunAt(reruns, sha)
+        const again = rerunAt !== null && rerunAt > since.at
+        const from = again ? rerunAt : since.at
+        return { from, again, ran: (yield* Clock.currentTimeMillis) - Date.parse(from) }
+      })
+
     /**
      * Whether `failing`, the checks that failed on a commit of a pull request, aren't over yet as far as Althar goes, by its
      * last look: it ran them again, and they run now, or it will once the others on it have ended (ADR-041).
@@ -957,7 +975,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         const seen = yield* decodeSnapshot(link.snapshot)
         if (seen.checks?.sha === sha && seen.checks.outcome === 'failed') return over(failing)
         if (seen.checks?.sha !== sha || seen.checks.outcome !== 'running') return 'unseen'
-        // Others still run. Once all have ended the failed ones are run again, where they are its lead's to see through; those
+        // Others still run, for good where one waits for someone, as a manual approval does: past the time checks are stuck, what
+        // failed is over.
+        const running = yield* runningOn(link, sha)
+        if (running !== null && running.ran >= Duration.toMillis(stuckAfter)) return over(failing)
+        // Once all have ended the failed ones are run again, where they are its lead's to see through; those
         // only cancelled whoever's they are, and only where none failed.
         if (yield* roundUnderWay(link.taskId, seen.url)) return over(failing)
         const cancelled = failing.filter((check) => check.state === 'cancelled')
@@ -983,25 +1005,15 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      */
     const stuckOn = (link: LinkRow, name: string, sha: string) =>
       Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient
-        const [since] = yield* sql<{ at: string }>`
-            SELECT observed_at AS at FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
-              AND kind = 'checks_running' AND json_extract(payload, '$.id') = ${`running:${sha}`} LIMIT 1`
-        if (since === undefined) return
-        // Run again since, its clock starts with that attempt: a rerun long after the head was pushed isn't stuck at once.
-        const reruns = yield* sql<{ at: string; payload: string }>`
-            SELECT observed_at AS at, payload FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
-              AND kind = 'checks_rerun'`
-        const rerunAt = lastRerunAt(reruns, sha)
-        const from = rerunAt !== null && rerunAt > since.at ? rerunAt : since.at
-        const ran = (yield* Clock.currentTimeMillis) - Date.parse(from)
-        if (ran < Duration.toMillis(stuckAfter)) return
+        const running = yield* runningOn(link, sha)
+        if (running === null || running.ran < Duration.toMillis(stuckAfter)) return
+        const { from, again, ran } = running
         const hands = yield* handsOf(link.taskId)
         // The checks on a lead's fix too, after the person has looked (ADR-070).
         const fixing = yield* fixingOn(link)
         if ((hands === null || hands.given) && fixing?.running !== true) return
         // Each attempt is given up on once: one run again since is its own (`stuck:<sha>:<when it ran again>`).
-        if (!(yield* heard(link, 'checks_stuck', from === since.at ? `stuck:${sha}` : `stuck:${sha}:${from}`, { sha }))) return
+        if (!(yield* heard(link, 'checks_stuck', again ? `stuck:${sha}:${from}` : `stuck:${sha}`, { sha }))) return
         yield* dependencies.taken(link.taskId, 'stuck')
         yield* sayOn(link, `The checks on ${name} are still running after ${spanOf(ran)}.`)
       })
@@ -1029,6 +1041,20 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             list.flatMap((one) => (one.state === 'failed' || one.state === 'cancelled' ? [one.name] : [])),
           ),
         )
+      })
+
+    /**
+     * The checks of a pull request seen red on `sha`, of those its merge is held to as last read, that none seen since passed:
+     * what a host that can't say how they stand now would let through.
+     */
+    const redOn = (link: LinkRow, sha: string) =>
+      Effect.gen(function* () {
+        const seen = yield* decodeSnapshot(link.snapshot)
+        const list = seen.checks?.sha === sha ? (seen.checks.list ?? []) : []
+        const passed = new Set(list.flatMap((one) => (one.state === 'passed' ? [one.name] : [])))
+        const required = seen.rules?.requiredChecks
+        const holds = (name: string) => !Array.isArray(required) || (required as ReadonlyArray<string>).includes(name)
+        return [...(yield* troubledOn(link, sha, seen))].filter((name) => !passed.has(name) && holds(name)).toSorted()
       })
 
     /** Whether its plan or Ship still owns publication: a person's overlapping turn cannot push ahead of its review. */
@@ -1716,6 +1742,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       ranAgain,
       read,
       roundUnderWay,
+      redOn,
       runAgainYet,
       sayOn,
       shortNameOf,

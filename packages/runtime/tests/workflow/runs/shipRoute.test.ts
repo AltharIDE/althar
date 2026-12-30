@@ -101,13 +101,14 @@ const tipOf = (bare: string, github: FakeService, number: number) => {
 const requires = (...checks: ReadonlyArray<string>) => ({ rulesOf: (): MergeRules => ({ requiredChecks: checks, needs: [] }) })
 
 /** A runtime whose Ship waiting to merge looks at its checks again every tenth of a second. */
-const withHost = (github: FakeService, held?: Holds) =>
+const withHost = (github: FakeService, held?: Holds, checksStuck?: Duration.Duration) =>
   Queries.layer.pipe(
     Layer.provideMerge(
       runtime(':memory:', held === undefined ? {} : { holds: held }, {
         connectors: fakeConnectors({ github }),
         listenEvery: Duration.hours(1),
         externalWaitEvery: Duration.millis(100),
+        ...(checksStuck === undefined ? {} : { checksStuck }),
       }),
     ),
   )
@@ -671,6 +672,52 @@ describe('how far a Ship goes', () => {
       on.stand(ended('test', 'passed', NEXT))
       yield* shipped(task.taskId)
       assert.lengthOf(github.merged, 1)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('to merge doesn’t wait for good to run a cancelled check again beside one nobody ends, as a manual approval', () => {
+    const on = requiring('test')
+    const { github } = on
+    return Effect.gen(function* () {
+      const task = yield* waitsToMerge(on)
+      on.stand(ended('test', 'cancelled'), { name: 'approve', state: 'running' })
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.include(yield* titles(task.threadId), FAILED)
+      assert.notInclude(github.calls, 'rerun')
+    }).pipe(Effect.provide(withHost(github, undefined, Duration.seconds(1))))
+  })
+
+  for (const reason of ['forbidden', 'unreachable'] as const)
+    it.live(`to merge never does past a check seen red that its host, ${reason}, can’t say more of`, () => {
+      const on = requiring('test')
+      const { github } = on
+      const looks = () => github.calls.filter((one) => one === 'checks').length
+      return Effect.gen(function* () {
+        const task = yield* waitsToMerge(on)
+        on.stand(ended('test', 'failed'))
+        yield* until(titles(task.threadId), (all) => all.includes(AGAIN))
+        const looked = looks()
+        github.failNext('checks', reason)
+        yield* until(Effect.sync(looks), (count) => count >= looked + 3)
+        assert.lengthOf(github.merged, 0)
+        on.stand(ended('test', 'passed', NEXT))
+        yield* shipped(task.taskId)
+        assert.lengthOf(github.merged, 1)
+        assert.isFalse((yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged')))
+      }).pipe(Effect.provide(withHost(github)))
+    })
+
+  it.live('to merge waits for a host that is down, and merges once it answers', () => {
+    const on = requiring('test')
+    const { github } = on
+    return Effect.gen(function* () {
+      const task = yield* waitsToMerge(on)
+      for (let down = 0; down < 3; down++) github.failNext('checks', 'unreachable')
+      on.stand(ended('test', 'passed'))
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 1)
+      assert.isFalse((yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged')))
     }).pipe(Effect.provide(withHost(github)))
   })
 

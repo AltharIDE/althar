@@ -337,14 +337,23 @@ on the repository a fork sends its pull requests to.
   across every task, so two can't both take one.
 - **Its branch:** where the task's branch already has the pull request's
   head, nothing moves. Otherwise it moves only when the person, or an
-  agent, says to start from its head. Then the head is fetched, the branch
-  is moved onto it, and the task's own commits go on top one by one. Where
-  they conflict, the worktree has uncommitted work, or the lead is at work,
-  it stays as it was and says why. Where it was is kept under
-  `refs/althar/before-attach/`, so nothing is lost.
+  agent, says to start from its head. Then the head is fetched, the task's
+  own commits are made on top of it off to the side, and the branch moves
+  there in one step. Its own are those no other branch of the remote has,
+  so not what its lead merged in, nor what the person left out. Where they
+  conflict, a merge settled something by hand, the worktree has work not
+  committed or a file in the way that git ignores, its folder is on another
+  branch, or the lead is at work, it stays as it was and says why. Where it
+  was is kept under `refs/althar/before-attach/`, each time it moves, so
+  nothing is lost.
 - **Each push goes to the pull request's own branch** by its name on the
   host, whatever the task's branch is called here, as a plain push.
   Publishing opens nothing new for an attached pull request.
+- **One from a branch others build on**, its repository's default (develop,
+  into main) or one its host protects, is attached all the same, but only
+  the person's own Push goes there. A plan's end, a Ship, a lead's commits
+  and the merge line's update each say so and leave it to them, and nothing
+  on it is held for a Ship.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
 - **Where its work went upstream:** when a task's pull request on its fork

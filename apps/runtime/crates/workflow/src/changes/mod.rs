@@ -16,6 +16,7 @@ mod cut_short;
 mod describing;
 mod destinations;
 pub mod follow_up_words;
+mod guarded;
 mod hands;
 pub(crate) mod heard;
 mod holding;

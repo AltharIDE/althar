@@ -32,6 +32,8 @@ import {
   severalFailed,
   snapshotOf,
   sourceOf,
+  type PushingTo,
+  othersBuildOn,
 } from './changeRecords'
 import { type Connections, NotConnected } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
@@ -101,7 +103,7 @@ import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { whileItGoes } from '../../workspace/launches/settingUp'
 import { tearDown } from '../../workspace/launches/teardowns'
-import { midwayOf } from '../../workspace/worktrees/checkouts'
+import { midwayOf, overwrittenBy } from '../../workspace/worktrees/checkouts'
 import { removeWorktree } from '../../workspace/worktrees/removal'
 import { pushTaskTo } from '../../workspace/workers/workerPush'
 
@@ -160,6 +162,7 @@ export interface ChangePublishingDependencies {
     change: Parameters<typeof nameOf>[0] & { readonly url: string },
   ) => Effect.Effect<void>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
+  readonly notOntoTheirs: (taskId: string, to: PushingTo) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
   readonly instance: InstanceInfo
   readonly issueKeyOf: (taskId: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
@@ -1135,6 +1138,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       ])
       // Already there, nothing goes up; else only as a fast-forward, in a sentence where it isn't one.
       if (tip !== head) {
+        yield* dependencies.notOntoTheirs(input.taskId, { link, snapshot, folder: { ...task, id: task.folderId }, destination })
         if (input.ships === true) yield* dependencies.outOfQueue(input.taskId, { url: snapshot.url })
         yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
           pushTaskTo(input.taskId, task.path, target, task.branch, head, undefined, onto),
@@ -1157,6 +1161,74 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       dependencies.wakeNow(input.taskId)
       const change = { ...seen, linkId: link.id, product: link.product, listening: read.state === 'open' }
       return { kind: 'opened', change, attached: true, left } as const
+    })
+
+  /** Where the branch a pull request goes into is fetched, as one is attached. */
+  const BESIDE = 'refs/althar/beside'
+
+  /** Keeps where a folder's branch was before it started from a pull request's head, by its name: beside what an earlier start kept. */
+  const keepBefore = (path: string, branch: string, commit: string) =>
+    Effect.gen(function* () {
+      for (let n = 1; ; n++) {
+        const ref = `refs/althar/before-attach/${branch}${n === 1 ? '' : `-${n}`}`
+        const kept = yield* gitOutcome(path, 'rev-parse', '--verify', '--quiet', ref)
+        if (kept.code === 0 && kept.stdout !== commit) continue
+        yield* git(path, 'update-ref', ref, commit)
+        return
+      }
+    })
+
+  /**
+   * What of a folder's branch goes on top of a pull request's head: the task's own commits, oldest first, merges left out, that
+   * aren't in it nor from before it started. Not what the person left out; nor what any other branch of its remotes has, as what
+   * its lead merged in from the one the pull request goes into, which `target` fetches as it is now. With the files its merges
+   * settled by hand, which picking the commits would leave behind (`settledByHand`). Null where that branch can't be fetched,
+   * as whose the commits are can't be told then.
+   */
+  const ownBeside = (
+    row: { readonly folderId: string; readonly path: string; readonly branch: string; readonly baseCommit: string | null },
+    tip: string,
+    target: Effect.Effect<string | null, unknown, Store>,
+  ) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sent = yield* sql<{ branch: string; head: string | null }>`
+            SELECT branch, head_commit AS head FROM repository_changes WHERE folder_id = ${row.folderId} AND pull_request_url IS NOT NULL
+            ORDER BY created_at DESC, rowid DESC`
+      const kept = (commit: string) =>
+        Effect.map(gitOutcome(row.path, 'rev-parse', '--verify', '-q', `${commit}^{commit}`), ({ stdout }) => stdout)
+      // What was left out is what came after the last that was sent, up to there, while the branch still has it.
+      const left = yield* kept(`${LEFT_OUT}${row.folderId}`)
+      let ranges: ReadonlyArray<ReadonlyArray<string>> = [['HEAD']]
+      if (left !== '' && (yield* onHead(row.path, left))) {
+        const last = sent[0]?.head == null ? '' : yield* kept(sent[0].head)
+        ranges = [...(last !== '' && (yield* isUnder(row.path, last, left)) ? [[last]] : []), ['HEAD', `^${left}`]]
+      }
+      const branches = [...new Set([row.branch, ...sent.map((one) => one.branch)])]
+      const without = (also: ReadonlyArray<string>) => [
+        `^${tip}`,
+        ...(row.baseCommit === null ? [] : [`^${row.baseCommit}`]),
+        ...also.map((one) => `^${one}`),
+        '--not',
+        ...branches.map((branch) => `--exclude=*/${branch}`),
+        '--remotes',
+      ]
+      const listed = (flags: ReadonlyArray<string>, but: ReadonlyArray<string>) =>
+        Effect.map(
+          Effect.forEach(ranges, (range) => git(row.path, 'rev-list', '--reverse', ...flags, ...range, ...but)),
+          (lists) => lists.flatMap((list) => list.split('\n').filter((line) => line !== '')),
+        )
+      let but = without([])
+      if ((yield* listed([], but)).length > 0) {
+        const into = yield* target
+        if (into === null) return null
+        but = without([into])
+      }
+      const settled = Effect.map(
+        Effect.forEach(ranges, (range) => settledByHand(row.path, [...range, ...but])),
+        (each) => (each.every((files) => files === null) ? null : [...new Set(each.flatMap((files) => files ?? []))]),
+      )
+      return { commits: yield* listed(['--no-merges'], but), settled }
     })
 
   /**
@@ -1191,12 +1263,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         branch: string
         baseCommit: string | null
         branched: number
+        heldAt: string | null
         bindingId: string
         name: string
         remotes: string
         changeTarget: ChangeTarget | null
       }>`
-            SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.branched_at IS NOT NULL AS branched, b.id AS binding_id,
+            SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.branched_at IS NOT NULL AS branched, w.held_at, b.id AS binding_id,
               b.display_name AS name, b.remote_fingerprints AS remotes, b.change_target
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
@@ -1295,7 +1368,10 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
                 AND json_extract(x.snapshot, '$.attached') = 1 AND x.state <> 'open')
             LIMIT 1`
       if (sending !== undefined) return yield* refuse({ why: 'sent_to', name, task: sending.slug })
-      const pushTarget = yield* fromHost(host.pushTarget(same(own, path) ? repository : yield* fromHost(host.repository(own))))
+      const itsOwn = same(own, path) ? repository : yield* fromHost(host.repository(own))
+      const pushTarget = yield* fromHost(host.pushTarget(itsOwn))
+      // Its branch others build on: attached all the same, what goes there is the person's to push (`guarded`).
+      const guarded = yield* fromHost(othersBuildOn(host, itsOwn, pull.source))
       // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
       const ref = `refs/althar/pull-request/${pull.source}`
       const tip = yield* maintainerEdit
@@ -1306,46 +1382,58 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (tip === null) return yield* refuse({ why: 'unfetched', name, branch: pull.source, path: own.join('/') })
       let base = row.baseCommit
       let started = false
+      // One with a branch of its own is on it: what is on another is that one's, and nothing of either is lost.
+      if (row.branched === 1) yield* onItsBranch(input.taskId, row)
       // A worktree with no branch yet gets the task's; one of that name left from before isn't taken over, nor moved.
       const leftover =
         row.branched === 0 && (yield* gitOutcome(row.path, 'rev-parse', '--verify', '--quiet', `refs/heads/${row.branch}`)).code === 0
       const refuseLeftover = () => refuse({ why: 'branch_taken', name, branch: row.branch })
       if (!(yield* onHead(row.path, tip))) {
-        // The task's own commits, not in the head: after where it started, merges left out.
-        const mine = (yield* git(
-          row.path,
-          'rev-list',
-          '--reverse',
-          '--no-merges',
-          'HEAD',
-          `^${tip}`,
-          ...(base === null ? [] : [`^${base}`]),
-        ))
-          .split('\n')
-          .filter((line) => line !== '')
-        if (input.start !== true) return { kind: 'start', name, source: pull.source, head: tip, own: mine.length } satisfies Attached
-        if (leftover) return yield* refuseLeftover()
-        if (Option.isSome(yield* sessions.running(task.threadId))) return yield* refuse({ why: 'lead_working', name })
-        const left = yield* leftIn(row.folderId, row.path)
-        if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: left })
-        const before = yield* commitOf(row.path, 'HEAD')
-        // Kept, so what it was on is never lost.
-        yield* git(row.path, 'update-ref', `refs/althar/before-attach/${row.branch}`, before)
-        yield* git(row.path, 'checkout', '-q', '-B', row.branch, tip)
-        const back = Effect.gen(function* () {
-          yield* git(row.path, 'reset', '-q', '--hard', before)
-          if (row.branched === 0) {
-            yield* git(row.path, 'checkout', '-q', '--detach', before)
-            yield* git(row.path, 'branch', '-q', '-D', row.branch)
-          }
-        })
-        const conflicted = yield* pickOnto(row.path, mine, yield* committerIn(row.path, task)).pipe(
-          Effect.onError(() => Effect.ignore(back)),
+        const target = fromHost(host.pushTarget(repository))
+        const mine = yield* ownBeside(
+          row,
+          tip,
+          Effect.flatMap(target, (from) => fetchInto(row.path, from, pull.target, BESIDE)),
         )
-        if (conflicted !== null) {
-          yield* back
-          return yield* refuse({ why: 'conflicts', name, files: conflicted })
+        if (mine === null) return yield* refuse({ why: 'unfetched', name, branch: pull.target, path: path.join('/') })
+        if (input.start !== true)
+          return { kind: 'start', name, source: pull.source, head: tip, own: mine.commits.length } satisfies Attached
+        if (leftover) return yield* refuseLeftover()
+        const working = Effect.map(sessions.running(task.threadId), Option.isSome)
+        const allCommitted = Effect.gen(function* () {
+          const left = yield* leftIn(row.folderId, row.path)
+          if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: left })
+        })
+        if (yield* working) return yield* refuse({ why: 'lead_working', name })
+        yield* allCommitted
+        // What a merge settled by hand would be left behind without a word.
+        const settled = yield* mine.settled
+        if (settled !== null) return yield* refuse({ why: 'conflicts', name, files: settled })
+        const before = yield* commitOf(row.path, 'HEAD')
+        // Made off to the side first, so a conflict, or a stop, leaves the folder and its branch as they were.
+        let made = tip
+        if (mine.commits.length > 0) {
+          const as = yield* committerIn(row.path, task)
+          const conflicted = yield* madeAside(row, tip, (at) =>
+            Effect.gen(function* () {
+              const files = yield* pickOnto(at, mine.commits, as)
+              made = yield* commitOf(at, 'HEAD')
+              return files
+            }),
+          )
+          if (conflicted !== null) return yield* refuse({ why: 'conflicts', name, files: conflicted })
         }
+        // What was committed, or changed, as they were picked would be on neither.
+        if ((yield* commitOf(row.path, 'HEAD')) !== before || (yield* working)) return yield* refuse({ why: 'lead_working', name })
+        yield* allCommitted
+        yield* keepBefore(row.path, row.branch, before)
+        // A file git ignores here that the head has is the person's, such as an .env, and nothing else has it.
+        yield* git(row.path, 'checkout', '-q', '--no-overwrite-ignore', '-B', row.branch, made).pipe(
+          Effect.catchTag('GitFailed', (failed) => {
+            const files = overwrittenBy(failed)
+            return Effect.fail(files.length === 0 ? failed : refuse({ why: 'uncommitted', name, files }))
+          }),
+        )
         // Where its change starts: where what it started from meets the head.
         const met = yield* gitOutcome(row.path, 'merge-base', base ?? tip, tip)
         base = met.code === 0 ? met.stdout : tip
@@ -1360,6 +1448,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         headSha: tip,
         attached: true,
         ...(maintainerEdit ? { maintainerEdit: true } : {}),
+        ...(guarded ? { guarded: true } : {}),
       }
       const followed = yield* sql<{ id: string; projectId: ProjectId; taskId: string }>`
             SELECT DISTINCT l.id, l.project_id, l.task_id FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
@@ -1441,6 +1530,18 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               revision: stopped,
               type: 'external_link.stopped_listening',
               payload: { attached: pull.url },
+              actorId: input.actorId,
+            })
+          }
+          // Nothing of it goes by a Ship, so nothing is held for one.
+          if (guarded && row.heldAt !== null) {
+            const freed = yield* change('folders', row.folderId, { heldAt: null })
+            yield* fact({
+              projectId: task.projectId,
+              aggregateType: 'folder',
+              aggregateId: row.folderId,
+              revision: freed,
+              type: 'folder.hold_left',
               actorId: input.actorId,
             })
           }

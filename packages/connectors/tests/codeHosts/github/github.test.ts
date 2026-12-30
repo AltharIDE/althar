@@ -316,7 +316,8 @@ describe('GitHub as a code host', () => {
   it.effect('reads a branch’s head, whether a pull request has a commit, and whether a head is the merge its update made', () =>
     Effect.gen(function* () {
       const { host } = github([
-        ['GET', `${REPO}/branches/release/1.0`, { json: { commit: { sha: 'tip' } } }],
+        ['GET', `${REPO}/branches/release/1.0`, { json: { commit: { sha: 'tip' }, protected: true } }],
+        ['GET', `${REPO}/branches/retry`, { json: { commit: { sha: 'tip' }, protected: false } }],
         ['GET', `${REPO}/compare/tip...abc`, { json: { behind_by: 0, ahead_by: 2 } }],
         ['GET', `${REPO}/compare/newer...abc`, { json: { behind_by: 3, ahead_by: 2 } }],
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
@@ -331,6 +332,8 @@ describe('GitHub as a code host', () => {
         ['GET', `${REPO}/compare/branch...main`, { json: { behind_by: 2, ahead_by: 1 } }],
       ])
       assert.strictEqual(yield* host.branchHead(repository, 'release/1.0'), 'tip')
+      assert.isTrue(yield* host.isProtected!(repository, 'release/1.0'))
+      assert.isFalse(yield* host.isProtected!(repository, 'retry'))
       const open = yield* host.change(repository, 12)
       assert.isTrue(yield* host.contains(repository, open, 'tip'))
       assert.isFalse(yield* host.contains(repository, open, 'newer'))

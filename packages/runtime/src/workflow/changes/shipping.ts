@@ -15,6 +15,7 @@ import {
   type Held,
   type Host,
   type LinkRow,
+  type PushedBy,
   type Snapshot,
   type Store,
   type Unshipped,
@@ -124,12 +125,8 @@ export interface ChangeShippingDependencies {
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
   readonly publishing: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
-  readonly push: (
-    taskId: string,
-    seen: string,
-    url?: string,
-    by?: 'person' | 'althar' | 'ship',
-  ) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
+  readonly notTheirs: (taskId: string, url: string) => Effect.Effect<void, unknown, Store>
+  readonly push: (taskId: string, seen: string, url?: string, by?: PushedBy) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
   readonly pushTargetOf: (
     taskId: string,
     host: CodeHost,
@@ -189,6 +186,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     leftBehind,
     linksOf,
     locked,
+    notTheirs,
     provide,
     publishing,
     push,
@@ -892,7 +890,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (snapshot.maintainerEdit === true) return 'Changes to a contributor’s fork wait for your push'
       const { host, repository } = yield* current(taskId, snapshot.url)
       const onto = sourceOf(snapshot, branch)
-      if (onto === repository.defaultBranch || onto === snapshot.target) return `${name} is from ${onto}`
+      if (snapshot.guarded === true || onto === repository.defaultBranch || onto === snapshot.target) return `${name} is from ${onto}`
       const tip = yield* remoteTip(path, yield* pushTargetOf(taskId, host, repository, path, { ...snapshot, source: onto }), onto)
       const sent = yield* sentTo(link.projectId, snapshot.url)
       const there = tip ?? snapshot.headSha
@@ -1050,6 +1048,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const pushFailed = (cause: Cause.Cause<unknown>) => {
     const failed = Option.getOrUndefined(Cause.findErrorOption(cause))
     if (failed instanceof ChangedSinceSeen) return 'The branch moved as Althar pushed'
+    // One only the person pushes to (`onlyTheirs`).
+    if (failed instanceof ToolRefused) return failed.message.replace(/^Nothing went up: |\.$/g, '')
     // A push git refused says why in its own sentence; one it can't name, by git's first line, as the card has no Details.
     if (failed instanceof PushRefused)
       return failed.why === 'failed'
@@ -1131,6 +1131,19 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND held_at IS NOT NULL ORDER BY held_at, rowid`
     })
 
+  /** The task's worktrees whose pull request only the person pushes to (`guarded`). */
+  const guardedOf = (taskId: string) =>
+    Effect.gen(function* () {
+      const folders = new Set<string>()
+      for (const link of yield* linksOf(taskId)) {
+        if (link.listening !== 1) continue
+        const seen = yield* decodeSnapshot(link.snapshot)
+        const folder = seen.guarded === true && seen.state === 'open' ? yield* worktreeOf(taskId, seen.url) : undefined
+        if (folder !== undefined) folders.add(folder.id)
+      }
+      return folders
+    })
+
   /**
    * Holds for Ship each of the task's worktrees whose branch a turn the
    * person's words began moved: `heads`, each worktree's head as that
@@ -1149,11 +1162,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
               AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
       // Only where something waits to go up: a turn that pushed what it made already holds nothing.
       const waiting = rows.length > 0 && ((yield* shipToOpen(taskId, false)).length > 0 || (yield* unshippedOf(taskId)).length > 0)
+      // Nor what goes to a branch only the person pushes to: no Ship sends it.
+      const guarded = waiting ? yield* guardedOf(taskId) : new Set<string>()
       let held = 0
       for (const row of rows) {
         if (!waiting) break
         const before = heads[row.id]
-        if (before === undefined || !existsSync(row.path)) continue
+        if (before === undefined || guarded.has(row.id) || !existsSync(row.path)) continue
         const now = yield* commitOf(row.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
         if (now === null || now === before) continue
         // A merge of its base that settled no conflict is none of the task's work: it goes up as it is, with no Ship to wait for.
@@ -1260,6 +1275,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const count = yield* countBetween(folder.path, here.from, head)
         if (count > 0) goes.push({ seen, folderId: folder.id, head, count })
       }
+      for (const { seen } of goes) if (send && seen.attached === true) yield* notTheirs(taskId, seen.url)
       for (const { seen, folderId, head, count } of goes) {
         if (send) yield* push(taskId, head, seen.url, 'ship')
         const sql = yield* SqlClient.SqlClient

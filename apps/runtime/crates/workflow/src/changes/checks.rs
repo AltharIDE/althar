@@ -24,7 +24,7 @@ use althar_rt_store::{ReadError, content};
 use super::heard::{News, line};
 use super::look::{Look, Rules};
 use super::others::Agent;
-use super::records::{Snapshot, json_of};
+use super::records::{Link, Snapshot, json_of};
 use super::reruns::Rerun;
 use crate::conflicts::rounds::taken;
 use crate::failed::Failed;
@@ -212,7 +212,7 @@ pub(crate) fn ran_again(
 
 /// When the checks on a commit began to run, as far as Althar's patience goes: as they first showed so, or, run again since,
 /// with that attempt; and whether that is an attempt of its own.
-fn running_since(
+pub(super) fn running_since(
     connection: &Connection,
     link_id: &str,
     sha: &str,
@@ -272,6 +272,33 @@ fn troubled_on(
         .filter(|one| [CheckState::Failed, CheckState::Cancelled].contains(&one.state));
     troubled.extend(in_trouble.map(|one| one.name.clone()));
     Ok(troubled)
+}
+
+/// The checks of a pull request seen red on `sha`, of those its merge is held to as last read, that none seen since passed:
+/// what a host that can't say how they stand now would let through.
+pub(super) fn red_on(
+    connection: &Connection,
+    link: &Link,
+    sha: &str,
+) -> Result<Vec<String>, ReadError> {
+    let (seen, last) = (link.seen()?, link.seen()?.checks());
+    let mut red: Vec<String> = troubled_on(connection, &link.id, sha, last.as_ref())?
+        .into_iter()
+        .collect();
+    let list = last
+        .filter(|last| last.sha == sha)
+        .and_then(|last| last.list);
+    let list = list.unwrap_or_default();
+    red.retain(|name| {
+        !(list.iter()).any(|one| one.name == *name && one.state == CheckState::Passed)
+    });
+    if let Some((rules, ..)) = seen.rules()
+        && let RequiredChecks::Named(names) = rules.required_checks
+    {
+        red.retain(|name| names.contains(name));
+    }
+    red.sort();
+    Ok(red)
 }
 
 /// The checks its host requires, where it names them.

@@ -12,6 +12,8 @@ shape! {
 
     struct BranchAnswer { commit: CommitId }
 
+    struct ProtectionAnswer { protected?: bool }
+
     /// A commit as GitLab reads one: its author as git names them, which GitLab links to no account here.
     struct CommitAnswer { author_name: String, author_email: String }
 }
@@ -33,6 +35,17 @@ impl GitLab {
         let at = format!("{}/repository/branches/{branch}", self.project(repository));
         let answer: BranchAnswer = self.http.get(&at).await?;
         Ok(answer.commit.id)
+    }
+
+    pub(super) async fn is_protected(
+        &self,
+        repository: &Repository,
+        branch: &str,
+    ) -> Result<bool, ConnectorFailed> {
+        let branch = encode_component(branch);
+        let at = format!("{}/repository/branches/{branch}", self.project(repository));
+        let answer: ProtectionAnswer = self.http.get(&at).await?;
+        Ok(answer.protected == Some(true))
     }
 
     /// Its author as git names them: a bot where its address is one GitLab gives its bots.
