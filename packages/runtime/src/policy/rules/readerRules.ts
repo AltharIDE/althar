@@ -14,7 +14,6 @@ import {
   redirectsLast,
   readsWeb,
 } from './shellCommands'
-import { onlyReads } from '../../store/tools/mcpActs'
 import { commandIn, field } from '../../store/tools/toolCalls'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { realpathSync } from 'node:fs'
@@ -35,6 +34,8 @@ export type ReaderVerdict = { readonly verdict: 'allow' } | { readonly verdict: 
 
 const CHANGED = "What was said of this call changed, so Althar can't tell what it does, and this role only reads."
 
+const THEIRS =
+  "Althar can't tell whether another server's tool only reads, and this role does no more. Use Althar's tools, or leave it to the lead."
 const UNKNOWN = "Althar can't tell what this does, and this role only reads."
 
 const deny = (reason: string): ReaderVerdict => ({ verdict: 'deny', reason })
@@ -1642,13 +1643,8 @@ export const decideReader = (request: PermissionRequest, options: ReaderOptions 
   // Althar's own tools answer for themselves, each asking its own role and person. Only what the bridge named is one.
   if (callsOwnTool(request)) return ALLOW
   if (request.changed === true) return deny(CHANGED)
-  // A tool of the person's server is what its name says it is, never the kind or the command its agent gives with it.
-  const { mcp, ...asked } = request
-  if (mcp !== undefined) {
-    if (!onlyReads(mcp) || !['read', 'search', 'think', 'fetch'].includes(request.kind)) return deny(UNKNOWN)
-    if (options.offline === true) return deny(OFFLINE)
-    return decideReader({ ...asked, kind: request.kind === 'search' ? 'search' : 'read' }, options)
-  }
+  // What another server's tool does is known only to that server: neither its name nor the kind its agent gives it is proof.
+  if (request.mcp !== undefined) return deny(THEIRS)
   switch (request.kind) {
     case 'read':
     case 'search': {

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, posix, relative, sep } from 'node:path'
+import { dirname, posix, relative, sep } from 'node:path'
 import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -67,6 +67,7 @@ import {
 } from './state'
 import { type RunSkills, refusalOf, runSkills } from '../agents/tools/skills'
 import { blockGoalAfterDisconnect } from './threadGoals'
+import { onWorkspace } from './workerPaths'
 import { addItem, betweenTurns, recorder, sayMissingMcp } from '../store/threads/threads'
 import type { ToolServer } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -950,20 +951,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             onPermission: (request) =>
               Effect.gen(function* () {
                 // A tool of Althar's this session isn't listed, by its guards, is none the rules may allow it as Althar's own.
-                const { althar, ...asked } = request
+                const { althar, ...asked } =
+                  activeWorker === undefined || localRoot === undefined ? request : onWorkspace(request, activeWorker.path, localRoot)
                 const own = althar !== undefined && (yield* tools.allows(althar)) ? { althar } : {}
-                return yield* permissions.decide(held, {
-                  ...asked,
-                  ...own,
-                  paths:
-                    activeWorker === undefined || localRoot === undefined
-                      ? request.paths
-                      : request.paths.map((path) =>
-                          path === activeWorker.path || path.startsWith(activeWorker.path + '/')
-                            ? join(localRoot, ...path.slice(activeWorker.path.length).split('/').filter(Boolean))
-                            : path,
-                        ),
-                })
+                return yield* permissions.decide(held, { ...asked, ...own })
               }),
             offersTool: tools.offers,
             permissions: definition.permissions,

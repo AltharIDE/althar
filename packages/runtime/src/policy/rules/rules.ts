@@ -1,4 +1,4 @@
-import { CHANGED_CALL, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
+import { CHANGED_CALL, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -1249,17 +1249,47 @@ export const decide = (request: PermissionRequest, context: RuleContext): Verdic
   unlessChanged(request, decided(request, context), context)
 
 /**
+ * What a request does that can't be undone, to tell two such apart: a command by its words, and a server's tool by what it does
+ * there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other.
+ */
+const lastingAct = (request: PermissionRequest, context: RuleContext): { readonly act: string; readonly server?: string } | undefined => {
+  const lasting = lastingKept(request, context)
+  if (lasting === undefined) return undefined
+  if (request.mcp === undefined) {
+    const command = request.kind === 'execute' || request.kind === 'other'
+    return { act: JSON.stringify([lasting.rule, command ? commandOf(request) : lasting.reason]) }
+  }
+  const act = mcpActOf(request.mcp, request.rawInput, false)
+  // What it deletes is all that tells one deletion from another.
+  const gone = act.kind === 'history' ? mcpActOf(request.mcp, request.rawInput).done : ''
+  return { act: JSON.stringify([act.kind, act.verb, gone]), server: act.server }
+}
+
+/** Whether a changed call was said to do more than one thing that can't be undone, of which its card could say only one. */
+const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
+  const acts = [request, ...each].flatMap((one) => lastingAct(one, context) ?? [])
+  const servers = [request.mcp?.server, ...(request.saidAs ?? []).map(({ call }) => call?.server)]
+  // A word that may be a tool's names no server: the same act as one that does is that one.
+  const sure = acts.filter(({ server }) => server === undefined || servers.includes(server))
+  const guessed = acts.filter((one) => !sure.includes(one) && !sure.some(({ act }) => act === one.act))
+  return new Set([...sure.map(({ act, server }) => JSON.stringify([act, server])), ...guessed.map(({ act }) => act)]).size > 1
+}
+
+/**
  * A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands,
  * or a question; and what the rules refuse of anything it was said to be is refused too, as a yes may let that through.
  */
 const unlessChanged = (request: PermissionRequest, verdict: Verdict, context: RuleContext | undefined): Verdict => {
   if (request.changed !== true || verdict.verdict === 'deny') return verdict
   if (request.saidMore === true) return { verdict: 'deny', reason: SAID_TOO_MUCH }
-  if (context !== undefined)
-    for (const one of readAsSaid(request)) {
+  if (context !== undefined) {
+    const each = readAsSaid(request)
+    for (const one of each) {
       const other = decided(one, context)
       if (other.verdict === 'deny') return other
     }
+    if (lastingTwice(request, each, context)) return { verdict: 'deny', reason: LASTING_TWICE }
+  }
   const named = namedTwice(request)
   if (verdict.verdict === 'ask') return named === undefined ? verdict : ask(`${named} ${verdict.reason}`, verdict.held)
   return ask(named ?? CHANGED_CALL, false)

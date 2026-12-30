@@ -24,6 +24,11 @@ request, review or issue made through Althar's tools gets a receipt and a line
 in the thread. An agent that uses the person's server or `gh` instead isn't
 refused for it. What it does is read against the irreversible list.
 
+A role that only reads (a reviewer, a review's lead) is refused the person's
+servers' tools whenever its agent asks for one: what a tool does is known only to
+its server, and neither its name nor the kind the agent gives the call is proof
+that it only reads.
+
 ## MCP servers
 
 Each session is given the servers found in Claude Code's, Codex's or

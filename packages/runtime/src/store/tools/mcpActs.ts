@@ -94,23 +94,6 @@ const DELETES = new Set(['delete', 'remove', 'force', 'reset', 'archive', 'purge
 const HISTORY = new Set(['branch', 'ref', 'repository', 'repo', 'tag', 'file', 'files', 'commit', 'project'])
 const DEFAULT_BRANCHES = new Set(['main', 'master', 'trunk', 'develop'])
 
-/** What begins the name of a tool that only reads, wherever its server is: none that may also change what it names, or act on a page. */
-const LOOKS = new Set(['get', 'list', 'search', 'read', 'fetch', 'find', 'describe', 'view', 'show', 'lookup'])
-/** What says such a tool does something else besides: `get_or_create_issue`, `find_and_replace`. */
-const BESIDES = new Set(
-  'and or then create update delete remove edit replace write insert upsert add submit approve send publish'.split(' '),
-)
-
-/**
- * Whether a server's tool only reads, plainly, for a role that may do no more: by its name alone, as nothing its agent says of
- * the call besides is proof of it. Stricter than `acts`, which tells what the person is asked about: a name that doesn't say
- * is no read, nor is a general `graphql`, `api` or `query`, which may send anything.
- */
-export const onlyReads = ({ tool }: McpCall): boolean => {
-  const words = wordsInName(tool)
-  return words.length > 0 && LOOKS.has(words[0]!) && !words.some((each) => BESIDES.has(each))
-}
-
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
 
 /** A general call (`graphql`, `api`) read by what it sends: a mutation's name, or a method and path. */

@@ -232,6 +232,41 @@ describe('a call its agent named in more than one way', () => {
     assert.strictEqual(cardSaid('meta', [push, notes({ branch: 'master' }), {}])?.verb, 'Push to the default branch')
   })
 
+  it('refuses one said to do two things that can’t be undone, as its card shows only one', () => {
+    const tool = (name: string, input: unknown) => ({ title: 'Call it', kind: 'other', input, meta: claude(`mcp__github__${name}`) })
+    const command = (line: string) => ({ title: line, kind: 'execute', input: { command: line }, meta: claude('Bash') })
+    const comment = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/issues/640/comments', body: 'Inert' })
+    const merge = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' })
+    const drop = (branch: string) => tool('api', { method: 'DELETE', path: `/repos/kestrel/kestrel/branch/${branch}` })
+    for (const [one, other] of [
+      [comment, merge],
+      [drop('a'), drop('b')],
+      [tool('merge_pull_request', { pull_number: 635 }), tool('create_release', {})],
+      [tool('add_issue_comment', {}), command('git push --force origin main')],
+      [command('npm publish ./a'), command('npm publish ./b')],
+      [tool('merge_pull_request', {}), { ...tool('', {}), meta: claude('mcp__gitlab__merge_pull_request') }],
+    ] as const)
+      for (const said of [
+        [one, other, notes({}), {}],
+        [other, one, notes({}), {}],
+        [one, notes({}), other, {}],
+      ]) {
+        const asked = requestSaid('meta', said)
+        for (const verdict of [decide(asked, context), decideInside(asked, { ...context, project: MVP_RULES })]) {
+          assert.strictEqual(verdict.verdict, 'deny', JSON.stringify(said))
+          assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone')
+        }
+      }
+    // The same one said twice, or beside what can be undone, asks.
+    for (const said of [
+      [merge, notes({}), merge, {}],
+      [{ ...tool('merge_pull_request', {}), title: 'Merge' }, notes({}), {}],
+      [command('npm publish'), notes({}), {}],
+      [comment, tool('api', { method: 'GET', path: '/user' }), notes({}), {}],
+    ])
+      assert.isDefined(cardSaid('meta', said))
+  })
+
   it('reads a command given word by word with each word whole', () => {
     const bash = (command: ReadonlyArray<string>) => ({ title: 'Print it', kind: 'execute', input: { command }, meta: claude('Bash') })
     // Windows' rules read a line with its backslashes as folders' separators too.

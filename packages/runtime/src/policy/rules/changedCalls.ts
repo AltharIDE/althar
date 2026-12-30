@@ -35,6 +35,10 @@ export const CHANGED_CALL = "The agent changed what it says this call does, so A
 export const SAID_TOO_MUCH =
   'You changed what you say this call does too many times for Althar to tell what it is. Make the call again, as one thing from its start.'
 
+/** Why a call said to do two things that can't be undone is refused: its card says one of them, and a yes could allow the other. */
+export const LASTING_TWICE =
+  'You said this call does more than one thing that can’t be undone, and a yes to one could allow another. Make the call again, as one thing from its start.'
+
 /** A tool's name that says no server apart, as `github_merge_pull_request` or `merge_pull_request`. */
 const BARE = /^[A-Za-z][\w./-]*$/
 
