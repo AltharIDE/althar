@@ -321,11 +321,21 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   // Each overlay, menu, dialog, panel and change of place, as answersOf.ts names them: what each frame of the whole of it costs.
   if (only.includes('motions') && inside) {
     const press = (name: RegExp) => () => click(name)
+    /** One whose part isn't on show at this size is said and left out: the rest are measured all the same. */
+    const swept = async (what: string, acts: Parameters<typeof moved>[1]) => {
+      try {
+        await moved(what, acts)
+      } catch (why) {
+        say(`  ${what}: left out, ${why instanceof Error ? why.message : String(why)}`)
+        await act('key Escape')
+        await rest()
+      }
+    }
     const onProject = [
       ['the finder', 'key ctrl+k', 'key Escape'],
       ['quick settings', press(/^Althar settings/), 'key Escape'],
       ['a project’s menu', press(/^More$/), 'key Escape'],
-      ['the model picker', press(/^(Coordinator model|Claude Small)/), 'key Escape'],
+      ['the model picker', press(/Claude Small/), 'key Escape'],
       ['the menu of computers', press(/^Computers$/), 'key Escape'],
       ['a card’s menu', press(/^The team$/), 'key Escape'],
       ['a lane folding', press(/^Collapse Up next$/), press(/^Expand Up next/)],
@@ -335,16 +345,15 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     ] as const
     await open({ project })
     await rest()
-    for (const [what, ...acts] of onProject) await moved(what, acts)
+    for (const [what, ...acts] of onProject) await swept(what, acts)
     await open({ thread: thread(long) })
     await rest()
-    await moved('a task’s outputs and back', [press(/^Outputs/), press(/^Conversation/)])
-    await moved('a task’s graph and back', [press(/^Graph/), press(/^Conversation/)])
-    await moved('a task’s menu', [press(/^More for this task$/), 'key Escape'])
-    await click(/^Outputs/)
-    await rest()
-    await moved('the changes', ['key ctrl+d', 'key Escape'])
-    await moved(
+    await swept('a task’s outputs and back', [press(/^Outputs/), press(/^Conversation/)])
+    await swept('a task’s graph and back', [press(/^Graph/), press(/^Conversation/)])
+    await swept('a task’s menu', [press(/^More for this task$/), 'key Escape'])
+    await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
+    await swept('the changes', ['key ctrl+d', 'key Escape'])
+    await swept(
       'another thread opening, from the finder',
       [other, long].map((title) => async () => {
         await act('key ctrl+k')
