@@ -12,7 +12,7 @@ import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
-import { ShipRefused } from '../../../src/kit/errors/errors'
+import { ChangedSinceSeen, ShipRefused } from '../../../src/kit/errors/errors'
 import { Instance } from '../../../src/store/instance/instance'
 import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -66,7 +66,15 @@ const squashMerge = (bare: string, branch: string) => {
 /** A repository on the fake GitHub, its lead committing as the person does. */
 const onGitHub = (more: Omit<Parameters<typeof makeFakeService>[0] & object, 'pushUrl'> = {}) => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare, ...more })
+  const github: FakeService = makeFakeService({
+    pushUrl: () => bare,
+    // A pull request is at what its branch has on the host.
+    headOf: (number) => {
+      const source = github.changes[number - 1]?.source
+      return source === undefined ? null : git(bare, 'rev-parse', source)
+    },
+    ...more,
+  })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
@@ -1497,6 +1505,7 @@ describe('Merge, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'now' }),
         taskId: task.taskId,
         how: 'now',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       // Up and merged at once: no review before it, no Ship run.
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), git(task.path, 'log', '-1', '--format=%s', tweak))
@@ -1516,6 +1525,29 @@ describe('Merge, with commits not shipped', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('Merge now is refused where its pull request moved on since the person saw it, and sends nothing', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const task = yield* opened(working)
+      const there = git(bare, 'rev-parse', BRANCH)
+      yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
+      yield* until(heldAt(task.taskId), (at) => at !== null)
+      const refused = yield* Effect.flip(
+        runs.mergeWaiting({
+          envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'now' }),
+          taskId: task.taskId,
+          how: 'now',
+          head: git(bare, 'rev-parse', `${BRANCH}^`),
+        }),
+      )
+      assert.instanceOf(refused, ChangedSinceSeen)
+      assert.lengthOf(github.merged, 0)
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), there)
+      assert.isNotNull(yield* heldAt(task.taskId))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('Review and merge ships what waits with one review, then merges it', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
@@ -1530,6 +1562,7 @@ describe('Merge, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'review' }),
         taskId: task.taskId,
         how: 'review',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       // A Ship's run that merges: its review reads what waited, then it goes up and merges.
       yield* until(
@@ -1552,7 +1585,7 @@ describe('Merge, with commits not shipped', () => {
   })
 
   it.live('with nothing waiting, either merges it as it stands', () => {
-    const { working, github } = onGitHub()
+    const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
       const runs = yield* Runs
       const task = yield* opened(working)
@@ -1560,6 +1593,7 @@ describe('Merge, with commits not shipped', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'review' }),
         taskId: task.taskId,
         how: 'review',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       assert.deepStrictEqual(
         github.merged.map((one) => one.number),
