@@ -1,7 +1,7 @@
 import { deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { lettersIn, showedIn, type Traced } from './inside'
+import { beatAfter, lettersIn, showedIn, type Traced } from './inside'
 
 const stage = (name: string, ph: 'b' | 'e', ms: number, event_type?: string): Traced => ({
   name,
@@ -62,4 +62,8 @@ test('a frame of the page is seen as it is presented, drawn at its own time, wit
     { at: 33, timed: 5, scrolled: 10, every: 16 },
     { at: 67, timed: 41, scrolled: 30, every: 16 },
   ])
+})
+
+test('a frame handed over late is seen at a later beat', () => {
+  deepEqual([beatAfter(9, 10, 8), beatAfter(10.5, 10, 8), beatAfter(27, 10, 8)], [10, 18, 34])
 })

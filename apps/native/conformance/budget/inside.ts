@@ -73,6 +73,9 @@ const ELECTRON: Record<string, string> = { Return: 'Enter', BackSpace: 'Backspac
 const electronKey = (name: string) =>
   name.replace(/^ctrl\+/, mac ? 'Meta+' : 'Control+').replace(/^\w+$/, (one) => ELECTRON[one] ?? PLAIN[one] ?? one)
 
+/** The display's beat a frame is seen at where the system doesn't say: the one it was for, or the first after it was handed over late. */
+export const beatAfter = (handed: number, at: number, every: number) => at + Math.max(0, Math.ceil((handed - at) / every)) * every
+
 /** Acts in the native app, through its driver. */
 export const insideNative = (driver: NativeDriver) => {
   const felt = async (what: string) => {
@@ -97,7 +100,17 @@ export const insideNative = (driver: NativeDriver) => {
       late,
       seenIndeed: seen_by === 'system',
       showed: showed.flatMap(({ began, handed, waited, seen: at, every, timed, scrolled }) =>
-        at === null ? [] : [{ at, timed, scrolled: scrolled - from, worked: handed - began - waited, every: every ?? 1000 / 60 }],
+        at === null
+          ? []
+          : [
+              {
+                at: seen_by === 'system' ? at : beatAfter(handed, at, every ?? 1000 / 60),
+                timed,
+                scrolled: scrolled - from,
+                worked: handed - began - waited,
+                every: every ?? 1000 / 60,
+              },
+            ],
       ),
     }
   }
@@ -199,6 +212,8 @@ export const insideElectron = async (driver: ElectronDriver) => {
   const cdp: CDPSession = await page.context().newCDPSession(page)
   let heard: Traced[] = []
   const every = await driver.every()
+  /** The compositor scrolls by the display's own pixels. */
+  const dense = await page.evaluate(() => devicePixelRatio)
   cdp.on('Tracing.dataCollected', ({ value }) => heard.push(...(value as unknown as Traced[])))
   const mark = () => page.evaluate(() => performance.mark('felt')).then(() => undefined)
   /** Sent without a wait for its answer, which comes once the page has heard it: a hand waits for nothing. */
@@ -333,7 +348,7 @@ export const insideElectron = async (driver: ElectronDriver) => {
         letters,
       ),
       seenIndeed: true,
-      showed: showedIn(heard, began * 1000, every),
+      showed: showedIn(heard, began * 1000, every).map((one) => ({ ...one, scrolled: one.scrolled / dense })),
     }
   }
 }

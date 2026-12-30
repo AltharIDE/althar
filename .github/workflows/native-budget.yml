@@ -87,7 +87,7 @@ jobs:
       - name: The displays
         env:
           RATES: ${{ inputs.rates }}
-        run: for rate in $(node -p 'JSON.parse(process.env.RATES).join(" ")'); do source conformance/budget/display.sh "$rate"; done
+        run: for rate in $(node -p 'JSON.parse(process.env.RATES).join(" ")'); do source conformance/budget/display.sh "$rate"; done; source conformance/budget/display.sh 60
       - run: rustup show
       - run: bun scripts/package/program.ts --features test-hooks
       - run: bun run build

@@ -207,8 +207,9 @@ the same measure, from inside:
 When a frame is seen is the native app's `Window::on_shown`: the time Metal says the drawable was shown, else the display's next
 beat. Electron's is the presentation in Chromium's trace, and what it drew is timed by its frame's own time (`PipelineReporter`).
 What the page's own thread draws there may be a frame older, which the trace doesn't say.
-`seen, by the system's word` is 1 where it is really when each was shown, and 0 where it is the display's beat, as on Linux for the
-native app: such figures compare only with its own, before and after a change, never with Electron's.
+`seen, by the system's word` is 1 where it is really when each was shown, and 0 where it is the first of the display's beats after
+it was handed over, as for the native app on Linux and on a Mac's runner, whose virtual card says nothing of it: such figures leave out what the card took, and
+compare only with its own, before and after a change, not closely with Electron's.
 
 A Mac's runner has a display of 60 Hz. For another rate `display.m` makes a virtual one, says what a display link really ticks at
 there, and has the menu bar put on it, so both apps open on it (`rates` of `native-budget`). It is no real one: nothing says how a

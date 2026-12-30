@@ -211,6 +211,12 @@ const spent = (hand: Hand) => {
 
 const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof seeded>>) => {
   const { act, at, open } = hand
+  /** Every frame a figure is of, for one that is doubted. */
+  const keep = (what: string, seen: ReadonlyArray<Seen>) =>
+    writeFileSync(
+      join(out, `feel-frames-${app}-${what.replace(/[^a-z]+/gi, '-')}.json`),
+      JSON.stringify(seen.map(({ showed, late }) => ({ showed, late }))),
+    )
   const row = (what: string, figures: Figures) => {
     const all = app === 'native' ? { ...figures, ...work(log) } : figures
     ;(results[what] ??= {})[app] = all
@@ -267,6 +273,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
         seen.push(one)
         all.push(scrolledUnevenly(frames, hand, every(one)))
       }
+      keep(what, seen)
       row(`${what}, a trackpad's flick`, evenly(all, 'px', seen))
     }
     /** What moves by itself after an act: each frame's own time against when it was seen. */
@@ -282,6 +289,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
           const rests = frames.findIndex(({ at }, i) => (frames[i + 1]?.at ?? Number.POSITIVE_INFINITY) - at > STILL)
           return movedUnevenly(frames.slice(0, rests + 1), every(one))
         })
+      keep(what, seen)
       if (all.length > 0) row(what, evenly(all, 'ms', seen))
     }
     await open({ thread: thread(long) })
