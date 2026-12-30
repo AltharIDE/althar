@@ -35,6 +35,20 @@ export type Client = Effect.Success<ReturnType<typeof clientOver>>
 /** Where a seeded store's artifacts are kept: beside it, as a profile has them. */
 export const artifactsOf = (database: string) => join(dirname(database), 'artifacts')
 
+/**
+ * What the TypeScript looks at every so often, put off for longer than any comparison takes on a slow machine: what it wrote
+ * meanwhile, as an automation's run or a finished task's folder swept, the Rust's own copy wouldn't have.
+ */
+export const HELD = {
+  listenEvery: Duration.hours(1),
+  externalWaitEvery: Duration.hours(1),
+  mergeLineEvery: Duration.hours(1),
+  foldersFirst: Duration.hours(1),
+  leftFirst: Duration.hours(1),
+  automations: { tick: Duration.hours(1), settle: Duration.hours(1), listen: Duration.hours(1) },
+  idle: { compaction: Duration.hours(1), coordinator: Duration.hours(1) },
+}
+
 /** The TypeScript runtime over a store, settled, with a window's client of it, until the scope closes, and what waits for it to settle. */
 const opened = (database: string, worktreeRoot: string) =>
   Effect.gen(function* () {
@@ -52,13 +66,7 @@ const opened = (database: string, worktreeRoot: string) =>
         agentsRoot: folder('agents'),
         busy: { machine: ROOMY, pressure: false },
         checksAppear: Duration.zero,
-        // What it looks at every so often it doesn't here: what it wrote meanwhile the Rust's own copy wouldn't have.
-        listenEvery: Duration.hours(1),
-        externalWaitEvery: Duration.hours(1),
-        mergeLineEvery: Duration.hours(1),
-        leftFirst: Duration.hours(1),
-        automations: { settle: Duration.hours(1), listen: Duration.hours(1) },
-        idle: { compaction: Duration.hours(1), coordinator: Duration.hours(1) },
+        ...HELD,
       }),
     )
     yield* settle().pipe(Effect.provideContext(context))
