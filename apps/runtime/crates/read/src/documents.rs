@@ -16,8 +16,8 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, Row, params_from_iter};
 use serde::Deserialize;
 
-use crate::Queries;
-use crate::search::{PHASE_JOINS, Standing, match_of, pattern};
+use crate::search::{AsOf, PHASE_JOINS, Standing, match_of, pattern};
+use crate::{Queries, Reading};
 
 /// The latest passages the catalogue has, across the profile: a long history stays a bounded read, and a bounded copy in
 /// the window.
@@ -260,16 +260,16 @@ pub async fn page(queries: &Queries, after: &str, kept: i64) -> Result<SearchDoc
     let ids: Vec<String> = tasks.filter_map(|one| one.task_id.clone()).collect();
     if !ids.is_empty() {
         let read = queries.read(Lane::Background, move |connection, reading| {
-            Ok((standings(connection, &ids)?, reading.clock.now_millis()))
+            Ok((standings(connection, &ids)?, AsOf::read(reading)))
         });
-        let (mut standing, now) = read.await?;
+        let (mut standing, at) = read.await?;
         let tasks = documents
             .iter_mut()
             .filter(|one| one.kind == FinderQueryKind::Task);
         for task in tasks {
-            let of = task.task_id.as_ref().and_then(|id| standing.remove(id));
-            if let Some(standing) = of {
-                task.state = state_of(standing.phase(now), standing.state);
+            let of = (task.task_id.as_ref()).and_then(|id| standing.remove_entry(id));
+            if let Some((id, standing)) = of {
+                task.state = state_of(standing.phase(&id, &at), standing.state);
             }
         }
     }
@@ -330,7 +330,7 @@ fn look(
     kinds: &str,
     project_id: Option<&str>,
     look: Look<'_>,
-    now: i64,
+    at: &AsOf,
 ) -> Result<(Vec<SearchDocument>, bool), ReadError> {
     let Look {
         from,
@@ -376,7 +376,8 @@ fn look(
         indexing = filling;
         let Some(mut document) = found else { continue };
         if let Some(standing) = standing {
-            document.state = state_of(standing.phase(now), document.state);
+            let task_id = document.task_id.as_deref().unwrap_or_default();
+            document.state = state_of(standing.phase(task_id, at), document.state);
         }
         documents.push(document);
     }
@@ -388,7 +389,7 @@ fn look(
 /// word's letters in their order, as initials are typed; the window ranks these as it does the rest.
 pub fn find(
     connection: &Connection,
-    now: i64,
+    reading: &Reading,
     query: FinderQuery,
 ) -> Result<SearchDocuments, ReadError> {
     let answer = |documents, indexing| SearchDocuments {
@@ -426,7 +427,8 @@ pub fn find(
             given: vec![words.join(if any { " OR " } else { " AND " }).into()],
         }
     };
-    let (mut documents, mut indexing) = look(connection, &kinds, project_id, exact, now)?;
+    let at = AsOf::read(reading);
+    let (mut documents, mut indexing) = look(connection, &kinds, project_id, exact, &at)?;
     let short = |word: &&str| (2..=12).contains(&length(word));
     if !any && documents.is_empty() && !words.is_empty() && words.iter().all(short) {
         let spread = |word: &&str| {
@@ -442,7 +444,7 @@ pub fn find(
             held: format!("d.kind IN ('task', 'pull', 'issue', 'conversation') AND ({held})"),
             given: words.iter().map(spread).collect(),
         };
-        (documents, indexing) = look(connection, &kinds, project_id, loose, now)?;
+        (documents, indexing) = look(connection, &kinds, project_id, loose, &at)?;
     }
     Ok(answer(documents, Some(indexing)))
 }
