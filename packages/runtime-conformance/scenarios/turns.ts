@@ -12,6 +12,15 @@ export type Step = Scenario['steps'][number]
 /** A project's coordinator, its thread watched. */
 export const opened: ReadonlyArray<Step> = [{ call: 'ListProjects', keep: 'listed' }, { watch: [coordinator] }]
 
+/**
+ * The card of its task that was set aside, said once already as it moves: the TypeScript says one nothing moved yet once more
+ * as a thread first opens on it, as it was.
+ */
+export const cardSaid: ReadonlyArray<Step> = [
+  { call: 'GetBoard', with: { projectId: '$listed.projects.1.id' }, keep: 'board' },
+  { call: 'RenameTask', with: { taskId: '$board.tasks.2.taskId', title: 'Import the old ledger' } },
+]
+
 export const said = (body: string): Step => ({ call: 'Send', with: { threadId: coordinator, body, disposition: 'after_current' } })
 
 /** Said while a turn runs, which goes on. */
@@ -268,6 +277,7 @@ export const turns: ReadonlyArray<Scenario> = [
     turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }]] },
     steps: [
       ...opened,
+      ...cardSaid,
       said('Serve it'),
       goesBy,
       { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' } },
@@ -289,6 +299,7 @@ export const turns: ReadonlyArray<Scenario> = [
     turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Good morning.' }]] },
     steps: [
       ...opened,
+      ...cardSaid,
       { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'codex' } },
       // Nothing said, there is nothing to forget.
       { call: 'ForgetConversation', with: { threadId: coordinator } },
@@ -303,7 +314,7 @@ export const turns: ReadonlyArray<Scenario> = [
       { call: 'GetCoordinator', with: { projectId: 'proj_missing' }, refused: true },
       { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'codex' } },
       { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'claude-code' } },
-      { call: 'ForgetConversation', with: { threadId: '$listed.projects.0.coordinatorThreadId' }, refused: true },
+      { call: 'ForgetConversation', with: { threadId: '$listed.projects.0.coordinatorThreadId' } },
       { call: 'ForgetConversation', with: { threadId: 'thr_missing' }, refused: true },
     ],
   },

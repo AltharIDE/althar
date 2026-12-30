@@ -26,6 +26,12 @@ const plainly = (answer: unknown) =>
     key === 'cursor' || key === 'positions' ? 'here' : key === 'agentName' ? 'its agent' : value,
   ) as unknown
 
+/** The same of a coordinator's, but for whether the agent it suggests can start: the TypeScript here has fakes of them. */
+const opening = (answer: unknown) =>
+  JSON.parse(JSON.stringify(plainly(answer)), (key, value: unknown) =>
+    key === 'suggested' && value !== null ? { ...(value as object), available: 'here' } : value,
+  ) as unknown
+
 /** Where two answers part, each place with what either says there. */
 const parting = (rust: unknown, ts: unknown, at = ''): ReadonlyArray<string> => {
   if (typeof rust !== 'object' || typeof ts !== 'object' || rust === null || ts === null || Array.isArray(rust) !== Array.isArray(ts))
@@ -131,7 +137,7 @@ describe('a thread', () => {
         }
         for (const projectId of store.projects)
           for (const page of [{ limit: 0 }, {}, { limit: 7 }, { limit: 30, before: Math.floor(last / 2) + 10 }]) {
-            const { answered } = yield* same(runtimes, 'GetCoordinator', (client) => client.GetCoordinator({ projectId, ...page }), plainly)
+            const { answered } = yield* same(runtimes, 'GetCoordinator', (client) => client.GetCoordinator({ projectId, ...page }), opening)
             if (answered === undefined) return assert.fail('refused')
             const carried = from !== null && open === 0 && answered.items.some((item) => item.sequence < from)
             seen.push({ cleared: answered.view.cleared, clearable: answered.view.clearable, carried })

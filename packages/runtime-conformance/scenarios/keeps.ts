@@ -1,4 +1,5 @@
 import type { Scenario } from '../src/index'
+import { cardSaid } from './turns'
 
 /** What the person keeps of a project beside its tasks: how it runs, where its artifacts go, and what they show of its chat. */
 export const keeps: ReadonlyArray<Scenario> = [
@@ -123,6 +124,7 @@ export const keeps: ReadonlyArray<Scenario> = [
     steps: [
       { call: 'ListProjects', keep: 'listed' },
       { watch: ['$listed.projects.1.coordinatorThreadId'] },
+      ...cardSaid,
       { call: 'ShowEarlier', with: { threadId: '$listed.projects.1.coordinatorThreadId', open: true } },
       { call: 'ClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' }, command: 'cleared' },
       { call: 'ClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' }, command: 'cleared' },

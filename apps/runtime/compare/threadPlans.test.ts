@@ -33,6 +33,8 @@ describe('opening a thread', () => {
           }),
       )
       yield* Effect.promise(() => runtime.message('runtime-ready'))
+      // Whether the coordinator's agent is signed in is asked once the window shows its first screen.
+      runtime.post({ type: 'first-screen' })
       const client = yield* clientOver(runtime.open())
       let asked = 0
       /** The statements read since last asked. */
