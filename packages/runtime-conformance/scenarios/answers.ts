@@ -183,6 +183,22 @@ export const answers: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a step that waited for a place for an account the person picked, removed since: tried again, it goes on another of its agent’s',
+    seed: 'opened',
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      { call: 'AddAccount', with: { agentId: 'codex', name: 'Work' }, keep: 'work' },
+      ...answeredBefore({ kind: 'retry', agentId: 'codex', accountId: '$work.id' }),
+      ...looked,
+      { call: 'RemoveAccount', with: { accountId: '$work.id', anyway: true } },
+      turned('codex', false),
+      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'codex' } }, during: true },
+      works,
+      ...looked,
+    ],
+  },
+  {
     name: 'a step no agent could start on, given up',
     seed: 'opened',
     steps: [
