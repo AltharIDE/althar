@@ -92,6 +92,15 @@ export const becomeTask = (taskId: string) =>
     )
   })
 
+/** Whether start_task put the task aside and marked it so, wherever it was moved since. */
+export const wasPutAside = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const marked = yield* sql`
+      SELECT 1 FROM record_events WHERE aggregate_type = 'task' AND aggregate_id = ${taskId} AND type = 'task.started_at_once' LIMIT 1`
+    return marked.length > 0
+  })
+
 /** A fact of where an aside stands: started at once by start_task, or waiting, between steps, to be made a task. */
 export const asideFact = (taskId: string, type: 'task.started_at_once' | 'task.waits_to_be_task') =>
   Effect.gen(function* () {

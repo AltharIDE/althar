@@ -6,7 +6,7 @@ import { Api, IsCommand } from '@althar/contracts'
 import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/conformance'
 import type { HostAct } from '@althar/connectors/testing'
 import type { TestAsk } from '@althar/contracts/testing'
-import { played, type Received, type Script, script } from '@althar/provider-adapters/testing'
+import { played, type Received, type Script, script, type Turn } from '@althar/provider-adapters/testing'
 import { Context, Effect, Exit, Scope, Stream } from 'effect'
 import { RpcSchema } from 'effect/rpc'
 
@@ -27,6 +27,7 @@ import {
   placesIn,
   type Changed,
   type Put,
+  type Refusing,
   putBeside,
   readTables,
   type Tables,
@@ -98,6 +99,23 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
   return value
 }
 
+/**
+ * The turns, each call's input with its references (`Ref`) what Althar last answered a call of that tool: a turn's messages, as
+ * read_turn names them (`$read_turn.messages.0`).
+ */
+const asAnswered = (turns: Scenario['turns'], answered: () => Script['answered']): Scenario['turns'] => {
+  const names = (input: unknown): boolean =>
+    typeof input === 'string' ? input.startsWith('$') : typeof input === 'object' && input !== null && Object.values(input).some(names)
+  const named = (act: Turn[number]): Turn[number] => {
+    if (!('call' in act) || typeof act.input === 'function' || !names(act.input)) return act
+    const { input } = act
+    const told = () =>
+      Object.fromEntries(answered().flatMap(({ call, answer }) => (answer.startsWith('{') ? [[call, JSON.parse(answer)]] : [])))
+    return { ...act, input: () => resolved(input, told()) as Readonly<Record<string, unknown>> }
+  }
+  return Object.fromEntries(Object.entries(turns ?? {}).map(([role, all]) => [role, all.map((turn) => turn.map(named))]))
+}
+
 const isData = (piece: unknown): piece is { readonly data: string } =>
   typeof (piece as { readonly data?: unknown } | undefined)?.data === 'string'
 
@@ -158,7 +176,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         binding: bindingsIn(home.profile),
         worktrees: join(home.root, 'worktrees'),
       }
-      const turns = script(scenario.turns)
+      const turns: Script = script(asAnswered(scenario.turns, () => turns.answered))
       const { path, received, waiting } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
       let launches = 0
@@ -273,7 +291,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return { answer: null }
           }
           if ('beside' in step) {
-            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put | Changed>))
+            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put | Changed | Refusing>))
             return { answer: null }
           }
           if ('online' in step) {

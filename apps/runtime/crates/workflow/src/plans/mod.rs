@@ -17,6 +17,7 @@ mod placing;
 mod proposing;
 mod record;
 mod starting;
+mod theirs;
 mod up_next;
 
 use std::sync::Arc;
@@ -40,7 +41,9 @@ pub use crate::runs::admission::Begun;
 pub use changing::Reshaped;
 pub use countdown::Grown;
 pub use placing::{Choice, On, unplaced};
-pub use proposing::{AsPreset, Proposal, Theirs};
+pub use proposing::{AsPreset, Proposal};
+use theirs::Which;
+pub use theirs::{Theirs, held_for_them};
 
 /// Who leads the reviews of others' pull requests (packages/runtime/src/workflow/reviews/reviews.ts): a plan that is one
 /// starts its lead in its thread rather than a run.
@@ -143,8 +146,9 @@ impl Plans {
     /// leave them told of it before its lead is on it.
     pub async fn propose_to_start(&self, proposal: Proposal) -> Result<String, ActError> {
         let preset = self.0.preset_of(&proposal).await?;
+        let instance = self.0.instance.clone();
         let write = move |writing: &althar_record::Writing<'_>| {
-            proposing::propose(writing, &proposal, preset.as_ref())
+            proposing::propose(writing, &proposal, preset.as_ref(), &instance)
         };
         self.0.ledger.write(None, write).await
     }
@@ -158,10 +162,11 @@ impl Plans {
         let preset = self.0.preset_of(&proposal).await?;
         let instance = self.0.instance.clone();
         let write = move |writing: &althar_record::Writing<'_>| {
-            if let Some(theirs) = proposing::theirs(writing, &proposal.task_id, &instance)? {
+            let task = Which::OfTask(&proposal.task_id);
+            if let Some(theirs) = theirs::theirs(writing, task, &instance)? {
                 return Ok(Err(theirs));
             }
-            proposing::propose(writing, &proposal, preset.as_ref()).map(Ok)
+            proposing::propose(writing, &proposal, preset.as_ref(), &instance).map(Ok)
         };
         let proposed: Result<_, ActError> = self.0.ledger.write(None, write).await;
         self.0.wake();
@@ -169,10 +174,14 @@ impl Plans {
     }
 
     /// Holds a plan until someone starts it: one counting down, or one started whose first step still waits for a place or
-    /// its checkout, which leaves the line. Whether it was held; a plan under way isn't.
+    /// its checkout, which leaves the line; and one a tool was to start at once, which it then leaves to them. Whether it was
+    /// held; a plan under way isn't.
     pub async fn hold(&self, plan_id: &str, actor_id: &str) -> Result<bool, ActError> {
         let (id, by) = (plan_id.to_owned(), actor_id.to_owned());
-        let hold = move |writing: &althar_record::Writing<'_>| holding::hold(writing, &by, &id);
+        let instance = self.0.instance.clone();
+        let hold = move |writing: &althar_record::Writing<'_>| {
+            holding::hold(writing, (&id, &by), &instance)
+        };
         let held = self.0.ledger.write(None, hold).await?;
         self.0.wake();
         Ok(held)

@@ -1,13 +1,17 @@
 //! What the coordinator's tools do, which a task's lead has too (ADR-097; the `pool` of packages/runtime/src/coordinator/
 //! coordinator.ts), beside those that only read the record ([`althar_rt_read::tools`]): the project and its notes, what can
-//! lead a task, and drafting, planning and starting one.
+//! lead a task, drafting, planning and starting one, and the window's buttons on a task's lead.
 
+mod artifacts;
 mod drafting;
+mod goals;
+mod leads;
 mod models;
 mod notes;
 pub mod planner;
 mod proposing;
 mod starting;
+mod tuning;
 mod whereabouts;
 pub mod words;
 
@@ -44,7 +48,9 @@ pub struct Parts {
 /// stand on.
 pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
-    let [drafts, proposes, starts] = std::array::from_fn(|_| planning.clone());
+    let [drafts, proposes, starts, draws, renames, sets] =
+        std::array::from_fn(|_| planning.clone());
+    let [passes, retries, compacts, tunes] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("draft_task", move |call| {
             drafting::draft_task(drafts.clone(), call)
@@ -54,6 +60,25 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .with("start_task", move |call| {
             starting::start_task(starts.clone(), call)
+        })
+        .with("start_artifact", move |call| {
+            artifacts::start_artifact(draws.clone(), call)
+        })
+        .with("rename_task", move |call| {
+            leads::rename_task(renames.clone(), call)
+        })
+        .with("set_goal", move |call| goals::set_goal(sets.clone(), call))
+        .with("message_lead", move |call| {
+            leads::message_lead(passes.clone(), call)
+        })
+        .with("try_again", move |call| {
+            leads::try_again(retries.clone(), call)
+        })
+        .with("compact_lead", move |call| {
+            leads::compact_lead(compacts.clone(), call)
+        })
+        .with("tune_preset", move |call| {
+            tuning::tune_preset(tunes.clone(), call)
         })
         .with("project_overview", move |call| {
             overview.clone().overview(call)

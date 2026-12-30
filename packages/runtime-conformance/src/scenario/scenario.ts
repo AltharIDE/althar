@@ -7,7 +7,7 @@ import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
 import type { Seed } from '../process/seeds'
-import type { Changed, Put } from './tables'
+import type { Changed, Put, Refusing } from './tables'
 
 /*
  * A scenario is data: the profile a runtime starts on, what its agents do, and the steps a client and the harness take,
@@ -16,7 +16,7 @@ import type { Changed, Put } from './tables'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person. */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last. */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined
@@ -58,8 +58,8 @@ export type Step =
   | { readonly commitAt: string; readonly keep: string }
   /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */
   | { readonly host: ReadonlyArray<HostAct> }
-  /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too. */
-  | { readonly beside: ReadonlyArray<Put | Changed> }
+  /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too; or writes it turns down from here. */
+  | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
@@ -75,14 +75,15 @@ export interface Scenario {
   readonly repositories?: ReadonlyArray<string>
   /** Folders made for it, by name, in the order given: under a folder of the run's, or, one that starts with `~`, under its home. */
   readonly folders?: Readonly<Record<string, Folder>>
-  /** What each role's agents do, turn by turn. */
+  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool: `$read_turn.messages.0`. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true
   readonly steps: ReadonlyArray<Step>
   /**
    * Where alone the two are compared, by how a difference's place begins (`database › runs`), where a look at the code host
-   * goes on beside what is asked, and whether it is written before or after is no part of what either does.
+   * goes on beside what is asked, and whether it is written before or after is no part of what either does; or where the Rust
+   * runtime doesn't keep something else yet, which the scenario names.
    */
   readonly compared?: ReadonlyArray<string>
 }

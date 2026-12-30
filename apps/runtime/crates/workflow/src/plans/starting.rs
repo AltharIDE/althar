@@ -8,11 +8,12 @@ use althar_record::{Writing, set};
 use althar_rt_place::agents::models::presets::offer::{Starts, offer_preset};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_store::{ActError, Instance, Lane, ReadError};
 
 use super::holding::hold_unstarted;
 use super::placing::{On, begun, placement};
 use super::record::Plan;
+use super::theirs::{Theirs, Which, theirs};
 use super::{Inner, Plans};
 use crate::runs::admission::Begun;
 
@@ -26,6 +27,8 @@ pub(super) const BLOCKED: &str =
 pub(super) enum Word<'a> {
     /// The person's: it doesn't wait for another task.
     Person(On<'a>),
+    /// A tool's that proposed it to start at once: where the person held or changed it since, it is theirs to start.
+    Tool,
     /// Its countdown's, where it still stands to start by itself.
     Due,
 }
@@ -35,6 +38,9 @@ struct Accepted {
     accepted: bool,
     plan: Plan,
 }
+
+/// A plan as whoever starts it left it, or, where a tool would start it, whose it is.
+type Stood = Result<Option<Accepted>, Theirs>;
 
 fn is_blocked(connection: &Connection, plan_id: &str) -> Result<bool, ReadError> {
     let sql = format!("SELECT 1 FROM task_plans p WHERE p.id = ?1 AND {BLOCKED}");
@@ -47,10 +53,16 @@ fn accept(
     writing: &Writing<'_>,
     (plan_id, actor_id): (&str, &str),
     word: Word<'_>,
-) -> Result<Option<Accepted>, ActError> {
+    instance: &Instance,
+) -> Result<Stood, ActError> {
     let due = matches!(word, Word::Due);
     if due && writing.read(|connection| is_blocked(connection, plan_id).map_err(ActError::from))? {
-        return Ok(None);
+        return Ok(Ok(None));
+    }
+    if matches!(word, Word::Tool)
+        && let Some(theirs) = theirs(writing, Which::Plan(plan_id), instance)?
+    {
+        return Ok(Err(theirs));
     }
     let plan = Plan::now(writing, plan_id)?;
     let at = writing.timestamp()?;
@@ -58,20 +70,20 @@ fn accept(
         Word::Due => {
             plan.counts_down() && plan.starts_at.as_ref().is_some_and(|starts| *starts <= at)
         }
-        Word::Person(_) => plan.state == PlanState::Proposed,
+        Word::Person(_) | Word::Tool => plan.state == PlanState::Proposed,
     };
     let as_it_stands = |plan| {
-        Ok(Some(Accepted {
+        Ok(Ok(Some(Accepted {
             accepted: false,
             plan,
-        }))
+        })))
     };
     if !stands {
         return as_it_stands(plan);
     }
     let on = match word {
         Word::Person(on) => on,
-        Word::Due => On::AsPlaced,
+        Word::Due | Word::Tool => On::AsPlaced,
     };
     let placed = match placement(writing, &plan, &plan.parameters, on) {
         Ok(placed) => placed,
@@ -92,10 +104,10 @@ fn accept(
     };
     plan.moves(writing, accepted, "task_plan.accepted", actor_id)?;
     touch_card(writing, &plan.task)?;
-    Ok(Some(Accepted {
+    Ok(Ok(Some(Accepted {
         accepted: true,
         plan: Plan::now(writing, plan_id)?,
-    }))
+    })))
 }
 
 impl Plans {
@@ -109,6 +121,16 @@ impl Plans {
     ) -> Result<Option<Begun>, ActError> {
         self.0.start(plan_id, actor_id, Word::Person(on)).await
     }
+
+    /// The same for a tool that proposed it to start at once, but where the person held or changed it since: that one is
+    /// theirs to start, checked in the transaction that would start it.
+    pub async fn start_unless_theirs(
+        &self,
+        plan_id: &str,
+        actor_id: &str,
+    ) -> Result<Result<Option<Begun>, Theirs>, ActError> {
+        self.0.starts(plan_id, actor_id, Word::Tool).await
+    }
 }
 
 impl Inner {
@@ -118,6 +140,17 @@ impl Inner {
         actor_id: &str,
         word: Word<'_>,
     ) -> Result<Option<Begun>, ActError> {
+        // Only a tool's start finds it theirs.
+        let started = self.starts(plan_id, actor_id, word).await?;
+        Ok(started.unwrap_or(None))
+    }
+
+    async fn starts(
+        &self,
+        plan_id: &str,
+        actor_id: &str,
+        word: Word<'_>,
+    ) -> Result<Result<Option<Begun>, Theirs>, ActError> {
         let due = matches!(word, Word::Due);
         // A review's lead starts in its thread: refused before anything of it is, where nothing leads one.
         let id = plan_id.to_owned();
@@ -130,6 +163,7 @@ impl Inner {
             _ => None,
         };
         let on_workspace = matches!(word, Word::Person(On::Workspace));
+        let (tool, instance) = (matches!(word, Word::Tool), self.instance.clone());
         let (id, by, named) = (plan_id.to_owned(), actor_id.to_owned(), worker.clone());
         let accepting = self.ledger.write(None, move |writing| {
             let on = match &named {
@@ -137,11 +171,17 @@ impl Inner {
                 None if on_workspace => On::Workspace,
                 None => On::AsPlaced,
             };
-            let word = if due { Word::Due } else { Word::Person(on) };
-            accept(writing, (&id, &by), word)
+            let word = match (due, tool) {
+                (true, _) => Word::Due,
+                (_, true) => Word::Tool,
+                _ => Word::Person(on),
+            };
+            accept(writing, (&id, &by), word, &instance)
         });
-        let Some(Accepted { accepted, plan }) = accepting.await? else {
-            return Ok(None);
+        let Accepted { accepted, plan } = match accepting.await? {
+            Err(theirs) => return Ok(Err(theirs)),
+            Ok(None) => return Ok(Ok(None)),
+            Ok(Some(stood)) => stood,
         };
         self.wake();
         if !accepted && worker.is_some() {
@@ -153,18 +193,18 @@ impl Inner {
         if plan.says("reads") {
             // Accepted before, its lead started then, or its thread says why it couldn't.
             let Some(Json::List(steps)) = plan.parameters.get("steps") else {
-                return Ok(None);
+                return Ok(Ok(None));
             };
             let Some(lead) = steps.first().filter(|_| accepted) else {
-                return Ok(None);
+                return Ok(Ok(None));
             };
             self.reviews.lead(&plan.task, lead, actor_id).await?;
-            return Ok(Some(Begun::Running));
+            return Ok(Ok(Some(Begun::Running)));
         }
         // Accepted, but Althar stopped before its run was made: an explicit start can admit it now. A stale countdown that
         // didn't accept this plan must leave another start's acceptance alone.
         if !accepted && (due || plan.state != PlanState::Accepted) {
-            return Ok(None);
+            return Ok(Ok(None));
         }
         let started = self.runs.run(plan_id, &plan.task).await;
         // A failure before the run was recorded leaves a visible, startable plan, without masking the failure.
@@ -178,7 +218,7 @@ impl Inner {
                 _ => {}
             }
         }
-        started
+        started.map(Ok)
     }
 
     pub(super) async fn hold_unstarted(&self, plan_id: Option<&str>) -> Result<(), ActError> {

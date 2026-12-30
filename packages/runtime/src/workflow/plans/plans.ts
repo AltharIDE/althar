@@ -28,7 +28,7 @@ import { Instance } from '../../store/instance/instance'
 import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from '../../agents/models/presets'
 import { shelve } from '../../workspace/tasks/scratch'
 import { change, fact, timestamp } from '../../store/records/records'
-import { PlanIsTheirs, theirsIn } from './theirs'
+import { heldForThem, PlanIsTheirs, theirsIn } from './theirs'
 import { movePlanFrom, proposePlan } from '../../store/records/planStates'
 import { pointedAt, writeToward } from '../../workspace/projects/towards'
 import { Runs } from '../runs/runs'
@@ -122,6 +122,11 @@ export class Plans extends Context.Service<
       readonly preset?: { readonly named: string; readonly projectEnd: TaskEnding | null }
       /** Refused (`PlanIsTheirs`), in the same transaction, where the plan it would replace is held or was changed by the person. */
       readonly sparesTheirs?: boolean
+      /**
+       * Proposed by a tool that starts it right after (`startUnlessTheirs`), which a fact of it says for good: left held where
+       * Althar stopped in between, or its run couldn't be made, it is nobody's hold, and the tool called again starts it.
+       */
+      readonly atOnce?: boolean
     }): Effect.Effect<string, unknown>
     /**
      * Starts a proposed plan now: its first step is under way (`running`), or
@@ -130,9 +135,12 @@ export class Plans extends Context.Service<
      * made, as when Althar stopped in between, runs now.
      */
     start(planId: string, actorId: ActorId, workerId?: string | null): Effect.Effect<'running' | 'waiting' | null, unknown>
+    /** The same for a tool that proposed it to start `atOnce`: refused (`PlanIsTheirs`), in the same transaction, where the person held or changed it since. */
+    startUnlessTheirs(planId: string, actorId: ActorId): Effect.Effect<'running' | 'waiting' | null, unknown>
     /**
      * Holds a plan until someone starts it: one counting down, or one started whose first step still waits for a place or its
-     * checkout, which leaves the line. Whether it was held; a plan under way isn't.
+     * checkout, which leaves the line; and one a tool was to start `atOnce`, which it then leaves to them. Whether it was held; a
+     * plan under way isn't.
      */
     hold(planId: string, actorId: ActorId): Effect.Effect<boolean, unknown>
     /**
@@ -384,20 +392,20 @@ export class Plans extends Context.Service<
                 // A task has one plan waiting: a new proposal replaces the one before.
                 const earlier = yield* sql<{
                   id: string
-                  startsAt: string | null
+                  held: number
                   runsOn: string | null
                 }>`
-                  SELECT id, starts_at, json_extract(parameters, '$.runsOn') AS runs_on FROM task_plans
-                  WHERE task_id = ${input.taskId} AND state = 'proposed'`
+                  SELECT p.id, ${yield* heldForThem(instance)} AS held, json_extract(p.parameters, '$.runsOn') AS runs_on FROM task_plans p
+                  WHERE p.task_id = ${input.taskId} AND p.state = 'proposed'`
                 if (input.sparesTheirs === true) {
-                  const theirs = yield* theirsIn(input.taskId, instance)
+                  const theirs = yield* theirsIn({ taskId: input.taskId }, instance)
                   if (theirs !== undefined) return yield* new PlanIsTheirs(theirs)
                 }
                 // Where it runs: as asked now, else where the plan it replaces was placed.
                 const runsOn = input.runsOn === undefined ? (earlier.find((plan) => plan.runsOn !== null)?.runsOn ?? null) : input.runsOn
                 placed = runsOn !== null
                 // A plan the person held stays held when it is re-planned, unless this one is to start at once or says how soon.
-                const keepsHold = input.held === undefined && input.startsIn === undefined && earlier.some((plan) => plan.startsAt === null)
+                const keepsHold = input.held === undefined && input.startsIn === undefined && earlier.some((plan) => plan.held === 1)
                 startsAt = input.held === true || keepsHold ? null : countdownEnds
                 for (const plan of earlier)
                   yield* movePlanFrom(
@@ -439,6 +447,15 @@ export class Plans extends Context.Service<
                     actorId: input.actorId,
                   },
                 )
+                if (input.atOnce === true)
+                  yield* fact({
+                    projectId: input.projectId,
+                    aggregateType: 'task_plan',
+                    aggregateId: planId,
+                    revision: 1,
+                    type: 'task_plan.starts_at_once',
+                    actorId: input.actorId,
+                  })
                 if (from !== undefined) yield* seated(input, from.preset, input.actorId)
               }),
             )
@@ -548,7 +565,7 @@ export class Plans extends Context.Service<
           )
         })
 
-      const start = (planId: string, actorId: ActorId, due = false, workerId?: string | null) =>
+      const start = (planId: string, actorId: ActorId, due = false, workerId?: string | null, sparing = false) =>
         Effect.gen(function* () {
           const at = yield* timestamp
           if (due) {
@@ -565,10 +582,13 @@ export class Plans extends Context.Service<
             () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
             'task_plan.accepted',
             actorId,
-            (plan) => {
-              tried = plan.revision
-              return placeOn(workerId)(plan)
-            },
+            (plan) =>
+              Effect.gen(function* () {
+                const theirs = sparing ? yield* theirsIn({ planId }, instance) : undefined
+                if (theirs !== undefined) return yield* new PlanIsTheirs(theirs)
+                tried = plan.revision
+                return yield* placeOn(workerId)(plan)
+              }),
           )
           // Due on a worker that can't take it now, it is held for the person, its card saying why, rather than tried again.
           const accepted = yield* due
@@ -625,7 +645,8 @@ export class Plans extends Context.Service<
       /**
        * Holds a plan that hasn't begun: one counting down stops counting. One started, its first step waiting for a place among
        * the agents at work here or for its checkout, goes back to a plan the person starts: its waiting step
-       * leaves the line, and a start makes its run anew. Whether it was held.
+       * leaves the line, and a start makes its run anew. One a tool was to start at once, and hasn't, is theirs from now on.
+       * Whether it was held.
        */
       const hold = (planId: string, actorId: ActorId) =>
         Effect.gen(function* () {
@@ -634,6 +655,12 @@ export class Plans extends Context.Service<
           const taken = yield* sql.withTransaction(
             Effect.gen(function* () {
               const plan = yield* load(planId)
+              if (plan.state === 'proposed' && (yield* theirsIn({ planId }, instance)) === undefined) {
+                const revision = yield* change('task_plans', planId, { startsAt: null })
+                const said = { projectId: plan.projectId, type: 'task_plan.held', actorId }
+                yield* fact({ ...said, aggregateType: 'task_plan', aggregateId: planId, revision })
+                return plan
+              }
               if (plan.state !== 'accepted' || !(yield* runs.unstart(plan.taskId, actorId))) return undefined
               yield* movePlanFrom(
                 planId,
@@ -814,6 +841,7 @@ export class Plans extends Context.Service<
       return Plans.of({
         propose,
         start: (planId, actorId, workerId) => provide(start(planId, actorId, false, workerId)),
+        startUnlessTheirs: (planId, actorId) => provide(start(planId, actorId, false, undefined, true)),
         hold: (planId, actorId) => provide(hold(planId, actorId)),
         place: (planId, runsOn, actorId, chosenAt, lead) => provide(place(planId, runsOn, actorId, chosenAt, lead)),
         problem: (planId) =>

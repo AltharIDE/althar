@@ -40,15 +40,28 @@ export interface Changed {
   readonly set: Readonly<Record<string, unknown>>
 }
 
+/** The store turns down every such write of a table, as where Althar stopped just before it, until it takes them again. */
+export type Refusing = { readonly refuses: 'INSERT' | 'UPDATE'; readonly of: string } | { readonly takes: string }
+
+const refusing = (one: Refusing) =>
+  'refuses' in one
+    ? `CREATE TRIGGER "refused_${one.of}" BEFORE ${one.refuses} ON "${one.of}" BEGIN SELECT RAISE(ABORT, 'Failed to execute statement'); END`
+    : `DROP TRIGGER "refused_${one.takes}"`
+
 /**
  * Puts rows into a profile's store, or changes them, beside the runtime that has it, all or none: what an agent, a tool or
- * an earlier Althar would have left there, where no scenario can have one do it on both runtimes yet.
+ * an earlier Althar would have left there, where no scenario can have one do it on both runtimes yet. Or has it turn writes
+ * down (`Refusing`).
  */
-export const putBeside = (profile: string, rows: ReadonlyArray<Put | Changed>): void => {
+export const putBeside = (profile: string, rows: ReadonlyArray<Put | Changed | Refusing>): void => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { timeout: 5_000 })
   try {
     db.exec('BEGIN IMMEDIATE')
     for (const one of rows) {
+      if ('refuses' in one || 'takes' in one) {
+        db.exec(refusing(one))
+        continue
+      }
       const row = 'into' in one ? one.row : one.set
       const keys = Object.keys(row)
       const values = Object.values(row).map((value) => {
@@ -124,8 +137,8 @@ export const bindingsIn = (profile: string): Readonly<Record<string, string>> =>
   ) ?? {}
 
 /**
- * What a step answers or takes back, by its id: the message the person said last, and the first thing still asked of them. A
- * window has them from the thread it shows, which a runtime may not serve whole yet.
+ * What a step answers, takes back or speaks to, by its id: the message the person said last, the first thing still asked of
+ * them, and the last plan, task and task's thread made. A window has them from the thread it shows, which a runtime may not serve whole yet.
  */
 export const lastIn = (profile: string): Readonly<Record<string, string>> =>
   opened(profile, (db) => {
@@ -134,6 +147,8 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
       plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),
+      task: one('SELECT id FROM tasks ORDER BY rowid DESC LIMIT 1'),
+      thread: one("SELECT id FROM threads WHERE kind = 'task' ORDER BY rowid DESC LIMIT 1"),
     }
     return Object.fromEntries(Object.entries(last).filter((kept): kept is [string, string] => typeof kept[1] === 'string'))
   }) ?? {}

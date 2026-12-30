@@ -195,7 +195,9 @@ async fn on_tree(
     let mut found = found.into_iter();
     let mut next = || found.next().flatten();
     let (head, base, tip, in_target, began) = (next(), next(), next(), next(), next());
-    let merges = asked.here && !tree.opened;
+    // A Local task not begun yet has the person's checkout as they have it: nothing there is its own, to merge or merged.
+    let unbegun = tree.state == "preparing" && tree.base_commit.is_none();
+    let merges = asked.here && !tree.opened && !unbegun;
     // The default branch as its remote has it, as last fetched, where the task started from it (`origin/main`): where a
     // task's work is merged is the remote's to say, not this computer's copy, behind whenever the person hasn't pulled.
     let theirs = (tree.base_ref.as_deref())

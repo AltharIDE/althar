@@ -970,7 +970,8 @@
     },
     "packages/runtime/tests/sessions/input/heldForPerson.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/retrying.rs", "apps/runtime/crates/sessions/tests/live/turns.rs"],
-      "owed": "What the person said is held where something else tries again, and let go at their word; a socket’s start or switch over it, and the coordinator trying a lead’s turn again, come with the runs (R4)."
+      "owed": "What the person said is held where something else tries again, a coordinator's tool too, and let go at their word; a socket’s start or switch over it comes with the runs (R4).",
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
     },
     "packages/runtime/tests/sessions/turns/steeringVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/steering.rs"],
@@ -1790,13 +1791,8 @@
       "owed": "A review's, and a step that finishes once its service is back."
     },
     "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
-      "rust": [
-        "apps/runtime/crates/workflow/src/runs/kept_answers.rs"
-      ],
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/answers.ts",
-        "packages/runtime-conformance/scenarios/holds.ts"
-      ],
+      "rust": ["apps/runtime/crates/workflow/src/runs/kept_answers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/answers.ts", "packages/runtime-conformance/scenarios/holds.ts"],
       "owed": "What a restart or a stop leaves waiting for a place, and HandOverHeld. They come with recovery, ResumeTask and HandOverHeld."
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
@@ -2006,8 +2002,12 @@
     },
     "packages/runtime/tests/coordinator/coordinator.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/tools/mod.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, and tasks planned and started are held; steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/turns.ts"
+      ],
+      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, tasks planned and started, and their leads told things are held; steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
     },
     "packages/runtime/tests/connections/codeHosts/pullRequestStanding.test.ts": {
       "rust": ["apps/runtime/crates/read/src/tools/tasks/vectors.rs"],
@@ -2023,13 +2023,19 @@
       "vectors": ["apps/runtime/crates/coordinator/tests/vectors/askedReview.json"]
     },
     "packages/runtime/tests/coordinator/coordinatorPlanningEdges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "What a lead may plan, a plan's blockers, a misspelled preset and quick tasks in the person's checkout are held; artifacts, tracker pages, an issue's parts and a review offered come with those tools (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
+      ],
+      "owed": "What a lead may plan, a plan's blockers, a misspelled preset, quick tasks in the person's checkout and artifacts are held; tracker pages, an issue's parts and a review offered come with those tools (R4)."
     },
     "packages/runtime/tests/coordinator/leadsStartTasks.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "What it drafts, plans and starts, how many in a turn, and that a call repeated changes nothing, are held; the ten in all, a prototype's attachments and a message to another lead come with message_lead (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
+      ],
+      "owed": "What it drafts, plans and starts, how many in a turn, that a call repeated changes nothing, and a message to another's lead are held; the ten in all and a prototype's attachments aren't yet (R4)."
     },
     "packages/runtime/tests/workspace/tasks/waits.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/waits.rs"],
@@ -2318,6 +2324,16 @@
       "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts"],
       "owed": "A task still a draft, and what the coordinator hears of what starting over keeps, come with sessions (R4)."
+    },
+    "packages/runtime/tests/coordinator/startedAgain.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
+    },
+    "packages/runtime/tests/coordinator/coordinatorGoals.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
+    },
+    "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"],
+      "owed": "A task's lead told things, its failed turn tried again, its context compacted and its title given are held; its lead changed, a review offered, and its turns stopped and stepped back come with the runs and steering (R4)."
     }
   }
 }

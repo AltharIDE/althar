@@ -469,16 +469,7 @@ pub fn card_with(
         put(&mut card, "changeMarks", marks);
     }
     let summary = report.as_ref().map(|(report, _)| text(report, "summary"));
-    if task.scratch {
-        put(&mut card, "scratch", true);
-        let report = report
-            .as_ref()
-            .map(|(report, at)| (text(report, "summary"), *at));
-        let aside = parts::aside(connection, &task, report)?;
-        put_some(&mut card, "latest", aside.latest);
-        put_true(&mut card, "unsaid", aside.unsaid);
-        put_some(&mut card, "answer", aside.answer);
-    }
+    put_true(&mut card, "scratch", task.scratch);
     if task.artifact_chat {
         put(
             &mut card,
@@ -489,6 +480,15 @@ pub fn card_with(
     if task.issue_drafts + task.issue_changes > 0 {
         let issues = json!({ "drafts": task.issue_drafts, "changes": task.issue_changes });
         put(&mut card, "issues", issues);
+    }
+    if task.scratch {
+        let report = report
+            .as_ref()
+            .map(|(report, at)| (text(report, "summary"), *at));
+        let aside = parts::aside(connection, &task, report)?;
+        put_some(&mut card, "latest", aside.latest);
+        put_true(&mut card, "unsaid", aside.unsaid);
+        put_some(&mut card, "answer", aside.answer);
     }
     put(&mut card, "step", stands.step(&task, phase, shown));
     let ship_at = task

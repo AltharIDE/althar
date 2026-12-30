@@ -138,6 +138,15 @@ fn goal_row(connection: &Connection, thread_id: &str) -> Result<Option<GoalRow>,
     })
 }
 
+/// Whether the thread's task is a draft whose plan is still to come, with no lead started on it nor chosen for its goal.
+pub fn plan_still_to_come(connection: &Connection, thread_id: &str) -> Result<bool, ReadError> {
+    let draft = "SELECT 1 FROM threads t JOIN tasks k ON k.id = t.task_id WHERE t.id = ?1 AND k.state = 'draft'
+        AND NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = k.id AND p.state IN ('proposed', 'accepted'))
+        AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM thread_goals g WHERE g.thread_id = t.id AND g.launch_agent IS NOT NULL)";
+    Ok(first(connection, draft, [thread_id], |_| Ok(()))?.is_some())
+}
+
 /// A thread's goal as its clients read it.
 pub fn read_goal(
     connection: &Connection,

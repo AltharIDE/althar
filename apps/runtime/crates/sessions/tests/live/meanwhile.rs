@@ -1,8 +1,8 @@
 //! What the person says or stops while something else is under way: an agent that stops, a turn made ready or refused, a
 //! crash between their words and an agent's start. What they said after a Stop goes, and what they said before it waits.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_kit::background::Latch;
@@ -96,6 +96,26 @@ async fn a_stop_after_what_is_said_as_an_agent_stops_starts_none() {
     let runtime = runtime.crash().await;
     runtime.sessions().recover_queued();
     runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_asked_twice_is_done_for_both_whichever_comes_first() {
+    let stops = Arc::new(Mutex::new(Vec::new()));
+    let kept = stops.clone();
+    let runtime = stopping_as(async move |runtime| {
+        for _ in 0..4 {
+            let sessions = runtime.sessions().clone();
+            let mut stop = async move { sessions.stop(THREAD).await }.boxed();
+            assert!(poll!(&mut stop).is_pending());
+            kept.lock().unwrap().push(stop);
+        }
+    })
+    .await;
+    let stops = std::mem::take(&mut *stops.lock().unwrap());
+    for stop in stops {
+        runtime.as_time_goes(stop).await.unwrap();
+    }
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
 }
 

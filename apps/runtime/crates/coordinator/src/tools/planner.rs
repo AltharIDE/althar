@@ -19,6 +19,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::plans::Plans;
+use althar_rt_workflow::runs::Runs;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
@@ -26,6 +27,7 @@ use althar_tools::failure::Failure;
 use althar_wire::generated::WorksIn;
 
 use super::Parts;
+use super::goals::GoalsAsked;
 use super::whereabouts::Placing;
 use crate::drafting::Drafting;
 use crate::picks::Picks;
@@ -48,6 +50,8 @@ pub struct Planner {
     pub coordinator: Coordinator,
     pub drafting: Drafting,
     pub picks: Picks,
+    pub runs: Runs,
+    pub goals: GoalsAsked,
     /// A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated
     /// while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan. So
     /// it is drafted, by the command that makes it.

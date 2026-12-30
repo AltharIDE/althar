@@ -1,19 +1,25 @@
 //! A plan the person holds before it begins (`hold` and `holdUnstarted`, packages/runtime/src/workflow/plans/plans.ts): one
 //! counting down stops counting, and waits for them. One started whose run has begun nothing goes back to a plan as that run
-//! is taken back. One that has begun isn't held any more, and says so.
+//! is taken back. One a tool was to start at once, and hasn't, is theirs from now on. One that has begun isn't held any more, and says so.
 
 use althar_domain::PlanState;
 use althar_record::Writing;
-use althar_rt_store::ActError;
 use althar_rt_store::reads::rows;
+use althar_rt_store::{ActError, Instance};
 
 use super::record::Plan;
+use super::theirs::{Which, theirs};
 use crate::runs::untouched::unstart;
 
 /// Holds a plan that hasn't begun: whether it was held.
-pub(super) fn hold(writing: &Writing<'_>, actor_id: &str, plan_id: &str) -> Result<bool, ActError> {
+pub(super) fn hold(
+    writing: &Writing<'_>,
+    (plan_id, actor_id): (&str, &str),
+    instance: &Instance,
+) -> Result<bool, ActError> {
     let plan = Plan::now(writing, plan_id)?;
-    if plan.counts_down() {
+    let waits = plan.state == PlanState::Proposed;
+    if plan.counts_down() || waits && theirs(writing, Which::Plan(plan_id), instance)?.is_none() {
         plan.held(writing, actor_id)?;
         return Ok(true);
     }

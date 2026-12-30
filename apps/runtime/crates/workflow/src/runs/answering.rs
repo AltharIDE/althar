@@ -107,6 +107,25 @@ fn call_of(connection: &Connection, id: &str) -> Result<Option<Call>, ReadError>
     }))
 }
 
+/// What a task's lead waits on the person for (`wait_for_person`): the call, and what it asked; none where it doesn't.
+pub fn waits_on_person(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Option<(String, String)>, ReadError> {
+    let call = "SELECT id, payload FROM attention_requests WHERE task_id = ?1 AND kind = 'stuck' AND state = 'open'";
+    let call: Option<(String, String)> = first(connection, call, [task_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    let Some((id, payload)) = call else {
+        return Ok(None);
+    };
+    let payload = Json::parse(&payload)
+        .map_err(|error| ReadError::unreadable("what a step needs the person for", error))?;
+    let info = StuckInfo::read(payload);
+    let waits = info.why() == "waiting_on_person";
+    Ok(waits.then(|| (id, info.detail().unwrap_or_default().to_owned())))
+}
+
 /// Closes the call with the answer, and the decision it is.
 fn answers(
     writing: &Writing<'_>,

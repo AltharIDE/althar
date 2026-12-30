@@ -13,7 +13,7 @@ use althar_rt_read::thread::after_merge_now;
 use althar_rt_sessions::worker_wait::worker_name;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
-use althar_rt_workflow::plans::{AsPreset, Proposal};
+use althar_rt_workflow::plans::{AsPreset, Proposal, held_for_them};
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::failure::Failure;
@@ -73,6 +73,7 @@ fn reviewed(parameters: &Kept, after: &str) -> &'static str {
 
 /// How the plan a call made stands.
 pub(super) struct Made {
+    pub plan_id: String,
     /// It still waits to start, rather than having gone through.
     waits: bool,
     pub held: bool,
@@ -93,7 +94,8 @@ impl Planner {
         let named = text(&given, "task").unwrap_or_default();
         let task = self.task_of(&access, named).await?;
         let planning = self.planning.clone();
-        let proposed = planning.with_lock(&task.id, self.proposes(&access, &given, named));
+        let proposed =
+            planning.with_lock(&task.id, Box::pin(self.proposes(&access, &given, named)));
         proposed.await.map(Answer::Text)
     }
 
@@ -107,6 +109,9 @@ impl Planner {
         let made = self.plan_of_call(&task.id, proposal).await?;
         let slug = &task.slug;
         Ok(made.map(|made| match made.waits {
+            true if made.held => format!(
+                "Planned {slug}: this plan is already proposed, so nothing changed. It is held, and starts when the person starts it from its card."
+            ),
             true => format!(
                 "Planned {slug}: this plan is already proposed, so nothing changed. It starts when its countdown ends unless the person holds or changes it; they see it as a card."
             ),
@@ -122,13 +127,14 @@ impl Planner {
     ) -> Result<Option<Made>, Failure> {
         let (id, proposal) = (task_id.to_owned(), proposal.to_owned());
         let made = self.read(move |connection| {
-            let made = "SELECT state = 'proposed', starts_at IS NULL FROM task_plans
+            let made = "SELECT id, state = 'proposed', starts_at IS NULL FROM task_plans
               WHERE task_id = ?1 AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ?2
               LIMIT 1";
             first(connection, made, [&id, &proposal], |row| {
                 Ok(Made {
-                    waits: row.get(0)?,
-                    held: row.get(1)?,
+                    plan_id: row.get(0)?,
+                    waits: row.get(1)?,
+                    held: row.get(2)?,
                 })
             })
         });
@@ -195,12 +201,9 @@ impl Planner {
 
     /// Whether the task has a plan the person held.
     async fn has_held(&self, task_id: &str) -> Result<bool, Failure> {
-        let task = task_id.to_owned();
-        let held = self.read(move |connection| {
-            let held = "SELECT 1 FROM task_plans WHERE task_id = ?1 AND state = 'proposed' AND starts_at IS NULL";
-            first(connection, held, [&task], |_| Ok(()))
-        });
-        Ok(held.await?.is_some())
+        let (task, instance) = (task_id.to_owned(), self.parts.instance.clone());
+        let held = self.read(move |connection| held_for_them(connection, &task, &instance));
+        held.await
     }
 
     async fn parameters(&self, plan_id: &str) -> Result<Kept, Failure> {
@@ -274,6 +277,16 @@ impl Planner {
             return Ok(already);
         }
         let runs_on = text(given, "runs_on");
+        if let "abandoned" | "done" = task.state.as_str() {
+            let how = if task.state == "done" {
+                "done"
+            } else {
+                "discarded"
+            };
+            return Err(Failure::Refused(format!(
+                "{slug} is {how}, so there is no plan to make for it. Where there is more to do, draft a new task with draft_task."
+            )));
+        }
         if task.state != "draft" {
             let moved = runs_on.map_or("", |_| ", or move it with change_part (folder, runs_on)");
             return Err(Failure::Refused(format!(
@@ -339,9 +352,11 @@ impl Planner {
             starts_in: (small && !held && !held_while_drafted).then_some(Duration::ZERO),
             ..plan.clone()
         };
-        let (proposed, not_as) = match self.plans.propose(from).await {
+        let (proposed, not_as) = match Box::pin(self.plans.propose(from)).await {
             // With no such preset it is as it was given, after the countdown: what was asked of it is still to be put right.
-            Err(error) if is_presets(&error) => (self.plans.propose(plan).await, Some(error)),
+            Err(error) if is_presets(&error) => {
+                (Box::pin(self.plans.propose(plan)).await, Some(error))
+            }
             proposed => (proposed, None),
         };
         let plan_id = proposed.map_err(|error| {
@@ -352,7 +367,8 @@ impl Planner {
             self.failed(error)
         })?;
         // Held as it was being proposed: held now.
-        if !held_while_drafted && self.drafting.takes_hold(&task.id) {
+        let held_since = !held_while_drafted && self.drafting.takes_hold(&task.id);
+        if held_since {
             let by = &self.parts.instance.person_id;
             let held = self.plans.hold(&plan_id, by).await;
             held.map_err(|error| self.failed(error))?;
@@ -388,6 +404,11 @@ impl Planner {
                 "Planned {slug}.{place} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again."
             ));
         }
+        if held_while_drafted || held_since {
+            return Ok(format!(
+                "Planned {slug}.{place} The person held it meanwhile, so it starts when they start it from its card; there's no need to describe the plan again."
+            ));
+        }
         if small {
             // A preset may replace these parts, and a small plan can explicitly have no reviewer.
             let (project, id) = (project_id.to_owned(), task.id.clone());
@@ -406,5 +427,5 @@ impl Planner {
 
 /// `propose_plan`.
 pub(super) async fn propose_plan(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.propose(call).await
+    Box::pin(planning.get()?.propose(call)).await
 }
