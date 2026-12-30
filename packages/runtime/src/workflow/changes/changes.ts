@@ -2239,7 +2239,7 @@ export class Changes extends Context.Service<
             if (taskId !== null) yield* provide(lookingAt(taskId)).pipe(Effect.orElseSucceed(() => undefined))
             const looks =
               taskId === null ? resolveNow(where, force) : resolveNow(where, force).pipe(Effect.ensuring(Effect.ignore(lookedAt(taskId))))
-            yield* Effect.forkIn(provide(looks), scope)
+            yield* background.fork('Changes.resolveNow', provide(looks), scope)
           }),
         setResolveConflicts: (input) => provide(setResolveConflicts(input)),
         // The person looking at the task counts as something happening on it.
