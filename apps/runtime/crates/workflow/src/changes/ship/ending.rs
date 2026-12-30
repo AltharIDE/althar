@@ -25,7 +25,8 @@ use super::queue::Before;
 use super::records::{Attempt, PUBLISH, Run, attempt_state};
 use crate::changes::holding::kept_open;
 use crate::changes::open_change::{opened_of, summary_of};
-use crate::changes::publishing::{Did, Of, Published};
+use crate::changes::plan_ending::published_json;
+use crate::changes::publishing::{Of, Published};
 use crate::changes::records::{Snapshot, seen_of};
 use crate::changes::shipping::{Went, commits_word};
 use crate::changes::{Inner, cut_short};
@@ -53,44 +54,6 @@ fn end_of(text: Option<&str>) -> Option<TaskEnd> {
         "none" => Some(TaskEnd::None),
         _ => None,
     }
-}
-
-fn published_json(published: &[Published]) -> Json {
-    let one = |one: &Published| {
-        let kind = match &one.did {
-            Did::Opened(_) => "opened",
-            Did::Pushed(_) => "pushed",
-            Did::Nothing => "nothing",
-            Did::Branch => "branch",
-            Did::Kept(_) => "kept",
-        };
-        let change = match &one.did {
-            Did::Opened(opened) => Some(opened.shown()),
-            _ => None,
-        };
-        let branch = match &one.did {
-            Did::Pushed(branch) => Some(branch.clone()),
-            _ => None,
-        };
-        let attached = match &one.did {
-            Did::Opened(opened) => opened.attached.then_some(true),
-            _ => None,
-        };
-        let kept = match &one.did {
-            Did::Kept(name) => Some(name.clone()),
-            _ => None,
-        };
-        fields! {
-            "kind" => kind,
-            "change" if change,
-            "attached" if attached,
-            "branch" if branch,
-            "pullRequest" if kept,
-            "left" => one.left.clone(),
-            "repository" => one.repository.as_str(),
-        }
-    };
-    Json::List(published.iter().map(one).collect())
 }
 
 /// Several, as they are said: one and another.

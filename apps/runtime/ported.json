@@ -893,7 +893,11 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/standIn.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/leads.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
       "owed": "Standing in for a step that stalled, and a planned lead out of usage as its step starts, come with the runs (R3)."
@@ -1849,7 +1853,11 @@
       "owed": "A turn, what waits for the next, a stop, a permission, a question, and a lead changed or handed on are held, on a project’s coordinator as a process too. The servers a lead leaves running, found by their port, and the limits of several accounts come with the runs (R3, R4)."
     },
     "packages/runtime/tests/sessions/sessionEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/sessions/tests/live/ways_out.rs"]
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/life.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/sessions/tests/live/ways_out.rs"
+      ]
     },
     "packages/runtime/tests/sessions/leadChoices.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
@@ -1857,7 +1865,11 @@
       "owed": "What a choice says to another client as a turn runs is held as the feed of the scenarios; its cases of a task's own views come with a task's lead (R3)."
     },
     "packages/runtime/tests/sessions/usageTakeover.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/models.rs",
+        "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+      ],
       "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
       "owed": "A coordinator's are held; a task's lead, a review's and an automation's out of usage, and a hold for a reset, come with the runs (R3)."
     },
@@ -2065,7 +2077,7 @@
     },
     "packages/runtime/tests/workflow/changes/forkTargets.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs"],
-      "owed": "A fork's branch goes to the fork and its pull request where the project says; following one already open upstream comes with attaching."
+      "owed": "A fork's branch goes to the fork and its pull request where the project says; one already open upstream is followed as any is (attaching.rs), not yet tried from a fork's clone."
     },
     "packages/runtime/tests/workflow/changes/otherBranches.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs"],
@@ -2122,7 +2134,7 @@
     },
     "packages/runtime/tests/workflow/runs/boundedShip.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs"],
-      "owed": "The commit pressed on bounds what goes, over a stop too; the tests of a review and of a person's turn beside it come with sessions, an attached pull request's with AttachPullRequest (R4)."
+      "owed": "The commit pressed on bounds what goes, over a stop too; the tests of a review and of a person's turn beside it come with sessions (R4)."
     },
     "packages/runtime/tests/workflow/runs/shipRebranchRecovery.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs", "apps/runtime/crates/workflow/tests/changes/shipping.rs"],
@@ -2136,6 +2148,16 @@
       ],
       "scenarios": ["packages/runtime-conformance/scenarios/stacks.ts"],
       "owed": "Each change shipped and a stack merged are held; starting a change, dropping one and following a branch its lead made come with JoinChanges, DropChange and agents' tools (R4)."
+    },
+    "packages/runtime/tests/workflow/changes/attach.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts"],
+      "owed": "The coordinator's tools and tasks drafted for a pull request come with sessions (R4); two tasks at once, and a clone of the person's own fork, are not tried here."
+    },
+    "packages/runtime/tests/workflow/changes/attaching.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts"],
+      "owed": "A task still a draft, and what the coordinator hears of what starting over keeps, come with sessions (R4)."
     }
   }
 }

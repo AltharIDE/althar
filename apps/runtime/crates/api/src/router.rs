@@ -268,6 +268,7 @@ served! {
     command MergeNote => changes::merge_note;
     command PushBranch => changes::push_branch;
     command PushHere => changes::push_here;
+    command AttachPullRequest gives("kind", "name", "source", "started", "kept", "own") => changes::attach_pull_request;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
     command LineOldestFirst => plans::line_oldest_first;

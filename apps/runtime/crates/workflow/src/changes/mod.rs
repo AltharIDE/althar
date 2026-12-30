@@ -6,6 +6,7 @@
 mod ahead;
 mod aside;
 mod askable;
+mod attach;
 mod attached;
 mod branch_moves;
 mod branches;
@@ -34,6 +35,7 @@ mod open_change;
 mod opening;
 pub mod others;
 pub mod pace;
+mod plan_ending;
 mod publishing;
 mod push_left;
 pub mod pushed;
@@ -71,8 +73,10 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
+pub use self::attach::Attached;
 use self::lead::Lead;
 use self::merging::After;
+pub use self::plan_ending::{Ended, Ending};
 use self::ship::Ships;
 use self::turns::{Listening, PaceKept};
 use crate::failed::Failed;
@@ -168,6 +172,7 @@ impl Changes {
             every,
             locks: KeyedLock::default(),
             branches: KeyedLock::default(),
+            attaching: KeyedLock::default(),
             pace: PaceKept::default(),
         };
         Self(Arc::new(Inner {
@@ -266,6 +271,49 @@ impl Changes {
                 of.listening.open_change(&task_id).await?;
                 of.wake.offer(Some(task_id));
                 Ok(())
+            },
+        )
+        .await
+    }
+
+    /// Publishes what a run committed as its plan ends, for the run's step that does.
+    pub async fn publish_ending(
+        &self,
+        cause: Cause,
+        task_id: String,
+        ending: Ending,
+    ) -> Result<Ended, Failed> {
+        self.asked(
+            cause,
+            "Changes.publishEnding",
+            task_id,
+            move |of, task_id| async move { of.listening.publish_ending(&task_id, ending).await },
+        )
+        .await
+    }
+
+    /// Attaches the task to an open pull request it didn't open, by its link or its number: at once where its branch is based on
+    /// that one's head, else only as the person says it starts there. One at a time across every task: whether another follows one,
+    /// or sends its work there, is read and the attachment written with no other attaching in between.
+    pub async fn attach(
+        &self,
+        cause: Cause,
+        task_id: String,
+        pull_request: String,
+        start: bool,
+    ) -> Result<Attached, Failed> {
+        self.asked(
+            cause,
+            "Changes.attach",
+            task_id,
+            move |of, task_id| async move {
+                let listening = &of.listening;
+                let attaching = Box::pin(listening.attach(&task_id, &pull_request, start));
+                let attached = listening.attaching.with_lock("", attaching).await?;
+                if !attached.asks {
+                    of.wake.offer(Some(task_id));
+                }
+                Ok(attached)
             },
         )
         .await

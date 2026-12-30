@@ -127,6 +127,8 @@ pub(super) struct Listening {
     pub locks: KeyedLock,
     /// One thing at a time on the repositories' own branches, whichever task moves them: by no name.
     pub branches: KeyedLock,
+    /// One task attached to a pull request at a time: by no name.
+    pub attaching: KeyedLock,
     pub pace: PaceKept,
 }
 

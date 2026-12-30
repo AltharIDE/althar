@@ -1,8 +1,8 @@
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 
-import { codeOf } from '../../../src/kit/errors/errorCodes'
-import { CantMerge, ChangedSinceSeen, NoChangeToOpen, PushRefused, ShipRefused } from '../../../src/kit/errors/errors'
+import { codeOf, saidOf } from '../../../src/kit/errors/errorCodes'
+import { AttachRefused, CantMerge, ChangedSinceSeen, NoChangeToOpen, PushRefused, ShipRefused } from '../../../src/kit/errors/errors'
 import { words } from '../../../src/store/words/words'
 
 /*
@@ -85,6 +85,48 @@ const refusals = [
   new ChangedSinceSeen({ taskId, what: 'branch' }),
   new ChangedSinceSeen({ taskId, what: 'folder' }),
 ]
+/** Why a pull request can't be attached to a task, each with every fact one of them says. */
+const facts = {
+  name: 'PR #185',
+  state: 'closed',
+  branch: 'sam/retry',
+  path: 'northwind/api',
+  pushes: 'northwind/web',
+  task: 'fix-login',
+  files: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+  repositories: ['api', 'web'],
+  said: 'No.',
+}
+const attaching = (
+  [
+    'task_closed',
+    'link_unconnected',
+    'not_a_pull_request',
+    'other_repository',
+    'no_number',
+    'repository_unconnected',
+    'several',
+    'not_there',
+    'host_said',
+    'closed',
+    'unplaced',
+    'fork_gone',
+    'edits_disabled',
+    'cant_push',
+    'elsewhere',
+    'followed',
+    'sent_to',
+    'unfetched',
+    'branch_taken',
+    'lead_working',
+    'uncommitted',
+    'conflicts',
+  ] as const
+).flatMap((why) => [
+  { _tag: 'AttachRefused', why } as const,
+  { _tag: 'AttachRefused', why, ...facts } as const,
+  { _tag: 'AttachRefused', why, ...facts, files: ['a.ts'] } as const,
+])
 
 describe('a change’s refusal, as the window is told it, held for the Rust', () => {
   const kept = vectors(new URL('../../../../../apps/runtime/crates/api/tests/vectors/changeWords.json', import.meta.url))
@@ -100,5 +142,9 @@ describe('a change’s refusal, as the window is told it, held for the Rust', ()
           code: codeOf(refusal),
         },
       )
+    for (const [at, code] of attaching.entries()) {
+      const refusal = new AttachRefused({ taskId, code, message: saidOf(code) })
+      kept.vector(`attaching ${at + 1}`, code, { ...words(refusal, (id) => id), code: codeOf(refusal) })
+    }
   })
 })
