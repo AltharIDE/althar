@@ -142,7 +142,7 @@ impl Listening {
         let [sent, last] = to.known();
         let known = [row.base_commit.as_deref(), sent, last, tip.as_deref()];
         let credited = self
-            .credited(&row.path, &row.branch, row.end(), &known)
+            .credited(of.task_id, &row.path, &row.branch, row.end(), &known)
             .await?;
         // Already there, nothing goes up.
         if tip.as_ref() != Some(&credited.head) {

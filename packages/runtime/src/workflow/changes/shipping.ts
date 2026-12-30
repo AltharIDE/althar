@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import type { Account, CodeHost, ConnectorFailed, Product, PushTarget, Repository } from '@althar/connectors'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
-import { Cause, Clock, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import { Cause, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { onlyBase, ownCommits } from '../conflicts/baseOnly'
@@ -27,6 +27,7 @@ import {
 } from './changeRecords'
 import { isOnItsBranch } from './itsBranch'
 import { strayedFrom } from './destinations'
+import { turnsOf } from './writtenInTurns'
 import type { Connections } from '../../connections/connections'
 import { ChangedSinceSeen, GitFailed, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
@@ -1652,26 +1653,6 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * anything, and before Althar pushes on its own, which sends the head looked at here and no later one: each folder's, by its
    * id, null where it couldn't be read.
    */
-  const HAND_GRACE_MS = 2 * 60_000
-
-  /** Whether a commit was written in a turn of the task's agents, by when it was. */
-  const turnsOf = (taskId: string) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      // One a crash left open was closed at the next launch: it ended with the last thing its thread has of it before that.
-      const turns = yield* sql<{ from: string | null; to: string | null }>`
-            SELECT d.delivered_at AS "from", CASE WHEN d.error_class = 'runtime_restarted' THEN coalesce((SELECT max(i.created_at)
-              FROM thread_items i WHERE i.delivery_id = d.id AND i.created_at > d.delivered_at AND i.created_at < d.ended_at),
-              d.delivered_at) ELSE d.ended_at END AS "to" FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
-            WHERE t.task_id = ${taskId} AND d.delivered_at IS NOT NULL`
-      const now = yield* Clock.currentTimeMillis
-      const windows = turns.flatMap((turn) =>
-        turn.from === null
-          ? []
-          : [{ from: Date.parse(turn.from) - 5_000, to: (turn.to === null ? now : Date.parse(turn.to)) + HAND_GRACE_MS }],
-      )
-      return (at: number) => windows.some((window) => at >= window.from && at <= window.to)
-    })
 
   /**
    * Whether the person committed any of what a branch has from one commit to

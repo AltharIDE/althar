@@ -320,7 +320,9 @@ impl Listening {
             // What the person saw is on the task's own branch: a colleague's looked at in its folder is never merged as its.
             self.on_its_branch(&one.worktree, &one.branch).await?;
             // What lands on the person's own branch is credited as what is pushed is.
-            let credited = self.credited(&one.worktree, &one.branch, seen, &[]).await?;
+            let credited = self
+                .credited(task_id, &one.worktree, &one.branch, seen, &[])
+                .await?;
             let head = credited.head.as_str();
             if !self.git.on_head(&one.worktree, seen).await
                 && !self.git.on_head(&one.worktree, head).await
@@ -575,7 +577,8 @@ impl Listening {
             for (one, merge, ..) in &there {
                 // The task's branch goes onto its credited commits, as it would have.
                 if one.worktree.exists() {
-                    let credited = self.credited(&one.worktree, &one.branch, &merge.seen, &[]);
+                    let credited =
+                        self.credited(task_id, &one.worktree, &one.branch, &merge.seen, &[]);
                     credited.await?.settle().await;
                 }
             }

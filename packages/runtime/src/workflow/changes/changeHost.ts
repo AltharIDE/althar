@@ -156,6 +156,7 @@ export interface ChangeHostDependencies {
   ) => Effect.Effect<void, unknown, Store>
   readonly connections: Connections['Service']
   readonly credited: (
+    taskId: string,
     cwd: string,
     branch: string,
     head: string,
@@ -777,7 +778,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (folder.heldAt !== null && by !== 'ship') return yield* new ShipRefused({ taskId, why: 'held' })
       const tip = yield* tipBeforePush(taskId, snapshot, folder.path, pushTarget, onto, destination)
       const moved = yield* ontoPullRequest(folder.path, folder.branch, folder.base, seen, [tip, snapshot.headSha, sent])
-      const { head, settle } = yield* credited(folder.path, folder.branch, moved, [snapshot.headSha, sent, tip])
+      const { head, settle } = yield* credited(taskId, folder.path, folder.branch, moved, [snapshot.headSha, sent, tip])
       // What Althar last pushed before what it last saw: a pull request read before that push is behind it.
       yield* stillOnHead(taskId, snapshot.url, folder.path, moved, head, tip, [sent, snapshot.headSha])
       yield* guardPush({
@@ -816,7 +817,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (snapshot.maintainerEdit === true) return yield* new PushRefused({ taskId, why: 'contributor_force_push', remote: where })
       const { rules } = yield* (yield* Policies).current(link.projectId)
       if (ruleSetOf(rules).never.includes('force-push')) return yield* new PushRefused({ taskId, why: 'never', remote: where })
-      const { head, settle } = yield* credited(folder.path, folder.branch, seen, [replaces, sent])
+      const { head, settle } = yield* credited(taskId, folder.path, folder.branch, seen, [replaces, sent])
       yield* stillOnHead(taskId, snapshot.url, folder.path, seen, head, null, [replaces, sent])
       yield* guardPush({
         projectId: link.projectId,
@@ -1459,7 +1460,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           const seen = heads.find((one) => one.repository === repository.slug)?.head
           if (seen === undefined) return yield* cant('changed')
           // What lands on the person's own branch is credited as what is pushed is.
-          const { head, settle } = yield* credited(repository.worktree, repository.branch, seen, [])
+          const { head, settle } = yield* credited(taskId, repository.worktree, repository.branch, seen, [])
           if (!(yield* onHead(repository.worktree, seen)) && !(yield* onHead(repository.worktree, head))) return yield* cant('changed')
           const plan = yield* planMerge(repository.root, repository.base, head, `Merge ${repository.branch}\n\n${task.title}`)
           return { repository, plan, settle }
@@ -1680,7 +1681,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           if (remote === null) return
           // Credited as every push is (connections/codeHosts/credit.ts): what the remote has already stays as it is.
           const [there = null] = yield* commitsOf(repository.root, [`refs/remotes/${remote}/${repository.branch}`])
-          const { head: sent, settle } = yield* credited(repository.worktree, repository.branch, head, [repository.baseCommit, there])
+          const { head: sent, settle } = yield* credited(taskId, repository.worktree, repository.branch, head, [
+            repository.baseCommit,
+            there,
+          ])
           // What the person saw, or what crediting made of it, still on the branch: a commit the lead made since isn't theirs to have seen.
           if (!(yield* onHead(repository.worktree, head)) && !(yield* onHead(repository.worktree, sent)))
             return yield* new CantMerge({ taskId, why: 'changed', detail: '' })

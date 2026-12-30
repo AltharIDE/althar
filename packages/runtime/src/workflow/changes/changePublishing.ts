@@ -127,6 +127,7 @@ export interface ChangePublishingDependencies {
   ) => Effect.Effect<Repository, ConnectorFailed | PushRefused, never>
   readonly connections: Connections['Service']
   readonly credited: (
+    taskId: string,
     cwd: string,
     branch: string,
     head: string,
@@ -824,7 +825,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const [sent] = yield* sql<{ head: string | null }>`
             SELECT head_commit AS head FROM repository_changes WHERE folder_id = ${task.folderId} ORDER BY updated_at DESC LIMIT 1`
       const end = yield* endOf(task)
-      const { head, settle } = yield* credited(task.path, task.branch, end, [
+      const { head, settle } = yield* credited(input.taskId, task.path, task.branch, end, [
         task.baseCommit,
         sent?.head ?? null,
         yield* remoteTip(task.path, pushTarget, task.branch),
@@ -1130,7 +1131,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const left = (yield* leftIn(task.folderId, task.path)).filter((file) => !pictures(task.path, file))
       const onto = sourceOf(snapshot, task.branch)
       const tip = yield* dependencies.tipBeforePush(input.taskId, snapshot, task.path, pushTarget, onto, destination)
-      const { head, settle } = yield* credited(task.path, task.branch, yield* endOf(task), [
+      const { head, settle } = yield* credited(input.taskId, task.path, task.branch, yield* endOf(task), [
         task.baseCommit,
         attached.sent,
         snapshot.headSha,
