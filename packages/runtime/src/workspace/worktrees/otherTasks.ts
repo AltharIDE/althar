@@ -179,8 +179,12 @@ export const touchedWords = (change: TaskChange, shown = 6) => {
   return `changes ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}${uncommitted === 0 ? '' : ` (${uncommitted} with work not committed yet)`}`
 }
 
-/** How many lines of a diff a page holds: a few thousand words, what an agent reads in one go. */
+/** How many lines of a diff a page holds at most: a few thousand words, what an agent reads in one go. */
 export const PAGE_LINES = 600
+/** How many characters a page holds at most, where its lines are long, as read_thread's. */
+export const PAGE_CHARACTERS = 30_000
+/** How much of one line is shown: a minified bundle is one line of megabytes. */
+export const LINE_SHOWN = 2_000
 /** How many files the list names before it says how many more. */
 const FILES_LISTED = 200
 
@@ -282,6 +286,31 @@ const diffText = (repository: RepositoryChange, files: ReadonlyArray<ChangedFile
     )
   })
 
+/** A line of a diff as a page shows it: one longer than is shown is cut, never through a character, and says how much is left out. */
+const shownLine = (line: string) => {
+  if (line.length <= LINE_SHOWN) return line
+  const end = /[\uD800-\uDBFF]/.test(line.charAt(LINE_SHOWN - 1)) ? LINE_SHOWN - 1 : LINE_SHOWN
+  return `${line.slice(0, end)}… (this line is cut: ${line.length - end} more characters)`
+}
+
+/** A diff's lines by page, each as full as its lines and its characters let it be, and no line left out between two. */
+const pagesOf = (diff: ReadonlyArray<string>) => {
+  const pages: Array<Array<string>> = [[]]
+  let characters = 0
+  for (const whole of diff) {
+    const line = shownLine(whole)
+    // Its line break with it.
+    const taken = line.length + 1
+    if (pages.at(-1)!.length === PAGE_LINES || characters + taken > PAGE_CHARACTERS) {
+      pages.push([])
+      characters = 0
+    }
+    pages.at(-1)!.push(line)
+    characters += taken
+  }
+  return pages
+}
+
 /**
  * Another task's change as read_task_diff says it: where it was read from,
  * the files it changed, and their diff, of all of them or of the paths
@@ -337,13 +366,15 @@ export const diffWords = (
       .filter((text) => text !== '')
       .join('\n')
       .split('\n')
-    const pages = Math.max(1, Math.ceil(diff.length / PAGE_LINES))
-    const page = Math.min(Math.max(1, Math.trunc(asked.page ?? 1)), pages)
-    const from = (page - 1) * PAGE_LINES
-    lines.push(diff.slice(from, from + PAGE_LINES).join('\n'))
-    if (pages > 1)
+    const pages = pagesOf(diff)
+    const page = Math.min(Math.max(1, Math.trunc(asked.page ?? 1)), pages.length)
+    const shown = pages[page - 1]!
+    lines.push(shown.join('\n'))
+    if (pages.length > 1) {
+      const before = pages.slice(0, page - 1).reduce((sum, one) => sum + one.length, 0)
       lines.push(
-        `(Page ${page} of ${pages}: lines ${from + 1}–${Math.min(from + PAGE_LINES, diff.length)} of ${diff.length}.${page < pages ? ` read_task_diff with page ${page + 1} reads on;` : ''} pass paths to read only some files.)`,
+        `(Page ${page} of ${pages.length}: lines ${before + 1}–${before + shown.length} of ${diff.length}.${page < pages.length ? ` read_task_diff with page ${page + 1} reads on;` : ''} pass paths to read only some files.)`,
       )
+    }
     return lines.join('\n\n')
   })
