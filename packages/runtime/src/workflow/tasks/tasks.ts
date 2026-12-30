@@ -130,7 +130,7 @@ export const standingOf = (taskId: string) =>
     const [row] = yield* sql<{ projectId: ProjectId; state: string; planId: string | null; runState: string | null; starting: number }>`
       SELECT k.project_id, k.state,
         (SELECT id FROM task_plans WHERE task_id = k.id AND state = 'proposed' ORDER BY proposed_at DESC LIMIT 1) AS plan_id,
-        (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AS run_state,
+        (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run_state,
         -- An agent on its way: starting, its lead about to be asked about a conflict once it has a place, or a turn of
         -- its lead or reviewer waiting for one (Busy.ts).
         (SELECT count(*) FROM provider_sessions s JOIN threads h ON h.id = s.thread_id

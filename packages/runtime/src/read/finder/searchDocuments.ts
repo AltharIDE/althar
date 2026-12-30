@@ -133,7 +133,7 @@ export const searchDocuments = Effect.fn('Search.documents')(function* (
       SELECT k.id AS task_id, ${phase.columns} FROM tasks k
       LEFT JOIN threads ch ON ch.id = (SELECT h.id FROM threads h WHERE h.project_id = k.project_id AND h.kind = 'coordinator' LIMIT 1)
       LEFT JOIN task_plans p ON p.id = (SELECT id FROM task_plans WHERE task_id = k.id AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1)
-      LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
+      LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
       WHERE k.id IN ${sql.in(ids)}`)
     const stateByTask = new Map(states.map((one) => [one.taskId, one]))
     for (let i = 0; i < documents.length; i++) {

@@ -146,7 +146,7 @@ export const openTasks = (projectId: string, modelOf: ModelNamer, working: (thre
       FROM tasks k
       JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
       LEFT JOIN task_plans p ON p.id = (SELECT id FROM task_plans WHERE task_id = k.id AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1)
-      LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
+      LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
       WHERE k.project_id = ${projectId} AND k.state IN ('draft', 'open') AND NOT ${sql.unsafe(asideIn('k'))}
       ORDER BY k.created_at DESC, k.rowid DESC`
     const described = yield* Effect.forEach(

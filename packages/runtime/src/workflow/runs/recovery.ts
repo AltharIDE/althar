@@ -1031,7 +1031,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const resumed = yield* sql.withTransaction(
           Effect.gen(function* () {
             const [last] = yield* sql<{ id: string; projectId: ProjectId; state: RunState }>`
-                SELECT id, project_id, state FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC LIMIT 1`
+                SELECT id, project_id, state FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
             if (last === undefined || last.state !== 'suspended') return false
             // Read where it is written: a task abandoned meanwhile stays as it is.
             const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
