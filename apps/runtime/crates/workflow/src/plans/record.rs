@@ -21,14 +21,16 @@ pub(super) struct Plan {
     pub parameters: Json,
     /// When it starts by itself; none for one held.
     pub starts_at: Option<String>,
+    pub revision: i64,
 }
 
 impl Plan {
     /// The plan, but one of a project removed since.
     pub fn load(connection: &Connection, plan_id: &str) -> Result<Self, ReadError> {
-        let sql = "SELECT project_id, task_id, state, parameters, starts_at FROM task_plans
+        let sql =
+            "SELECT project_id, task_id, state, parameters, starts_at, revision FROM task_plans
             WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
-        type Row = (String, String, String, String, Option<String>);
+        type Row = (String, String, String, String, Option<String>, i64);
         let found: Option<Row> = first(connection, sql, [plan_id], |row| {
             Ok((
                 row.get(0)?,
@@ -36,9 +38,10 @@ impl Plan {
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })?;
-        let (project, task, word, parameters, starts_at) =
+        let (project, task, word, parameters, starts_at, revision) =
             found.ok_or_else(|| ReadError::not_found("plan", plan_id))?;
         let state = PlanState::from_word(&word)
             .ok_or_else(|| ReadError::unreadable("a plan", format!("in state {word}")))?;
@@ -50,6 +53,7 @@ impl Plan {
             parameters: Json::parse(&parameters)
                 .map_err(|error| ReadError::unreadable("a task’s plan", error))?,
             starts_at,
+            revision,
         })
     }
 

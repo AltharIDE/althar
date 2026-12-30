@@ -117,6 +117,20 @@ pub fn push_refused(error: &PushRefused) -> String {
     )
 }
 
+/// Why a card's push isn't made: what merged here has commits the card didn't show, or it names none.
+pub fn push_moved(slug: &str) -> String {
+    format!(
+        "The branch {slug} merged into here isn’t at a commit this card shows: nothing was pushed. Push it from the task’s card, which shows it as it is now."
+    )
+}
+
+/// Why a card's restart isn't made: its task's plan is another than the one the card asked to start.
+pub fn plan_moved(slug: &str) -> String {
+    format!(
+        "{slug}’s plan changed since this card was made: nothing was started. Start it from the task’s card, which shows its plan as it is now."
+    )
+}
+
 /// The person's words as a line quotes them: one line, and not too long.
 pub fn quoted(words: &str) -> String {
     let parts: Vec<&str> = (words.split(js::is_space))

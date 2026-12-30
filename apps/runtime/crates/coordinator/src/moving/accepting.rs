@@ -10,7 +10,7 @@ use althar_rt_workflow::changes::Stands;
 use althar_rt_workflow::failed::Failed;
 use serde_json::Value;
 
-use super::words::{CantMerge, cant_merge, each_once, push_refused};
+use super::words::{CantMerge, cant_merge, each_once, push_moved, push_refused};
 use super::{Given, Moves, Named, NotMoved, Outcome};
 
 /// A repository of a task with work of its own here and no pull request, at the head its branch has now: none where git can't
@@ -72,12 +72,13 @@ impl Moves {
         if self.standing(&task.id).await?.state != "open" {
             return Ok(Outcome::Nothing(format!("{slug} is settled already.")));
         }
+        let heads = given.heads.clone().unwrap_or_default();
         let stands: Stands = Box::pin({
             let given = given.clone();
             async move { given.stands().await }
         });
         let (cause, id) = (caused_by(actor_id), task.id.clone());
-        let merging = (self.changes).merge_here_while(cause, id, given.heads, stands);
+        let merging = (self.changes).merge_here_while(cause, id, heads, stands);
         let merged = match merging.await {
             Ok(merged) => merged,
             Err(error) => {
@@ -112,12 +113,20 @@ impl Moves {
         (task, actor_id): (&Named, &str),
         given: Given,
     ) -> Result<Outcome, NotMoved> {
-        let slug = &task.slug;
+        let (slug, heads) = (&task.slug, given.heads.clone());
         let stands: Stands = Box::pin(async move { given.stands().await });
         let (cause, id) = (caused_by(actor_id), task.id.clone());
-        let pushing = (self.changes).push_here_while(cause, id, None, stands);
+        let pushing = (self.changes).push_here_while(cause, id, heads, stands);
         let pushed = match pushing.await {
             Ok(pushed) => pushed,
+            Err(error)
+                if matches!(
+                    super::code_of(&error),
+                    Some(ErrorCode::ChangedSinceSeen { .. })
+                ) =>
+            {
+                return Ok(Outcome::Nothing(push_moved(slug)));
+            }
             Err(Failed::Push(refused)) => return Ok(Outcome::Nothing(push_refused(&refused))),
             Err(error) => return Err(error.into()),
         };

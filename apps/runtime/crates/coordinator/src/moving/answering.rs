@@ -18,6 +18,7 @@ struct Card {
     project_id: String,
     item_id: String,
     content: Content,
+    made_at: String,
     task_id: String,
     asked: String,
     /// The task it asks about, where its project still has it.
@@ -37,7 +38,7 @@ fn unread(item_id: &str) -> ReadError {
 }
 
 /// What the card asked the move with: the heads the coordinator read, or the stuck step and the answer to it.
-fn given(card: &Content) -> Given {
+fn given(card: &Content, made_at: &str) -> Given {
     let head = |head: &Json| {
         let of = |name: &str| head.text_of(name).map(str::to_owned);
         Some((of("repository")?, of("head")?))
@@ -53,7 +54,9 @@ fn given(card: &Content) -> Given {
             _ => StepAnswer::read(answer).map(StuckSaid::Goes),
         });
     Given {
-        heads,
+        // One that names no commit says none it may merge or push.
+        heads: Some(heads),
+        shown_at: Some(made_at.to_owned()),
         attention_id: card.text_of("attentionId").map(str::to_owned),
         answer,
         stands: None,
@@ -110,11 +113,11 @@ impl Moves {
         let id = item_id.to_owned();
         let read = self.read(move |connection| {
             let asks =
-                "SELECT project_id, content FROM thread_items WHERE id = ?1 AND kind = 'task_ask'";
-            let item: Option<(String, String)> = first(connection, asks, [&id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+                "SELECT project_id, content, created_at FROM thread_items WHERE id = ?1 AND kind = 'task_ask'";
+            let item: Option<(String, String, String)> = first(connection, asks, [&id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
-            let Some((project_id, content)) = item else {
+            let Some((project_id, content, made_at)) = item else {
                 return Ok(None);
             };
             let content =
@@ -131,6 +134,7 @@ impl Moves {
                 project_id,
                 item_id: id,
                 content,
+                made_at,
                 task_id,
                 asked,
                 task,
@@ -160,7 +164,8 @@ impl Moves {
             },
             Some(task) => {
                 let asked = TaskMove::from_word(&card.asked).ok_or_else(|| unread(item_id))?;
-                let moved = self.perform(task, asked, &by, given(&card.content)).await?;
+                let given = given(&card.content, &card.made_at);
+                let moved = self.perform(task, asked, &by, given).await?;
                 match moved {
                     Outcome::Done(said) => {
                         let here = asked.did_here();

@@ -104,7 +104,7 @@ impl Planner {
         let with = Asked {
             word,
             given: Given {
-                heads,
+                heads: Some(heads),
                 ..Given::default()
             },
             ..Asked::default()

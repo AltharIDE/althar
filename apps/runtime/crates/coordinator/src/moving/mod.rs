@@ -196,8 +196,11 @@ pub type Word = Arc<dyn Fn() -> BoxFuture<'static, Result<(), Failed>> + Send + 
 /// What a move needs beyond the task, from the call that asks it or the card it left.
 #[derive(Clone, Default)]
 pub struct Given {
-    /// Each repository's head as whoever asks read it, by its slug: what merging it here goes up to.
-    pub heads: Vec<(String, String)>,
+    /// Each repository's head as whoever asks read it, by its slug: what merging it here goes up to, and where the branch it
+    /// pushes must still be, where it says any.
+    pub heads: Option<Vec<(String, String)>>,
+    /// When the card answered was made: a plan changed since isn't the one it asked to start.
+    pub shown_at: Option<String>,
     /// For a stuck step: the call it answers, and the answer.
     pub attention_id: Option<String>,
     pub answer: Option<StuckSaid>,
@@ -331,7 +334,7 @@ impl Moves {
             TaskMove::Stop => self.stops(task).await,
             TaskMove::StopTurn => self.stops_turn(task).await,
             TaskMove::Hold => self.holds(task, actor_id).await,
-            TaskMove::Restart => Box::pin(self.restarts(task, actor_id)).await,
+            TaskMove::Restart => Box::pin(self.restarts(task, actor_id, given)).await,
             TaskMove::Done => self.settles_done(task, actor_id, given).await,
             TaskMove::Keep => self.keeps(task, actor_id).await,
             TaskMove::Discard => self.discards(task, actor_id).await,

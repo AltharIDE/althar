@@ -2,26 +2,39 @@
 
 use althar_record::fields;
 use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
 use althar_rt_read::standing::{built_nothing, commits_in, shipped};
 use althar_rt_read::thread::course::Course;
 use althar_rt_store::decided_from::DecidedFrom;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane};
+use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::course::Done;
 use althar_rt_workflow::plans::On;
 use althar_rt_workflow::runs::admission::Begun;
 use althar_rt_workflow::runs::answering::{Answering, StuckSaid};
 use althar_rt_workflow::runs::carrying::StepAnswer;
-use althar_rt_workflow::runs::stuck_info::StepKind;
 use althar_rt_workflow::tasks;
 
+use super::words::plan_moved;
 use super::{Given, Kind, Moves, Named, NotMoved, Outcome, TaskMove, stuck_of};
 
 /// What a move of the whole task is recorded with.
 fn of_task(task: &Named) -> Json {
     fields! { "taskId" => task.id.as_str() }
+}
+
+/// The task's plan waiting to start, by its id and its revision.
+type Waiting = Option<(String, i64)>;
+
+/// Whether what the task's plan would do changed after `at`: proposed again, or changed; not held, placed in line or started.
+fn plan_changed_since(connection: &Connection, task_id: &str, at: &str) -> Result<bool, ReadError> {
+    let changed = "SELECT 1 FROM task_plans p JOIN record_events e ON e.aggregate_type = 'task_plan' AND e.aggregate_id = p.id
+      WHERE p.task_id = ?1 AND e.occurred_at > ?2
+        AND e.type NOT IN ('task_plan.held', 'task_plan.starts_at_once', 'task_plan.accepted', 'task_plan.declined')
+      LIMIT 1";
+    Ok(first(connection, changed, [task_id, at], |_| Ok(()))?.is_some())
 }
 
 fn can(standing: &Course, action: &str) -> bool {
@@ -109,8 +122,28 @@ impl Moves {
         }))
     }
 
-    pub(super) async fn restarts(&self, task: &Named, actor_id: &str) -> Result<Outcome, NotMoved> {
+    pub(super) async fn restarts(
+        &self,
+        task: &Named,
+        actor_id: &str,
+        given: Given,
+    ) -> Result<Outcome, NotMoved> {
         let slug = &task.slug;
+        let (id, shown_at) = (task.id.clone(), given.shown_at.clone());
+        let waiting = self.read(move |connection| {
+            let changed = shown_at.map(|at| plan_changed_since(connection, &id, &at));
+            let plan =
+                "SELECT id, revision FROM task_plans WHERE task_id = ?1 AND state = 'proposed'
+              ORDER BY proposed_at DESC LIMIT 1";
+            let plan: Waiting = first(connection, plan, [&id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+            Ok((plan, changed.transpose()?.unwrap_or(false)))
+        });
+        let (plan, changed) = waiting.await?;
+        if changed {
+            return Ok(Outcome::Nothing(plan_moved(slug)));
+        }
         let standing = self.standing(&task.id).await?;
         let carries_on = || ActError::owed("carrying a stopped task on");
         if standing.state == "abandoned" {
@@ -125,12 +158,18 @@ impl Moves {
             )));
         }
         if can(&standing, "start") {
-            let Some((plan_id, _)) = self.plan(&task.id, "proposed").await? else {
+            let Some((plan_id, revision)) = plan else {
                 return Ok(Outcome::Nothing(format!(
                     "{slug} has no plan waiting to start."
                 )));
             };
-            let started = Box::pin(self.plans.start(&plan_id, actor_id, On::AsPlaced)).await?;
+            // A card's starts the plan as it was read above, and none changed since.
+            let started = match given.shown_at {
+                Some(_) => {
+                    Box::pin(self.plans.start_as_shown(&plan_id, actor_id, revision)).await?
+                }
+                None => Box::pin(self.plans.start(&plan_id, actor_id, On::AsPlaced)).await?,
+            };
             return Ok(match started {
                 None => Outcome::Nothing(format!("{slug}’s plan no longer stood to start.")),
                 Some(Begun::Waiting) => Outcome::Done(format!(
@@ -307,7 +346,8 @@ impl Moves {
         let step = call.info.step();
         let payload = fields! { "attentionId" => call.id.as_str(), "answer" => answer.json() };
         let envelope = self.said("attention.answer_stuck", payload, actor_id)?;
-        if step == StepKind::Publish {
+        // A Ship's that couldn't go up is told of it; a plan's own, its pull request too, carries on with its run.
+        if self.runs.asks_of_a_ship(&call.id).await? {
             let answer = match &answer {
                 StuckSaid::Waits => StuckAnswer::Wait,
                 StuckSaid::Goes(StepAnswer::Abandon) => StuckAnswer::Abandon(answer.json()),

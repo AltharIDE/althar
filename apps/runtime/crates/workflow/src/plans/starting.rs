@@ -27,6 +27,8 @@ pub(super) const BLOCKED: &str =
 pub(super) enum Word<'a> {
     /// The person's: it doesn't wait for another task.
     Person(On<'a>),
+    /// The person's, given to a card that showed the plan as it was at this revision: changed since, it doesn't start.
+    Shown(i64),
     /// A tool's that proposed it to start at once: where the person held or changed it since, it is theirs to start.
     Tool,
     /// Its countdown's, where it still stands to start by itself.
@@ -71,6 +73,7 @@ fn accept(
             plan.counts_down() && plan.starts_at.as_ref().is_some_and(|starts| *starts <= at)
         }
         Word::Person(_) | Word::Tool => plan.state == PlanState::Proposed,
+        Word::Shown(revision) => plan.state == PlanState::Proposed && plan.revision == revision,
     };
     let as_it_stands = |plan| {
         Ok(Ok(Some(Accepted {
@@ -83,7 +86,7 @@ fn accept(
     }
     let on = match word {
         Word::Person(on) => on,
-        Word::Due | Word::Tool => On::AsPlaced,
+        Word::Due | Word::Tool | Word::Shown(_) => On::AsPlaced,
     };
     let placed = match placement(writing, &plan, &plan.parameters, on) {
         Ok(placed) => placed,
@@ -120,6 +123,16 @@ impl Plans {
         on: On<'_>,
     ) -> Result<Option<Begun>, ActError> {
         self.0.start(plan_id, actor_id, Word::Person(on)).await
+    }
+
+    /// The same for a card that shows the plan as it was at `revision`: changed since, it doesn't start, and it is none.
+    pub async fn start_as_shown(
+        &self,
+        plan_id: &str,
+        actor_id: &str,
+        revision: i64,
+    ) -> Result<Option<Begun>, ActError> {
+        self.0.start(plan_id, actor_id, Word::Shown(revision)).await
     }
 
     /// The same for a tool that proposed it to start at once, but where the person held or changed it since: that one is
@@ -162,6 +175,10 @@ impl Inner {
             Word::Person(On::Worker(worker)) => Some(worker.to_owned()),
             _ => None,
         };
+        let shown = match word {
+            Word::Shown(revision) => Some(revision),
+            _ => None,
+        };
         let on_workspace = matches!(word, Word::Person(On::Workspace));
         let (tool, instance) = (matches!(word, Word::Tool), self.instance.clone());
         let (id, by, named) = (plan_id.to_owned(), actor_id.to_owned(), worker.clone());
@@ -171,9 +188,10 @@ impl Inner {
                 None if on_workspace => On::Workspace,
                 None => On::AsPlaced,
             };
-            let word = match (due, tool) {
-                (true, _) => Word::Due,
-                (_, true) => Word::Tool,
+            let word = match (due, tool, shown) {
+                (true, ..) => Word::Due,
+                (_, true, _) => Word::Tool,
+                (.., Some(revision)) => Word::Shown(revision),
                 _ => Word::Person(on),
             };
             accept(writing, (&id, &by), word, &instance)
