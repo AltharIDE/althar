@@ -146,7 +146,9 @@ jobs:
           for rate in $(node -p 'JSON.parse(process.env.RATES).join(" ")'); do
             source conformance/budget/display.sh "$rate" || { failed=1; continue; }
             for app in electron native; do
-              eval "$ROOT bun run budget:feel --inside --app $app ${ONLY:+--only $ONLY} --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
+              # The native app as it moved before too, where how evenly it moves is all that is asked.
+              before=; [ "$app-$ONLY" = native-evenness ] && before=--before
+              eval "$ROOT bun run budget:feel --inside --app $app $before ${ONLY:+--only $ONLY} --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
               { echo "On a display of $rate Hz"; echo '```'; cat "$RUNNER_TEMP/feel.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             done
             mv conformance/out/budget/feel-inside.json "conformance/out/budget/feel-inside-$rate.json" || true
