@@ -36,6 +36,59 @@ const events = (response: ServerResponse, sent: ReadonlyArray<readonly [string, 
   for (const [name, data] of sent) response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
   response.end()
 }
+/* What the makers' own services answer about an account, made up: its limits, and a sign-in that goes through. */
+const inAnHour = Math.floor(Date.now() / 1000) + 3600
+const jwt = (claims: unknown) =>
+  [{ alg: 'none' }, claims, 'x'].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')
+const chatGpt = jwt({
+  exp: inAnHour,
+  email: 'nobody@example.com',
+  'https://api.openai.com/auth': { chatgpt_account_id: 'made-up', chatgpt_plan_type: 'pro', chatgpt_user_id: 'made-up' },
+})
+const chatGptWindow = (used: number, seconds: number) => ({
+  used_percent: used,
+  limit_window_seconds: seconds,
+  reset_after_seconds: 3600,
+  reset_at: inAnHour,
+})
+const claudeWindow = (used: number) => ({ utilization: used, resets_at: new Date(inAnHour * 1000).toISOString() })
+const ACCOUNT: Readonly<Record<string, unknown>> = {
+  '/api/oauth/usage': { five_hour: claudeWindow(12), seven_day: claudeWindow(34) },
+  '/api/oauth/profile': {
+    account: { uuid: '00000000-0000-4000-8000-000000000001', email: 'nobody@example.com', has_claude_max: true },
+    organization: { uuid: '00000000-0000-4000-8000-000000000002', name: 'Nobody', organization_type: 'claude_max' },
+  },
+  '/v1/oauth/token': {
+    token_type: 'Bearer',
+    access_token: 'sk-ant-oat01-made-up',
+    refresh_token: 'sk-ant-ort01-made-up',
+    expires_in: 3600,
+    scope: 'user:inference user:profile',
+  },
+  '/backend-api/wham/usage': {
+    plan_type: 'pro',
+    rate_limit: {
+      allowed: true,
+      limit_reached: false,
+      primary_window: chatGptWindow(12, 18_000),
+      secondary_window: chatGptWindow(34, 604_800),
+    },
+  },
+  '/backend-api/wham/accounts/check': {
+    accounts: [
+      {
+        id: 'made-up',
+        account_id: 'made-up',
+        plan_type: 'pro',
+        workspace_backend_origin: 'https://chatgpt.com',
+        account_routing_override: 'NO_CONSTRAINT',
+      },
+    ],
+  },
+  '/api/accounts/deviceauth/usercode': { device_auth_id: 'made-up', user_code: 'MADE-UP', interval: '1' },
+  '/api/accounts/deviceauth/token': { authorization_code: 'made-up', code_challenge: 'made-up', code_verifier: 'made-up' },
+  '/oauth/token': { id_token: chatGpt, access_token: chatGpt, refresh_token: 'made-up' },
+}
 const answer = (host: string, request: IncomingMessage, response: ServerResponse) => {
   const path = (request.url ?? '/').replace(/^https?:\/\/[^/]+/, '').split('?')[0] ?? '/'
   say(`${request.method} ${host}${path}`)
@@ -80,6 +133,10 @@ const answer = (host: string, request: IncomingMessage, response: ServerResponse
       response.write(`data: ${JSON.stringify(chunk({}, 'stop'))}\n\n`)
       return response.end('data: [DONE]\n\n')
     }
+    // Codex asks for a socket first, and goes on over plain requests where told there is none.
+    if (path.endsWith('/responses')) return response.writeHead(426).end()
+    if (ACCOUNT[path] !== undefined)
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ACCOUNT[path]))
     response.writeHead(request.method === 'GET' ? 404 : 200, { 'content-type': 'application/json' }).end('{}')
   })
 }

@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { type AgentId, connect, locate, readAgentUsage, signInCheck, usingLocated } from '@althar/provider-adapters'
+import { type AgentId, connect, locate, readAgentUsage, signInCheck, startSignInFlow, usingLocated } from '@althar/provider-adapters'
 import { Duration, Effect, Stream } from 'effect'
 
 import { Agents } from '../src/store/instance/config'
@@ -127,8 +127,10 @@ if (entry === undefined) throw new Error(`No agent ${id}.`)
 const { definition } = entry
 
 const home = { CLAUDE_CONFIG_DIR: at('claude'), CODEX_HOME: at('codex'), CLAUDE_CODE_TMPDIR: at('cache') }
-const told = async (what: string, run: Promise<unknown>) =>
-  process.stdout.write(`${what}: ${JSON.stringify(await run.catch((error: unknown) => String(error))).slice(0, 300)}\n`)
+const told = async (what: string, run: Promise<unknown>) => {
+  const said = JSON.stringify(await run.catch((error: unknown) => String(error)))
+  process.stdout.write(`${what}: ${said.length > 400 ? `…${said.slice(-400)}` : said}\n`)
+}
 const ACP = Effect.scoped(
   Effect.gen(function* () {
     const connection = yield* connect({
@@ -156,8 +158,32 @@ const ACP = Effect.scoped(
     return said.trim()
   }),
 )
+/** Its sign-in, begun and finished in a home of its own with no sign-in in it, as the person's accounts do it. */
+const signsIn = new Promise((resolve) => {
+  const inApp = definition.signIn.inApp
+  if (inApp === undefined) return resolve('none in Althar')
+  for (const folder of ['claude-new', 'codex-new']) mkdirSync(at(folder))
+  const said: Array<string> = []
+  const flow = startSignInFlow(
+    definition,
+    (event) => {
+      said.push(event.kind === 'done' ? `done, ${event.plan}` : event.kind === 'failed' ? `failed: ${event.detail}` : event.kind)
+      if (event.kind === 'done' || event.kind === 'failed') return resolve(said)
+      // The code its page would show after the person agrees, with the state its link carries.
+      if (event.kind === 'browser' && event.link !== null && event.paste)
+        flow?.paste(`made-up#${new URL(event.link).searchParams.get('state')}`)
+    },
+    {
+      way: inApp.ways.includes('device') ? 'device' : 'browser',
+      node: 'node',
+      home: { ...home, CLAUDE_CONFIG_DIR: at('claude-new'), CODEX_HOME: at('codex-new') },
+      timeout: 25_000,
+    },
+  )
+})
 const runs = Effect.runPromise(ACP.pipe(Effect.timeout('50 seconds')))
-await told('sign-in', Effect.runPromise(signInCheck(definition, 'node')))
+await told('signing in', signsIn)
+await told('signed in', Effect.runPromise(signInCheck(definition, 'node')))
 if (definition.usage !== undefined) await told('usage', readAgentUsage(definition, { node: 'node', home, now: () => new Date() }))
 await told('session', runs)
 process.stdout.write(`\n${id}, telemetry ${on ? 'on' : 'off'}: what it asked for\n`)
