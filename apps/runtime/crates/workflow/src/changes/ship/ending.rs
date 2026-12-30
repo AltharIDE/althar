@@ -409,6 +409,7 @@ impl Inner {
             again: opened > 0 && !fresh && end != TaskEnd::None,
             end,
             shipping: Some(ship.sending()),
+            up_to: None,
         });
         let published = Some(publishing.await?);
         Ok(Sent {

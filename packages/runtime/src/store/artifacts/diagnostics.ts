@@ -58,7 +58,7 @@ const NAMED = /(?<![\w.-])(?=([\w.-]+))\1(\s*["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n
 const SECRET_NAME = /api[_-]?key|token|secret|passw(?:or)?d|credential|^authorization$/i
 
 /** A credential in a URL's query, as Google's carry a key (`?key=AIza…`): read before `NAMED`, which takes a whole URL as one value. */
-const QUERY_SECRET = /([?&](?:key|api[_-]?key|access[_-]?token|token|secret|sig|signature)=)[^&\s#"']+/gi
+const QUERY_SECRET = /([?&](?:key|api[_-]?key|access[_-]?token|token|secret|sig|signature)=)([^&\s#"']+)/gi
 
 /**
  * What looks like a credential, taken out: from a failed command's output, and
@@ -75,15 +75,22 @@ export const redact = (text: string) =>
  * and password. For words Althar wrote itself, which name files and lines (`passwd:1`) as `redact`'s `name: value` would
  * misread, and which carry a credential only where they quote a service or a name the agent gave (store/tools/toolRefusal.ts).
  */
-export const redactCredentials = (text: string) =>
+export const redactCredentials = (text: string) => withoutShaped(text, () => true)
+
+/**
+ * The same of words people read as they were written, as a pull request's description: `basic checks`, `?token=…` and a
+ * class named `sk-loading` stay. Only what follows them that is long and has a digit, as a credential is, is taken out.
+ */
+export const redactInProse = (text: string) => withoutShaped(text, (value) => value.length >= 16 && /\d/.test(value))
+
+/** `text` without what has a credential's shape; where that alone doesn't say so, only a value `isOne` takes for one. */
+const withoutShaped = (text: string, isOne: (value: string) => boolean) =>
   text
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, '[REDACTED PRIVATE KEY]')
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9+/_.=-]+/gi, '$1 [REDACTED]')
-    .replace(
-      /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}\b|AIza[0-9A-Za-z_-]{35})/g,
-      '[REDACTED]',
-    )
-    .replace(QUERY_SECRET, '$1[REDACTED]')
+    .replace(/\b(Bearer|Basic)\s+([A-Za-z0-9+/_.=-]+)/gi, (all, how: string, value: string) => (isOne(value) ? `${how} [REDACTED]` : all))
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, (key) => (isOne(key) ? '[REDACTED]' : key))
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}\b|AIza[0-9A-Za-z_-]{35})/g, '[REDACTED]')
+    .replace(QUERY_SECRET, (all, name: string, value: string) => (isOne(value) ? `${name}[REDACTED]` : all))
     .replace(/(https?:\/\/)[^\s/:]+:[^\s/]+@/gi, '$1[REDACTED]@')
 
 /** How much of a long output is read for credentials: far more than is kept, from its start and its end. */

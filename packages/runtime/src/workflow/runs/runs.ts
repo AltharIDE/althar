@@ -935,7 +935,8 @@ export class Runs extends Context.Service<
             )
             // What its lead did on its worker comes back first, as for the person's Ship: what goes up is all of it.
             yield* provide(backFirst(run.taskId))
-            return yield* changes.publish(input)
+            // A Ship has what it sends in its run; any other step's is kept with its attempt.
+            return yield* input.heads === undefined ? changes.publishStep(input, attemptId) : changes.publish(input)
           }),
         )
 
@@ -945,6 +946,32 @@ export class Runs extends Context.Service<
        * is Althar's own step; if it can't, the person decides.
        */
       const conclude = (run: RunRow) =>
+        concludes(run).pipe(
+          // What the step made is in the record by then: failed before its publishing could ask, or as it was kept, its run
+          // would read as going on with nothing under way. The person is asked, as of a publishing that failed.
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt
+              yield* letRefusalThrough(cause)
+              yield* Effect.logWarning('Could not end a run whose work is done', cause)
+              const sql = yield* SqlClient.SqlClient
+              const [left] = yield* sql<{ id: string }>`
+                SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                WHERE n.execution_id = ${run.executionId} AND n.node_key = 'publish' AND a.state IN ('admitted', 'running')
+                ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1`
+              yield* stuck(run, left ?? null, {
+                step: 'publish',
+                why: 'failed_to_start',
+                detail: summarize(cause) || null,
+                agentId: null,
+                round: 0,
+                open: 0,
+              })
+            }),
+          ),
+        )
+
+      const concludes = (run: RunRow) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           // A quick task whose lead changed nothing in the repository has no branch, and nothing to send anywhere: it is done.

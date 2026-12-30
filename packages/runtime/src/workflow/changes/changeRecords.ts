@@ -235,6 +235,8 @@ export interface PublishInput {
   readonly ships?: boolean | undefined
   /** Accepted committed endpoints for Ship, by folder. A missing folder is outside this Ship. */
   readonly heads?: Readonly<Record<string, string>> | undefined
+  /** What a run's step sends, by folder, kept with its attempt (stepPublishing.ts): each branch up to that commit. */
+  readonly upTo?: { readonly attemptId: string; readonly heads: Readonly<Record<string, string>> } | undefined
   /** Only these folders: a change pointed at another branch opens its new pull request alone. */
   readonly only?: ReadonlyArray<string> | undefined
 }

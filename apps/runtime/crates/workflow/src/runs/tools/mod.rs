@@ -6,6 +6,7 @@ mod asking;
 mod descriptions;
 mod finishing;
 mod gallery;
+mod reported;
 mod showing;
 
 use std::path::PathBuf;
@@ -24,6 +25,7 @@ use althar_tools::json::written;
 use althar_tools::registry::{Answer, Call, Handlers};
 
 use self::descriptions::GivenBefore;
+use self::reported::Reported;
 use super::service::{Inner, Runs};
 
 /// What the tools of a run stand on beside the runs.
@@ -50,6 +52,7 @@ impl RunTools {
             worktree_root: parts.worktree_root,
             says: parts.says,
             before: Arc::default(),
+            reported: Arc::default(),
         };
         // The runtime makes one; a second would change nothing.
         let _ = self.0.set(tools);
@@ -131,6 +134,7 @@ struct Tools {
     says: Says,
     /// The descriptions given in a call sent back.
     before: Arc<GivenBefore>,
+    reported: Arc<Reported>,
 }
 
 impl Tools {

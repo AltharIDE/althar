@@ -17,7 +17,7 @@ use althar_rt_store::artifacts::handed::Place;
 use althar_rt_store::device::this_device;
 use althar_rt_store::evidence::handing::{
     Captures, Read, Refusal, built_ask, capture_of, captured, captures_named, evidence_files,
-    given_in, keep_evidence, read_evidence, unverified_of,
+    given_in, keep_evidence, read_evidence, unverified_of, views_handed,
 };
 use althar_rt_store::evidence::{handed_as, handed_pictures};
 use althar_rt_store::items::{At, Content, Links, add_linked};
@@ -37,6 +37,8 @@ use crate::runs::worktrees::{Tree, worktrees_of};
 
 /// How many files not committed it is told by name.
 const FILES_SHOWN: usize = 8;
+
+const DROPPED: &str = "That step was stopped, so Althar keeps nothing of this report.";
 
 const NO_STEP: &str = "No step is waiting on you, so Althar keeps no summary now.";
 
@@ -139,6 +141,11 @@ fn all(texts: &[String]) -> Json {
 }
 
 impl Finished {
+    /// The report as the record names it.
+    fn reported(&self, step: &str) -> Json {
+        fields! { "step" => step, "summary" => self.summary.as_str() }
+    }
+
     /// The report as its thread keeps it: a step's, with its round, or a turn's.
     fn result(&self, step: &str, round: Option<i64>, shows: Shows) -> Content {
         let described = (self.descriptions.iter())
@@ -199,7 +206,35 @@ struct Step {
 }
 
 impl Tools {
+    /// It answers only once what it built has gone up, so a client that gave up waiting says it again: told what the first was,
+    /// once that ended its step, with nothing kept twice.
     pub(super) async fn finish_step(self, access: Access, given: Json) -> Result<String, ActError> {
+        let turn = access.turn.as_ref().and_then(|turn| turn.id.as_deref());
+        let Some(turn) = turn else {
+            return self.finishes(access, given, &mut false).await;
+        };
+        let report = format!("{turn} {}", given.text());
+        let mine = self.reported.of(&access.thread_id, report);
+        let mut answer = mine.lock().await;
+        if let Some(answer) = answer.as_ref() {
+            return Ok(answer.clone());
+        }
+        let mut took = false;
+        let said = Box::pin(self.finishes(access, given, &mut took)).await;
+        if took {
+            let told = said.as_deref().unwrap_or("Althar has your summary.");
+            *answer = Some(told.to_owned());
+        }
+        said
+    }
+
+    /// What `finish_step` does with a report it wasn't given before; `took`, once its step ended with it.
+    async fn finishes(
+        &self,
+        access: Access,
+        given: Json,
+        took: &mut bool,
+    ) -> Result<String, ActError> {
         let Some(task_id) = access.task_id.clone() else {
             return Err(refuses(NO_STEP));
         };
@@ -263,7 +298,7 @@ impl Tools {
         };
         let (said, anew) = match run {
             None => self.turn_reported(its).await?,
-            Some(run) => self.step_reported(its, run).await?,
+            Some(run) => self.step_reported(its, run, took).await?,
         };
         // What became of its descriptions on the task's open pull requests.
         Ok(std::iter::once(said)
@@ -304,8 +339,23 @@ impl Tools {
         reading.await.unwrap_or_else(broke).map_err(not_kept)
     }
 
+    /// Refuses what a report does to the task's collection that it can't, by its pictures and by the collection as it is now:
+    /// looked at before any picture is kept, so one refused leaves none.
+    async fn can_show(&self, its: &Finishing) -> Result<(), ActError> {
+        let finished = &its.finished;
+        let (thread, edit) = (its.access.thread_id.clone(), finished.edit.clone());
+        let expected = finished.expected;
+        let looks =
+            self.read(move |connection| Ok(gallery(connection, &thread)?.problem(&edit, expected)));
+        let problem = match looks.await? {
+            None => finished.edit.clashes(&views_handed(&finished.evidence)),
+            problem => problem,
+        };
+        problem.map_or(Ok(()), |problem| Err(refuses(problem)))
+    }
+
     /// Keeps what it shows, for its report.
-    async fn shows(&self, its: &mut Finishing) -> Result<Shows, ActError> {
+    async fn shows(&self, its: &mut Finishing) -> Shows {
         let place = Place {
             project_id: its.access.project_id.clone(),
             item_id: its.item_id.clone(),
@@ -313,18 +363,14 @@ impl Tools {
         };
         let read = std::mem::take(&mut its.finished.evidence);
         let kept = keep_evidence(&self.keeper, &place, read).await;
-        let (finished, any) = (&its.finished, !kept.is_empty());
-        let evidence = Json::List(kept);
-        if let Some(clash) = finished.edit.clashes(&evidence) {
-            return Err(refuses(clash));
-        }
+        let finished = &its.finished;
         // A list given is kept even empty: what an earlier step couldn't show, this one may have.
-        Ok(Shows {
-            evidence: any.then_some(evidence),
+        Shows {
+            evidence: (!kept.is_empty()).then_some(Json::List(kept)),
             unverified: finished.unverified.as_deref().map(all),
             kept_views: finished.kept_views.as_deref().map(all),
             gallery: finished.edit.kept(),
-        })
+        }
     }
 
     /// Sets the descriptions given on the task's open pull requests, once its report is taken: what came of each, in lines.
@@ -365,15 +411,9 @@ impl Tools {
         if (!planned || made) && its.finished.built.is_none() && !its.plain {
             return Err(refuses(built_ask(false)));
         }
-        // Looked at before its pictures are kept too, so one refused leaves none.
-        let (thread, edit) = (its.access.thread_id.clone(), its.finished.edit.clone());
+        self.can_show(&its).await?;
         let expected = its.finished.expected;
-        let looks =
-            self.read(move |connection| Ok(gallery(connection, &thread)?.problem(&edit, expected)));
-        if let Some(problem) = looks.await? {
-            return Err(refuses(problem));
-        }
-        let shows = self.shows(&mut its).await?;
+        let shows = self.shows(&mut its).await;
         let content = its.finished.result("implement", None, shows);
         let at = At::of(&its.access.project_id, &its.access.thread_id);
         let (edit, item_id) = (its.finished.edit.clone(), its.item_id.clone());
@@ -402,6 +442,7 @@ impl Tools {
         &self,
         mut its: Finishing,
         run: Run,
+        took: &mut bool,
     ) -> Result<(String, Vec<String>), ActError> {
         let of = run.clone();
         let read = self.read(move |connection| {
@@ -441,12 +482,17 @@ impl Tools {
         if !quiet && !nothing && step.run.steps()?.review.is_some() {
             return Err(ActError::owed("reviewing what a step built"));
         }
-        self.before.forget(&its.access.thread_id);
-        let shows = self.shows(&mut its).await?;
+        // Stopped while all this was looked at, or doing to the collection what it can't, nothing it shows is kept.
+        if !self.still_keeps(&its, &step).await? {
+            return Err(refuses(DROPPED));
+        }
+        self.can_show(&its).await?;
+        let shows = self.shows(&mut its).await;
         let Some(settled) = self.step_ends(&its, &step, quiet, shows).await? else {
-            let dropped = "That step was stopped, so Althar keeps nothing of this report.";
-            return Err(refuses(dropped));
+            return Err(refuses(DROPPED));
         };
+        *took = true;
+        self.before.forget(&its.access.thread_id);
         let anew = self.describes(&its.task_id, &its.finished).await;
         if quiet {
             self.runs.back(&step.run, settled).await?;
@@ -535,6 +581,15 @@ impl Tools {
         Ok(left)
     }
 
+    /// Whether the step waits for its report still: one that doesn't has it said in the record.
+    async fn still_keeps(&self, its: &Finishing, step: &Step) -> Result<bool, ActError> {
+        let (run, now) = (step.run.clone(), step.now.clone());
+        let report = its.finished.reported(&now.key);
+        let system = self.runs.instance.system_id.clone();
+        self.write(move |writing| run.keeps(writing, &system, &now.attempt.id, report))
+            .await
+    }
+
     /// Takes the report, where its step still waits for it: stopped and resumed meanwhile, it is dropped. Whether its task
     /// settled again with it.
     async fn step_ends(
@@ -546,7 +601,7 @@ impl Tools {
     ) -> Result<Option<bool>, ActError> {
         let (run, now) = (step.run.clone(), step.now.clone());
         let (finished, system) = (&its.finished, self.runs.instance.system_id.clone());
-        let report = fields! { "step" => now.key.as_str(), "summary" => finished.summary.as_str() };
+        let report = finished.reported(&now.key);
         let output = fields! {
             "summary" => finished.summary.as_str(),
             "answered" if step.answered.then_some(true),

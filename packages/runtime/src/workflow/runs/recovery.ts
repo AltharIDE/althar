@@ -343,6 +343,25 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         if (message !== undefined) return yield* new ToolRefused({ message })
       })
 
+    /**
+     * Refuses an answer about a pull request that couldn't open while its task's lead is at work: going on without it would finish
+     * a task whose work hasn't stopped, and trying again would send it half done. A Ship has what it sends in its run, so it is
+     * tried again all the same.
+     */
+    const whileLeadRests = (taskId: string, answer: StuckAnswer) =>
+      Effect.gen(function* () {
+        if (answer.kind !== 'abandon') {
+          const sql = yield* SqlClient.SqlClient
+          const ships = yield* sql`
+            SELECT 1 FROM runs WHERE task_id = ${taskId} AND state = 'running' AND json_type(parameters, '$.ships') IS NOT NULL LIMIT 1`
+          if (ships.length > 0) return
+        }
+        if (yield* atWork(taskId))
+          return yield* new ToolRefused({
+            message: 'Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.',
+          })
+      })
+
     const answerStuck = (input: {
       readonly envelope: CommandEnvelope
       readonly attentionId: string
@@ -373,11 +392,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               if (cut !== undefined) return row
               return yield* new AttentionClosed({ attentionId: input.attentionId })
             }
-            // Going on without opening the pull request doesn't finish a task whose lead is still at work.
-            if (answer.kind === 'abandon' && (JSON.parse(row.payload) as StuckInfo).step === 'publish' && (yield* atWork(row.taskId)))
-              return yield* new ToolRefused({
-                message: 'Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.',
-              })
+            if ((JSON.parse(row.payload) as StuckInfo).step === 'publish') yield* whileLeadRests(row.taskId, answer)
             // Only a reset that is known can be waited for.
             if (answer.kind === 'wait' && (JSON.parse(row.payload) as StuckInfo).limit?.resetsAt == null)
               return yield* new NothingToWaitFor({ attentionId: input.attentionId })
@@ -814,13 +829,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 }),
               )
         if (info.step === 'publish') {
-          // Gone on without its ending, the task is ready on its branch; otherwise Althar tries again. Not while its lead is still
-          // at work: that would finish a task whose work hasn't stopped.
+          // Gone on without its ending, the task is ready on its branch; otherwise Althar tries again.
+          yield* whileLeadRests(current.taskId, answer)
           if (answer.kind === 'abandon') {
-            if (yield* atWork(current.taskId))
-              return yield* new ToolRefused({
-                message: 'Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.',
-              })
             if (!(yield* endAttempt('cancelled', { skipped: true }))) return
             yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
               source: 'runtime',

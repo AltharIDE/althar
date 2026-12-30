@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 use althar_kit::js::pattern::SPACES;
 use althar_kit::js::{patterns, trim, trim_end};
+use althar_rt_store::redact::redact_in_prose;
 use regex::Regex;
 
 use crate::settings::CO_AUTHOR_LINE;
@@ -258,4 +259,9 @@ pub fn without_agent_credit(text: &str, agents: &[String]) -> String {
     } else {
         kept.join("\n")
     }
+}
+
+/// What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential.
+pub fn for_host(text: &str, agents: &[String]) -> String {
+    redact_in_prose(&without_agent_credit(text, agents))
 }

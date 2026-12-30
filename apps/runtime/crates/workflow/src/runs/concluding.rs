@@ -81,6 +81,18 @@ fn only_answered(connection: &Connection, run: &Run) -> Result<bool, ReadError> 
     Ok(answered.flatten() == Some(1))
 }
 
+/// A run's attempt to publish still under way.
+fn publishing(connection: &Connection, run: &Run) -> Result<Option<String>, ReadError> {
+    first(
+        connection,
+        "SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.execution_id = ?1 AND n.node_key = 'publish' AND a.state IN ('admitted', 'running')
+            ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1",
+        [&run.execution],
+        |row| row.get(0),
+    )
+}
+
 fn unsaid(writing: &Writing<'_>, run: &Run) -> Result<(), ActError> {
     let said = content!(Notice;
         "source" => "runtime",
@@ -91,8 +103,25 @@ fn unsaid(writing: &Writing<'_>, run: &Run) -> Result<(), ActError> {
 }
 
 impl Runs {
-    /// A run whose work is done goes to its ending, and is over.
+    /// A run whose work is done goes to its ending, and is over. What its step made is in the record by then: failed before its
+    /// publishing could ask, or as it was kept, its run would read as going on with nothing under way. The person is asked, as
+    /// of a publishing that failed.
     pub(super) async fn conclude(&self, run: &Run) -> Result<(), ActError> {
+        let Err(error) = self.concludes(run).await else {
+            return Ok(());
+        };
+        let inner = &self.0;
+        if inner.scope.is_closed() {
+            return Ok(());
+        }
+        tracing::warn!(%error, "Could not end a run whose work is done");
+        let its = run.clone();
+        let left = inner.read(move |connection| publishing(connection, &its));
+        let left = left.await?;
+        inner.unpublished(run, left.as_deref(), error.into()).await
+    }
+
+    async fn concludes(&self, run: &Run) -> Result<(), ActError> {
         let (inner, steps) = (&self.0, run.steps()?);
         let (task, device) = (run.task.clone(), inner.instance.device_id.clone());
         // A quick task whose lead changed nothing in the repository has no branch, and nothing to send anywhere: it is done.
@@ -253,17 +282,27 @@ impl Inner {
             Err(_) if self.scope.is_closed() => Ok(()),
             Err(failed) => {
                 tracing::warn!(error = %failed, "What a run committed didn’t go up");
-                let why = why_unpublished(&failed);
-                let detail = self.in_a_line(failed);
-                let on = On {
-                    step: StepKind::Publish,
-                    round: 0,
-                    agent_id: None,
-                };
-                let told = StuckInfo::new(on, why, Some(&detail));
-                self.stuck(run, Some(&attempt.id), told).await.map(drop)
+                self.unpublished(run, Some(&attempt.id), failed).await
             }
         }
+    }
+
+    /// Asks the person about what a run committed that didn't go up, or its end that couldn't be kept.
+    async fn unpublished(
+        &self,
+        run: &Run,
+        attempt: Option<&str>,
+        failed: Failed,
+    ) -> Result<(), ActError> {
+        let why = why_unpublished(&failed);
+        let detail = self.in_a_line(failed);
+        let on = On {
+            step: StepKind::Publish,
+            round: 0,
+            agent_id: None,
+        };
+        let told = StuckInfo::new(on, why, Some(&detail));
+        self.stuck(run, attempt, told).await.map(drop)
     }
 
     /// Admitted and under way in one transaction, which a stop can't come between: once it is running, publishing has begun.

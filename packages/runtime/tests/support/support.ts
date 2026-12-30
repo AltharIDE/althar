@@ -6,7 +6,8 @@ import { basename, join } from 'node:path'
 
 import { type AgentDefinition, type AgentId, agents as registry, PLAIN_STRATEGY, type SessionOptions } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain } from '@althar/provider-adapters/testing'
-import { Clock, Duration, Effect, Layer } from 'effect'
+import { Clock, Duration, Effect, Layer, Option } from 'effect'
+import { until } from '@althar/testing/effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -613,6 +614,14 @@ export const atReset = (at: number) => TestClock.setTime(Math.ceil(at / 1000) * 
 
 /** Waits until a query returns rows that pass the check, as long as its test may take (@althar/testing). */
 export { until } from '@althar/testing/effect'
+
+/** Waits until no turn runs in a thread: a pull request that couldn't open is tried again only once its task's lead rests. */
+export const leadRests = (threadId: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    const at = Effect.map(sessions.running(threadId), (one) => Option.exists(one, (running) => running.turnRunning))
+    yield* until(at, (runs) => !runs)
+  })
 
 /**
  * Runs a test on its TestClock (`it.effect`), set to now and kept going with real time: what the runtime waits a

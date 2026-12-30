@@ -7,7 +7,7 @@ import { SqlClient } from 'effect/sql'
 import { keepUpdate } from '../conflicts/branchUpdates'
 import { hostName, logForLead, readLog } from '../../connections/codeHosts/checkLogs'
 import { Connections } from '../../connections/connections'
-import { withoutAgentCredit } from '../../connections/codeHosts/credit'
+import { forHost } from '../../connections/codeHosts/credit'
 import { forkOf } from '../../kit/git/forks'
 import { namedRemotes } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
@@ -566,7 +566,7 @@ export const editPullRequest = <R>(
       )
     const title = given.title === undefined ? undefined : titleWords(given.title, agents, null)
     if (title === '') return yield* refused('Give it a title: what the change does, in a few words.')
-    const described = given.body === undefined ? undefined : withoutAgentCredit(given.body, agents).trim()
+    const described = given.body === undefined ? undefined : forHost(given.body, agents).trim()
     if (described === '') return yield* refused('Say what the description should say.')
     const body = described === undefined ? undefined : withDescribed(change.body, described)
     const set = {

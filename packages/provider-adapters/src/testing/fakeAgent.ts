@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -892,8 +892,10 @@ const gitIn = async (cwd: string, ...args: Array<string>) =>
 /** Writes a line to a file in the worktree and commits it, as a lead commits as it goes. */
 const commitIn = async (cwd: string, file: string, message: string) => {
   appendFileSync(join(cwd, file), `${file.replace(/\.txt$/, '')}\n`)
-  await gitIn(cwd, 'add', '-A')
-  await gitIn(cwd, 'commit', '-q', '-m', message)
+  // Where its task has several repositories, they are folders of the one it works in.
+  const inside = dirname(join(cwd, file))
+  await gitIn(inside, 'add', '-A')
+  await gitIn(inside, 'commit', '-q', '-m', message)
 }
 
 /** Keeps both sides of each conflict git left in the worktree: its markers' lines go, what was between them stays. */
@@ -1210,6 +1212,8 @@ const playTurn = async (
         for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
       } else if ('serve' in act) await aloud.serve(act.serve)
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      else if ('leaves' in act) appendFileSync(join(session.cwd, act.leaves), 'later\n')
+      else if ('deletes' in act) rmSync(join(session.cwd, act.deletes))
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
       else if ('reconnects' in act) {
         await aloud.update(recorded.codex.waiting)

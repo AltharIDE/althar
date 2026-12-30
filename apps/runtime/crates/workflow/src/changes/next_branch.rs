@@ -13,7 +13,7 @@ use althar_rt_store::items::At;
 use althar_rt_store::reads::first;
 
 use super::aside::{Made, brought_in, lines, settled_by_hand};
-use super::branch_moves::{Move, Moving, Shipped};
+use super::branch_moves::{Move, Moving, Shipped, Stepped};
 use super::publishing::{After, Of, Row};
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -152,6 +152,11 @@ impl Listening {
             run: of.run_id.to_owned(),
             head,
         });
+        let step = of.up_to.zip(accepted.clone());
+        let step = step.map(|(up_to, head)| Stepped {
+            attempt: up_to.attempt.to_owned(),
+            head,
+        });
         let moving = Moving {
             project_id: of.project_id.to_owned(),
             task_id: of.task_id.to_owned(),
@@ -166,6 +171,7 @@ impl Listening {
             follows: last.map(|last| last.url().to_owned()),
             commits: after.commits.len() as i64,
             ship,
+            step,
         };
         self.move_onto(&moving, &fresh, &to).await?;
         row.branch = fresh;

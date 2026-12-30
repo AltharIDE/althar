@@ -306,6 +306,21 @@ fn text_kept(whole: &str) -> (String, usize) {
     (kept, gone.matches('\n').count())
 }
 
+/// The pictures handed, by what names the view each shows, as `keep_evidence` keeps it: known before any is kept.
+pub fn views_handed(read: &[Read]) -> Vec<Json> {
+    let pictures =
+        (read.iter()).filter(|one| one.found.is_some() && !one.given.caption().is_empty());
+    let named = |Read { given, .. }: &Read| {
+        let view = given.text("view").map(trim);
+        fields! {
+            "caption" => given.caption(),
+            "view" if view.filter(|view| !view.is_empty()),
+            "before" if given.is("before").then_some(true),
+        }
+    };
+    pictures.map(named).collect()
+}
+
 /// Keeps the evidence read that shows anything: its pictures in the artifact store, for the item they belong to; its texts to
 /// their ends. As a step's result keeps it.
 pub async fn keep_evidence(keeper: &Keeper, place: &Place, read: Vec<Read>) -> Vec<Json> {
