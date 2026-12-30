@@ -21,6 +21,7 @@ use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
+use super::attach::Attaches;
 use super::turns::Listening;
 use crate::failed::Failed;
 
@@ -421,7 +422,7 @@ impl Listening {
             Some(true) => url.to_owned(),
             _ => format!("#{number}"),
         };
-        let attaching = Box::pin(self.attach(task_id, &asked, false));
+        let attaching = Box::pin(self.attach(task_id, &asked, Attaches::Found));
         let attaching = Box::pin(self.attaching.with_lock("", attaching));
         let attached = self.locks.with_lock(task_id, attaching).await?;
         Ok(!attached.asks)

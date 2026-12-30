@@ -34,7 +34,7 @@ use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::{Queries, Reading};
-use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::follow_ups::{End, FollowUps};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
@@ -447,7 +447,10 @@ async fn begin(
         home.background.clone(),
         open.child(),
         launch_id.clone(),
-        |_, _| &["Changes.afterEnd"],
+        |end, _| match end {
+            End::ChangeClosed(_) => &["Changes.followUpstream"],
+            _ => &["Changes.afterEnd"],
+        },
     );
     let changes = Changes::new(changes::Parts {
         ledger: home.ledger.clone(),
@@ -472,6 +475,7 @@ async fn begin(
     changes.reconcile().await;
     changes.begin();
     changes.follow_ends();
+    changes.follow_closes();
     changes.sweep();
     let line = MergeLine::new(line::Parts {
         ledger: home.ledger.clone(),

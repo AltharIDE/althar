@@ -167,6 +167,9 @@ async fn a_pull_request_its_lead_opened_from_its_branch_is_the_task_s() {
     on.stage.host.add_pull_request(from_its_branch("main"));
     turn_ends(&on.stage).await;
     assert_eq!(on.stage.column::<String>(LISTENED), ["#2 1"]);
+    // Althar took it: nobody asked for it.
+    let by = "SELECT a.kind FROM record_events e JOIN actors a ON a.id = e.actor_id WHERE e.type = 'external_link.change_attached'";
+    assert_eq!(on.stage.one::<String>(by), "system");
 }
 
 #[tokio::test]

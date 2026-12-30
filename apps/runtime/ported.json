@@ -2220,8 +2220,8 @@
       "owed": "What Ship does of a next pull request, and what a read of what is after the last one keeps, come with Ship."
     },
     "packages/runtime/tests/workflow/changes/forkTargets.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs"],
-      "owed": "A fork's branch goes to the fork and its pull request where the project says; one already open upstream is followed as any is (attaching.rs), not yet tried from a fork's clone."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/upstream.rs"],
+      "owed": "A fork's branch goes to the fork and its pull request where the project says, and one closed on the fork is followed upstream; a project switched between the two with one open isn't tried yet, nor is any of it in a scenario, whose host has one repository."
     },
     "packages/runtime/tests/workflow/changes/otherBranches.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs", "apps/runtime/crates/workflow/tests/changes/ends.rs"],

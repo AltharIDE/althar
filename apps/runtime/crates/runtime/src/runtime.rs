@@ -516,6 +516,7 @@ impl Runtime {
         changes.reconcile().await;
         changes.begin();
         changes.follow_ends();
+        changes.follow_closes();
         changes.sweep();
         let runs = Runs::new(runs::Parts {
             ledger: ledger.clone(),
