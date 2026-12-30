@@ -63,6 +63,21 @@ pub fn holds(map: Map, now: Option<&Json>, given: &Json) -> bool {
     }
 }
 
+/// Of a setting's value now, what a change left of it names: the whole of it, or of a map changed only in part its keys alone.
+pub fn named(map: Map, now: &Json, given: &Json) -> Json {
+    let (Json::Fields(_), Json::Fields(given)) = (now, given) else {
+        return now.clone();
+    };
+    if map == Map::Whole {
+        return now.clone();
+    }
+    let of = |(key, value): &(String, Json)| match now.get(key) {
+        Some(there) => Some((key.clone(), named(Map::Named, there, value))),
+        None => (map == Map::Forgets).then(|| (key.clone(), Json::Null)),
+    };
+    Json::Fields(given.iter().filter_map(of).collect())
+}
+
 /// What moved between two values of a setting, as it was and as it is: none where nothing did. Of a map changed only in part,
 /// the keys that moved alone, at any depth, so Undo puts back no other's; one that was absent is none.
 pub fn moved(map: Map, before: &Json, after: &Json) -> Option<(Json, Json)> {

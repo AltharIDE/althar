@@ -25,7 +25,7 @@ import {
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { setActive } from '@althar/skills'
+import { setEachActive } from '@althar/skills'
 import { Context, Effect, Layer, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
@@ -930,22 +930,29 @@ export class SettingsTools extends Context.Service<
               const sql = yield* SqlClient.SqlClient
               const { skills } = yield* listSkills(store)
               const isSo = (id: string, active: boolean) => skills.some((one) => one.id === id && (one.active === true) === active)
-              for (const [id, active] of Object.entries((change['skills'] as Record<string, boolean> | undefined) ?? {})) {
-                // Asked beside one that moves: nobody turned it.
-                if (isSo(id, active)) continue
-                const install = yield* setActive(store.root, id, active)
-                // Recorded as the person's own acts on skills are, under the agent's name.
-                const [last] = yield* sql<{ revision: number | null }>`
-                  SELECT max(aggregate_revision) AS revision FROM record_events WHERE aggregate_type = 'skill' AND aggregate_id = ${id}`
-                yield* fact({
-                  aggregateType: 'skill',
-                  aggregateId: id,
-                  revision: (last?.revision ?? 0) + 1,
-                  type: active ? 'skill.turned_on' : 'skill.turned_off',
-                  payload: { id, treeHash: install.treeHash },
-                  actorId,
-                })
-              }
+              // One asked beside one that moves, and so already, is turned by nobody.
+              const turns = Object.entries((change['skills'] as Record<string, boolean> | undefined) ?? {}).filter(
+                ([id, active]) => !isSo(id, active),
+              )
+              // All of them or none, with the record of each.
+              const installs = yield* setEachActive(store.root, Object.fromEntries(turns))
+              // Recorded as the person's own acts on skills are, under the agent's name.
+              const recorded = Effect.forEach(installs, ({ id, treeHash, active }) =>
+                Effect.gen(function* () {
+                  const [last] = yield* sql<{ revision: number | null }>`
+                    SELECT max(aggregate_revision) AS revision FROM record_events WHERE aggregate_type = 'skill' AND aggregate_id = ${id}`
+                  yield* fact({
+                    aggregateType: 'skill',
+                    aggregateId: id,
+                    revision: (last?.revision ?? 0) + 1,
+                    type: active ? 'skill.turned_on' : 'skill.turned_off',
+                    payload: { id, treeHash },
+                    actorId,
+                  })
+                }),
+              )
+              const back = Object.fromEntries(turns.map(([id, active]) => [id, !active]))
+              yield* sql.withTransaction(recorded).pipe(Effect.tapCause(() => Effect.ignore(setEachActive(store.root, back))))
             }),
         },
         {
@@ -1449,6 +1456,21 @@ export class SettingsTools extends Context.Service<
             change[key] = yield* read(one.schema, value, `${key}`)
           }
           const current = yield* section.read(access.projectId)
+          // Undone, a change takes back nothing changed after it, by the person or another.
+          if (undoing !== undefined) {
+            const left = Object.entries(JSON.parse(undoing.after) as Values).filter(
+              ([key, value]) => !holds(section.fields[key], current[key], value),
+            )
+            const now = left.map(([key, value]) => [key, named(section.fields[key], current[key], value)])
+            if (left.length > 0) {
+              const since = said(
+                (yield* movesOf(section, Object.fromEntries(left), Object.fromEntries(now))).flatMap((move) => move.changes),
+              )
+              return yield* new ToolRefused({
+                message: `${section.title} changed again since (${since}), so that change isn't undone: read_settings shows how it is now.`,
+              })
+            }
+          }
           const before = pick(current, Object.keys(change))
           const after = Object.fromEntries(Object.entries(change).filter(([key, value]) => !holds(section.fields[key], before[key], value)))
           if (Object.keys(after).length === 0) return `Nothing changed: ${section.title} is so already.`
