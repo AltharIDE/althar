@@ -19,6 +19,13 @@ export const StepPick = Schema.Struct({
   effort: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
+/** Its effort, as a tool's input asks for it. */
+export const effort = {
+  type: 'string',
+  description:
+    "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own.",
+}
+
 /** An agent, by its id or its name ("claude-code", "Claude Code"); its id. */
 export const agentIdOf = (asked: string): Effect.Effect<string, ToolRefused, Agents> =>
   Effect.gen(function* () {
