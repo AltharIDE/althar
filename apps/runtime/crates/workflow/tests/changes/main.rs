@@ -22,6 +22,8 @@ mod opening;
 mod outward;
 mod pushing;
 mod settling;
+mod shipping;
+mod shipping_far;
 mod stage;
 mod turns;
 mod waiting;

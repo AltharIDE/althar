@@ -64,7 +64,12 @@ fn is_working(failed: &Failed) -> bool {
     let Failed::Act(ActError::Refused(code)) = failed else {
         return false;
     };
-    matches!(**code, ErrorCode::ShipRefused { why: ShipRefusal::Working })
+    matches!(
+        **code,
+        ErrorCode::ShipRefused {
+            why: ShipRefusal::Working
+        }
+    )
 }
 
 impl Changes {
@@ -105,9 +110,12 @@ impl Changes {
             };
             return self.0.presses(cause, task_id, asked).await;
         }
-        self.asked(cause, "Changes.mergeWaiting", task_id, move |of, task_id| async move {
-            of.merges_now(&task_id, &head, url.as_deref()).await
-        })
+        self.asked(
+            cause,
+            "Changes.mergeWaiting",
+            task_id,
+            move |of, task_id| async move { of.merges_now(&task_id, &head, url.as_deref()).await },
+        )
         .await
     }
 }
@@ -115,14 +123,24 @@ impl Changes {
 impl Inner {
     /// Whether commits wait here for a pull request that is open, or for Ship.
     async fn has_waiting(&self, task_id: &str) -> Result<bool, Failed> {
-        let (task, device) = (task_id.to_owned(), self.listening.instance.device_id.clone());
-        let held = self.listening.read(move |connection| super::holding::is_held(connection, &device, &task));
+        let (task, device) = (
+            task_id.to_owned(),
+            self.listening.instance.device_id.clone(),
+        );
+        let held = self
+            .listening
+            .read(move |connection| super::holding::is_held(connection, &device, &task));
         Ok(self.listening.waits_on_open(task_id).await? > 0 || held.await?)
     }
 
     /// Admits a Ship and begins it. The press has its answer once it is admitted, or refused; what follows shows on the task.
     /// Once begun it is seen through as far as it can be, and one cut short is carried on as Althar starts.
-    async fn presses(self: &Arc<Self>, cause: Cause, task_id: String, asked: Asked) -> Result<(), Failed> {
+    async fn presses(
+        self: &Arc<Self>,
+        cause: Cause,
+        task_id: String,
+        asked: Asked,
+    ) -> Result<(), Failed> {
         let inner = self.clone();
         let (tell, told) = oneshot::channel();
         let shipping = async move {
@@ -166,7 +184,9 @@ impl Inner {
             return Ok(());
         }
         let task = task_id.to_owned();
-        let open = self.listening.read(move |connection| seen_of(connection, &task));
+        let open = self
+            .listening
+            .read(move |connection| seen_of(connection, &task));
         for one in open.await? {
             if !one.is_open() {
                 continue;
@@ -174,7 +194,8 @@ impl Inner {
             self.cut()?;
             if far == "merge" {
                 let head = one.head_sha().unwrap_or_default();
-                self.merges_as_it_stands((task_id, one.url(), head), &|| None).await?;
+                self.merges_as_it_stands((task_id, one.url(), head), &|| None)
+                    .await?;
             } else if one.draft() {
                 self.listening.mark_ready(task_id, Some(one.url())).await?;
             }
@@ -183,15 +204,27 @@ impl Inner {
     }
 
     /// Merges a pull request at `head`, whatever waits here past it, and has what follows a merge done behind it.
-    async fn merges_as_it_stands(self: &Arc<Self>, on: (&str, &str, &str), stands: &StandsStill<'_>) -> Result<(), Failed> {
+    async fn merges_as_it_stands(
+        self: &Arc<Self>,
+        on: (&str, &str, &str),
+        stands: &StandsStill<'_>,
+    ) -> Result<(), Failed> {
         let mut after = Vec::new();
-        let merged = self.listening.merge_as_it_stands(on, (stands, &mut after)).await;
+        let merged = self
+            .listening
+            .merge_as_it_stands(on, (stands, &mut after))
+            .await;
         self.after_merges(after);
         merged
     }
 
     /// Merge now: what waits goes up as it is, past the hold, and each open pull request merges at what it has then.
-    async fn merges_now(self: &Arc<Self>, task_id: &str, head: &str, url: Option<&str>) -> Result<(), Failed> {
+    async fn merges_now(
+        self: &Arc<Self>,
+        task_id: &str,
+        head: &str,
+        url: Option<&str>,
+    ) -> Result<(), Failed> {
         let listening = &self.listening;
         listening.is_here(task_id).await?;
         listening.take_up_in(task_id).await?;
@@ -223,12 +256,15 @@ impl Inner {
             listening.release_holds(task_id, sending).await?;
         }
         let task = task_id.to_owned();
-        let seen = listening.read(move |connection| seen_of(connection, &task)).await?;
+        let seen = listening
+            .read(move |connection| seen_of(connection, &task))
+            .await?;
         for one in open {
             self.cut()?;
             let now = seen.iter().find(|now| now.url() == one.url());
             let at = now.and_then(|now| now.head_sha()).unwrap_or_default();
-            self.merges_as_it_stands((task_id, one.url(), at), &|| None).await?;
+            self.merges_as_it_stands((task_id, one.url(), at), &|| None)
+                .await?;
         }
         Ok(())
     }
@@ -249,25 +285,27 @@ impl Inner {
             open_draft: ship.open_draft,
             ..Asked::default()
         };
-        listening.background.fork("Ship.next", &listening.scope, async move {
-            for tries in 0.. {
-                let cause = Cause {
-                    actor_id: system.clone(),
-                    command_id: None,
-                };
-                match inner.presses(cause, task_id.clone(), asked.clone()).await {
-                    Ok(()) => return,
-                    Err(failed) if is_working(&failed) && tries < NEXT_SHIP_TRIES => {
-                        inner.listening.clock.sleep(NEXT_SHIP_EVERY).await;
-                    }
-                    Err(failed) => {
-                        if inner.cut().is_ok() {
-                            tracing::warn!(error = %failed, "Could not ship the next change");
+        listening
+            .background
+            .fork("Ship.next", &listening.scope, async move {
+                for tries in 0.. {
+                    let cause = Cause {
+                        actor_id: system.clone(),
+                        command_id: None,
+                    };
+                    match inner.presses(cause, task_id.clone(), asked.clone()).await {
+                        Ok(()) => return,
+                        Err(failed) if is_working(&failed) && tries < NEXT_SHIP_TRIES => {
+                            inner.listening.clock.sleep(NEXT_SHIP_EVERY).await;
                         }
-                        return;
+                        Err(failed) => {
+                            if inner.cut().is_ok() {
+                                tracing::warn!(error = %failed, "Could not ship the next change");
+                            }
+                            return;
+                        }
                     }
                 }
-            }
-        });
+            });
     }
 }

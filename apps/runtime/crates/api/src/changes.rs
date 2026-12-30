@@ -1,10 +1,11 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
 use althar_wire::generated::{
-    AnswerStuckPayload, AnswerStuckPayloadAnswer, ClosePullRequestPayload, ClosePullRequestSuccess, LeaveMergeLinePayload, MarkReadyPayload,
-    MergeHerePayload, MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
-    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
-    ReplacePullRequestPayload, RouteShipPayload, ShipPayload, ShipRoute, StopListeningPayload,
+    AnswerStuckPayload, AnswerStuckPayloadAnswer, ClosePullRequestPayload, ClosePullRequestSuccess,
+    LeaveMergeLinePayload, MarkReadyPayload, MergeHerePayload, MergeNotePayload, MergeNoteSuccess,
+    MergePayload, MergePayloadHow, MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload,
+    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload,
+    ShipPayload, ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -162,9 +163,7 @@ pub async fn ship(asked: Commanded<ShipPayload>) -> Answered<()> {
     let (changes, given) = (&asked.services.changes, asked.payload);
     let its = given.route.as_ref().map(route);
     let shipped = changes.ship(cause, given.task_id, given.change, its);
-    shipped
-        .await
-        .map_err(change_failed(asked.caller.rules.tag))
+    shipped.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `RouteShip`.
@@ -203,7 +202,10 @@ pub async fn answer_stuck(asked: Commanded<AnswerStuckPayload>) -> Answered<()> 
     let payload = fields! { "attentionId" => id.as_str(), "answer" => kept };
     let said = asked.envelope("attention.answer_stuck", payload);
     let sender = Some(sender(&asked.caller.identity.role));
-    let answered = asked.services.changes.answer_stuck(said, sender, id, answer);
+    let answered = asked
+        .services
+        .changes
+        .answer_stuck(said, sender, id, answer);
     answered.await.map_err(failed)
 }
 

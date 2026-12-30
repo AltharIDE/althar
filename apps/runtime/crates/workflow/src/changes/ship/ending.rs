@@ -137,14 +137,23 @@ impl Inner {
                 true => Some("draft".to_owned()),
                 false => {
                     let of = (run.project.clone(), run.task.clone());
-                    let ending = self.listening.queries.read_afresh(Lane::Interactive, move |connection, reading| {
-                        thread::end_of(connection, reading, (&of.0, &of.1))
-                    });
+                    let ending = self.listening.queries.read_afresh(
+                        Lane::Interactive,
+                        move |connection, reading| {
+                            thread::end_of(connection, reading, (&of.0, &of.1))
+                        },
+                    );
                     ending.await?
                 }
             };
         }
-        let end = end.map(|end| if end == "here" { "draft".to_owned() } else { end });
+        let end = end.map(|end| {
+            if end == "here" {
+                "draft".to_owned()
+            } else {
+                end
+            }
+        });
         let (its, system) = (run.clone(), self.listening.instance.system_id.clone());
         let ends = end.clone();
         let beginning = move |writing: &Writing<'_>| {
@@ -193,28 +202,44 @@ impl Inner {
         self.asks_person(run, attempt, why).await
     }
 
-    pub(super) async fn asks_person(&self, run: &Run, attempt: &Attempt, why: Json) -> Result<(), Failed> {
+    pub(super) async fn asks_person(
+        &self,
+        run: &Run,
+        attempt: &Attempt,
+        why: Json,
+    ) -> Result<(), Failed> {
         let (run, attempt) = (run.clone(), attempt.clone());
         let instance = &self.listening.instance;
         let (system, person) = (instance.system_id.clone(), instance.person_id.clone());
-        let asking = move |writing: &Writing<'_>| run.asks(writing, (&system, &person), &attempt, &why);
+        let asking =
+            move |writing: &Writing<'_>| run.asks(writing, (&system, &person), &attempt, &why);
         Ok(self.listening.ledger.write(None, asking).await?)
     }
 
     /// The task's open pull requests, as they were heard last.
     async fn open_of(&self, run: &Run) -> Result<Vec<Snapshot>, Failed> {
         let task = run.task.clone();
-        let mut seen = self.listening.read(move |connection| seen_of(connection, &task)).await?;
+        let mut seen = self
+            .listening
+            .read(move |connection| seen_of(connection, &task))
+            .await?;
         seen.retain(Snapshot::is_open);
         Ok(seen)
     }
 
-    async fn ending(self: &Arc<Self>, run: &Run, attempt: &Attempt, end: Option<TaskEnd>) -> Result<(), Failed> {
+    async fn ending(
+        self: &Arc<Self>,
+        run: &Run,
+        attempt: &Attempt,
+        end: Option<TaskEnd>,
+    ) -> Result<(), Failed> {
         let ship = self.ship_of(run).await?;
         // Already waiting to merge before Althar stopped: it carries on waiting, with nothing said again.
         let resumed = ship.at.as_deref() == Some("merge");
         let task = run.task.clone();
-        let left_open = self.listening.read(move |connection| kept_open(connection, &task));
+        let left_open = self
+            .listening
+            .read(move |connection| kept_open(connection, &task));
         // One that ends with its branch while its pull request stands open (a change stepped back to prototyping) waits on the
         // branch: pushing it would send its work there.
         let kept = match end == Some(TaskEnd::None) && left_open.await? {
@@ -235,7 +260,9 @@ impl Inner {
         };
         if sends {
             let now = self.ship_of(run).await?;
-            self.listening.release_holds(&run.task, now.sending()).await?;
+            self.listening
+                .release_holds(&run.task, now.sending())
+                .await?;
         }
         self.say_shipped(run, &ship, &sent.went).await?;
         let said = said_of(&ship, &kept, &sent);
@@ -302,8 +329,13 @@ impl Inner {
             return Ok(());
         };
         let heads = ship.heads.take().unwrap_or_default();
-        let heads = self.listening.reviewed_heads(&run.task, (heads, &snapshots)).await?;
-        let kept = heads.iter().map(|(folder, head)| (folder.clone(), head.as_str().into()));
+        let heads = self
+            .listening
+            .reviewed_heads(&run.task, (heads, &snapshots))
+            .await?;
+        let kept = heads
+            .iter()
+            .map(|(folder, head)| (folder.clone(), head.as_str().into()));
         let (id, kept) = (run.id.clone(), Json::Fields(kept.collect()).text());
         let keeping = move |writing: &Writing<'_>| {
             writing.run(
@@ -320,7 +352,13 @@ impl Inner {
     }
 
     /// Sends what waits to the open pull requests, and opens the others.
-    async fn sends(&self, run: &Run, attempt: &Attempt, mut ship: Ship, opens: Option<TaskEnd>) -> Result<Sent, Failed> {
+    async fn sends(
+        &self,
+        run: &Run,
+        attempt: &Attempt,
+        mut ship: Ship,
+        opens: Option<TaskEnd>,
+    ) -> Result<Sent, Failed> {
         let listening = &self.listening;
         let task = run.task.as_str();
         if ship.rebranching {
@@ -348,11 +386,18 @@ impl Inner {
         let (fresh, opened) = read.await?;
         let fresh = ship.only.is_some() && fresh.iter().any(is_its);
         let Some(end) = opens.filter(|_| after || fresh) else {
-            return Ok(Sent { went, published: None });
+            return Ok(Sent {
+                went,
+                published: None,
+            });
         };
         self.cut()?;
         // Its new work going out, a merged task is open again, until that merges too: were it settled since its Ship began.
-        let (its, id, system) = (run.clone(), attempt.id.clone(), listening.instance.system_id.clone());
+        let (its, id, system) = (
+            run.clone(),
+            attempt.id.clone(),
+            listening.instance.system_id.clone(),
+        );
         let opening = move |writing: &Writing<'_>| {
             let goes = writing.read(|connection| {
                 let state = attempt_state(connection, &id)?;
@@ -401,10 +446,15 @@ impl Inner {
             let Some((change, branch, Some(number), short, prefix)) = read.await? else {
                 continue;
             };
-            let (short, prefix) = (short.as_deref().unwrap_or("PR"), prefix.as_deref().unwrap_or("#"));
+            let (short, prefix) = (
+                short.as_deref().unwrap_or("PR"),
+                prefix.as_deref().unwrap_or("#"),
+            );
             let place = format!("{short} {prefix}{number}");
             let count = went.iter().find(|sent| sent.change == change);
-            let count = count.map(|sent| format!(", {}", commits_word(sent.count))).unwrap_or_default();
+            let count = count
+                .map(|sent| format!(", {}", commits_word(sent.count)))
+                .unwrap_or_default();
             let name = change.unwrap_or(branch);
             let said = content!(Notice;
                 "source" => "runtime",
@@ -441,7 +491,10 @@ impl Inner {
                 )
             });
             let ours = ours.await?;
-            open.retain(|url| ours.iter().any(|(folder, its)| its == url && only.contains(folder)));
+            open.retain(|url| {
+                ours.iter()
+                    .any(|(folder, its)| its == url && only.contains(folder))
+            });
         }
         Ok(open)
     }
@@ -492,7 +545,9 @@ impl Inner {
 /// What a Ship says it did.
 fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
     let went = sent.went.iter();
-    let went: Vec<String> = went.map(|one| format!("{} to {}", commits_word(one.count), one.to)).collect();
+    let went: Vec<String> = went
+        .map(|one| format!("{} to {}", commits_word(one.count), one.to))
+        .collect();
     let mut summary = match went.is_empty() {
         true => String::new(),
         false => format!("Shipped {}.", went.join(", ")),
@@ -508,7 +563,9 @@ fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
         summary = if !kept.is_empty() {
             let stay = if kept.len() == 1 { "stays" } else { "stay" };
             let names = both(kept.iter().map(Snapshot::name));
-            format!("Kept on its branch here: {names} {stay} as it is, and nothing more goes to it until it ends in a pull request again.")
+            format!(
+                "Kept on its branch here: {names} {stay} as it is, and nothing more goes to it until it ends in a pull request again."
+            )
         } else if ship.stays {
             "Kept here: nothing went up.".to_owned()
         } else if ship.review_only {

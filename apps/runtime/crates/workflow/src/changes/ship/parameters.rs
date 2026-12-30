@@ -55,8 +55,7 @@ fn picked(kept: &Json, names: &[&str]) -> Json {
         None => kept.clone(),
         Some(_) => {
             let names = names.iter();
-            let picked =
-                names.filter_map(|&name| Some((name.to_owned(), kept.get(name)?.clone())));
+            let picked = names.filter_map(|&name| Some((name.to_owned(), kept.get(name)?.clone())));
             Json::Fields(picked.collect())
         }
     }
@@ -78,7 +77,10 @@ pub(super) fn plan_of(text: &str) -> Result<Json, ReadError> {
             *part = picked(part, names);
         }
     }
-    if let Some(route) = plan.get_mut("ships").and_then(|ships| ships.get_mut("route")) {
+    if let Some(route) = plan
+        .get_mut("ships")
+        .and_then(|ships| ships.get_mut("route"))
+    {
         *route = picked(route, ROUTE);
     }
     Ok(plan)
@@ -208,6 +210,7 @@ pub(super) fn owes_review(connection: &Connection, task_id: &str) -> Result<bool
         return Ok(false);
     };
     let after = is(&plan, "reviewAfterMerge");
-    let review = |step: &Json| step.text_of("key") == Some("review") && (after || !is(step, "skipped"));
+    let review =
+        |step: &Json| step.text_of("key") == Some("review") && (after || !is(step, "skipped"));
     Ok(steps(&plan).iter().any(review))
 }

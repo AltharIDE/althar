@@ -289,7 +289,9 @@ impl Admitting {
         ))?;
         let steps = match self.parameters.get("steps") {
             Some(Json::List(steps)) => {
-                let steps = steps.iter().filter(|step| !super::parameters::is(step, "skipped"));
+                let steps = steps
+                    .iter()
+                    .filter(|step| !super::parameters::is(step, "skipped"));
                 steps.cloned().collect()
             }
             _ => Vec::new(),
@@ -331,7 +333,12 @@ impl Listening {
     }
 
     /// Admits a Ship, with the task's lock held.
-    pub(super) async fn admits(&self, task_id: &str, actor: &str, asked: &Asked) -> Result<Pressed, Failed> {
+    pub(super) async fn admits(
+        &self,
+        task_id: &str,
+        actor: &str,
+        asked: &Asked,
+    ) -> Result<Pressed, Failed> {
         let nothing = || Failed::from(refused(ShipRefusal::Nothing));
         let working = || Failed::from(refused(ShipRefusal::Working));
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
@@ -348,7 +355,10 @@ impl Listening {
         let Some((task, stopped, coming)) = read.await? else {
             return Err(ActError::not_found("task", task_id).into());
         };
-        if ![TaskState::Open, TaskState::Done].iter().any(|state| state.as_str() == task.state) {
+        if ![TaskState::Open, TaskState::Done]
+            .iter()
+            .any(|state| state.as_str() == task.state)
+        {
             return Err(nothing());
         }
         let Some(last) = task.last.clone() else {
@@ -376,9 +386,11 @@ impl Listening {
         let route = match &asked.route {
             Some(route) => route.clone(),
             None => {
-                let own = self.queries.read_afresh(Lane::Interactive, move |connection, reading| {
-                    thread::route_of(connection, reading, (&of.0, &of.1))
-                });
+                let own =
+                    self.queries
+                        .read_afresh(Lane::Interactive, move |connection, reading| {
+                            thread::route_of(connection, reading, (&of.0, &of.1))
+                        });
                 own.await?.ok_or_else(nothing)?
             }
         };
@@ -424,9 +436,11 @@ impl Listening {
         // Its review reads first, by an agent: with nothing to read, or no one to, it goes up at once.
         if has_review(&parameters) {
             let task = task_id.to_owned();
-            let built = self.queries.read_afresh(Lane::Interactive, move |connection, reading| {
-                built_nothing(connection, reading, &task)
-            });
+            let built = self
+                .queries
+                .read_afresh(Lane::Interactive, move |connection, reading| {
+                    built_nothing(connection, reading, &task)
+                });
             if !built.await? {
                 return Err(ActError::owed("the review before a Ship").into());
             }
@@ -461,16 +475,26 @@ impl Listening {
             replaces,
             parameters,
         };
-        self.ledger.write(None, move |writing: &Writing<'_>| admitting.admit(writing)).await?;
+        self.ledger
+            .write(None, move |writing: &Writing<'_>| admitting.admit(writing))
+            .await?;
         let task = task_id.to_owned();
-        let run = self.read(move |connection| current_run(connection, &task)).await?;
-        run.map(|run| Pressed::Admitted(Box::new(run))).ok_or_else(working)
+        let run = self
+            .read(move |connection| current_run(connection, &task))
+            .await?;
+        run.map(|run| Pressed::Admitted(Box::new(run)))
+            .ok_or_else(working)
     }
 
     /// What ships now and what after it, each the folders of one change; none for a task of one, which ships whole. A change is
     /// its folders of one name, one in each repository it changes: shipped as one, the bottom of a stack first. One named, with
     /// what waits beneath it.
-    async fn groups_of(&self, task_id: &str, asked: &Asked, several: bool) -> Result<Vec<Vec<String>>, Failed> {
+    async fn groups_of(
+        &self,
+        task_id: &str,
+        asked: &Asked,
+        several: bool,
+    ) -> Result<Vec<Vec<String>>, Failed> {
         if let Some(queued) = &asked.queued {
             let folders = |group: &String| group.split(',').map(str::to_owned).collect();
             return Ok(queued.iter().map(folders).collect());
@@ -478,7 +502,9 @@ impl Listening {
         if !several && asked.change.is_none() {
             return Ok(Vec::new());
         }
-        let waiting = self.waiting_changes(task_id, asked.change.as_deref()).await?;
+        let waiting = self
+            .waiting_changes(task_id, asked.change.as_deref())
+            .await?;
         if waiting.is_empty() {
             return Err(refused(ShipRefusal::Nothing).into());
         }

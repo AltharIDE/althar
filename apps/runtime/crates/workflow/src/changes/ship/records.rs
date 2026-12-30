@@ -76,7 +76,10 @@ pub(super) fn current_run(
 }
 
 /// A row's state, by its id; none where it isn't there.
-pub(super) fn attempt_state(connection: &Connection, id: &str) -> Result<Option<String>, ReadError> {
+pub(super) fn attempt_state(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<String>, ReadError> {
     let state = "SELECT state FROM node_attempts WHERE id = ?1";
     first(connection, state, [id], |row| row.get(0))
 }
@@ -177,8 +180,12 @@ impl Run {
         }
         let at = writing.timestamp()?;
         let existing: Option<String> = writing.read(|connection| {
-            let node = "SELECT id FROM nodes WHERE execution_id = ?1 AND node_key = ?2 AND iteration = 0";
-            first(connection, node, [&self.execution, PUBLISH], |row| row.get(0)).map_err(ActError::from)
+            let node =
+                "SELECT id FROM nodes WHERE execution_id = ?1 AND node_key = ?2 AND iteration = 0";
+            first(connection, node, [&self.execution, PUBLISH], |row| {
+                row.get(0)
+            })
+            .map_err(ActError::from)
         })?;
         let node = match existing {
             Some(node) => {
@@ -230,7 +237,12 @@ impl Run {
             by: "runShipping.shipEnding",
         };
         let revision = move_attempt(writing, &id, begin)?;
-        self.record(writing, actor, of(revision), ("node_attempt.running", fields! {}))?;
+        self.record(
+            writing,
+            actor,
+            of(revision),
+            ("node_attempt.running", fields! {}),
+        )?;
         Ok(Some(Attempt { id, node }))
     }
 
@@ -256,9 +268,17 @@ impl Run {
             by: "Runs.ended",
         };
         let revision = move_attempt(writing, &attempt.id, ended)?;
-        writing.change(&attempt.node, &set!("nodes"; "state" => "succeeded".to_owned()))?;
+        writing.change(
+            &attempt.node,
+            &set!("nodes"; "state" => "succeeded".to_owned()),
+        )?;
         let of = (AggregateType::NodeAttempt, attempt.id.as_str(), revision);
-        self.record(writing, actor, of, ("node_attempt.succeeded", output.clone()))?;
+        self.record(
+            writing,
+            actor,
+            of,
+            ("node_attempt.succeeded", output.clone()),
+        )?;
         self.unstuck(writing, actor)?;
         if let Some(said) = said {
             self.say(writing, said)?;
@@ -312,11 +332,8 @@ impl Run {
             from: &UNENDED,
             edge,
         };
-        let moved = althar_record::states::node_attempts::move_attempt_from(
-            writing,
-            &attempt.id,
-            ending,
-        )?;
+        let moved =
+            althar_record::states::node_attempts::move_attempt_from(writing, &attempt.id, ending)?;
         let Some(revision) = moved else {
             return Ok(false);
         };

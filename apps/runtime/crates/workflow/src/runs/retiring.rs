@@ -20,19 +20,20 @@ pub(crate) fn retire_run(
     actor: &str,
     by: &'static str,
 ) -> Result<(), ActError> {
-    let record = |(aggregate_type, aggregate_id, revision): (AggregateType, &str, i64), kind, payload| {
-        writing.record(&Fact {
-            project_id: Some(project),
-            aggregate_type,
-            aggregate_id,
-            revision,
-            kind,
-            payload,
-            actor_id: actor,
-            command_id: None,
-        })?;
-        Ok::<_, ActError>(())
-    };
+    let record =
+        |(aggregate_type, aggregate_id, revision): (AggregateType, &str, i64), kind, payload| {
+            writing.record(&Fact {
+                project_id: Some(project),
+                aggregate_type,
+                aggregate_id,
+                revision,
+                kind,
+                payload,
+                actor_id: actor,
+                command_id: None,
+            })?;
+            Ok::<_, ActError>(())
+        };
     let at = writing.timestamp()?;
     let left: Vec<(String, String, Option<String>)> = listed(
         writing,
@@ -77,7 +78,8 @@ pub(crate) fn retire_run(
     }
     let active = "SELECT id FROM run_attempts WHERE run_id = ?1 AND state = 'active'";
     for one in listed(writing, active, [run], |row| row.get::<_, String>(0))? {
-        let ended = set!("run_attempts"; "state" => "interrupted".to_owned(), "ended_at" => at.to_owned());
+        let ended =
+            set!("run_attempts"; "state" => "interrupted".to_owned(), "ended_at" => at.to_owned());
         writing.change(&one, &ended)?;
     }
     let executions = "SELECT id FROM workflow_executions WHERE run_id = ?1";
@@ -101,8 +103,7 @@ fn listed<T>(
     of: impl Params,
     row: impl FnMut(&Row<'_>) -> althar_record::rusqlite::Result<T>,
 ) -> Result<Vec<T>, ActError> {
-    writing
-        .read(|connection| rows(connection, query, of, row).map_err(ActError::from))
+    writing.read(|connection| rows(connection, query, of, row).map_err(ActError::from))
 }
 
 fn marked(mut kept: Json, why: &Json) -> Json {

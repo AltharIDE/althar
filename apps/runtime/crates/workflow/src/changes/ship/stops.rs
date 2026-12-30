@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
-use althar_kit::errors::ErrorCode;
 use althar_kit::background::Queue;
+use althar_kit::errors::ErrorCode;
 use althar_record::Writing;
 use althar_record::json::Json;
 use althar_rt_store::ActError;
@@ -64,7 +64,9 @@ fn is_rerouted(failed: &Failed) -> bool {
 fn is_plain_no(failed: &Failed) -> bool {
     match failed {
         Failed::Host(ConnectorFailed { reason, .. }) => *reason == Reason::Rejected,
-        Failed::Act(ActError::Refused(code)) => matches!(**code, ErrorCode::ChangedSinceSeen { .. }),
+        Failed::Act(ActError::Refused(code)) => {
+            matches!(**code, ErrorCode::ChangedSinceSeen { .. })
+        }
         _ => false,
     }
 }
@@ -79,7 +81,9 @@ impl Run {
         })?;
         match merges {
             true => Ok(()),
-            false => Err(super::pressing::refused(althar_kit::errors::ShipRefusal::NotShipping)),
+            false => Err(super::pressing::refused(
+                althar_kit::errors::ShipRefusal::NotShipping,
+            )),
         }
     }
 
@@ -115,7 +119,11 @@ impl Inner {
     }
 
     /// Whether it goes as far as merged, as it stands now.
-    pub(super) async fn goes_as_far(&self, run: &Run, fars: &'static [&'static str]) -> Result<bool, Failed> {
+    pub(super) async fn goes_as_far(
+        &self,
+        run: &Run,
+        fars: &'static [&'static str],
+    ) -> Result<bool, Failed> {
         let run = run.clone();
         let read = self.listening.read(move |connection| {
             let ship = run.ship(connection)?;
@@ -128,7 +136,9 @@ impl Inner {
     pub(super) async fn ready_stop(&self, run: &Run, urls: &[String]) -> Result<(), Failed> {
         self.keeps(run, "$.ships.at", "ready".into()).await?;
         let task = run.task.clone();
-        let seen = self.listening.read(move |connection| seen_of(connection, &task));
+        let seen = self
+            .listening
+            .read(move |connection| seen_of(connection, &task));
         for one in seen.await? {
             if !one.is_open() || !one.draft() || !urls.iter().any(|url| url == one.url()) {
                 continue;
@@ -138,7 +148,12 @@ impl Inner {
                 self.cut()?;
                 let name = one.name();
                 let why = self.said(failed);
-                self.note(run, "warning", format!("Shipped, but {name} is still a draft: {why}")).await?;
+                self.note(
+                    run,
+                    "warning",
+                    format!("Shipped, but {name} is still a draft: {why}"),
+                )
+                .await?;
             }
         }
         Ok(())
@@ -148,7 +163,12 @@ impl Inner {
     /// have passed (or its branch's merge queue waits for them, or its host can't say); a required check that failed leaves it
     /// ready, a line saying why. Those still waiting on their required checks, by address. Unless the lead set a finding of this
     /// Ship's review aside, which a line says, leaving Merge to the person. `told`: their wait was said already.
-    pub(super) async fn merge_stop(self: &Arc<Self>, run: &Run, urls: &[String], told: bool) -> Result<Vec<String>, Failed> {
+    pub(super) async fn merge_stop(
+        self: &Arc<Self>,
+        run: &Run,
+        urls: &[String],
+        told: bool,
+    ) -> Result<Vec<String>, Failed> {
         self.keeps(run, "$.ships.at", "merge".into()).await?;
         let execution = run.execution.clone();
         let aside = self.listening.read(move |connection| {
@@ -166,7 +186,9 @@ impl Inner {
                 1 => "a finding".to_owned(),
                 count => format!("{count} findings"),
             };
-            let said = format!("Not merged: the lead set {which} of the review aside. Read why, then merge it yourself.");
+            let said = format!(
+                "Not merged: the lead set {which} of the review aside. Read why, then merge it yourself."
+            );
             self.note(run, "warning", said).await?;
             return Ok(Vec::new());
         }
@@ -199,12 +221,20 @@ impl Inner {
             return Ok(kept);
         }
         let task = run.task.clone();
-        let seen = self.listening.read(move |connection| seen_of(connection, &task)).await?;
-        let its = seen.iter().filter(|one| urls.iter().any(|url| url == one.url()));
+        let seen = self
+            .listening
+            .read(move |connection| seen_of(connection, &task))
+            .await?;
+        let its = seen
+            .iter()
+            .filter(|one| urls.iter().any(|url| url == one.url()));
         let heads = its.filter_map(|one| Some((one.url().to_owned(), one.head_sha()?.to_owned())));
         let heads: Heads = heads.collect();
-        let kept = heads.iter().map(|(url, head)| (url.clone(), head.as_str().into()));
-        self.keeps(run, "$.ships.mergeHeads", Json::Fields(kept.collect())).await?;
+        let kept = heads
+            .iter()
+            .map(|(url, head)| (url.clone(), head.as_str().into()));
+        self.keeps(run, "$.ships.mergeHeads", Json::Fields(kept.collect()))
+            .await?;
         Ok(heads)
     }
 
@@ -216,7 +246,12 @@ impl Inner {
 
     /// One pull request at a Ship's merge stop. Refused already while its checks ran, its checks are read past its queue until
     /// they pass, and only then is it sent again.
-    async fn merges_one(self: &Arc<Self>, run: &Run, (url, heads): (&str, &Heads), told: bool) -> Result<Going, Failed> {
+    async fn merges_one(
+        self: &Arc<Self>,
+        run: &Run,
+        (url, heads): (&str, &Heads),
+        told: bool,
+    ) -> Result<Going, Failed> {
         let key = format!("{} {url}", run.id);
         let Some(head) = head_of(heads, url) else {
             let said = "Shipped, but not merged: Althar doesn’t know which commit it is at. Merge it yourself.";
@@ -230,7 +265,12 @@ impl Inner {
         going
     }
 
-    async fn merging(self: &Arc<Self>, run: &Run, (url, head, key): (&str, &str, &str), told: bool) -> Result<Going, Failed> {
+    async fn merging(
+        self: &Arc<Self>,
+        run: &Run,
+        (url, head, key): (&str, &str, &str),
+        told: bool,
+    ) -> Result<Going, Failed> {
         let listening = &self.listening;
         let on = match listening.current(&run.task, Some(url)).await {
             Ok(on) => on,
@@ -255,11 +295,16 @@ impl Inner {
                     true => "A check it requires".to_owned(),
                     false => which.join(", "),
                 };
-                let said = format!("Not merged: {which} failed on {name}, so it stays ready for review.");
+                let said =
+                    format!("Not merged: {which} failed on {name}, so it stays ready for review.");
                 self.note(run, "warning", said).await?;
                 return Ok(Going::Done);
             }
-            Ok(Stood::Waiting { target, on, unstarted }) if holds(unstarted) => {
+            Ok(Stood::Waiting {
+                target,
+                on,
+                unstarted,
+            }) if holds(unstarted) => {
                 return self.waits(run, (&name, &target, &on), told).await;
             }
             Ok(Stood::Moved) => {
@@ -273,7 +318,10 @@ impl Inner {
         loop {
             sent += 1;
             self.cut()?;
-            let failed = match self.merges_as_it_stands((&run.task, url, head), &|| Some(run.stands())).await {
+            let failed = match self
+                .merges_as_it_stands((&run.task, url, head), &|| Some(run.stands()))
+                .await
+            {
                 Ok(()) => return Ok(Going::Done),
                 Err(failed) => failed,
             };
@@ -287,7 +335,11 @@ impl Inner {
                 && let Ok(on) = listening.current(&run.task, Some(url)).await
             {
                 match listening.merge_standing(&on, head, true).await {
-                    Ok(Stood::Waiting { target, on, unstarted }) if holds(unstarted) => {
+                    Ok(Stood::Waiting {
+                        target,
+                        on,
+                        unstarted,
+                    }) if holds(unstarted) => {
                         self.ships.refused().entry(key.to_owned()).or_insert(at);
                         tracing::info!(error = %failed, "A Ship’s merge was refused while its checks ran: it waits on them");
                         return self.waits(run, (&name, &target, &on), told).await;
@@ -306,12 +358,18 @@ impl Inner {
     async fn not_merged(&self, run: &Run, failed: Failed) -> Result<Going, Failed> {
         tracing::warn!(error = %failed, "A Ship’s merge was refused");
         let why = self.said(failed);
-        self.note(run, "warning", format!("Shipped, but not merged: {why}")).await?;
+        self.note(run, "warning", format!("Shipped, but not merged: {why}"))
+            .await?;
         Ok(Going::Done)
     }
 
     /// Said once, as it starts to wait: what it waits on.
-    async fn waits(&self, run: &Run, (name, target, on): (&str, &str, &[String]), told: bool) -> Result<Going, Failed> {
+    async fn waits(
+        &self,
+        run: &Run,
+        (name, target, on): (&str, &str, &[String]),
+        told: bool,
+    ) -> Result<Going, Failed> {
         if !told {
             let which = match on.is_empty() {
                 true => "the checks".to_owned(),
@@ -327,61 +385,74 @@ impl Inner {
     /// A Ship waiting at its merge stop: each pull request is looked at again as often as Althar listens, or at once as its
     /// route changes, and merges once its required checks pass. Over once none waits, or its route goes no further than ready; a
     /// stop, or another run, leaves it, and it waits again as Althar starts. Apart, so nothing waits on it.
-    pub(super) fn awaits_merge(self: &Arc<Self>, run: Run, attempt: Attempt, over: Over, waiting: Vec<String>) {
+    pub(super) fn awaits_merge(
+        self: &Arc<Self>,
+        run: Run,
+        attempt: Attempt,
+        over: Over,
+        waiting: Vec<String>,
+    ) {
         let (inner, wake) = (self.clone(), Arc::new(Queue::sliding(1)));
         self.ships.wakes().insert(run.id.clone(), wake.clone());
         let listening = &self.listening;
-        listening.background.run("Ship.awaitMerge", &listening.scope, move |turns| async move {
-            turns.claim(&wake);
-            // Changed before it could be woken, it looks again at once.
-            if !matches!(inner.goes_as_far(&run, &["merge"]).await, Ok(true)) {
-                wake.offer(());
-            }
-            let every = Duration::from_millis(inner.listening.every as u64);
-            let mut left = waiting.clone();
-            loop {
-                if left.is_empty() {
-                    break;
+        listening.background.run(
+            "Ship.awaitMerge",
+            &listening.scope,
+            move |turns| async move {
+                turns.claim(&wake);
+                // Changed before it could be woken, it looks again at once.
+                if !matches!(inner.goes_as_far(&run, &["merge"]).await, Ok(true)) {
+                    wake.offer(());
                 }
-                if turns.take_within(&wake, every).await.is_err() {
-                    return;
-                }
-                // Each look is seen through, a stop or not, so what went to its host is in the record too.
-                let looking = {
-                    let (inner, run, attempt, left) = (inner.clone(), run.clone(), attempt.clone(), left.clone());
-                    async move { inner.merge_turn(&run, &attempt, &left).await }
-                };
-                let background = &inner.listening.background;
-                let looking = background.finish("Ship.mergeTurn", &inner.listening.scope, looking);
-                let looked = turns.round(async { Ok::<_, Failed>(looking.join().await.done()) });
-                match looked.await.ok().flatten() {
-                    Some(Ok(Turn::Left(next))) => left = next,
-                    Some(Ok(Turn::Over)) => break,
-                    Some(Ok(Turn::Gone)) => {
-                        inner.forgets(&run, &waiting);
-                        return;
-                    }
-                    None => return,
-                    Some(Err(_)) if inner.cut().is_err() => return,
-                    Some(Err(error)) => {
-                        tracing::warn!(%error, "Could not wait to merge a Ship");
+                let every = Duration::from_millis(inner.listening.every as u64);
+                let mut left = waiting.clone();
+                loop {
+                    if left.is_empty() {
                         break;
                     }
+                    if turns.take_within(&wake, every).await.is_err() {
+                        return;
+                    }
+                    // Each look is seen through, a stop or not, so what went to its host is in the record too.
+                    let looking = {
+                        let (inner, run, attempt, left) =
+                            (inner.clone(), run.clone(), attempt.clone(), left.clone());
+                        async move { inner.merge_turn(&run, &attempt, &left).await }
+                    };
+                    let background = &inner.listening.background;
+                    let looking =
+                        background.finish("Ship.mergeTurn", &inner.listening.scope, looking);
+                    let looked =
+                        turns.round(async { Ok::<_, Failed>(looking.join().await.done()) });
+                    match looked.await.ok().flatten() {
+                        Some(Ok(Turn::Left(next))) => left = next,
+                        Some(Ok(Turn::Over)) => break,
+                        Some(Ok(Turn::Gone)) => {
+                            inner.forgets(&run, &waiting);
+                            return;
+                        }
+                        None => return,
+                        Some(Err(_)) if inner.cut().is_err() => return,
+                        Some(Err(error)) => {
+                            tracing::warn!(%error, "Could not wait to merge a Ship");
+                            break;
+                        }
+                    }
                 }
-            }
-            inner.forgets(&run, &waiting);
-            let ending = {
-                let inner = inner.clone();
-                async move {
-                    let over = inner.ship_over(&run, &attempt, over);
-                    inner.listening.locks.with_lock(&run.task, over).await;
-                }
-            };
-            let background = &inner.listening.background;
-            let ending = background.finish("Ship.over", &inner.listening.scope, ending);
-            let ending = async { drop(ending.join().await) };
-            turns.round(ending).await;
-        });
+                inner.forgets(&run, &waiting);
+                let ending = {
+                    let inner = inner.clone();
+                    async move {
+                        let over = inner.ship_over(&run, &attempt, over);
+                        inner.listening.locks.with_lock(&run.task, over).await;
+                    }
+                };
+                let background = &inner.listening.background;
+                let ending = background.finish("Ship.over", &inner.listening.scope, ending);
+                let ending = async { drop(ending.join().await) };
+                turns.round(ending).await;
+            },
+        );
     }
 
     fn forgets(&self, run: &Run, waiting: &[String]) {

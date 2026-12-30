@@ -1,7 +1,9 @@
 //! Where an open pull request a Ship goes on to merge stands, read from its host now (`mergeStandingOf`,
 //! packages/runtime/src/workflow/runs/shipRoute.ts; `checksNeedOf`, connections/codeHosts/mergeNeeds.ts).
 
-use althar_connectors::model::{ChangeRequest, ChangeState, Check, CheckState, HostNeedKind, NeedState, RequiredChecks};
+use althar_connectors::model::{
+    ChangeRequest, ChangeState, Check, CheckState, HostNeedKind, NeedState, RequiredChecks,
+};
 
 use crate::changes::merging::LANDING_EVERY;
 use crate::changes::pushed::{caught_up, sent_to};
@@ -64,7 +66,10 @@ fn need_of(checks: &[Check], required: &RequiredChecks) -> Need {
         RequiredChecks::Named(names) => Some(names),
         RequiredChecks::All | RequiredChecks::Unknown => None,
     };
-    let counted: Vec<&Check> = checks.iter().filter(|check| named.is_none_or(|names| names.contains(&check.name))).collect();
+    let counted: Vec<&Check> = checks
+        .iter()
+        .filter(|check| named.is_none_or(|names| names.contains(&check.name)))
+        .collect();
     let names = |of: fn(&Check) -> bool| -> Vec<String> {
         let those = counted.iter().filter(|check| of(check));
         those.map(|check| check.name.clone()).collect()
@@ -90,10 +95,15 @@ fn need_of(checks: &[Check], required: &RequiredChecks) -> Need {
 impl Listening {
     /// A pull request as its host has it now, asked again for a while where it hasn't read Althar's last push yet, so nothing is
     /// read of the head before; and the commit it is at.
-    pub(super) async fn caught_up_to(&self, on: &Reached) -> Result<(ChangeRequest, Option<String>), Failed> {
+    pub(super) async fn caught_up_to(
+        &self,
+        on: &Reached,
+    ) -> Result<(ChangeRequest, Option<String>), Failed> {
         let (host, repository) = (on.host.as_ref(), &on.repository);
         let (project, url) = (on.link.project_id.clone(), on.seen.url().to_owned());
-        let sent = self.read(move |connection| sent_to(connection, &project, &url)).await?;
+        let sent = self
+            .read(move |connection| sent_to(connection, &project, &url))
+            .await?;
         let folder = self.worktree_of(&on.link.task_id, on.seen.url()).await?;
         let mut asked = 0;
         loop {
@@ -116,7 +126,12 @@ impl Listening {
     /// Where it stands. `refused`: its host refused to merge it or put it in its queue, so its checks are read though its branch
     /// has a queue; those it is held to only missing are checks that haven't started, which it waits for as long as its caller
     /// lets it. `at`: the commit it merges at.
-    pub(super) async fn merge_standing(&self, on: &Reached, at: &str, refused: bool) -> Result<Stood, Failed> {
+    pub(super) async fn merge_standing(
+        &self,
+        on: &Reached,
+        at: &str,
+        refused: bool,
+    ) -> Result<Stood, Failed> {
         let (host, repository) = (on.host.as_ref(), &on.repository);
         let (read, head) = self.caught_up_to(on).await?;
         if read.state != ChangeState::Open {

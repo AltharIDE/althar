@@ -50,7 +50,11 @@ struct Left {
 }
 
 /// When Althar last carried a step on, and whether that was after a crash.
-fn last_carried(connection: &Connection, run: &Run, node: &str) -> Result<Option<(String, bool)>, ReadError> {
+fn last_carried(
+    connection: &Connection,
+    run: &Run,
+    node: &str,
+) -> Result<Option<(String, bool)>, ReadError> {
     first(
         connection,
         "SELECT created_at, json_extract(content, '$.crashed') AS crashed FROM thread_items
@@ -148,7 +152,8 @@ fn answer(
     (attention_id, call, answer): (&str, &Call, &Answer),
     system: &str,
 ) -> Result<Option<(Run, Option<Attempt>)>, ActError> {
-    let open = writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
+    let open =
+        writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
     if open.is_none_or(|now| now.state != "open") {
         return Err(ErrorCode::AttentionClosed.into());
     }
@@ -182,12 +187,20 @@ fn answer(
             command_id: Some(&said.command_id),
         })
     };
-    record(AggregateType::AttentionRequest, attention_id, revision, "attention_request.answered")?;
+    record(
+        AggregateType::AttentionRequest,
+        attention_id,
+        revision,
+        "attention_request.answered",
+    )?;
     let decision = writing.id::<kinds::Decision>()?;
     let reason = match (answer.abandons, answer.said.text_of("note")) {
         (true, _) => "Abandon".to_owned(),
         (false, Some(note)) => note.to_owned(),
-        (false, None) => format!("Hand the step to {}", answer.said.text_of("agentId").unwrap_or_default()),
+        (false, None) => format!(
+            "Hand the step to {}",
+            answer.said.text_of("agentId").unwrap_or_default()
+        ),
     };
     writing.insert(&set!("decisions";
         "id" => decision.clone(),
@@ -210,7 +223,12 @@ fn answer(
                 connection,
                 "SELECT id, node_id FROM node_attempts WHERE id = ?1",
                 [id],
-                |row| Ok(Attempt { id: row.get(0)?, node: row.get(1)? }),
+                |row| {
+                    Ok(Attempt {
+                        id: row.get(0)?,
+                        node: row.get(1)?,
+                    })
+                },
             )?,
         };
         Ok::<_, ActError>((run, attempt))
@@ -229,7 +247,10 @@ fn answer(
     }
     if answer.abandons {
         let said = "Gone on without opening the pull request: the task is ready on its branch.";
-        run.say(writing, &content!(Notice; "source" => "runtime", "severity" => "info", "title" => said))?;
+        run.say(
+            writing,
+            &content!(Notice; "source" => "runtime", "severity" => "info", "title" => said),
+        )?;
         run.ends(writing, system)?;
         return Ok(Some((run, None)));
     }
@@ -242,14 +263,18 @@ impl Changes {
     pub fn carry_ships_on(&self, after_crash: bool) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         let left = async move {
-            let read = inner.listening.read(move |connection| left_of(connection, after_crash));
+            let read = inner
+                .listening
+                .read(move |connection| left_of(connection, after_crash));
             match read.await {
                 Ok(left) => {
                     for one in left {
                         inner.carries_on(one, after_crash);
                     }
                 }
-                Err(error) => tracing::warn!(%error, "Could not read which Ships a restart stopped"),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not read which Ships a restart stopped")
+                }
             }
         };
         let gate = listening.after_open.clone();
@@ -288,8 +313,14 @@ impl Changes {
             return Err(ActError::owed("carrying a task's step on as its call is answered").into());
         }
         let answered = match answered {
-            StuckAnswer::Retry(said) => Answer { said, abandons: false },
-            StuckAnswer::Abandon(said) => Answer { said, abandons: true },
+            StuckAnswer::Retry(said) => Answer {
+                said,
+                abandons: false,
+            },
+            StuckAnswer::Abandon(said) => Answer {
+                said,
+                abandons: true,
+            },
             StuckAnswer::Wait => {
                 return Err(ErrorCode::NothingToWaitFor.into());
             }
@@ -300,7 +331,10 @@ impl Changes {
             let task = call.task.clone();
             let its = inner.clone();
             let acting = async move {
-                match its.answers(said, sender, (attention_id, call, answered)).await {
+                match its
+                    .answers(said, sender, (attention_id, call, answered))
+                    .await
+                {
                     Err(failed) => {
                         let _ = tell.send(Err(failed));
                     }
@@ -348,7 +382,13 @@ impl Inner {
         let system = listening.instance.system_id.clone();
         let from = DecidedFrom::of(sender, &said);
         let answering = move |writing: &Writing<'_>| {
-            answer(writing, &said, from, (&attention_id, &call, &answered), &system)
+            answer(
+                writing,
+                &said,
+                from,
+                (&attention_id, &call, &answered),
+                &system,
+            )
         };
         let answered = listening.ledger.write(None, answering).await?;
         match answered {
@@ -405,8 +445,12 @@ impl Inner {
             let state = writing.read(|connection| {
                 super::records::attempt_state(connection, &attempt.id).map_err(ActError::from)
             })?;
-            let is_open = UNENDED.iter().any(|one| Some(one.as_str()) == state.as_deref());
-            if !is_open || !writing.read(|connection| run.is_going(connection).map_err(ActError::from))? {
+            let is_open = UNENDED
+                .iter()
+                .any(|one| Some(one.as_str()) == state.as_deref());
+            if !is_open
+                || !writing.read(|connection| run.is_going(connection).map_err(ActError::from))?
+            {
                 return Ok(false);
             }
             if paused {

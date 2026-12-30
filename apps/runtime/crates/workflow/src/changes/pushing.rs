@@ -226,9 +226,7 @@ impl Listening {
         let path = of.folder.path.as_path();
         let tip = self.tip_before_push(of).await?;
         let (tip, [sent, last]) = (tip.as_deref(), of.known());
-        let moved = self
-            .onto_pull_request(of, seen, &[tip, last, sent])
-            .await?;
+        let moved = self.onto_pull_request(of, seen, &[tip, last, sent]).await?;
         let credited = self
             .credited(path, &of.folder.branch, &moved, &[last, sent, tip])
             .await?;

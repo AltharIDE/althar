@@ -166,7 +166,13 @@ impl Mending<'_> {
             Mend::Nothing => return Ok(()),
             Mend::End => {
                 let of = (ship.run.as_str(), ship.task.as_str(), ship.project.as_str());
-                retire_run(self.writing, of, &fields! { "stranded" => true }, self.system, BY)?;
+                retire_run(
+                    self.writing,
+                    of,
+                    &fields! { "stranded" => true },
+                    self.system,
+                    BY,
+                )?;
                 let said = match steps.is_empty() {
                     true => "A Ship cut short as Althar stopped has ended. Nothing went up.",
                     false => "A Ship left waiting on this task has ended. Nothing went up.",
@@ -177,7 +183,11 @@ impl Mending<'_> {
                 )?;
             }
             // Its publishing carries on here (changes/ship); an agent's step doesn't yet.
-            Mend::GoOn { .. } if !carries_on && steps.last().is_none_or(|step| step.node_key != "publish") => return Ok(()),
+            Mend::GoOn { .. }
+                if !carries_on && steps.last().is_none_or(|step| step.node_key != "publish") =>
+            {
+                return Ok(());
+            }
             Mend::GoOn { kept } => {
                 if kept {
                     self.keep_here()?;

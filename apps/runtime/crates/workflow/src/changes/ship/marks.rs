@@ -231,7 +231,11 @@ impl Listening {
     pub(super) async fn rest(&self, task_id: &str) {
         for worktree in self.worktrees(task_id).await.unwrap_or_default() {
             let at = format!("{RESTED}{}", worktree.id);
-            if let Err(error) = self.git.git(&worktree.path, ["update-ref", &at, "HEAD"]).await {
+            if let Err(error) = self
+                .git
+                .git(&worktree.path, ["update-ref", &at, "HEAD"])
+                .await
+            {
                 tracing::debug!(%error, "Could not keep where a task's worktree rested");
             }
         }
