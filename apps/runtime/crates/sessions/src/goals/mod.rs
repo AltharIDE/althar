@@ -2,6 +2,7 @@
 //! (packages/runtime/src/sessions/threadGoals.ts, and the transition the window makes too,
 //! packages/contracts/src/messages/goals.ts).
 
+pub mod command;
 pub mod rounds;
 pub mod words;
 
@@ -269,7 +270,8 @@ pub struct Controlled {
     pub stopping: Option<String>,
 }
 
-fn refused(why: GoalRefusedWhy) -> ActError {
+/// A goal refused, as every client reads why.
+pub fn goal_refused(why: GoalRefusedWhy) -> ActError {
     ActError::Called {
         reason: "Invalid",
         code: Box::new(ErrorCode::GoalRefused { why }),
@@ -289,7 +291,7 @@ pub fn control_goal(
     let task =
         writing.read(|connection| goal_thread(connection, thread_id).map_err(ActError::from));
     let Some(task) = task? else {
-        return Err(refused(GoalRefusedWhy::NotTask));
+        return Err(goal_refused(GoalRefusedWhy::NotTask));
     };
     let row = writing.read(|connection| goal_row(connection, thread_id).map_err(ActError::from))?;
     let current = row.as_ref().and_then(|row| row.goal.clone());
@@ -299,7 +301,7 @@ pub fn control_goal(
         _ => None,
     };
     if objective.is_some_and(|said| !(1..=GOAL_LENGTH).contains(&length(trim(said)))) {
-        return Err(refused(GoalRefusedWhy::Length));
+        return Err(goal_refused(GoalRefusedWhy::Length));
     }
     let Next::To(next) = next_goal(current.as_ref(), control) else {
         return Ok(Controlled {
@@ -316,7 +318,7 @@ pub fn control_goal(
     })?;
     let active = (next.as_ref()).is_some_and(|goal| goal.status == ThreadGoalStatus::Active);
     if active && matches!(task.state.as_str(), "abandoned" | "done") {
-        return Err(refused(GoalRefusedWhy::Closed));
+        return Err(goal_refused(GoalRefusedWhy::Closed));
     }
     let launch = lead.or(row.as_ref().and_then(|row| row.lead.as_ref()));
     let launch = launch.filter(|_| next.is_some());

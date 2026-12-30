@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
+import { type ChangeRequest, type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
 import { knownModelName, standsFor } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore } from 'effect'
@@ -16,6 +16,7 @@ import {
   type AttachInput,
   type Attached,
   BASE_TURNS,
+  CATCHES_UP,
   type ChangeSummary,
   type ConflictStanding,
   FIX_ROUNDS,
@@ -23,6 +24,7 @@ import {
   type Hands,
   type Held,
   type Host,
+  LANDING_EVERY,
   type LinkRow,
   type OnHost,
   type PublishInput,
@@ -210,7 +212,9 @@ export class Changes extends Context.Service<
       change?: string,
     ): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string | null }>, unknown>
     /** What Ship would send to the task's open pull requests now, by pull request, sending nothing. */
-    aheadOfOpen(taskId: string): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number }>, unknown>
+    aheadOfOpen(
+      taskId: string,
+    ): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number; readonly url: string }>, unknown>
     /**
      * Whether what waits for the task's open pull requests only brings their
      * base branch in, as a merge of main that settled no conflict does: none of
@@ -281,16 +285,43 @@ export class Changes extends Context.Service<
     /** Whether this pull request leaves commits held for Ship behind if merged as it stands. Read under exclusive when acting. */
     waitsForShip(taskId: string, url?: string): Effect.Effect<boolean, unknown>
     /**
-     * Merges the task's pull request at the head its host has now, where the
-     * person's word covered what waited and has just gone up: Review and merge
-     * once its review passed, or Merge now (a task is a conversation plus
-     * parts, "Merge, with commits not shipped"). `stands`, where given, is
+     * Merges the task's pull request at its commit in `heads`, by address, the
+     * one the person's word covered: what they shipped, or saw, with what waited and has just gone
+     * up, by Review and merge once its review passed, or Merge now (a task is a
+     * conversation plus parts, "Merge, with commits not shipped"). At another
+     * commit now, someone pushed since: it isn't merged, and they look again.
+     * Those beneath it in its stack merge first, each at its own. `stands`, where given, is
      * read in the transaction that records the merge's intent, after the lock
      * and the host's reads, as the last thing before the merge request: its
      * failure sends none, and is mergeAsItStands' (a Ship's route, changed by
      * RouteShip while its merge stop read the host).
      */
-    mergeAsItStands(taskId: string, url: string, stands?: Effect.Effect<void, unknown>): Effect.Effect<void, unknown>
+    mergeAsItStands(
+      taskId: string,
+      url: string,
+      heads: Readonly<Record<string, string>>,
+      stands?: Effect.Effect<void, unknown>,
+    ): Effect.Effect<void, unknown>
+    /** A pull request of the task's and those open beneath it in its stack, from it down, each with its folder here. */
+    stackAt(
+      taskId: string,
+      url: string,
+    ): Effect.Effect<
+      ReadonlyArray<{
+        readonly url: string
+        readonly headSha: string | null
+        /** What Althar last pushed there. */
+        readonly sentSha: string | null
+        readonly folderId: string | null
+      }>,
+      unknown
+    >
+    /**
+     * The task's pull request at `url` as its host has it now, asked again for
+     * a while where it hasn't read Althar's last push yet, so nothing is read
+     * of the head before.
+     */
+    changeNow(taskId: string, url: string): Effect.Effect<ChangeRequest, unknown>
     /**
      * Points a running task's change at another branch to work toward, or back at its repository's default with null (a
      * task is a conversation plus parts, "Changing the branch a task works toward"), between its lead's turns. Nothing pushed
@@ -684,6 +715,18 @@ export class Changes extends Context.Service<
             WHERE task_id = ${taskId} AND kind = 'change' ORDER BY created_at`
         })
 
+      /** A pull request as its host has it now, asked again where it hasn't read Althar's last push yet. */
+      const changeNow = (taskId: string, url: string) =>
+        Effect.gen(function* () {
+          const { link, snapshot, host, repository } = yield* current(taskId, url)
+          for (let asked = 1; ; asked++) {
+            const read = yield* host.change(repository, snapshot.number, { queue: true })
+            const headSha = yield* caughtUp(link, read, host, repository)
+            if (headSha === read.headSha || asked > CATCHES_UP) return { ...read, headSha }
+            yield* Effect.sleep(LANDING_EVERY)
+          }
+        })
+
       const summaryOf = (link: LinkRow) =>
         Effect.map(decodeSnapshot(link.snapshot), (snapshot): ChangeSummary => ({
           ...snapshot,
@@ -1041,6 +1084,7 @@ export class Changes extends Context.Service<
       })
       const {
         arrive,
+        caughtUp,
         checksSent,
         fixesOf,
         fixingOn,
@@ -1132,6 +1176,7 @@ export class Changes extends Context.Service<
         aheadOf,
         asCredited,
         attach,
+        behindAny,
         bottomUp,
         get busyUpTo(): ChangeShippingDependencies['busyUpTo'] {
           return busyUpTo
@@ -1986,18 +2031,33 @@ export class Changes extends Context.Service<
         joinChanges: (taskId, change, into, actorId) => provide(locked(taskId)(joinChanges(taskId, change, into, actorId))),
         dropChange: (taskId, change, actorId) => provide(locked(taskId)(dropChange(taskId, change, actorId))),
         leaveWorktree: (taskId, actorId) => provide(locked(taskId)(leaveWorktree(taskId, actorId))),
-        mergeAsItStands: (taskId, url, stands) =>
+        stackAt: (taskId, url) =>
+          provide(
+            Effect.gen(function* () {
+              return yield* Effect.forEach(yield* stackOf(taskId, url), ({ link, snapshot }) =>
+                Effect.gen(function* () {
+                  return {
+                    url: snapshot.url,
+                    headSha: snapshot.headSha ?? null,
+                    sentSha: yield* sentTo(link.projectId, snapshot.url),
+                    folderId: (yield* worktreeOf(taskId, snapshot.url))?.id ?? null,
+                  }
+                }),
+              )
+            }),
+          ),
+        mergeAsItStands: (taskId, url, heads, stands) =>
           provide(
             locked(taskId)(
               Effect.gen(function* () {
-                const { snapshot, host, repository } = yield* current(taskId, url)
-                if (snapshot.state !== 'open') return
+                if ((yield* current(taskId, url)).snapshot.state !== 'open') return
                 yield* backFirst(taskId)
-                const read = yield* host.change(repository, snapshot.number)
-                yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, { stands })
+                yield* changeNow(taskId, url)
+                yield* merge(taskId, heads[url] ?? '', url, { stands, heads: new Map(Object.entries(heads)) })
               }),
             ),
           ),
+        changeNow: (taskId, url) => provide(changeNow(taskId, url)),
         mergeHere: (taskId, heads, stands = Effect.void) =>
           provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, mergeHere(taskId, heads))))),
         pushHere: (taskId, stands = Effect.void, heads) =>

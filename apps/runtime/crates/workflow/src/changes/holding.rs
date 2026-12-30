@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use althar_domain::AggregateType;
 use althar_kit::background::contained;
-use althar_record::rusqlite::Connection;
+use althar_record::rusqlite::{Connection, Row};
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::task_kinds::quick_in;
 use althar_rt_read::standing::{commits_in, shipping};
@@ -60,12 +60,40 @@ fn turn_heads_of(
 }
 
 /// A worktree of the task's that may be held.
-struct Holdable {
-    id: String,
+pub(super) struct Holdable {
+    pub id: String,
     project_id: String,
     path: PathBuf,
     base_ref: Option<String>,
     default_base: Option<String>,
+}
+
+impl Holdable {
+    /// Every worktree here the task writes in, held or not, as its base is read.
+    pub(super) fn of_task(
+        connection: &Connection,
+        device_id: &str,
+        task_id: &str,
+    ) -> Result<Vec<Self>, ReadError> {
+        rows(
+            connection,
+            "SELECT w.id, w.project_id, w.path, w.base_ref, coalesce(w.toward, b.default_base_ref)
+            FROM folders w LEFT JOIN repository_bindings b ON b.id = w.binding_id
+            WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write'",
+            [task_id, device_id],
+            Self::from,
+        )
+    }
+
+    fn from(row: &Row<'_>) -> althar_record::rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            path: row.get::<_, String>(2)?.into(),
+            base_ref: row.get(3)?,
+            default_base: row.get(4)?,
+        })
+    }
 }
 
 /// Those held already, gone, or with no branch yet are left as they are. A quick task's work stays on this computer until the
@@ -82,15 +110,7 @@ fn holdable(
             WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write' AND w.state <> 'cleaned'
               AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT {quick}"
     );
-    rows(connection, &sql, [task_id, device_id], |row| {
-        Ok(Holdable {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            path: row.get::<_, String>(2)?.into(),
-            base_ref: row.get(3)?,
-            default_base: row.get(4)?,
-        })
-    })
+    rows(connection, &sql, [task_id, device_id], Holdable::from)
 }
 
 /// Whether the task's plan keeps its pull request as it is, open, as changing its ending to its branch from a pull request marks
@@ -268,7 +288,7 @@ impl Listening {
 
     /// A worktree's base branch's refs: as Althar fetched it, as the worktree started, and its own; and each remote's branch of
     /// its name, as a lead fetches and merges `origin/main`.
-    async fn base_refs_of(&self, one: &Holdable) -> Vec<String> {
+    pub(super) async fn base_refs_of(&self, one: &Holdable) -> Vec<String> {
         let some = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
         let (base_ref, default) = (some(&one.base_ref), some(&one.default_base));
         let target = base_ref

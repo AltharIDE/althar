@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Ran } from '../scenario/run'
+import type { Scenario } from '../scenario/scenario'
 import { dbDiff, tablesNamed } from './dbDiff'
 import { type Difference, differencesIn } from './differences'
 import { alike, naming } from './normalize'
@@ -66,6 +67,15 @@ export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray
     ...differencesIn(here.disk, there.disk, 'disk › '),
   ].filter((difference) => !waived.some((let_) => let_(difference)))
 }
+
+/**
+ * Those of them where a scenario has the two compared: all of them, unless it says where (`Scenario.compared`). How often a row
+ * there was written is left out too, as a look beside it writes the same row.
+ */
+export const within = ({ compared }: Pick<Scenario, 'compared'>, differences: ReadonlyArray<Difference>): ReadonlyArray<Difference> =>
+  compared === undefined
+    ? differences
+    : differences.filter(({ at }) => compared.some((place) => at.startsWith(place)) && !at.endsWith(' › revision'))
 
 const SHOWN = 40
 

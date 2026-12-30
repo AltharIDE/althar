@@ -320,6 +320,8 @@ export interface FakeControls {
    * refuses a plain merge and is entered only on its site (`enqueueByHand`).
    */
   mergeQueue(): void
+  /** Its target branches require these checks from now on, as its rules say where a test's `rulesOf` doesn't. */
+  requires(checks: ReadonlyArray<string>): void
   /** Someone puts a change in the merge queue outside Althar, as on the host's site. */
   enqueueByHand(number: number): void
   /**
@@ -548,6 +550,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   /** Whether a merge is taken but not landed yet. */
   let landsLater = false
   let readsBackLater = false
+  /** Its answer on what merging a change needs. */
+  const ruled = (rulesOf: (number: number) => MergeRules) => (_repository: Repository, change: ChangeRequest) =>
+    Effect.andThen(called('mergeRules'), () => Effect.succeed(rulesOf(change.number)))
   /** Whether merges go through a merge queue; the changes in it, and why the queue last took each out. */
   let queues = false
   const inQueue = new Set<number>()
@@ -822,7 +827,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         repositoryOf.set(number, repository.id)
         upTo.set(number, historyOf(repository.id, change.target).at(-1) ?? '')
         if (change.from !== undefined) forks.set(number, change.from.path.join('/'))
-        return answered('openChange', opened)
+        // Asked again now it is among the changes, by a test that reads a head from its change's branch.
+        const head = options.headOf?.(number)
+        return answered('openChange', head == null ? opened : { ...opened, headSha: head })
       }),
     change: (_repository, number, ask) =>
       Effect.andThen(called('change'), () => {
@@ -849,14 +856,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           ...(autoMerges && (product === 'gitlab' || ask?.queue === true) ? { autoMerge: autoMerging.has(number) } : {}),
         })
       }),
-    ...(options.rulesOf === undefined
-      ? {}
-      : {
-          mergeRules: (_repository: Repository, change: ChangeRequest) =>
-            Effect.andThen(called('mergeRules'), () =>
-              Effect.succeed(options.rulesOf?.(change.number) ?? { requiredChecks: null, needs: [] }),
-            ),
-        }),
+    ...(options.rulesOf === undefined ? {} : { mergeRules: ruled(options.rulesOf) }),
     listChanges: (repository, query) =>
       Effect.andThen(called('listChanges'), () => {
         if (options.lists === false) return Effect.fail(noListing(product, service.words))
@@ -1571,6 +1571,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     landLater: () => void (landsLater = true),
     readBackLater: () => void (readsBackLater = true),
     mergeQueue: () => void (queues = true),
+    requires: (checks) => void Object.assign(service, { mergeRules: ruled(() => ({ requiredChecks: checks, needs: [] })) }),
     enqueueByHand: (number) => {
       inQueue.add(number)
       leftQueue.delete(number)

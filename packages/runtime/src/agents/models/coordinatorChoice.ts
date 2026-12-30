@@ -1,4 +1,4 @@
-import { Effect, Option } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Agents } from '../../store/instance/config'
@@ -8,7 +8,48 @@ import { agentsOff, blockedModelsOf } from './preferences'
 import { SignIns } from '../accounts/signIns'
 import { Installs, isInstalled } from '../installs/installs'
 
-/** The same coordinator for conversation and permission judgments: its last choice here, else the last agent used, of those not turned off. */
+const LeadChoice = Schema.fromJsonString(
+  Schema.Struct({
+    choice: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          agentId: Schema.String,
+          model: Schema.optional(Schema.NullOr(Schema.String)),
+          effort: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+    resolved: Schema.optional(Schema.Boolean),
+  }),
+)
+
+/**
+ * What the person picked of a session it never took: one that ended in the middle of a turn, as Althar quit or crashed, ended
+ * before its pick. None where the agent took it or wouldn't, or another session took the thread with it.
+ */
+const pickedOn = (session: {
+  readonly id: string
+  readonly agentId: string
+  readonly model: string | null
+  readonly effort: string | null
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const facts = yield* sql<{ payload: string }>`
+      SELECT payload FROM record_events WHERE aggregate_type = 'provider_session' AND aggregate_id = ${session.id}
+        AND type = 'provider_session.lead_choice_changed' ORDER BY sequence DESC`
+    for (const { payload } of facts) {
+      const said = Option.getOrUndefined(Schema.decodeUnknownOption(LeadChoice)(payload))
+      if (said === undefined || said.resolved === true) return session
+      if (said.choice == null) continue
+      const { agentId, model, effort } = said.choice
+      const own = agentId === session.agentId ? session : undefined
+      return { agentId, model: model ?? own?.model ?? null, effort: effort ?? own?.effort ?? null }
+    }
+    return session
+  })
+
+/** The same coordinator for conversation and permission judgments: what was last picked or used here, else the last agent used, of those not turned off. */
 export const suggestedCoordinator = (projectId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -18,11 +59,11 @@ export const suggestedCoordinator = (projectId: string) =>
     const [thread] = yield* sql<{ id: string }>`
       SELECT id FROM threads WHERE project_id = ${projectId} AND kind = 'coordinator' AND owner_actor_id = ${instance.personId}`
     if (thread === undefined) return yield* new NotFound({ kind: 'project', id: projectId })
-    const [here] = yield* sql<{ agentId: string; model: string | null; effort: string | null }>`
-      SELECT agent_id, model, effort FROM provider_sessions WHERE thread_id = ${thread.id} ORDER BY started_at DESC, rowid DESC LIMIT 1`
+    const [here] = yield* sql<{ id: string; agentId: string; model: string | null; effort: string | null }>`
+      SELECT id, agent_id, model, effort FROM provider_sessions WHERE thread_id = ${thread.id} ORDER BY started_at DESC, rowid DESC LIMIT 1`
     const [anywhere] = yield* sql<{ agentId: string; model: string | null; effort: string | null }>`
       SELECT agent_id, model, effort FROM provider_sessions ORDER BY started_at DESC, rowid DESC LIMIT 1`
-    const last = here ?? anywhere
+    const last = here === undefined ? anywhere : yield* pickedOn(here)
     // Never one the person turned off. Where the last is off or gone, the first of the rest that can run here (installed, where
     // that is known, and not signed out), in the agents' order; where there is no last, the first installed, signed out or not,
     // as the person is asked to sign it in or pick another. With none, the first not off, which says it isn't available. One

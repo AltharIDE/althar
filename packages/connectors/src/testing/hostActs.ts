@@ -36,6 +36,8 @@ export type HostAct =
   | ({ readonly act: 'dequeue'; readonly why: NonNullable<ChangeRequest['leftQueue']> } & On)
   /** Its target branches merge through a queue from now on. */
   | { readonly act: 'queues' }
+  /** They require these checks from now on. */
+  | { readonly act: 'requires'; readonly checks: ReadonlyArray<string> }
   /** The next call to `method` fails. */
   | {
       readonly act: 'fail'
@@ -80,6 +82,8 @@ const done = (host: FakeControls, one: HostAct): void => {
       return host.dequeue(one.number, one.why)
     case 'queues':
       return host.mergeQueue()
+    case 'requires':
+      return host.requires(one.checks)
     case 'fail':
       return host.failNext(one.method, one.reason, one.retryAt, one.status, {
         ...(one.message === undefined ? {} : { message: one.message }),

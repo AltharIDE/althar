@@ -773,6 +773,36 @@ describe.skipIf(process.platform === 'win32')('the agents’ models, as vectors'
     { facts: FACTS },
   )
 
+  /** A fact of who the first session's lead is next, at its place in the record. */
+  const chose = (n: number, said: unknown): Step => [
+    'sql',
+    `INSERT INTO record_events (id, project_id, sequence, aggregate_type, aggregate_id, aggregate_revision, type, payload, actor_id, occurred_at)
+     VALUES ('${one('evt', n)}', '${PROJECT}', ${100 + n}, 'provider_session', '${one('sess', 1)}', ${100 + n}, 'provider_session.lead_choice_changed', '${JSON.stringify(said)}', '${PERSON}', '${AT}')`,
+  ]
+  const picked = (agentId: string, model: string | null, effort: string | null) => ({ agentId, model, effort })
+  const PICKED = picked('codex', SOL.id, 'high')
+
+  case_(
+    'the coordinator, on what was picked of it that it never took',
+    [
+      session(1, 'claude-code', '$claude-code0', OPUS.id),
+      chose(1, { nextLead: { agentId: 'claude-code', effort: 'high' }, choice: picked('claude-code', null, 'high') }),
+      ['coordinator', PROJECT],
+      chose(2, { nextLead: null, resolved: true }),
+      ['coordinator', PROJECT],
+      chose(3, { nextLead: PICKED, choice: PICKED }),
+      ['coordinator', PROJECT],
+      // Taken for its hand-over, which never came to be: picked still.
+      chose(4, { nextLead: null }),
+      ['coordinator', PROJECT],
+      chose(5, { nextLead: { agentId: 'opencode' } }),
+      ['coordinator', PROJECT],
+      session(2, 'codex', '$codex0', SOL.id),
+      ['coordinator', PROJECT],
+    ],
+    { facts: FACTS },
+  )
+
   case_(
     'the coordinator, where none was used before or the last one is gone',
     [

@@ -25,6 +25,7 @@ use althar_rt_place::connections::{HostOf, PushCause, Resolved, State};
 use althar_rt_read::standing::{IN_TARGET, LEFT_OUT, after_last, is_held_below, shipping};
 use althar_rt_store::cards::off_scratch;
 use althar_rt_store::evidence::{handed_as, handed_pictures};
+use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
@@ -32,6 +33,7 @@ use super::next_branch::{Onto, no_change};
 use super::opening::{Opened, Opening};
 use super::pushed::git_target;
 use super::records::{Snapshot, same_path};
+use super::shipping::Sending;
 use super::turns::Listening;
 use crate::failed::{Failed, PushRefused, RefusedBy, SignInRefused};
 
@@ -42,6 +44,10 @@ pub(super) struct Of<'a> {
     pub task_id: &'a str,
     pub run_id: &'a str,
     pub again: bool,
+    /// How it ends: in a draft, one ready for review, or its branch alone.
+    pub end: TaskEnd,
+    /// What a Ship sends, past what holds it: only that, each branch up to the commit it was admitted at.
+    pub shipping: Option<Sending<'a>>,
 }
 
 /// One of a task's repositories, with its worktree here.
@@ -57,6 +63,8 @@ pub(super) struct Row {
     pub branch: String,
     /// The commit its branch was on as publishing it began, which all of it is read from and sent up to.
     pub head: String,
+    /// The commit a Ship was admitted at, which is as far as it goes up.
+    pub accepted: Option<String>,
     pub base_commit: Option<String>,
     pub base_ref: Option<String>,
     pub binding_id: String,
@@ -67,6 +75,13 @@ pub(super) struct Row {
     toward: Option<String>,
     held: bool,
     ready: bool,
+}
+
+impl Row {
+    /// The commit it goes up to.
+    pub fn end(&self) -> &str {
+        self.accepted.as_deref().unwrap_or(&self.head)
+    }
 }
 
 /// What a repository has after its last pull request, or in none yet.
@@ -86,6 +101,8 @@ pub(super) struct After {
 /// What publishing did in a repository.
 pub(super) enum Did {
     Opened(Box<Opened>),
+    /// It ends on its branch, which was pushed.
+    Pushed(String),
     /// It has no commit of its own to propose.
     Nothing,
     /// It is on no host Althar knows: its work stays on its branch.
@@ -151,6 +168,7 @@ fn repositories_of(
                 path: row.get::<_, String>(5)?.into(),
                 branch: row.get(6)?,
                 head: String::new(),
+                accepted: None,
                 base_commit: row.get(7)?,
                 base_ref: row.get(8)?,
                 binding_id: row.get(9)?,
@@ -192,7 +210,7 @@ fn several_failed(repository: &str, failed: ConnectorFailed, done: &[Published])
                 let (_, number) = opened.seen.called();
                 Some(format!("{} {number}", opened.seen.repository().join("/")))
             }
-            Did::Nothing | Did::Branch => None,
+            Did::Pushed(_) | Did::Nothing | Did::Branch => None,
         })
         .collect();
     let others = match open.len() {
@@ -268,7 +286,9 @@ impl Listening {
         // Its repositories' remotes as their clones have them now: one added since the repository was, too.
         refresh_remotes(&self.git, &self.ledger, device_id, task_id).await;
         // What the person's turns committed since the run ended waits for Ship, though Althar stopped before their end said so.
-        self.hold_before_push(task_id).await?;
+        if of.shipping.is_none() {
+            self.hold_before_push(task_id).await?;
+        }
         let (task, device) = (task_id.to_owned(), device_id.to_owned());
         let project = of.project_id.to_owned();
         let read = self.read(move |connection| {
@@ -292,7 +312,7 @@ impl Listening {
         }
         // Held for Ship, a worktree goes up only with Ship, after its review: nothing else publishes past the person's commits. A
         // change stacked on one held is held too, where it carries what waits there.
-        for row in &repositories {
+        for row in repositories.iter().filter(|_| of.shipping.is_none()) {
             if row.held || self.held_below(task_id, row).await? {
                 return Err(held());
             }
@@ -324,6 +344,13 @@ impl Listening {
         for row in repositories {
             let next = after.iter().find(|one| one.folder_id == row.folder_id);
             if of.again && next.is_none() {
+                continue;
+            }
+            // A Ship sends only what it was admitted for; and what goes to a pull request that is open went there already.
+            if let Some(sending) = of.shipping
+                && (sending.head_of(&row.folder_id).is_none()
+                    || self.goes_to_open(task_id, &row).await?)
+            {
                 continue;
             }
             let repository = row.name.clone();
@@ -365,6 +392,23 @@ impl Listening {
         Ok(done)
     }
 
+    /// Whether a repository's work goes to a pull request open from its branch.
+    async fn goes_to_open(&self, task_id: &str, row: &Row) -> Result<bool, Failed> {
+        let of = [&task_id.to_owned(), &row.folder_id, &row.branch].map(String::clone);
+        let open = self.read(move |connection| {
+            first(
+                connection,
+                "SELECT l.listening FROM repository_changes c
+            JOIN external_links l ON l.task_id = ?1 AND l.kind = 'change' AND l.url = c.pull_request_url
+            WHERE c.folder_id = ?2 AND c.branch = ?3 AND l.state = 'open'
+            ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1",
+                of,
+                |row| row.get(0),
+            )
+        });
+        Ok(open.await?.unwrap_or_default())
+    }
+
     /// Whether a worktree's branch has commits the person left out.
     async fn has_left_out(&self, row: &Row) -> Result<bool, Failed> {
         let (git, path) = (&self.git, row.path.as_path());
@@ -399,14 +443,20 @@ impl Listening {
             return Ok(Went::Done(Did::Nothing, Vec::new()));
         }
         // In the middle of a step of git's, its head is neither what the lead had nor what it is making.
-        if self.midway_of(&row.path).await?.is_some() {
-            return Err(no_change(OpenRefusal::Working, Vec::new()));
+        let pinned = (of.shipping).and_then(|sending| sending.head_of(&row.folder_id));
+        if pinned.is_none() {
+            if self.midway_of(&row.path).await?.is_some() {
+                return Err(no_change(OpenRefusal::Working, Vec::new()));
+            }
+            self.on_its_branch(&row.path, &row.branch).await?;
         }
-        self.on_its_branch(&row.path, &row.branch).await?;
         // One commit for all of it, read by the branch's name: its folder switched to another, or committed in, as it goes sends
         // nothing of that.
         let branch = format!("refs/heads/{}", row.branch);
         row.head = git.commit_of(&row.path, &branch).await?;
+        if let Some(pinned) = pinned {
+            row.accepted = Some(self.accepted(&row.path, &row.branch, pinned).await?);
+        }
         let named = git.named_remotes(&row.path, Which::Fetch).await;
         let named = named.unwrap_or_default();
         // A fork's branch goes to the fork, whatever else its clone's remotes name, unless the project sends it to the repository
@@ -454,7 +504,7 @@ impl Listening {
         if let Some(next) = &mut next {
             let mut commits = Vec::new();
             for commit in std::mem::take(&mut next.commits) {
-                if git.is_under(&row.path, &commit, &row.head).await {
+                if git.is_under(&row.path, &commit, row.end()).await {
                     commits.push(commit);
                 }
             }
@@ -477,12 +527,15 @@ impl Listening {
         let pictures = pictures.await?;
         let mut left = self.local.left_in(&row.folder_id, &row.path).await?;
         left.retain(|file| !handed_as(&pictures, &row.path, file));
-        let end = row.head.clone();
+        let end = row.end().to_owned();
         if !self.has_its_own(&row, &going, &into, &end).await? {
             return Ok(Went::Done(Did::Nothing, left));
         }
         let head = self.send(&row, &going, &end).await?;
         self.lead.host_moved(of.project_id);
+        if of.end == TaskEnd::None {
+            return Ok(Went::Done(Did::Pushed(row.branch), left));
+        }
         let opening = Opening {
             going: &going,
             next,

@@ -723,6 +723,34 @@ async fn settles_on_many_threads_only_once_a_loop_that_begins_has_said_what_wake
     assert_eq!(read(&handled), 1);
 }
 
+/// On threads of its own, a loop is between its round and the sleep after it, or a sleep and its round, as others look.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loop_on_a_timer_has_had_each_round_that_was_due_once_all_is_settled() {
+    const LOOKS: Duration = Duration::from_secs(30);
+    let (background, clock, scope) = registry();
+    let rounds = Arc::new(AtomicUsize::new(0));
+    background.every("looks", &scope, LOOKS, First::Interval, count(&rounds));
+    background.settled().await;
+    for round in 1..=5000 {
+        clock.advance(LOOKS).await;
+        background.settled().await;
+        assert_eq!(read(&rounds), round);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loop_may_itself_wait_for_the_rest_to_settle_between_its_rounds() {
+    let (background, _, scope) = registry();
+    let asks = background.clone();
+    let asked = background.run("asks", &scope, move |_| async move {
+        asks.settled().await;
+        tokio::task::yield_now().await;
+        asks.settled().await;
+    });
+    let over = tokio::time::timeout(Duration::from_secs(20), asked.join()).await;
+    assert!(over.is_ok());
+}
+
 #[tokio::test(start_paused = true)]
 async fn finishes_what_has_begun_as_its_scope_closes_but_not_for_ever_and_begins_nothing_after() {
     let (background, _, scope) = registry();

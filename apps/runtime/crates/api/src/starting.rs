@@ -7,7 +7,7 @@ use althar_kit::js;
 use althar_record::fields;
 use althar_rt_place::projects::tasks::{NewTask, Shelf};
 use althar_rt_read::tasks as listed;
-use althar_rt_read::thread::ends_as;
+use althar_rt_read::thread::end_of;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rt_workflow::plans::{On, Proposal, unplaced};
@@ -110,7 +110,7 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
     } else {
         let (project, task) = (given.project_id.clone(), task_id.clone());
         let end = (services.queries).read_cards(Lane::Interactive, move |connection, reading| {
-            ends_as(connection, reading, &project, &task)
+            end_of(connection, reading, (&project, &task))
         });
         end.await.map_err(read_failed(TAG))?
     };

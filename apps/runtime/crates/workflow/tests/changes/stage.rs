@@ -15,7 +15,7 @@ use althar_connectors::testing::{FakeCheck, FakePullRequest, FakeService, FakeSe
 use althar_domain::kinds;
 use althar_git::environment::Environment;
 use althar_git::{Git, Parts as GitParts};
-use althar_kit::background::AfterOpen;
+use althar_kit::background::{AfterOpen, Scope};
 use althar_kit::clock::SharedClock;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
@@ -197,6 +197,8 @@ impl MergeInCopy for NoCopies {
 
 pub struct Stage {
     pub home: Home,
+    /// What closes as Althar stops.
+    open: Arc<Scope>,
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
     pub changes: Changes,
@@ -230,9 +232,11 @@ impl Stage {
         });
         seed(&home, &change);
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
-        let (changes, line, queries) = begin(&home, &host, &lead).await;
+        let open = Arc::new(home.scope.child());
+        let (changes, line, queries) = begin(&home, &open, &host, &lead).await;
         Self {
             home,
+            open,
             host,
             lead,
             changes,
@@ -241,9 +245,12 @@ impl Stage {
         }
     }
 
-    /// Althar starts again.
+    /// Althar stops, and starts again.
     pub async fn starts_again(&mut self) {
-        (self.changes, self.line, self.queries) = begin(&self.home, &self.host, &self.lead).await;
+        self.open.close().await;
+        self.open = Arc::new(self.home.scope.child());
+        let begun = begin(&self.home, &self.open, &self.host, &self.lead);
+        (self.changes, self.line, self.queries) = begun.await;
         self.home.background.settled().await;
     }
 
@@ -333,6 +340,7 @@ pub fn quiet_git(clock: SharedClock) -> Git {
 
 async fn begin(
     home: &Home,
+    open: &Arc<Scope>,
     host: &Arc<FakeService>,
     lead: &Arc<Recorder>,
 ) -> (Changes, MergeLine, Queries) {
@@ -409,7 +417,7 @@ async fn begin(
         }),
         git: git.clone(),
         background: home.background.clone(),
-        scope: home.scope.clone(),
+        scope: open.clone(),
         after_open: AfterOpen::immediate(),
     })
     .await;
@@ -425,7 +433,7 @@ async fn begin(
         follow_ups: FollowUps::new(
             home.ledger.clone(),
             home.background.clone(),
-            home.scope.child(),
+            open.child(),
             launch_id.clone(),
         ),
         instance: instance.clone(),
@@ -436,8 +444,9 @@ async fn begin(
         models: Arc::new(|| Box::pin(async { Vec::new() })),
         local: Arc::new(local),
         background: home.background.clone(),
-        scope: home.scope.child(),
+        scope: open.child(),
         after_open: AfterOpen::immediate(),
+        says: Arc::new(|failed| failed.says()),
     });
     changes.reconcile().await;
     changes.begin();
@@ -452,7 +461,7 @@ async fn begin(
         changes: changes.clone(),
         hears: Arc::new(NobodyHears),
         background: home.background.clone(),
-        scope: home.scope.child(),
+        scope: open.child(),
         after_open: AfterOpen::immediate(),
     });
     home.background.settled().await;

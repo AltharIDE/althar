@@ -58,6 +58,14 @@ const squashMerge = (bare: string, branch: string) => {
   git(clone, 'push', '-q', 'origin', 'main')
 }
 
+/** Someone else commits to the task's branch on the host. */
+const pushedByHand = (bare: string) => {
+  const clone = mkdtempSync(join(tmpdir(), 'althar-other-'))
+  execFileSync('git', ['clone', '-q', '-b', BRANCH, bare, clone])
+  git(clone, '-c', 'user.name=Other', '-c', 'user.email=other@althar.test', 'commit', '-q', '--allow-empty', '-m', 'From elsewhere')
+  git(clone, 'push', '-q', 'origin', BRANCH)
+}
+
 /** Main moves on by two commits someone else made, fetched where the task works: a merge of it brings only main in. */
 const mainMovesOn = (bare: string, path: string) => {
   const clone = mkdtempSync(join(tmpdir(), 'althar-main-'))
@@ -77,10 +85,16 @@ const mainMovesOn = (bare: string, path: string) => {
 /** A repository on the fake GitHub, its lead committing as the person does. */
 const onGitHub = (more: Omit<Parameters<typeof makeFakeService>[0] & object, 'pushUrl'> = {}) => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare, ...more })
+  const github = makeFakeService({ pushUrl: () => bare, headOf: (number) => tipOf(bare, github, number), ...more })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
+}
+
+/** What a pull request's branch has on the host, as it says its head. */
+const tipOf = (bare: string, github: FakeService, number: number) => {
+  const source = github.changes[number - 1]?.source
+  return source === undefined ? null : git(bare, 'rev-parse', source)
 }
 
 /** Its required checks, by name, as the host says them; nothing else asked of a merge. */
@@ -509,6 +523,25 @@ describe('how far a Ship goes', () => {
       )
       assert.isUndefined((yield* header(task.threadId)).shipping)
       assert.isUndefined((yield* cards(task.projectId))[0]?.shipAt)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('to merge merges only the commit it shipped: one pushed there while it waits is said, and left to the person', () => {
+    const { working, bare, github } = onGitHub(requires('test'))
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.setChecks(1, [{ name: 'test', state: 'running' }])
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
+      // Someone else pushes to it, and its checks pass there.
+      pushedByHand(bare)
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.isTrue((yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged: ')))
     }).pipe(Effect.provide(withHost(github)))
   })
 
@@ -968,8 +1001,8 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
     }).pipe(Effect.provide(withHost(github)))
   })
 
-  it.live('sends what only brings main in as it is, then merges as its route goes', () => {
-    const { working, bare, github } = onGitHub()
+  it.live('sends what only brings main in with no review, then merges once its checks, run again, pass', () => {
+    const { working, bare, github } = onGitHub(requires('test'))
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working, '[coordinator:plan-no-review]')
@@ -977,13 +1010,18 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
       mainMovesOn(bare, task.path)
       git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'merge', '-q', '--no-edit', 'origin/main')
       yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
-      yield* ship(task.taskId, { review: false, far: 'merge' })
+      github.setChecks(1, [{ name: 'test', state: 'running' }])
+      yield* ship(task.taskId, { review: true, far: 'merge' })
       yield* wentUp(bare, task.path, pushed)
-      yield* until(
-        Effect.sync(() => github.merged.map((one) => one.number)),
-        (merged) => merged.length === 1,
+      yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
+      assert.lengthOf(github.merged, 0)
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
+      yield* shipped(task.taskId)
+      assert.deepStrictEqual(
+        github.merged.map((one) => one.number),
+        [1],
       )
-      assert.lengthOf(yield* shipRuns(task.taskId), 0)
+      assert.isFalse(yield* shipReviewed(task.taskId))
     }).pipe(Effect.provide(withHost(github)))
   })
 })

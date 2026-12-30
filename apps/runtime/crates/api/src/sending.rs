@@ -27,6 +27,7 @@ use serde::Serialize;
 
 use crate::Services;
 use crate::commanded::Commanded;
+use crate::goals::said_goal;
 use crate::sessions::session_failed;
 
 /// Whose words they are, as their connection was taken.
@@ -116,6 +117,9 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
     let thread_id = given.thread_id.as_str();
+    if said_goal(&asked).await.map_err(asked.failed())? {
+        return Ok(());
+    }
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let words = Words {

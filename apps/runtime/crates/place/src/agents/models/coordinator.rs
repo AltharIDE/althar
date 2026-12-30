@@ -1,11 +1,13 @@
 //! The same coordinator for conversation and permission judgments (packages/runtime/src/agents/models/coordinatorChoice.ts):
-//! its last choice here, else the last agent used, of those not turned off.
+//! what was last picked or used here, else the last agent used, of those not turned off.
 
 use althar_agents::registry::Agent;
 use althar_agents::sign_in::SignInStatus;
 use althar_record::Lane;
-use althar_rt_store::reads::first;
+use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
+use rusqlite::Connection;
+use serde::Deserialize;
 
 use super::preferences::{agents_off, blocked_models};
 use crate::agents::accounts::limits::Limits;
@@ -33,7 +35,49 @@ struct Last {
     effort: Option<String>,
 }
 
-const OF: &str = "SELECT agent_id, model, effort FROM provider_sessions WHERE thread_id = ?1
+/// What a fact of a session's says of who leads next.
+#[derive(Deserialize)]
+struct Said {
+    choice: Option<Choice>,
+    resolved: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Choice {
+    agent_id: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+/// What the person picked of a session it never took: one that ended in the middle of a turn, as Althar quit or crashed, ended
+/// before its pick. As it ran where the agent took it or wouldn't, or another session took the thread with it.
+fn picked_on(connection: &Connection, session_id: &str, ran: Last) -> Result<Last, ReadError> {
+    let facts = "SELECT payload FROM record_events WHERE aggregate_type = 'provider_session' AND aggregate_id = ?1
+        AND type = 'provider_session.lead_choice_changed' ORDER BY sequence DESC";
+    let facts = rows(connection, facts, [session_id], |row| {
+        row.get::<_, String>(0)
+    })?;
+    for fact in facts {
+        let Ok(said) = serde_json::from_str::<Said>(&fact) else {
+            break;
+        };
+        if said.resolved == Some(true) {
+            break;
+        }
+        if let Some(picked) = said.choice {
+            let own = Some(&ran).filter(|ran| ran.agent_id == picked.agent_id);
+            return Ok(Last {
+                model: picked.model.or_else(|| own?.model.clone()),
+                effort: picked.effort.or_else(|| own?.effort.clone()),
+                agent_id: picked.agent_id,
+            });
+        }
+    }
+    Ok(ran)
+}
+
+const OF: &str = "SELECT agent_id, model, effort, id FROM provider_sessions WHERE thread_id = ?1
     ORDER BY started_at DESC, rowid DESC LIMIT 1";
 const ANY: &str = "SELECT agent_id, model, effort FROM provider_sessions
     ORDER BY started_at DESC, rowid DESC LIMIT 1";
@@ -60,8 +104,9 @@ pub async fn suggested_coordinator(
                 effort: row.get(2)?,
             })
         };
-        let last = match first(connection, OF, [&thread], last)? {
-            Some(here) => Some(here),
+        let here = |row: &rusqlite::Row<'_>| Ok((last(row)?, row.get::<_, String>(3)?));
+        let last = match first(connection, OF, [&thread], here)? {
+            Some((ran, session_id)) => Some(picked_on(connection, &session_id, ran)?),
             None => first(connection, ANY, [], last)?,
         };
         Ok((thread, last, agents_off(connection)?))

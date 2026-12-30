@@ -5,8 +5,10 @@ pub mod admission;
 pub mod checkouts;
 mod person;
 pub mod record;
+mod retiring;
 mod stranded;
 pub mod untouched;
 
 pub use person::follow_person;
+pub(crate) use retiring::retire_run;
 pub use stranded::mend_stranded_ships;

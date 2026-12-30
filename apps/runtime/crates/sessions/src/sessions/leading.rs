@@ -17,6 +17,7 @@ use super::ports::{Route, Routing};
 use super::running::Running;
 use super::service::Sessions;
 use super::{Core, locked};
+use crate::goals::runnable_goal;
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::{StandIn, StandsInWhy, stand_in_of, when_back};
 
@@ -45,6 +46,8 @@ pub(super) struct Changing {
     pub after: Option<LeadChoice>,
     /// Only while none is to.
     pub only_if_none: bool,
+    /// Only while its goal is this one, by its number.
+    pub goal: Option<i64>,
     /// What was chosen, which ends a stand-in's standing in.
     pub choice: Option<LeadChoice>,
     /// The agent took the lead chosen, or refused it. Taken away for a takeover, it is neither yet.
@@ -130,6 +133,14 @@ impl Core {
             }
             if how.choice.is_none() && !how.resolved && stands == next.as_ref() {
                 return Ok(true);
+            }
+        }
+        if let Some(revision) = how.goal {
+            let thread_id = running.thread_id();
+            let goal = writing
+                .read(|connection| runnable_goal(connection, thread_id).map_err(ActError::from))?;
+            if goal.is_none_or(|goal| goal.revision != revision) {
+                return Ok(false);
             }
         }
         let id = running.session_id.as_str();

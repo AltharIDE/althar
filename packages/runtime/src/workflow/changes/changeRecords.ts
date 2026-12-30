@@ -371,6 +371,8 @@ export const RERUN_SHOWS = Duration.minutes(3)
 export const LANDING_EVERY = Duration.seconds(2)
 
 export const LANDING_TURNS = 30
+/** How many times a host that hasn't read Althar's last push yet is asked again, `LANDING_EVERY` apart. */
+export const CATCHES_UP = 10
 
 /** How long `push_tag` waits for the person before it returns, and the lead is told later: well within what agents wait for a tool. */
 export const TAG_ANSWERED_WITHIN = Duration.seconds(30)

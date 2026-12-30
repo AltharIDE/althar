@@ -17,7 +17,7 @@ const NOTICES: &str = "SELECT 1 FROM thread_items WHERE kind = 'notice'";
 
 /// No thread, while it is set.
 #[derive(Default)]
-struct None(AtomicBool);
+pub struct None(pub AtomicBool);
 
 impl MayRun for None {
     fn may_run<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), ActError>> {

@@ -186,6 +186,7 @@ pub struct Launched {
     pub agents: Arc<FakeAgents>,
     /// The agents' services, where the sessions have them for their agents (`Here`).
     pub services: Option<AgentServices>,
+    pub live: Live,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
     #[allow(dead_code, reason = "the coordinator's tests use it")]
@@ -343,6 +344,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         sessions: Sessions::open(parts).await.unwrap(),
         agents,
         services,
+        live,
         said,
         launch,
         follow_ups: ends,
@@ -449,6 +451,13 @@ impl Runtime {
         let background = &self.home.background;
         let within = tokio::time::timeout(Duration::from_secs(20), background.settled());
         assert!(within.await.is_ok(), "{:?}", background.running());
+    }
+
+    /// So long goes by. What wakes reads the record between its sleeps, so time goes on until all is settled: it may not
+    /// sleep again until after the clock has moved.
+    pub async fn goes_by(&self, by: Duration) {
+        self.home.clock.advance(by).await;
+        self.as_time_goes(self.settled()).await;
     }
 
     pub fn sessions(&self) -> &Sessions {

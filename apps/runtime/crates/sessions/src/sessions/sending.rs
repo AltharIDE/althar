@@ -144,6 +144,35 @@ pub struct Accepted {
     pub sequence: i64,
 }
 
+/// Withdraws an input that waits still, and that no turn has: whether it did.
+fn withdraw_input(
+    writing: &Writing<'_>,
+    project_id: &str,
+    input_id: &str,
+    by: (&str, Option<&str>),
+) -> Result<bool, ActError> {
+    let waiting: Option<i64> = writing.read(|connection| {
+        first(
+            connection,
+            "SELECT 1 FROM user_inputs u
+            WHERE u.id = ?1 AND u.state = 'queued'
+              AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
+                WHERE di.user_input_id = u.id AND d.state = 'pending')",
+            [input_id],
+            |row| row.get(0),
+        )
+        .map_err(ActError::from)
+    })?;
+    if waiting.is_none() {
+        return Ok(false);
+    }
+    let withdrawn = set!("user_inputs"; "state" => "withdrawn".to_owned());
+    let revision = writing.change(input_id, &withdrawn)?;
+    let kind = "user_input.withdrawn";
+    input_fact(writing, project_id, input_id, revision, kind, by)?;
+    Ok(true)
+}
+
 /// A fact of an input's.
 pub(super) fn input_fact(
     writing: &Writing<'_>,
@@ -531,29 +560,32 @@ impl Core {
         };
         let taken = self.ledger.write(None, move |writing| {
             writing.once(&envelope, Some(&project_id), || {
-                let waiting: Option<i64> = writing.read(|connection| {
-                    first(
-                        connection,
-                        "SELECT 1 FROM user_inputs u
-                        WHERE u.id = ?1 AND u.state = 'queued'
-                          AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-                            WHERE di.user_input_id = u.id AND d.state = 'pending')",
-                        [&input_id],
-                        |row| row.get(0),
-                    )
-                    .map_err(ActError::from)
-                })?;
-                if waiting.is_none() {
-                    return Err(ErrorCode::AlreadyDelivered.into());
+                let by = (
+                    envelope.actor_id.as_str(),
+                    Some(envelope.command_id.as_str()),
+                );
+                match withdraw_input(writing, &project_id, &input_id, by)? {
+                    true => Ok(()),
+                    false => Err(ErrorCode::AlreadyDelivered.into()),
                 }
-                let withdrawn = set!("user_inputs"; "state" => "withdrawn".to_owned());
-                let revision = writing.change(&input_id, &withdrawn)?;
-                let by = (envelope.actor_id.as_str(), Some(envelope.command_id.as_str()));
-                let kind = "user_input.withdrawn";
-                input_fact(writing, &project_id, &input_id, revision, kind, by)
             })
         });
         taken.await
+    }
+
+    /// Takes back what was said with something that didn't happen, whose answer gives it back to who said it.
+    pub(super) async fn unsay(&self, project_id: &str, input_id: &str) {
+        let (project, input) = (project_id.to_owned(), input_id.to_owned());
+        let system = self.instance.system_id.clone();
+        let taken: Result<bool, ActError> = self
+            .ledger
+            .write(None, move |writing| {
+                withdraw_input(writing, &project, &input, (&system, None))
+            })
+            .await;
+        if let Err(error) = taken {
+            tracing::warn!(%error, "Could not take back what was said with a switch that failed");
+        }
     }
 
     /// What Althar said to a thread that waits starts no turn of its own any more: it is read with the next one, whatever

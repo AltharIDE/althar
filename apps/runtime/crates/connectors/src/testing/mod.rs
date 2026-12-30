@@ -46,7 +46,7 @@ use crate::json::Num;
 use crate::model::{
     Account, Asked, ChangeRequest, ChangeWords, Check, CodeHost, Comment, HostCapabilities,
     Hosting, MERGE_REQUEST, MergeRules, PULL_REQUEST, Person, PictureUpload, Product, Repository,
-    RepositoryReach, TrackerCapabilities,
+    RepositoryReach, RequiredChecks, TrackerCapabilities,
 };
 use crate::products::{Adapter, product_info};
 use state::State;
@@ -183,10 +183,20 @@ impl CodeHost for FakeService {
         _repository: &'a Repository,
         change: &'a ChangeRequest,
     ) -> Option<Asked<'a, MergeRules>> {
-        let rules_of = self.options.rules_of.as_ref()?;
+        let required = self.lock().required.clone();
+        let required = required.map(|checks| MergeRules {
+            required_checks: RequiredChecks::Named(checks),
+            needs: Vec::new(),
+            can_bypass_queue: None,
+        });
+        let rules_of = self.options.rules_of.as_ref();
+        if required.is_none() && rules_of.is_none() {
+            return None;
+        }
         Some(Box::pin(async move {
             self.called("mergeRules").await?;
-            Ok(rules_of(state::number_of(change.number)))
+            let said = || rules_of.map(|of| of(state::number_of(change.number)));
+            Ok(required.or_else(said).expect("one of the two says"))
         }))
     }
 

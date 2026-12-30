@@ -660,7 +660,10 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const live = yield* sessions.running(threadId)
       const [session] = Option.isNone(live)
         ? []
-        : yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${live.value.sessionId}`
+        : yield* sql<{
+            model: string | null
+            effort: string | null
+          }>`SELECT model, effort FROM provider_sessions WHERE id = ${live.value.sessionId}`
       const currentModel = session?.model ?? (yield* limits.modelFor({ agentId, projectId: thread.projectId }))
       const out = Option.getOrNull(yield* accountId === null ? limits.out(agentId, thread.projectId) : limits.outAccount(accountId))
       const resetsAt = out?.resetsAt ?? null
@@ -697,6 +700,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
               threadId,
               agentId: next.agentId,
               ...(model === null ? {} : { model }),
+              // The same model on another account goes on at the effort picked for it, which another agent's may not have.
+              ...(next.agentId === agentId && model === currentModel && session?.effort != null ? { effort: session.effort } : {}),
               ...('accountId' in next ? { accountId: next.accountId } : {}),
               said: outWords({
                 from,

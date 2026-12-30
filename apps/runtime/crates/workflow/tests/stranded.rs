@@ -50,18 +50,19 @@ async fn the_ships_nothing_would_carry_on_end_or_go_on_as_the_typescript_has_the
 }
 
 #[tokio::test]
-async fn with_nothing_to_carry_it_on_one_that_would_go_on_is_left_as_it_is() {
+async fn with_no_agents_to_carry_it_on_only_one_at_its_publishing_goes_on() {
     for Vector {
         name,
         input,
         output,
     } in vectors("stranded.json")
     {
-        let ends = output.text().contains("has ended");
+        // Its publishing is Althar's own step, which goes on with no agent.
+        let mends = output.text().contains("has ended") || input.text().contains("publish");
         let home = Home::of(&input);
         let was = read(&home, &input).pretty();
         mend_stranded_ships(&home.ledger, &instance(), false).await;
         let now = read(&home, &input).pretty();
-        assert_eq!(now, if ends { output.pretty() } else { was }, "{name}");
+        assert_eq!(now, if mends { output.pretty() } else { was }, "{name}");
     }
 }

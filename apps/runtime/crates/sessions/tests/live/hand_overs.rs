@@ -150,6 +150,34 @@ async fn a_switch_that_fails_leaves_the_lead_working_with_what_was_picked_of_it(
     assert_eq!(runtime.sessions().summary(THREAD).unwrap().next_lead, None);
 }
 
+/// Its answer gives the words back to who said them: waiting in the thread too, they would go twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_with_a_switch_that_fails_waits_nowhere_and_goes_once_as_it_is_said_again() {
+    let runtime = led(&Arc::default()).await;
+    let refuses = "CREATE TRIGGER refuses BEFORE UPDATE OF state ON provider_sessions
+        WHEN NEW.state = 'active' AND NEW.agent_id = 'claude-code' BEGIN SELECT RAISE(ABORT, 'It is not to be'); END";
+    runtime.home.beside.execute_batch(refuses).unwrap();
+    let with_words = || Switch {
+        message: Some(message(THREAD, "Take it from here")),
+        ..to("claude-code")
+    };
+    let switched = runtime.sessions().switch_agent(with_words()).await;
+    assert!(switched.is_err());
+    runtime.settled().await;
+    let withdrawn = r#"["Take it from here","withdrawn",0]"#;
+    assert_eq!(runtime.rows(INPUTS), format!("[{withdrawn}]"));
+    let allows = "DROP TRIGGER refuses";
+    runtime.home.beside.execute_batch(allows).unwrap();
+    runtime.script.then("lead", json!([{ "say": "Mine now." }]));
+    let switched = runtime.sessions().switch_agent(with_words()).await;
+    switched.unwrap();
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    runtime.turns(2).await;
+    let delivered = r#"["Take it from here","delivered",0]"#;
+    assert_eq!(runtime.rows(INPUTS), format!("[{withdrawn},{delivered}]"));
+    assert_eq!(runtime.asked_with(1, "Take it from here"), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_as_another_takes_over_stops_both() {
     let runtime = led(&Arc::default()).await;

@@ -16,6 +16,7 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
+use althar_rt_api::errors::change_said;
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
@@ -41,6 +42,7 @@ use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
+use althar_rt_sessions::stalls::{StallOptions, StallParts, Stalls};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
@@ -67,7 +69,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
-use crate::running::LEADS_RUN;
+use crate::running::{LEADS_RUN, NoSteps};
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -349,6 +351,16 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let watched = StallParts {
+            live: live.clone(),
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+            sessions: Arc::new(sessions.clone()),
+            steps: Arc::new(NoSteps),
+        };
+        Stalls::watch(watched, StallOptions::default());
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),
@@ -478,6 +490,7 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+            says: Arc::new(change_said),
         });
         changes.reconcile().await;
         changes.begin();
@@ -497,13 +510,15 @@ impl Runtime {
             after_open: after_open.clone(),
         });
         merge_line.begin();
-        // No runtime here carries a Ship's steps on yet: one that would go on is left for one that does.
+        // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
         mend_stranded_ships(&ledger, &launch.instance, false).await;
+        changes.carry_ships_on(launch.after_crash);
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
+        sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let services = Services {
             queries,

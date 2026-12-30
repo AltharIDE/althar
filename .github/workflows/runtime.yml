@@ -203,9 +203,11 @@ jobs:
       - run: cargo clippy --locked $CRATES --all-targets -- -D warnings
       # Every crate's tests, though one fails: what differs on a system is said in one run.
       - run: cargo test --locked --no-fail-fast $CRATES
-      # The conformance harness's hold on it, which a build for people doesn't have.
-      - run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
-      - run: cargo test --locked --no-fail-fast -p althar-runtime --features althar-runtime/testing
+      # The conformance harness's hold on it, which a build for people doesn't have. Run too where a test above failed.
+      - if: success() || failure()
+        run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
+      - if: success() || failure()
+        run: cargo test --locked --no-fail-fast -p althar-runtime --features althar-runtime/testing
 
   together:
     name: Runtime in Rust, with the TypeScript
@@ -289,7 +291,7 @@ jobs:
   again:
     name: Runtimes compared again
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2

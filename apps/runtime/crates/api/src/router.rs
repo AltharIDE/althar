@@ -20,8 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, changes, connections, devices, folders, home, keeps, launches, live_lane,
-    marks, models, places, plans, presets, previews, projects, repositories,
+    Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
+    live_lane, marks, models, places, plans, presets, previews, projects, repositories,
     rules as project_rules, runs, search, sending, sessions, settings, skills, starting,
     task_folders, tasks, terminals, threads, tools, workspace,
 };
@@ -265,6 +265,9 @@ served! {
     command MarkReady => changes::mark_ready;
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;
+    command Ship => changes::ship;
+    command RouteShip => changes::route_ship;
+    command AnswerStuck => changes::answer_stuck;
     command Merge => changes::merge;
     command MergeHere => changes::merge_here;
     command MergeWhenGreen => changes::merge_when_green;
@@ -349,6 +352,8 @@ served! {
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;
+    command UndoTurn gives("prompt", "restored", "messages", "text", "links", "pictures", "files") => sessions::undo_turn;
+    command SetThreadGoal gives("revision", "objective", "status", "rounds", "roundLimit", "progress", "detail", "waiting", "setBy") => goals::set_thread_goal;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command Answer => sessions::answer;

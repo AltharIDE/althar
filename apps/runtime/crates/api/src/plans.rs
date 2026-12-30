@@ -4,7 +4,7 @@
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_place::policy::revisions::Reviser;
-use althar_rt_read::thread::ends_as;
+use althar_rt_read::thread::end_of;
 use althar_rt_store::Lane;
 use althar_rt_store::reads::first;
 use althar_rt_workflow::plans::{Choice, On, Reshaped};
@@ -79,7 +79,7 @@ pub async fn apply_preset(asked: Commanded<ApplyPresetPayload>) -> Answered<Stri
             let of: Option<(String, String)> = first(connection, of, [&plan_id], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
-            of.map(|(project, task)| ends_as(connection, reading, &project, &task))
+            of.map(|(project, task)| end_of(connection, reading, (&project, &task)))
                 .transpose()
         });
     let end = end.await.map_err(read_failed("ApplyPreset"))?;

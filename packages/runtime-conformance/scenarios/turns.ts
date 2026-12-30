@@ -44,6 +44,20 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'an undo of a coordinator’s turn, and of a message that isn’t there, refused',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'They still are.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      { call: 'UndoTurn', with: { itemId: '$last.said' }, refused: true },
+      { call: 'UndoTurn', with: { itemId: 'item_missing' }, refused: true },
+      said('Are they still?'),
+      goesBy,
+    ],
+  },
+  {
     name: 'what is said while an agent works, queued, taken back and said now',
     seed: 'opened',
     turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }, { say: 'And the tests.' }], [{ say: 'Rounded.' }]] },
@@ -218,6 +232,29 @@ export const turns: ReadonlyArray<Scenario> = [
       { call: 'CompactContext', with: { threadId: coordinator } },
       goesBy,
     ],
+  },
+  {
+    name: 'a coordinator let go of as it rests, which starts again on what is said next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'They still are.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      { do: 'advance', ms: 29 * 60_000 },
+      { call: 'GetHome' },
+      { do: 'advance', ms: 3 * 60_000 },
+      { call: 'GetHome' },
+      said('Are they still?'),
+      goesBy,
+    ],
+  },
+  {
+    name: 'a coordinator that shows no sign of work, told to carry on',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }], [{ say: 'They are in cents.' }]] },
+    // Looked at as time goes: a clock moved on at once reads as a computer that slept, when nothing stalls.
+    steps: [...opened, said('What are amounts in?'), works, ...Array.from({ length: 11 }, () => works), goesBy, { call: 'GetHome' }],
   },
   {
     name: 'a command a coordinator leaves running past its turn, which goes with its session',
