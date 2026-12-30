@@ -186,6 +186,7 @@ impl Inner {
             project_id: project,
             agent,
             order,
+            how: None,
             since: since.unwrap_or(now),
             session_id: Some(asked.session_id.clone()),
         };

@@ -39,6 +39,11 @@ impl Waiting {
         })
     }
 
+    /// Whether it goes on as the person answered.
+    pub fn is_answered(&self) -> bool {
+        matches!(self.how(), "answered" | "handed")
+    }
+
     /// How it starts: afresh, resumed, answered, and so on.
     pub fn how(&self) -> &str {
         self.place.text_of("how").unwrap_or_default()

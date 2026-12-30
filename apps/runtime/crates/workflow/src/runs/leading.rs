@@ -10,7 +10,7 @@ use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
 use althar_record::{fields, set};
 use althar_rt_place::agents::accounts::limits::Choice;
-use althar_rt_read::standing::line::queue::{Order, Waiter, Waits};
+use althar_rt_read::standing::line::queue::{Waiter, Waits};
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
@@ -23,6 +23,7 @@ use super::admission::Attempt;
 use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
 use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
+use super::resuming::{Failing, Resuming};
 use super::service::{Inner, Runs};
 use super::steps::Started;
 use super::stuck_info::{On, StepKind, StuckInfo};
@@ -434,11 +435,11 @@ impl Inner {
             let Some(step) = still else {
                 return Ok(None);
             };
-            if !matches!(step.waiting.how(), "start" | "answered") {
+            if !can_start(step.waiting.how()) {
                 return Err(ActError::owed("carrying on a step that waited for a place"));
             }
             // What the person answered stays with it until its agent has started: a start that fails loses none of it.
-            let forgets = step.waiting.how() != "answered";
+            let forgets = !step.waiting.is_answered();
             let admitted = Move {
                 to: NodeAttemptState::Admitted,
                 set: set!("node_attempts";
@@ -468,7 +469,11 @@ impl Inner {
             return Ok(());
         };
         self.touch(&step.run.task).await;
-        if step.waiting.how() == "answered" {
+        if step.waiting.how() == "reset" {
+            drop(turn);
+            return self.resumes_placed(&step).await;
+        }
+        if step.waiting.is_answered() {
             drop(turn);
             let waited = (&step.waiting.place, step.waiting.since.as_str());
             let carried = self.carries_on_answered(&step.run, &step.attempt.id, waited);
@@ -482,6 +487,29 @@ impl Inner {
         }
         drop(turn);
         self.leads_first(&step.run, &step.attempt, picked).await
+    }
+}
+
+/// Whether a step that starts so is started here yet.
+fn can_start(how: &str) -> bool {
+    matches!(how, "start" | "answered" | "handed" | "reset")
+}
+
+impl Inner {
+    /// Resumes a step that waited for a place after its reset, on who it was held for.
+    async fn resumes_placed(&self, step: &Placed) -> Result<(), ActError> {
+        let place = &step.waiting.place;
+        let text = |name: &str| place.text_of(name).map(str::to_owned);
+        let held = Resuming {
+            attempt_id: step.attempt.id.clone(),
+            step: StepKind::of(&step.key).unwrap_or(StepKind::Implement),
+            round: step.iteration,
+            agent_id: text("agentId").unwrap_or_default(),
+            account_id: text("accountId"),
+            model: text("model"),
+        };
+        let failing = place.get("connection").map(Failing::read);
+        self.resumes(&step.run, &held, (failing, true)).await
     }
 }
 
@@ -523,9 +551,10 @@ fn still_waits(
 }
 
 impl Starts for Called {
-    /// A plan's first step, or one the person answered for: carrying on one a restart or a limit left comes with recovery.
+    /// A plan's first step, one the person answered for, or one back from a limit: carrying on one a restart left comes with
+    /// recovery, and a review with the reviews.
     fn takes(&self, waiter: &Waiter) -> bool {
-        matches!(waiter.order, Order::New | Order::Person)
+        !waiter.agent.review && waiter.how.as_deref().is_some_and(can_start)
     }
 
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {

@@ -63,6 +63,8 @@ pub struct Waiter {
     pub project_id: String,
     pub agent: Agent,
     pub order: Order,
+    /// How a step starts once it has its place, where it is one.
+    pub how: Option<String>,
     pub since: String,
     /// The session that waits to give a turn, which only what runs here knows: none for one a restart left on its thread.
     pub session_id: Option<String>,
@@ -128,6 +130,7 @@ fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, R
     rows(connection, &sql, [project], |row| {
         let kind: String = row.get(0)?;
         let kept: Option<String> = row.get(4)?;
+        let mut starts = None;
         let (waits, order, since) = match kind.as_str() {
             "step" => {
                 let (how, since) = waiting(kept.as_deref());
@@ -136,6 +139,7 @@ fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, R
                     "resume" | "answered" => Order::Person,
                     _ => Order::Underway,
                 };
+                starts = Some(how);
                 // One that says no since waits from now: behind all that do.
                 (Waits::Step, order, since.or_else(|| Some(LAST.to_owned())))
             }
@@ -168,6 +172,7 @@ fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, R
             id,
             project_id: row.get(6)?,
             order,
+            how: starts,
             since: since.unwrap_or_default(),
             session_id: None,
         })

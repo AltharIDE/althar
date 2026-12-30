@@ -3,7 +3,7 @@
 //! person said waiting for it, and gives it back once the one it stands in for has usage again; otherwise what they said
 //! waits for the reset, over a restart too. A task's lead is its run's, which isn't here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use althar_kit::background::{Background, Loop, Queue, Scope};
@@ -18,6 +18,7 @@ use althar_rt_sessions::input::waiting::stopped;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
 use althar_rt_sessions::sessions::{Asked, Sessions};
+use althar_rt_store::backoff::Backoff;
 use althar_rt_store::follow_ups::{End, EndKind, FollowUps, TurnEnd};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
@@ -113,11 +114,11 @@ fn waiting(connection: &Connection) -> Result<Vec<Waiting>, ReadError> {
     })
 }
 
-/// The coordinators' sessions that were started standing in for another lead, with their threads.
+/// The coordinators' and the tasks' leads that were started standing in for another, with their threads.
 fn standing(connection: &Connection) -> Result<Vec<(String, String)>, ReadError> {
     rows(
         connection,
-        "SELECT s.thread_id, s.id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id AND t.kind = 'coordinator'
+        "SELECT s.thread_id, s.id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id AND t.kind IN ('coordinator', 'task')
         WHERE s.state IN ('active', 'waiting_approval')
           AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
             AND f.type = 'provider_session.starting' AND json_extract(f.payload, '$.standsIn') IS NOT NULL)
@@ -157,21 +158,7 @@ const NOT_YET_BACK: i64 = 30_000;
 struct Tried {
     /// The turns whose waiting message was given this launch: one that fails again waits for its own reset.
     given: HashSet<String>,
-    /// What failed, with how often, and until when it isn't tried again.
-    failed: HashMap<String, (u32, i64)>,
-}
-
-impl Tried {
-    fn not_before(&self, key: &str) -> i64 {
-        self.failed.get(key).map_or(0, |(_, until)| *until)
-    }
-
-    /// It failed: ten seconds before the next try, then twice as long each time, up to ten minutes.
-    fn failed(&mut self, key: &str, now: i64) {
-        let (times, until) = self.failed.entry(key.to_owned()).or_default();
-        *until = now + (10_000 << (*times).min(6)).min(600_000);
-        *times += 1;
-    }
+    failed: Backoff,
 }
 
 impl OutOfUsage {
@@ -495,10 +482,10 @@ impl OutOfUsage {
             };
             due.extend(at.map(|at| (at, back)));
         }
-        let waits = |key: &String| due.iter().any(|(_, due)| due.key() == key);
-        tried.failed.retain(|key, _| waits(key));
+        let waits = |key: &str| due.iter().any(|(_, due)| due.key() == key);
+        tried.failed.keeps(waits);
         let after = due.into_iter().map(|(at, due)| {
-            let at = at.max(tried.not_before(due.key()));
+            let at = at.max(tried.failed.not_before(due.key()));
             (at, due)
         });
         Ok(after.min_by_key(|(at, _)| *at))
@@ -522,16 +509,16 @@ impl OutOfUsage {
         };
         match done {
             Ok(true) => {
-                tried.failed.remove(&key);
+                tried.failed.passed(&key);
             }
             // It couldn't be queued back just now, as it was being handed over, or stopping.
             Ok(false) => {
                 let again = self.now() + NOT_YET_BACK;
-                tried.failed.insert(key, (0, again));
+                tried.failed.rests(&key, again);
             }
             Err(error) => {
                 tracing::warn!(%error, "What waited for usage couldn't go on");
-                tried.failed(&key, self.now());
+                tried.failed.failed(&key, self.now());
             }
         }
     }

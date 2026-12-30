@@ -96,13 +96,19 @@ says whether the computer is online; the harness sets it, and what the computer 
    usage limit does as it starts. Done: a run's first step is given its place and its lead started, on another agent where its own is off or
    out of usage, held for the checkout or a reset, or left to the person. `LEADS_RUN` is on, and `MayRun` lets a task's lead run. Left of it:
    a usage limit met in the middle of a turn, and a lost connection. The TypeScript's `issues.started`, which moves a task's issue along as its
-   run starts, comes with trackers' own parts.
+   run starts, comes with trackers' own parts. A step whose run was never given a place is placed before it is carried on. A checkout is the
+   task's only while it is on the task's branch, and giving it back is written before anything of git is done.
+   What waits goes on once it can (`runs/{holding,resuming}.rs`): a step held for a reset, or on a cause on this computer another task's card asks
+   about, and a card about such a cause once the disk shows it gone. A step held for the connection, or for something outside, comes with 3 and 4.
 3. `runs/{ends,stuck,reminding}.rs`: what follows a turn or a session that ended without a report, and what the person is asked.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
    `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/shipping.rs`).
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
-   `AnswerStuck` but a Ship's, which `changes/ship` has; then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
+   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck` and `AnswerCheckout`. What the person answers stays with its step
+   until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
+   picked. A step that waits for a place as a restart or a stop left it gets none until (c), and `AbandonTask` of a task under way comes with
+   `StopTask`. Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
 
 Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.

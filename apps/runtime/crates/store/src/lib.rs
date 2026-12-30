@@ -7,6 +7,7 @@
 
 pub mod acts;
 pub mod artifacts;
+pub mod backoff;
 pub mod canvas_comments;
 pub mod cards;
 pub mod chat_view;

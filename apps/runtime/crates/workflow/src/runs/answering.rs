@@ -65,8 +65,8 @@ pub struct Answering {
     pub envelope: Envelope,
     pub attention_id: String,
     pub said: StuckSaid,
-    /// Whose words a note is, to the agent that reads it.
-    pub sender: Sender,
+    /// Whose words a note is, to the agent that reads it; none where Althar answers.
+    pub sender: Option<Sender>,
     /// What kind of client gave it, for the decision.
     pub from: DecidedFrom,
 }
@@ -231,7 +231,7 @@ impl Runs {
             }
             StuckSaid::Goes(answer) => answer,
         };
-        let carrying = Carrying::of(answer, answering.envelope, Some(answering.sender));
+        let carrying = Carrying::of(answer, answering.envelope, answering.sender);
         let carried = inner.carries_on_placed(&run, attempt, &call.info, carrying);
         let Err(error) = carried.await else {
             return Ok(());

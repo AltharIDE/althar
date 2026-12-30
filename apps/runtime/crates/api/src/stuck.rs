@@ -61,7 +61,7 @@ pub async fn answer_stuck(asked: Commanded<AnswerStuckPayload>) -> Answered<()> 
         envelope,
         attention_id: id,
         said,
-        sender: sending::sender(&asked.caller.identity),
+        sender: Some(sending::sender(&asked.caller.identity)),
     };
     let answered = services.runs.answer_stuck(answering).await;
     answered.map_err(session_failed(services, asked.caller.rules.tag))
