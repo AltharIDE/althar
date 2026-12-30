@@ -289,7 +289,10 @@ impl Listening {
             return Ok(why);
         }
         let onto = of.onto();
-        if onto == of.on.repository.default_branch || Some(onto) == seen.target() {
+        if seen.is("guarded")
+            || onto == of.on.repository.default_branch
+            || Some(onto) == seen.target()
+        {
             return Ok(Some(format!("{name} is from {onto}")));
         }
         let there = tip.or(seen.head_sha());
@@ -327,6 +330,11 @@ impl Listening {
                 if matches!(**code, ErrorCode::ChangedSinceSeen { .. }) =>
             {
                 return "The branch moved as Althar pushed".to_owned();
+            }
+            // One only the person pushes to.
+            Failed::Refused(why) => {
+                let why = why.strip_prefix("Nothing went up: ").unwrap_or(why);
+                return why.strip_suffix('.').unwrap_or(why).to_owned();
             }
             // One Althar can't name is said by git's first line, as the card has no Details.
             Failed::Push(refused) if refused.why == PushRefusal::Failed => {

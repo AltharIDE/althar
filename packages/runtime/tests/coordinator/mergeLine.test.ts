@@ -1755,6 +1755,25 @@ describe('the coordinator merging through the host’s own queue', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
+  it.live('one from its repository’s default branch is never brought up to date there: it steps out of line, said once', () => {
+    const { service } = host()
+    service.addRepository(['meridian', 'api'], 'develop')
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const access = yield* opened(working)
+      const release = { path: ['meridian', 'api'], title: 'Release it', author: 'you', source: 'develop', target: 'main' }
+      const number = service.addPullRequest(release).number
+      service.writeTo('main')
+      const message = yield* turn(access, 'person')
+      yield* merge(access, { pull_request: `#${number}`, head: `head-${number}`, message })
+      yield* sweep(access)
+      yield* sweep(access)
+      assert.deepStrictEqual(service.updated, [])
+      const said = (yield* news(access)).filter((body) => body.includes('from develop, its repository’s default branch'))
+      assert.strictEqual(said.length, 1)
+    }).pipe(Effect.provide(layer(service)))
+  })
+
   it.live('GitHub can’t find the branch to update: it steps out of line, said to its lead once', () => {
     const { service, pull } = host()
     const { working } = hosted(['meridian', 'api'])

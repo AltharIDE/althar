@@ -11,7 +11,7 @@ use althar_connectors::json::Num;
 use althar_connectors::model::{CheckState, LeftQueue, Product};
 use althar_connectors::products::info_of;
 use althar_connectors::testing::{
-    FakeCheck, FakeFailure, FakePullRequest, FakeServiceOptions, MergedHow,
+    FakeCheck, FakeFailure, FakeListing, FakePullRequest, FakeServiceOptions, MergedHow,
 };
 use althar_rt_read::board::board;
 use althar_rt_store::Lane;
@@ -700,6 +700,28 @@ async fn the_next_in_line_waits_for_the_first_to_land_then_starts_from_the_branc
     line.unpress(behind, None).await.unwrap();
     on.settled().await;
     assert_eq!(on.errands(), ["done ", "done "]);
+}
+
+#[tokio::test]
+async fn one_from_its_repository_s_default_branch_is_never_brought_up_to_date_there() {
+    let on = Lined::new().await;
+    let (host, listing) = (&on.stage.host, FakeListing::default());
+    host.add_repository_as(&["meridian", "api"], "althar/round-up", listing);
+    host.write_to("main", None);
+    on.press("one").await;
+    on.checks_are(CheckState::Passed);
+    on.sweep().await;
+    on.sweep().await;
+    assert!(host.branches_updated().is_empty());
+    assert_eq!(on.merged(), []);
+    let expected = back(
+        "Not merged: it can’t be brought up to date with main.",
+        "one",
+    );
+    assert_eq!(on.shown().await, expected);
+    let noted = "SELECT payload ->> '$.reason' FROM observations WHERE payload ->> '$.reason' LIKE 'it is from%'";
+    let why = "it is from althar/round-up, its repository’s default branch, which only the person pushes to";
+    assert_eq!(on.stage.one::<String>(noted), why);
 }
 
 #[tokio::test]

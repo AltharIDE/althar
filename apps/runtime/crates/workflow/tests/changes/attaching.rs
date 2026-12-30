@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use althar_connectors::errors::Reason;
-use althar_connectors::testing::{FakeFailure, FakePullRequest};
+use althar_connectors::testing::{FakeFailure, FakeListing, FakePullRequest};
 use althar_kit::errors::{AttachRefusedWhy as Why, ErrorCode, PushRefusal};
 use althar_rt_store::ActError;
 use althar_rt_store::plan_parameters::TaskEnd;
@@ -20,11 +20,11 @@ use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
 /// Someone else's branch, and pull request #2 is from it.
-const THEIRS: &str = "colleague/retry";
-const LISTENED: &str = "SELECT key || ' ' || listening FROM external_links ORDER BY key";
+pub const THEIRS: &str = "colleague/retry";
+pub const LISTENED: &str = "SELECT key || ' ' || listening FROM external_links ORDER BY key";
 const BASE: &str = "SELECT base_commit FROM folders ORDER BY id LIMIT 1";
 
-async fn attaches(on: &Ready, asked: &str, start: bool) -> Result<Attached, Failed> {
+pub async fn attaches(on: &Ready, asked: &str, start: bool) -> Result<Attached, Failed> {
     let changes = &on.stage.changes;
     let asked = asked.to_owned();
     let attached = changes
@@ -34,14 +34,14 @@ async fn attaches(on: &Ready, asked: &str, start: bool) -> Result<Attached, Fail
     attached
 }
 
-async fn refused(on: &Ready, asked: &str, start: bool) -> ErrorCode {
+pub async fn refused(on: &Ready, asked: &str, start: bool) -> ErrorCode {
     match attaches(on, asked, start).await.unwrap_err() {
         Failed::Act(ActError::Refused(code)) => *code,
         other => panic!("another refusal: {other:?}"),
     }
 }
 
-async fn why(on: &Ready, asked: &str, start: bool) -> Why {
+pub async fn why(on: &Ready, asked: &str, start: bool) -> Why {
     match refused(on, asked, start).await {
         ErrorCode::AttachRefused { why, .. } => why,
         other => panic!("another refusal: {other:?}"),
@@ -49,7 +49,7 @@ async fn why(on: &Ready, asked: &str, start: bool) -> Why {
 }
 
 /// Someone commits to their branch of the host's repository, giving its head.
-fn they_commit(on: &Ready, file: &str, words: &str) -> String {
+pub fn they_commit(on: &Ready, file: &str, words: &str) -> String {
     let theirs = on.root.path().join("theirs");
     if !theirs.exists() {
         git(on.root.path(), &["clone", "-q", "remote.git", "theirs"]);
@@ -61,7 +61,7 @@ fn they_commit(on: &Ready, file: &str, words: &str) -> String {
 }
 
 /// A task with a commit of its own on its branch, and #2 open, which it follows nothing of yet.
-async fn beside() -> Ready {
+pub async fn beside() -> Ready {
     let on = Ready::hosted(|options| {
         let kept = options.push_url.clone().unwrap();
         options.head_of = Some(Arc::new(move |number| {
@@ -81,7 +81,7 @@ async fn beside() -> Ready {
     on
 }
 
-fn theirs_from(source: &str) -> FakePullRequest {
+pub fn theirs_from(source: &str) -> FakePullRequest {
     FakePullRequest {
         path: vec!["meridian".to_owned(), "api".to_owned()],
         title: "Retry twice".to_owned(),
@@ -95,7 +95,7 @@ fn url_of(on: &Ready, number: usize) -> String {
     on.stage.host.changes()[number - 1].url.clone()
 }
 
-fn on_branch(work: &Path) -> String {
+pub fn on_branch(work: &Path) -> String {
     git(work, &["symbolic-ref", "--short", "HEAD"])
 }
 
@@ -467,4 +467,81 @@ async fn a_run_stopped_as_it_ends_sends_nothing() {
     on.stage.run("UPDATE node_attempts SET state = 'cancelled'");
     ends(&on, TaskEnd::Draft).await.unwrap_err();
     assert_eq!(on.there(THEIRS), theirs);
+}
+
+/// A task attached to #2 as it goes from its repository's default branch, or one protected once the task follows it.
+async fn from_a_shared_branch(protected: bool) -> Ready {
+    let on = beside().await;
+    if !protected {
+        let (path, listing) = (["meridian", "api"], FakeListing::default());
+        on.stage.host.add_repository_as(&path, THEIRS, listing);
+    }
+    let on = at_its_end_on(on, "2").await;
+    if protected {
+        on.stage.host.protect(THEIRS);
+    }
+    on
+}
+
+const ONLY_THEIRS: &str = "Nothing went up: PR #2 is from colleague/retry, a default or protected branch, so its commits are yours to push.";
+
+#[tokio::test]
+async fn nothing_goes_onto_a_branch_others_build_on_but_by_the_person_s_push() {
+    for protected in [false, true] {
+        let on = from_a_shared_branch(protected).await;
+        let (before, ours) = (on.there(THEIRS), head(&on.work, "HEAD"));
+        match ends(&on, TaskEnd::Draft).await {
+            Err(Failed::Refused(why)) => assert_eq!(why, ONLY_THEIRS),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(on.there(THEIRS), before);
+        // Nor by a Ship of what was held before: nothing of it waits for one any more, and it is kept as the person's.
+        on.stage
+            .run("UPDATE runs SET state = 'succeeded', ended_at = '2026-11-02T08:00:00.000Z'");
+        on.holds();
+        on.stage
+            .run("UPDATE external_links SET listening = 1, snapshot = json_remove(snapshot, '$.guarded')");
+        on.ship("push").await.unwrap();
+        on.stage.home.background.settled().await;
+        assert_eq!(on.there(THEIRS), before);
+        let held = "SELECT count(*) FROM folders WHERE held_at IS NOT NULL";
+        assert_eq!(on.stage.one::<i64>(held), 0);
+        let guarded = "SELECT snapshot ->> '$.guarded' FROM external_links";
+        assert_eq!(on.stage.one::<i64>(guarded), 1);
+        let link = url_of(&on, 2);
+        let pushed = on
+            .stage
+            .changes
+            .push(person(), TASK.to_owned(), ours.clone(), Some(link));
+        pushed.await.unwrap();
+        assert_eq!(on.there(THEIRS), ours);
+    }
+}
+
+#[tokio::test]
+async fn a_fork_s_own_default_branch_is_what_was_offered_and_a_protected_one_of_it_isn_t() {
+    for protected in [false, true] {
+        let on = beside_a_fork().await;
+        let (fork, listing) = (["you", "api"], FakeListing::default());
+        on.stage.host.add_repository_as(&fork, THEIRS, listing);
+        git(&on.work, &["remote", "rename", "origin", "upstream"]);
+        let origin = "https://github.com/you/api.git";
+        git(&on.work, &["remote", "add", "origin", origin]);
+        on.stage
+            .run("UPDATE repository_bindings SET change_target = 'upstream'");
+        let on = at_its_end_on(on, "3").await;
+        if protected {
+            on.stage.host.protect(THEIRS);
+        }
+        let there = || head(&on.root.path().join("fork.git"), THEIRS);
+        let before = there();
+        match (ends(&on, TaskEnd::Draft).await, protected) {
+            (Ok(_), false) => assert_eq!(there(), head(&on.work, "HEAD")),
+            (Err(Failed::Refused(why)), true) => {
+                assert_eq!(why, ONLY_THEIRS.replace("#2", "#3"));
+                assert_eq!(there(), before);
+            }
+            (other, _) => panic!("{protected}: {other:?}"),
+        }
+    }
 }

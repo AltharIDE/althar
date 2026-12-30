@@ -481,6 +481,12 @@ export class Reviews extends Context.Service<
        * one closed without merging, which has nothing to read.
        */
       readonly afterMerge?: boolean
+      /** What else must hold of its task as it is made, in the transaction that makes it, as a task's own (`Projects.createTask`). */
+      readonly also?: (made: {
+        readonly taskId: string
+        readonly slug: string
+        readonly title: string
+      }) => Effect.Effect<void, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     }): Effect.Effect<Started, unknown>
     /**
      * Starts a review task's lead, once its plan starts: told to review the
@@ -827,6 +833,7 @@ export class Reviews extends Context.Service<
                 yield* postCard(input.projectId, taskId)
                 // Found by the pull request it reviews, as by its title.
                 yield* indexTask(taskId)
+                if (input.also !== undefined) yield* input.also({ taskId, slug, title: pull.title })
                 return { taskId, slug, threadId, folderId, path }
               }),
             })

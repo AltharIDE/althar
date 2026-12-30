@@ -66,6 +66,16 @@ impl Line {
             let noted = self.note(project_id, entry.step(), "cannot", id, said);
             noted.await.map(drop)
         };
+        // One from its repository's default branch, as develop into main: a merge there is the person's to push.
+        let source = seen.change.source.as_str();
+        if matches!(&seen.change.head_repository, None | Some(None))
+            && source == repository.default_branch
+        {
+            let why = format!(
+                "it is from {source}, its repository’s default branch, which only the person pushes to"
+            );
+            return cannot(&why, false).await;
+        }
         // At the head read: a push meanwhile is never merged unseen.
         let updated = match host.update_branch(repository, &seen.change, from).await {
             Ok(updated) => updated,

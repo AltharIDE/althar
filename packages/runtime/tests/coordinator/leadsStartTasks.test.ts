@@ -8,6 +8,9 @@ import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import { timestamp } from '../../src/store/records/records'
 import * as Runtime from '../../src/runtime'
+import type { PlanStep } from '../../src/store/plans/parameters'
+import { Instance } from '../../src/store/instance/instance'
+import { Plans } from '../../src/workflow/plans/plans'
 import { Sessions } from '../../src/sessions/sessions'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { callTool, items, notices, repository, runtime } from '../support/support'
@@ -192,6 +195,77 @@ describe('a lead starting tasks', () => {
       const [{ count } = { count: 0 }] = yield* sql<{ count: number }>`
         SELECT count(*) AS count FROM tasks WHERE parent_task_id = ${p.task.taskId}`
       assert.strictEqual(count, LEAD_STARTS.all)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live(`starts no more than ${LEAD_STARTS.turn} asked for side by side, and makes nothing of the others`, () =>
+    Effect.gen(function* () {
+      const p = yield* prototype
+      const lead = yield* p.turn('Start them all.')
+      const start = (n: number) =>
+        callTool(lead, n % 2 === 0 ? 'draft_task' : 'start_task', {
+          title: `Follow-up ${n}`,
+          description: 'Look.',
+          ...(n % 2 === 0 ? {} : { lead: { agent: 'codex' } }),
+        })
+      const answers = yield* Effect.all([1, 2, 3, 4, 5, 6].map(start), { concurrency: 'unbounded' })
+      assert.lengthOf(
+        answers.filter((answer) => /^(Drafted|Planned) /.test(answer)),
+        LEAD_STARTS.turn,
+      )
+      assert.lengthOf(
+        answers.filter((answer) => answer.includes('You started 3 tasks in this turn')),
+        6 - LEAD_STARTS.turn,
+      )
+      const sql = yield* SqlClient.SqlClient
+      assert.lengthOf(yield* sql`SELECT id FROM tasks WHERE title LIKE 'Follow-up %'`, LEAD_STARTS.turn)
+      assert.lengthOf(
+        (yield* notices(p.task.threadId)).filter((notice) => notice['title']?.startsWith('Started “Follow-up')),
+        LEAD_STARTS.turn,
+      )
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('start_task called again never replaces a plan the person holds or changed, nor starts its countdown again', () =>
+    Effect.gen(function* () {
+      const p = yield* prototype
+      const sql = yield* SqlClient.SqlClient
+      const plans = yield* Plans
+      const { personId } = yield* Instance
+      const lead = yield* p.turn('Try the cookie setting quickly.')
+      const start = (description: string) => callTool(lead, 'start_task', { title: 'Try it', description, lead: { agent: 'codex' } })
+      const all = sql<{ id: string; state: string; startsAt: string | null; parameters: string }>`
+        SELECT id, state, starts_at, parameters FROM task_plans ORDER BY rowid`
+      // Asked again while the first is being handled, or after: one plan, its countdown as it was.
+      const answers = yield* Effect.all([start('Look.'), start('Look.')], { concurrency: 'unbounded' })
+      assert.lengthOf(
+        answers.filter((answer) => answer.startsWith('Planned try-it, started from this task')),
+        1,
+      )
+      assert.lengthOf(
+        answers.filter((answer) => answer.startsWith('try-it is planned already, so nothing changed: its lead starts')),
+        1,
+      )
+      const [plan] = yield* all
+      assert.lengthOf(yield* all, 1)
+      // Changed by the person, it stands as they have it, whatever the call says of it now.
+      const { steps } = JSON.parse(plan?.parameters ?? '{}') as { steps: ReadonlyArray<PlanStep> }
+      yield* plans.change(
+        plan?.id ?? '',
+        steps.map((step) => ({ ...step, agentId: 'claude-code' })),
+        personId,
+      )
+      const changed = yield* all
+      assert.match(yield* start('Look.'), /^try-it is planned already, so nothing changed: its lead starts/)
+      assert.match(yield* start('Look closely.'), /The person changed try-it's plan, so nothing changed/)
+      assert.deepStrictEqual(yield* all, changed)
+      // Held, it waits for them.
+      yield* plans.hold(plan?.id ?? '', personId)
+      const held = yield* all
+      assert.match(yield* start('Look.'), /^try-it is planned already, so nothing changed: it is held/)
+      assert.match(yield* start('Look closely.'), /try-it has a plan that is held, so nothing changed/)
+      assert.deepStrictEqual(yield* all, held)
+      assert.isNull(held[0]?.startsAt)
     }).pipe(Effect.provide(withQueries())),
   )
 

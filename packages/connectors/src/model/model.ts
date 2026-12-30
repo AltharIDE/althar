@@ -788,6 +788,8 @@ export interface CodeHost extends HostReleases {
   leaveQueue(repository: Repository, change: ChangeRequest): Effect.Effect<ChangeRequest, ConnectorFailed>
   /** The commit a branch is at on the host now. */
   branchHead(repository: Repository, branch: string): Effect.Effect<string, ConnectorFailed>
+  /** Whether the host protects a branch from plain pushes. Absent where it doesn't say; read-only, one call. */
+  isProtected?(repository: Repository, branch: string): Effect.Effect<boolean, ConnectorFailed>
   /** Whether a change's branch has a commit in it already: up to date with its target where that is the target's head. */
   contains(repository: Repository, change: ChangeRequest, sha: string): Effect.Effect<boolean, ConnectorFailed>
   /**

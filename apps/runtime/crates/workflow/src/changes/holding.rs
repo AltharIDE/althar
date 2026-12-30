@@ -210,8 +210,12 @@ impl Listening {
         if holdable.is_empty() || !self.waits_to_go(task_id).await? {
             return Ok(());
         }
+        let guarded = self.guarded_of(task_id).await?;
         let mut held = Vec::new();
-        for one in holdable {
+        for one in holdable
+            .into_iter()
+            .filter(|one| !guarded.contains(&one.id))
+        {
             let Some(before) = heads.get(&one.id).filter(|_| one.path.exists()) else {
                 continue;
             };
@@ -248,6 +252,21 @@ impl Listening {
             touch_card(writing, &task)
         };
         Ok(self.ledger.write(None, holding).await?)
+    }
+
+    /// The task's worktrees whose open pull request only the person pushes to: no Ship sends what is there.
+    async fn guarded_of(&self, task_id: &str) -> Result<Vec<String>, Failed> {
+        let task = task_id.to_owned();
+        let links = self.read(move |connection| links_of(connection, &task));
+        let mut folders = Vec::new();
+        for link in links.await?.into_iter().filter(|link| link.listening) {
+            let seen = link.seen()?;
+            if seen.is("guarded") && seen.is_open() {
+                let folder = self.worktree_of(task_id, seen.url()).await?;
+                folders.extend(folder.map(|folder| folder.id));
+            }
+        }
+        Ok(folders)
     }
 
     /// Whether the task's branches have commits its pull requests don't: past an open one's, or in none yet.

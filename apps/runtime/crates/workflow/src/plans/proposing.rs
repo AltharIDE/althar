@@ -7,14 +7,16 @@ use althar_domain::{PlanState, kinds};
 use althar_kit::clock::iso_of_millis;
 use althar_kit::js;
 use althar_record::json::Json;
+use althar_record::rusqlite::Row;
 use althar_record::states::Move;
 use althar_record::states::plans::{PlanFact, propose_plan};
 use althar_record::{Writing, fields, set};
 use althar_rt_place::settings::plans_and_reviews;
-use althar_rt_store::ActError;
 use althar_rt_store::cards::post_card;
-use althar_rt_store::reads::rows;
+use althar_rt_store::reads::{first, rows};
+use althar_rt_store::{ActError, Instance};
 
+use super::changing::FromPreset;
 use super::placing::hold_if_unfit;
 use super::record::Plan;
 use crate::runs::record::workflow_version;
@@ -56,6 +58,39 @@ pub struct Proposal {
     /// Where it runs once it starts: a worker, any with room (`auto`), or the workspace. Not said, a plan it replaces keeps
     /// where it was placed.
     pub runs_on: Option<Option<String>>,
+    /// The preset it is planned from, in the plan as it is proposed, so it can't start without it. One that can't be used
+    /// proposes nothing.
+    pub preset: Option<AsPreset>,
+}
+
+/// A preset a plan is planned from, by its id or name, with the project's ending for one that has none.
+#[derive(Clone, Debug)]
+pub struct AsPreset {
+    pub named: String,
+    pub project_end: Option<String>,
+}
+
+/// A task's plan waiting to start that is the person's now, which a proposal wasn't to replace: held, whoever held it for
+/// them, or changed by anyone but Althar's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Theirs {
+    pub held: bool,
+}
+
+/// The plan of the task that is the person's now.
+pub(super) fn theirs(
+    writing: &Writing<'_>,
+    task_id: &str,
+    instance: &Instance,
+) -> Result<Option<Theirs>, ActError> {
+    let theirs = "SELECT p.starts_at IS NULL FROM task_plans p
+      WHERE p.task_id = ?1 AND p.state = 'proposed' AND (p.starts_at IS NULL OR EXISTS (
+        SELECT 1 FROM record_events e WHERE e.aggregate_type = 'task_plan' AND e.aggregate_id = p.id AND e.type = 'task_plan.changed'
+          AND e.actor_id NOT IN (?2, ?3)))
+      LIMIT 1";
+    let by = [task_id, &instance.coordinator_id, &instance.system_id];
+    let read = |row: &Row<'_>| Ok(Theirs { held: row.get(0)? });
+    writing.read(|connection| first(connection, theirs, by, read).map_err(ActError::from))
 }
 
 impl Proposal {
@@ -75,7 +110,7 @@ impl Proposal {
         self.end.as_deref().filter(|end| *end != "here")
     }
 
-    fn parameters(&self, runs_on: Option<&str>) -> Json {
+    pub(super) fn parameters(&self, runs_on: Option<&str>) -> Json {
         let flag = |on: bool| on.then_some(true);
         let small = self
             .small_change
@@ -108,7 +143,11 @@ struct Earlier {
 }
 
 /// Proposes a plan, in place of the one its task has waiting: its id.
-pub(super) fn propose(writing: &Writing<'_>, proposal: &Proposal) -> Result<String, ActError> {
+pub(super) fn propose(
+    writing: &Writing<'_>,
+    proposal: &Proposal,
+    preset: Option<&FromPreset>,
+) -> Result<String, ActError> {
     let plan_id = writing.id::<kinds::TaskPlan>()?;
     let version = workflow_version(writing)?;
     let at = writing.timestamp()?;
@@ -149,11 +188,24 @@ pub(super) fn propose(writing: &Writing<'_>, proposal: &Proposal) -> Result<Stri
         let before = Plan::now(writing, &plan.id)?;
         before.moves(writing, replaced, "task_plan.replaced", actor_id)?;
     }
+    let given = proposal.parameters(runs_on.as_deref());
+    let (parameters, steps) = match preset {
+        None => (given, Json::List(proposal.steps.clone())),
+        Some(preset) => {
+            let end = proposal
+                .preset
+                .as_ref()
+                .map(|as_preset| as_preset.project_end.as_deref());
+            let parameters = preset.over(&given, end)?;
+            let steps = parameters.get("steps").cloned().unwrap_or(Json::Null);
+            (parameters, steps)
+        }
+    };
     let columns = set!("task_plans";
         "project_id" => proposal.project_id.clone(),
         "task_id" => task.clone(),
         "workflow_version_id" => version,
-        "parameters" => proposal.parameters(runs_on.as_deref()).text(),
+        "parameters" => parameters.text(),
         "proposed_by_actor_id" => actor_id.clone(),
         "proposed_at" => at,
         "starts_at" => starts_at.clone(),
@@ -165,12 +217,15 @@ pub(super) fn propose(writing: &Writing<'_>, proposal: &Proposal) -> Result<Stri
         command_id: None,
     };
     let payload = fields! {
-        "steps" => proposal.steps.clone(),
+        "steps" => steps,
         "reason" => proposal.reason.clone(),
-        "end" => proposal.ending(),
+        "end" => parameters.get("end").cloned().unwrap_or(Json::Null),
         "startsAt" => starts_at,
     };
     propose_plan(writing, &plan_id, columns, fact, payload)?;
+    if let Some(preset) = preset {
+        preset.seats(writing, (&proposal.project_id, task), actor_id)?;
+    }
     if !proposal.aside {
         post_card(writing, &proposal.project_id, task)?;
     }

@@ -228,6 +228,15 @@ pub trait CodeHost: HostReleases {
     /// The commit a branch is at on the host now.
     fn branch_head<'a>(&'a self, repository: &'a Repository, branch: &'a str) -> Asked<'a, String>;
 
+    /// Whether the host protects a branch from plain pushes. None where it doesn't say; read-only, one call.
+    fn is_protected<'a>(
+        &'a self,
+        _repository: &'a Repository,
+        _branch: &'a str,
+    ) -> Option<Asked<'a, bool>> {
+        None
+    }
+
     /// Whether a change's branch has a commit in it already: up to date with its target where that is the target's head.
     fn contains<'a>(
         &'a self,

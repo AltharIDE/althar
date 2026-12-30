@@ -200,6 +200,20 @@ impl CodeHost for FakeService {
         }))
     }
 
+    fn is_protected<'a>(
+        &'a self,
+        _repository: &'a Repository,
+        branch: &'a str,
+    ) -> Option<Asked<'a, bool>> {
+        let has = matches!(self.product, Product::GitHub | Product::GitLab);
+        has.then(|| {
+            Box::pin(async move {
+                self.called("isProtected").await?;
+                Ok(self.lock().guarded.iter().any(|one| one == branch))
+            }) as Asked<'a, bool>
+        })
+    }
+
     fn merge_without_queue<'a>(
         &'a self,
         _repository: &'a Repository,

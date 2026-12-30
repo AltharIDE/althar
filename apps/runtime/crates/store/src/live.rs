@@ -2,11 +2,13 @@
 //! record, which is in the store, and one that missed something reads the store. So far what a session and its turns say, and
 //! a call for the person: what else is said is added with the module that says it.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_agents::connection::SessionEvent;
 use althar_kit::background::{Listeners, Listening};
 
+use crate::drafts::Draft;
 use crate::follow_ups::{AsideMade, CallClosed, PersonSaid, SessionEnd, TurnEnd, TurnStart};
 use crate::presence::Present;
 
@@ -79,6 +81,13 @@ pub enum LiveEvent {
     },
     /// Where a connection's person is looking now, or that it went ([`crate::presence`]).
     Presence(Present),
+    /// The tasks a coordinator is drafting now, whole each time they change ([`crate::drafts`]).
+    Drafting {
+        /// Its thread.
+        thread_id: String,
+        /// Each, in the order their drafting began.
+        drafts: Arc<[Draft]>,
+    },
     /// A session took a thread.
     SessionStarted {
         /// The thread.
@@ -160,7 +169,14 @@ pub struct CallOpened {
 
 /// What is happening now, said to each that listens. Cloning it shares it.
 #[derive(Clone, Default)]
-pub struct Live(Listeners<LiveEvent>);
+pub struct Live(Arc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    heard: Listeners<LiveEvent>,
+    /// What is being drafted now, each thread's latest that still has drafts.
+    drafting: Mutex<BTreeMap<String, Arc<[Draft]>>>,
+}
 
 impl Live {
     /// None listening yet.
@@ -170,11 +186,40 @@ impl Live {
 
     /// Says it to each listening now.
     pub fn tell(&self, event: LiveEvent) {
-        self.0.tell(event);
+        // Kept before it is said, so who begins to listen meanwhile has it one way or the other.
+        if let LiveEvent::Drafting { thread_id, drafts } = &event {
+            let mut drafting = self.drafts();
+            if drafts.is_empty() {
+                drafting.remove(thread_id);
+            } else {
+                drafting.insert(thread_id.clone(), drafts.clone());
+            }
+        }
+        self.0.heard.tell(event);
     }
 
     /// All that is said from now on, in a queue of the listener's own.
     pub fn listen(&self) -> Listening<LiveEvent> {
-        self.0.listen()
+        self.0.heard.listen()
+    }
+
+    /// What is being drafted now: a window that starts watching in the middle of a turn is told it at once, rather than only
+    /// at the next change, which may be long in coming.
+    pub fn drafting(&self) -> Vec<LiveEvent> {
+        let drafting = self.drafts();
+        let now = drafting
+            .iter()
+            .map(|(thread_id, drafts)| LiveEvent::Drafting {
+                thread_id: thread_id.clone(),
+                drafts: drafts.clone(),
+            });
+        now.collect()
+    }
+
+    fn drafts(&self) -> MutexGuard<'_, BTreeMap<String, Arc<[Draft]>>> {
+        self.0
+            .drafting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }

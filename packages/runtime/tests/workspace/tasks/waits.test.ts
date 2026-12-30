@@ -17,7 +17,7 @@ import { blockerStands } from '../../../src/read/queries/standing'
 import { change, fact, timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { stopWaiting, waitFor } from '../../../src/workspace/tasks/waits'
+import { blockedIn, stopWaiting, waitFor } from '../../../src/workspace/tasks/waits'
 import { knownModels } from '../../support/knownModels'
 import { callTool, notices, repository, runtime, until } from '../../support/support'
 
@@ -150,6 +150,29 @@ describe('a task that waits for its blockers', () => {
         yield* until(planState(planId), (state) => state === 'accepted')
       }).pipe(Effect.provide(withQueries())),
     )
+
+  it.live('waits again for a task that merged and opened again, once it is told to', () =>
+    Effect.gen(function* () {
+      const { projectId } = yield* opened
+      const { coordinatorId: actorId } = yield* Instance
+      const queries = yield* Queries
+      const service = yield* drafted(projectId, 'Host service')
+      const ssh = yield* drafted(projectId, 'SSH setup')
+      const wait = waitFor({ taskId: ssh.taskId, on: [service.taskId], actorId })
+      yield* wait
+      yield* ended(service.taskId, 'done')
+      yield* change('tasks', service.taskId, { state: 'open', settledAt: null })
+      assert.deepStrictEqual(yield* wait, [{ on: service.slug, added: true }])
+      assert.deepStrictEqual(yield* wait, [{ on: service.slug, added: false, why: 'waits' }])
+      yield* planned(projectId, ssh.taskId, Duration.hours(1))
+      const sql = yield* SqlClient.SqlClient
+      const held = sql<{ id: string }>`SELECT p.id FROM task_plans p WHERE ${sql.unsafe(blockedIn('p'))}`
+      assert.lengthOf(yield* held, 1)
+      assert.notStrictEqual((yield* queries.card(ssh.taskId)).waitsFor?.[0]?.stands, 'merged')
+      yield* ended(service.taskId, 'done')
+      assert.lengthOf(yield* held, 0)
+    }).pipe(Effect.provide(withQueries())),
+  )
 
   it.live('a task it waits for that merged stays cleared, though it opens again or is abandoned after', () =>
     Effect.gen(function* () {

@@ -100,7 +100,7 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         )
     };
     let services = &asked.services;
-    let made = services.tasks.create(&asked.cause(), task).await;
+    let made = services.tasks.create(Some(&asked.cause()), task).await;
     let task_id = made.map_err(failed())?.task_id;
     // A task you start yourself is planned like any other, and starts at once; its card shows in the coordinator's thread. An
     // aside, as a chat the coordinator starts: nothing of it goes outside the project when it is done; it has its pill rather

@@ -275,7 +275,9 @@ far as a push (a draft stays one, a new pull request opens as one), ready
 for review (an open draft is marked ready, a new one opens ready), or
 merged, once the checks main requires pass: a required check still running
 holds the merge, an optional one never does, and a failed one ends the Ship
-at ready with a line saying why. The route is the one the person chose for
+at ready with a line saying why. A host that doesn't answer is asked again
+for ten minutes, before the merge and after one sent whose answer was lost:
+it may have merged or not, and the next look says which. The route is the one the person chose for
 this Ship from Ship's chevron, else the task's own: the person's default
 (Make this my default), else its plan's review and its ending; no review
 where it has no reviewer, and no further than ready where main needs
@@ -337,14 +339,24 @@ on the repository a fork sends its pull requests to.
   across every task, so two can't both take one.
 - **Its branch:** where the task's branch already has the pull request's
   head, nothing moves. Otherwise it moves only when the person, or an
-  agent, says to start from its head. Then the head is fetched, the branch
-  is moved onto it, and the task's own commits go on top one by one. Where
-  they conflict, the worktree has uncommitted work, or the lead is at work,
-  it stays as it was and says why. Where it was is kept under
-  `refs/althar/before-attach/`, so nothing is lost.
+  agent, says to start from its head. Then the head is fetched, the task's
+  own commits are made on top of it off to the side, and the branch moves
+  there in one step. Its own are those no other branch of the remote has,
+  so not what its lead merged in, nor what the person left out. Where they
+  conflict, a merge settled something by hand, the worktree has work not
+  committed or a file in the way that git ignores, its folder is on another
+  branch, or the lead is at work, it stays as it was and says why. Where it
+  was is kept under `refs/althar/before-attach/`, each time it moves, so
+  nothing is lost.
 - **Each push goes to the pull request's own branch** by its name on the
   host, whatever the task's branch is called here, as a plain push.
   Publishing opens nothing new for an attached pull request.
+- **One from a branch others build on**, its own repository's default (develop,
+  into main) or one its host protects, is attached all the same, but only
+  the person's own Push goes there. A plan's end, a Ship, a lead's commits
+  and the merge line's update each say so and leave it to them, and nothing
+  on it is held for a Ship. A fork's own default branch is what its author
+  offered, so work goes there, unless the host protects it.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
 - **Where its work went upstream:** when a task's pull request on its fork

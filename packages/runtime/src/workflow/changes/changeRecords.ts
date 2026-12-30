@@ -10,7 +10,7 @@ import {
 import { PushRequestItem } from '@althar/contracts'
 import type { ActorId, ChangeTarget, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Cause, Duration, Schema } from 'effect'
+import { type Cause, Duration, Effect, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient } from 'effect/sql'
 import type { Busy } from '../busy/busy'
@@ -18,6 +18,8 @@ import type { Agents, RuntimeConfig } from '../../store/instance/config'
 import { type Connections, NotConnected } from '../../connections/connections'
 import type { Errands } from '../../connections/errands/errands'
 import { type GitFailed, NotFound } from '../../kit/errors/errors'
+import { nameOf } from '../../connections/codeHosts/pullRequestWords'
+import { ToolRefused } from '../../kit/errors/toolErrors'
 import type { FastLane } from '../reviews/fastLane'
 import type { FollowUps } from '../../store/records/followUps'
 import { type GitFailure, gitFailureOf, gitLine, gitSummary } from '../../kit/git/gitSaid'
@@ -80,6 +82,8 @@ export const Snapshot = Schema.Struct({
   attached: Schema.optional(Schema.Boolean),
   /** Attached to a contributor's fork using the pull request's maintainer edit setting. */
   maintainerEdit: Schema.optional(Schema.Boolean),
+  /** Attached, and its branch is its repository's default, or one its host protects: only the person's own Push goes there. */
+  guarded: Schema.optional(Schema.Boolean),
   /**
    * In its target branch's merge queue, as Althar put it there or its host
    * says it is, however it got there: the host merges it once the queue's
@@ -468,6 +472,7 @@ export const snapshotOf = (
   ...(change.queued === true ? { queued: true } : {}),
   ...(change.headRepository !== undefined ? { head: change.headRepository } : before?.head !== undefined ? { head: before.head } : {}),
   ...(before?.maintainerEdit === true ? { maintainerEdit: true } : {}),
+  ...(before?.guarded === true ? { guarded: true } : {}),
   // What merging needs stays as last read until it is read again, on its own turn (DEV-204).
   ...(before?.rules === undefined || change.state !== 'open' ? {} : { rules: before.rules }),
 })
@@ -630,3 +635,58 @@ export const lastRerunAt = (rows: ReadonlyArray<{ readonly at: string; readonly 
     const said = JSON.parse(row.payload) as { readonly sha?: unknown }
     return said.sha === sha && (latest === null || row.at > latest) ? row.at : latest
   }, null)
+
+/**
+ * Whose a push of a task's commits is: the person's own, or one Althar makes: by itself (`althar`), of a Ship, or of a lead's
+ * fix or its merge of a conflict (`lead`), which goes as the person's does.
+ */
+export type PushedBy = 'person' | 'althar' | 'ship' | 'lead'
+
+/**
+ * Whether a pull request into `into`, from `branch` of `own`, is from its own repository's default branch: a fork's is what its
+ * author offered.
+ */
+const isItsDefault = (into: ReadonlyArray<string>, own: Pick<Repository, 'path' | 'defaultBranch'>, branch: string) =>
+  branch === own.defaultBranch && samePath(own.path, into)
+
+/**
+ * Whether only the person's own Push goes to a pull request's branch, `onto` on `own`: what others build on, as the branch a
+ * task was attached to can be, its own repository's default (develop, into main) or one its host protects.
+ */
+export const isGuarded = (snapshot: Snapshot, onto: string, own: Pick<Repository, 'path' | 'defaultBranch'>) =>
+  snapshot.guarded === true || isItsDefault(snapshot.repository, own, onto)
+
+/**
+ * Whether others build on the branch a pull request is from: its own repository's default, or one its host protects, in a fork
+ * too. One that is gone is neither.
+ */
+export const othersBuildOn = (host: CodeHost, into: ReadonlyArray<string>, own: Repository, branch: string) =>
+  isItsDefault(into, own, branch)
+    ? Effect.succeed(true)
+    : host.isProtected === undefined
+      ? Effect.succeed(false)
+      : host
+          .isProtected(own, branch)
+          .pipe(
+            Effect.catchTag('ConnectorFailed', (failed) => (failed.reason === 'not_found' ? Effect.succeed(false) : Effect.fail(failed))),
+          )
+
+/** `isGuarded` as its host says it now: one attached before it was protected is asked about as Althar would push to it. */
+export const guardedNow = (snapshot: Snapshot, onto: string, own: Repository, host: CodeHost) =>
+  isGuarded(snapshot, onto, own) || snapshot.attached !== true
+    ? Effect.succeed(isGuarded(snapshot, onto, own))
+    : othersBuildOn(host, snapshot.repository, own, onto)
+
+/** One of a task's pull requests, the folder its work is in, and where that goes. */
+export interface PushingTo {
+  readonly link: LinkRow
+  readonly snapshot: Snapshot
+  readonly folder: { readonly id: string; readonly branch: string; readonly heldAt: string | null }
+  readonly destination: { readonly host: CodeHost; readonly own: Repository }
+}
+
+/** What Althar says where it would push to one (`isGuarded`). */
+export const onlyTheirs = (snapshot: Snapshot, onto: string) =>
+  new ToolRefused({
+    message: `Nothing went up: ${nameOf(snapshot)} is from ${onto}, a default or protected branch, so its commits are yours to push.`,
+  })

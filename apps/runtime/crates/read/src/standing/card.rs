@@ -33,8 +33,6 @@ use crate::json::{parse, text, text_or_none};
 use crate::merge_needs::{Change, by_itself, check_failures, is_mergeable};
 use crate::presets;
 
-/// How long a task drafted with no plan stays off the board when no turn covers it.
-const DRAFTING: i64 = 5 * 60_000;
 /// How long what the person asked of a lead is under way with no turn that takes it.
 pub(super) const ASKED: i64 = 10 * 60_000;
 
@@ -301,7 +299,7 @@ pub fn card_with(
     let drafting = unplanned
         && task.turns == 0
         && task.first_session.is_none()
-        && facts.is_within(Some(&task.created_at), DRAFTING)
+        && facts.is_within(Some(&task.created_at), super::DRAFTING_MS)
         && (made_in_open_turn || !made_in_turn);
     // Its lead's next turn waits for it: not while its lead is in a turn, which a setup begun meanwhile doesn't stop.
     let setting_up = task.setting_up.is_some() && !on.is_lead_in_turn();

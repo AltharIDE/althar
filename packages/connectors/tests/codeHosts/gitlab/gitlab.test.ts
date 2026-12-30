@@ -765,14 +765,17 @@ describe('GitLab as a code host', () => {
     Effect.gen(function* () {
       const base = (id: string) => ({ json: { id, short_id: id.slice(0, 8) } })
       const { host, sent } = gitlab([
-        ['GET', `${PROJECT}/repository/branches/release%2F1.0`, { json: { name: 'release/1.0', commit: { id: 'tip' } } }],
+        ['GET', `${PROJECT}/repository/branches/release%2F1.0`, { json: { name: 'release/1.0', commit: { id: 'tip' }, protected: true } }],
+        ['GET', `${PROJECT}/repository/branches/retry`, { json: { name: 'retry', commit: { id: 'tip' }, protected: false } }],
         ['GET', /merge_base\?refs\[\]=a4f0330b&refs\[\]=tip$/, base('tip')],
         ['GET', /merge_base\?refs\[\]=a4f0330b&refs\[\]=newer$/, base('older')],
       ])
       assert.strictEqual(yield* host.branchHead(repository, 'release/1.0'), 'tip')
       assert.isTrue(yield* host.contains(repository, change, 'tip'))
       assert.isFalse(yield* host.contains(repository, change, 'newer'))
-      assert.lengthOf(sent, 3)
+      assert.isTrue(yield* host.isProtected!(repository, 'release/1.0'))
+      assert.isFalse(yield* host.isProtected!(repository, 'retry'))
+      assert.lengthOf(sent, 5)
     }),
   )
 

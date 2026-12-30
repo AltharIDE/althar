@@ -24,21 +24,23 @@ use std::sync::Arc;
 use althar_kit::errors::{ErrorCode, ReviewRefusedWhy};
 use althar_record::Ledger;
 use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::usage::PlanUsage;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_store::failures::Failures;
-use althar_rt_store::{ActError, Instance, Reads};
+use althar_rt_store::{ActError, Instance, Lane, Reads};
 use futures_util::future::BoxFuture;
 
 use crate::busy::Busy;
 use crate::runs::Runs;
 use crate::runs::checkouts::Checkouts;
 
+pub use crate::runs::admission::Begun;
 pub use changing::Reshaped;
 pub use countdown::Grown;
 pub use placing::{Choice, On, unplaced};
-pub use proposing::Proposal;
+pub use proposing::{AsPreset, Proposal, Theirs};
 
 /// Who leads the reviews of others' pull requests (packages/runtime/src/workflow/reviews/reviews.ts): a plan that is one
 /// starts its lead in its thread rather than a run.
@@ -140,9 +142,30 @@ impl Plans {
     /// Proposes a plan whoever asks starts right after: the countdown isn't woken for it, which would start it as Althar and
     /// leave them told of it before its lead is on it.
     pub async fn propose_to_start(&self, proposal: Proposal) -> Result<String, ActError> {
-        let write =
-            move |writing: &althar_record::Writing<'_>| proposing::propose(writing, &proposal);
+        let preset = self.0.preset_of(&proposal).await?;
+        let write = move |writing: &althar_record::Writing<'_>| {
+            proposing::propose(writing, &proposal, preset.as_ref())
+        };
         self.0.ledger.write(None, write).await
+    }
+
+    /// The same, but where the plan it would replace is held, or was changed by the person: that one stands, checked in the
+    /// transaction that would replace it.
+    pub async fn propose_sparing(
+        &self,
+        proposal: Proposal,
+    ) -> Result<Result<String, Theirs>, ActError> {
+        let preset = self.0.preset_of(&proposal).await?;
+        let instance = self.0.instance.clone();
+        let write = move |writing: &althar_record::Writing<'_>| {
+            if let Some(theirs) = proposing::theirs(writing, &proposal.task_id, &instance)? {
+                return Ok(Err(theirs));
+            }
+            proposing::propose(writing, &proposal, preset.as_ref()).map(Ok)
+        };
+        let proposed: Result<_, ActError> = self.0.ledger.write(None, write).await;
+        self.0.wake();
+        proposed
     }
 
     /// Holds a plan until someone starts it: one counting down, or one started whose first step still waits for a place or
@@ -155,22 +178,11 @@ impl Plans {
         Ok(held)
     }
 
-    /// Holds a draft from its card in the coordinator's thread: what its task's plan counts down to.
-    pub async fn hold_draft(
-        &self,
-        actor_id: &str,
-        thread_id: &str,
-        key: &str,
-        task_id: Option<&str>,
-    ) -> Result<(), ActError> {
-        let (by, thread) = (actor_id.to_owned(), thread_id.to_owned());
-        let (key, task) = (key.to_owned(), task_id.map(str::to_owned));
-        let hold = move |writing: &althar_record::Writing<'_>| {
-            holding::hold_draft(writing, &by, &thread, &key, task.as_deref())
-        };
-        self.0.ledger.write(None, hold).await?;
-        self.0.wake();
-        Ok(())
+    /// What keeps a plan not yet begun from starting where it is placed, as its card says it; none where nothing does.
+    pub async fn problem(&self, plan_id: &str) -> Result<Option<ActError>, ActError> {
+        let id = plan_id.to_owned();
+        let read = move |connection: &Connection| placing::problem(connection, &id);
+        Ok(self.0.reads.run(Lane::Background, read).await?)
     }
 
     /// Where a plan not yet begun runs (ADR-103): its countdown starts it there, as Start does without a worker of its own.
@@ -197,6 +209,19 @@ impl Plans {
 }
 
 impl Inner {
+    /// The preset a plan is proposed from, found before anything is written: a small change may start at once.
+    async fn preset_of(
+        &self,
+        proposal: &Proposal,
+    ) -> Result<Option<changing::FromPreset>, ActError> {
+        let Some(preset) = &proposal.preset else {
+            return Ok(None);
+        };
+        let given = proposal.parameters(None);
+        let from = self.preset_for(&proposal.project_id, &preset.named, &given);
+        from.await.map(Some)
+    }
+
     /// Wakes the countdown, as a plan changed.
     fn wake(&self) {
         self.grown.woken().offer(());

@@ -1,7 +1,7 @@
 //! What is happening now, for one watch (the live lane; `streaming`, packages/runtime/src/api/workspace.ts, and
 //! `watchedOf`, `newestOf` and `deltasFor`, packages/runtime/src/store/instance/live.ts): an agent's message or thought as
 //! far as it has streamed, before the store has all of it; how full its context is, as it says; a command's output; what a
-//! session has left running; what a project runs; what the plans have left; and who else is looking at what. Each is whole,
+//! session has left running; the tasks a coordinator is drafting; what a project runs; what the plans have left; and who else is looking at what. Each is whole,
 //! so a watch that falls behind is sent the newest of each, and nothing piles up for a window that stopped reading. With
 //! `deltas`, a message comes as what was added since this watch last sent it, not whole every time to every window.
 
@@ -14,11 +14,13 @@ use althar_protocol::Caller;
 use althar_rt_place::launches::{terminals, wire_of};
 use althar_rt_read::looked_at;
 use althar_rt_read::standing::line::left_running;
+use althar_rt_store::drafts::{Draft, DraftStep};
 use althar_rt_store::live::{LiveEvent, StreamKind, Streaming};
 use althar_rt_store::presence::{Place, Present};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::generated::{
-    HeardEvent, HeardEventBackground, HeardEventCommands, HeardEventContext, HeardEventLaunches,
+    Draft as WireDraft, DraftStep as WireStep, HeardEvent, HeardEventBackground,
+    HeardEventCommands, HeardEventContext, HeardEventDrafting, HeardEventLaunches,
     HeardEventOutput, HeardEventPlanUsage, HeardEventPresence, HeardEventStreaming,
     HeardEventStreamingKind, HeardEventTerminals, HeardLiveLaneEvent, HeardLiveLaneEventCommands,
     HeardLiveLaneEventPlanUsage, Launch, PlanUsage, PresencePlace, SayPresencePayload,
@@ -57,6 +59,7 @@ fn key(event: &LiveEvent) -> Option<String> {
             _ => return None,
         },
         LiveEvent::Background { thread_id, .. } => format!("Background:{thread_id}"),
+        LiveEvent::Drafting { thread_id, .. } => format!("Drafting:{thread_id}"),
         LiveEvent::Presence(present) => format!("Presence:{}", present.id),
         _ => return None,
     })
@@ -68,7 +71,8 @@ fn thread_of(event: &LiveEvent) -> Option<&str> {
         LiveEvent::Streaming(Streaming { thread_id, .. })
         | LiveEvent::Output { thread_id, .. }
         | LiveEvent::Agent { thread_id, .. }
-        | LiveEvent::Background { thread_id, .. } => Some(thread_id),
+        | LiveEvent::Background { thread_id, .. }
+        | LiveEvent::Drafting { thread_id, .. } => Some(thread_id),
         _ => None,
     }
 }
@@ -243,6 +247,35 @@ fn place(at: Place) -> PresencePlace {
     }
 }
 
+fn step_of(step: &DraftStep) -> WireStep {
+    WireStep {
+        agent_id: step.agent_id.clone(),
+        effort: step.effort.clone(),
+        model: step.model.clone(),
+        extra: Default::default(),
+    }
+}
+
+fn draft_of(draft: &Draft) -> WireDraft {
+    WireDraft {
+        brief: draft.brief,
+        discarded: Some(draft.discarded),
+        held: draft.held,
+        key: draft.key.clone(),
+        lead: draft.lead.as_ref().map(step_of),
+        no_review: draft.no_review,
+        planned: draft.planned,
+        planning: draft.planning,
+        preset: draft.preset.clone(),
+        review: draft.review.as_ref().map(step_of),
+        slug: draft.slug.clone(),
+        task_id: draft.task_id.clone(),
+        title: draft.title.clone(),
+        unplanned: Some(draft.unplanned),
+        extra: Default::default(),
+    }
+}
+
 /// An event as the wire has it, to a watch that `deltas` where it asked for them; none where there is nothing of it to send.
 fn on_the_wire(event: LiveEvent, deltas: Option<&mut Deltas>) -> Option<HeardLiveLaneEvent> {
     Some(match event {
@@ -310,6 +343,14 @@ fn on_the_wire(event: LiveEvent, deltas: Option<&mut Deltas>) -> Option<HeardLiv
             thread_id,
             extra: Default::default(),
         }),
+        LiveEvent::Drafting { thread_id, drafts } => {
+            HeardLiveLaneEvent::Drafting(HeardEventDrafting {
+                tag: Default::default(),
+                drafts: drafts.iter().map(draft_of).collect(),
+                thread_id,
+                extra: Default::default(),
+            })
+        }
         LiveEvent::Presence(present) => HeardLiveLaneEvent::Presence(HeardEventPresence {
             tag: Default::default(),
             actor_id: present.actor_id,
@@ -342,7 +383,8 @@ pub(crate) fn among_changes(event: HeardLiveLaneEvent) -> Option<HeardEvent> {
         HeardLiveLaneEvent::Terminals(event) => HeardEvent::Terminals(event),
         HeardLiveLaneEvent::Output(event) => HeardEvent::Output(event),
         HeardLiveLaneEvent::Presence(event) => HeardEvent::Presence(event),
-        // Said by parts this runtime hasn't yet: drafts and the cloud account.
+        HeardLiveLaneEvent::Drafting(event) => HeardEvent::Drafting(event),
+        // Said by a part this runtime hasn't yet: the cloud account.
         _ => return None,
     })
 }
@@ -365,7 +407,10 @@ impl Watching {
             (services.live.listen(), services.agents.plan_usage.told());
         let mut runs = services.launches.watch();
         let mut terminals = services.terminals.watch();
-        let now = services.presence.now();
+        let present = services.presence.now().into_iter();
+        let now: Vec<LiveEvent> = (services.live.drafting().into_iter())
+            .chain(present.map(LiveEvent::Presence))
+            .collect();
         let background = services.background.clone();
         let mut sight = Sight {
             services,
@@ -375,8 +420,7 @@ impl Watching {
         };
         let hears = held.clone();
         background.run("Watch.live", &scope, move |looping| async move {
-            for present in now {
-                let event = LiveEvent::Presence(present);
+            for event in now {
                 if let (Some(key), Some(event)) = (key(&event), sight.shown(event).await) {
                     hears.put(key, Watched::Live(event));
                 }

@@ -2,11 +2,14 @@
 //! conflict, or a stop, leaves the folder and its branch as they were.
 
 use althar_kit::errors::AttachRefusedWhy as Why;
+use althar_rt_place::worktrees::checkouts::{KEEPING_IGNORED, overwritten_by};
 use althar_rt_store::items::At;
 
-use super::super::aside::{Made, lines};
+use super::super::aside::Made;
+use super::super::pushed::git_target;
 use super::super::turns::Listening;
-use super::finding::Pull;
+use super::finding::{Pull, host_said};
+use super::own::Own;
 use super::{Because, Row, Task, named, refused};
 use crate::failed::Failed;
 
@@ -48,9 +51,9 @@ impl Listening {
         }
         let mut again = false;
         if !git.on_head(path, tip).await {
-            let own = self.own_commits(row, tip).await?;
+            let own = self.own_beside_pull(pull).await?;
             if !start {
-                let own = own.len() as u64;
+                let own = own.commits.len() as u64;
                 return Ok(Stands::Asks { own });
             }
             self.started_from(task, pull, &own).await?;
@@ -82,13 +85,18 @@ impl Listening {
         }))
     }
 
-    /// The task's own commits that aren't in the head: after where it started, merges left out.
-    async fn own_commits(&self, row: &Row, tip: &str) -> Result<Vec<String>, Failed> {
-        let not_in = format!("^{tip}");
-        let base = row.base_commit.as_ref().map(|base| format!("^{base}"));
-        let listing = ["rev-list", "--reverse", "--no-merges", "HEAD", &not_in];
-        let listing = listing.into_iter().chain(base.as_deref());
-        Ok(lines(&self.git.git(&row.path, listing).await?))
+    async fn own_beside_pull(&self, pull: &Pull) -> Result<Own, Failed> {
+        let (now, repository) = (&pull.now, &pull.repository);
+        let into = git_target(pull.host.push_target(repository).await.map_err(host_said)?);
+        let own = self.own_beside(&pull.row, &pull.tip, (&into, &now.target));
+        own.await?.ok_or_else(|| {
+            let because = Because {
+                branch: Some(now.target.clone()),
+                path: Some(repository.path.join("/")),
+                ..named(&pull.name())
+            };
+            refused(Why::Unfetched, because)
+        })
     }
 
     /// Whether a folder the record has no branch of yet is on the one it is to have, as a stop before its record leaves it.
@@ -112,7 +120,7 @@ impl Listening {
     }
 
     /// Starts the folder's branch from the pull request's head, with the task's own commits on top.
-    async fn started_from(&self, task: &Task, pull: &Pull, own: &[String]) -> Result<(), Failed> {
+    async fn started_from(&self, task: &Task, pull: &Pull, own: &Own) -> Result<(), Failed> {
         let (git, row, name) = (&self.git, &pull.row, pull.name());
         let path = row.path.as_path();
         if !row.branched && !self.is_on_its_own(row).await? {
@@ -124,21 +132,26 @@ impl Listening {
         }
         let before = git.commit_of(path, "HEAD").await?;
         self.has_all_committed(row, &name).await?;
-        let to = At::of(&task.project_id, &task.thread_id);
-        let who = self.committer_in(path, &to).await?;
-        let made = match own {
+        let conflicts = |files| {
+            let because = Because {
+                files: Some(files),
+                ..named(&name)
+            };
+            refused(Why::Conflicts, because)
+        };
+        // What a merge settled by hand would be left behind without a word.
+        if let Some(files) = own.settled(git, path).await? {
+            return Err(conflicts(files));
+        }
+        let made = match &own.commits[..] {
             [] => pull.tip.clone(),
             own => {
+                let to = At::of(&task.project_id, &task.thread_id);
+                let who = self.committer_in(path, &to).await?;
                 let picking = self.picked_aside((&row.folder_id, path), &pull.tip, own, &who);
                 match picking.await? {
                     Made::At(made) => made,
-                    Made::Conflicts(files) => {
-                        let because = Because {
-                            files: Some(files),
-                            ..named(&name)
-                        };
-                        return Err(refused(Why::Conflicts, because));
-                    }
+                    Made::Conflicts(files) => return Err(conflicts(files)),
                 }
             }
         };
@@ -147,11 +160,36 @@ impl Listening {
             return Err(refused(Why::LeadWorking, named(&name)));
         }
         self.has_all_committed(row, &name).await?;
-        let kept = format!("{BEFORE}{}", row.branch);
-        git.git(path, ["update-ref", &kept, &before]).await?;
-        git.git(path, ["checkout", "-q", "-B", &row.branch, &made])
-            .await?;
+        self.keep_before(row, &before).await?;
+        // A file git ignores here that the head has is the person's, such as an .env, and nothing else has it.
+        let there = ["checkout", "-q", KEEPING_IGNORED, "-B", &row.branch, &made];
+        if let Err(failed) = git.git(path, there).await {
+            let files = overwritten_by(&failed);
+            if files.is_empty() {
+                return Err(failed.into());
+            }
+            return Err(uncommitted(files, &name));
+        }
         Ok(())
+    }
+
+    /// Keeps where the folder's branch was, by its name: beside what an earlier start kept.
+    async fn keep_before(&self, row: &Row, before: &str) -> Result<(), Failed> {
+        let path = row.path.as_path();
+        let mut n = 1;
+        loop {
+            let at = match n {
+                1 => format!("{BEFORE}{}", row.branch),
+                n => format!("{BEFORE}{}-{n}", row.branch),
+            };
+            let kept = ["rev-parse", "--verify", "--quiet", &at];
+            let kept = self.git.outcome(path, kept).await;
+            if !kept.is_ok() || kept.stdout.trim() == before {
+                self.git.git(path, ["update-ref", &at, before]).await?;
+                return Ok(());
+            }
+            n += 1;
+        }
     }
 
     async fn has_all_committed(&self, row: &Row, name: &str) -> Result<(), Failed> {
@@ -159,10 +197,15 @@ impl Listening {
         if left.is_empty() {
             return Ok(());
         }
-        let because = Because {
-            files: Some(left),
-            ..named(name)
-        };
-        Err(refused(Why::Uncommitted, because))
+        Err(uncommitted(left, name))
     }
+}
+
+/// Its worktree has what no commit has, by its files, which starting over would lose.
+fn uncommitted(files: Vec<String>, name: &str) -> Failed {
+    let because = Because {
+        files: Some(files),
+        ..named(name)
+    };
+    refused(Why::Uncommitted, because)
 }

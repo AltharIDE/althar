@@ -18,7 +18,10 @@ use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::errors::change_said;
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
+use althar_rt_coordinator::drafting::{self, Drafting};
+use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
+use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::going::{Going, NothingGoes};
@@ -172,10 +175,14 @@ impl Runtime {
         // And the plans' countdown, while one that is due waits for another task.
         let grows = Grown::default();
         let plans_wake = grows.clone();
+        // And what follows the coordinators' drafts, while one could be discarded.
+        let discards = Grown::default();
+        let drafts_wake = discards.clone();
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
             plans_wake.grew();
+            drafts_wake.grew();
         });
         let launch = Launch::begin(&ledger, &environment.app_version).await?;
         let config = Config {
@@ -307,14 +314,14 @@ impl Runtime {
             scope: scope.child(),
         })
         .await;
-        let tasks = Tasks::new(tasks::Parts {
+        let tasks = Arc::new(Tasks::new(tasks::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
             worktree_root: environment.worktrees.clone(),
             room: Room::default(),
             setups: setups.clone(),
-        });
+        }));
         let task_folders = Arc::new(Folders::new(bring_back::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -332,7 +339,16 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             says: tools::SAYS,
         };
-        let served = tools::serve(&queries, &doing, &agents.services, background, scope).await;
+        // The tools that plan stand on what is made below.
+        let planner = Planning::default();
+        let served = tools::serve(
+            &queries,
+            (&doing, &planner),
+            &agents.services,
+            background,
+            scope,
+        )
+        .await;
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
         let failures = Failures::default();
@@ -528,7 +544,7 @@ impl Runtime {
         let plans = Plans::new(plans::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            local,
+            local: local.clone(),
             checkouts: checkouts.clone(),
             limits: agents.services.limits.clone(),
             plan_usage: agents.services.plan_usage.clone(),
@@ -540,6 +556,36 @@ impl Runtime {
         });
         plans.settle_left().await;
         plans.begin(background, scope);
+        let picks = Picks {
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            reads: reads.clone(),
+            says: tools::SAYS,
+        };
+        let drafting = Drafting::new(drafting::Parts {
+            live: live.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            plans: plans.clone(),
+            picks: picks.clone(),
+            grown: discards,
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        drafting.begin();
+        planner.is(Planner {
+            parts: doing,
+            queries: queries.clone(),
+            tasks: tasks.clone(),
+            local,
+            plans: plans.clone(),
+            busy: busy.clone(),
+            sessions: sessions.clone(),
+            coordinator: coordinator.clone(),
+            drafting: drafting.clone(),
+            picks,
+            planning: Arc::default(),
+        });
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -592,6 +638,7 @@ impl Runtime {
             questions,
             sessions: sessions.clone(),
             coordinator,
+            drafting,
             policies,
             agents: agents.services,
             connections,

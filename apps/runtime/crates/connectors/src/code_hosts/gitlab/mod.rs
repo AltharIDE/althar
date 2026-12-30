@@ -140,6 +140,14 @@ impl CodeHost for GitLab {
         &GITLAB_HOSTING
     }
 
+    fn is_protected<'a>(
+        &'a self,
+        repository: &'a Repository,
+        branch: &'a str,
+    ) -> Option<Asked<'a, bool>> {
+        Some(Box::pin(self.is_protected(repository, branch)))
+    }
+
     fn merge_rules<'a>(
         &'a self,
         repository: &'a Repository,

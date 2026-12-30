@@ -14,7 +14,17 @@ import { Cause, Effect, Option, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { touchCard } from '../../store/threads/cards'
-import { type Asked, type ChangeSummary, type Held, type LinkRow, type Snapshot, type Store, filesWord, refusalOf } from './changeRecords'
+import {
+  type Asked,
+  type ChangeSummary,
+  type Held,
+  type LinkRow,
+  type PushedBy,
+  type Snapshot,
+  type Store,
+  filesWord,
+  refusalOf,
+} from './changeRecords'
 import { toldOf } from './listening'
 import { LOGS_TO_LEAD, logForLead, logPage, readLog } from '../../connections/codeHosts/checkLogs'
 import type { Agents } from '../../store/instance/config'
@@ -167,12 +177,7 @@ interface ChangeLeadToolsDependencies {
   >
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
-  readonly push: (
-    taskId: string,
-    seen: string,
-    url?: string,
-    by?: 'person' | 'althar' | 'ship',
-  ) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
+  readonly push: (taskId: string, seen: string, url?: string, by?: PushedBy) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
   readonly pushesFor: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Policies>
   readonly pushFailed: (cause: Cause.Cause<unknown>) => string
   readonly pushTag: (
@@ -914,13 +919,13 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                 // has looked: its fix goes up at once (ADR-040, ADR-070), unless the person said something on the task since those
                 // checks came, when what it committed may be for that, or the branch had commits not pushed yet when the lead was told,
                 // which the fix would take up with it. Anything else waits for the person, as ever.
-                const fixing = pushes || snapshot.maintainerEdit === true ? null : yield* fixingOn(link)
+                const fixing = pushes || snapshot.maintainerEdit === true || snapshot.guarded === true ? null : yield* fixingOn(link)
                 const earlier =
                   fixing !== null && fixing.open && fixing.failing && !fixing.spoken
                     ? yield* pendingAtFailure(link, snapshot.headSha, path, ahead.from)
                     : null
                 if (earlier === false) {
-                  const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url))
+                  const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'lead'))
                   if (pushed._tag === 'Success')
                     return [
                       `Pushed ${commitsWord(ahead.count)} to ${where}: a fix for failing checks goes up as you make it. Its checks run again, and you'll be told if they fail.`,

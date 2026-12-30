@@ -582,6 +582,7 @@ const DISABLE_AUTO_MERGE = `mutation($id: ID!) {
 const GRAPHQL_METHODS: Readonly<Record<MergeMethod, string>> = { merge: 'MERGE', squash: 'SQUASH', rebase: 'REBASE' }
 
 const BranchAnswer = Schema.Struct({ commit: Schema.Struct({ sha: Schema.String }) })
+const ProtectionAnswer = Schema.Struct({ protected: Schema.optional(Schema.Boolean) })
 const CompareAnswer = Schema.Struct({ behind_by: Schema.Number })
 /** A commit as GitHub reads one: the account it links its author to, by the address, and its author as git names them. */
 const CommitAnswer = Schema.Struct({
@@ -2060,6 +2061,11 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       }),
     branchHead: (repository, branch) =>
       Effect.map(http.json(BranchAnswer, 'GET', `${repo(repository)}/branches/${branchPath(branch)}`), (answer) => answer.commit.sha),
+    isProtected: (repository, branch) =>
+      Effect.map(
+        http.json(ProtectionAnswer, 'GET', `${repo(repository)}/branches/${branchPath(branch)}`),
+        (answer) => answer.protected === true,
+      ),
     // Behind by nothing: every commit of `sha` is in the branch already.
     contains: (repository, change, sha) =>
       change.headSha === null

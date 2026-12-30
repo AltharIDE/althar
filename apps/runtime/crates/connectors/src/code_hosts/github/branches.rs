@@ -22,6 +22,8 @@ const STRICT_KEPT_MS: i64 = 60 * 60_000;
 shape! {
     struct BranchAnswer { commit: super::answers::ShaAnswer }
 
+    struct ProtectionAnswer { protected?: bool }
+
     struct AuthorAnswer {
         name: String,
         email: String,
@@ -74,6 +76,17 @@ impl GitHub {
         let at = format!("{at}/branches/{}", branch_path(branch));
         let answer: BranchAnswer = self.http.get(&at).await?;
         Ok(answer.commit.sha)
+    }
+
+    pub(super) async fn is_protected(
+        &self,
+        repository: &Repository,
+        branch: &str,
+    ) -> Result<bool, ConnectorFailed> {
+        let at = self.repo(&repository.path);
+        let at = format!("{at}/branches/{}", branch_path(branch));
+        let answer: ProtectionAnswer = self.http.get(&at).await?;
+        Ok(answer.protected == Some(true))
     }
 
     /// Behind by nothing: every commit of `sha` is in the branch already.

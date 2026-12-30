@@ -12,7 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { ChangeSummary, Published } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { ChangedSinceSeen, NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, OutwardUncertain, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -170,6 +170,9 @@ const saidOf = (cause: Cause.Cause<unknown>) => {
   if (error instanceof NoChangeToOpen || error instanceof ChangedSinceSeen) return words(error, (agentId) => agentId).message
   return summarize(cause)
 }
+
+/** Whether a code host didn't answer, or won't for a while, rather than say no. */
+const isAway = (error: unknown) => error instanceof ConnectorFailed && (error.reason === 'unreachable' || error.reason === 'rate_limited')
 
 export const makeRunShipping = (dependencies: RunShippingDependencies) => {
   const {
@@ -1520,8 +1523,43 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       return standing.kind === 'merge' && !green ? ({ kind: 'merge', name: standing.name } satisfies MergeStanding) : standing
     })
 
-  /** The pull requests, by the same, with a failed check, that couldn't be looked at for whether it runs again: since when. */
-  const unseenFailing = new Map<string, number>()
+  /** The pull requests, by the same, whose host didn't answer as they were to merge: since when. */
+  const unansweredMerge = new Map<string, number>()
+
+  /** The pull requests, by the same, that couldn't be looked at: since when, and the checks seen red on them. */
+  const unseenFailing = new Map<string, { readonly since: number; readonly red: ReadonlyArray<string> }>()
+
+  /**
+   * Where one stands whose host didn't say: it is waited for where that was down, or where a check was seen red on its head, or
+   * on one's beneath it, and looked at again; after as long as checks may take to start, one seen red has failed. Null where
+   * nothing holds it, so its merge goes as it stands and what comes of it is said.
+   */
+  const unreadOf = (key: string, taskId: string, url: string, heads: Readonly<Record<string, string>>, cause: Cause.Cause<unknown>) =>
+    Effect.gen(function* () {
+      const failed = Option.getOrUndefined(Cause.findErrorOption(cause))
+      const away = isAway(failed)
+      let known: { readonly name: string; readonly target: string; readonly red: ReadonlyArray<string> } | null = null
+      for (const one of (yield* changes.stackAt(taskId, url)).toReversed()) {
+        const head = heads[one.url]
+        known = (head === undefined ? null : yield* changes.seenRed(taskId, one.url, head)) ?? known
+        if (known !== null && known.red.length > 0) break
+      }
+      if (known === null) return null
+      // What was seen failed by the Ship itself, whose host didn't say whether Althar runs it again, too.
+      const kept = unseenFailing.get(key)
+      const red = known.red.length > 0 ? known.red : (kept?.red ?? [])
+      if (red.length === 0 && !away) return null
+      const at = yield* Clock.currentTimeMillis
+      const since = kept?.since ?? at
+      unseenFailing.set(key, { since, red })
+      yield* Effect.logWarning('Could not look at where a Ship’s pull request stands', cause)
+      const { name, target } = known
+      if (at - since >= CHECKS_START_WITHIN)
+        return red.length === 0 ? null : ({ kind: 'failed', name, failed: red } satisfies MergeStanding)
+      return red.length === 0
+        ? ({ kind: 'unread', name } satisfies MergeStanding)
+        : ({ kind: 'waiting', name, target, on: red } satisfies MergeStanding)
+    })
 
   /**
    * Where one stands, with those beneath it (`stackStandingOf`). One with a required check that failed, that couldn't be looked
@@ -1530,15 +1568,20 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
    */
   const stoodOf = (key: string, taskId: string, url: string, heads: Readonly<Record<string, string>>, refused: boolean) =>
     Effect.gen(function* () {
-      const standing = yield* stackStandingOf(taskId, url, heads, refused)
+      const looked = yield* Effect.exit(stackStandingOf(taskId, url, heads, refused))
+      if (Exit.isFailure(looked)) {
+        if (Cause.hasInterruptsOnly(looked.cause)) return yield* Effect.interrupt
+        return (yield* unreadOf(key, taskId, url, heads, looked.cause)) ?? (yield* Effect.failCause(looked.cause))
+      }
+      const standing = looked.value
       if (standing.kind !== 'unseen') {
         unseenFailing.delete(key)
         return standing
       }
       const at = yield* Clock.currentTimeMillis
-      const since = unseenFailing.get(key) ?? at
-      unseenFailing.set(key, since)
       const { name, target, on } = standing
+      const since = unseenFailing.get(key)?.since ?? at
+      unseenFailing.set(key, { since, red: on })
       return at - since < CHECKS_START_WITHIN
         ? ({ kind: 'waiting', name, target, on } satisfies MergeStanding)
         : ({ kind: 'failed', name, failed: on } satisfies MergeStanding)
@@ -1560,8 +1603,12 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           description: null,
         })
       // Said once, as it starts to wait: what it waits on.
-      const waits = (now: Extract<MergeStanding, { readonly kind: 'waiting' }>) =>
+      const waits = (now: Extract<MergeStanding, { readonly kind: 'waiting' | 'unread' }>) =>
         Effect.gen(function* () {
+          if (now.kind === 'unread') {
+            if (!told) yield* say(`${now.name} merges once its host answers: Althar couldn’t look at it.`, 'info')
+            return 'waiting' as const
+          }
           const on = now.on.length === 0 ? 'the checks' : now.on.join(', ')
           if (!told)
             yield* say(`${now.name} merges once ${on} ${now.on.length === 1 ? 'passes' : 'pass'}, as ${now.target} requires.`, 'info')
@@ -1569,8 +1616,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         })
       // Its checks not started a while after its host first refused it, none will: it is sent again, and a refusal said.
       const at = yield* Clock.currentTimeMillis
-      const holds = (standing: MergeStanding) =>
-        standing.kind === 'waiting' && (standing.unstarted !== true || at - (refusedWhileChecking.get(key) ?? at) < CHECKS_START_WITHIN)
+      const holds = (standing: MergeStanding): standing is Extract<MergeStanding, { readonly kind: 'waiting' | 'unread' }> =>
+        standing.kind === 'unread' ||
+        (standing.kind === 'waiting' && (standing.unstarted !== true || at - (refusedWhileChecking.get(key) ?? at) < CHECKS_START_WITHIN))
       if (heads[url] === undefined) {
         yield* say('Shipped, but not merged: Althar doesn’t know which commit it is at. Merge it yourself.')
         return 'done' as const
@@ -1594,7 +1642,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           yield* say(`Not merged: ${which} failed on ${now.name}, so it stays ready for review.`)
           return 'done' as const
         }
-        if (now.kind === 'waiting' && holds(now)) return yield* waits(now)
+        if (holds(now)) return yield* waits(now)
       }
       // To merge, or its host couldn't say: merged as it stands, as Review and merge always did, where its route still
       // goes that far as the merge is sent. Refused outright while checks it is held to run or haven't started, it waits on
@@ -1605,11 +1653,22 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
         const error = Option.getOrUndefined(Cause.findErrorOption(merged.cause))
         if (error instanceof NotMergingNow) return 'rerouted' as const
-        // Only a host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+        // Its host didn't answer, so it may have merged or not: the next look says which.
+        if (error instanceof OutwardUncertain || isAway(error)) {
+          const since = unansweredMerge.get(key)
+          unansweredMerge.set(key, since ?? at)
+          if (at - (since ?? at) < CHECKS_START_WITHIN) {
+            yield* Effect.logWarning('A Ship’s merge had no answer: it is looked at again', merged.cause)
+            const name = (yield* changes.seenRed(run.taskId, url, heads[url]))?.name ?? 'Its pull request'
+            if (since === undefined) yield* say(`${name}’s host didn’t answer as it was to merge, so Althar looks again.`, 'info')
+            return 'waiting' as const
+          }
+        }
+        // Only a host's plain no, or a head that moved as it merged: a denial is said as it is.
         const definite = (error instanceof ConnectorFailed && error.reason === 'rejected') || error instanceof ChangedSinceSeen
         const again = definite ? yield* Effect.exit(stoodOf(key, run.taskId, url, heads, true)) : undefined
         if (again !== undefined && Exit.isSuccess(again)) {
-          if (holds(again.value) && again.value.kind === 'waiting') {
+          if (holds(again.value)) {
             if (!refusedWhileChecking.has(key)) refusedWhileChecking.set(key, at)
             yield* Effect.logInfo('A Ship’s merge was refused while its checks ran: it waits on them', merged.cause)
             return yield* waits(again.value)
@@ -1627,6 +1686,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           if (one === 'waiting') return
           refusedWhileChecking.delete(key)
           unseenFailing.delete(key)
+          unansweredMerge.delete(key)
         }),
       ),
     )
@@ -1687,7 +1747,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             Effect.ensuring(
               Effect.sync(() => {
                 if (mergeWakes.get(run.runId) === wake) mergeWakes.delete(run.runId)
-                for (const url of waiting) refusedWhileChecking.delete(`${run.runId} ${url}`)
+                for (const url of waiting) {
+                  refusedWhileChecking.delete(`${run.runId} ${url}`)
+                  unseenFailing.delete(`${run.runId} ${url}`)
+                  unansweredMerge.delete(`${run.runId} ${url}`)
+                }
               }),
             ),
           ),

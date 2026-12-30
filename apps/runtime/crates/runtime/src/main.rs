@@ -16,6 +16,11 @@ const ANSWERING: (usize, usize) = (2, 4);
 /// Threads for what blocks: opening the store, and the places `Cpu` has, with some to spare. They go when idle.
 const BLOCKING: usize = 8;
 
+/// The stack each of its threads may use, as a program's first thread has on Linux. A tool that starts a task is polled
+/// from the server down to git in one go, over a hundred calls deep, and went past the 2 MB a thread has otherwise in a
+/// build without optimizations. Only what a thread has used takes memory.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> ExitCode {
     let began = Instant::now();
     match started(began) {
@@ -60,6 +65,7 @@ fn started(began: Instant) -> Result<Ending, Box<dyn std::error::Error>> {
         .worker_threads(cores.clamp(ANSWERING.0, ANSWERING.1))
         .max_blocking_threads(BLOCKING)
         .thread_name("althar-runtime")
+        .thread_stack_size(STACK)
         .enable_all()
         .build()?;
     let ending = runtime.block_on(async {

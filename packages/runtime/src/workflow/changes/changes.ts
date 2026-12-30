@@ -335,6 +335,12 @@ export class Changes extends Context.Service<
      * before the other: listening, or a Ship waiting to merge on them.
      */
     checksRunAgain(taskId: string, url: string, head: string, failing: ReadonlyArray<Check>): Effect.Effect<RunAgain, unknown>
+    /** What was last seen of one of the task's pull requests, its host not asked: the checks seen red on `head` that none seen since passed. */
+    seenRed(
+      taskId: string,
+      url: string,
+      head: string,
+    ): Effect.Effect<{ readonly name: string; readonly target: string; readonly red: ReadonlyArray<string> } | null, unknown>
     /**
      * Points a running task's change at another branch to work toward, or back at its repository's default with null (a
      * task is a conversation plus parts, "Changing the branch a task works toward"), between its lead's turns. Nothing pushed
@@ -961,6 +967,9 @@ export class Changes extends Context.Service<
         get refusal(): ChangePublishingDependencies['refusal'] {
           return refusal
         },
+        get notOntoTheirs(): ChangePublishingDependencies['notOntoTheirs'] {
+          return notOntoTheirs
+        },
         get outOfQueue(): ChangePublishingDependencies['outOfQueue'] {
           return outOfQueue
         },
@@ -1009,6 +1018,8 @@ export class Changes extends Context.Service<
         mergeHere,
         mergeNote,
         nextOpening,
+        notOntoTheirs,
+        notTheirs,
         push,
         pushBranch,
         pushHere,
@@ -1055,6 +1066,9 @@ export class Changes extends Context.Service<
           return heard
         },
         heldBelow,
+        get releaseHolds(): ChangeHostDependencies['releaseHolds'] {
+          return releaseHolds
+        },
         get holdBeforePush(): ChangeHostDependencies['holdBeforePush'] {
           return holdBeforePush
         },
@@ -1110,6 +1124,7 @@ export class Changes extends Context.Service<
         ranAgain,
         read,
         roundUnderWay,
+        redOn,
         runAgainYet,
         sayOn,
         shortNameOf,
@@ -1208,6 +1223,7 @@ export class Changes extends Context.Service<
         leftBehind,
         linksOf,
         locked,
+        notTheirs,
         provide,
         publishing,
         push,
@@ -1974,7 +1990,10 @@ export class Changes extends Context.Service<
                   })
                 // What its lead did on its worker comes back first: what the person saw isn't all of it otherwise.
                 yield* backFirst(taskId)
-                if ((yield* holdsOf(taskId)).length > 0) return yield* new ShipRefused({ taskId, why: 'held' })
+                // One a Ship never sends (`guarded`) waits for none of what is held elsewhere in the task.
+                const guarded = Effect.map(current(taskId, url), ({ snapshot }) => snapshot.guarded === true)
+                if ((yield* holdsOf(taskId)).length > 0 && !(yield* Effect.orElseSucceed(guarded, () => false)))
+                  return yield* new ShipRefused({ taskId, why: 'held' })
                 yield* taken(taskId, 'pushed')
                 return yield* push(taskId, head, url)
               }),
@@ -2078,6 +2097,17 @@ export class Changes extends Context.Service<
             ),
           ),
         changeNow: (taskId, url) => provide(changeNow(taskId, url)),
+        seenRed: (taskId, url, head) =>
+          provide(
+            Effect.gen(function* () {
+              for (const link of yield* linksOf(taskId)) {
+                const seen = yield* decodeSnapshot(link.snapshot)
+                if (seen.url !== url || seen.state !== 'open') continue
+                return { name: nameOf(seen), target: seen.target ?? 'its target', red: yield* redOn(link, head) }
+              }
+              return null
+            }),
+          ),
         checksRunAgain: (taskId, url, head, failing) =>
           provide(
             Effect.gen(function* () {

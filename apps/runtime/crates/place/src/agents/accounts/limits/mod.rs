@@ -22,6 +22,7 @@ use super::sign_ins::SignIns;
 use crate::agents::installs::Installs;
 use crate::agents::models::Models;
 use crate::agents::models::facts::ModelFacts;
+use crate::agents::models::offered::AgentModels;
 use crate::agents::{Base, off_thread};
 
 pub use marks::{Marks, NEARLY_OUT, Out, Room, out_of};
@@ -118,6 +119,11 @@ impl Limits {
 
     pub(crate) fn parts(&self) -> &LimitsParts {
         &self.0.parts
+    }
+
+    /// The models each agent offers.
+    pub async fn catalog(&self) -> Result<Vec<AgentModels>, ActError> {
+        self.0.parts.models.catalog().await
     }
 
     /// Whether the agent's program is here.

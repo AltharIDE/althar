@@ -19,6 +19,7 @@ use althar_rt_store::{ActError, ReadError};
 use super::ending::Over;
 use super::records::{Attempt, Run, attempt_state};
 use super::standing::Stood;
+use super::unread::is_away;
 use crate::changes::Inner;
 use crate::changes::pushed::sent_to;
 use crate::changes::reaching::Reached;
@@ -29,7 +30,7 @@ use crate::outward::Stands;
 
 /// How long a host may take to start a pull request's checks, from when it first refused it for them, in turns of listening:
 /// ten minutes.
-const CHECKS_START_WITHIN: f64 = 20.0;
+pub(super) const CHECKS_START_WITHIN: f64 = 20.0;
 
 /// What a look at a Ship that waits to merge came to.
 enum Turn {
@@ -62,7 +63,13 @@ fn is_rerouted(failed: &Failed) -> bool {
     matches!(**code, ErrorCode::ShipRefused { why: NotShipping })
 }
 
-/// Its host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+/// Whether its host didn't answer as it was to merge, so it may have merged or not: the next look says which.
+fn is_unanswered(failed: &Failed) -> bool {
+    let uncertain = matches!(failed, Failed::Act(ActError::Refused(code)) if matches!(**code, ErrorCode::OutwardUncertain));
+    uncertain || is_away(failed)
+}
+
+/// Its host's plain no, or a head that moved as it merged: a denial is said as it is.
 fn is_plain_no(failed: &Failed) -> bool {
     match failed {
         Failed::Host(ConnectorFailed { reason, .. }) => *reason == Reason::Rejected,
@@ -282,6 +289,7 @@ impl Inner {
         if !matches!(going, Ok(Going::Waits)) {
             self.ships.refused().remove(&key);
             self.ships.unseen().remove(&key);
+            self.ships.unanswered().remove(&key);
         }
         going
     }
@@ -294,12 +302,25 @@ impl Inner {
         refused: bool,
         at: i64,
     ) -> Result<(String, Stood), Failed> {
-        let (name, stood) = self.listening.stack_standing(on, heads, refused).await?;
+        let looked = self.listening.stack_standing(on, heads, refused).await;
+        let (name, stood) = match looked {
+            Ok(stood) => stood,
+            Err(failed) => {
+                let of = (on.link.task_id.as_str(), on.seen.url(), heads, key);
+                let unread = self.unread(of, &failed, at).await?;
+                return unread.ok_or(failed);
+            }
+        };
         let Stood::Unseen { target, on } = stood else {
             self.ships.unseen().remove(key);
             return Ok((name, stood));
         };
-        let since = *self.ships.unseen().entry(key.to_owned()).or_insert(at);
+        let since = {
+            let mut unseen = self.ships.unseen();
+            let kept = unseen.entry(key.to_owned()).or_insert((at, Vec::new()));
+            kept.1.clone_from(&on);
+            kept.0
+        };
         let stood = match ((at - since) as f64) < self.listening.every * CHECKS_START_WITHIN {
             true => Stood::Waiting {
                 target,
@@ -318,15 +339,32 @@ impl Inner {
         told: bool,
     ) -> Result<Going, Failed> {
         let listening = &self.listening;
+        let at = listening.now();
         let on = match listening.current(&run.task, Some(url)).await {
             Ok(on) => on,
-            Err(failed) => return self.not_merged(run, failed).await,
+            Err(failed) => {
+                let stood = match matches!(failed, Failed::Host(_)) {
+                    true => {
+                        self.unread((&run.task, url, heads, key), &failed, at)
+                            .await?
+                    }
+                    false => None,
+                };
+                return match stood {
+                    Some((name, Stood::Failed(which))) => self.failed(run, &name, &which).await,
+                    Some((name, stood)) => self.held(run, (&name, &stood), told).await,
+                    None => self.not_merged(run, failed).await,
+                };
+            }
         };
-        let at = listening.now();
         // Its checks not started a while after its host first refused it, none will: it is sent again, and a refusal said.
-        let holds = |unstarted: bool| {
-            let since = self.ships.refused().get(key).copied().unwrap_or(at);
-            !unstarted || ((at - since) as f64) < listening.every * CHECKS_START_WITHIN
+        let holds = |stood: &Stood| match stood {
+            Stood::Unread => true,
+            Stood::Waiting { unstarted, .. } => {
+                let since = self.ships.refused().get(key).copied().unwrap_or(at);
+                !unstarted || ((at - since) as f64) < listening.every * CHECKS_START_WITHIN
+            }
+            _ => false,
         };
         let refused = self.ships.refused().contains_key(key);
         self.cut()?;
@@ -335,25 +373,9 @@ impl Inner {
         let green_when_sent = matches!(standing, Ok((_, Stood::Merge { green: true })));
         match standing {
             Ok((_, Stood::Gone)) => return Ok(Going::Done),
-            Ok((name, Stood::Failed(which))) => {
-                let which = match which.is_empty() {
-                    true => "A check it requires".to_owned(),
-                    false => which.join(", "),
-                };
-                let said =
-                    format!("Not merged: {which} failed on {name}, so it stays ready for review.");
-                self.note(run, "warning", said).await?;
-                return Ok(Going::Done);
-            }
-            Ok((
-                name,
-                Stood::Waiting {
-                    target,
-                    on,
-                    unstarted,
-                },
-            )) if holds(unstarted) => {
-                return self.waits(run, (&name, &target, &on), told).await;
+            Ok((name, Stood::Failed(which))) => return self.failed(run, &name, &which).await,
+            Ok((name, stood)) if holds(&stood) => {
+                return self.held(run, (&name, &stood), told).await;
             }
             Ok((_, Stood::Moved)) => {
                 let moved = ErrorCode::ChangedSinceSeen { what: None };
@@ -361,7 +383,7 @@ impl Inner {
             }
             // To merge, or its host couldn't say: merged as it stands, where its route still goes that far as it is sent.
             Ok((_, Stood::Unseen { .. })) => return Ok(Going::Waits),
-            Ok((_, Stood::Merge { .. } | Stood::Waiting { .. })) | Err(_) => {}
+            Ok((_, Stood::Merge { .. } | Stood::Waiting { .. } | Stood::Unread)) | Err(_) => {}
         }
         let mut sent = 0;
         loop {
@@ -378,23 +400,34 @@ impl Inner {
             if is_rerouted(&failed) {
                 return Ok(Going::Rerouted);
             }
+            if is_unanswered(&failed) {
+                let (since, first) = {
+                    let mut unanswered = self.ships.unanswered();
+                    let first = !unanswered.contains_key(key);
+                    (*unanswered.entry(key.to_owned()).or_insert(at), first)
+                };
+                if ((at - since) as f64) < listening.every * CHECKS_START_WITHIN {
+                    tracing::warn!(error = %failed, "A Ship’s merge had no answer: it is looked at again");
+                    if first {
+                        let name = on.seen.name();
+                        let said = format!(
+                            "{name}’s host didn’t answer as it was to merge, so Althar looks again."
+                        );
+                        self.note(run, "info", said).await?;
+                    }
+                    return Ok(Going::Waits);
+                }
+            }
             // Refused outright while checks it is held to run or haven't started, it waits on them after all; refused as they turned
             // green, before it read them again, it is sent once more.
             if is_plain_no(&failed)
                 && let Ok(on) = listening.current(&run.task, Some(url)).await
             {
                 match self.stood((&on, heads, key), true, at).await {
-                    Ok((
-                        name,
-                        Stood::Waiting {
-                            target,
-                            on,
-                            unstarted,
-                        },
-                    )) if holds(unstarted) => {
+                    Ok((name, stood)) if holds(&stood) => {
                         self.ships.refused().entry(key.to_owned()).or_insert(at);
                         tracing::info!(error = %failed, "A Ship’s merge was refused while its checks ran: it waits on them");
-                        return self.waits(run, (&name, &target, &on), told).await;
+                        return self.held(run, (&name, &stood), told).await;
                     }
                     Ok((_, Stood::Merge { green: true })) if !green_when_sent && sent == 1 => {
                         tracing::info!(error = %failed, "A Ship’s merge was refused as its checks turned green: it is sent again");
@@ -415,20 +448,35 @@ impl Inner {
         Ok(Going::Done)
     }
 
+    async fn failed(&self, run: &Run, name: &str, which: &[String]) -> Result<Going, Failed> {
+        let which = match which.is_empty() {
+            true => "A check it requires".to_owned(),
+            false => which.join(", "),
+        };
+        let said = format!("Not merged: {which} failed on {name}, so it stays ready for review.");
+        self.note(run, "warning", said).await?;
+        Ok(Going::Done)
+    }
+
     /// Said once, as it starts to wait: what it waits on.
-    async fn waits(
+    async fn held(
         &self,
         run: &Run,
-        (name, target, on): (&str, &str, &[String]),
+        (name, stood): (&str, &Stood),
         told: bool,
     ) -> Result<Going, Failed> {
         if !told {
-            let which = match on.is_empty() {
-                true => "the checks".to_owned(),
-                false => on.join(", "),
+            let said = match stood {
+                Stood::Waiting { target, on, .. } => {
+                    let which = match on.is_empty() {
+                        true => "the checks".to_owned(),
+                        false => on.join(", "),
+                    };
+                    let pass = if on.len() == 1 { "passes" } else { "pass" };
+                    format!("{name} merges once {which} {pass}, as {target} requires.")
+                }
+                _ => format!("{name} merges once its host answers: Althar couldn’t look at it."),
             };
-            let pass = if on.len() == 1 { "passes" } else { "pass" };
-            let said = format!("{name} merges once {which} {pass}, as {target} requires.");
             self.note(run, "info", said).await?;
         }
         Ok(Going::Waits)

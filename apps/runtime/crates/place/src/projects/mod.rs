@@ -24,6 +24,7 @@ pub mod setup;
 pub mod tasks;
 pub mod towards;
 pub mod vocabulary;
+pub mod waits;
 
 use std::collections::HashMap;
 use std::path::Path;

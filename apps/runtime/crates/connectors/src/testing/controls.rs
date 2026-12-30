@@ -199,6 +199,11 @@ impl FakeService {
         self.lock().required = Some(checks);
     }
 
+    /// A branch of its repositories is protected from now on.
+    pub fn protect(&self, branch: &str) {
+        self.lock().guarded.push(branch.to_owned());
+    }
+
     /// Someone puts a change in the merge queue outside Althar, as on the host's site.
     pub fn enqueue_by_hand(&self, number: u64) {
         self.lock().queue(number);

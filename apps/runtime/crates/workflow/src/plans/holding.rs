@@ -1,11 +1,11 @@
-//! A plan the person holds before it begins (`hold` and `holdUnstarted`, packages/runtime/src/workflow/plans/plans.ts;
-//! `holdDraft`, coordinator/coordinator.ts): one counting down stops counting, and waits for them. One started whose run has
-//! begun nothing goes back to a plan as that run is taken back. One that has begun isn't held any more, and says so.
+//! A plan the person holds before it begins (`hold` and `holdUnstarted`, packages/runtime/src/workflow/plans/plans.ts): one
+//! counting down stops counting, and waits for them. One started whose run has begun nothing goes back to a plan as that run
+//! is taken back. One that has begun isn't held any more, and says so.
 
 use althar_domain::PlanState;
 use althar_record::Writing;
 use althar_rt_store::ActError;
-use althar_rt_store::reads::{first, rows};
+use althar_rt_store::reads::rows;
 
 use super::record::Plan;
 use crate::runs::untouched::unstart;
@@ -22,44 +22,6 @@ pub(super) fn hold(writing: &Writing<'_>, actor_id: &str, plan_id: &str) -> Resu
     }
     plan.goes_back(writing, actor_id, "Plans.hold")?;
     Ok(true)
-}
-
-/// Holds a draft from its card in the coordinator's thread: what its task's plan counts down to. A draft the coordinator
-/// is writing as it is held is known by its key alone, and no coordinator writes here yet: a key that names no task whose
-/// card is in the thread names nothing.
-pub(super) fn hold_draft(
-    writing: &Writing<'_>,
-    actor_id: &str,
-    thread_id: &str,
-    key: &str,
-    task_id: Option<&str>,
-) -> Result<(), ActError> {
-    let named = task_id.or_else(|| key.strip_prefix("task:"));
-    let counting: Option<Vec<String>> = writing.read(|connection| {
-        let Some(task_id) = named else {
-            return Ok::<_, ActError>(None);
-        };
-        let card = first(
-            connection,
-            "SELECT 1 FROM thread_items WHERE thread_id = ?1 AND kind = 'task' AND subject_id = ?2",
-            [thread_id, task_id],
-            |_| Ok(()),
-        )?;
-        if card.is_none() {
-            return Ok(None);
-        }
-        let plans = rows(
-            connection,
-            "SELECT id FROM task_plans WHERE task_id = ?1 AND state = 'proposed' AND starts_at IS NOT NULL",
-            [task_id],
-            |row| row.get(0),
-        )?;
-        Ok(Some(plans))
-    })?;
-    for plan_id in counting.ok_or_else(|| ActError::not_found("draft", key))? {
-        hold(writing, actor_id, &plan_id)?;
-    }
-    Ok(())
 }
 
 /// An acceptance with no run is not work under way: such a plan, or every one with none named, is kept as a held one. Whether
