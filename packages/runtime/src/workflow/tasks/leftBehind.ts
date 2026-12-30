@@ -84,6 +84,13 @@ export const forebearsOf = (listing: ReadonlyMap<number, Listed>, pid: number): 
   return forebears
 }
 
+/** What is never stopped by its mark: Althar and what it runs under, and, beside another under a `harness`, all of that. */
+export const sparedOf = (listing: ReadonlyMap<number, Listed>, pid: number, harness?: number): ReadonlySet<number> => {
+  const forebears = forebearsOf(listing, pid)
+  if (harness === undefined) return forebears
+  return new Set([...forebears, ...[...listing.keys()].filter((one) => forebearsOf(listing, one).has(harness))])
+}
+
 type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Sessions | Launches | RuntimeConfig
 
 export class LeftBehind extends Context.Service<
@@ -147,7 +154,7 @@ export class LeftBehind extends Context.Service<
         Effect.gen(function* () {
           const listing = yield* listProcesses()
           if (listing === null) return []
-          const spared = forebearsOf(listing, process.pid)
+          const spared = sparedOf(listing, process.pid, config.harness)
           const inTree = ownersOf(listing, [{ pid: process.pid, key: KEPT }], null)
           // Only those no tree of Althar's reaches carry a mark worth reading.
           const candidates = [...listing.keys()].filter((pid) => !inTree.has(pid) && !spared.has(pid))
