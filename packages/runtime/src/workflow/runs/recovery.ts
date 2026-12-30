@@ -39,6 +39,7 @@ import {
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
+import { wallWait } from '../../kit/time/wallWait'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
@@ -1999,9 +2000,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           yield* Queue.take(holdsChanged)
           continue
         }
-        const wait = next.at - (yield* Clock.currentTimeMillis)
-        if (wait > 0) {
-          yield* Effect.raceFirst(Queue.take(holdsChanged), Effect.sleep(Duration.millis(wait)))
+        if (next.at > (yield* Clock.currentTimeMillis)) {
+          // By the wall clock: a reset that came while the computer slept is seen as it wakes.
+          yield* Effect.raceFirst(Queue.take(holdsChanged), wallWait().until(next.at))
           continue
         }
         yield* tries.attempt(next.key, 'Runs.resume', next.run)
