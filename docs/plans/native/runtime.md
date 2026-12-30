@@ -103,10 +103,12 @@ says whether the computer is online; the harness sets it, and what the computer 
    asked. Done for a task's lead: it is told to carry on where its own limit on a turn cut it off or its turn did nothing, reminded once, handed
    to another agent, held for its service or its connection, moved on where it is out of usage, and started again where it is gone, once in a
    while. A round of work after the plan that made nothing new ends quietly, and one whose agent only restated its report is over; both are
-   ported and can't be reached until 4. Left of it: an aside its lead asked to make a task (`carryOnAsTask`, with 4), and a review's end, whose
+   ported and can't be reached until rounds open (6). Left of it: an aside its lead asked to make a task (`carryOnAsTask`), and a review's end, whose
    missed report is kept with its attempt (5). `Runs.followUp` hears both ends (`runs/follow.rs`); the other reactions to them aren't all here.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
-   `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/shipping.rs`).
+   `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/ship/ending.rs`). Done but for `wait_for`: a lead's
+   `finish_step` ends its step, keeps its evidence and descriptions, and ends its run as the plan says: ready on its branch, or its pull request
+   opened, and where it can't be, the person tries it again or goes on without it (`letting_go.rs`). A plan with a review refuses it until 5.
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
    `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck` and `AnswerCheckout`. What the person answers stays with its step

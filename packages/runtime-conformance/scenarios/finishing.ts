@@ -70,6 +70,10 @@ const built = 'Every amount is rounded to a whole cent, in one.ts. Nothing is le
 const reports = (more: Readonly<Record<string, unknown>> = {}) => ({ call: 'finish_step', input: { summary, built, ...more } }) as const
 const refuses = (more: Readonly<Record<string, unknown>>) => ({ ...reports(more), refused: true }) as const
 
+/** An edit of the collection as its first report left it that can't be made. */
+const edits = (gallery: Readonly<Record<string, unknown>>, revision = 1) =>
+  refuses({ gallery: { mode: 'patch', ...gallery }, expected_gallery_revision: revision })
+
 /** A turn whose work is done, and is on its way up. */
 const ships = [
   { commit: 'one.txt', message: 'Round the amounts' },
@@ -118,6 +122,9 @@ export const finishing: ReadonlyArray<Scenario> = [
           { commit: 'one.ts', message: 'Round the tax too' },
           { call: 'finish_step', input: { summary: 'The tax is rounded.' }, refused: true },
           { call: 'read_gallery' },
+          edits({ remove: ['B1'] }),
+          edits({ remove: ['A1'], invalidate: ['A1'] }),
+          edits({ mode: 'replace' }, 2),
           { call: 'finish_step', input: { summary: 'The tax is rounded.', built, kept_views: ['A1', ' A1 ', ''] } },
           { say: 'The tax too.' },
         ],

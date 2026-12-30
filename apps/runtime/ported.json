@@ -772,10 +772,16 @@
       "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"]
     },
     "packages/runtime/tests/store/artifacts/evidence.test.ts": {
-      "owed": "Evidence comes with the steps that hand it (R4)."
+      "rust": ["apps/runtime/crates/store/tests/evidence.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/evidence.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
+      "owed": "What of it is written out for a reviewer comes with reviews, and a picture of the computer's screen handed as evidence is held only where there is none."
     },
     "packages/runtime/tests/store/artifacts/evidenceWords.test.ts": {
-      "owed": "Evidence comes with the steps that hand it (R4)."
+      "rust": ["apps/runtime/crates/store/tests/evidence.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/evidence.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
+      "owed": "What a reviewer is given to read comes with reviews."
     },
     "packages/runtime/tests/store/artifacts/canvasLook.test.ts": {
       "owed": "Looking at a canvas comes with the canvas's tools (R4)."
@@ -1777,17 +1783,18 @@
     },
     "packages/runtime/tests/workflow/runs/noReport.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/ends.ts"],
-      "owed": "A review's, an automation's, and a lead's that reports after all: they need finish_step, reviews and automations."
+      "owed": "A review's, an automation's, and a lead's that reports after all: the first two need reviews and automations."
     },
     "packages/runtime/tests/workflow/runs/stepEnds.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts"],
-      "owed": "A lead that asks the person something, and a quick task's end: they come with the run's tools. A task stopped meanwhile comes with StopTask."
-    },
-    "packages/runtime/tests/connections/connectionLost.test.ts": {
       "scenarios": [
         "packages/runtime-conformance/scenarios/ends.ts",
-        "packages/runtime-conformance/scenarios/turns.ts"
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/handing.ts"
       ],
+      "owed": "A task stopped meanwhile comes with StopTask."
+    },
+    "packages/runtime/tests/connections/connectionLost.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts", "packages/runtime-conformance/scenarios/turns.ts"],
       "owed": "A review's, and a step that finishes once its service is back."
     },
     "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
@@ -2156,7 +2163,8 @@
       "owed": "Where a task's screenshots stand on its pull request is held on the cards and heads of threads (apps/runtime/compare/threads.test.ts); posting them, by hand or by the rules, comes with pull requests (R4)."
     },
     "packages/runtime/tests/workflow/runs/evidenceGallery.test.ts": {
-      "owed": "What a thread shows of it, brought up from what is kept, is held by apps/runtime/compare/threads.test.ts, and read with its reports in one transaction, so none comes between; its edits through report_step come with reporting (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
+      "owed": "What a thread shows of it, brought up from what is kept, is held by apps/runtime/compare/threads.test.ts, and read with its reports in one transaction, so none comes between."
     },
     "packages/runtime/tests/workflow/runs/shipRoute.test.ts": {
       "rust": [
@@ -2336,6 +2344,18 @@
     "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"],
       "owed": "A task's lead told things, its failed turn tried again, its context compacted and its title given are held; its lead changed, a review offered, and its turns stopped and stepped back come with the runs and steering (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/shownPictures.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],
+      "owed": "The coordinator showing one from its copies comes with its tools."
+    },
+    "packages/runtime/tests/workflow/runs/waitForPerson.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],
+      "owed": "Its question answered as a question comes with a task's AnswerQuestion, and what it says of a review with reviews."
+    },
+    "packages/runtime/tests/workflow/runs/finishStepEdges.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
+      "owed": "A plan with a review comes with reviews."
     }
   }
 }
