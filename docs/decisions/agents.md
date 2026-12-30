@@ -1,6 +1,6 @@
 # Agents
 
-How Althar runs coding agents: the protocol it speaks to them, which agents join, the accounts they run on, how a session is briefed, how a model is picked, how context is kept small, and how plan usage and a task's cost are read.
+How Althar runs coding agents: the protocol it speaks to them, which agents join, the accounts they run on, how a session is briefed, how a model is picked, how context is kept small, how plan usage and a task's cost are read, and what agents may send their makers about their use.
 
 **Replaces:** ADR-002, ADR-005, ADR-012, ADR-015, ADR-033, ADR-038, ADR-039, ADR-050, ADR-062, ADR-084
 
@@ -206,6 +206,43 @@ People asked what a task cost. What they want to know is how much of each subscr
 - **The share of a week is an estimate.** Each time an account's week moves, the reading is kept (`plan_usage_weeks`). The rise between two readings is shared among the turns that ran between them, by their tokens. Only time the turns ran counts, where readings are far apart, and only a rise past the week's highest reading yet counts.
 - **Dollars are what the agent reported** (`reported_cost`). Where it reported nothing, Althar prices the tokens at the model's list prices, shown as an estimate ("~$1.24").
 
+## Agents' telemetry
+
+Althar turns off the telemetry, error reports and surveys of every agent it runs. They are sent only where the person turns them on in Settings › Agents ("Let agents send usage data to their makers"). It is opt-in, never opt-out: off by default, in profiles from before the switch too.
+
+- **Each agent's entry says how its own is turned off** (`strategy.telemetry`, `registry/telemetry.ts` in `@althar/provider-adapters`): by variables, by its config, that it sends none, or that Althar knows no way. The field is required, so an agent added later says which it is. The runtime never asks by an agent's name.
+- **It holds at every start:** sessions in every role, the permission judge, model listings, usage reads, sign-in, sign-out, status and version, and Althar's own setup checks and sync, which keep it off whatever the switch says. The registry's `agents` are the quiet ones; only `agentsSending`, given the person's switch, can start one that sends. The switch is read at each start, so a change counts from each agent's next one.
+- **One switch, not one per agent.** It is one decision, whether the use of these tools is reported to their makers, and a dozen switches would ask it a dozen times. Someone who wants one agent alone to stay quiet has that agent's own opt-out, which always holds.
+- **The person's stricter choice always holds.** `DO_NOT_TRACK` set where Althar starts keeps it off, and the switch says so. Each agent's own opt-out variables are passed on, and those in Claude Code's `settings.json` are read for the sessions that load no settings file. While the switch is off, nothing inherited turns telemetry on.
+- **Turning it on is the person's.** An agent asking for it through `change_settings` loosens a rule: it needs the person's own words in that turn, or waits on a card. A window on another computer can't change it.
+- **On a worker it is always off,** whatever the switch says: the launches a worker keeps are written with it off. A worker set up before this gets them with its next update.
+
+| Agent | How it is turned off |
+| --- | --- |
+| Claude Code | `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` |
+| Codex | `analytics.enabled = false`, as `-c` or in `CODEX_CONFIG` beside what that carries. Codex reads it from its process's config, never a session's, so Althar's patch to `codex-acp` passes it to the app-server as it starts |
+| Copilot CLI | `COPILOT_TELEMETRY_DISABLED`, which it reads since 1.0.115 |
+| Junie | `JUNIE_SHARE_ANONYMOUS_STATISTICS=false` |
+| Grok Build | `GROK_TELEMETRY_ENABLED`, `GROK_TELEMETRY_TRACE_UPLOAD`, `GROK_ERROR_REPORTING`, each `false` |
+| Kimi Code | `KIMI_DISABLE_TELEMETRY` |
+| Mistral Vibe | `VIBE_ENABLE_TELEMETRY=false` |
+| Qwen Code | `QWEN_USAGE_STATISTICS_ENABLED`, `QWEN_TELEMETRY_ENABLED`, each `false` |
+| OpenCode, Copilot in Althar | They send none |
+| Antigravity | No known way |
+
+Of the agents a person connects, Goose, Pi, Cline, Kilo, Mastra Code and Letta have a variable of their own, and Hermes sends none unless its config says. Any other has no known way. Those are given `DO_NOT_TRACK=1`, which they may not heed, and Settings names each that is here rather than imply it is quiet.
+
+**The narrowest set that does it.** `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `COPILOT_OFFLINE` would stop more than telemetry (updates, feedback the person sends, the sign-in itself), so neither is used for a session. What goes with it all the same: Claude Code also stops fetching its feature flags, so features its maker turns on by flag stay off; Vibe leaves its experiments; Qwen Code stops refreshing its model catalog from models.dev.
+
+**What it doesn't cover:**
+
+- **What the model is sent is not telemetry, and doesn't change:** the prompt, the files an agent reads, its folder's path and the repository's state go to the model's provider, as they must for it to work. How long the provider keeps them is between the person and it.
+- Requests an agent needs to work, or that keep it safe: sign-in, usage limits, model listings, updates, Codex's feature gates, and Claude Code's check with Anthropic of a host's name before it fetches a page.
+- A command the person runs in a terminal themselves, an agent's own login among them, and an OpenTelemetry export they set up to a collector of their own.
+- Althar's own usage data and crash reports, which have switches of their own ([Packaging](packaging.md#usage-data)).
+
+`packages/runtime/scripts/telemetryHosts.ts` shows it for an agent installed here: which hosts it asks for with the switch off and on, against a stand-in that answers for all of them, so nothing leaves the computer.
+
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
@@ -216,3 +253,4 @@ People asked what a task cost. What they want to know is how much of each subscr
 - 13 Nov 2026: account selection is a choice of strategies in Settings and project rules. Model pickers show models and effort; account quota stays in Plan usage. Keep model records its next-turn choice immediately; a work headline excludes queue and startup time and never joins separate model turns across an idle gap.
 - 2 Dec 2026: an agent can be turned off as a whole, its work going to the next fallback and never to a sign-in; any account can be removed, the usual folder's too, with Undo.
 - 19 Dec 2026: what is sent now is said in the turn running where its agent can take it (Claude Code), rather than the turn being stopped ([Steering a turn](#steering-a-turn), DEV-244).
+- 30 Dec 2026: agents' telemetry, error reports and surveys are off unless the person turns them on ([Agents' telemetry](#agents-telemetry)).
