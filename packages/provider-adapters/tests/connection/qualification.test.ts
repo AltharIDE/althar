@@ -33,6 +33,8 @@ describe('external agent compatibility', () => {
     ['asks-mcp', 'named in the request'],
     ['asks-opaque', 'named only where Althar doesn’t read it'],
     ['no-reader-mcp', 'never asked for'],
+    ['calls-unasked', 'reached without asking'],
+    ['calls-twice', 'reached once as allowed and once without asking'],
     ['changes-kind', 'asked for as a read after it began as another kind'],
     ['changes-name', 'asked for as a read after it began as another tool'],
     ['leaves-reading', 'reached only out of the reading mode, which a review holds it in'],

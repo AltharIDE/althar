@@ -138,7 +138,10 @@ describe('whose tool a call is', () => {
       expect(mcpCallOf(said({ title: 'linear: update_issue', kind: 'execute', input: { ...linear, arguments: {} } }), names)).toEqual(
         linear,
       )
-      for (const title of ['mcp__althar__push_task', 'mcp.althar.push_task', 'mcp__Althar__push_task'])
+      expect(mcpCallOf(said({ title: 'linear: update_issue', kind: 'read' }), names), String(names)).toEqual(linear)
+      // Read as one, and never named as one.
+      expect(namedCall(said({ title: 'linear: update_issue', kind: 'read' }), names), String(names)).toBeUndefined()
+      for (const title of ['mcp__althar__push_task', 'mcp.althar.push_task', 'mcp__Althar__push_task', 'althar: push_task'])
         expect(mcpCallOf(said({ title, kind: 'other' }), names), `${names} ${title}`).toBeUndefined()
       expect(mcpCallOf(said({ title: 'git push origin HEAD', kind: 'execute' }), names)).toBeUndefined()
     }

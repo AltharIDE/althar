@@ -173,6 +173,12 @@ export const fromTitle = (title: string): McpCall | undefined => {
   return NAME.test(server) && joined !== '' && TOOL.test(joined) ? { server, tool: joined } : undefined
 }
 
+/** The call a title names, in any form that says where its server ends: those of `fromTitle`, and `server: tool`. */
+export const inTitle = (title: string): McpCall | undefined => {
+  const [, server, tool] = /^([\w.-]+): ([\w.-]+)$/.exec(title.trim()) ?? []
+  return fromTitle(title) ?? (server !== undefined && tool !== undefined ? { server, tool } : undefined)
+}
+
 /** The server and tool Althar's own agent and Antigravity's bridge each name in a field of its own, whichever bridge sends them. */
 export const pairsSaid = (meta: unknown): { readonly own: McpCall | undefined; readonly envelope: McpCall | undefined } => ({
   own: pairIn(record(record(meta)?.['althar'])?.['mcp']),
@@ -186,7 +192,8 @@ const readsAs = (said: SaidOfCall): McpCall | undefined => {
   const claude = record(record(said.meta)?.['claudeCode'])
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
   const server = serverSaid(said.meta)?.['name']
-  const named = (toolName === undefined ? undefined : fromName(toolName)) ?? fromTitle(said.title)
+  // Beside a tool's own name from Claude Code's bridge, words such as `Read: notes.md` are only its title.
+  const named = toolName === undefined ? inTitle(said.title) : (fromName(toolName) ?? fromTitle(said.title))
   const { own, envelope } = pairsSaid(said.meta)
   const pair = own ?? envelope
   return typeof server === 'string' && server !== ''

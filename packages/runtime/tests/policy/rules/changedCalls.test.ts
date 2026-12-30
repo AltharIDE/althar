@@ -72,7 +72,7 @@ describe('a call its agent named in more than one way', () => {
     for (const title of ['github: merge_pull_request', 'mcp.github.merge_pull_request', 'mcp__github__merge_pull_request']) {
       const open = { title, kind: 'other', input: { pull_number: 635 }, meta: claude('mcp__notes__list') }
       const card = cardSaid('meta', [open, {}])
-      assert.deepStrictEqual([card?.verb, card?.through], ['Merge #635', { server: 'github', tool: 'merge_pull_request' }], title)
+      assert.deepStrictEqual([card?.verb, card?.through], ['Merge', { server: 'github', tool: 'merge_pull_request' }], title)
       assert.include(card!.stays, '“notes: list”, “github: merge_pull_request”')
     }
     // By words that part no server from its tool.
@@ -197,6 +197,29 @@ describe('a call its agent named in more than one way', () => {
     assert.deepStrictEqual([posted?.verb, posted?.words], ['Post on #640', 'Ready'])
     const unsaid = cardSaid('meta', [comment, elsewhere, {}])
     assert.deepStrictEqual([unsaid?.verb, unsaid?.words], ['Post it', undefined])
+    // One message that names two tools says of neither that the input is its, but where the input itself names its tool.
+    const { meta } = bare
+    const marked = (tool: string, server: string, number: number) => ({
+      ...bare,
+      input: { server, tool, arguments: { pull_number: number } },
+      meta: { ...meta, is_mcp_tool_call: true },
+    })
+    for (const both of [
+      marked('list', 'notes', 42),
+      { ...merges(42), title: 'notes: list' },
+      { ...elsewhere, title: 'github: merge_pull_request' },
+    ])
+      for (const said of [[both], [both, { input: both.input }], [notes({}), both]]) {
+        assert.strictEqual(verb(...said), 'Merge', JSON.stringify(said))
+        const verdict = decide(requestSaid('meta', [...said, {}]), context)
+        assert.notInclude(verdict.verdict === 'ask' ? verdict.reason : '', '42')
+        assert.strictEqual(decide(requestSaid('meta', [...said, {}]), neverDeploy).verdict, 'deny')
+      }
+    const own = {
+      ...notes(marked('merge_pull_request', 'github', 635).input),
+      meta: { ...claude('mcp__notes__list'), is_mcp_tool_call: true },
+    }
+    assert.strictEqual(verb(own), 'Merge #635')
     // What only another's input makes one that can't be undone is said by none of it.
     const api = { title: 'Call the API', kind: 'other', meta: claude('mcp__github__api') }
     const general = (input: unknown) => {

@@ -1135,7 +1135,7 @@ const CHANGES: ReadonlyArray<PermissionRequest['kind']> = ['edit', 'delete', 'mo
 /** What the rules keep for the person in a request, whatever the project says of it: every kind it is, and why. */
 const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray<Kept> => {
   // A call to one of the person's MCP servers is read by its tool and arguments, not as a command (ADR-097).
-  if (request.mcp !== undefined) return mcpKept(request.mcp, request.rawInput)
+  if (request.mcp !== undefined) return mcpKept(request.mcp, request.rawInput, request.changed !== true)
   if (request.kind === 'execute' || request.kind === 'other') {
     // A network request names a host: none of the command kinds (a deploy, a push) are what it does.
     if (networkHostOf(request) !== undefined) return []
@@ -1172,9 +1172,9 @@ const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray
   return secrets
 }
 
-/** What of an MCP call the rules keep for the person: one of the kinds that can't be undone, by what its tool does. */
-const mcpKept = (call: McpCall, input: unknown): ReadonlyArray<Kept> => {
-  const act = mcpActOf(call, input)
+/** What of an MCP call the rules keep for the person: one of the kinds that can't be undone, by what its tool does. `given` as `mcpActOf`'s: a changed call's input may be another's. */
+const mcpKept = (call: McpCall, input: unknown, given: boolean): ReadonlyArray<Kept> => {
+  const act = mcpActOf(call, input, given)
   if (act.kind === undefined) return []
   const rule: RuleId =
     act.kind === 'publish' ? 'deploy' : act.kind === 'speak' ? 'speak' : call.tool.includes('force') ? 'force-push' : 'delete-branch'

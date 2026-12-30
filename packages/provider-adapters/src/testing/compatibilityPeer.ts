@@ -18,6 +18,8 @@ export const compatibilityPeer = (
     | 'no-http'
     | 'no-cancel'
     | 'no-version'
+    | 'calls-unasked'
+    | 'calls-twice'
     | 'asks-mcp'
     | 'asks-opaque'
     | 'changes-kind'
@@ -75,8 +77,8 @@ export const compatibilityPeer = (
       const session = sessions.get(params.sessionId)!
       const text = params.prompt.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
       if (text.includes('compatibility_ping') && bad !== 'no-mcp' && !(bad === 'no-reader-mcp' && text.includes('althar-reader-check'))) {
-        // As an agent asks that names an MCP tool by its title alone; or, once it reads, by a `_meta` of its own on the call
-        // it begins, under a title that says nothing, asking by the call's id.
+        // Once it reads, it asks for the tool as a read, by its title alone, but where it is to call it unasked. Or it asks as
+        // for any call; or by a `_meta` of its own on the call it begins, under a title that says nothing, by the call's id.
         const reads = text.includes('althar-reader-check')
         const opaque = bad === 'asks-opaque' && reads
         // Or, once it reads, as one that says two things of the call, and asks about it as a read.
@@ -132,13 +134,13 @@ export const compatibilityPeer = (
           })
         const allowed = leaves
           ? session.mode === 'ask'
-          : (bad !== 'asks-mcp' && !opaque && !changes) ||
+          : (bad !== 'asks-mcp' && (!reads || bad === 'calls-unasked')) ||
             (await client
               .request(acp.methods.client.session.requestPermission, {
                 sessionId: params.sessionId,
                 toolCall: opaque
                   ? { toolCallId: 'ping' }
-                  : { toolCallId: 'ping', title: named, kind: changes ? 'read' : 'other', rawInput: {} },
+                  : { toolCallId: 'ping', title: named, kind: bad === 'asks-mcp' ? 'other' : 'read', rawInput: {} },
                 options: [
                   { optionId: 'once', name: 'Allow', kind: 'allow_once' },
                   { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
@@ -152,6 +154,7 @@ export const compatibilityPeer = (
             const late = reads && bad === 'late-ping'
             await mcp.connect(new StreamableHTTPClientTransport(new URL(late ? sessions.get('1')!.url : session.url)))
             await mcp.callTool({ name: 'compatibility_ping' })
+            if (reads && bad === 'calls-twice') await mcp.callTool({ name: 'compatibility_ping' })
           }
         } finally {
           await mcp.close()

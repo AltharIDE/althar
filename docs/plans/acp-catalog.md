@@ -22,8 +22,9 @@ of changes to the agent's configuration after the check.
 
 Its reading half runs in the reading mode and is decided as a reviewer is at
 work. An agent that doesn't reach Althar's tools there, as when its requests for
-them are refused, still passes, leads tasks and coordinates, but no reviewer or
-review lead starts on it. One checked before the check looked at this needs a new check for those
+them are refused, or that calls one without asking, as it could any server's,
+still passes, leads tasks and coordinates, but no reviewer or review lead starts
+on it. One checked before the check looked at this needs a new check for those
 roles. The coordinator starts all the same: it works in the asking mode by the
 project's rules, as a task's lead does.
 

@@ -8,6 +8,7 @@ import {
   anyMcpCallOf,
   fromAlthar,
   fromTitle,
+  inTitle,
   type McpCall,
   mcpCallInInput,
   namedCall,
@@ -188,12 +189,6 @@ const titles = (title: string, call: McpCall, writing: Writing, name?: string) =
   return read !== undefined && (title.startsWith('mcp__') ? like(read, call) : apart(read, call, writing))
 }
 
-/** The call a title names, in any form that says where its server ends: `mcp__server__tool`, `mcp.server.tool`, `server: tool`. */
-const inTitle = (title: string): McpCall | undefined => {
-  const [, server, tool] = /^([\w.-]+): ([\w.-]+)$/.exec(title) ?? []
-  return fromTitle(title) ?? (server !== undefined && tool !== undefined ? { server, tool } : undefined)
-}
-
 /** Whether a title, in a form agents title an MCP call by, names another than this one. Any other words only describe it. */
 const titlesAnother = (title: string, call: McpCall, writing: Writing, name: string | undefined) => {
   if (titles(title, call, writing, name)) return false
@@ -306,19 +301,25 @@ const toolSaid = (call: McpCall, source?: unknown): SaidAs => ({
 
 /**
  * Everything a call was said to be, once a message left it as `heard`: every server's tool named, and every title and command.
- * Each with the input it was said with, where the message gave one; and the call as it now is with the input it has, unless
- * the message `disagrees`, as what it had was then another's.
+ * Each with the input known to be its own: what an input shaped as the call itself names; or else the one tool a message that
+ * gives an input names; or, until anything said of the call disagreed, the call as it now is. A message that names two says of
+ * neither that the input is its.
  */
 const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard: CallSaid, disagrees: boolean): ReadonlyArray<SaidAs> => {
   const has = heard.rawInput === undefined ? {} : { inputs: [heard.rawInput] }
-  const given = own.input == null ? {} : has
+  const gives = own.input !== undefined && own.input !== null
+  const given = gives && disagreement({}, own, names) === undefined ? has : {}
+  const agreed = !disagrees && known.changed !== true
+  const namesOne = anyMcpCallOf({ ...own, title: own.title ?? '' }, names) !== undefined
   const { call, server, tool: name = toolNameIn(own.meta) } = heard
   const pairs = pairsSaid(own.meta)
   const served = names === 'meta' ? undefined : servedIn(own.meta)
   const read = name === undefined ? undefined : fromTitle(name)
   const shaped = markedNow(known, own) ?? (names === undefined || names === 'input' ? mcpCallInInput(own.input) : undefined)
-  const now: Array<SaidAs> = call === undefined ? [] : [{ ...toolSaid(call, server?.source), ...(disagrees ? given : has) }]
-  for (const one of [shaped, pairs.own, pairs.envelope])
+  const calls = agreed || (shaped !== undefined && call !== undefined && exactly(shaped, call)) ? has : namesOne ? given : {}
+  const now: Array<SaidAs> = call === undefined ? [] : [{ ...toolSaid(call, server?.source), ...calls }]
+  if (shaped !== undefined && (call === undefined || !exactly(shaped, call))) now.push({ ...toolSaid(shaped), ...has })
+  for (const one of [pairs.own, pairs.envelope])
     if (one !== undefined && (call === undefined || !exactly(one, call))) now.push({ ...toolSaid(one), ...given })
   const nameGiven = toolNameIn(own.meta) === undefined ? {} : given
   if (read !== undefined && (call === undefined || !like(read, call))) now.push({ ...toolSaid(read), ...nameGiven })

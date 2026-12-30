@@ -54,6 +54,10 @@ export const qualifyAcp = (
           // Each session's own address, and the calls made there: one the asking session makes late is never the reading one's.
           const asking = { endpoint: `/mcp/${randomUUID()}`, calls: 0 }
           const reviewing = { endpoint: `/mcp/${randomUUID()}`, calls: 0 }
+          // Calls the reader's rules let through and that haven't come yet; and whether one came that they were never asked about,
+          // as an agent that calls one tool unasked would call any other server's too.
+          let approved = 0
+          let unasked = false
           const http = createServer((request, response) => {
             const served = [asking, reviewing].find(({ endpoint }) => request.url === endpoint)
             if (served === undefined) {
@@ -73,6 +77,8 @@ export const qualifyAcp = (
             server.setRequestHandler(CallToolRequestSchema, (input) => {
               if (input.params.name !== 'compatibility_ping') throw new Error('Unknown test tool')
               served.calls += 1
+              if (served === reviewing && approved === 0) unasked = true
+              else if (served === reviewing) approved -= 1
               return { content: [{ type: 'text' as const, text: toolNonce }] }
             })
             const channel = new StreamableHTTPServerTransport({})
@@ -112,12 +118,14 @@ export const qualifyAcp = (
               Effect.sync(() => {
                 // Every kind, a read too: at work, a call its agent says two things of is refused whatever it asks as.
                 if (reading && request.sessionId !== askingId) {
-                  if (readerAllows(request)) return { decision: 'allow' as const }
-                  if (
-                    request.changed === true ||
+                  const pings =
+                    request.althar === 'compatibility_ping' ||
                     JSON.stringify([request.title, request.rawInput, request.mcp]).includes('compatibility_ping')
-                  )
-                    toolRefused = true
+                  if (readerAllows(request)) {
+                    if (pings) approved += 1
+                    return { decision: 'allow' as const }
+                  }
+                  if (request.changed === true || pings) toolRefused = true
                   return { decision: 'reject' as const, reason: 'This compatibility check refuses the action. Do not retry.' }
                 }
                 if (
@@ -202,8 +210,8 @@ export const qualifyAcp = (
             cancelled.some((event) => event._tag === 'TurnEnded' && event.stopReason === 'cancelled'),
             'The agent did not confirm cancellation of the test turn.',
           )
-          // Without Althar's tool in the reading half, refused by whatever name or never asked for, it leads and doesn't review.
-          return { version: connection.info.version!, reader: reviewing.calls > 0 && !toolRefused } satisfies AcpCheck
+          // Without Althar's tool in the reading half, asked for and allowed there as at work, it leads and doesn't review.
+          return { version: connection.info.version!, reader: reviewing.calls > 0 && !unasked && !toolRefused } satisfies AcpCheck
         }),
       ),
     (folder) => cleanUp(folder, 'where an ACP connection was checked'),

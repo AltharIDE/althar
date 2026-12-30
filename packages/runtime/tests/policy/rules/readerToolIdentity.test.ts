@@ -1,5 +1,6 @@
 import type { PermissionRequest } from '@althar/provider-adapters'
 
+import { requestSaid } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 
 import { decideReader } from '../../../src/policy/rules/readerRules'
@@ -120,6 +121,24 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
           const asked = request({ ...theirs(tool), kind, rawInput: { ...rawInput, command: 'git log' } })
           assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${kind} ${tool}`)
         }
+  })
+
+  it("is refused for a tool of someone else's server that only its title names, presented as a read", () => {
+    for (const { name, options } of READERS)
+      for (const names of [undefined, 'input', 'own', 'envelope'] as const)
+        for (const title of ['github: create_issue', ' github: create_issue ', 'mcp.github.create_issue', 'mcp__github__create_issue'])
+          for (const kind of ['read', 'search', 'think', 'fetch']) {
+            const asked = requestSaid(names, [{ title, kind, input: {} }])
+            assert.deepStrictEqual(asked.mcp, { server: 'github', tool: 'create_issue' })
+            assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${names} ${title} ${kind}`)
+          }
+    // Words that name no tool are only a title, as is what Claude Code calls a tool of its own.
+    const read = { kind: 'read', input: { file_path: 'notes.md' } }
+    for (const asked of [
+      requestSaid(undefined, [{ ...read, title: 'Read notes.md' }]),
+      requestSaid('meta', [{ ...read, title: 'Read: notes.md', meta: { claudeCode: { toolName: 'Read' } } }]),
+    ])
+      assert.strictEqual(decideReader(asked).verdict, 'allow', asked.title)
   })
 
   it("is allowed for a tool of someone else's server that only reads, by the rules of any read", () => {
