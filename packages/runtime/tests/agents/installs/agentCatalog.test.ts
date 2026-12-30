@@ -17,6 +17,7 @@ import { AgentCatalog } from '../../../src/agents/installs/agentCatalog'
 import { Agents } from '../../../src/store/instance/config'
 import { decideReader } from '../../../src/policy/rules/readerRules'
 import { Models } from '../../../src/agents/models/models'
+import { setAgentOff } from '../../../src/agents/models/preferences'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { reviewCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
@@ -179,7 +180,7 @@ describe('the person’s saved ACP connections', () => {
       const coordinator = yield* (yield* Coordinator).thread(projectId)
       yield* sessions.start({ threadId: coordinator, agentId: spec.id })
       yield* sessions.stop(coordinator)
-      // A task's reviewer is held to the reader rules: it says why it can't start there, before anything opens.
+      // A task's reviewer is held to the reader rules: it never starts there, but on another, or says why it can't.
       const title = 'Retry checkout'
       const { taskId } = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', { title }), projectId, title })
       const threadId = 'thr_11111111111111111111111111111111'
@@ -194,8 +195,14 @@ describe('the person’s saved ACP connections', () => {
       // Its copy of the work, there already.
       const [work] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
       mkdirSync(reviewCopyOf(work?.path ?? assert.fail('no worktree')), { recursive: true })
+      const others = (yield* Agents).list.map(({ definition }) => definition.id as string).filter((id) => id !== spec.id)
+      for (const id of others) yield* setAgentOff(id, true)
       const failed = yield* Effect.flip(sessions.start({ threadId, agentId: spec.id }))
-      assert.include(failed instanceof Error ? failed.message : String(failed), 'Agents added in Settings can’t review yet')
+      assert.include(failed instanceof Error ? failed.message : String(failed), `${spec.name} can’t review, and no other agent has room`)
+      for (const id of others) yield* setAgentOff(id, false)
+      const sessionId = yield* sessions.start({ threadId, agentId: spec.id })
+      const [started] = yield* sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions WHERE id = ${sessionId}`
+      assert.include(others, started?.agentId)
     }).pipe(Effect.provide(runtime(file)))
     return Effect.andThen(check, again)
   })
