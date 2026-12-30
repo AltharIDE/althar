@@ -602,9 +602,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     const endedUndecided = new Set<string>()
     /**
      * What is known of a call once a message has said its part. Where that makes it something else than was asked about, or
-     * the same tool given other arguments or paths, or says whose tool it is otherwise than the request did, what is still
-     * being decided is refused at once, so no answer to what it was lets through what it became. A call that never was
-     * an MCP call, by what a request about it would say (`whoseTool`), is held to neither (`servers/callSaid.ts`).
+     * the same tool said to be another kind, or given other arguments or paths, or says whose tool it is otherwise than the
+     * request did, what is still being decided is refused at once, so no answer to what it was lets through what it became. A
+     * call that never was an MCP call, by what a request about it would say (`whoseTool`), is held to neither (`servers/callSaid.ts`).
      */
     const heardNow = (key: string, own: Said, asks: boolean): CallSaid => {
       const before = calls.get(key) ?? {}
@@ -614,7 +614,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const streamed = !asks && streams(names)
       const whose = whoseTool(heard, names, offered)
       const served = whose.althar !== undefined || whose.mcp !== undefined
-      const replaced = ({ rawInput, paths, althar, mcp, serverFrom }: PermissionRequest) =>
+      const replaced = ({ kind, rawInput, paths, althar, mcp, serverFrom }: PermissionRequest) =>
+        (own.kind != null && kindOf(own.kind) !== kind) ||
         whose.althar !== althar ||
         whose.serverFrom !== serverFrom ||
         whose.mcp?.server !== mcp?.server ||

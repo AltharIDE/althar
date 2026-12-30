@@ -126,6 +126,45 @@ export const operationIn = (call: McpCall, rawInput: unknown): string | undefine
   return query ?? JSON.stringify([method, stringOf(input, ['path', 'endpoint', 'url'])])
 }
 
+/** The words in a field's name that say it holds what a deletion takes, or where that is. */
+const TARGETS = new Set([
+  ...HISTORY,
+  'refs',
+  'branches',
+  'tags',
+  'commits',
+  'path',
+  'paths',
+  'name',
+  'owner',
+  'org',
+  'sha',
+  'id',
+  'ids',
+  'iid',
+  'number',
+  // A GraphQL call's, where they are given as text rather than each by its field.
+  'variables',
+])
+
+/** Whether a tool takes something away by its name, whichever kind that is: `delete_tag` is a tag's, so a release's. */
+export const takesAway = (call: McpCall): boolean =>
+  wordsInName(call.tool).some((word) => DELETES.has(word) || ['unpublish', 'destroy', 'teardown'].includes(word))
+
+/**
+ * What a call that takes something away is given to take, and where: each field that says so, with its value, whatever its input
+ * holds it in (a GraphQL call's `variables`). None where its input says nothing of it.
+ */
+export const targetsIn = (rawInput: unknown): ReadonlyArray<string> => {
+  const within = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> =>
+    Object.entries(input).flatMap(([key, value]) => {
+      const held = record(value)
+      if (Object.keys(held).length > 0) return within(held)
+      return wordsInName(key).some((word) => TARGETS.has(word)) ? [JSON.stringify([key, value])] : []
+    })
+  return within(record(mcpArgumentsOf(rawInput)))
+}
+
 /**
  * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
  * Where the arguments may be another call's (`given` false), they still say what kind it could be, and its words say none of them.

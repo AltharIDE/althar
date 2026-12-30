@@ -210,6 +210,8 @@ export const scenarios = {
   /** As `heldThenOtherArgument` and `heldThenOtherPath`, of a call only marked as a server's, with no tool named. */
   markedHeldThenOtherArgument: 'marked-held-then-other-argument',
   markedHeldThenOtherPath: 'marked-held-then-other-path',
+  /** As those, where a read that holds a command is only said to be one that runs it. */
+  markedHeldThenOtherKind: 'marked-held-then-other-kind',
   /** Claude Code's bridge: as `heldThenChanged`, where only the server is said, and parts the same whole name elsewhere. */
   claudeHeldThenParted: 'claude-held-then-parted',
   /** As `claudeHeldThenParted`, where the server is the same and only where it came from is another. */
@@ -3375,16 +3377,18 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         case scenarios.heldThenOtherPath:
         case scenarios.markedHeldThenOtherArgument:
         case scenarios.markedHeldThenOtherPath:
+        case scenarios.markedHeldThenOtherKind:
         case scenarios.heldThenEndedThenAnother:
         case scenarios.heldThenAskedAnew: {
           const toolCallId = `call-19-${Date.now()}`
-          const marked = scenario === scenarios.markedHeldThenOtherArgument || scenario === scenarios.markedHeldThenOtherPath
+          const otherKind = scenario === scenarios.markedHeldThenOtherKind
+          const marked = otherKind || scenario === scenarios.markedHeldThenOtherArgument || scenario === scenarios.markedHeldThenOtherPath
           const otherPath = scenario === scenarios.heldThenOtherPath || scenario === scenarios.markedHeldThenOtherPath
           const began = {
             toolCallId,
             title: marked ? 'Look' : 'mcp__notes__list',
-            kind: 'other' as const,
-            rawInput: { page: 1 },
+            kind: otherKind ? ('read' as const) : ('other' as const),
+            rawInput: otherKind ? { command: 'echo inert' } : { page: 1 },
             ...(marked ? { _meta: { is_mcp_tool_call: true } } : {}),
             ...(otherPath || scenario === scenarios.heldThenEndedAndReopened ? { locations: [{ path: '/tmp/one.md' }] } : {}),
           }
@@ -3422,7 +3426,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
                       ? { ...began, rawInput: { page: 2 } }
                       : otherPath
                         ? { toolCallId, locations: [{ path: '/tmp/two.md' }] }
-                        : other),
+                        : otherKind
+                          ? { toolCallId, kind: 'execute' as const }
+                          : other),
                 },
           )
           const first = await held

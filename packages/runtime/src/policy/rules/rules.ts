@@ -1,6 +1,6 @@
 import { CHANGED_CALL, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
-import { mcpActOf, operationIn, wordsInName } from '../../store/tools/mcpActs'
+import { mcpActOf, operationIn, takesAway, targetsIn, wordsInName } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
 import {
   type Kept,
@@ -1264,6 +1264,8 @@ interface LastingAct {
   readonly act: string
   readonly call?: McpCall
   readonly operation?: string | undefined
+  /** What it takes away, for one that does (`targetsIn`), which is all that tells one deletion from another. */
+  readonly targets?: ReadonlyArray<string>
 }
 
 /**
@@ -1278,9 +1280,12 @@ const lastingAct = (request: PermissionRequest, context: RuleContext): LastingAc
     return { act: JSON.stringify([lasting.rule, command ? commandOf(request) : lasting.reason]) }
   }
   const act = mcpActOf(request.mcp, request.rawInput, false)
-  // What it deletes is all that tells one deletion from another.
-  const gone = act.kind === 'history' ? mcpActOf(request.mcp, request.rawInput).done : ''
-  return { act: JSON.stringify([act.kind, act.verb, gone]), call: request.mcp, operation: operationIn(request.mcp, request.rawInput) }
+  return {
+    act: JSON.stringify([act.kind, act.verb]),
+    call: request.mcp,
+    operation: operationIn(request.mcp, request.rawInput),
+    ...(act.kind === 'history' || takesAway(request.mcp) ? { targets: targetsIn(request.rawInput) } : {}),
+  }
 }
 
 /** Whether a changed call was said to do more than one thing that can't be undone, of which its card could say only one. */
@@ -1288,6 +1293,10 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
   const acts = [request, ...each].flatMap((one) => lastingAct(one, context) ?? [])
   // Two operations of one tool may read as one act: a comment and a review through `graphql` are both `Post it`.
   if (new Set(acts.flatMap(({ operation }) => operation ?? [])).size > 1) return true
+  // So may two deletions through one tool: they are the same only where what one was given to take is part of what the other was.
+  const taken = acts.flatMap(({ targets }) => (targets === undefined ? [] : [targets]))
+  const partOf = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) => one.every((each) => other.includes(each))
+  if (taken.some((one) => taken.some((other) => !partOf(one, other) && !partOf(other, one)))) return true
   const servers = [request.mcp?.server, ...(request.saidAs ?? []).map(({ call }) => call?.server)]
   const sure = acts.filter(({ call }) => call === undefined || servers.includes(call.server))
   // A title that may be a tool's name says no server: one that says no more than a tool named already, `Merge` or

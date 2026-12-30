@@ -257,12 +257,24 @@ describe('a call its agent named in more than one way', () => {
     const comment = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/issues/640/comments', body: 'Inert' })
     const merge = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' })
     const mutates = (name: string) => tool('graphql', { query: `mutation { ${name}(input: {}) { clientMutationId } }` })
+    const removes = (refId: string, as: (variables: unknown) => unknown = (variables) => variables) =>
+      tool('graphql', {
+        query: 'mutation($input: DeleteRefInput!) { deleteRef(input: $input) { clientMutationId } }',
+        variables: as({ input: { refId } }),
+      })
     const answer = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/comments', body: 'Inert' })
     const review = (method: string) => tool('pull_request_review_write', { method, pullNumber: 635 })
     const drop = (branch: string) => tool('api', { method: 'DELETE', path: `/repos/kestrel/kestrel/branch/${branch}` })
     for (const [one, other] of [
       [comment, merge],
       [drop('a'), drop('b')],
+      // A tool that only deletes: what it is given to delete tells them apart, wherever in its input that is.
+      [tool('delete_branch', { branch: 'a' }), tool('delete_branch', { branch: 'b' })],
+      [tool('delete_branch', { repo: 'one', branch: 'a' }), tool('delete_branch', { repo: 'two', branch: 'a' })],
+      [tool('delete_tag', { tag_name: 'v1' }), tool('delete_tag', { tag_name: 'v2' })],
+      [tool('delete_files', { paths: ['a.ts'] }), tool('delete_files', { paths: ['b.ts'] })],
+      [removes('a'), removes('b')],
+      [removes('a', JSON.stringify), removes('b', JSON.stringify)],
       // One tool, and one word for both on the card: what it is asked to do tells them apart.
       [mutates('addComment'), mutates('submitPullRequestReview')],
       [comment, answer],
@@ -290,6 +302,9 @@ describe('a call its agent named in more than one way', () => {
       [merge, notes({}), merge, {}],
       [mutates('addComment'), notes({}), mutates('addComment'), {}],
       [review('create'), notes({}), review('create'), {}],
+      [tool('delete_branch', { branch: 'a' }), notes({ page: 1 }), tool('delete_branch', { branch: 'a' }), {}],
+      [tool('delete_branch', {}), tool('delete_branch', { repo: 'one', branch: 'a' }), notes({}), {}],
+      [removes('a'), notes({}), removes('a'), {}],
       [tool('pull_request_review_write', {}), review('create'), notes({}), {}],
       [{ ...tool('merge_pull_request', {}), title: 'Merge' }, notes({}), {}],
       [command('npm publish'), notes({}), {}],
