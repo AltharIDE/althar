@@ -2694,6 +2694,8 @@ pub struct SettingMove {
     pub changes: Option<Vec<String>>,
     pub key: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widens: Option<bool>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

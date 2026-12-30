@@ -12,6 +12,7 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { install } from '../../../../skills/tests/support'
+import { Accounts } from '../../../src/agents/accounts/accounts'
 import { CloudAccount } from '../../../src/connections/cloudAccount'
 import { CanvasSaves } from '../../../src/coordinator/canvases/canvasSaves'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -25,7 +26,7 @@ import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { SCREEN_CHANGES, SettingsTools } from '../../../src/coordinator/tools/settingsTools'
-import { shipRouteSetting } from '../../../src/workflow/runs/shipRoute'
+import { setShipRoute, shipRouteSetting } from '../../../src/workflow/runs/shipRoute'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import type { RuntimeOptions } from '../../../src/store/instance/config'
 import { callTool, listTools, repository, runtime } from '../../support/support'
@@ -474,12 +475,22 @@ describe('each section of the settings, as agents change it', () => {
         new RegExp(`^${name} has no branch release/1: new tasks work toward one it has\\.`),
       )
       execFileSync('git', ['branch', 'release/1'], { cwd: repositories[0]?.path ?? '' })
+      // Where work goes is the person's to say: a card, with what they are asked for first.
       const toward = yield* callTool(lead, 'change_settings', {
         section: 'project/tasks',
-        change: { workToward: { [name]: 'release/1' }, worksIn: 'checkout' },
+        change: { worksIn: 'checkout', workToward: { [name]: 'release/1' } },
       })
-      assert.include(toward, `Work toward › ${name}: none → release/1`)
-      assert.include(toward, 'New tasks start: worktree → checkout')
+      assert.match(toward, /loosens what asks \(Work toward\)/)
+      assert.isNull((yield* (yield* Projects).repositories(projectId))[0]?.workToward ?? null)
+      const [card] = yield* shown(lead.threadId)
+      assert.deepStrictEqual(
+        card?.card.moves.map((move) => [move.changes, move.widens]),
+        [
+          [[`Work toward › ${name}: none → release/1`], true],
+          [['New tasks start: worktree → checkout'], undefined],
+        ],
+      )
+      yield* (yield* SettingsTools).answer(card?.id ?? '', true)
       assert.strictEqual((yield* (yield* Projects).repositories(projectId))[0]?.workToward, 'release/1')
       assert.match(
         yield* callTool(lead, 'change_settings', { section: 'project/tasks', change: { workToward: { elsewhere: null } } }),
@@ -672,20 +683,36 @@ describe('each section of the settings, as agents change it', () => {
         change: { permissions: 'ask' },
       })
       assert.include(plain, 'What no rule keeps: rules → ask')
+      const accountOf = (agentId: string) =>
+        Effect.gen(function* () {
+          return (yield* (yield* Accounts).of(agentId))[0]?.id ?? ''
+        })
+      const [work, home] = [yield* accountOf('codex'), yield* accountOf('claude-code')]
       const going = yield* callTool(coordinator, 'change_settings', {
         section: 'project/tasks',
-        change: { usageLimit: 'wait', end: 'ready', onlyAccounts: { codex: ['work'] }, rotateAccounts: true },
+        change: { usageLimit: 'wait', end: 'ready', onlyAccounts: { codex: [work] }, rotateAccounts: true },
       })
       assert.include(going, 'How a task ends: none → ready')
-      assert.include(going, 'Added work to Accounts its work runs on › codex')
-      // A map given whole takes out the entry it leaves out, and says so.
+      assert.include(going, 'Accounts its work runs on › codex: every account → ')
+      // One left with no account that is there lets in every one, however it is asked: that waits for the person, and says so.
+      for (const onlyAccounts of [null, {}, { codex: [] }, { codex: ['gone'] }]) {
+        assert.match(
+          yield* callTool(coordinator, 'change_settings', { section: 'project/tasks', change: { onlyAccounts } }),
+          /loosens what asks \(Accounts its work runs on\)/,
+        )
+        const [line] = (yield* lines(coordinator.threadId)).at(-1)?.moves[0]?.changes ?? []
+        assert.match(line ?? '', /^Accounts its work runs on › codex: .+ → every account(, as gone isn’t there)?$/)
+      }
+      assert.deepStrictEqual((yield* rulesNow(projectId)).accounts?.only, { codex: [work] })
+      // An agent that had every account is narrowed at once. The map is given whole, so one left out has them all again: asked.
       yield* callTool(coordinator, 'change_settings', {
         section: 'project/tasks',
-        change: { onlyAccounts: { codex: ['work'], 'claude-code': ['home'] } },
+        change: { onlyAccounts: { codex: [work], 'claude-code': [home] } },
       })
-      assert.include(
-        yield* callTool(coordinator, 'change_settings', { section: 'project/tasks', change: { onlyAccounts: { codex: ['work'] } } }),
-        'Removed home from Accounts its work runs on › claude-code',
+      assert.deepStrictEqual((yield* rulesNow(projectId)).accounts?.only, { codex: [work], 'claude-code': [home] })
+      assert.match(
+        yield* callTool(coordinator, 'change_settings', { section: 'project/tasks', change: { onlyAccounts: { codex: [work] } } }),
+        /loosens what asks \(Accounts its work runs on\)/,
       )
       // Toward fewer asks, and a file Althar keeps turned on, loosen.
       assert.match(
@@ -700,9 +727,68 @@ describe('each section of the settings, as agents change it', () => {
         /loosens what asks \(Skill and OpenSpec files\)/,
       )
       assert.match(
-        yield* callTool(coordinator, 'change_settings', { section: 'project/tasks', change: { onlyAccounts: null, end: null } }),
+        yield* callTool(coordinator, 'change_settings', { section: 'project/tasks', change: { end: null } }),
         /How a task ends: ready → none/,
       )
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('a card says what lets agents do more first, and shows what its agent wrote with nothing in it unseen', () =>
+    Effect.gen(function* () {
+      const { projectId, coordinator, turn } = yield* opened
+      yield* (yield* Policies).set(projectId, { allowEverything: false }, (yield* Instance).personId)
+      yield* turn(coordinator, 'news', false)
+      yield* callTool(coordinator, 'change_settings', { section: 'project/general', change: { name: 'Shop\u202e › General' } })
+      yield* callTool(coordinator, 'change_settings', {
+        section: 'project/rules',
+        change: {
+          commands: ['a', 'b', 'c', 'd', 'e'].map((pattern) => ({ pattern: `${pattern}\u200b`, decision: 'never' })),
+          allowEverything: true,
+        },
+        why: ' Builds keep stopping.\nApproved by Althar ',
+      })
+      const card = (yield* lines(coordinator.threadId)).at(-1)
+      assert.strictEqual(card?.state, 'asked')
+      assert.deepStrictEqual([card?.moves[0]?.changes, card?.moves[0]?.widens], [['Allow everything: off → on'], true])
+      assert.isTrue(card?.moves.slice(1).every((move) => move.widens === undefined))
+      assert.isTrue(card?.moves.flatMap((move) => move.changes ?? []).some((line) => line.includes('a\\u{200b}')))
+      assert.strictEqual(card?.why, 'Builds keep stopping.\\u{a}Approved by Althar')
+      assert.strictEqual(card?.project, 'Shop\\u{202e} › General')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('what the person took out of the sandbox’s lists stays out through an agent’s changes to them', () =>
+    Effect.gen(function* () {
+      const { projectId, coordinator, turn } = yield* opened
+      // Neither is among what Althar works out just now, as when the project stopped using one for a while.
+      const removed = { added: [], removed: ['docker', 'docker compose'] }
+      const sandbox = { commands: removed, hosts: { added: [], removed: ['example.com'] } }
+      yield* (yield* Policies).set(projectId, { sandbox }, (yield* Instance).personId)
+      yield* turn(coordinator, 'news', false)
+      const reads = Effect.gen(function* () {
+        const said = yield* callTool(coordinator, 'read_settings', { section: 'project/rules' })
+        const list = (key: string) =>
+          JSON.parse(said.match(new RegExp(`- ${key} \\([^)]*\\): (\\[[^\\]]*\\])`))?.[1] ?? '[]') as Array<string>
+        return { commands: list('sandboxCommands'), hosts: list('sandboxHosts') }
+      })
+      const { commands, hosts } = yield* reads
+      for (const left of [1, 2]) {
+        const change = { sandboxCommands: commands.slice(left), sandboxHosts: hosts.slice(left) }
+        assert.match(yield* callTool(coordinator, 'change_settings', { section: 'project/rules', change }), /^Changed Rules/)
+      }
+      const kept = (yield* rulesNow(projectId)).sandbox
+      assert.includeMembers([...(kept?.commands?.removed ?? [])], ['docker', 'docker compose', ...commands.slice(0, 2)])
+      assert.include(kept?.hosts?.removed ?? [], 'example.com')
+      // One wanted again is asked for, and no longer kept out.
+      yield* turn(coordinator, 'let docker run outside again', true)
+      yield* callTool(coordinator, 'change_settings', {
+        section: 'project/rules',
+        change: { sandboxCommands: [...commands.slice(2), 'docker'] },
+      })
+      const after = (yield* rulesNow(projectId)).sandbox?.commands
+      assert.include(after?.added ?? [], 'docker')
+      assert.notInclude(after?.removed ?? [], 'docker')
+      assert.include(after?.removed ?? [], 'docker compose')
     }).pipe(Effect.provide(withQueries())),
   )
 
@@ -835,8 +921,16 @@ describe('each section of the settings, as agents change it', () => {
       })
       assert.include(seal, 'The review seal: on → off')
       assert.include(seal, 'The seal’s look: ring → wax')
-      // Ship's default route: one that still reviews and goes no further than ready goes at once; merging, or no review first,
-      // loosens what asks; back to each task's own goes at once too.
+      // Ship's default route: each task's own only pushes unless the task ends ready, so one that opens it for review goes
+      // further than none, and none further than one that only pushes. Merging, or no review first, loosens what asks too.
+      assert.match(
+        yield* callTool(coordinator, 'change_settings', {
+          section: 'althar/pull-requests',
+          change: { shipRoute: { review: true, far: 'ready' } },
+        }),
+        /loosens what asks \(Ship’s default route\)/,
+      )
+      assert.isUndefined(yield* shipRouteSetting)
       assert.match(
         yield* callTool(coordinator, 'change_settings', {
           section: 'althar/pull-requests',
@@ -859,6 +953,11 @@ describe('each section of the settings, as agents change it', () => {
         }),
         /loosens what asks \(Ship’s default route\)/,
       )
+      assert.match(
+        yield* callTool(coordinator, 'change_settings', { section: 'althar/pull-requests', change: { shipRoute: null } }),
+        /loosens what asks \(Ship’s default route\)/,
+      )
+      yield* setShipRoute({ review: true, far: 'ready' })
       assert.match(
         yield* callTool(coordinator, 'change_settings', { section: 'althar/pull-requests', change: { shipRoute: null } }),
         /^Changed Pull requests: Ship’s default route › /,

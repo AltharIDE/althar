@@ -388,6 +388,17 @@ export const startCommitOf = (repository: string, base: string, from = 'origin',
     return { baseRef, baseCommit, fetched }
   })
 
+/** Refuses a branch for new tasks to work toward that a repository of a project doesn't have, where they start. */
+export const towardThere = (
+  binding: { readonly name: string; readonly path: string | null; readonly base: string | null; readonly changeTarget: string | null },
+  branch: string,
+) =>
+  Effect.gen(function* () {
+    const { name, path, base, changeTarget } = binding
+    const { remote } = yield* startOf({ repository: path ?? '', base, changeTarget, toward: branch })
+    if (path === null || !(yield* hasBranch(path, branch, remote))) return yield* new BranchNotFound({ branch, repository: name })
+  })
+
 /**
  * Adds a task's worktree. The base is the default branch as origin has it now:
  * fetched first, so the task doesn't start from a stale commit (and its pull
@@ -1669,14 +1680,10 @@ export class Projects extends Context.Service<
             if (workToward !== (bound?.workToward ?? null)) {
               // A branch its remote has, where new tasks start: else nothing changes.
               if (workToward !== null) {
-                const { remote } = yield* startOf({
-                  repository: binding.path ?? '',
-                  base: bound?.base ?? null,
-                  changeTarget: bound?.changeTarget ?? null,
-                  toward: workToward,
-                })
-                if (binding.path === null || !(yield* hasBranch(binding.path, workToward, remote)))
-                  return yield* new BranchNotFound({ branch: workToward, repository: binding.name })
+                yield* towardThere(
+                  { name: binding.name, path: binding.path, base: bound?.base ?? null, changeTarget: bound?.changeTarget ?? null },
+                  workToward,
+                )
               }
               yield* sql.withTransaction(
                 Effect.gen(function* () {
