@@ -242,6 +242,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     signInLostAt,
   } = dependencies
 
+  /** Has a pull request it opened asked about at once; a run's own, once the run says it opened. */
+  const asksAbout = (input: PublishInput) => (input.upTo === undefined ? dependencies.wakeNow(input.taskId) : input.upTo.opened())
+
   /** A crash can leave the live worktree on a branch made before its database transaction committed. */
   const recoverShipBranches = (input: PublishInput) =>
     Effect.gen(function* () {
@@ -995,7 +998,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (issueLinks.length > 0) yield* follow(input.taskId, 'opened', snapshot)
       yield* touchCard(input.taskId)
       yield* news(input.taskId)
-      dependencies.wakeNow(input.taskId)
+      asksAbout(input)
       // This pull request's own link: the task's first is an earlier one's, merged or closed, where this is a next.
       const row = (yield* linksOf(input.taskId)).find((one) => one.id === linkId)
       return {
@@ -1169,7 +1172,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             WHERE id = ${attached.record}`
       yield* saveSnapshot(link, seen, 'changePublishing.publishAttached', { listening: read.state === 'open' ? 1 : 0 })
       yield* news(input.taskId)
-      dependencies.wakeNow(input.taskId)
+      asksAbout(input)
       const change = { ...seen, linkId: link.id, product: link.product, listening: read.state === 'open' }
       return { kind: 'opened', change, attached: true, left } as const
     })

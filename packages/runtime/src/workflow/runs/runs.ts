@@ -1150,6 +1150,8 @@ export class Runs extends Context.Service<
           )
           yield* rest(run.taskId)
           yield* touchCard(run.taskId)
+          // What it opened is asked about at once, but after the run says it did.
+          if (openedOf(published.value).change !== undefined) yield* changes.refresh(run.taskId)
         })
 
       /** How an attempt stands. */
