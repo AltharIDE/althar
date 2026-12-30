@@ -63,7 +63,9 @@ describe('opening a thread', () => {
         const times = new Map<string, number>()
         for (const text of yield* statements) if (/^\s*(SELECT|WITH)\b/i.test(text)) times.set(text, (times.get(text) ?? 0) + 1)
         // The store is read again with what git answered of it, whole: how often a statement ran is of one such reading.
-        const readings = [...times].find(([text]) => text.includes('conversation_version') || text.includes('SELECT project_id, view_from'))?.[1] ?? assert.fail('no reading')
+        const readings =
+          [...times].find(([text]) => text.includes('conversation_version') || text.includes('SELECT project_id, view_from'))?.[1] ??
+          assert.fail('no reading')
         for (const [text, count] of times) reads.set(text, Math.max(reads.get(text) ?? 0, Math.ceil(count / readings)))
       }
       // The parts of the read that only a task with a run, and a page with earlier items, reach.

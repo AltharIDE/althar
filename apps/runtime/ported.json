@@ -897,7 +897,11 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/standIn.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/leads.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
       "owed": "Standing in for a step that stalled, and a planned lead out of usage as its step starts, come with the runs (R3)."
@@ -1879,7 +1883,11 @@
       "owed": "A turn, what waits for the next, a stop, a permission, a question, a lead changed or handed on, and what an agent leaves running are held, on a project’s coordinator as a process too. The limits of several accounts come with the runs (R3, R4)."
     },
     "packages/runtime/tests/sessions/sessionEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/sessions/tests/live/ways_out.rs"]
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/life.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/sessions/tests/live/ways_out.rs"
+      ]
     },
     "packages/runtime/tests/sessions/leadChoices.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
@@ -1887,7 +1895,11 @@
       "owed": "What a choice says to another client as a turn runs is held as the feed of the scenarios; its cases of a task's own views come with a task's lead (R3)."
     },
     "packages/runtime/tests/sessions/usageTakeover.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/models.rs",
+        "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+      ],
       "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
       "owed": "A coordinator's are held; a task's lead, a review's and an automation's out of usage, and a hold for a reset, come with the runs (R3)."
     },

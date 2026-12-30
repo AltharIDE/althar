@@ -119,7 +119,12 @@ describe('a thread', () => {
       const { last } = rowOf(store.database, 'SELECT max(sequence) AS last FROM thread_items WHERE thread_id = ?', store.coordinator)
       // Whole; cleared at its start, in the middle, near its end and past it; and each again with what came before it open.
       const views = [null, 2, Math.floor(last / 2), last - 5, last + 1].flatMap((from) =>
-        from === null ? [{ from, open: 0 }] : [{ from, open: 0 }, { from, open: 1 }],
+        from === null
+          ? [{ from, open: 0 }]
+          : [
+              { from, open: 0 },
+              { from, open: 1 },
+            ],
       )
       const seen: Array<{ cleared: boolean; clearable: boolean; carried: boolean }> = []
       for (const { from, open } of views) {
@@ -130,12 +135,7 @@ describe('a thread', () => {
         }
         for (const projectId of store.projects)
           for (const page of [{ limit: 0 }, {}, { limit: 7 }, { limit: 30, before: Math.floor(last / 2) + 10 }]) {
-            const { answered } = yield* same(
-              runtimes,
-              'GetCoordinator',
-              (client) => client.GetCoordinator({ projectId, ...page }),
-              plainly,
-            )
+            const { answered } = yield* same(runtimes, 'GetCoordinator', (client) => client.GetCoordinator({ projectId, ...page }), plainly)
             if (answered === undefined) return assert.fail('refused')
             const carried = from !== null && open === 0 && answered.items.some((item) => item.sequence < from)
             seen.push({ cleared: answered.view.cleared, clearable: answered.view.clearable, carried })
