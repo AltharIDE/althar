@@ -238,13 +238,13 @@ impl Runs {
             actor_id: answering.envelope.actor_id.clone(),
             command_id: Some(answering.envelope.command_id.clone()),
         };
-        if answering.said == StuckSaid::Goes(StepAnswer::Abandon) {
+        if let StuckSaid::Goes(answer) = &answering.said {
             let id = answering.attention_id.clone();
             let call = inner.read(move |connection| call_of(connection, &id));
             let publishes =
                 |call: &Call| call.state == "open" && call.info.step() == StepKind::Publish;
             if let Some(call) = call.await?.filter(publishes) {
-                inner.refuses_at_work(&call.task).await?;
+                inner.while_lead_rests(&call.task, answer).await?;
             }
         }
         let given = answering.clone();

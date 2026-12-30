@@ -45,6 +45,9 @@ pub(super) struct Move {
     /// The Ship it is for, whose accepted commit it made again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ship: Option<Shipped>,
+    /// The step of a run it is for, the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Stepped>,
 }
 
 /// What a Ship's accepted commit became on a next pull request's branch: kept on its run with the move, so a retry, or the
@@ -52,6 +55,13 @@ pub(super) struct Move {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Shipped {
     pub run: String,
+    pub head: String,
+}
+
+/// The same of what a run's step was to send, kept with its attempt.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Stepped {
+    pub attempt: String,
     pub head: String,
 }
 
@@ -147,13 +157,20 @@ impl Listening {
             "commits" => to.commits,
         };
         let set = set!("folders"; "branch" => fresh.to_owned(), "base_commit" => to.base.clone());
-        let (moving, ship) = (moving.clone(), to.ship.clone());
+        let (moving, ship, step) = (moving.clone(), to.ship.clone(), to.step.clone());
         let keeping = move |writing: &Writing<'_>| {
             if let Some(Shipped { run, head }) = &ship {
                 let at = format!("$.ships.heads.\"{}\"", moving.folder_id);
                 writing.run(
                     sql!("UPDATE runs SET parameters = json_set(parameters, ?1, ?2), revision = revision + 1 WHERE id = ?3"),
                     (at, head, run),
+                )?;
+            }
+            if let Some(Stepped { attempt, head }) = &step {
+                let at = format!("$.heads.\"{}\"", moving.folder_id);
+                writing.run(
+                    sql!("UPDATE node_attempts SET input = json_set(input, ?1, ?2), revision = revision + 1 WHERE id = ?3"),
+                    (at, head, attempt),
                 )?;
             }
             let revision = writing.change(&moving.folder_id, &set)?;
@@ -264,7 +281,10 @@ impl Listening {
         Ok(())
     }
 
-    async fn worktrees_of(&self, task_id: &str) -> Result<Vec<(String, PathBuf, String)>, Failed> {
+    pub(super) async fn worktrees_of(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<(String, PathBuf, String)>, Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| {
             rows(
