@@ -52,6 +52,7 @@ import { reachedRemote } from '../kit/git/sshHosts'
 import { Instance } from '../store/instance/instance'
 import { change, fact, timestamp } from '../store/records/records'
 import { Secrets, SecretsUnavailable } from './secrets'
+import { withoutCredentials } from './codeHosts/credit'
 
 /*
  * Connections to code hosts and trackers (docs/architecture/06, ADR-011): a
@@ -884,7 +885,7 @@ export class Connections extends Context.Service<
         const made = infoOf(row.product)?.make?.(options)
         const adapters: Adapters = {
           api: guarded(makeServiceApi(row.product, options), row.id),
-          ...(made?.host === undefined ? {} : { host: guarded(made.host, row.id) }),
+          ...(made?.host === undefined ? {} : { host: guarded(withoutCredentials(made.host), row.id) }),
           ...(made?.tracker === undefined ? {} : { tracker: guarded(made.tracker, row.id) }),
         }
         adapterCache.set(row.id, adapters)

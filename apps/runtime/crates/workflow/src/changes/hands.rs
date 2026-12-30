@@ -113,7 +113,7 @@ impl Turns {
         Ok(Self(windows.collect()))
     }
 
-    fn has(&self, at: i64) -> bool {
+    pub fn has(&self, at: i64) -> bool {
         self.0.iter().any(|(from, to)| (*from..=*to).contains(&at))
     }
 }

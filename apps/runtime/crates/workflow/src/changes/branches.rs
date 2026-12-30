@@ -192,7 +192,7 @@ impl Listening {
         let mut pushed = Vec::new();
         let mut refused = None;
         for (one, head) in asked {
-            match self.push_one(one, head).await {
+            match self.push_one(task_id, one, head).await {
                 Ok(true) => {
                     pushed.push(one.branch.clone());
                     self.lead.host_moved(&project_id);
@@ -231,7 +231,7 @@ impl Listening {
     }
 
     /// Pushes one repository's; false where it has no remote its work goes to.
-    async fn push_one(&self, one: &Branch, head: &str) -> Result<bool, Failed> {
+    async fn push_one(&self, task_id: &str, one: &Branch, head: &str) -> Result<bool, Failed> {
         if !is_commit(head) {
             return Err(moved_on());
         }
@@ -244,7 +244,9 @@ impl Listening {
         let there = there.flatten().next();
         // Credited as every push is: what the remote has already stays as it is.
         let known = [one.base_commit.as_deref(), there.as_deref()];
-        let credited = self.credited(worktree, &one.branch, head, &known).await?;
+        let credited = self
+            .credited(task_id, worktree, &one.branch, head, &known)
+            .await?;
         // What the person saw, or what crediting made of it, still on the branch: a commit the lead made since isn't theirs to
         // have seen.
         if !git.on_head(worktree, head).await && !git.on_head(worktree, &credited.head).await {

@@ -24,6 +24,7 @@ pub(crate) mod heard;
 mod holding;
 mod in_line;
 mod its_branch;
+mod joining;
 pub mod keeping;
 mod kept;
 pub mod lead;
@@ -88,6 +89,7 @@ use self::attach::Attaches;
 use self::lead::Lead;
 use self::merging::After;
 pub(crate) use self::over::Unshipped;
+use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::Anew;
 use self::ship::Ships;
@@ -320,6 +322,27 @@ impl Changes {
             },
         )
         .await
+    }
+
+    /// Keeps what a run was to send whose end stopped before its publishing could.
+    pub async fn keep_sends(&self, task_id: &str, run_id: &str) -> Result<(), Failed> {
+        self.0.listening.keep_sends(task_id, run_id).await
+    }
+
+    /// Holds for Ship what was committed since a run's publishing stopped, as the run ends with no publishing: once it has, no
+    /// turn from before counts as the person's, and Althar's own push would take it. Only such a run takes the task's lock, which
+    /// what ends another may hold.
+    pub async fn hold_past_step(&self, task_id: &str, run_id: String) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let owes = (self.0.listening).read(move |connection| step_owes(connection, &task));
+        if !owes.await? {
+            return Ok(());
+        }
+        let holding = move |of: Arc<Inner>, task: String| async move {
+            of.listening.hold_past_step(&task, &run_id).await
+        };
+        self.in_turn("Changes.holdPastStep", task_id.to_owned(), holding)
+            .await
     }
 
     /// Attaches the task to an open pull request it didn't open, by its link or its number: at once where its branch is based on

@@ -579,12 +579,15 @@ export const sameWork = (cwd: string, one: string, other: string): Effect.Effect
     return (yield* workOf(cwd, one)) === (yield* workOf(cwd, other))
   }).pipe(Effect.orElseSucceed(() => false))
 
+/** The address Althar commits with, where it does as itself: no person's. */
+export const ALTHAR_EMAIL = 'althar@localhost'
+
 /** Who Althar commits as: its snapshots, and a new repository's first commit where git doesn't know who the person is. */
 const ALTHAR_IDENTITY = {
   GIT_AUTHOR_NAME: 'Althar',
-  GIT_AUTHOR_EMAIL: 'althar@localhost',
+  GIT_AUTHOR_EMAIL: ALTHAR_EMAIL,
   GIT_COMMITTER_NAME: 'Althar',
-  GIT_COMMITTER_EMAIL: 'althar@localhost',
+  GIT_COMMITTER_EMAIL: ALTHAR_EMAIL,
 }
 
 /** Commits a tree on top of a parent without touching any branch, as Althar: a snapshot a worktree can check out. */
@@ -1325,6 +1328,18 @@ export const IN_TARGET = 'refs/althar/in-target/'
 
 /** Where Althar keeps, by worktree, the commit the person left out what came before (ADR-034): only what comes after counts. */
 export const LEFT_OUT = 'refs/althar/left-out/'
+
+/**
+ * Where Althar keeps, by its id, a commit it made itself of what was left in a folder, so it is known for one of its own:
+ * made as the person, and between turns, it would read as theirs by hand.
+ */
+export const OWN = 'refs/althar/own/'
+
+/** Keeps the commit a folder is on as one Althar made itself (`OWN`). */
+export const madeByAlthar = (cwd: string) =>
+  Effect.flatMap(git(cwd, 'rev-parse', 'HEAD'), (commit) => git(cwd, 'update-ref', `${OWN}${commit}`, commit)).pipe(
+    Effect.catch((error) => Effect.logWarning('Could not keep a commit as one Althar made', error)),
+  )
 
 /** Said with every push: what is named goes, and nothing the person's own config adds to theirs, their tags or their submodules' commits. */
 export const PUSH_ALONE = ['--no-follow-tags', '--recurse-submodules=no'] as const

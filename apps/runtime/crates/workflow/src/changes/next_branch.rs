@@ -22,7 +22,7 @@ use crate::failed::Failed;
 const NAMED: usize = 5;
 
 /// Files named in a sentence, the first few.
-fn files_word(files: &[String]) -> String {
+pub(super) fn files_word(files: &[String]) -> String {
     match files.len().checked_sub(NAMED) {
         None | Some(0) => files.join(", "),
         Some(more) => format!("{} and {more} more", files[..NAMED].join(", ")),

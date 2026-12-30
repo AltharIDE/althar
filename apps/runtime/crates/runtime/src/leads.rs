@@ -42,7 +42,7 @@ impl Lead for Leads {
             let envelope = Envelope {
                 command_id: told.command_id,
                 command_type: "thread.send",
-                actor_id: self.instance.system_id.clone(),
+                actor_id: (told.actor_id).unwrap_or_else(|| self.instance.system_id.clone()),
                 on_behalf_of: None,
                 device_id: self.instance.device_id.clone(),
                 aggregate_id: None,

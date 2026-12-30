@@ -229,6 +229,10 @@ describe('the coordinator replying', () => {
       )
       assert.lengthOf(github.commentsOn(3), 1)
       assert.include(yield* callTool(coordinator, 'reply_on_pull_request', { pull_request: '#1', body: '  ' }), 'Say what to reply')
+      // What looks like a credential doesn't go with it.
+      const made = 'words-4-'.repeat(3)
+      yield* callTool(coordinator, 'reply_on_pull_request', { pull_request: '#1', body: `Sent as \`Bearer ${made}\`.` })
+      assert.include(github.commentsOn(1).at(-1)?.body, 'Sent as `Bearer [REDACTED]`.')
     }).pipe(Effect.provide(withQueries(github)))
   })
 })

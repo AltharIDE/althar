@@ -64,7 +64,7 @@ const FIX = 'Stop summing task timing into every snapshot'
  * A small change whose pull request merged after its checks passed, its review after the merge found one thing, and the person said Fix
  * it: its lead committed its fix, and its turn is over. Nothing has shipped yet.
  */
-const fixed = (working: string, bare: string, github: FakeService) =>
+const fixed = (working: string, bare: string, github: FakeService, told = '') =>
   Effect.gen(function* () {
     const connections = yield* Connections
     const instance = yield* Instance
@@ -103,7 +103,7 @@ const fixed = (working: string, bare: string, github: FakeService) =>
     const path = folder?.path ?? ''
     appendFileSync(join(path, 'timing.txt'), 'summed once\n')
     git(path, 'add', '-A')
-    git(path, 'commit', '-q', '-m', FIX, '-m', 'Each snapshot added the task’s whole timing again.')
+    git(path, 'commit', '-q', '-m', FIX, '-m', `Each snapshot added the task’s whole timing again.${told}`)
     return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId }
   })
 
@@ -137,7 +137,7 @@ describe('a task whose first pull request merged and whose follow-up is open wit
     github.addRepository(['meridian', 'api'])
     identify(working, 'Fake', 'fake@althar.test')
     return Effect.gen(function* () {
-      const task = yield* fixed(working, bare, github)
+      const task = yield* fixed(working, bare, github, ` Sent as \`Bearer ${'words-4-'.repeat(3)}\`.`)
       const changes = yield* Changes
       yield* (yield* Runs).ship({ envelope: yield* Runtime.envelope('task.ship', {}), taskId: task.taskId })
       const second = yield* published(task.taskId, github)
@@ -146,7 +146,8 @@ describe('a task whose first pull request merged and whose follow-up is open wit
       // The description is the finding it answers, naming the pull request it follows, and the commit: never only that Althar opened it.
       assert.include(second.body, 'The review after #1 merged found a problem in it')
       assert.include(second.body, 'README.md:1')
-      assert.include(second.body, `- ${FIX}: Each snapshot added the task’s whole timing again.`)
+      // A commit's own words go without what looks like a credential.
+      assert.include(second.body, `- ${FIX}: Each snapshot added the task’s whole timing again. Sent as \`Bearer [REDACTED]\`.`)
       assert.notStrictEqual(second.body.trim(), 'Opened by [Althar](https://github.com/AltharIDE/althar).')
       // The host hasn't registered its checks when Althar first reads it: it is waited on, not ready to accept.
       yield* changes.refresh(task.taskId)

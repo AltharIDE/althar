@@ -89,6 +89,10 @@ impl Runs {
         let inner = &self.0;
         let goes_on = *answer == StepAnswer::Abandon;
         inner.while_lead_rests(&run.task, answer).await?;
+        // Before its attempt ends: where it can't be held, the call is open again.
+        if goes_on {
+            inner.holds_past_step(run).await?;
+        }
         let (of, attempt) = (run.clone(), attempt.map(str::to_owned));
         let actor = answering.envelope.actor_id.clone();
         let system = inner.instance.system_id.clone();

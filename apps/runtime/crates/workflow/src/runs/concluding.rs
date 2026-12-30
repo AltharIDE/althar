@@ -218,8 +218,22 @@ impl Runs {
 }
 
 impl Inner {
+    /// What was committed since the run's publishing stopped waits for Ship, as the run ends without it.
+    pub(super) async fn holds_past_step(&self, run: &Run) -> Result<(), ActError> {
+        let holding = self.changes.hold_past_step(&run.task, run.id.clone());
+        Box::pin(holding).await.map_err(|failed| match failed {
+            Failed::Act(error) => error,
+            Failed::Git(error) => ActError::Read(ReadError::Git(error)),
+            other => ActError::Read(ReadError::Refused {
+                by: "ToolRefused",
+                words: other.says(),
+            }),
+        })
+    }
+
     /// A run is over, its work done.
     pub(super) async fn finish(&self, run: &Run) -> Result<(), ActError> {
+        self.holds_past_step(run).await?;
         let (its, system) = (run.clone(), self.instance.system_id.clone());
         let ending = move |writing: &Writing<'_>| its.ends(writing, &system, RunState::Succeeded);
         self.write(ending).await?;
@@ -294,6 +308,10 @@ impl Inner {
         attempt: Option<&str>,
         failed: Failed,
     ) -> Result<(), ActError> {
+        // Kept before the person is asked, where its publishing stopped before it could: they are asked all the same.
+        if let Err(error) = Box::pin(self.changes.keep_sends(&run.task, &run.id)).await {
+            tracing::warn!(%error, "Could not keep what a run was to send");
+        }
         let why = why_unpublished(&failed);
         let detail = self.in_a_line(failed);
         let on = On {

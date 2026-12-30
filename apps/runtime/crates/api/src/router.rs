@@ -288,6 +288,8 @@ served! {
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
     command LeaveOutCommits => changes::leave_out_commits;
+    command JoinChanges => changes::join_changes;
+    command DropChange => changes::drop_change;
     command LineOldestFirst => places::line_oldest_first;
     command MoveInLine => places::move_in_line;
     command StartAnyway => places::start_anyway;

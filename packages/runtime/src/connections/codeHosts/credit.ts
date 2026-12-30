@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs'
 
+import type { CodeHost } from '@althar/connectors'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { GitFailed } from '../../kit/errors/errors'
-import { commitRecord, commitsOf, git, gitOutcome, recommit, signsCommits } from '../../kit/git/git'
+import { ALTHAR_EMAIL, commitRecord, commitsOf, git, gitOutcome, OWN, recommit, signsCommits } from '../../kit/git/git'
 import { redactInProse } from '../../store/artifacts/diagnostics'
 import { timestamp } from '../../store/records/records'
 
@@ -28,6 +29,10 @@ import { timestamp } from '../../store/records/records'
  * again and what from, so it comes out the same every time, and asks the
  * remote where its branch is before pushing. Only the branch's own line of commits is made again; what a merge
  * brought in from elsewhere stays as it was.
+ *
+ * What was written outside every turn of the task's agents is the person's
+ * own: it goes as they made it, with no line of Althar's, and so do the
+ * commits it stands on, which couldn't be made again without it.
  */
 
 /** Althar's GitHub account, by its private address, as a commit names a co-author. */
@@ -223,6 +228,51 @@ export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>) 
 /** What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential. */
 export const forHost = (text: string, agents: ReadonlyArray<string>) => redactInProse(withoutAgentCredit(text, agents))
 
+/**
+ * A description to set, without what looks like a credential in what it sets: the paragraphs it starts and ends with as they
+ * were read go back as they are, someone else's as Althar's, as an edit gives one stretch of it anew.
+ */
+export const setAnew = (read: string, body: string) => {
+  const was = read.replace(/\r\n/g, '\n').trim().split('\n\n')
+  const now = body.split('\n\n')
+  const both = Math.min(was.length, now.length)
+  let start = 0
+  while (start < both && was[start] === now[start]) start += 1
+  let end = 0
+  while (end < both - start && was.at(-1 - end) === now.at(-1 - end)) end += 1
+  const anew = redactInProse(now.slice(start, now.length - end).join('\n\n'))
+  return [...now.slice(0, start), ...(start + end === now.length ? [] : [anew]), ...now.slice(now.length - end)].join('\n\n')
+}
+
+/**
+ * A code host whose pull requests go without what looks like a credential. What Althar and its agents say there goes to a
+ * host through here (connections.ts), whatever it is made of, a finding's words, a commit's or a task's title: a pull
+ * request's title and description, a comment, a reply and a review. What a person wrote goes as they wrote it: a description
+ * around what an edit sets, and a review they had before them (`typed`).
+ */
+export const withoutCredentials = (host: CodeHost): CodeHost => {
+  const comment = host.editComment?.bind(host)
+  return {
+    ...host,
+    openChange: (repository, change) =>
+      host.openChange(repository, { ...change, title: redactInProse(change.title), body: redactInProse(change.body) }),
+    editChange: (repository, change, edit) =>
+      host.editChange(repository, change, {
+        ...edit,
+        ...(edit.title === undefined ? {} : { title: redactInProse(edit.title) }),
+        ...(edit.body === undefined ? {} : { body: setAnew(change.body, edit.body) }),
+      }),
+    reply: (repository, number, reply) => host.reply(repository, number, { ...reply, body: redactInProse(reply.body) }),
+    postReview: (repository, number, { typed, ...review }) => {
+      const comments = review.comments.map((one) => ({ ...one, body: redactInProse(one.body) }))
+      return host.postReview(repository, number, typed === true ? review : { ...review, body: redactInProse(review.body), comments })
+    },
+    ...(comment === undefined
+      ? {}
+      : { editComment: (repository, number, id, body) => comment(repository, number, id, redactInProse(body)) }),
+  }
+}
+
 /* ---- a branch ---------------------------------------------------------------------- */
 
 /** A commit Althar made again: the agent's, and Althar's of it. */
@@ -252,6 +302,11 @@ export interface CreditOptions {
   readonly head: string
   readonly coAuthor: boolean
   readonly agents: ReadonlyArray<string>
+  /**
+   * Whether the task's agents were at work at a time, in milliseconds. A commit both written and committed at any other is the
+   * person's own, but for one Althar made itself (`OWN`) and one with an agent's credit in it.
+   */
+  readonly inATurn: (at: number) => boolean
   readonly memory: Memory
 }
 
@@ -262,7 +317,111 @@ export interface Credited {
   readonly settle: Effect.Effect<void>
 }
 
-const identity = (head: string): Credited => ({ head, made: [], settle: Effect.void })
+/** A branch's line as it would be sent: what `head` became, what was made again, and the branch's tip with what it may move onto. */
+interface Line {
+  readonly head: string
+  readonly made: ReadonlyArray<Made>
+  readonly moves: { readonly tip: string; readonly to: string } | null
+}
+
+const asItIs = (head: string): Line => ({ head, made: [], moves: null })
+
+/** The commits of a branch up to `options.head` made again, without moving it (`creditBranch`). */
+const lineCredited = (cwd: string, branch: string, options: CreditOptions): Effect.Effect<Line, GitFailed> =>
+  Effect.gen(function* () {
+    const [tip, head] = yield* commitsOf(cwd, [`refs/heads/${branch}`, options.head])
+    if (tip === null || tip === undefined || head === null || head === undefined) return asItIs(options.head)
+    const known = (yield* commitsOf(
+      cwd,
+      options.known.filter((commit) => commit !== null),
+    )).filter((commit) => commit !== null)
+    // What any other branch, tag or remote has is someone else's already.
+    const not = ['--not', `--exclude=${branch}`, '--branches', '--remotes', '--tags', ...known]
+    // Each commit, what it stands on, and whether it was written and committed outside every turn, as crediting keeps both.
+    const lineOf = (from: string) =>
+      Effect.map(git(cwd, 'rev-list', '--reverse', '--topo-order', '--first-parent', '--format=%H %at %ct %P', from, ...not), (listed) =>
+        listed.split('\n').flatMap((line) => {
+          const [commit = '', written, committed, parent] = line.split(' ')
+          if (commit === '' || commit === 'commit') return []
+          return [[commit, { parent, outside: ![written, committed].some((at) => options.inATurn(Number(at) * 1000)) }] as const]
+        }),
+      )
+    const line = new Map([...(yield* lineOf(head)), ...(yield* lineOf(tip))])
+    const listed = [...line.keys()]
+    if (listed.length === 0) return asItIs(head)
+    const outside = listed.filter((commit) => line.get(commit)?.outside === true)
+    const own = yield* commitsOf(
+      cwd,
+      outside.map((commit) => `${OWN}${commit}`),
+    )
+    /** The person's own, made by hand. */
+    const byHand = new Set<string>()
+    for (const [at, commit] of outside.entries()) {
+      if ((own[at] ?? null) !== null) continue
+      const { author, message } = yield* commitRecord(cwd, commit)
+      if (author.email !== ALTHAR_EMAIL && !withoutCredit(message.split('\n'), options.agents).any) byHand.add(commit)
+    }
+    /** A commit and those of the line it stands on. */
+    const under = (commit: string | undefined) => {
+      const all: Array<string> = []
+      for (let at = commit; at !== undefined && line.has(at); at = line.get(at)?.parent) all.push(at)
+      return all
+    }
+    const remembered = yield* options.memory.recall(listed)
+    const isHere = (commit: string) => Effect.map(commitsOf(cwd, [commit]), ([found]) => found !== null)
+    const went = (commit: string) =>
+      Effect.map(gitOutcome(cwd, 'rev-list', '-n', '1', commit, ...not), (left) => left.code === 0 && left.stdout === '')
+    // The person's own commits stay as they made them, with all they stand on. Only where a copy of one of those went before
+    // must they go on it, as copies: the same files, people, dates and words. The branch moves onto those once they went, or it
+    // and the remote's would stay apart for good.
+    let kept = new Set([...byHand].flatMap(under))
+    let apart = false
+    for (const commit of kept) {
+      const was = remembered.get(commit)
+      if (was === undefined || was === commit || !(yield* isHere(was)) || !(yield* went(was))) continue
+      kept = new Set()
+      apart = true
+      break
+    }
+    const sign = yield* signsCommits(cwd)
+    // Agents commit as the person; a commit made as anyone else came from elsewhere, and stays theirs.
+    const person = /<([^<>]*)>/.exec((yield* gitOutcome(cwd, 'var', 'GIT_COMMITTER_IDENT')).stdout)?.[1]?.toLowerCase() ?? ''
+    const became = new Map<string, string>()
+    for (const commit of listed) {
+      if (kept.has(commit)) {
+        became.set(commit, commit)
+        continue
+      }
+      const record = yield* commitRecord(cwd, commit)
+      const parents = record.parents.map((parent) => became.get(parent) ?? parent)
+      const was = remembered.get(commit)
+      // One made on a copy of the person's commit that never went isn't sent: it is made again on their own.
+      const fits = (made: string) =>
+        byHand.size > 0 ? Effect.map(commitRecord(cwd, made), (copy) => copy.parents[0] === parents[0]) : Effect.succeed(true)
+      if (was !== undefined && (yield* isHere(was)) && ((yield* fits(was)) || (yield* went(was)))) {
+        became.set(commit, was)
+        continue
+      }
+      const theirs = person === '' || ![record.author.email, record.committer.email].some((email) => email.toLowerCase() === person)
+      const message = byHand.has(commit) || theirs ? record.message : creditedMessage(record.message, options)
+      if (message === record.message && parents.every((parent, at) => parent === record.parents[at])) {
+        became.set(commit, commit)
+        continue
+      }
+      // Someone else's commit that would have to move, or one that making again would spoil: the branch goes as it is. One
+      // Althar made itself, as a merge, moves, and so does any where the branch is apart from what went, or it would stay so.
+      if ((theirs && record.author.email !== ALTHAR_EMAIL && !apart) || record.keeps) return asItIs(head)
+      // Signed again where git signs commits here, or where it was signed; never someone else's.
+      became.set(commit, yield* recommit(cwd, record, parents, message, !theirs && (sign || record.signed)))
+    }
+    /** What a commit became: itself where it wasn't made again, or was sent before. */
+    const of = (commit: string) => became.get(commit) ?? commit
+    const made = listed.flatMap((commit) =>
+      of(commit) === commit || remembered.has(commit) ? [] : [{ original: commit, credited: of(commit) }],
+    )
+    yield* options.memory.remember(made)
+    return { head: of(head), made, moves: of(tip) === tip ? null : { tip, to: of(tip) } }
+  })
 
 /**
  * The commits of a worktree's branch up to `head` that are nowhere else yet,
@@ -274,68 +433,21 @@ const identity = (head: string): Credited => ({ head, made: [], settle: Effect.v
  * brought in keeps its commits. A commit sent before goes as it went; one
  * remembered goes as it was made then; anything else is made from its tree,
  * parents, people, dates and message alone, so it comes out the same again.
- * A commit that making again would spoil (another encoding, a signed tag
- * merged) leaves the whole branch as it is. So does a branch that isn't
- * there.
+ * One the person made by hand stays as it is, with those it stands on; an
+ * agent's on top of it is still made again. Only where one of those it stands
+ * on went made again is it a copy too, which the branch moves onto as well. A commit that
+ * making again would spoil (another encoding, a signed tag merged) leaves the
+ * whole branch as it is. So does a branch that isn't there.
  */
 export const creditBranch = (cwd: string, branch: string, options: CreditOptions): Effect.Effect<Credited, GitFailed> =>
   Effect.gen(function* () {
-    const [tip, head] = yield* commitsOf(cwd, [`refs/heads/${branch}`, options.head])
-    if (tip === null || tip === undefined || head === null || head === undefined) return identity(options.head)
-    const known = (yield* commitsOf(
-      cwd,
-      options.known.filter((commit) => commit !== null),
-    )).filter((commit) => commit !== null)
-    // What any other branch, tag or remote has is someone else's already.
-    const not = ['--not', `--exclude=${branch}`, '--branches', '--remotes', '--tags', ...known]
-    const lineOf = (from: ReadonlyArray<string>) =>
-      Effect.map(git(cwd, 'rev-list', '--reverse', '--topo-order', '--first-parent', ...from, ...not), (listed) =>
-        listed.split('\n').filter((line) => line !== ''),
-      )
-    const listed = [...new Set([...(yield* lineOf([head])), ...(yield* lineOf([tip]))])]
-    if (listed.length === 0) return identity(head)
-    const remembered = yield* options.memory.recall(listed)
-    const sign = yield* signsCommits(cwd)
-    // Agents commit as the person; a commit made as anyone else came from elsewhere, and stays theirs.
-    const person = /<([^<>]*)>/.exec((yield* gitOutcome(cwd, 'var', 'GIT_COMMITTER_IDENT')).stdout)?.[1]?.toLowerCase() ?? ''
-    const became = new Map<string, string>()
-    for (const commit of listed) {
-      const was = remembered.get(commit)
-      if (was !== undefined && (yield* commitsOf(cwd, [was]))[0] !== null) {
-        became.set(commit, was)
-        continue
-      }
-      const record = yield* commitRecord(cwd, commit)
-      const parents = record.parents.map((parent) => became.get(parent) ?? parent)
-      const message = creditedMessage(record.message, options)
-      const same = message === record.message && parents.every((parent, at) => parent === record.parents[at])
-      if (same) {
-        became.set(commit, commit)
-        continue
-      }
-      const theirs = person === '' || ![record.author.email, record.committer.email].some((email) => email.toLowerCase() === person)
-      if (theirs && parents.every((parent, at) => parent === record.parents[at])) {
-        became.set(commit, commit)
-        continue
-      }
-      // Someone else's commit that would have to move, or one that making again would spoil: the branch goes as it is.
-      if (theirs || record.keeps) return identity(head)
-      // Signed again where git signs commits here, or where it was signed.
-      became.set(commit, yield* recommit(cwd, record, parents, message, sign || record.signed))
-    }
-    /** What a commit became: itself where it wasn't made again, or was sent before. */
-    const of = (commit: string) => became.get(commit) ?? commit
-    const to = of(tip)
-    const made = listed.flatMap((commit) =>
-      of(commit) === commit || remembered.has(commit) ? [] : [{ original: commit, credited: of(commit) }],
-    )
-    yield* options.memory.remember(made)
+    const { head, made, moves } = yield* lineCredited(cwd, branch, options)
     const move = (from: string, onto: string) =>
       gitOutcome(cwd, 'update-ref', '-m', 'Althar: credit', `refs/heads/${branch}`, onto, from).pipe(
         Effect.map((outcome) => outcome.code === 0),
       )
     return {
-      head: of(head),
+      head,
       made,
       /**
        * Moves the branch onto its credited commits, only from the commit it
@@ -344,13 +456,13 @@ export const creditBranch = (cwd: string, branch: string, options: CreditOptions
        * stays, and the next send does it.
        */
       settle: Effect.gen(function* () {
-        if (to === tip || !(yield* settled(cwd, branch))) return
-        if (yield* move(tip, to)) return
+        if (moves === null || !(yield* settled(cwd, branch))) return
+        if (yield* move(moves.tip, moves.to)) return
         // An agent committed meanwhile: its commits go onto what was sent, as the next send would make them.
         const [now] = yield* commitsOf(cwd, [`refs/heads/${branch}`])
         if (now === null || now === undefined) return
-        const again = yield* creditBranch(cwd, branch, { ...options, head: now })
-        if (again.head !== now && (yield* settled(cwd, branch))) yield* move(now, again.head)
+        const again = yield* lineCredited(cwd, branch, { ...options, head: now, known: [...options.known, head] })
+        if (again.moves !== null && (yield* settled(cwd, branch))) yield* move(again.moves.tip, again.moves.to)
       }).pipe(Effect.ignore),
     }
   })

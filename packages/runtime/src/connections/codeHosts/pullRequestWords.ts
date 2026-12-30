@@ -1,5 +1,6 @@
 import type { ChangeRequest, Check, Comment, Review } from '@althar/connectors'
 
+import { redactInProse } from '../../store/artifacts/diagnostics'
 import { keepsTemplate, placeSummary, untick } from '../../policy/conventions'
 import { creditLine } from './credit'
 import { shownTest } from './queueTests'
@@ -510,7 +511,7 @@ export const withDescribed = (body: string, described: string) => {
 
 /**
  * The words given for a pull request's title, as its task's title too: on
- * one line, without an agent's credit, and without what Althar puts in front
+ * one line, without an agent's credit or what looks like a credential, and without what Althar puts in front
  * by the project's naming (the issue's key, `After #12:`), so it isn't there
  * twice. Empty where nothing is left.
  */
@@ -521,6 +522,7 @@ export const titleWords = (text: string, agents: ReadonlyArray<string>, key: str
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim()
+  words = redactInProse(words)
   for (;;) {
     const before = words
     words = words.replace(/^After [#!]\d+:\s*/i, '')

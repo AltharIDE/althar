@@ -60,6 +60,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { LeftBehind } from '../tasks/leftBehind'
 import type { LiveEvent } from '../../store/instance/live'
 import { conflictsOf } from './localMerge'
+import { turnsOf } from './writtenInTurns'
 import { Models } from '../../agents/models/models'
 import { BETWEEN_AGENTS_MS } from '../../workspace/tasks/needsYou'
 
@@ -122,6 +123,10 @@ export class Changes extends Context.Service<
     publish(input: PublishInput): Effect.Effect<Published, unknown>
     /** The same for a run's step, at its attempt: what it first was to send, whatever was committed since (stepPublishing.ts). */
     publishStep(input: PublishInput, attemptId: string): Effect.Effect<Published, unknown>
+    /** Keeps what a run was to send whose end stopped before its publishing could. */
+    keepSends(taskId: string, runId: string): Effect.Effect<void, unknown>
+    /** Holds for Ship what was committed past what a run's step was to send, as the run ends without it: call within exclusive(taskId). */
+    holdPastStep(taskId: string, runId: string): Effect.Effect<void, unknown>
     /**
      * Brings the task's open pull requests in line with the issues it comes
      * from now, as one added or switched to only part of: each description
@@ -669,16 +674,23 @@ export class Changes extends Context.Service<
 
       /**
        * A worktree's branch with the commits not sent yet credited as the
-       * person set it (connections/codeHosts/credit.ts): the agents' lines out, Althar's in. `known`
-       * were sent before and stay. What `head` became, and `settle`, which
+       * person set it (connections/codeHosts/credit.ts): the agents' lines out, Althar's in, and what the person
+       * wrote outside every turn as they made it. `known` were sent before and stay. What `head` became, and `settle`, which
        * moves the branch onto it once it is sent. `head` may be one from
        * before the branch was credited, which the person saw: it becomes the
        * same commit the branch did.
        */
-      const credited = (cwd: string, branch: string, head: string, known: ReadonlyArray<string | null>) =>
+      const credited = (taskId: string, cwd: string, branch: string, head: string, known: ReadonlyArray<string | null>) =>
         Effect.gen(function* () {
           const coAuthor = yield* coAuthorOn
-          const credited = yield* creditBranch(cwd, branch, { head, known, coAuthor, agents: agentNames, memory })
+          const credited = yield* creditBranch(cwd, branch, {
+            head,
+            known,
+            coAuthor,
+            agents: agentNames,
+            inATurn: yield* turnsOf(taskId),
+            memory,
+          })
           return { head: credited.head, settle: credited.settle }
         })
       /** A saved accepted endpoint, allowing only the rewrite Althar itself credited, still on this branch. */
@@ -1946,7 +1958,7 @@ export class Changes extends Context.Service<
         worktreeOf,
       })
 
-      const { publishStep } = makeStepPublishing({
+      const { holdPastStep, keepSends, publishStep } = makeStepPublishing({
         aheadOf,
         asCredited,
         behindAny,
@@ -1961,6 +1973,8 @@ export class Changes extends Context.Service<
       return Changes.of({
         publish: (input) => provide(publish(input)),
         publishStep: (input, attemptId) => provide(publishStep(input, attemptId)),
+        keepSends: (taskId, runId) => provide(keepSends(taskId, runId)),
+        holdPastStep: (taskId, runId) => provide(holdPastStep(taskId, runId)),
         issuesChanged: (taskId) =>
           Effect.asVoid(
             Effect.forkIn(
