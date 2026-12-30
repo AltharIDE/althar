@@ -26,10 +26,11 @@ pub fn code_words(code: &Code) -> Option<String> {
                 _ => return None,
             }
         }
-        Code::ReviewRefused {
-            why: ReviewRefusedWhy::NoAgent,
-            ..
-        } => work.review_refused.no_agent(),
+        Code::ReviewRefused { why, .. } => match why {
+            ReviewRefusedWhy::NoAgent => work.review_refused.no_agent(),
+            ReviewRefusedWhy::NothingRuns => work.review_refused.nothing_runs(),
+            _ => return None,
+        },
         Code::PlacementRefused {
             why,
             name,
