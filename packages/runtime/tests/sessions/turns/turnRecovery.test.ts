@@ -7,6 +7,8 @@ import type { ProjectId } from '@althar/domain'
 import { Deferred, Duration, Effect, Fiber, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { suggestedCoordinator } from '../../../src/agents/models/coordinatorChoice'
+import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Busy } from '../../../src/workflow/busy/busy'
 import { Runs } from '../../../src/workflow/runs/runs'
@@ -267,6 +269,48 @@ describe('queued input across runtime launches', () => {
         assert.lengthOf(yield* sql`SELECT delivery_id FROM turn_delivery_inputs WHERE user_input_id = ${saved.inputId}`, 1)
       }).pipe(Effect.provide(runtime(file)))
     }),
+  )
+
+  for (const [ending, agentId] of [
+    ['shutdown', 'codex'],
+    ['crash', 'codex'],
+    ['crash', 'claude-code'],
+  ] as const) {
+    it.live(`resumes after a ${ending} on ${agentId === 'codex' ? 'the model and effort' : 'the agent'} picked for the next turn`, () =>
+      Effect.gen(function* () {
+        const file = database()
+        const snapshot = database()
+        const saved = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const saved = yield* waiting
+          yield* (yield* Sessions).changeLead({ threadId: saved.threadId, agentId, model: 'small', effort: 'low' })
+          if (ending === 'crash') yield* sql`VACUUM INTO ${snapshot}`
+          return saved
+        }).pipe(Effect.provide(runtime(file)))
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const rows = yield* until(turns(saved.threadId), (rows) => rows.length === 2 && rows.every(over))
+          assert.strictEqual(rows[1]?.state, 'completed')
+          const [last] = yield* sql<{ agentId: string; model: string; effort: string }>`
+            SELECT agent_id, model, effort FROM provider_sessions WHERE thread_id = ${saved.threadId} ORDER BY rowid DESC LIMIT 1`
+          assert.deepStrictEqual({ ...last }, { agentId, model: 'small', effort: 'low' })
+        }).pipe(Effect.provide(runtime(ending === 'crash' ? snapshot : file)))
+      }),
+    )
+  }
+
+  it.live('suggests the coordinator picked for a next turn that never came', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { project } = yield* task('Survive a restart')
+      const threadId = yield* (yield* Coordinator).thread(project.projectId)
+      yield* say(threadId, 'Hello')
+      yield* sessions.start({ threadId, agentId: 'codex', model: 'large', effort: 'high' })
+      yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+      yield* sessions.changeLead({ threadId, agentId: 'claude-code', model: 'small', effort: 'low' })
+      yield* sessions.stop(threadId)
+      assert.deepInclude(yield* suggestedCoordinator(project.projectId), { agentId: 'claude-code', model: 'small', effort: 'low' })
+    }).pipe(Effect.provide(runtime())),
   )
 
   it.live('resumes never-dispatched input from a crash snapshot', () =>

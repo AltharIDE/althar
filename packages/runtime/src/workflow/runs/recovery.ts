@@ -67,6 +67,7 @@ import {
 } from './runRecords'
 import { moveRun } from '../../store/records/runStates'
 import { mendStrandedShips } from './strandedShips'
+import { stoppedIn } from '../../sessions/input/waiting'
 import type { Sessions } from '../../sessions/sessions'
 import { standInOf, whenBack } from '../../sessions/standIn'
 import { addItem } from '../../store/threads/threads'
@@ -1858,7 +1859,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               AND k.state IN ('draft', 'open') AND p.archived_at IS NULL`
         // Offline, nothing waiting for the connection is due: the computer coming back says so.
         const online = yield* connectivity.online
-        // Any retained input waits where the thread's last turn reached the limit, outside a step, including quiet news.
+        // Any retained input waits where the thread's last turn reached the limit, outside a step, including quiet news. None
+        // where the person stopped it since, or stopped the one that was to take it over as it started.
         const messages = yield* sql<{ threadId: string; turnId: string; agentId: string; accountId: string | null }>`
             SELECT t.id AS thread_id, d.id AS turn_id, s.agent_id, s.account_id FROM threads t
             JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id ORDER BY requested_at DESC LIMIT 1)
@@ -1869,12 +1871,13 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                   AND f.aggregate_id = (SELECT latest.id FROM provider_sessions latest WHERE latest.thread_id = t.id
                   ORDER BY (SELECT max(owner.sequence) FROM record_events owner WHERE owner.aggregate_type = 'provider_session' AND owner.aggregate_id = latest.id) DESC,
                     latest.started_at DESC, latest.rowid DESC LIMIT 1)
-                  AND f.type = 'provider_session.stop_requested' AND json_extract(f.payload, '$.state') = 'completed'
-                  AND json_extract(f.payload, '$.reason') IN ('stopped', 'settled'))
+                  AND ((f.type = 'provider_session.stop_requested'
+                      AND json_extract(f.payload, '$.state', '$.reason') IN ('["completed","stopped"]', '["completed","settled"]'))
+                    OR (f.type = 'provider_session.failed' AND json_extract(f.payload, '$.stopped') = 1)))
               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
               AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.id = t.task_id AND k.state IN ('done', 'abandoned'))
               AND EXISTS (SELECT 1 FROM user_inputs i
-                WHERE i.thread_id = t.id AND i.state IN ('queued', 'noted'))`
+                WHERE i.thread_id = t.id AND i.state IN ('queued', 'noted') AND NOT ${sql.unsafe(stoppedIn('i'))})`
         const due: Array<{ readonly key: string; readonly at: number; readonly run: Effect.Effect<void, unknown, Store> }> = []
         for (const step of held) {
           if (step.holdReason === 'external') {
