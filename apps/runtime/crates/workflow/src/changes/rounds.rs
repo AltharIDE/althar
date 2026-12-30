@@ -118,6 +118,24 @@ impl Changes {
         self.0.listening.made_since_rest(task_id).await
     }
 
+    /// Whether anything was committed in any of the task's repositories since a round started.
+    pub(crate) async fn committed_since(
+        &self,
+        task_id: &str,
+        start: &Json,
+    ) -> Result<bool, ReadError> {
+        let listening = &self.0.listening;
+        for worktree in listening.worktrees(task_id).await? {
+            let path = &worktree.path;
+            let head = listening.git.commit_of(path, "HEAD").await;
+            let was = Json::from(head.unwrap_or_default());
+            if kept(start, "heads", path) != Some(&was) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Whether a round made new work since it started: new commits in any of the task's repositories, or changes left
     /// uncommitted that weren't there then and aren't evidence the lead handed.
     pub(crate) async fn made_since(&self, task_id: &str, start: &Json) -> Result<bool, ReadError> {

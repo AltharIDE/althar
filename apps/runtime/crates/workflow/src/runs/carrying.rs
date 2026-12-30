@@ -2,16 +2,12 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): told what to do, handed to another agent, or given up, as the person
 //! answered its call or as Althar does itself. The lead's steps, so far: a review's comes with the reviews.
 
-use althar_domain::{AggregateType, NodeAttemptState, RunState};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::states::Move;
-use althar_record::states::node_attempts::move_attempt;
-use althar_record::{Envelope, Writing, fields, set};
+use althar_record::{Envelope, fields};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
 use althar_rt_sessions::sessions::switching::HandedOn;
-use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
@@ -135,32 +131,13 @@ fn ever_led(connection: &Connection, execution: &str) -> Result<bool, ReadError>
     Ok(first(connection, led, [execution], |_| Ok(()))?.is_some())
 }
 
-/// Whether a run is a round of work after a plan, which its first step says where it started.
-fn is_round(connection: &Connection, run: &Run) -> Result<bool, ReadError> {
-    if run.plan.is_some() {
-        return Ok(false);
-    }
-    let input = "SELECT json_type(a.input, '$.round') IS NOT NULL FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-      WHERE n.execution_id = ?1 AND n.node_key = 'implement' ORDER BY a.admitted_at, a.rowid LIMIT 1";
-    Ok(first(connection, input, [&run.execution], |row| row.get(0))?.unwrap_or(false))
-}
-
 /// What isn't carried on here yet, of a step and what it is answered.
-pub(super) fn not_carried(
-    connection: &Connection,
-    run: &Run,
-    step: StepKind,
-    gives_up: bool,
-) -> Result<Option<ActError>, ReadError> {
-    Ok(match (step, gives_up) {
+pub(super) fn not_carried(step: StepKind, gives_up: bool) -> Option<ActError> {
+    match (step, gives_up) {
         (StepKind::Review, _) => Some(ActError::owed("carrying a review on")),
-        (StepKind::Publish, _) => Some(ActError::owed("carrying a run's own publishing on")),
-        (StepKind::Implement, true) if is_round(connection, run)? => {
-            Some(ActError::owed("giving up a round of work after its plan"))
-        }
         (StepKind::Settle, false) => Some(ActError::owed("settling what a review found")),
         _ => None,
-    })
+    }
 }
 
 /// What the lead is told as its step goes on, where nobody told it anything.
@@ -305,14 +282,14 @@ impl Inner {
         let (info, answer) = on_accounts_there(info.clone(), answer, &there);
         carrying.answer = answer;
         let info = &info;
-        let (of, step) = (run.clone(), info.step());
+        let step = info.step();
         let gives_up = carrying.answer == StepAnswer::Abandon;
-        let owed = self.read(move |connection| not_carried(connection, &of, step, gives_up));
-        if let Some(owed) = owed.await? {
+        if let Some(owed) = not_carried(step, gives_up) {
             return Err(owed.into());
         }
         if gives_up {
-            return Ok(self.gives_up(run, attempt_id, &carrying.envelope).await?);
+            let actor = &carrying.envelope.actor_id;
+            return Ok(self.gives_up(run, attempt_id, actor).await?);
         }
         // Not where it reported as it was handed on: the agent that reported stays its lead, and isn't told to carry on with
         // what it finished.
@@ -388,64 +365,4 @@ impl Inner {
         };
         self.sessions.send(message).await.map(drop)
     }
-
-    /// The step given up, and its run with it: its task waits on the person, with what it committed.
-    async fn gives_up(
-        &self,
-        run: &Run,
-        attempt_id: Option<&str>,
-        by: &Envelope,
-    ) -> Result<(), ActError> {
-        let (of, attempt) = (run.clone(), attempt_id.map(str::to_owned));
-        let (system, actor) = (self.instance.system_id.clone(), by.actor_id.clone());
-        let given_up = self.write(move |writing: &Writing<'_>| {
-            if let Some(attempt) = &attempt
-                && !gives_up_attempt(writing, &of, attempt, &actor)?
-            {
-                return Ok(false);
-            }
-            of.ends(writing, &system, RunState::Cancelled)?;
-            touch_card(writing, &of.task)?;
-            Ok(true)
-        });
-        if given_up.await? {
-            self.changes.rests(&run.task).await;
-        }
-        Ok(())
-    }
-}
-
-/// Ends an attempt the person gives up; false where it ended meanwhile, or was cut short with its run.
-fn gives_up_attempt(
-    writing: &Writing<'_>,
-    run: &Run,
-    attempt: &str,
-    actor: &str,
-) -> Result<bool, ActError> {
-    let open = writing.read(|connection| is_open(connection, attempt).map_err(ActError::from))?;
-    if !open || !run.reads_going(writing)? {
-        return Ok(false);
-    }
-    let output = fields! { "abandoned" => true };
-    // One held for a limit ends with its hold.
-    let ends = Move {
-        to: NodeAttemptState::Cancelled,
-        set: set!("node_attempts";
-            "hold_reason" => None::<String>,
-            "output" => output.text(),
-            "ended_at" => writing.timestamp()?,
-        ),
-        by: "runRecovery.carryOn",
-    };
-    let revision = move_attempt(writing, attempt, ends)?;
-    let node: Option<String> = writing.read(|connection| {
-        let node = "SELECT node_id FROM node_attempts WHERE id = ?1";
-        first(connection, node, [attempt], |row| row.get(0)).map_err(ActError::from)
-    })?;
-    if let Some(node) = node {
-        writing.change(&node, &set!("nodes"; "state" => "cancelled".to_owned()))?;
-    }
-    let of = (AggregateType::NodeAttempt, attempt, revision);
-    run.record(writing, actor, of, ("node_attempt.cancelled", output))?;
-    Ok(true)
 }

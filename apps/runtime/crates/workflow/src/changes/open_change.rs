@@ -19,6 +19,7 @@ use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
+use super::Changes;
 use super::next_branch::no_change;
 use super::publishing::{Did, Of, Published};
 use super::records::{Snapshot, links_of};
@@ -162,7 +163,25 @@ fn refused(why: OpenRefusal) -> Failed {
     no_change(why, Vec::new())
 }
 
+impl Changes {
+    /// Whether an agent is at work on a task, or on its way to it.
+    pub(crate) async fn is_at_work(&self, task_id: &str) -> Result<bool, ReadError> {
+        self.0.listening.is_task_at_work(task_id).await
+    }
+}
+
 impl Listening {
+    pub(super) async fn is_task_at_work(&self, task_id: &str) -> Result<bool, ReadError> {
+        let task = task_id.to_owned();
+        let read = self.read(move |connection| {
+            let threads = "SELECT id FROM threads WHERE task_id = ?1";
+            let threads: Vec<String> = rows(connection, threads, [&task], |row| row.get(0))?;
+            Ok((threads, is_coming(connection, &task)?))
+        });
+        let (threads, coming) = read.await?;
+        Ok(coming || threads.iter().any(|thread| self.going.at_turn(thread)))
+    }
+
     /// Opens the task's pull request, a draft, from what its last run left on its branch.
     pub(super) async fn open_change(&self, task_id: &str) -> Result<(), Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());

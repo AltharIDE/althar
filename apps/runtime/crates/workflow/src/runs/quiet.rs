@@ -29,6 +29,25 @@ pub(super) struct Back {
     ended: RunState,
 }
 
+/// Why a round of work ends with its task back where it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    NothingNew,
+    /// The person gave it up, whether or not it had `committed`.
+    GivenUp {
+        committed: bool,
+    },
+}
+
+impl Why {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NothingNew => "nothing_new",
+            Self::GivenUp { .. } => "abandoned",
+        }
+    }
+}
+
 /// A round's Implement attempt's input: where the task was, and where its worktrees were. None for any other attempt's.
 pub(super) fn round_of(input: &str) -> Option<(Back, Json)> {
     let input = Json::parse(input).ok()?;
@@ -67,11 +86,11 @@ fn is_under_way(state: Option<&str>) -> bool {
 pub(super) fn back_where_it_was(
     writing: &Writing<'_>,
     (run, actor): (&Run, &str),
-    back: Back,
+    (back, why): (Back, Why),
 ) -> Result<bool, ActError> {
     run.ends(writing, actor, back.ended)?;
-    let why = set!("runs"; "end_reason" => "nothing_new".to_owned());
-    writing.change(&run.id, &why)?;
+    let ends = set!("runs"; "end_reason" => why.as_str().to_owned());
+    writing.change(&run.id, &ends)?;
     let settles = writing.read(|connection| {
         let is_change = format!(
             "SELECT k.state = 'open' AND NOT ({} OR EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review'))
@@ -81,7 +100,9 @@ pub(super) fn back_where_it_was(
         let is_change = first(connection, &is_change, [&run.task], |row| row.get(0))?;
         Ok::<bool, ActError>(is_change.unwrap_or(false))
     })?;
-    if !(back.was_done && settles) {
+    // What a round given up committed is in no pull request yet, so a merged task stays open for its next.
+    let committed = why == Why::GivenUp { committed: true };
+    if !(back.was_done && settles) || committed {
         return Ok(false);
     }
     let again = Move {
@@ -143,7 +164,7 @@ impl Runs {
             let quiet = (NodeAttemptState::Succeeded, fields! { "quiet" => true });
             of.ended(writing, &system, &attempt, quiet)?;
             of.unstuck(writing, &system)?;
-            let settled = back_where_it_was(writing, (&of, &system), back)?;
+            let settled = back_where_it_was(writing, (&of, &system), (back, Why::NothingNew))?;
             Ok(Closed::Ended { settled })
         });
         match closed.await? {

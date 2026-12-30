@@ -29,7 +29,7 @@ use super::descriptions::{Described, described_in};
 use super::{Tools, not_kept, refuses};
 use crate::changes::Anew;
 use crate::course::shelves::asks_to_be_task;
-use crate::runs::quiet::{back_where_it_was, round_of};
+use crate::runs::quiet::{Why, back_where_it_was, round_of};
 use crate::runs::record::{Run, current_run};
 use crate::runs::service::Runs;
 use crate::runs::steps::Now;
@@ -574,7 +574,7 @@ impl Tools {
             // A step that needed the person and reported after all no longer does.
             run.unstuck(writing, &system)?;
             let settled = match back {
-                Some(back) => back_where_it_was(writing, (&run, &system), back)?,
+                Some(back) => back_where_it_was(writing, (&run, &system), (back, Why::NothingNew))?,
                 None => false,
             };
             Ok(Some(settled))

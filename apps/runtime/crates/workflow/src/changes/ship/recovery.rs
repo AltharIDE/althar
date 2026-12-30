@@ -18,7 +18,6 @@ use althar_rt_store::{ActError, ReadError, content};
 use super::again::Mended;
 use super::queue::unshipped_since;
 use super::records::{Attempt, PUBLISH, Run, UNENDED, current_run};
-use crate::changes::open_change::is_coming;
 use crate::changes::{Changes, Inner, cut_short};
 use crate::failed::Failed;
 
@@ -329,7 +328,7 @@ impl Changes {
             return Err(ErrorCode::AttentionClosed.into());
         }
         if call.payload.text_of("step") != Some(PUBLISH) || !ships {
-            return Err(ActError::owed("carrying a run's own publishing on").into());
+            return Err(ActError::not_found("attention_request", attention_id).into());
         }
         let answered = match answered {
             StuckAnswer::Retry(said) => Answer {
@@ -392,18 +391,9 @@ impl Inner {
         let listening = &self.listening;
         let abandons = answered.abandons;
         // Going on without opening the pull request doesn't finish a task whose lead is still at work.
-        if abandons {
-            let task = call.task.clone();
-            let read = listening.read(move |connection| {
-                let threads = "SELECT id FROM threads WHERE task_id = ?1";
-                let threads: Vec<String> = rows(connection, threads, [&task], |row| row.get(0))?;
-                Ok((threads, is_coming(connection, &task)?))
-            });
-            let (threads, coming) = read.await?;
-            if coming || threads.iter().any(|thread| listening.going.at_turn(thread)) {
-                let why = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
-                return Err(Failed::Refused(why.into()));
-            }
+        if abandons && listening.is_task_at_work(&call.task).await? {
+            let why = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
+            return Err(Failed::Refused(why.into()));
         }
         // What it was to send may not go any more, its lead having mended the branch since: then what waits now does.
         if !abandons {

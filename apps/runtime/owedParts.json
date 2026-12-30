@@ -6,14 +6,14 @@
         "StartTask",
         "StartPlan"
       ],
-      "waits": "The run's tools (the runs)",
-      "what": "The task's lead works, and is reminded, handed on or asked about as its turn or its session ends without its report; it has none of its run's tools, so no step of the run ends, and a task it asked to make of an aside isn't made as its turn ends."
+      "waits": "`wait_for`, reviews, and a task's question answered (the runs)",
+      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review. It can't wait for something outside (`wait_for`), and a task it asked to make of an aside isn't made as its turn ends."
     },
     {
       "of": [
         "AnswerStuck"
       ],
-      "waits": "The run's tools, and reviews (the runs)",
+      "waits": "Reviews (the runs)",
       "what": "What is held goes on: at its reset, as its service answers, or once a cause on this computer is gone. A step held for something outside, a review's or a settling's, and a message to a task out of usage outside a step, which only the TypeScript runtime left so, don't yet."
     },
     {
@@ -110,23 +110,19 @@
       ],
       "part": "settling what a review found",
       "waits": "Reviews",
-      "what": "A call of a lead settling a review, but for giving it up."
+      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step."
     },
     {
-      "of": [
-        "AnswerStuck"
-      ],
-      "part": "carrying a run's own publishing on",
-      "waits": "The run's own end",
-      "what": "A call of what a plan's run opens itself, not a Ship's."
+      "of": [],
+      "part": "reviewing what a step built",
+      "waits": "Reviews",
+      "what": "Nothing of a call: `finish_step` of a plan with a review, where the step built something, refused with the step as it was."
     },
     {
-      "of": [
-        "AnswerStuck"
-      ],
-      "part": "giving up a round of work after its plan",
-      "waits": "The run's own end",
-      "what": "Abandon, on a round of work after the task's plan was done."
+      "of": [],
+      "part": "ending a Ship its review sent back",
+      "waits": "A Ship's review",
+      "what": "Nothing of a call: a Ship whose lead settled what its review found."
     },
     {
       "of": [

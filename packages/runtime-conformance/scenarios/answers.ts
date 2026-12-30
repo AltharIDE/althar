@@ -209,6 +209,29 @@ export const answers: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a round of work after the plan no agent could start on, given up: its task is where it was before it',
+    seed: 'opened',
+    steps: [
+      ...unstarted,
+      {
+        beside: [
+          { last: 'runs', set: { plan_id: null } },
+          {
+            last: 'node_attempts',
+            set: {
+              input: {
+                round: { state: 'open', settledAt: null, ended: 'succeeded' },
+                start: { heads: {}, uncommitted: {}, digest: '' },
+              },
+            },
+          },
+        ],
+      },
+      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'abandon' } } },
+      ...looked,
+    ],
+  },
+  {
     name: 'a task in Local over what the person has not committed, told to wait for it: it starts there once it is',
     seed: 'opened',
     folders: MADE,

@@ -42,8 +42,8 @@ pub async fn answer_stuck(asked: Commanded<AnswerStuckPayload>) -> Answered<()> 
     let payload = fields! { "attentionId" => id.as_str(), "answer" => said.json() };
     let envelope = asked.envelope("attention.answer_stuck", payload);
     let from = sender(&asked.caller.identity.role);
-    let publishes = services.runs.asks_of_publishing(&id).await;
-    if publishes.map_err(asked.failed())? {
+    let ships = services.runs.asks_of_a_ship(&id).await;
+    if ships.map_err(asked.failed())? {
         let answer = match &said {
             StuckSaid::Waits => StuckAnswer::Wait,
             StuckSaid::Goes(StepAnswer::Abandon) => StuckAnswer::Abandon(said.json()),

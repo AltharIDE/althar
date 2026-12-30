@@ -15,6 +15,7 @@ mod follow;
 mod holding;
 mod kept_answers;
 mod leading;
+mod letting_go;
 mod moving_on;
 mod person;
 mod placing;

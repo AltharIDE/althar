@@ -37,6 +37,8 @@ const under = (repositories: ReadonlyArray<string>, more: Readonly<Record<string
 /** The harness's GitHub takes no branch of Althar's. */
 const takesNone = { git: ['config', 'receive.hideRefs', 'refs/heads/althar'], at: '$made.kestrel' } as const
 
+const takesAny = { git: ['config', '--unset-all', 'receive.hideRefs'], at: '$made.kestrel' } as const
+
 /** A task whose project is on the harness's GitHub, connected, which takes its pushes or doesn't. */
 const onHost = (takes: boolean): ReadonlyArray<Step> => [
   { call: 'SetCoAuthor', with: { on: false } },
@@ -67,6 +69,19 @@ const summary = 'The amounts are rounded.'
 const built = 'Every amount is rounded to a whole cent, in one.ts. Nothing is left open.'
 const reports = (more: Readonly<Record<string, unknown>> = {}) => ({ call: 'finish_step', input: { summary, built, ...more } }) as const
 const refuses = (more: Readonly<Record<string, unknown>>) => ({ ...reports(more), refused: true }) as const
+
+/** A turn whose work is done, and is on its way up. */
+const ships = [
+  { commit: 'one.txt', message: 'Round the amounts' },
+  reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }),
+  { say: 'It is on its way.' },
+] as const
+
+const answers = (answer: { readonly kind: 'abandon' } | { readonly kind: 'retry'; readonly agentId: string }): Step => ({
+  call: 'AnswerStuck',
+  with: { attentionId: '$shown.attention.0.id', answer },
+  during: true,
+})
 
 /** A picture of one of its views. */
 const shot = (caption: string, more: Readonly<Record<string, unknown>> = {}) => ({
@@ -211,14 +226,48 @@ export const finishing: ReadonlyArray<Scenario> = [
     seed: 'fresh',
     folders: hosted,
     turns: {
-      lead: [
-        [
-          { commit: 'one.txt', message: 'Round the amounts' },
-          reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }),
-          { say: 'It is on its way.' },
-        ],
-      ],
+      lead: [ships],
     },
     steps: [...onHost(false), ...goesOn(20), ...looked],
+  },
+  {
+    name: 'a task’s push refused, tried again: refused again, and opened once its host takes it',
+    seed: 'fresh',
+    folders: hosted,
+    turns: { lead: [ships] },
+    steps: [
+      ...onHost(false),
+      ...goesOn(20),
+      ...looked,
+      answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(4),
+      ...looked,
+      { byHand: [takesAny] },
+      answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task’s push refused, gone on without: not while its lead is at work, then its task is ready on its branch',
+    seed: 'fresh',
+    // All but the feed: which step hears the lead's turn begin is a matter of how long git takes.
+    compared: ['answers ›', 'database ›', 'disk ›'],
+    folders: hosted,
+    turns: { lead: [ships, [{ say: 'Looking.' }, { steered: 'takes' }, { say: 'It holds.' }]] },
+    steps: [
+      ...onHost(false),
+      ...goesOn(20),
+      ...looked,
+      tells('Does it hold?'),
+      ...goesOn(1),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: 'Looking.', during: true },
+      { ...answers({ kind: 'abandon' }), refused: true } as Step,
+      { call: 'Interrupt', with: { threadId: '$task.threadId' } },
+      ...goesOn(2),
+      answers({ kind: 'abandon' }),
+      ...goesOn(2),
+      ...looked,
+    ],
   },
 ]

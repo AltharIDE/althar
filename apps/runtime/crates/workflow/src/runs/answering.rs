@@ -145,13 +145,11 @@ fn answers(
     }
     let run = writing.read(|connection| {
         let run = current_run(connection, &call.task)?;
-        if let Some(run) = &run {
-            let gives_up = *said == StuckSaid::Goes(StepAnswer::Abandon);
-            if let Some(owed) = not_carried(connection, run, call.info.step(), gives_up)? {
-                return Err(owed);
-            }
+        let gives_up = *said == StuckSaid::Goes(StepAnswer::Abandon);
+        match not_carried(call.info.step(), gives_up).filter(|_| run.is_some()) {
+            Some(owed) => Err(owed),
+            None => Ok::<_, ActError>(run),
         }
-        Ok::<_, ActError>(run)
     })?;
     // Only a reset that is known can be waited for.
     if *said == StuckSaid::Waits && resets_at(&call.info).is_none() {
@@ -220,13 +218,17 @@ fn still_waits(writing: &Writing<'_>, run: &Run, attempt: &str) -> Result<bool, 
 }
 
 impl Runs {
-    /// Whether a call is about publishing, which no agent does.
-    pub async fn asks_of_publishing(&self, attention_id: &str) -> Result<bool, ActError> {
+    /// Whether a call is a Ship's that couldn't go up, which the Ship is told of.
+    pub async fn asks_of_a_ship(&self, attention_id: &str) -> Result<bool, ActError> {
         let id = attention_id.to_owned();
-        let call = self.0.read(move |connection| call_of(connection, &id));
-        Ok(call
-            .await?
-            .is_some_and(|call| call.info.step() == StepKind::Publish))
+        let ships = self.0.read(move |connection| {
+            let ships = "SELECT 1 FROM attention_requests x JOIN node_attempts a ON a.id = x.node_attempt_id
+              JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+              WHERE x.id = ?1 AND x.kind = 'stuck' AND n.node_key = 'publish'
+                AND json_extract(r.parameters, '$.ships') IS NOT NULL";
+            first(connection, ships, [&id], |_| Ok(()))
+        });
+        Ok(ships.await?.is_some())
     }
 
     /// The person's answer to a step that needs them: told what to do, handed on, given up, or held until the reset.
@@ -236,6 +238,15 @@ impl Runs {
             actor_id: answering.envelope.actor_id.clone(),
             command_id: Some(answering.envelope.command_id.clone()),
         };
+        if answering.said == StuckSaid::Goes(StepAnswer::Abandon) {
+            let id = answering.attention_id.clone();
+            let call = inner.read(move |connection| call_of(connection, &id));
+            let publishes =
+                |call: &Call| call.state == "open" && call.info.step() == StepKind::Publish;
+            if let Some(call) = call.await?.filter(publishes) {
+                inner.refuses_at_work(&call.task).await?;
+            }
+        }
         let given = answering.clone();
         let answered = move |writing: &Writing<'_>| answers(writing, &given);
         let (call, run) = inner.ledger.write(Some(cause), answered).await?;
@@ -243,16 +254,25 @@ impl Runs {
             return Ok(());
         };
         let attempt = call.attempt.as_deref();
-        let answer = match answering.said {
+        let answer = match answering.said.clone() {
             StuckSaid::Waits => {
                 let waits = inner.waits_for_reset(&run, attempt, &call.info, answering.envelope);
                 return waits.await;
             }
             StuckSaid::Goes(answer) => answer,
         };
-        let carrying = Carrying::of(answer, answering.envelope, answering.sender);
-        let carried = inner.carries_on_placed(&run, attempt, &call.info, carrying);
-        let Err(error) = carried.await else {
+        let carried = match call.info.step() {
+            StepKind::Publish => {
+                let answered = self.publishing_answered(&run, attempt, &answering, &answer);
+                answered.await.map_err(SessionError::from)
+            }
+            _ => {
+                let carrying = Carrying::of(answer, answering.envelope, answering.sender);
+                let carried = inner.carries_on_placed(&run, attempt, &call.info, carrying);
+                carried.await
+            }
+        };
+        let Err(error) = carried else {
             return Ok(());
         };
         // Cut off by Althar closing, the step goes on as it was answered at the next launch.

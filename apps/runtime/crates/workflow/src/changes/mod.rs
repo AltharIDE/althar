@@ -558,6 +558,8 @@ impl Changes {
             };
             listening.locks.with_lock(&task_id, acting).await
         };
+        // Part of the command answered now, where one is.
+        let acting = Cause::carried(acting);
         let acting = listening.background.finish(name, &listening.scope, acting);
         acting
             .join()
