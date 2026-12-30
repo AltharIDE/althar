@@ -1,9 +1,10 @@
 import type { ProjectId } from '@althar/domain'
 import { type FakeAgentOptions, holds, scenarios } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from '../../src/kit/background/background'
 import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
@@ -163,6 +164,41 @@ describe('a connection lost after a clean turn', () => {
           (item) => item.kind === 'notice' && item.content.title === 'Started again after its agent stopped on its own.',
         ),
       )
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('a lead gone in a turn on the person’s words is started again, and waits for them with no turn on its brief', () => {
+    const { controls, held, layer } = fixture()
+    const tells = (threadId: string, body: string) =>
+      Effect.gen(function* () {
+        yield* (yield* Sessions).send({
+          envelope: yield* Runtime.envelope('thread.send', {}),
+          threadId,
+          body,
+          disposition: 'after_current',
+          sender: { kind: 'window' },
+        })
+      })
+    return Effect.gen(function* () {
+      const one = yield* begin
+      yield* tells(one.threadId, scenarios.slow)
+      yield* until(items(one.threadId), (all) => all.some((item) => item.kind === 'agent_message' && item.content.text === 'Starting'))
+      controls[0]!.close()
+      const sessions = yield* Sessions
+      yield* until(sessions.running(one.threadId), (running) => Option.isSome(running) && running.value.sessionId !== one.sessionId)
+      yield* (yield* Background).settled
+      assert.deepStrictEqual(
+        (yield* turns(one.threadId)).map((turn) => turn.state),
+        ['completed', 'failed'],
+      )
+      const sql = yield* SqlClient.SqlClient
+      const waits = yield* sql`SELECT state, held_for_person FROM user_inputs WHERE thread_id = ${one.threadId}`
+      assert.deepStrictEqual(waits, [{ state: 'queued', heldForPerson: 1 }])
+      held.open(scenarios.slow)
+      yield* tells(one.threadId, scenarios.hello)
+      const all = yield* until(turns(one.threadId), (all) => all[2]?.state === 'completed')
+      assert.include(all[2]?.prompt ?? '', scenarios.slow)
+      assert.include(all[2]?.prompt ?? '', scenarios.hello)
     }).pipe(Effect.provide(layer))
   })
 })
