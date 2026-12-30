@@ -79,6 +79,9 @@ export interface CallSaid {
   readonly saidAs?: ReadonlyArray<SaidAs>
   /** The inputs it was given: the one it has, and once it changed, each it had since, as any may be the input of any name. */
   readonly saidInputs?: ReadonlyArray<unknown>
+  /** The kinds it was said to be, and the paths it was said to touch, in the same way. */
+  readonly saidKinds?: ReadonlyArray<string>
+  readonly saidPaths?: ReadonlyArray<string>
   /** Whether it was said to be, or given, more than is kept: what was left out can't be judged. */
   readonly saidMore?: true
   readonly changed?: true
@@ -290,6 +293,8 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
 
 /** How many names, and how many inputs, a call may be given before it is only refused. */
 const SAID_KEPT = 20
+/** And how many paths, which one edit alone may name many of. */
+const PATHS_KEPT = 200
 
 const toolSaid = (call: McpCall, source?: unknown): SaidAs => ({
   words: `${call.server}: ${call.tool}${typeof source === 'string' && source !== '' ? ` (${source})` : ''}`,
@@ -322,17 +327,23 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   const input = heard.rawInput
   const command = isRecord(input) ? (input['command'] ?? input['cmd']) : undefined
   if (typeof command === 'string' || Array.isArray(command)) now.push({ words: Array.isArray(command) ? command.join(' ') : command })
-  const each = new Map([...before, ...now].map((one) => [one.words, one]))
+  // Told apart by the tool too: a command may be written as a title that names one.
+  const each = new Map([...before, ...now].map((one) => [JSON.stringify([one.words, one.call?.server, one.call?.tool]), one]))
   return [...each.values()]
 }
 
 /** The inputs a call was given, once a message left it as `heard`: only the one it has until it changes, and then each it has had. */
-const inputsOf = (known: CallSaid, own: Said, heard: CallSaid): ReadonlyArray<unknown> => {
+const inputsOf = (known: CallSaid, heard: CallSaid): ReadonlyArray<unknown> => {
   if (heard.changed !== true) return heard.rawInput === undefined ? [] : [heard.rawInput]
   const before = known.saidInputs ?? []
-  const said = own.input === undefined || own.input === null || before.some((one) => isDeepStrictEqual(one, own.input))
-  return said ? before : [...before, own.input]
+  // A part of it sent late, which `heard` didn't take, is no other input.
+  const now = heard.rawInput
+  return now === undefined || before.some((one) => isDeepStrictEqual(one, now)) ? before : [...before, now]
 }
+
+/** As `inputsOf`, of its kinds or its paths: what it is said to be now, and once it changed, all it was. */
+const allOf = (heard: CallSaid, before: ReadonlyArray<string> | undefined, now: ReadonlyArray<string>): ReadonlyArray<string> =>
+  heard.changed === true ? [...new Set([...(before ?? []), ...now])] : now
 
 /**
  * What is known of a call once a message has said its part, an update's or a request's alike: a request that says only the
@@ -378,12 +389,19 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     ...(asks || kept.asked === true ? { asked: true } : {}),
   }
   const saidAs = saidOf(known, own, names, heard)
-  const saidInputs = inputsOf(known, own, heard)
-  const more = known.saidMore === true || saidAs.length > SAID_KEPT || saidInputs.length > SAID_KEPT
+  const saidInputs = inputsOf(known, heard)
+  const saidKinds = allOf(heard, known.saidKinds, heard.kind === undefined ? [] : [heard.kind])
+  const saidPaths = allOf(heard, known.saidPaths, pathsIn(heard.locations))
+  const more =
+    known.saidMore === true ||
+    [saidAs, saidInputs, saidKinds].some((said) => said.length > SAID_KEPT) ||
+    (heard.changed === true && saidPaths.length > PATHS_KEPT)
   return {
     ...heard,
     saidAs: saidAs.slice(0, SAID_KEPT),
     saidInputs: saidInputs.slice(0, SAID_KEPT),
+    saidKinds: saidKinds.slice(0, SAID_KEPT),
+    saidPaths: heard.changed === true ? saidPaths.slice(0, PATHS_KEPT) : saidPaths,
     ...(more ? { saidMore: true } : {}),
   }
 }
@@ -394,8 +412,11 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
  */
 export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
   if (heard.changed !== true) return false
-  const does = (said: CallSaid) =>
-    JSON.stringify([said.title, said.kind, said.rawInput, said.locations, said.call, said.server, said.names])
+  // What it is now, and everything a request about it is judged by besides.
+  const does = (said: CallSaid) => {
+    const now = [said.title, said.kind, said.rawInput, said.locations, said.call, said.server, said.names]
+    return JSON.stringify([...now, said.saidAs, said.saidInputs, said.saidKinds, said.saidPaths, said.saidMore])
+  }
   return before.changed !== true || does(before) !== does(heard)
 }
 

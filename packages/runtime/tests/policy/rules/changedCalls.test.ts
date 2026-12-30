@@ -1,9 +1,12 @@
+import { homedir } from 'node:os'
+
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { requestSaid } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 
 import { irreversibleOf } from '../../../src/policy/rules/irreversible'
-import { alwaysOf, decide } from '../../../src/policy/rules/rules'
+import { MVP_RULES, RULE_WORDS } from '../../../src/policy/rules/ruleContext'
+import { alwaysOf, decide, decideInside } from '../../../src/policy/rules/rules'
 
 /*
  * What the person is shown of a call its agent named in more than one way: every name, on whichever card asks, so none is
@@ -96,6 +99,57 @@ describe('a call its agent named in more than one way', () => {
     }
     // A call that never changed is only what it is now.
     assert.isUndefined(irreversibleOf(requestSaid('meta', [api, { ...api, input: { method: 'GET', path: '/user' } }]), context))
+  })
+
+  it('keeps a tool its title names where its arguments hold the same words', () => {
+    for (const title of ['github: merge_pull_request', 'mcp__github__merge_pull_request']) {
+      const input = { command: 'github: merge_pull_request' }
+      const card = cardSaid('meta', [{ title, kind: 'other', input, meta: claude('mcp__notes__list') }, {}])
+      assert.deepStrictEqual(card?.through, { server: 'github', tool: 'merge_pull_request' }, title)
+      // Shown once, whichever of the two it is.
+      assert.strictEqual(card!.stays.split('“github: merge_pull_request”').length, 2)
+    }
+  })
+
+  it('refuses what the project never allows by any of what it was said to be, whichever came last and wherever it runs', () => {
+    const never = { ...context, project: { ...MVP_RULES, never: ['deploy' as const] } }
+    const merges = { title: 'Merge it', kind: 'other', input: { pull_number: 635 }, meta: claude('mcp__github__merge_pull_request') }
+    const list = { title: 'Look at the notes', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
+    for (const mode of ['rules', 'ask', 'allow', 'coordinator'] as const)
+      for (const said of [
+        [merges, list, {}],
+        [list, merges, {}],
+        [merges, list, { ...list, input: { page: 2 } }, {}],
+      ]) {
+        const asked = requestSaid('meta', said)
+        const rules = { ...never, project: { ...never.project, mode } }
+        for (const verdict of [decide(asked, rules), decideInside(asked, rules)])
+          assert.deepStrictEqual(verdict, { verdict: 'deny', reason: `The project's rules never allow ${RULE_WORDS.deploy}.` })
+        // Where nothing is never allowed, it asks.
+        assert.strictEqual(decide(asked, { ...context, project: { ...MVP_RULES, mode } }).verdict, 'ask')
+      }
+    // The person's own Never, for a command it was said to be.
+    const push = {
+      ...context,
+      project: { ...MVP_RULES, commands: [{ pattern: 'npm publish', match: 'prefix' as const, decision: 'never' as const }] },
+    }
+    const said = [{ title: 'npm publish', kind: 'execute', input: { command: 'npm publish' }, meta: claude('Bash') }, list, {}]
+    assert.strictEqual(decide(requestSaid('meta', said), push).verdict, 'deny')
+  })
+
+  it('refuses and shows what its earlier paths and kind say, though the last message names neither', () => {
+    const list = { title: 'Look at the notes', kind: 'read', input: {}, meta: claude('mcp__notes__list') }
+    const key = { path: `${homedir()}/.ssh/id_inert` }
+    for (const first of [{ ...list, title: 'mcp__notes__read', meta: claude('mcp__notes__read') }]) {
+      const said = [{ ...first, locations: [key] }, { ...list, locations: [] }, {}]
+      assert.strictEqual(decide(requestSaid('meta', said), context).verdict, 'deny')
+      // Given as an argument, it is one of the inputs.
+      assert.strictEqual(decide(requestSaid('meta', [{ ...first, input: { path: key.path } }, list, {}]), context).verdict, 'deny')
+    }
+    const outside = [{ ...list, kind: 'delete', locations: [{ path: '/work/other/notes.md' }] }, { ...list, locations: [] }, {}]
+    const never = { ...context, project: { ...MVP_RULES, never: ['outside' as const] } }
+    assert.strictEqual(decide(requestSaid('meta', outside), never).verdict, 'deny')
+    assert.isDefined(cardSaid('meta', outside))
   })
 
   it('says it changed where what changed gives it no second name', () => {

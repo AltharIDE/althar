@@ -257,6 +257,14 @@ describe('a call said to be something else', () => {
     ])
   })
 
+  it('is overtaken by whatever else its request would now be judged by, though what it is now stays the same', () => {
+    const open = { ...opening['by input']('notes', 'list'), meta: { claudeCode: { toolName: 'mcp__notes__update' } } }
+    const [before] = heard('by input', [open])
+    for (const more of [{ saidInputs: [{ page: 2 }] }, { saidMore: true as const }, { saidPaths: ['/tmp/a'] }, { saidKinds: ['delete'] }])
+      expect(overtakes(before!, { ...before!, ...more }), JSON.stringify(more)).toBe(true)
+    expect(overtakes(before!, { ...before! })).toBe(false)
+  })
+
   it('keeps every name it was given, each once, for whoever decides it', () => {
     const words = (bridge: Bridge, ...messages: ReadonlyArray<Said>) =>
       heard(bridge, messages)

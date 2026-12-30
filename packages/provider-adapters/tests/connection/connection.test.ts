@@ -786,6 +786,7 @@ describe('AgentConnection', () => {
                     inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
                     paths: (yield* Ref.get(permissions)).map((one) => one.paths),
                     named: (yield* Ref.get(permissions)).map((one) => one.named),
+                    saidMore: (yield* Ref.get(permissions)).map((one) => one.saidMore),
                     saidAs: (yield* Ref.get(permissions)).map((one) => one.saidAs?.map(({ words }) => words)),
                     servers: (yield* Ref.get(permissions)).map(({ mcp, serverFrom }) => [mcp?.server, mcp?.tool, serverFrom]),
                   }
@@ -801,6 +802,11 @@ describe('AgentConnection', () => {
         const fewer = yield* held(scenarios.claudeFewerAsk, 'meta')
         assert.deepStrictEqual([fewer.decisions.toSorted(), fewer.dropped], [['allow', 'reject'], 1])
         assert.deepStrictEqual(fewer.inputs, [whole, { page: 1 }])
+        // However many, on a call that contradicts itself too: none of them is another input it was given.
+        const parts = yield* held(scenarios.claudeChangedLatePartsAsk, 'meta')
+        assert.deepStrictEqual([parts.decisions, parts.dropped, parts.changed], [['allow', 'allow'], 0, [true, true]])
+        assert.deepStrictEqual(parts.saidMore, [undefined, undefined])
+        assert.strictEqual(new Set(parts.named).size, 1)
         const more = yield* held(scenarios.heldThenMore)
         assert.deepStrictEqual([more.decisions, more.dropped, more.changed], [['allow'], 0, [undefined]])
         assert.include(more.said, 'chosen=allow-once,none')

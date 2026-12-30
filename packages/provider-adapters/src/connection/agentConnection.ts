@@ -110,6 +110,9 @@ export interface PermissionRequest {
   readonly saidAs?: ReadonlyArray<SaidAs>
   /** Where it changed, every input it was given, any of which may be the input of any of those. */
   readonly saidInputs?: ReadonlyArray<unknown>
+  /** Where it changed, every kind it was said to be, and every path it was said to touch. */
+  readonly saidKinds?: ReadonlyArray<ToolKind>
+  readonly saidPaths?: ReadonlyArray<string>
   /** Where it changed, whether it was said to be more than those say, which none can judge. */
   readonly saidMore?: true
   /**
@@ -417,6 +420,10 @@ const SILENT_AFTER_REFUSAL =
 
 const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
+/** The kind a call is said to be, or `other` for none Althar knows. */
+const kindOf = (kind: string | null | undefined): ToolKind =>
+  kind !== null && kind !== undefined && toolKinds.includes(kind) ? (kind as ToolKind) : 'other'
+
 /** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
 const whoseTool = (
   heard: CallSaid,
@@ -448,19 +455,18 @@ export const permissionRequest = (
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
     title: params.toolCall.title ?? '',
-    kind:
-      params.toolCall.kind !== null && params.toolCall.kind !== undefined && toolKinds.includes(params.toolCall.kind)
-        ? (params.toolCall.kind as ToolKind)
-        : 'other',
+    kind: kindOf(params.toolCall.kind),
     ...(params.toolCall.rawInput === undefined ? {} : { rawInput: params.toolCall.rawInput }),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(heard.changed === true
       ? {
           changed: true as const,
-          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs]),
+          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs, heard.saidKinds, heard.saidPaths]),
           saidAs: heard.saidAs ?? [],
           saidInputs: heard.saidInputs ?? [],
+          saidKinds: [...new Set((heard.saidKinds ?? []).map(kindOf))],
+          saidPaths: heard.saidPaths ?? [],
           ...(heard.saidMore === true ? { saidMore: true as const } : {}),
         }
       : {}),

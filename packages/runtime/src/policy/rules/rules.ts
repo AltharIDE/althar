@@ -1,4 +1,4 @@
-import { CHANGED_CALL, namedTwice, SAID_TOO_MUCH } from './changedCalls'
+import { CHANGED_CALL, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -1245,12 +1245,21 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  * - anything else is allowed.
  * A call the agent has said two things of is never let through by any of it (`unlessChanged`).
  */
-export const decide = (request: PermissionRequest, context: RuleContext): Verdict => unlessChanged(request, decided(request, context))
+export const decide = (request: PermissionRequest, context: RuleContext): Verdict =>
+  unlessChanged(request, decided(request, context), context)
 
-/** A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands, or a question. */
-const unlessChanged = (request: PermissionRequest, verdict: Verdict): Verdict => {
+/**
+ * A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands,
+ * or a question; and what the rules refuse of anything it was said to be is refused too, as a yes may let that through.
+ */
+const unlessChanged = (request: PermissionRequest, verdict: Verdict, context: RuleContext | undefined): Verdict => {
   if (request.changed !== true || verdict.verdict === 'deny') return verdict
   if (request.saidMore === true) return { verdict: 'deny', reason: SAID_TOO_MUCH }
+  if (context !== undefined)
+    for (const one of readAsSaid(request)) {
+      const other = decided(one, context)
+      if (other.verdict === 'deny') return other
+    }
   const named = namedTwice(request)
   if (verdict.verdict === 'ask') return named === undefined ? verdict : ask(`${named} ${verdict.reason}`, verdict.held)
   return ask(named ?? CHANGED_CALL, false)
@@ -1383,7 +1392,7 @@ export const runsInside = (request: PermissionRequest, hold: Hold): boolean => {
  * work or widening access is refused. The rest runs.
  */
 export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict =>
-  unlessChanged(request, decidedInside(request, context))
+  unlessChanged(request, decidedInside(request, context), context)
 
 const decidedInside = (request: PermissionRequest, context?: RuleContext): Verdict => {
   const system = systemOf(context)

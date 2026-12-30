@@ -19,7 +19,8 @@ const shown = (words: string) => {
 
 /** That a call was named in more than one way, with each of them, a server's tools first; undefined where it wasn't. */
 export const namedTwice = (request: PermissionRequest): string | undefined => {
-  const said = request.changed === true ? (request.saidAs ?? []) : []
+  const each = request.changed === true ? (request.saidAs ?? []) : []
+  const said = each.filter((one, index) => each.findIndex((other) => other.words === one.words) === index)
   if (said.length < 2) return undefined
   const ordered = [...said.filter((one) => one.call !== undefined), ...said.filter((one) => one.call === undefined)]
   const more = ordered.length > SHOWN ? `, and ${ordered.length - SHOWN} more` : ''
@@ -39,16 +40,25 @@ const BARE = /^[A-Za-z][\w./-]*$/
 
 /**
  * The call as each thing it was said to be, for the rules to read: a server's tool with each input the call was given, as no
- * telling which was whose, or a command, which a name on its own may be a tool's instead of.
+ * telling which was whose; a command, which a name on its own may be a tool's instead of; and each kind it was, with each
+ * input, and every path it named.
  */
 export const readAsSaid = (request: PermissionRequest): ReadonlyArray<PermissionRequest> => {
   if (request.changed !== true) return []
-  const { mcp: _, ...bare } = request
-  const inputs = [request.rawInput, ...(request.saidInputs ?? [])]
+  const { mcp: _, ...all } = request
+  // The paths are read once with each kind, and not again with each name.
+  const bare = { ...all, paths: [] }
+  const paths = [...new Set([...request.paths, ...(request.saidPaths ?? [])])]
+  const inputs = [...new Set([request.rawInput, ...(request.saidInputs ?? [])])]
   const asTool = (call: McpCall) => inputs.map((rawInput) => ({ ...bare, mcp: call, rawInput }))
-  return (request.saidAs ?? []).flatMap(({ words, call }): ReadonlyArray<PermissionRequest> => {
+  const names = (request.saidAs ?? []).flatMap(({ words, call }): ReadonlyArray<PermissionRequest> => {
     if (call !== undefined) return asTool(call)
     const command = { ...bare, kind: 'execute' as const, title: words, rawInput: { command: words } }
     return BARE.test(words) ? [command, ...asTool({ server: words.split(/[_./-]/)[0]!, tool: words })] : [command]
   })
+  const kinds = [...new Set([request.kind, ...(request.saidKinds ?? [])])].flatMap((kind) => [
+    { ...bare, kind, paths, rawInput: undefined },
+    ...inputs.map((rawInput) => ({ ...bare, kind, rawInput })),
+  ])
+  return [...names, ...kinds]
 }

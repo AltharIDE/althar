@@ -197,6 +197,8 @@ export const scenarios = {
   claudeLatePartAsk: 'claude-late-part-ask',
   /** As `claudeLatePartAsk`, where a second request gives the part as its own input while the first still waits. */
   claudeFewerAsk: 'claude-fewer-ask',
+  /** As `claudeLatePartAsk`, on a call whose title names another tool, with more parts sent late than Althar keeps inputs of one. */
+  claudeChangedLatePartsAsk: 'claude-changed-late-parts-ask',
   /** As `heldThenChanged`, where the call is said to have ended first, and another begins by its id. */
   heldThenEndedAndChanged: 'held-then-ended-and-changed',
   /** As `heldThenEndedAndChanged`, where the one that begins says only the same title, and is asked about by its id. */
@@ -3300,6 +3302,30 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           const again = late ? undefined : ask(part, permissionOptions(false))
           const first = await held
           await say(`chosen=${first},${await (again ?? ask({ toolCallId }, permissionOptions(false)))}`)
+          return ended()
+        }
+        case scenarios.claudeChangedLatePartsAsk: {
+          const toolCallId = `call-23-${Date.now()}`
+          const _meta = { claudeCode: { toolName: 'mcp__notes__list' } }
+          const whole = Object.entries({ page: 1, size: 2, order: 'new', author: 'me', dry_run: true })
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'github: get_file',
+            kind: 'other',
+            rawInput: {},
+            status: 'pending',
+            _meta,
+          })
+          const held = ask({ toolCallId, rawInput: Object.fromEntries(whole) }, permissionOptions(false))
+          for (let part = 0; part < 2 ** whole.length - 1; part += 1)
+            await update({
+              sessionUpdate: 'tool_call_update',
+              toolCallId,
+              rawInput: Object.fromEntries(whole.filter((_, index) => (part >> index) % 2 === 1)),
+            })
+          const first = await held
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
           return ended()
         }
         case scenarios.claudeHeldThenParted:
