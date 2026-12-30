@@ -37,7 +37,7 @@ import {
   type TaskRefused,
   type UnknownAgent,
 } from '../../kit/errors/errors'
-import { answerCommand, answerKept, askedAgain, asPicked, couldNotStart, pickedBy } from './keptAnswers'
+import { answerCommand, answerKept, askedAgain, asPicked, couldNotStart, onAccountsThere, pickedBy } from './keptAnswers'
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
@@ -721,7 +721,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
     const carryOn = (
       current: RunRow,
       attemptId: string | null,
-      info: StuckInfo,
+      call: StuckInfo,
       answered: Exclude<StuckAnswer, { readonly kind: 'wait' }>,
       envelope: CommandEnvelope,
       model?: string | null,
@@ -750,8 +750,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 nodeId: string
                 state: string
               }>`SELECT id, node_id, state FROM node_attempts WHERE id = ${attemptId}`
-        // Tried again on an agent that couldn't start, it goes on what was picked for it then.
-        const answer = asPicked(info, answered)
+        const accounts = yield* sql<{ id: string }>`SELECT id FROM agent_accounts WHERE removed_at IS NULL`
+        // Tried again on an agent that couldn't start, it goes on what was picked for it then, but for an account removed since.
+        const { info, answer } = onAccountsThere(call, asPicked(call, answered), new Set(accounts.map((account) => account.id)))
         // The account and model the person picked, where they did; a model Althar chose comes first.
         const accountId = answer.kind === 'retry' ? answer.accountId : undefined
         const on = model ?? (answer.kind === 'retry' ? answer.model : undefined)
