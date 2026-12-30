@@ -89,8 +89,10 @@ impl Project {
         ));
     }
 
+    /// The runtime on it, with the computer offline: what starts waits for its place, and no agent is run.
     fn open(&self) -> Window {
         let mut app = start(self.profile.path());
+        app.post(0, json!({ "type": "online", "online": false }));
         app.ready();
         Window::open(app)
     }
