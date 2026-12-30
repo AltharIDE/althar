@@ -137,8 +137,8 @@ export const bindingsIn = (profile: string): Readonly<Record<string, string>> =>
   ) ?? {}
 
 /**
- * What a step answers or takes back, by its id: the message the person said last, and the first thing still asked of them. A
- * window has them from the thread it shows, which a runtime may not serve whole yet.
+ * What a step answers, takes back or speaks to, by its id: the message the person said last, the first thing still asked of
+ * them, and the last plan, task and task's thread made. A window has them from the thread it shows, which a runtime may not serve whole yet.
  */
 export const lastIn = (profile: string): Readonly<Record<string, string>> =>
   opened(profile, (db) => {
@@ -147,6 +147,8 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
       plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),
+      task: one('SELECT id FROM tasks ORDER BY rowid DESC LIMIT 1'),
+      thread: one("SELECT id FROM threads WHERE kind = 'task' ORDER BY rowid DESC LIMIT 1"),
     }
     return Object.fromEntries(Object.entries(last).filter((kept): kept is [string, string] => typeof kept[1] === 'string'))
   }) ?? {}
