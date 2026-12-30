@@ -349,7 +349,7 @@ pub fn skill_of<'a>(
         return Err(refused("Skills are off in this Althar."));
     };
     let found = skills.iter_mut().find(|skill| skill.id == id);
-    found.ok_or_else(|| refused(format!("Althar has no skill {id}.")))
+    found.ok_or_else(|| refused(format!("{id} is not installed.")))
 }
 
 /// The agents' efforts, those turned off as a whole and the models turned off, and which agents turned.
@@ -360,7 +360,7 @@ fn agents(
 ) -> Result<Vec<(String, bool)>, ActError> {
     let there = |id: &str| match ready.agents.iter().any(|(_, one)| one.agent_id == id) {
         true => Ok(()),
-        false => Err(refused(format!("Althar has no agent {id}."))),
+        false => Err(refused(format!("Althar has no agent called {id}."))),
     };
     for (key, effort) in entries(change, "efforts") {
         let Some((agent, model)) = key.split_once('/').filter(|(agent, _)| !agent.is_empty())

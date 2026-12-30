@@ -45,7 +45,7 @@ use self::rows::{Decided, Ends, From as MadeFrom, Kept, Move, Stands};
 use self::sections::{Section, section_of};
 use self::values::{holds, moved};
 use self::widens::{Moved, widens};
-use self::words::{Room, changes_of, in_words, said};
+use self::words::{Room, changes_of, said};
 
 pub use self::rows::Changer;
 
@@ -188,8 +188,8 @@ impl Planned {
             moves.push(Move {
                 key: field.key,
                 label: field.label,
-                before: in_words(Some(&was), room),
-                after: in_words(Some(&is), room),
+                before: field.diffed().words(Some(&was), room),
+                after: field.diffed().words(Some(&is), room),
                 // One that moved nothing a line can name still says which setting it was.
                 changes: match lines.is_empty() {
                     true => vec![format!("{} changed", field.label)],

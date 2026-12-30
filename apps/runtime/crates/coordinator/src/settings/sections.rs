@@ -7,7 +7,9 @@ use althar_kit::js;
 use althar_record::json::Json;
 
 use super::values::{Map, Part, Takes};
-use super::words::{Diffed, Names, Room, agents_turned_off, default_efforts, models_turned_off};
+use super::words::{
+    Diffed, Means, NULL, Names, Room, agents_turned_off, default_efforts, models_turned_off,
+};
 
 /// What a change to a setting says, where the diff of its value doesn't say it well.
 pub type Say = fn(Option<&Json>, Option<&Json>, &dyn Names, Room) -> Vec<String>;
@@ -23,6 +25,8 @@ pub struct Field {
     /// Its lists go by their order.
     pub ordered: bool,
     pub say: Option<Say>,
+    /// What its words stand for on a card, where they don't say it.
+    pub means: Means,
     /// When a change to it waits for the person's yes, in words; none for one that never does.
     pub asks: Option<&'static str>,
 }
@@ -32,6 +36,7 @@ impl Field {
         Diffed {
             whole: self.map == Map::Whole,
             ordered: self.ordered,
+            means: self.means,
         }
     }
 }
@@ -100,6 +105,25 @@ const ENDS_FURTHER: Option<&str> =
     Some("it goes further: here, then none, then draft (or null), then ready");
 const REVIEWS_LESS: Option<&str> = Some("it moves, but for major to all");
 
+const WORKED_OUT: Means = &[(NULL, "what Althar works out")];
+const EACH_SAYS: Means = &[(NULL, "what each repository says")];
+const ENDS_SAID: Means = &[
+    ("here", "kept on this computer, nothing pushed"),
+    ("none", "its branch pushed, with no pull request"),
+    ("draft", "a draft pull request"),
+    ("ready", "a pull request, ready for review"),
+    (NULL, "a draft pull request, where Althar is connected"),
+];
+const REVIEWS_SAID: Means = &[
+    (
+        "major",
+        "reviewed, and only blocking and major findings come back",
+    ),
+    ("all", "reviewed, and any finding comes back"),
+    ("none", "no review"),
+];
+const LIMITS_SAID: Means = &[("move", "it moves to another agent")];
+
 fn one(words: &[&'static str]) -> Takes {
     Takes::One(words.to_vec())
 }
@@ -113,6 +137,7 @@ fn field(key: &'static str, label: &'static str, words: impl Into<String>, takes
         map: Map::Named,
         ordered: false,
         say: None,
+        means: &[],
         asks: None,
     }
 }
@@ -133,6 +158,10 @@ impl Field {
     fn says(self, say: Say) -> Self {
         let say = Some(say);
         Self { say, ..self }
+    }
+
+    fn means(self, means: Means) -> Self {
+        Self { means, ..self }
     }
 
     fn ordered(self) -> Self {
@@ -199,6 +228,7 @@ fn code() -> Vec<Field> {
             tracker.or_none(),
         )
         .map(Map::Whole)
+        .means(&[(NULL, "learned from its issues")])
         .asks(Some("it moves")),
         field(
             "artifacts",
@@ -244,13 +274,15 @@ fn tasks() -> Vec<Field> {
             "Work toward",
             "by repository name, the branch new tasks work toward there, or null for its default branch: { \"app\": \"release/0.8.0\" }",
             Takes::named(Takes::Words.or_none()),
-        ),
+        )
+        .means(&[(NULL, "its default branch")]),
         field(
             "usageLimit",
             "At an agent’s usage limit",
             "move (to another), wait, or ask",
             one(&LIMITS),
         )
+        .means(LIMITS_SAID)
         .asks(MOVES_ON),
         switch("rotateAccounts", "Move to an agent’s next account").asks(TURNED_ON),
         field(
@@ -267,25 +299,29 @@ fn tasks() -> Vec<Field> {
             Takes::named(words()).or_none(),
         )
         .map(Map::Whole)
+        .means(&[(NULL, "every account")])
         .asks(Some("an account is let in")),
         field(
             "branchPattern",
             "Branch names",
             "a pattern, or null for what each repository says",
             Takes::Words.or_none(),
-        ),
+        )
+        .means(EACH_SAYS),
         field(
             "titlePattern",
             "Pull request titles",
             "a pattern, or null for what each repository says",
             Takes::Words.or_none(),
-        ),
+        )
+        .means(EACH_SAYS),
         field(
             "end",
             "How a task ends",
             "draft, ready (a pull request), none (its branch pushed), here (kept on this computer, nothing pushed), or null for a draft where Althar is connected",
             one(&ENDS).or_none(),
         )
+        .means(ENDS_SAID)
         .asks(ENDS_FURTHER),
         switch("pushCommits", "Push the lead’s commits automatically").asks(TURNED_ON),
         switch("postScreenshots", "Post screenshots automatically").asks(TURNED_ON),
@@ -302,6 +338,7 @@ fn tasks() -> Vec<Field> {
             "major (reviewed; only blocking and major findings come back to the person), all (any finding comes back), or none (no review after the merge)",
             one(&AFTER_MERGE),
         )
+        .means(REVIEWS_SAID)
         .asks(REVIEWS_LESS),
         field(
             "repositoryFiles",
@@ -328,7 +365,12 @@ fn rules() -> Vec<Field> {
             "ask, coordinator (it decides) or rules (allowed)",
             one(&["ask", "coordinator", "rules"]),
         )
-        .asks(Some("toward fewer asks: ask, then coordinator, then rules")),
+        .means(&[
+            ("ask", "asked about"),
+            ("coordinator", "the coordinator decides"),
+            ("rules", "allowed"),
+        ])
+        .asks(Some("it goes toward fewer asks: ask, then coordinator, then rules")),
         switch("allowEverything", "Allow everything").asks(TURNED_ON),
         field("alwaysAsk", "Ask me", kinds(), Takes::list(one(&KINDS)))
             .asks(Some("a kind taken out, unless it moves to Never")),
@@ -378,6 +420,7 @@ fn running() -> Vec<Field> {
         )
         .map(Map::Each)
         .ordered()
+        .means(WORKED_OUT)
         .asks(Some("a file or a command is added or moved, or Althar works it out")),
     ]
 }
@@ -432,6 +475,7 @@ fn computers() -> Vec<Field> {
             "by worker id, a number from 1 to 16, or null for what Althar works out from its cores and memory; only those named change",
             Takes::named(Takes::Within(1, 16).or_none()),
         )
+        .means(WORKED_OUT)
         .asks(Some("a number isn't lower than it was")),
     ]
 }
@@ -444,6 +488,7 @@ fn this_mac() -> Vec<Field> {
             "a number from 1 to 16, or null for what Althar works out",
             Takes::Within(1, 16).or_none(),
         )
+        .means(WORKED_OUT)
         .asks(Some("more may work at once")),
         field(
             "folderWait",
@@ -458,7 +503,9 @@ fn this_mac() -> Vec<Field> {
 
 fn defaults(labels: &Labels) -> Vec<Field> {
     vec![
-        field("end", labels.end, "draft, ready or none", one(&ENDS)).asks(ENDS_FURTHER),
+        field("end", labels.end, "draft, ready or none", one(&ENDS))
+            .means(ENDS_SAID)
+            .asks(ENDS_FURTHER),
         switch("pushCommits", labels.push_commits).asks(TURNED_ON),
         switch("postScreenshots", labels.post_screenshots).asks(TURNED_ON),
         switch("resolveConflicts", labels.resolve_conflicts).asks(TURNED_ON),
@@ -469,6 +516,7 @@ fn defaults(labels: &Labels) -> Vec<Field> {
             "major (only blocking and major findings come back), all, or none (no review after the merge)",
             one(&AFTER_MERGE),
         )
+        .means(REVIEWS_SAID)
         .asks(REVIEWS_LESS),
         field(
             "usageLimit",
@@ -476,6 +524,7 @@ fn defaults(labels: &Labels) -> Vec<Field> {
             "move, wait or ask",
             one(&LIMITS),
         )
+        .means(LIMITS_SAID)
         .asks(MOVES_ON),
         switch("rotateAccounts", labels.rotate_accounts).asks(TURNED_ON),
         field(
@@ -553,6 +602,7 @@ fn pull_requests() -> Vec<Field> {
             route.or_none(),
         )
         .map(Map::Whole)
+        .means(&[(NULL, "each task’s own")])
         .asks(Some("it goes further, or no review comes first")),
     ]
 }

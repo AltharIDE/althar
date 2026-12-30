@@ -168,3 +168,85 @@ impl Takes {
         fits.then(|| given.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::sections::section_of;
+    use super::*;
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    fn moves(map: Map, before: &str, after: &str) -> Option<(String, String)> {
+        let (from, to) = moved(map, &json(before), &json(after))?;
+        Some((stable(&from), stable(&to)))
+    }
+
+    #[test]
+    fn a_map_named_in_part_holds_while_what_it_named_does() {
+        let now = json(r#"{"a":{"role":"docs","changeTarget":"fork"},"b":{"role":"other"}}"#);
+        let given = json(r#"{"a":{"role":"docs"}}"#);
+        assert!(holds(Map::Named, Some(&now), &given));
+        assert!(!holds(Map::Whole, Some(&now), &given));
+        assert!(!holds(
+            Map::Each,
+            Some(&now),
+            &json(r#"{"a":{"role":"other"}}"#)
+        ));
+        // One taken away is there no more, as null says.
+        let gone = json(r#"{"c":null}"#);
+        assert!(holds(Map::Forgets, Some(&now), &gone));
+        assert!(!holds(Map::Named, Some(&now), &gone));
+        assert!(!holds(Map::Named, None, &json("true")));
+        assert!(holds(Map::Named, None, &json("null")));
+    }
+
+    #[test]
+    fn only_what_moved_is_kept_to_put_back() {
+        let of = |from: &str, to: &str| Some((from.to_owned(), to.to_owned()));
+        assert_eq!(
+            moves(
+                Map::Named,
+                r#"{"a":{"x":1,"y":2},"b":3}"#,
+                r#"{"b":3,"a":{"y":2,"x":4}}"#
+            ),
+            of(r#"{"a":{"x":1}}"#, r#"{"a":{"x":4}}"#)
+        );
+        assert_eq!(
+            moves(Map::Whole, r#"{"a":1,"b":3}"#, r#"{"a":2,"b":3}"#),
+            of(r#"{"a":1,"b":3}"#, r#"{"a":2,"b":3}"#)
+        );
+        assert_eq!(
+            moves(Map::Forgets, "{}", r#"{"a":"low"}"#),
+            of(r#"{"a":null}"#, r#"{"a":"low"}"#)
+        );
+        assert_eq!(
+            moves(Map::Named, r#"{"a":1,"b":2}"#, r#"{"b":2,"a":1}"#),
+            None
+        );
+        assert_eq!(moves(Map::Named, "3", "5"), of("3", "5"));
+    }
+
+    #[test]
+    fn a_value_is_read_as_its_screen_takes_it() {
+        let read = |section: &str, key: &str, given: &str| {
+            let field = section_of(section).unwrap().field(key).unwrap();
+            field.takes.read(&json(given)).map(|read| stable(&read))
+        };
+        assert_eq!(read("project/general", "ink", "\"mauve\""), None);
+        assert_eq!(read("althar/tasks", "countdown", "11"), None);
+        assert_eq!(
+            read("althar/tasks", "countdown", "10").as_deref(),
+            Some("10")
+        );
+        assert_eq!(read("althar/this-mac", "agentsAtOnce", "1.5"), None);
+        assert_eq!(read("althar/this-mac", "agentsAtOnce", "17"), None);
+        assert_eq!(read("project/rules", "never", r#"["deploy","all"]"#), None);
+        assert_eq!(read("project/rules", "leadsReachWeb", "\"true\""), None);
+        assert_eq!(
+            read("project/tasks", "end", "null").as_deref(),
+            Some("null")
+        );
+    }
+}

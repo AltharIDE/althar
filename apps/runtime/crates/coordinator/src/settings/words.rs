@@ -20,19 +20,6 @@ pub trait Names {
     fn model(&self, agent_id: &str, model: &str) -> String;
 }
 
-/// Each id as it is.
-pub struct PlainNames;
-
-impl Names for PlainNames {
-    fn agent(&self, agent_id: &str) -> String {
-        agent_id.to_owned()
-    }
-
-    fn model(&self, _: &str, model: &str) -> String {
-        model.to_owned()
-    }
-}
-
 /// How much of a value a line says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
@@ -49,6 +36,42 @@ pub struct Diffed {
     pub whole: bool,
     /// Its lists go by their order, as commands run one after another: a card says one that moved.
     pub ordered: bool,
+    /// What a word of its stands for, and none (`NULL`), where a card's reader couldn't tell: none is every account, not none
+    /// of them.
+    pub means: Means,
+}
+
+/// Words a setting keeps, each with what it stands for.
+pub type Means = &'static [(&'static str, &'static str)];
+
+/// The word none goes by in [`Means`].
+pub const NULL: &str = "null";
+
+impl Diffed {
+    fn meant(self, word: &str) -> Option<&'static str> {
+        let found = self.means.iter().find(|(one, _)| *one == word);
+        found.map(|(_, meant)| *meant)
+    }
+
+    /// A value as a line says it, a card's in what it stands for.
+    pub fn words(self, value: Option<&Json>, room: Room) -> String {
+        let meant = match value {
+            _ if room == Room::Cut => None,
+            None | Some(Json::Null) => self.meant(NULL),
+            Some(Json::Text(word)) => self.meant(word),
+            _ => None,
+        };
+        meant.map_or_else(|| in_words(value, room), str::to_owned)
+    }
+
+    /// How what is under a key of its is diffed. In a map given whole, a none there is only that.
+    fn under(self, before: Option<&Json>, after: Option<&Json>) -> Self {
+        let is_said = [before, after].contains(&Some(&Json::Null));
+        match self.whole && is_said {
+            true => Self { means: &[], ..self },
+            false => self,
+        }
+    }
 }
 
 /// The longest a value is let run in a line that cuts it, so one long word never fills it.
@@ -164,6 +187,25 @@ pub fn changes_of(
     if as_none(before) == as_none(after) {
         return Vec::new();
     }
+    let line = || {
+        let (before, after) = (diffed.words(before, room), diffed.words(after, room));
+        vec![format!("{label}: {before} → {after}")]
+    };
+    // Where none stands for something, a card never says it as what is taken out: every account let in isn't one removed.
+    let means_none = room == Room::Whole && diffed.meant(NULL).is_some();
+    let holds_more = matches!(after, Some(Json::List(_) | Json::Fields(_)));
+    if means_none && is_none(before) && holds_more {
+        // Each thing now there on a line of its own.
+        let means = &[];
+        let was = diffed.words(before, room);
+        let mut lines = vec![format!("{label}: no longer {was}")];
+        let now = Diffed { means, ..diffed };
+        lines.extend(changes_of(label, before, after, now, room));
+        return lines;
+    }
+    if means_none && is_none(before) != is_none(after) {
+        return line();
+    }
     let is_list = |value: Option<&Json>| matches!(value, Some(Json::List(_)));
     let is_map = |value: Option<&Json>| matches!(value, Some(Json::Fields(_)));
     if is_list(before) || is_list(after) {
@@ -188,18 +230,13 @@ pub fn changes_of(
         return (now.iter().chain(gone))
             .flat_map(|(key, _)| {
                 let label = format!("{label} › {}", seen(key.clone(), room));
-                changes_of(
-                    &label,
-                    of(was, key).as_ref(),
-                    of(now, key).as_ref(),
-                    diffed,
-                    room,
-                )
+                let (was, now) = (of(was, key), of(now, key));
+                let (was, now) = (was.as_ref(), now.as_ref());
+                changes_of(&label, was, now, diffed.under(was, now), room)
             })
             .collect();
     }
-    let (before, after) = (in_words(before, room), in_words(after, room));
-    vec![format!("{label}: {before} → {after}")]
+    line()
 }
 
 /// Words that aren't cut in any line, as a name or a key: as they are, but where nothing may go unseen.
@@ -322,7 +359,11 @@ pub fn default_efforts(
             Some((agent, model)) if !agent.is_empty() => names.model(agent, model),
             _ => key.clone(),
         };
-        let (was, now) = (in_words(was, room), in_words(effort, room));
+        let own = Diffed {
+            means: &[(NULL, "the agent’s own")],
+            ..Diffed::default()
+        };
+        let (was, now) = (own.words(was, room), own.words(effort, room));
         let model = seen(model, room);
         Some(format!("Default effort for {model}: {was} → {now}"))
     };
@@ -337,5 +378,170 @@ pub fn said(lines: &[String]) -> String {
             format!("{}; and {} more", first.join("; "), lines.len() - MOST)
         }
         _ => lines.join("; "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    struct Named;
+
+    impl Names for Named {
+        fn agent(&self, agent_id: &str) -> String {
+            format!("Agent {agent_id}")
+        }
+
+        fn model(&self, agent_id: &str, model: &str) -> String {
+            format!("{agent_id} {model}")
+        }
+    }
+
+    fn json(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    /// Every change of packages/runtime/tests/coordinator/tools/settingWordsVectors.test.ts in the TypeScript's words.
+    #[test]
+    fn a_change_is_said_as_the_typescript_says_it() {
+        let cases = include_str!("../../tests/vectors/settingWords.json");
+        let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+        assert!(cases.len() > 700);
+        for case in &cases {
+            let given = |key: &str| case["input"].get(key).cloned().map(Json::from);
+            let (before, after) = (given("before"), given("after"));
+            let (before, after) = (before.as_ref(), after.as_ref());
+            let diffed = Diffed {
+                whole: case["input"]["whole"] == true,
+                ..Diffed::default()
+            };
+            let said: Value = match case["input"]["of"].as_str().unwrap() {
+                "changes" => changes_of("Setting", before, after, diffed, Room::Cut).into(),
+                "value" => in_words(after, Room::Cut).into(),
+                "models" => models_turned_off(before, after, &Named, Room::Cut).into(),
+                "agents" => agents_turned_off(before, after, &Named, Room::Cut).into(),
+                "efforts" => default_efforts(before, after, &Named, Room::Cut).into(),
+                _ => said(&listed(after)).into(),
+            };
+            assert_eq!(said, case["output"], "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_card_says_all_of_it_with_nothing_unseen() {
+        let long = format!("[\"{}\"]", "y".repeat(200));
+        let lines = |before: &str, after: &str, ordered: bool| {
+            let diffed = Diffed {
+                ordered,
+                ..Diffed::default()
+            };
+            changes_of(
+                "Setup",
+                Some(&json(before)),
+                Some(&json(after)),
+                diffed,
+                Room::Whole,
+            )
+        };
+        let whole = format!("Added {} to Setup", "y".repeat(200));
+        assert_eq!(lines("[]", &long, false), [whole]);
+        // What turns the text around, or hides a line, is written out.
+        let hidden = "[\"make\\u202e; rm\\nx\"]";
+        assert_eq!(
+            lines("[]", hidden, false),
+            ["Added make\\u{202e}; rm\\u{a}x to Setup"]
+        );
+        // Commands run in their order, so one that only moved is said.
+        assert_eq!(
+            lines("[\"a\", \"b\"]", "[\"b\", \"a\"]", true),
+            ["Setup, in order: b, a"]
+        );
+        assert_eq!(
+            lines("[\"a\"]", "[\"b\", \"a\"]", true),
+            ["Added b to Setup", "Setup, in order: b, a"]
+        );
+        assert_eq!(
+            lines("[\"a\"]", "[\"a\", \"b\"]", true),
+            ["Added b to Setup"]
+        );
+    }
+
+    /// What a card says of each section's own setting, as the person reads it.
+    #[test]
+    fn a_card_says_what_none_and_a_settings_own_words_stand_for() {
+        let says = |section: &str, key: &str, before: &str, after: &str| {
+            let section = super::super::sections::section_of(section).unwrap();
+            let field = section.field(key).unwrap();
+            let (before, after) = (json(before), json(after));
+            let (before, after) = (Some(&before), Some(&after));
+            match field.say {
+                Some(say) => say(before, after, &Named, Room::Whole),
+                None => changes_of("It", before, after, field.diffed(), Room::Whole),
+            }
+        };
+        assert_eq!(
+            says("project/tasks", "end", "\"here\"", "\"none\""),
+            ["It: kept on this computer, nothing pushed → its branch pushed, with no pull request"]
+        );
+        let accounts =
+            |before: &str, after: &str| says("project/tasks", "onlyAccounts", before, after);
+        assert_eq!(
+            accounts(r#"{"codex":["a"]}"#, "null"),
+            ["It: codex: a → every account"]
+        );
+        assert_eq!(
+            accounts(r#"{"codex":["a"],"grok":["b"]}"#, r#"{"grok":["b"]}"#),
+            ["It › codex: a → every account"]
+        );
+        assert_eq!(
+            says(
+                "project/running",
+                "setup",
+                r#"{"app":{"copy":[],"commands":["make"]}}"#,
+                r#"{"app":null}"#
+            ),
+            ["It › app: copy: none, commands: make → what Althar works out"]
+        );
+        assert_eq!(
+            says(
+                "project/running",
+                "setup",
+                r#"{"app":null}"#,
+                r#"{"app":{"copy":[],"commands":["make","a, b"]}}"#
+            ),
+            [
+                "It › app: no longer what Althar works out",
+                "Added make to It › app › commands",
+                "Added a, b to It › app › commands",
+            ]
+        );
+        assert_eq!(
+            says("althar/this-mac", "agentsAtOnce", "2", "null"),
+            ["It: 2 → what Althar works out"]
+        );
+        assert_eq!(
+            says(
+                "althar/agents",
+                "efforts",
+                r#"{"codex/luna":"low"}"#,
+                r#"{"codex/luna":null}"#
+            ),
+            ["Default effort for codex luna: low → the agent’s own"]
+        );
+        // A tracker's whole place, whose own none is only that.
+        assert_eq!(
+            says(
+                "project/code",
+                "tracker",
+                r#"{"connectionId":"a","container":{"id":"b","name":"B"}}"#,
+                r#"{"connectionId":"a","container":null}"#
+            ),
+            [
+                "It › container › id: b → none",
+                "It › container › name: B → none"
+            ]
+        );
     }
 }

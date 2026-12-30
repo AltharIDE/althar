@@ -338,3 +338,407 @@ pub fn widens(section: &Section, moved: &Moved<'_>) -> Vec<String> {
     }
     waits
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::sections::{SECTIONS, section_of};
+    use super::*;
+
+    /// This computer works two at once by itself.
+    fn waits(section: &str, key: &str, before: &str, after: &str) -> bool {
+        let of = |value: &str| Json::parse(&format!("{{\"{key}\":{value}}}")).unwrap();
+        let (before, after) = (of(before), of(after));
+        let moved = Moved {
+            before: &before,
+            after: &after,
+            machine: 2,
+        };
+        !widens(section_of(section).unwrap(), &moved).is_empty()
+    }
+
+    /// A setting, the changes to it that wait for the person, and those that go at once.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [(&'static str, &'static str)],
+    );
+
+    const ON: &[(&str, &str)] = &[("false", "true")];
+    const OFF: &[(&str, &str)] = &[("true", "false")];
+    const FURTHER: &[(&str, &str)] = &[
+        ("\"none\"", "\"draft\""),
+        ("\"draft\"", "\"ready\""),
+        ("\"none\"", "\"ready\""),
+    ];
+    const NEARER: &[(&str, &str)] = &[("\"ready\"", "\"draft\""), ("\"draft\"", "\"none\"")];
+    const LESS_REVIEWED: &[(&str, &str)] = &[
+        ("\"major\"", "\"none\""),
+        ("\"all\"", "\"major\""),
+        ("\"none\"", "\"all\""),
+    ];
+    const MORE_FOUND: &[(&str, &str)] = &[("\"major\"", "\"all\"")];
+    const MOVES: &[(&str, &str)] = &[("\"wait\"", "\"move\""), ("\"ask\"", "\"move\"")];
+    const STAYS: &[(&str, &str)] = &[("\"move\"", "\"ask\""), ("\"ask\"", "\"wait\"")];
+    const SPREADS: &[(&str, &str)] = &[("\"first\"", "\"random\"")];
+    const FIRST: &[(&str, &str)] = &[("\"random\"", "\"first\"")];
+    const NEVER: &[(&str, &str)] = &[("\"a\"", "\"b\"")];
+
+    const CASES: &[Case] = &[
+        ("project/general", "name", &[], NEVER),
+        ("project/general", "ink", &[], NEVER),
+        (
+            "project/code",
+            "repositories",
+            &[
+                (
+                    r#"{"a":{"changeTarget":"fork"}}"#,
+                    r#"{"a":{"changeTarget":"upstream"}}"#,
+                ),
+                (
+                    r#"{"a":{"changeTarget":"fork"}}"#,
+                    r#"{"a":{"changeTarget":"upstream_branch"}}"#,
+                ),
+            ],
+            &[
+                (
+                    r#"{"a":{"changeTarget":"upstream"}}"#,
+                    r#"{"a":{"changeTarget":"fork"}}"#,
+                ),
+                (
+                    r#"{"a":{"role":"docs","changeTarget":"fork"}}"#,
+                    r#"{"a":{"role":"library","changeTarget":"fork"}}"#,
+                ),
+            ],
+        ),
+        (
+            "project/code",
+            "tracker",
+            &[("null", r#"{"connectionId":"a"}"#)],
+            &[],
+        ),
+        (
+            "project/code",
+            "artifacts",
+            &[
+                (
+                    "null",
+                    r#"{"repository":"a","folder":"","how":"pr","follow":false}"#,
+                ),
+                (r#"{"how":"pr"}"#, r#"{"how":"main"}"#),
+                (r#"{"follow":false}"#, r#"{"follow":true}"#),
+                (r#"{"folder":"a/"}"#, r#"{"folder":""}"#),
+            ],
+            &[
+                (
+                    r#"{"how":"main","follow":true}"#,
+                    r#"{"how":"pr","follow":false}"#,
+                ),
+                (r#"{"how":"main"}"#, "null"),
+            ],
+        ),
+        (
+            "project/tasks",
+            "worksIn",
+            &[("\"worktree\"", "\"checkout\"")],
+            &[("\"checkout\"", "\"worktree\"")],
+        ),
+        ("project/tasks", "workToward", &[], NEVER),
+        ("project/tasks", "usageLimit", MOVES, STAYS),
+        ("project/tasks", "rotateAccounts", ON, OFF),
+        ("project/tasks", "accountStrategy", SPREADS, FIRST),
+        (
+            "project/tasks",
+            "onlyAccounts",
+            &[
+                (r#"{"codex":["a"]}"#, r#"{"codex":["a","b"]}"#),
+                (r#"{"codex":["a"]}"#, "{}"),
+                (r#"{"codex":["a"]}"#, "null"),
+            ],
+            &[
+                ("null", r#"{"codex":["a"]}"#),
+                (r#"{"codex":["a","b"]}"#, r#"{"codex":["b"]}"#),
+            ],
+        ),
+        (
+            "project/tasks",
+            "end",
+            &[
+                ("\"here\"", "\"none\""),
+                ("\"none\"", "null"),
+                ("null", "\"ready\""),
+            ],
+            &[
+                ("\"ready\"", "null"),
+                ("null", "\"none\""),
+                ("\"none\"", "\"here\""),
+                ("null", "\"draft\""),
+            ],
+        ),
+        ("project/tasks", "pushCommits", ON, OFF),
+        ("project/tasks", "postScreenshots", ON, OFF),
+        ("project/tasks", "resolveConflicts", ON, OFF),
+        ("project/tasks", "moveIssues", ON, OFF),
+        ("project/tasks", "linkIssues", ON, OFF),
+        (
+            "project/tasks",
+            "afterMergeReview",
+            LESS_REVIEWED,
+            MORE_FOUND,
+        ),
+        (
+            "project/tasks",
+            "repositoryFiles",
+            &[(r#"{"pushProtected":false}"#, r#"{"pushProtected":true}"#)],
+            &[(r#"{"pushProtected":true}"#, r#"{"pushProtected":false}"#)],
+        ),
+        ("project/tasks", "branchPattern", &[], NEVER),
+        ("project/tasks", "titlePattern", &[], NEVER),
+        (
+            "project/rules",
+            "permissions",
+            &[
+                ("\"ask\"", "\"coordinator\""),
+                ("\"coordinator\"", "\"rules\""),
+            ],
+            &[("\"rules\"", "\"ask\""), ("\"rules\"", "\"coordinator\"")],
+        ),
+        ("project/rules", "allowEverything", ON, OFF),
+        (
+            "project/rules",
+            "alwaysAsk",
+            &[(r#"["deploy","speak"]"#, r#"["speak"]"#)],
+            &[(r#"["speak"]"#, r#"["deploy","speak"]"#)],
+        ),
+        (
+            "project/rules",
+            "never",
+            &[(r#"["deploy"]"#, "[]")],
+            &[("[]", r#"["deploy"]"#)],
+        ),
+        (
+            "project/rules",
+            "alwaysAllow",
+            &[("[]", r#"["deploy"]"#)],
+            &[(r#"["deploy"]"#, "[]")],
+        ),
+        (
+            "project/rules",
+            "commands",
+            &[
+                ("[]", r#"[{"pattern":"ls","decision":"allow"}]"#),
+                (
+                    r#"[{"pattern":"ls","decision":"never"}]"#,
+                    r#"[{"pattern":"ls","decision":"ask"}]"#,
+                ),
+                // Held for one command alone, all others that start so are held no more.
+                (
+                    r#"[{"pattern":"ls","decision":"never"}]"#,
+                    r#"[{"pattern":"ls","decision":"never","match":"exact"}]"#,
+                ),
+                (
+                    r#"[{"pattern":"ls","decision":"allow","match":"exact"}]"#,
+                    r#"[{"pattern":"ls","decision":"allow"}]"#,
+                ),
+            ],
+            &[
+                ("[]", r#"[{"pattern":"ls","decision":"ask"}]"#),
+                (r#"[{"pattern":"ls","decision":"allow"}]"#, "[]"),
+                (
+                    r#"[{"pattern":"ls","decision":"ask"}]"#,
+                    r#"[{"pattern":"ls","decision":"never"}]"#,
+                ),
+            ],
+        ),
+        (
+            "project/rules",
+            "sandboxCommands",
+            &[("[]", r#"["docker"]"#)],
+            &[(r#"["docker"]"#, "[]")],
+        ),
+        (
+            "project/rules",
+            "sandboxHosts",
+            &[(r#"["a.test"]"#, r#"["b.test"]"#)],
+            &[(r#"["a.test","b.test"]"#, r#"["b.test"]"#)],
+        ),
+        ("project/rules", "leadsReachWeb", ON, OFF),
+        (
+            "project/running",
+            "setup",
+            &[
+                (r#"{"a":null}"#, r#"{"a":{"copy":[],"commands":["make"]}}"#),
+                (
+                    r#"{"a":{"copy":[],"commands":["make","rm"]}}"#,
+                    r#"{"a":{"copy":[],"commands":["rm","make"]}}"#,
+                ),
+                (r#"{"a":{"copy":[],"commands":[]}}"#, r#"{"a":null}"#),
+                (
+                    r#"{"a":{"copy":[],"commands":[],"teardown":[]}}"#,
+                    r#"{"a":{"copy":[],"commands":[],"teardown":["rm"]}}"#,
+                ),
+            ],
+            &[(
+                r#"{"a":{"copy":[".env"],"commands":["make","rm"]}}"#,
+                r#"{"a":{"copy":[],"commands":["rm"]}}"#,
+            )],
+        ),
+        (
+            "althar/agents",
+            "efforts",
+            &[
+                (r#"{"codex/luna":"low"}"#, r#"{"codex/luna":"high"}"#),
+                (r#"{"codex/luna":null}"#, r#"{"codex/luna":"low"}"#),
+                (r#"{"codex/luna":"low"}"#, r#"{"codex/luna":null}"#),
+                ("{}", r#"{"codex/luna":"low"}"#),
+            ],
+            &[(r#"{"codex/luna":"high"}"#, r#"{"codex/luna":"low"}"#)],
+        ),
+        (
+            "althar/agents",
+            "turnedOff",
+            &[(r#"{"codex":["luna"]}"#, r#"{"codex":[]}"#)],
+            &[(r#"{"codex":[]}"#, r#"{"codex":["luna"]}"#)],
+        ),
+        (
+            "althar/agents",
+            "agentsOff",
+            &[(r#"["codex"]"#, "[]")],
+            &[("[]", r#"["codex"]"#)],
+        ),
+        (
+            "althar/skills",
+            "skills",
+            &[(r#"{"a":false}"#, r#"{"a":true}"#)],
+            &[(r#"{"a":true}"#, r#"{"a":false}"#)],
+        ),
+        (
+            "althar/computers",
+            "workersAtOnce",
+            &[
+                (r#"{"a":1}"#, r#"{"a":2}"#),
+                (r#"{"a":1}"#, r#"{"a":null}"#),
+            ],
+            &[(r#"{"a":2}"#, r#"{"a":1}"#)],
+        ),
+        (
+            "althar/this-mac",
+            "agentsAtOnce",
+            &[("null", "3"), ("1", "null"), ("1", "2")],
+            &[("null", "2"), ("3", "null"), ("3", "1")],
+        ),
+        (
+            "althar/this-mac",
+            "folderWait",
+            &[("\"never\"", "\"month\""), ("\"day\"", "\"smart\"")],
+            &[("\"day\"", "\"week\""), ("\"smart\"", "\"never\"")],
+        ),
+        ("althar/this-mac", "automationsPaused", OFF, ON),
+        ("althar/tasks", "end", FURTHER, NEARER),
+        ("althar/tasks", "pushCommits", ON, OFF),
+        ("althar/tasks", "postScreenshots", ON, OFF),
+        ("althar/tasks", "resolveConflicts", ON, OFF),
+        ("althar/tasks", "moveIssues", ON, OFF),
+        (
+            "althar/tasks",
+            "afterMergeReview",
+            LESS_REVIEWED,
+            MORE_FOUND,
+        ),
+        ("althar/tasks", "usageLimit", MOVES, STAYS),
+        ("althar/tasks", "rotateAccounts", ON, OFF),
+        ("althar/tasks", "accountStrategy", SPREADS, FIRST),
+        ("althar/tasks", "sendMidTurn", &[], NEVER),
+        (
+            "althar/tasks",
+            "countdown",
+            &[("25", "10")],
+            &[("25", "60")],
+        ),
+        ("althar/tasks", "rounds", &[("3", "5"), ("3", "1")], &[]),
+        (
+            "althar/tasks",
+            "roundsOut",
+            &[("\"ask\"", "\"settled\"")],
+            &[("\"settled\"", "\"ask\"")],
+        ),
+        ("althar/pull-requests", "postTeamReviews", ON, OFF),
+        ("althar/pull-requests", "coAuthor", &[], OFF),
+        ("althar/pull-requests", "reviewSeal", &[], OFF),
+        ("althar/pull-requests", "reviewSealStyle", &[], NEVER),
+        (
+            "althar/pull-requests",
+            "shipRoute",
+            &[
+                ("null", r#"{"review":true,"far":"merge"}"#),
+                (r#"{"review":true,"far":"push"}"#, "null"),
+                (
+                    r#"{"review":true,"far":"push"}"#,
+                    r#"{"review":false,"far":"push"}"#,
+                ),
+            ],
+            &[
+                ("null", r#"{"review":true,"far":"push"}"#),
+                (r#"{"review":false,"far":"merge"}"#, "null"),
+                ("null", r#"{"review":true,"far":"ready"}"#),
+            ],
+        ),
+    ];
+
+    #[test]
+    fn what_lets_agents_do_more_waits_and_what_lets_them_do_less_goes() {
+        for (section, key, asked, made) in CASES {
+            for (before, after) in *asked {
+                let waits = waits(section, key, before, after);
+                assert!(waits, "{section}.{key}: {before} to {after} went at once");
+            }
+            for (before, after) in *made {
+                let waits = waits(section, key, before, after);
+                assert!(!waits, "{section}.{key}: {before} to {after} waited");
+            }
+        }
+    }
+
+    /// Each setting is decided on above, and its section says that it waits where it may.
+    #[test]
+    fn every_setting_is_decided_on_and_says_when_it_waits() {
+        for section in SECTIONS.iter() {
+            for field in &section.fields {
+                let case = CASES
+                    .iter()
+                    .find(|(of, key, ..)| (*of, *key) == (section.id, field.key));
+                let Some((_, _, asked, _)) = case else {
+                    panic!("{}.{} isn't decided on", section.id, field.key);
+                };
+                assert_eq!(field.asks.is_some(), !asked.is_empty(), "{}", field.key);
+            }
+        }
+    }
+
+    /// A kind that leaves one list for a stricter one is held as strictly, whichever list the change names.
+    #[test]
+    fn a_kind_is_held_by_the_strictest_list_it_is_on() {
+        let rules = |never: &str, ask: &str, allow: &str| {
+            let text = format!(
+                r#"{{"never":{never},"alwaysAsk":{ask},"alwaysAllow":{allow},"commands":[]}}"#
+            );
+            Json::parse(&text).unwrap()
+        };
+        let waits = |before: &Json, after: &Json| {
+            let moved = Moved {
+                before,
+                after,
+                machine: 2,
+            };
+            widens(section_of("project/rules").unwrap(), &moved)
+        };
+        let asked = rules("[]", r#"["deploy"]"#, "[]");
+        assert!(waits(&asked, &rules(r#"["deploy"]"#, "[]", "[]")).is_empty());
+        assert_eq!(
+            waits(&asked, &rules("[]", "[]", r#"["deploy"]"#)),
+            ["the rule deploy"]
+        );
+        // Allowed too, it is asked about all the same.
+        assert!(waits(&asked, &rules("[]", r#"["deploy"]"#, r#"["deploy"]"#)).is_empty());
+    }
+}
