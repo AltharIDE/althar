@@ -78,10 +78,11 @@ fn bring_back(writing: &Writing<'_>, person_id: &str, task_id: &str) -> Result<(
 }
 
 impl Course {
-    /// Brings a task back as the person writes to it, then does `send`, which keeps what they said. A chat with no project
+    /// Brings a task back as the person writes to it, by the command that says it (`cause`), then does `send`, which keeps what they said. A chat with no project
     /// does both in its turn, so it is never put away between, nor its agent stopped after, for being quiet.
     pub async fn written_to<T, E: From<ActError>>(
         &self,
+        cause: Cause,
         task_id: &str,
         send: impl Future<Output = Result<T, E>>,
     ) -> Result<T, E> {
@@ -92,10 +93,6 @@ impl Course {
         let chat = read.await.map_err(ActError::from)?;
         let both = async {
             let (person, id) = (self.instance.person_id.clone(), task_id.to_owned());
-            let cause = Cause {
-                actor_id: person.clone(),
-                command_id: None,
-            };
             let back = self.ledger.write(Some(cause), move |writing| {
                 bring_back(writing, &person, &id)
             });

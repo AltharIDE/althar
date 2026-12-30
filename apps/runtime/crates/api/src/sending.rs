@@ -6,7 +6,7 @@
 //! What is said to a task's reviewers and helpers is refused before anything of it is kept, as none of them run here yet.
 
 use althar_record::json::{Json, sha256_hex};
-use althar_record::{Envelope, fields};
+use althar_record::{Cause, Envelope, fields};
 use althar_rt_sessions::input::files::{InputFile, SentFile as File};
 use althar_rt_sessions::input::images::{
     ImageSource, InputImage, SentImage as Picture, keep_images,
@@ -137,7 +137,8 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
         canvas_comments: given.canvas_comments.as_deref().unwrap_or_default(),
     };
     let message = words.said(&asked, asked.command_id.clone()).await;
-    let said = say(services, message.map_err(asked.failed())?).await;
+    let by = asked.cause();
+    let said = say(services, by, message.map_err(asked.failed())?).await;
     said.map_err(session_failed(services, asked.caller.rules.tag))?;
     // Links in what the person said unfurl on their message, without holding up the reply.
     services.connections.unfurl_input(&asked.command_id);
@@ -145,7 +146,7 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
 }
 
 /// Says it to whom the thread is with.
-async fn say(services: &Services, message: Message) -> Result<(), SessionError> {
+async fn say(services: &Services, by: Cause, message: Message) -> Result<(), SessionError> {
     let with = threads_with(services, &message.thread_id).await?;
     match with {
         Some((kind, _)) if kind == "coordinator" => services.coordinator.say(message).await,
@@ -153,7 +154,7 @@ async fn say(services: &Services, message: Message) -> Result<(), SessionError> 
         Some((_, Some(task_id))) => {
             let sent = async { Ok(services.sessions.send(message).await.map(drop)?) };
             (services.checkouts.course())
-                .written_to(&task_id, sent)
+                .written_to(by, &task_id, sent)
                 .await
         }
         _ => Ok(services.sessions.send(message).await.map(drop)?),
@@ -280,7 +281,8 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
     let session = match with.map_err(asked.failed())? {
         Some((_, Some(task_id))) => {
             let course = services.checkouts.course();
-            course.written_to(&task_id, switched).await
+            let by = asked.cause();
+            course.written_to(by, &task_id, switched).await
         }
         _ => switched.await,
     };

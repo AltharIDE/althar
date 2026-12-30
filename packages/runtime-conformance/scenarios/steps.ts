@@ -113,6 +113,20 @@ export const steps: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task kept for later, written to: it is back, and its lead reads it',
+    seed: 'opened',
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      listed,
+      under('Round the amounts'),
+      works,
+      { call: 'KeepTaskForLater', with: { taskId: '$task.id' }, during: true },
+      tells('Not the fees.'),
+      ...looked,
+    ],
+  },
+  {
     name: 'two tasks where one agent works at once: the second’s lead starts as there is a place for it',
     seed: 'opened',
     turns: { lead: [reading, reading] },
