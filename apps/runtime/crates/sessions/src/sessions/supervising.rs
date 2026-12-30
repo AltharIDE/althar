@@ -170,6 +170,8 @@ impl Core {
         let (call, _) = self.calls.asked(&thread_id);
         let starting = async move {
             let _call = call;
+            // Once whoever stopped it is done with the thread, as a conversation being forgotten still takes back what waited.
+            core.locks.with_lock(&thread_id, async {}).await;
             // Read as it was all the same, or taken back, nothing waits for an agent.
             let waits = match core.waits_on(&thread_id).await {
                 Ok(waits) => waits,

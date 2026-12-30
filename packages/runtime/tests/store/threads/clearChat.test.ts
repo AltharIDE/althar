@@ -1,7 +1,7 @@
 import type { ConversationView } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { clearView, FRESH_SESSION, showEarlier, undoClearView } from '../../../src/store/threads/chatView'
@@ -278,12 +278,12 @@ describe('clearing the coordinator’s view', () => {
 
 /** A coordinator's agent whose session takes, as it is closed, until the test lets it. */
 const stopping = () => {
-  const closing = Promise.withResolvers<void>()
-  const closed = Promise.withResolvers<void>()
+  const closing = Deferred.makeUnsafe<void>()
+  const closed = Deferred.makeUnsafe<void>()
   const beforeClose = async (_sessionId: string, coordinator: boolean) => {
     if (!coordinator) return
-    closing.resolve()
-    await closed.promise
+    Effect.runSync(Deferred.succeed(closing, undefined))
+    await Effect.runPromise(Deferred.await(closed))
   }
   return { agent: { beforeClose }, closing, closed }
 }
@@ -374,10 +374,10 @@ describe('forgetting the coordinator’s conversation', () => {
       const sql = yield* SqlClient.SqlClient
       yield* talk(threadId, 'Remember the codeword Zebra', 1)
       const forgetting = yield* Effect.forkChild(forget(threadId))
-      yield* Effect.promise(() => closing.promise)
+      yield* Deferred.await(closing)
       const saying = yield* Effect.forkChild(say(threadId, 'What are amounts in?'))
       yield* until(sql`SELECT id FROM user_inputs`, (rows) => rows.length === 2)
-      closed.resolve()
+      yield* Deferred.succeed(closed, undefined)
       yield* Fiber.join(forgetting)
       yield* Fiber.join(saying)
       yield* answered(threadId, 2)
@@ -402,9 +402,9 @@ describe('forgetting the coordinator’s conversation', () => {
       yield* talk(threadId, 'Remember the codeword Zebra', 1)
       yield* ask(projectId, threadId)
       const forgetting = yield* Effect.forkChild(forget(threadId))
-      yield* Effect.promise(() => closing.promise)
+      yield* Deferred.await(closing)
       yield* sql`UPDATE thread_items SET content = json_set(content, '$.state', 'done') WHERE kind = 'task_ask'`
-      closed.resolve()
+      yield* Deferred.succeed(closed, undefined)
       yield* Fiber.join(forgetting)
       assert.deepStrictEqual(
         (yield* items(threadId)).map((item) => item.kind),
