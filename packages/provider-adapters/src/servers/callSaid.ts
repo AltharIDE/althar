@@ -118,6 +118,33 @@ const titledByCommand = (known: CallSaid, own: Said): boolean => {
   return (own.kind ?? known.kind) === 'execute' && typeof command === 'string' && command.trim() === own.title?.trim()
 }
 
+/** The fields of an input that name a file it reads. */
+const READ_PATHS = ['file_path', 'filePath', 'path', 'notebook_path']
+
+/** The names of the files a call and a message of it say it touches, by its input or its locations. */
+const filesOf = (known: CallSaid, own: Said): ReadonlyArray<string | undefined> => {
+  const named = [known.rawInput, own.input].flatMap((input) =>
+    isRecord(input) ? READ_PATHS.map((key) => input[key]).filter((path) => typeof path === 'string') : [],
+  )
+  return [...pathsIn(known.locations), ...pathsIn(own.locations), ...named].map((path) => path.split(/[\\/]/).at(-1))
+}
+
+/**
+ * Whether a call to a tool of the agent's own, `its`, is titled as a server's tool is. A whole name is no title of the agent's
+ * but for a command that is that very text. `server: tool` may also be the tool's own name before the file it touches, as
+ * `Read: notes.md`, or the words a command or a helper was described by.
+ */
+const titledElsewhere = (known: CallSaid, own: Said, its: string): boolean => {
+  const title = own.title?.trim() || (known.title?.trim() ?? '')
+  const call = inTitle(title)
+  if (call === undefined || titledByCommand(known, { ...own, title })) return false
+  if (fromTitle(title) !== undefined) return true
+  if (call.server === its) return filesOf(known, own).some((file) => file !== call.tool)
+  const input = own.input ?? known.rawInput
+  const described = isRecord(input) && typeof input['description'] === 'string' && input['description'].trim() === title
+  return !described || !['execute', 'think'].includes(own.kind ?? known.kind ?? '')
+}
+
 const exactly = (one: McpCall, other: McpCall) => one.server === other.server && one.tool === other.tool
 
 /**
@@ -262,9 +289,9 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   const its = tool ?? known.tool
   if ((tool ?? claimed) !== undefined && its !== undefined && fromTitle(its) === undefined && (claimed ?? known.server) !== undefined)
     return 'call'
-  // A tool of the agent's own, titled now by the whole name of a server's: only a command it runs may read so, titled by itself.
+  // A tool of the agent's own, titled as a server's.
   const local = its !== undefined && fromTitle(its) === undefined
-  if (local && fromTitle(own.title ?? '') !== undefined && !titledByCommand(known, own)) return 'call'
+  if (local && titledElsewhere(known, own, its)) return 'call'
   // Or said to be a server's in another bridge's field, by its mark, or by an input shaped as such a call.
   if (local && saysServers(own)) return 'call'
   // By any other title, only the bridge says a tool it named is another: a command may be titled as anything.
@@ -419,9 +446,6 @@ const withAll = (before: ReadonlyArray<string> | undefined, now: ReadonlyArray<s
   ...new Set([...(before ?? []), ...now]),
 ]
 
-/** The fields of an input that name a file it reads. */
-const READ_PATHS = ['file_path', 'filePath', 'path', 'notebook_path']
-
 /**
  * Whether nothing but a title such as `Edit: notes.md` says a call is a server's: no field of any bridge's, no input shaped as
  * such a call, and no title that is an MCP tool's whole name.
@@ -448,10 +472,7 @@ const asFileRead = (known: CallSaid, own: Said, names: ToolNames | undefined): r
   const alone = heldAlone(own)
   const reads = (own.kind ?? known.kind) === 'read' && (known.kind ?? 'read') === 'read'
   if (known.changed === true || !alone || !reads || !onlyTitled(known)) return [known, own]
-  const named = [known.rawInput, own.input].flatMap((input) =>
-    isRecord(input) ? READ_PATHS.map((key) => input[key]).filter((path) => typeof path === 'string') : [],
-  )
-  const files = [...pathsIn(known.locations), ...pathsIn(own.locations), ...named].map((path) => path.split(/[\\/]/).at(-1))
+  const files = filesOf(known, own)
   const plain = (title: string | null | undefined): string | undefined => {
     const call = inTitle(title ?? '')
     const its = call !== undefined && files.length > 0 && files.every((file) => file === call.tool)

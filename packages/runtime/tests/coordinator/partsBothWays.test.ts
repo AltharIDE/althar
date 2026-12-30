@@ -8,6 +8,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../src/connections/connections'
 import { Coordinator } from '../../src/coordinator/coordinator'
+import { Agents } from '../../src/store/instance/config'
 import { Instance } from '../../src/store/instance/instance'
 import { Models } from '../../src/agents/models/models'
 import { Projects } from '../../src/workspace/projects/projects'
@@ -20,7 +21,7 @@ import { Sessions } from '../../src/sessions/sessions'
 import * as Runtime from '../../src/runtime'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { commandId, refusal, served, socketClient as socket } from '../support/socket'
-import { callTool, fakeConnectors, HOST, hosted, items, notices, runtime, until } from '../support/support'
+import { callTool, fakeAgents, fakeConnectors, HOST, hosted, items, notices, runtime, until } from '../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -30,11 +31,27 @@ import { identify } from '@althar/testing'
  * staying open as it is, nothing more going to it until it is a change again; the ending, the reviewer and the lead change on the lead's own task, with nothing refused.
  */
 
-const bareWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}) =>
-  runtime(':memory:', fake, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+type Options = NonNullable<Parameters<typeof runtime>[2]>
 
-const runtimeWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}) =>
-  Queries.layer.pipe(Layer.provideMerge(bareWith(github, fake)))
+const bareWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}, options: Options = {}) =>
+  runtime(':memory:', fake, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), ...options })
+
+const runtimeWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}, options: Options = {}) =>
+  Queries.layer.pipe(Layer.provideMerge(bareWith(github, fake, options)))
+
+/** Codex as an agent added in Settings, which leads and never reviews. */
+const withAddedCodex: Options = {
+  agents: Layer.effect(
+    Agents,
+    Effect.map(Agents, ({ list }) =>
+      Agents.from(
+        list.map((entry) =>
+          entry.definition.id === 'codex' ? { ...entry, definition: { ...entry.definition, name: 'Example', noReader: true } } : entry,
+        ),
+      ),
+    ),
+  ).pipe(Layer.provide(fakeAgents())),
+}
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
 
@@ -236,6 +253,48 @@ describe('a task’s parts, both ways, on its lead’s word', () => {
       assert.lengthOf(github.changes, 0)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  for (const checked of ['before', 'after'] as const)
+    for (const by of ['the preset', 'the call'] as const)
+      it.live(`changes nothing for a preset reviewed ${checked} the merge whose reviewer, by ${by}, can’t review`, () => {
+        const { working, github } = onGitHub()
+        return Effect.gen(function* () {
+          const task = yield* finished(working, true)
+          const sql = yield* SqlClient.SqlClient
+          yield* savePreset({
+            name: 'Local, by Example',
+            parts: {
+              folder: 'local',
+              checked,
+              end: 'ready',
+              shelf: 'scratch',
+              lead: null,
+              reviewer: by === 'the preset' ? 'codex/small' : 'claude-code/large',
+              brief: '',
+            },
+            projectId: null,
+            fromTaskId: null,
+            actorId: (yield* Instance).personId,
+          })
+          const standing = Effect.all([
+            planOf(task.taskId),
+            sql`SELECT * FROM folders WHERE task_id = ${task.taskId} ORDER BY id`,
+            sql`SELECT * FROM tasks WHERE id = ${task.taskId}`,
+            Effect.map(notices(task.threadId), (all) => all.length),
+            Effect.sync(() => [git(working, 'worktree', 'list'), git(working, 'branch', '--show-current')]),
+          ])
+          const before = yield* standing
+          const said = yield* callTool(task.lead, 'change_part', {
+            part: 'preset',
+            preset: 'Local, by Example',
+            ...(by === 'the call' ? { review: { agent: 'codex', model: 'small' } } : {}),
+            why: 'the person asked',
+          })
+          assert.include(said, 'Example can’t review: agents added in Settings can’t yet.')
+          assert.deepStrictEqual(yield* standing, before)
+          assert.lengthOf(github.changes, 0)
+        }).pipe(Effect.provide(runtimeWith(github, {}, withAddedCodex)))
+      })
 
   it.live('makes a prototype a change in one move, and Ship then runs the review and opens its pull request', () => {
     const { working, bare, github } = onGitHub()

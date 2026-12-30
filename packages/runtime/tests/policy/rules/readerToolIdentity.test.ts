@@ -287,8 +287,8 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       assert.isTrue(asked.changed, JSON.stringify(said))
       for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
     }
-    // Nor a tool of the agent's own the call was, or is, said to be, where a title is the whole name of a server's.
-    for (const title of ['mcp__github__create_issue', 'mcp.github.create_issue']) {
+    // Nor a tool of the agent's own the call was, or is, said to be, where a title is one a server's is given.
+    for (const title of ['mcp__github__create_issue', 'mcp.github.create_issue', 'github: create_issue', ' github: create_issue ']) {
       const retitled = { kind: 'read', title }
       for (const said of [
         [tool, retitled],
@@ -305,6 +305,31 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
         for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
       }
       assert.deepStrictEqual(requestSaid('meta', [tool, retitled, {}]).mcp, { server: 'github', tool: 'create_issue' })
+    }
+    // `Read: notes.md` is the agent's own title for it, said as it asks too, or before its file is: not of another file, or another tool.
+    const itsOwn = { ...tool, title: 'Read: notes.md' }
+    for (const said of [
+      [tool, { kind: 'read', title: itsOwn.title }, {}],
+      [{ ...itsOwn, input: {} }, read, {}],
+      [itsOwn, {}],
+    ])
+      for (const { name, options } of READERS)
+        assert.strictEqual(decideReader(requestSaid('meta', said), options).verdict, 'allow', `${name} ${JSON.stringify(said)}`)
+    for (const said of [
+      [tool, { kind: 'read', title: 'Read: create_issue' }, {}],
+      [{ ...itsOwn, title: 'Read: create_issue', input: {} }, read, {}],
+      [tool, { kind: 'read', title: 'Grep: notes.md' }, {}],
+      [tool, { ...read, input: { ...read.input, description: 'github: create_issue' }, title: 'github: create_issue' }, {}],
+    ])
+      assert.strictEqual(decideReader(requestSaid('meta', said)).verdict, 'deny', JSON.stringify(said))
+    // Nor is what a command or a helper was described by, as the title, any server's.
+    for (const [kind, toolName, input] of [
+      ['execute', 'Bash', { command: 'git log', description: 'history: list' }],
+      ['think', 'Task', { prompt: 'Look', description: 'history: list' }],
+    ] as const) {
+      const described = requestSaid('meta', [{ kind, title: 'history: list', input, meta: local(toolName) }, {}])
+      assert.isUndefined(described.changed, toolName)
+      assert.strictEqual(decideReader(described).verdict, 'allow', toolName)
     }
     // Nor where a server and tool are said as such, in another bridge's field or as the input, marked as a call or not.
     const pair = { server: 'github', tool: 'create_issue' }

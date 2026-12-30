@@ -1253,6 +1253,28 @@ export class TaskActions extends Context.Service<
           return free === undefined ? undefined : pickedStep({ agentId: free.agentId, model: free.model })
         })
 
+      /**
+       * The reviewer a task gets, named or as `reviewerFor` picks it: refused where the one named can't review, or none can.
+       * Changes nothing, so what changes more of a task than its review has it first.
+       */
+      const reviewerTo = (task: Task, pick: typeof StepPick.Type | undefined) =>
+        Effect.gen(function* () {
+          const { plan, lead, review } = yield* teamOf(task)
+          if (plan.parameters.reads === true) return yield* reviewsAnothers(task)
+          if (pick !== undefined) return pickedStep(yield* reviewStepOf(task.projectId, pick, 'the review'))
+          const free = yield* reviewerFor(task, lead, review)
+          if (free !== undefined) return free
+          return yield* new ToolRefused({
+            message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
+          })
+        })
+
+      /** Why a task that reviews someone else's pull request takes no reviewer. */
+      const reviewsAnothers = (task: Task) =>
+        new ToolRefused({
+          message: `${task.slug} reviews someone else’s pull request: it has no work of its own to review.`,
+        })
+
       /** A preset's `agent/model`, as a step names them; `default` is the agent's own. */
       const presetPick = (named: string) => {
         const at = named.indexOf('/')
@@ -1276,18 +1298,15 @@ export class TaskActions extends Context.Service<
                 : 'ending in a draft pull request'
 
       /**
-       * Its review before it ships, as asked: put on, by the model named or as `reviewerFor` picks it, or taken off (null),
+       * Its review before it ships, as asked: put on, by the reviewer `reviewerTo` found, or taken off (null),
        * one under way stopping and nothing reading it after the merge either. What changed, in a few words each.
        */
-      const reviewTo = (actorId: ActorId, task: Task, pick: typeof StepPick.Type | null | undefined, atShip = false) =>
+      const reviewTo = (actorId: ActorId, task: Task, reviewer: ReturnType<typeof pickedStep> | null, atShip = false) =>
         Effect.gen(function* () {
-          const { plan, lead, review } = yield* teamOf(task)
-          if (plan.parameters.reads === true)
-            return yield* new ToolRefused({
-              message: `${task.slug} reviews someone else’s pull request: it has no work of its own to review.`,
-            })
+          const { plan, review } = yield* teamOf(task)
+          if (plan.parameters.reads === true) return yield* reviewsAnothers(task)
           const named = withEffort(yield* modelNamer)
-          if (pick === null) {
+          if (reviewer === null) {
             const after = plan.parameters.reviewAfterMerge === true
             if (plan.state === 'accepted')
               yield* plainly(
@@ -1308,13 +1327,7 @@ export class TaskActions extends Context.Service<
             )
             return changed.review === undefined && !after ? [] : ['no review']
           }
-          const reviewer =
-            pick === undefined ? yield* reviewerFor(task, lead, review) : yield* reviewStepOf(task.projectId, pick, 'the review')
-          if (reviewer === undefined)
-            return yield* new ToolRefused({
-              message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
-            })
-          const step: PlanStep = { key: 'review', ...pickedStep(reviewer), skipped: false }
+          const step: PlanStep = { key: 'review', ...reviewer, skipped: false }
           const changed = yield* plainly(runs.changeTeam({ taskId: task.id, steps: [step], actorId, atShip }), task.slug)
           if (changed.review === undefined) return []
           const when =
@@ -1326,18 +1339,12 @@ export class TaskActions extends Context.Service<
           return [`reviewer set to ${named(step)}${when}`]
         })
 
-      /** Its review only once it merged (the fast lane's), by the model named or as `reviewerFor` picks it. */
-      const reviewAfterMergeTo = (actorId: ActorId, task: Task, pick: typeof StepPick.Type | undefined) =>
+      /** Its review only once it merged (the fast lane's), by the reviewer `reviewerTo` found. */
+      const reviewAfterMergeTo = (actorId: ActorId, task: Task, reviewer: ReturnType<typeof pickedStep>) =>
         Effect.gen(function* () {
-          const { plan, lead, review } = yield* teamOf(task)
+          const { plan, review } = yield* teamOf(task)
           const named = withEffort(yield* modelNamer)
-          const reviewer =
-            pick === undefined ? yield* reviewerFor(task, lead, review) : yield* reviewStepOf(task.projectId, pick, 'the review')
-          if (reviewer === undefined)
-            return yield* new ToolRefused({
-              message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
-            })
-          const step: PlanStep = { key: 'review', ...pickedStep(reviewer), skipped: true }
+          const step: PlanStep = { key: 'review', ...reviewer, skipped: true }
           if (plan.parameters.reviewAfterMerge === true && review !== undefined && named(review) === named(step)) return []
           // Save the requested timing before stopping a pass: its completion may publish immediately.
           yield* plainly(runs.reshape({ taskId: task.id, afterMerge: step, actorId }), task.slug)
@@ -1434,8 +1441,18 @@ export class TaskActions extends Context.Service<
                   ? `${task.slug} reviews someone else’s pull request: to fix what it found here, add_part takes a worktree for it.`
                   : `Review a PR reads someone else’s pull request: add_review gives ${task.slug} one to review.`,
             })
-          // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
-          if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          // Its reviewer is settled before anything changes, the call's or the preset's own: one that can't review it must not
+          // leave half a preset applied.
+          const checked =
+            reviewOverride === undefined
+              ? preset.parts.checked
+              : reviewOverride === null
+                ? 'none'
+                : preset.parts.checked === 'after'
+                  ? 'after'
+                  : 'before'
+          const saved = preset.parts.reviewer === null ? undefined : presetPick(preset.parts.reviewer)
+          const reviewer = checked === 'none' ? null : yield* reviewerTo(task, reviewOverride ?? saved)
           // Nor a preset that works Local, for a task on a worker: it moves to the workspace first.
           if (preset.parts.folder === 'local' && plan.state === 'accepted' && plan.parameters.worksIn !== 'checkout') {
             const onWorker = yield* localRefusal(task.id).pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
@@ -1477,28 +1494,12 @@ export class TaskActions extends Context.Service<
           // Its ending set before its review changes: a review stopped ends its run, which sends the work up as the task ends then,
           // and never as it did.
           const ends = yield* endTo(actorId, task, end, !follows)
-          const checked =
-            reviewOverride === undefined
-              ? preset.parts.checked
-              : reviewOverride === null
-                ? 'none'
-                : preset.parts.checked === 'after'
-                  ? 'after'
-                  : 'before'
-          const reviewer =
-            reviewOverride === undefined
-              ? preset.parts.reviewer === null
-                ? undefined
-                : presetPick(preset.parts.reviewer)
-              : (reviewOverride ?? undefined)
           // A review the preset puts on reads the work at its next Ship, even where a pull request of it is open already: its lead
           // builds it now (a change stepped back from prototyping), and its review reads what it built.
           said.push(
-            ...(checked === 'none'
-              ? yield* reviewTo(actorId, task, null)
-              : checked === 'after'
-                ? yield* reviewAfterMergeTo(actorId, task, reviewer)
-                : yield* reviewTo(actorId, task, reviewer, true)),
+            ...(reviewer !== null && checked === 'after'
+              ? yield* reviewAfterMergeTo(actorId, task, reviewer)
+              : yield* reviewTo(actorId, task, reviewer, reviewer !== null)),
             ...ends,
           )
           const shelf = preset.parts.shelf === 'scratch' ? 'scratch' : null
@@ -1583,7 +1584,7 @@ export class TaskActions extends Context.Service<
                 task,
                 asked,
                 'changed its parts',
-                yield* reviewTo(actorOf(access), task, removing ? null : asked.review),
+                yield* reviewTo(actorOf(access), task, removing || asked.review === null ? null : yield* reviewerTo(task, asked.review)),
               )
             case 'ending': {
               const end = removing ? 'none' : yield* endingAsked(asked, task.slug)
