@@ -299,7 +299,11 @@ fn served() -> (String, Heard) {
 #[tokio::test]
 async fn an_addresss_tools_are_counted_however_it_answers() {
     let (at, heard) = served();
-    let (_ground, probe) = probe(SHORT).await;
+    let (_ground, probe) = probe(Limits::default()).await;
+    let hasty = Probe {
+        limits: SHORT,
+        ..probe.clone()
+    };
     let server = |path: &str| {
         let headers = json!({ "Authorization": "Bearer made-up-for-a-test" });
         let url = format!("{at}{path}");
@@ -326,6 +330,7 @@ async fn an_addresss_tools_are_counted_however_it_answers() {
         ),
     ];
     for (path, found) in cases {
+        let probe = if path == "/slow" { &hasty } else { &probe };
         assert_eq!(probe.of(&server(path)).await, found, "{path}");
     }
     let heard = heard.lock().unwrap().clone();
