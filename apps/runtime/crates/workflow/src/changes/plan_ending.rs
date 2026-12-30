@@ -1,14 +1,15 @@
 //! A plan's own ending: what its run committed published as the plan says, by the run's `publish` step (`publishForStep`,
 //! packages/runtime/src/workflow/runs/runs.ts; stepPublishing.ts beside changePublishing.ts): each branch up to the commit it was
 //! on as the step first published, kept with its attempt. Tried again, as once the person put right what stopped it, the same
-//! goes up, and what was committed since is held for Ship, as it is had the pull request opened the first time. What the step
-//! keeps of what came of it, and what its thread shows, is the run's to write.
+//! goes up, and what was committed since is held for Ship, as it is had the pull request opened the first time; so it is where
+//! the run ends with no publishing, as the person going on without it. What the step keeps of what came of it, and what its
+//! thread shows, is the run's to write.
 
 use std::collections::HashMap;
 
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::{Writing, fields, set};
+use althar_record::{Writing, fields, set, sql};
 use althar_rt_store::ReadError;
 use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::first;
@@ -19,6 +20,7 @@ use super::hands::open_of;
 use super::open_change::{opened_of, summary_of};
 use super::publishing::{Did, Of, Published, UpTo};
 use super::pushed::behind_any;
+use super::reaching::on_worker;
 use super::shipping::{Heads, head_of};
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -80,32 +82,68 @@ pub(super) fn published_json(published: &[Published]) -> Json {
     Json::List(published.iter().map(one).collect())
 }
 
-/// The run's last attempt to publish that kept what it was to send, and that, by folder.
-fn sent_before(
-    connection: &Connection,
-    run_id: &str,
-) -> Result<Option<(String, Heads)>, ReadError> {
-    let last: Option<(String, String)> = first(
-        connection,
-        "SELECT a.id, json_extract(a.input, '$.heads') AS heads FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-            JOIN workflow_executions e ON e.id = n.execution_id
-            WHERE e.run_id = ?1 AND n.node_key = 'publish' AND json_type(a.input, '$.heads') = 'object'
-            ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1",
-        [run_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let Some((attempt, heads)) = last else {
-        return Ok(None);
-    };
-    let unread = |why: String| ReadError::unreadable(format!("what {attempt} was to send"), why);
-    let read = Json::parse(&heads).map_err(|error| unread(error.to_string()))?;
+/// The commits said in `heads`, by folder.
+fn heads_of(of: &str, heads: &Json) -> Result<Heads, ReadError> {
     let one = |(folder, head): &(String, Json)| match head {
         Json::Text(head) => Some((folder.clone(), head.clone())),
         _ => None,
     };
-    let heads: Option<Heads> = read.fields().unwrap_or_default().iter().map(one).collect();
-    let heads = heads.ok_or_else(|| unread("a commit isn't text".to_owned()))?;
-    Ok(Some((attempt, heads)))
+    let heads: Option<Heads> = heads.fields().unwrap_or_default().iter().map(one).collect();
+    heads.ok_or_else(|| {
+        let of = format!("what {of} was to send");
+        ReadError::unreadable(of, "a commit isn't text".to_owned())
+    })
+}
+
+fn heads_json(heads: &Heads) -> Json {
+    let one = |(folder, head): &(String, String)| (folder.clone(), Json::from(head.as_str()));
+    Json::Fields(heads.iter().map(one).collect())
+}
+
+/// What the run's step was to send: as its last attempt to publish kept it, else as its end did when it stopped before that.
+fn sent_before(connection: &Connection, run_id: &str) -> Result<Option<Heads>, ReadError> {
+    let last: Option<String> = first(
+        connection,
+        "SELECT a.input FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            JOIN workflow_executions e ON e.id = n.execution_id
+            WHERE e.run_id = ?1 AND n.node_key = 'publish' AND json_type(a.input, '$.heads') = 'object'
+            ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1",
+        [run_id],
+        |row| row.get(0),
+    )?;
+    let (kept, name) = match last {
+        Some(input) => (Some(input), "heads"),
+        None => {
+            let run = "SELECT parameters FROM runs WHERE id = ?1";
+            let parameters = first(connection, run, [run_id], |row| row.get(0))?;
+            (parameters, "sends")
+        }
+    };
+    let Some(kept) = kept else {
+        return Ok(None);
+    };
+    let kept = Json::parse(&kept).map_err(|error| {
+        ReadError::unreadable(format!("what {run_id} was to send"), error.to_string())
+    })?;
+    (kept.get(name))
+        .map(|heads| heads_of(run_id, heads))
+        .transpose()
+}
+
+/// Whether the task's last run has yet to send what its step was to: its publishing waits on the person, or it was stopped so.
+/// What is committed meanwhile is no step's, and nothing but the run sends any of it.
+pub(super) fn step_owes(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+    let owes: Option<()> = first(
+        connection,
+        "SELECT 1 FROM runs r WHERE r.id = (SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1)
+            AND r.state IN ('running', 'suspended') AND json_type(r.parameters, '$.ships') IS NULL
+            AND (json_type(r.parameters, '$.sends') = 'object' OR EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+              JOIN workflow_executions e ON e.id = n.execution_id
+              WHERE e.run_id = r.id AND n.node_key = 'publish' AND json_type(a.input, '$.heads') = 'object'))",
+        [task_id],
+        |_| Ok(()),
+    )?;
+    Ok(owes.is_some())
 }
 
 impl Listening {
@@ -162,19 +200,60 @@ impl Listening {
         Ok(heads)
     }
 
-    /// Holds for Ship what was committed past what a step sent.
-    async fn hold_since(&self, task_id: &str, heads: &Heads) -> Result<(), Failed> {
+    /// Keeps what a run whose end stopped before its publishing could, on the run: each branch as it is now, before anything more
+    /// is committed. A task on a worker has its work there yet, so nothing here says what it was to send.
+    pub(super) async fn keep_sends(&self, task_id: &str, run_id: &str) -> Result<(), Failed> {
+        let (task, run) = (task_id.to_owned(), run_id.to_owned());
+        let known = self.read(move |connection| {
+            Ok(sent_before(connection, &run)?.is_some() || on_worker(connection, &task)?)
+        });
+        if known.await? {
+            return Ok(());
+        }
+        let sends = heads_json(&self.step_heads(task_id, None).await?).text();
+        let run = run_id.to_owned();
+        let keeping = move |writing: &Writing<'_>| {
+            writing.run(
+                sql!("UPDATE runs SET parameters = json_set(parameters, '$.sends', json(?1)), revision = revision + 1 WHERE id = ?2"),
+                (sends, run),
+            )
+        };
+        self.ledger.write(None, keeping).await?;
+        Ok(())
+    }
+
+    /// Holds for Ship, in every folder, what was committed past what the run's step was to send, as its publishing goes on after
+    /// it waited or the run ends without it. None where that isn't known.
+    pub(super) async fn hold_past_step(&self, task_id: &str, run_id: &str) -> Result<(), Failed> {
+        let run = run_id.to_owned();
+        let before = self.read(move |connection| sent_before(connection, &run));
+        let Some(before) = before.await? else {
+            return Ok(());
+        };
         let mut there = self.there(task_id).await?;
         let mut from = HashMap::new();
-        for (folder, pinned) in heads {
-            let sent = match there.remove(folder) {
-                Some(sent) => Some(sent),
-                None => self.memory.as_credited(pinned).await.pop(),
+        for (folder, path, branch) in self.worktrees_of(task_id).await? {
+            let Some(pinned) = head_of(&before, &folder) else {
+                continue;
             };
-            from.insert(folder.clone(), sent.unwrap_or_else(|| pinned.clone()));
+            let sent = self.memory.as_credited(pinned).await;
+            // Where it was as the step ended, nothing came since, though what is there may not have gone up.
+            let now = format!("refs/heads/{branch}");
+            if sent.contains(&self.git.commit_of(&path, &now).await?) {
+                continue;
+            }
+            let known: Vec<_> = sent.iter().map(String::as_str).collect();
+            let at = match there.remove(&folder) {
+                Some(there) if behind_any(&self.git, &path, &known, &[there.as_str()]).await => {
+                    there
+                }
+                _ => (sent.last()).map_or_else(|| pinned.to_owned(), Clone::clone),
+            };
+            from.insert(folder, at);
         }
+        let folders: Vec<_> = from.keys().cloned().collect();
         let mut unheld = self.hold_after_turn(task_id, &from).await?;
-        for (folder, _) in heads {
+        for folder in &folders {
             unheld.of(folder)?;
         }
         Ok(())
@@ -212,13 +291,8 @@ impl Listening {
         let run = run_id.clone();
         let before = self.read(move |connection| sent_before(connection, &run));
         let before = before.await?;
-        let heads = self
-            .step_heads(task_id, before.as_ref().map(|(_, heads)| heads))
-            .await?;
-        let kept = heads
-            .iter()
-            .map(|(folder, head)| (folder.clone(), Json::from(head.as_str())));
-        let kept = Json::Fields(kept.collect());
+        let heads = self.step_heads(task_id, before.as_ref()).await?;
+        let kept = heads_json(&heads);
         let of = attempt_id.clone();
         let keeping = move |writing: &Writing<'_>| {
             let input = fields! { "heads" => kept }.text();
@@ -239,8 +313,8 @@ impl Listening {
         });
         let published = publishing.await?;
         // Committed since an earlier try, it is held for Ship before anything else can send it.
-        if before.is_some_and(|(last, _)| last != attempt_id) {
-            self.hold_since(task_id, &heads).await?;
+        if before.is_some() {
+            self.hold_past_step(task_id, &run_id).await?;
         }
         Ok(Ended {
             summary: summary_of(&published),
