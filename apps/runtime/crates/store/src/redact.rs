@@ -156,11 +156,23 @@ fn is_secret(value: &str) -> bool {
     value.len() >= 16 && value.contains(|one: char| one.is_ascii_digit())
 }
 
+/// Whether a value reads as a word, a sentence's last too: small letters, by themselves or joined (`your-token`), all capitals,
+/// or a capital first.
+fn is_word(value: &str) -> bool {
+    let word = value.strip_suffix('.').unwrap_or(value);
+    let is_small =
+        |part: &str| !part.is_empty() && part.bytes().all(|one| one.is_ascii_lowercase());
+    let is_capital = |one: char| one.is_ascii_uppercase();
+    word.split('-').all(is_small)
+        || (!word.is_empty() && word.chars().all(is_capital))
+        || word.strip_prefix(is_capital).is_some_and(is_small)
+}
+
 /// Whether what follows `Basic` or `Bearer` is a credential, by what stands before them and what it looks like.
 fn bears(value: &str, before: &str) -> bool {
     // By a header's name, all but a short word, as `Authorization: Bearer token` says how it is sent.
     if before.contains([':', '=']) {
-        return value.len() >= 16 || value.contains(|one: char| one.is_ascii_digit());
+        return value.len() >= 16 || !is_word(value);
     }
     is_secret(value) && (!before.is_empty() || !names_file(value))
 }
@@ -254,7 +266,9 @@ mod tests {
             assert_eq!(redact_in_prose(plain), plain);
         }
         for (before, value) in [
-            ("proxy-authorization=basic ", "MADEup4"),
+            ("proxy-authorization=basic ", "MADEup"),
+            ("Authorization: Basic ", "bWFkZTp1cA=="),
+            ("next-auth: Basic ", "madeUp"),
             ("a bearer ", "made_upwordsupforatest4"),
             ("by basic ", "made-up-for-a-test-2"),
             ("a bearer ", "made.upforatest.words2"),
