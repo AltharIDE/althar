@@ -6,8 +6,11 @@ import {
   changesOf,
   defaultEfforts,
   inWords,
+  letsInEveryAccount,
   modelsTurnedOff,
+  onlyAccounts,
   said,
+  seen,
   type Names,
 } from '../../../src/coordinator/tools/settingWords'
 import { seeded } from '../../kit/git/vectors/hostile'
@@ -19,7 +22,7 @@ import { seeded } from '../../kit/git/vectors/hostile'
 
 const { below, pick } = seeded(20_261_231)
 
-const names: Names = { agent: (id) => `Agent ${id}`, model: (agent, model) => `${agent} ${model}` }
+const names: Names = { agent: (id) => `Agent ${id}`, model: (agent, model) => `${agent} ${model}`, accounts: () => ['a', 'b'] }
 
 const WORDS = ['', 'a', 'force-push', 'delete-branch', 'npm publish', ' ', 'é', 'é'.repeat(61), 'y'.repeat(61), 'y'.repeat(60), 'a, b', '1']
 const KEYS = ['app', 'codex', 'codex/luna', 'opencode/anthropic/model', 'plain', '/x', 'copy', 'commands']
@@ -68,9 +71,36 @@ describe('a setting’s change in words, held for the Rust', () => {
       kept.vector(`models ${at}`, { of: 'models', before, after: now }, modelsTurnedOff(before, now, names))
       const [off, still] = [some(() => pick(KEYS)), some(() => pick(KEYS))]
       kept.vector(`agents ${at}`, { of: 'agents', before: off, after: still }, agentsTurnedOff(off, still, names))
+      const accounts = () => pick([null, Object.fromEntries(some(() => [pick(KEYS), some(() => pick(['a', 'b', 'gone', 'away']))]))])
+      const [had, has] = [accounts(), accounts()]
+      kept.vector(
+        `accounts ${at}`,
+        { of: 'accounts', before: had, after: has, every: letsInEveryAccount(had, has, names) },
+        onlyAccounts('Setting')(had, has, names),
+      )
       const efforts = () => Object.fromEntries(some(() => [pick(KEYS), pick(['low', 'high', null, 'y'.repeat(70)])]))
       const [was, is] = [efforts(), efforts()]
       kept.vector(`efforts ${at}`, { of: 'efforts', before: was, after: is }, defaultEfforts(was, is, names))
+    }
+    const UNSEEN = [
+      '\n',
+      '\t',
+      '\r',
+      '\u0000',
+      '\u00a0',
+      '\u200b',
+      '\u202e',
+      '\u2028',
+      '\u2066',
+      '\ufeff',
+      '\u{e0041}',
+      '\u3000',
+      '\u3164',
+      '“',
+    ]
+    for (let at = 1; at <= 40; at++) {
+      const text = some(() => `${pick(WORDS).slice(0, 8)}${pick(UNSEEN)}`).join('')
+      kept.vector(`seen ${at}`, { of: 'seen', after: text }, seen(text))
     }
     for (const count of [0, 1, 2, 8, 9, 30]) {
       const lines = Array.from({ length: count }, (_, line) => `line ${line}`)

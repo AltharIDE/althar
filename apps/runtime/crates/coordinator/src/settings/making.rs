@@ -12,7 +12,8 @@ use althar_rt_place::agents::models::preferences::{
     set_model_blocked,
 };
 use althar_rt_place::agents::tools::turned_skill;
-use althar_rt_place::policy::revisions::Reviser;
+use althar_rt_place::policy::revisions::{Reviser, latest};
+use althar_rt_place::policy::rules::Edits;
 use althar_rt_place::projects::repositories::ProjectRepository;
 use althar_rt_place::projects::setting::{SetRepository, SettingStep, SetupChange};
 use althar_rt_place::projects::{By, Projects};
@@ -175,15 +176,19 @@ pub async fn steps(
     Ok(steps)
 }
 
-/// The edits that make a list Althar works out what is wanted of it.
-fn edits(worked_out: &[String], wanted: &[String]) -> Json {
+/// The edits that make a list Althar works out what is wanted of it. What was taken out before stays out, though Althar
+/// doesn't work it out just now, unless it is wanted again.
+fn edits(worked_out: &[String], wanted: &[String], stood: Option<&Edits>) -> Json {
     let without = |of: &[String], other: &[String]| -> Vec<String> {
         let rest = of.iter().filter(|one| !other.contains(one));
         rest.cloned().collect()
     };
+    let taken_out = stood.map_or(&[][..], |edits| &edits.removed);
+    let mut removed = without(worked_out, wanted);
+    removed.extend(without(taken_out, &[wanted, worked_out].concat()));
     fields! {
         "added" => without(wanted, worked_out),
-        "removed" => without(worked_out, wanted),
+        "removed" => removed,
     }
 }
 
@@ -294,13 +299,18 @@ impl Making<'_> {
             !["workToward", "sandboxCommands", "sandboxHosts"].contains(&key.as_str())
         };
         let mut sent: Vec<_> = given.filter(of_rules).cloned().collect();
-        let wanted = |key: &str, worked_out: &[String]| {
+        let stood = writing.read(|connection| {
+            let kept = latest(connection, self.project_id)?;
+            Ok::<_, ActError>(kept.and_then(|kept| kept.rules.sandbox).unwrap_or_default())
+        })?;
+        let wanted = |key: &str, worked_out: &[String], stood: Option<&Edits>| {
             let wanted = change.get(key)?;
-            Some(edits(worked_out, &words(Some(wanted))))
+            Some(edits(worked_out, &words(Some(wanted)), stood))
         };
+        let reach = &ready.reach;
         let sandbox = fields! {
-            "commands" if wanted("sandboxCommands", &ready.reach.commands),
-            "hosts" if wanted("sandboxHosts", &ready.reach.hosts),
+            "commands" if wanted("sandboxCommands", &reach.commands, stood.commands.as_ref()),
+            "hosts" if wanted("sandboxHosts", &reach.hosts, stood.hosts.as_ref()),
         };
         if sandbox.fields().is_some_and(|edits| !edits.is_empty()) {
             sent.push(("sandbox".to_owned(), sandbox));
@@ -338,6 +348,17 @@ impl Making<'_> {
 pub fn skills_in(change: &Json) -> impl Iterator<Item = (&str, bool)> {
     let named = entries(change, "skills").iter();
     named.map(|(id, on)| (id.as_str(), *on == Json::Bool(true)))
+}
+
+/// Of a change to the skills, those it turns: each named is there, and one that is so already isn't turned.
+pub fn skills_moved(change: &Json, ready: &mut Ready) -> Result<Json, ActError> {
+    let mut moved = Vec::new();
+    for (id, on) in skills_in(change) {
+        if skill_of(ready, id)?.on != on {
+            moved.push((id.to_owned(), Json::Bool(on)));
+        }
+    }
+    Ok(fields! { "skills" => Json::Fields(moved) })
 }
 
 /// The skill of Althar's store a change names.

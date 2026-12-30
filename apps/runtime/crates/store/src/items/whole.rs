@@ -295,6 +295,7 @@ const SETTING_MOVES: &[Field] = &[
     must("before", Shape::Text),
     must("after", Shape::Text),
     maybe("changes", Shape::List(&Shape::Text)),
+    maybe("widens", Shape::Flag),
 ];
 
 const SETTING_BY: &[Field] = &[

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { changesOf, defaultEfforts, inWords, modelsTurnedOff, said, type Names } from '../../../src/coordinator/tools/settingWords'
+import {
+  changesOf,
+  defaultEfforts,
+  inWords,
+  letsInEveryAccount,
+  modelsTurnedOff,
+  onlyAccounts,
+  said,
+  seen,
+  type Names,
+} from '../../../src/coordinator/tools/settingWords'
 
 /*
  * A change to a setting is said by what moved, in plain words and real names:
@@ -11,6 +21,7 @@ const names: Names = {
   agent: (id) => ({ codex: 'Codex', opencode: 'OpenCode' })[id as 'codex'] ?? id,
   model: (_agent, model) =>
     ({ 'gpt-6-luna': 'GPT-6 Luna', 'opencode-go/kimi-k3.1-pro': 'Kimi K3.1 Pro', 'claude-opus-5-5': 'Claude Opus 5.5' })[model] ?? model,
+  accounts: () => ['work', 'home'],
 }
 
 const ids = Array.from({ length: 200 }, (_, at) => `anthropic/model-${at}`)
@@ -174,5 +185,33 @@ describe('a value of no list or map', () => {
     ])
     expect(defaultEfforts({ 'codex/luna': null }, { 'codex/luna': undefined }, names)).toEqual([])
     expect(defaultEfforts({ 'codex/luna': 'high' }, 'none', names)).toEqual([])
+  })
+})
+
+describe('the accounts an agent’s work runs on', () => {
+  const says = onlyAccounts('Accounts')
+
+  it('are every one where none of a list is there, and its line says so', () => {
+    for (const left of [{ codex: [] }, {}, null]) {
+      expect(letsInEveryAccount({ codex: ['work'] }, left, names)).toBe(true)
+      expect(says({ codex: ['work'] }, left, names)).toEqual(['Accounts › codex: work → every account'])
+    }
+    expect(letsInEveryAccount({ codex: ['work'] }, { codex: ['gone'] }, names)).toBe(true)
+    expect(says({ codex: ['work'] }, { codex: ['gone'] }, names)).toEqual(['Accounts › codex: work → every account, as gone isn’t there'])
+    expect(says(null, { codex: [] }, names)).toEqual(['Accounts › codex: every account'])
+  })
+
+  it('are those a list keeps of it, one let in or left out a line', () => {
+    expect(letsInEveryAccount({ codex: ['work', 'home'] }, { codex: ['home'] }, names)).toBe(false)
+    expect(says({ codex: ['work', 'home'] }, { codex: ['home'] }, names)).toEqual(['Removed work from Accounts › codex'])
+    expect(says(null, { codex: ['work'] }, names)).toEqual(['Accounts › codex: every account → work'])
+    expect(letsInEveryAccount({ codex: ['work'] }, { codex: ['work'], grok: ['home'] }, names)).toBe(false)
+  })
+})
+
+describe('an agent’s own words on a card', () => {
+  it('hide nothing: what can’t be seen is written out', () => {
+    expect(seen('Two\nlines, \u202eturned\u200b')).toBe('Two\\u{a}lines, \\u{202e}turned\\u{200b}')
+    expect(seen('Plain words, é and “quotes”.')).toBe('Plain words, é and “quotes”.')
   })
 })

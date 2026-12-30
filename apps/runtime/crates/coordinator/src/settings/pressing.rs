@@ -5,10 +5,10 @@ use althar_record::json::Json;
 use althar_record::{Cause, Writing};
 use althar_rt_store::ActError;
 
-use super::making::After;
+use super::making::{self, After};
 use super::rows::{self, Decided, Ends, Kept};
 use super::sections::{Section, section_of};
-use super::values::holds;
+use super::values::{holds, moved};
 use super::{Settings, Unmade, all_hold, taken};
 
 /// How the person's press on a line or card went.
@@ -18,8 +18,18 @@ enum Pressed {
     Moved,
 }
 
-/// Whether what was made is what the card said, whole, and nothing beside it.
-fn is_as_said(section: &Section, card: &Kept, made: &Decided) -> bool {
+/// Whether what moves is what the card said would, whole, and nothing beside it.
+fn is_as_said(section: &Section, card: &Kept, now: &Json) -> bool {
+    // What a card kept that named more than it moved said of the rest was that it stays.
+    let said = (card.after.fields().unwrap_or_default().iter()).filter_map(|(key, after)| {
+        let map = section
+            .field(key)
+            .map(|field| field.map)
+            .unwrap_or_default();
+        let before = card.before.get(key).unwrap_or(&Json::Null);
+        moved(map, before, after).map(|(_, after)| (key.clone(), after))
+    });
+    let said = Json::Fields(said.collect());
     let within = |all: &Json, some: &Json| {
         let some = some.fields().unwrap_or_default();
         some.iter().all(|(key, value)| {
@@ -31,7 +41,22 @@ fn is_as_said(section: &Section, card: &Kept, made: &Decided) -> bool {
                 .is_some_and(|there| holds(map, Some(there), value))
         })
     };
-    within(&card.after, &made.after) && within(&made.after, &card.after)
+    within(&said, now) && within(now, &said)
+}
+
+/// Whether the accounts work runs on are said now as the card said them: a list whose accounts are gone since lets in every
+/// one, though it is the same list.
+fn accounts_are_as_said(
+    writing: &Writing<'_>,
+    card: &Kept,
+    made: &Decided,
+) -> Result<bool, ActError> {
+    const KEY: &str = "onlyAccounts";
+    let Some(now) = made.moves.iter().find(|one| one.key == KEY) else {
+        return Ok(true);
+    };
+    let said = writing.read(|connection| Ok::<_, ActError>(rows::lines_of(connection, card, KEY)?));
+    Ok(said? == now.changes)
 }
 
 impl Settings {
@@ -114,26 +139,47 @@ impl Settings {
         if !all_hold(section, &now, stood) {
             return Ok(Pressed::Moved);
         }
-        let change = Json::Fields(taken(section, change)?);
+        let mut change = Json::Fields(taken(section, change)?);
+        let mut ready = ready;
+        let is_skills = section.id == "althar/skills";
+        if is_skills {
+            change = making::skills_moved(&change, &mut ready)?;
+            // Looked at before Althar's store changes, which the record then follows.
+            if forward && !is_as_said(section, row, &change) {
+                return Ok(Pressed::Moved);
+            }
+        }
+        self.know_accounts(&mut ready, [&now, &change]).await?;
         let planned = self
             .plan(section, &project_id, change, ready, !forward)
             .await?;
-        if section.id == "althar/skills" {
-            self.turn_skills(&planned).await?;
-        }
+        let turned = match is_skills {
+            true => match self.turn_skills(&planned.change).await? {
+                Some(turned) => turned,
+                None => return Ok(Pressed::Moved),
+            },
+            false => Vec::new(),
+        };
         let instance = self.0.parts.instance.clone();
         let kept = row.clone();
         let make = move |writing: &Writing<'_>| {
             let made = planned.make(writing, &instance.person_id, &instance)?;
             // Their yes is to what the card says: that, and nothing else, still in the one transaction it is made in.
-            if forward && !is_as_said(section, &kept, &made.decided) {
+            if forward
+                && !(is_as_said(section, &kept, &made.decided.after)
+                    && accounts_are_as_said(writing, &kept, &made.decided)?)
+            {
                 return Err(Unmade::Moot);
             }
             let ends = if forward { Ends::Pressed } else { Ends::Undone };
             rows::settle(writing, &kept, ends, &instance)?;
             Ok(made.after)
         };
-        match self.0.parts.ledger.write(Some(cause.clone()), make).await {
+        let made = self.0.parts.ledger.write(Some(cause.clone()), make).await;
+        if made.is_err() {
+            self.turn_back(turned).await;
+        }
+        match made {
             Ok(after) => Ok(Pressed::Made(after, project_id)),
             Err(Unmade::Failed(error)) => Err(error),
             Err(Unmade::Nothing | Unmade::Moot | Unmade::Waits(..)) => Ok(Pressed::Moved),

@@ -9,6 +9,7 @@ use althar_record::json::Json;
 use super::values::{Map, Part, Takes};
 use super::words::{
     Diffed, Means, NULL, Names, Room, agents_turned_off, default_efforts, models_turned_off,
+    only_accounts,
 };
 
 /// What a change to a setting says, where the diff of its value doesn't say it well.
@@ -170,6 +171,8 @@ impl Field {
     }
 }
 
+const ONLY_ACCOUNTS: &str = "Accounts its work runs on";
+
 fn parts(parts: Vec<(&'static str, Takes, bool)>) -> Takes {
     let part = |(key, takes, needed)| Part { key, takes, needed };
     Takes::Parts(parts.into_iter().map(part).collect())
@@ -275,7 +278,8 @@ fn tasks() -> Vec<Field> {
             "by repository name, the branch new tasks work toward there, or null for its default branch: { \"app\": \"release/0.8.0\" }",
             Takes::named(Takes::Words.or_none()),
         )
-        .means(&[(NULL, "its default branch")]),
+        .means(&[(NULL, "its default branch")])
+        .asks(Some("new tasks work toward another branch")),
         field(
             "usageLimit",
             "At an agent’s usage limit",
@@ -294,13 +298,16 @@ fn tasks() -> Vec<Field> {
         .asks(Some("it was first, which moves to no other account")),
         field(
             "onlyAccounts",
-            "Accounts its work runs on",
+            ONLY_ACCOUNTS,
             "by agent id, the account ids it may use, or null for every account",
             Takes::named(words()).or_none(),
         )
         .map(Map::Whole)
+        .says(|before, after, names, room| only_accounts(ONLY_ACCOUNTS, before, after, names, room))
         .means(&[(NULL, "every account")])
-        .asks(Some("an account is let in")),
+        .asks(Some(
+            "an account is let in, as every one is where none that is there is left",
+        )),
         field(
             "branchPattern",
             "Branch names",

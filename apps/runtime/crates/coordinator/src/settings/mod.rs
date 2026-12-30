@@ -37,6 +37,7 @@ use althar_rt_store::{ActError, Instance, Lane, ReadError};
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
+use althar_skills::store::Listed;
 
 use self::looking::unknown;
 use self::making::{After, Making, refused};
@@ -44,7 +45,7 @@ use self::reading::Ready;
 use self::rows::{Decided, Ends, From as MadeFrom, Kept, Move, Stands};
 use self::sections::{Section, section_of};
 use self::values::{holds, moved};
-use self::widens::{Moved, widens};
+use self::widens::{Moved, Widened, widens};
 use self::words::{Room, changes_of, said};
 
 pub use self::rows::Changer;
@@ -98,7 +99,7 @@ enum Unmade {
     /// It is so already.
     Nothing,
     /// It waits for the person's yes, for these.
-    Waits(Vec<String>, Box<Decided>),
+    Waits(Vec<Widened>, Box<Decided>),
     /// It isn't what the card said any more.
     Moot,
 }
@@ -121,7 +122,7 @@ struct Planned {
 /// What a change made moved, in words, and what it sets going.
 struct Made {
     decided: Decided,
-    waits: Vec<String>,
+    waits: Vec<Widened>,
     after: After,
 }
 
@@ -160,6 +161,7 @@ impl Planned {
                 before: &before,
                 after: &now,
                 machine,
+                names: &ready,
             },
         );
         // A card says all of it, as the person's yes is to what it says.
@@ -195,6 +197,7 @@ impl Planned {
                     true => vec![format!("{} changed", field.label)],
                     false => lines,
                 },
+                widens: waits.iter().any(|one| one.keys.contains(&field.key)),
             });
             from.push((field.key.to_owned(), was));
             to.push((field.key.to_owned(), is));
@@ -202,6 +205,8 @@ impl Planned {
         if moves.is_empty() {
             return Err(Unmade::Nothing);
         }
+        // What the person is asked for comes first.
+        moves.sort_by_key(|one| !one.widens);
         let decided = Decided {
             change,
             before: Json::Fields(from),
@@ -215,6 +220,9 @@ impl Planned {
         })
     }
 }
+
+/// Skills turned on or off in Althar's store, each as it is now.
+type Turned = Vec<(String, bool)>;
 
 /// Whether every setting named still holds what is given of it.
 fn all_hold(section: &Section, now: &Json, given: &Json) -> bool {
@@ -323,7 +331,12 @@ impl Settings {
         if change.is_empty() {
             return Ok(already());
         }
-        let change = Json::Fields(change);
+        let mut change = Json::Fields(change);
+        let mut ready = ready;
+        if section.id == "althar/skills" {
+            change = making::skills_moved(&change, &mut ready)?;
+        }
+        self.know_accounts(&mut ready, [&now, &change]).await?;
         let planned = self
             .plan(section, &project_id, change, ready, false)
             .await?;
@@ -334,9 +347,13 @@ impl Settings {
         };
         let actor_id = actor_id.clone();
         // A skill is on or off in Althar's store, which the record follows: turned off first, as that waits for nobody.
-        if section.id == "althar/skills" && !turns_on(&planned.change) {
-            self.turn_skills(&planned).await?;
-        }
+        let turned = match section.id == "althar/skills" && !turns_on(&planned.change) {
+            true => match self.turn_skills(&planned.change).await? {
+                Some(turned) => turned,
+                None => return Err(refused("The skills changed just now: read them again.")),
+            },
+            false => Vec::new(),
+        };
         let undoes = undoing.is_some();
         let made = {
             let (from, by, instance) = (project_id.clone(), by.clone(), instance.clone());
@@ -362,6 +379,9 @@ impl Settings {
             };
             self.0.parts.ledger.write(None, make).await
         };
+        if made.is_err() {
+            self.turn_back(turned).await;
+        }
         match made {
             Ok((id, lines, after)) => {
                 self.goes_on(&project_id, after).await;
@@ -375,6 +395,7 @@ impl Settings {
             Err(Unmade::Failed(error)) => Err(error),
             Err(Unmade::Nothing | Unmade::Moot) => Ok(already()),
             Err(Unmade::Waits(waits, decided)) => {
+                let waits: Vec<_> = waits.into_iter().map(|one| one.words).collect();
                 let why = asked.why.map(|why| js::trim(&why).to_owned());
                 let why = why.filter(|why| !why.is_empty());
                 let asks = move |writing: &Writing<'_>| {
@@ -434,24 +455,71 @@ impl Settings {
         })
     }
 
-    /// Turns skills on or off in Althar's store, as a change to them says: all of them known first, so one that isn't there
-    /// turns none.
-    async fn turn_skills(&self, planned: &Planned) -> Result<(), ActError> {
-        let mut ready = planned.ready.clone();
-        let mut turns = Vec::new();
-        for (id, on) in making::skills_in(&planned.change) {
-            if making::skill_of(&mut ready, id)?.on != on {
-                turns.push((id.to_owned(), on));
+    /// Turns skills on or off in Althar's store, as a change to them says, and says which: all of them looked at first, so one
+    /// that isn't there, or can't be turned, turns none; and none are where one is so already, as another turned it since.
+    async fn turn_skills(&self, change: &Json) -> Result<Option<Turned>, ActError> {
+        let named = making::skills_in(change).map(|(id, on)| (id.to_owned(), on));
+        let turns: Turned = named.collect();
+        let turned = self.0.parts.agents.tools.in_store(move |store| {
+            let installs = store.listed()?;
+            let on = |id: &str| {
+                installs.iter().find_map(|one| match one {
+                    Listed::Install(install) if install.id == id => Some(install.active),
+                    _ => None,
+                })
+            };
+            if turns.iter().any(|(id, to)| on(id) == Some(*to)) {
+                return Ok(None);
             }
+            for (at, (id, to)) in turns.iter().enumerate() {
+                if let Err(error) = store.set_active(id, *to) {
+                    for (id, to) in &turns[..at] {
+                        store.set_active(id, !to)?;
+                    }
+                    return Err(error);
+                }
+            }
+            Ok(Some(turns))
+        });
+        turned.await.map_err(|error| refused(error.to_string()))
+    }
+
+    /// Puts skills back as they were in Althar's store, where the record of turning them wasn't kept.
+    async fn turn_back(&self, turned: Turned) {
+        if turned.is_empty() {
+            return;
         }
-        let tools = &self.0.parts.agents.tools;
-        let turned = tools.in_store(move |store| {
-            for (id, on) in &turns {
-                store.set_active(id, *on)?;
+        let back = self.0.parts.agents.tools.in_store(move |store| {
+            for (id, on) in &turned {
+                store.set_active(id, !on)?;
             }
             Ok(())
         });
-        turned.await.map_err(|error| refused(error.to_string()))
+        if let Err(error) = back.await {
+            tracing::error!("Could not put skills back as they were: {error}");
+        }
+    }
+
+    /// Looks up the accounts there are of each agent a change to which of them work runs on is about.
+    async fn know_accounts(&self, ready: &mut Ready, sides: [&Json; 2]) -> Result<(), ActError> {
+        let [now, change] = sides;
+        if change.get("onlyAccounts").is_none() {
+            return Ok(());
+        }
+        let parts = &self.0.parts.agents;
+        for side in [now, change] {
+            let only = side.get("onlyAccounts").and_then(Json::fields);
+            for (agent_id, _) in only.unwrap_or_default() {
+                let is_known = ready.accounts.iter().any(|(id, _)| id == agent_id);
+                if is_known || parts.base.agents.find(agent_id).is_none() {
+                    continue;
+                }
+                let there = parts.accounts.of(agent_id).await?.into_iter();
+                let there = there.map(|account| account.id).collect();
+                ready.accounts.push((agent_id.clone(), there));
+            }
+        }
+        Ok(())
     }
 
     /// What a change sets going, now that it is kept.
