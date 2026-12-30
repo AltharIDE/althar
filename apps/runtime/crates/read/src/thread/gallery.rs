@@ -6,7 +6,7 @@
 //! behind, for its caller to keep it once the reader is given back ([`keep`]).
 
 use althar_record::json::Json;
-use althar_record::{Writing, sql};
+use althar_record::{Writing, fields, sql};
 use althar_rt_place::task_kinds::quick_in;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
@@ -126,15 +126,31 @@ impl Gallery {
     pub fn shown(&self) -> Value {
         let shots = self.shots.iter().map(|shot| {
             let mut shot = shot.clone();
-            let sequence = shot.get("sequence").and_then(Value::as_i64);
-            shot["earlier"] = (sequence.unwrap_or(self.handoff) < self.handoff).into();
+            shot["earlier"] = self.is_earlier(&shot).into();
             shot
         });
         json!({ "revision": self.revision, "shots": shots.collect::<Vec<_>>() })
     }
 
+    /// As its lead reads it, before editing it: the same, in JSON.
+    pub fn said(&self) -> String {
+        let shots = self.kept().into_iter().zip(&self.shots);
+        let shots = shots.map(|(mut kept, shot)| {
+            kept.set_before("earlier", self.is_earlier(shot), &[]);
+            kept
+        });
+        let shots = Json::List(shots.collect());
+        fields! { "revision" => self.revision, "shots" => shots }.text()
+    }
+
+    /// Whether a screenshot is from before the lead's last report.
+    fn is_earlier(&self, shot: &Value) -> bool {
+        let sequence = shot.get("sequence").and_then(Value::as_i64);
+        sequence.unwrap_or(self.handoff) < self.handoff
+    }
+
     /// Its screenshots as they are kept.
-    fn written(&self) -> String {
+    fn kept(&self) -> Vec<Json> {
         const SHOT: [&str; 7] = [
             "key",
             "id",
@@ -160,7 +176,7 @@ impl Gallery {
             }
             kept
         });
-        Json::List(shots.collect()).text()
+        shots.collect()
     }
 }
 
@@ -177,11 +193,11 @@ fn in_order(value: &Value, order: &[&str]) -> Json {
     Json::Fields(fields)
 }
 
-/// Keeps a thread's collection as it stands now, where what is kept is behind.
-pub fn keep(writing: &Writing<'_>, thread_id: &str) -> Result<(), ActError> {
+/// Keeps a thread's collection as it stands now, where what is kept is behind, and gives it.
+pub fn keep(writing: &Writing<'_>, thread_id: &str) -> Result<Gallery, ActError> {
     let now = writing.read(|connection| gallery(connection, thread_id).map_err(ActError::from))?;
     if !now.behind {
-        return Ok(());
+        return Ok(now);
     }
     writing.run(
         sql!(
@@ -193,8 +209,8 @@ pub fn keep(writing: &Writing<'_>, thread_id: &str) -> Result<(), ActError> {
             &now.scope,
             now.revision,
             now.handoff,
-            now.written(),
+            Json::List(now.kept()).text(),
         ),
     )?;
-    Ok(())
+    Ok(now)
 }
