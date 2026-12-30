@@ -15,6 +15,7 @@ import {
   type LinkRow,
   OFF_FOR_PROJECT,
   OFF_FOR_TASK,
+  type PushedBy,
   RERUN_SHOWS,
   type RoundRow,
   RoundWaiting,
@@ -106,12 +107,7 @@ export interface ChangeConflictsDependencies {
   readonly logged: Map<string, string>
   readonly pressed: Set<string>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
-  readonly push: (
-    taskId: string,
-    seen: string,
-    url?: string,
-    by?: 'person' | 'althar' | 'ship',
-  ) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
+  readonly push: (taskId: string, seen: string, url?: string, by?: PushedBy) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
   readonly ranAgain: (
     link: LinkRow,
     sha: string,
@@ -882,7 +878,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       place: Place,
     ) =>
       Effect.gen(function* () {
-        const pushed = yield* Effect.exit(push(round.taskId, head, url))
+        const pushed = yield* Effect.exit(push(round.taskId, head, url, 'lead'))
         if (pushed._tag === 'Failure') {
           const failed = Option.getOrUndefined(Cause.findErrorOption(pushed.cause))
           // Held for Ship: the way it goes, not a failure, and nothing for the person to do but Ship, which its card offers.

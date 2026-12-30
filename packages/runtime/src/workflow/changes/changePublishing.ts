@@ -32,6 +32,7 @@ import {
   severalFailed,
   snapshotOf,
   sourceOf,
+  type PushingTo,
 } from './changeRecords'
 import { type Connections, NotConnected } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
@@ -160,6 +161,7 @@ export interface ChangePublishingDependencies {
     change: Parameters<typeof nameOf>[0] & { readonly url: string },
   ) => Effect.Effect<void>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
+  readonly notOntoTheirs: (taskId: string, to: PushingTo) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
   readonly instance: InstanceInfo
   readonly issueKeyOf: (taskId: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
@@ -1135,6 +1137,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       ])
       // Already there, nothing goes up; else only as a fast-forward, in a sentence where it isn't one.
       if (tip !== head) {
+        yield* dependencies.notOntoTheirs(input.taskId, { link, snapshot, folder: { ...task, id: task.folderId }, destination })
         if (input.ships === true) yield* dependencies.outOfQueue(input.taskId, { url: snapshot.url })
         yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
           pushTaskTo(input.taskId, task.path, target, task.branch, head, undefined, onto),
@@ -1259,12 +1262,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         branch: string
         baseCommit: string | null
         branched: number
+        heldAt: string | null
         bindingId: string
         name: string
         remotes: string
         changeTarget: ChangeTarget | null
       }>`
-            SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.branched_at IS NOT NULL AS branched, b.id AS binding_id,
+            SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.branched_at IS NOT NULL AS branched, w.held_at, b.id AS binding_id,
               b.display_name AS name, b.remote_fingerprints AS remotes, b.change_target
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
@@ -1363,7 +1367,11 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
                 AND json_extract(x.snapshot, '$.attached') = 1 AND x.state <> 'open')
             LIMIT 1`
       if (sending !== undefined) return yield* refuse({ why: 'sent_to', name, task: sending.slug })
-      const pushTarget = yield* fromHost(host.pushTarget(same(own, path) ? repository : yield* fromHost(host.repository(own))))
+      const itsOwn = same(own, path) ? repository : yield* fromHost(host.repository(own))
+      const pushTarget = yield* fromHost(host.pushTarget(itsOwn))
+      // Its branch others build on: attached all the same, what goes there is the person's to push (`guarded`).
+      const guarded =
+        pull.source === itsOwn.defaultBranch || (host.isProtected !== undefined && (yield* fromHost(host.isProtected(itsOwn, pull.source))))
       // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
       const ref = `refs/althar/pull-request/${pull.source}`
       const tip = yield* maintainerEdit
@@ -1423,7 +1431,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         yield* git(row.path, 'checkout', '-q', '--no-overwrite-ignore', '-B', row.branch, made).pipe(
           Effect.catchTag('GitFailed', (failed) => {
             const files = overwrittenBy(failed)
-            return files.length === 0 ? Effect.fail(failed) : refuse({ why: 'uncommitted', name, files })
+            return Effect.fail(files.length === 0 ? failed : refuse({ why: 'uncommitted', name, files }))
           }),
         )
         // Where its change starts: where what it started from meets the head.
@@ -1440,6 +1448,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         headSha: tip,
         attached: true,
         ...(maintainerEdit ? { maintainerEdit: true } : {}),
+        ...(guarded ? { guarded: true } : {}),
       }
       const followed = yield* sql<{ id: string; projectId: ProjectId; taskId: string }>`
             SELECT DISTINCT l.id, l.project_id, l.task_id FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
@@ -1521,6 +1530,18 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               revision: stopped,
               type: 'external_link.stopped_listening',
               payload: { attached: pull.url },
+              actorId: input.actorId,
+            })
+          }
+          // Nothing of it goes by a Ship, so nothing is held for one.
+          if (guarded && row.heldAt !== null) {
+            const freed = yield* change('folders', row.folderId, { heldAt: null })
+            yield* fact({
+              projectId: task.projectId,
+              aggregateType: 'folder',
+              aggregateId: row.folderId,
+              revision: freed,
+              type: 'folder.hold_left',
               actorId: input.actorId,
             })
           }

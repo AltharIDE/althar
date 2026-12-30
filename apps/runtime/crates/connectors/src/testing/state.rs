@@ -165,6 +165,8 @@ pub(super) struct State {
     pub queues: bool,
     /// The checks its target branches require, where an act said.
     pub required: Option<Vec<String>>,
+    /// Its branches that are protected.
+    pub guarded: Vec<String>,
     /// Each branch's commits, oldest first, by its repository's id and its name: its head is the last.
     histories: HashMap<(String, String), Vec<String>>,
     pub merges_asked: Vec<AskedMerge>,
@@ -211,6 +213,7 @@ impl State {
             reads_back_later: false,
             queues: false,
             required: None,
+            guarded: Vec::new(),
             histories: HashMap::new(),
             merges_asked: Vec::new(),
             updates: Vec::new(),

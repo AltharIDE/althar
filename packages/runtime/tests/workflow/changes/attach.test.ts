@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type FakeService, type FakeServiceOptions, makeFakeService } from '@althar/connectors/testing'
-import type { ProjectId } from '@althar/domain'
+import type { ActorId, ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -384,7 +384,7 @@ echo 'configured git' >> auth-attempts
   })
 
   /** The words of what attaching its task to #1 was refused with. */
-  const refusedFrom = (taskId: string, personId: string) =>
+  const refusedFrom = (taskId: string, personId: ActorId) =>
     Effect.gen(function* () {
       const refused = yield* Effect.flip((yield* Changes).attach({ taskId, pullRequest: '#1', start: true, actorId: personId }))
       return words(refused, String).message
@@ -877,6 +877,59 @@ describe('attaching a task to a pull request from its own repository', () => {
       assert.match(String(notice?.content.title), /^Following PR #1: /)
     }).pipe(Effect.provide(withQueries(github)))
   })
+})
+
+describe('a task attached to a pull request from a branch others build on', () => {
+  /** One from `source` into another branch, `source` the repository's default or a protected one, and its task following it. */
+  const from = (source: 'develop' | 'release') => {
+    const { working, bare } = hosted()
+    git(working, 'checkout', '-q', '-b', source)
+    const head = commit(working, 'send.ts', 'export const sendBack = () => 1\n')
+    git(working, 'push', '-q', bare, source)
+    git(working, 'checkout', '-q', 'main')
+    git(working, 'branch', '-q', '-D', source)
+    const github = makeFakeService({ pushUrl: () => bare, headOf: () => tipOf(bare, source) })
+    github.addRepository(['meridian', 'api'], source === 'develop' ? 'develop' : 'main')
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'Release it', author: 'you', source, headSha: head })
+    const following = Effect.gen(function* () {
+      const instance = yield* Instance
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+      const projects = yield* Projects
+      const { projectId } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Answer it' })
+      const attached = yield* (yield* Changes).attach({ taskId: task.taskId, pullRequest: '#1', start: true, actorId: instance.personId })
+      assert.strictEqual(attached.kind, 'attached')
+      return { projectId, task, mine: commit(task.worktree, 'why.md', 'It restarts.\n') }
+    })
+    return { bare, github, head, following }
+  }
+  const theirs = (source: string) =>
+    `Nothing went up: PR #1 is from ${source}, a default or protected branch, so its commits are yours to push.`
+
+  for (const source of ['develop', 'release'] as const)
+    it.live(`leaves ${source === 'develop' ? 'its repository’s default' : 'a protected one'} to the person’s own Push`, () => {
+      const { bare, github, head, following } = from(source)
+      return Effect.gen(function* () {
+        const { projectId, task, mine } = yield* following
+        // Protected only once the task follows it: its host is asked again as something would go up.
+        if (source === 'release') github.protect(source)
+        const changes = yield* Changes
+        const said = (error: unknown) => (error as { message?: string }).message
+        const ended = yield* Effect.flip(
+          changes.publish({ projectId: projectId as ProjectId, taskId: task.taskId, runId: 'run_none', end: 'draft' }),
+        )
+        assert.strictEqual(said(ended), theirs(source))
+        assert.strictEqual(said(yield* Effect.flip(changes.shipToOpen(task.taskId))), theirs(source))
+        assert.strictEqual(tipOf(bare, source), head)
+        // Kept as theirs, so nothing on it waits for a Ship.
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE folders SET held_at = '2026-01-01T00:00:00.000Z' WHERE task_id = ${task.taskId}`
+        yield* Effect.flip(changes.shipToOpen(task.taskId))
+        assert.lengthOf(yield* changes.holds(task.taskId), 0)
+        yield* changes.push(task.taskId, mine, 'https://github.com/meridian/api/pull/1')
+        assert.strictEqual(tipOf(bare, source), mine)
+      }).pipe(Effect.provide(withQueries(github)))
+    })
 })
 
 describe('attaching a task to a pull request, refused before anything moves', () => {

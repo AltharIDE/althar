@@ -2035,6 +2035,9 @@ export class MergeLine extends Context.Service<
             return
           const from = seen.change.headSha
           if (from === null) return
+          // One from its repository's default branch, as develop into main: a merge there is the person's to push.
+          if (seen.change.headRepository == null && seen.change.source === seen.repository.defaultBranch)
+            return yield* ask(`it is from ${seen.change.source}, its repository’s default branch, which Althar leaves to you`)
           // A merge of the target in, never a rebase, at the head read (ADR-081's update_branch): GitHub's own call, elsewhere a copy of Althar's pushed plainly.
           const done = yield* seen.host
             .updateBranch(seen.repository, seen.change, { expectedHead: from })

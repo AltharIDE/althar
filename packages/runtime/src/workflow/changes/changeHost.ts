@@ -28,6 +28,8 @@ import {
   LANDING_EVERY,
   LANDING_TURNS,
   type LinkRow,
+  type PushedBy,
+  type PushingTo,
   type Snapshot,
   type Store,
   TAG_ANSWERED_WITHIN,
@@ -36,6 +38,8 @@ import {
   samePath,
   sourceOf,
   refusalOf,
+  guardedNow,
+  onlyTheirs,
 } from './changeRecords'
 import { destinationOf, strays } from './destinations'
 import { onItsBranch } from './itsBranch'
@@ -196,6 +200,7 @@ export interface ChangeHostDependencies {
     depth?: number,
   ) => Effect.Effect<string | null, unknown, Store>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
+  readonly releaseHolds: (taskId: string, why: 'left', only: ReadonlyArray<string>) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
   readonly instance: InstanceInfo
   readonly lineIn: (
@@ -646,6 +651,23 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       return yield* new ChangedSinceSeen({ taskId, what: 'branch' })
     })
 
+  /**
+   * Refuses a push Althar would make to a branch only the person pushes to
+   * (`isGuarded`), and leaves it to them: kept as one, and nothing held on
+   * its folder for a Ship, which never sends it.
+   */
+  const notOntoTheirs = (taskId: string, { link, snapshot, folder, destination }: PushingTo) =>
+    Effect.gen(function* () {
+      const onto = sourceOf(snapshot, folder.branch)
+      if (!(yield* guardedNow(snapshot, onto, destination.own, destination.host))) return
+      if (snapshot.guarded !== true) yield* saveSnapshot(link, { ...snapshot, guarded: true }, 'changeHost.notOntoTheirs')
+      if (folder.heldAt !== null) yield* dependencies.releaseHolds(taskId, 'left', [folder.id])
+      return yield* onlyTheirs(snapshot, onto)
+    })
+
+  /** `notOntoTheirs` of one of the task's pull requests, asked before anything of a Ship goes up. */
+  const notTheirs = (taskId: string, url: string) => Effect.flatMap(pushingTo(taskId, url), (to) => notOntoTheirs(taskId, to))
+
   /** Pushed: the record and the pull request's head say so, for the card to count from; the host's next look has the last word. */
   const pushedTo = (
     taskId: string,
@@ -736,15 +758,16 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    * pushes past the person's commits (a task is a conversation plus
    * parts, "A tweak waits for Ship").
    */
-  const push = (taskId: string, seen: string, url?: string, by: 'person' | 'althar' | 'ship' = 'person') =>
+  const push = (taskId: string, seen: string, url?: string, by: PushedBy = 'person') =>
     Effect.gen(function* () {
       if (by !== 'ship') yield* dependencies.holdBeforePush(taskId)
       // Ship's push meets a merge queue holding its pull request: taken out first, as the queue locks its branch.
       if (by === 'ship') yield* outOfQueue(taskId, url === undefined ? {} : { url })
       const { link, snapshot, folder, pushTarget, sent, destination } = yield* pushingTo(taskId, url)
-      if (folder.heldAt !== null && by !== 'ship') return yield* new ShipRefused({ taskId, why: 'held' })
       // Onto the pull request's own branch, which for one attached to the task may be called otherwise (ADR-052).
       const onto = sourceOf(snapshot, folder.branch)
+      if (by !== 'person') yield* notOntoTheirs(taskId, { link, snapshot, folder, destination })
+      if (folder.heldAt !== null && by !== 'ship') return yield* new ShipRefused({ taskId, why: 'held' })
       const tip = yield* tipBeforePush(taskId, snapshot, folder.path, pushTarget, onto, destination)
       const moved = yield* ontoPullRequest(folder.path, folder.branch, folder.base, seen, [tip, snapshot.headSha, sent])
       const { head, settle } = yield* credited(folder.path, folder.branch, moved, [snapshot.headSha, sent, tip])
@@ -2352,6 +2375,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     mergeHere,
     mergeNote,
     nextOpening,
+    notOntoTheirs,
+    notTheirs,
     outOfQueue,
     push,
     pushBranch,

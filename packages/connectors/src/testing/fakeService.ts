@@ -322,6 +322,8 @@ export interface FakeControls {
   mergeQueue(): void
   /** Its target branches require these checks from now on, as its rules say where a test's `rulesOf` doesn't. */
   requires(checks: ReadonlyArray<string>): void
+  /** A branch of its repositories is protected from now on. */
+  protect(branch: string): void
   /** Someone puts a change in the merge queue outside Althar, as on the host's site. */
   enqueueByHand(number: number): void
   /**
@@ -498,6 +500,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const starting = new Set<string>()
   /** Who made each commit a test said, by the commit. */
   const makers = new Map<string, Person>()
+  const guarded = new Set<string>()
   /** How each commit's checks stand where a test said, by the commit. */
   const standing = new Map<string, 'passed' | 'failed' | 'running'>()
   /** Whether each change conflicts, and where its reviews leave it, by number, where a test said. */
@@ -1025,6 +1028,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       }),
     branchHead: (repository, branch) =>
       Effect.andThen(called('branchHead'), () => Effect.succeed(historyOf(repository.id, branch).at(-1) ?? `${branch}-0`)),
+    ...(product === 'github' || product === 'gitlab'
+      ? {
+          isProtected: (_repository: Repository, branch: string) =>
+            Effect.andThen(called('isProtected'), () => Effect.succeed(guarded.has(branch))),
+        }
+      : {}),
     madeBy: (_repository, sha) => Effect.andThen(called('madeBy'), () => Effect.succeed(makers.get(sha) ?? me)),
     contains: (repository, change, sha) =>
       Effect.andThen(called('contains'), () => {
@@ -1572,6 +1581,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     readBackLater: () => void (readsBackLater = true),
     mergeQueue: () => void (queues = true),
     requires: (checks) => void Object.assign(service, { mergeRules: ruled(() => ({ requiredChecks: checks, needs: [] })) }),
+    protect: (branch) => void guarded.add(branch),
     enqueueByHand: (number) => {
       inQueue.add(number)
       leftQueue.delete(number)

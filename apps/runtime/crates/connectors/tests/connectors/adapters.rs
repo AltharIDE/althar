@@ -138,6 +138,7 @@ async fn of_host(host: &dyn CodeHost, step: &Step) -> Option<Value> {
         }
         "leaveQueue" => end(host.leave_queue(on, &read(second()))).await,
         "branchHead" => end(host.branch_head(on, text(second()))).await,
+        "isProtected" => may(host.is_protected(on, text(second()))).await,
         "contains" => end(host.contains(on, &read(second()), text(&step.input[2]))).await,
         "madeBy" => end(host.made_by(on, text(second()))).await,
         "madeFrom" => {

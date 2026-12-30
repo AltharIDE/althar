@@ -186,6 +186,7 @@ type MergeAnswer = typeof MergeAnswer.Type
 
 const VersionAnswer = Schema.Struct({ version: Schema.String })
 const BranchAnswer = Schema.Struct({ commit: Schema.Struct({ id: Schema.String }) })
+const ProtectionAnswer = Schema.Struct({ protected: Schema.optional(Schema.Boolean) })
 /** A commit as GitLab reads one: its author as git names them, which GitLab links to no account here. */
 const CommitAnswer = Schema.Struct({ author_name: Schema.String, author_email: Schema.String })
 /**
@@ -1364,6 +1365,11 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       Effect.map(
         http.json(BranchAnswer, 'GET', `${project(repository)}/repository/branches/${encodeURIComponent(branch)}`),
         (answer) => answer.commit.id,
+      ),
+    isProtected: (repository, branch) =>
+      Effect.map(
+        http.json(ProtectionAnswer, 'GET', `${project(repository)}/repository/branches/${encodeURIComponent(branch)}`),
+        (answer) => answer.protected === true,
       ),
     // Its author as git names them: a bot where its address is one GitLab gives its bots.
     madeBy: (repository, sha) =>
