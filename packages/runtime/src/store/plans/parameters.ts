@@ -130,6 +130,11 @@ export const PlanParameters = Schema.Struct({
        */
       nextHeads: Schema.optional(Schema.Record(Schema.String, Schema.String)),
       /**
+       * The commit each open pull request of the task's was at as the person pressed Ship, by address: at its merge stop, one
+       * merges at that or at what Althar sent it since, never at what someone else pushed there.
+       */
+      seen: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      /**
        * A review added after the work went up (a skipped review can be added back until merge): the run only reviews what is
        * on the branch now, from the last review or, with none, from where the task started, and sends nothing: the commits
        * are up already.

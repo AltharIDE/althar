@@ -879,6 +879,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         const pressed = { ...(yield* shipHeads(taskId, groups.length === 0 ? undefined : groups.flat())), ...options.queuedHeads }
         const headsOf = (folders: ReadonlyArray<string>) =>
           Object.fromEntries(Object.entries(pressed).filter(([folder]) => folders.includes(folder)))
+        const seen =
+          options.seen ??
+          Object.fromEntries(
+            (yield* changes.ofTask(taskId)).flatMap((one) => (one.state === 'open' && one.headSha != null ? [[one.url, one.headSha]] : [])),
+          )
         const parameters: PlanParameters = {
           ...plan,
           ...(openDraft ? { end: 'draft' as const } : {}),
@@ -895,6 +900,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             ...(kept === undefined ? {} : { route: kept }),
             ...(first === undefined ? {} : { only: [...first], next: rest.map((group) => group.join(',')) }),
             ...(rest.length === 0 ? {} : { nextHeads: headsOf(rest.flat()) }),
+            seen,
           },
         }
         const encoded = JSON.stringify(parameters)
@@ -997,11 +1003,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           yield* sql`UPDATE runs SET parameters = json_remove(parameters, '$.ships.nextHeads'), revision = revision + 1 WHERE id = ${run.id}`
           if (thread === undefined || waiting.length === 0) return
           const named = yield* sql<{ name: string }>`
-                SELECT DISTINCT coalesce(name, branch) AS name FROM folders WHERE id IN ${sql.in(waiting)}`
+                SELECT coalesce(name, branch) AS name FROM folders WHERE id IN ${sql.in(waiting)} ORDER BY created_at, rowid`
           yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
             source: 'runtime',
             severity: 'warning',
-            title: `Not shipped: ${named.map((one) => one.name).join(', ')}. ${why}`,
+            title: `Not shipped: ${[...new Set(named.map((one) => one.name))].join(', ')}. ${why}`,
             description: null,
           })
         }),
@@ -1028,6 +1034,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     ...(route === undefined ? {} : { route }),
                     queued,
                     queuedHeads: ships.nextHeads,
+                    seen: ships.seen,
                     ...(ships.openDraft === true ? { openDraft: true } : {}),
                   }),
                 )
@@ -1060,8 +1067,10 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           WHERE k.state = 'open' AND k.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
             AND r.state = 'succeeded' AND instr(r.parameters, '"nextHeads"') > 0`
     for (const run of left) {
-      const { ships } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(run.parameters)
-      if (ships?.nextHeads !== undefined && (ships.next ?? []).length > 0) yield* shipNext(run, ships)
+      // One whose plan can't be read keeps none of the others back.
+      const kept = yield* Effect.exit(Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(run.parameters))
+      if (Exit.isFailure(kept)) yield* Effect.logWarning('Could not read what was still to ship', kept.cause)
+      else if (kept.value.ships?.nextHeads !== undefined && (kept.value.ships.next ?? []).length > 0) yield* shipNext(run, kept.value.ships)
     }
   })
 
@@ -1350,15 +1359,21 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
 
   /**
    * The commit each merges at, by address, those beneath them in their stacks too: what it has as the Ship comes to its
-   * merge stop, up to what was shipped; kept, so what is pushed there while its checks run isn't merged for it.
+   * merge stop, up to what was shipped; kept, so what is pushed there while its checks run isn't merged for it. Where that is
+   * neither what the person saw as they pressed nor what Althar sent since, someone else's push is on it: it stays at what
+   * they saw, and isn't merged.
    */
   const mergeHeadsOf = (run: RunRow, urls: ReadonlyArray<string>) =>
     Effect.gen(function* () {
-      const kept = (yield* parametersNow(run)).ships?.mergeHeads
-      if (kept !== undefined) return kept
+      const { mergeHeads, seen } = (yield* parametersNow(run)).ships ?? {}
+      if (mergeHeads !== undefined) return mergeHeads
       const heads: Record<string, string> = {}
       for (const url of urls)
-        for (const one of yield* changes.stackAt(run.taskId, url)) if (one.headSha !== null) heads[one.url] = one.headSha
+        for (const one of yield* changes.stackAt(run.taskId, url)) {
+          const known = seen === undefined || one.headSha === one.sentSha || one.headSha === seen[one.url]
+          const head = known ? one.headSha : (seen[one.url] ?? one.sentSha ?? one.headSha)
+          if (head !== null) heads[one.url] = head
+        }
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.mergeHeads', json(${JSON.stringify(heads)})), revision = revision + 1 WHERE id = ${run.runId}`
       yield* touchCard(run.taskId)

@@ -26,6 +26,8 @@ use super::parameters::{has_review, plan_of, reviews_before, route_json};
 use super::records::{Run, current_run};
 use crate::changes::holding::{is_held, kept_open};
 use crate::changes::open_change::is_coming;
+use crate::changes::records::{Snapshot, seen_of};
+use crate::changes::shipping::Heads;
 use crate::changes::turns::Listening;
 use crate::failed::Failed;
 use crate::runs::retire_run;
@@ -46,6 +48,10 @@ pub(super) struct Asked {
     pub change: Option<String>,
     /// The changes still to ship after the one before, each its folders' ids joined by commas: the next is shipped now.
     pub queued: Option<Vec<String>>,
+    /// The commit each of those was at as the person pressed Ship, by folder.
+    pub queued_heads: Heads,
+    /// The commit each open pull request was at as the person pressed Ship, by address, for those queued.
+    pub seen: Option<Heads>,
     /// A new pull request opens a draft, whatever the task's ending.
     pub open_draft: bool,
     /// The person's own press, which may take the committed work of a stopped run, without resuming it.
@@ -377,7 +383,7 @@ impl Listening {
         self.take_up_in(task_id).await?;
         self.bases_found(task_id).await?;
         self.on_its_branches(task_id).await?;
-        let unpushed = self.waits_on_open(task_id).await? > 0;
+        let unpushed = self.waits_on_open(task_id, None).await? > 0;
         let after = self.unshipped_of(task_id).await?;
         if !task.held && !unpushed && after.is_empty() {
             return Err(nothing());
@@ -394,12 +400,13 @@ impl Listening {
                 own.await?.ok_or_else(nothing)?
             }
         };
-        if after.is_empty()
+        let base_only = after.is_empty()
             && asked.change.is_none()
             && asked.queued.is_none()
             && !task.kept_open
-            && self.only_base_waits(task_id).await?
-        {
+            && self.only_base_waits(task_id).await?;
+        // To merge, it is a Ship of its own, with no review: its push has its checks run again, which its merge stop waits on.
+        if base_only && route.far != "merge" {
             self.send_base_only(task_id).await?;
             return Ok(Pressed::Sent(route.far));
         }
@@ -413,7 +420,7 @@ impl Listening {
         };
         let plan = plan_of(task.planned.as_deref().unwrap_or(&last.parameters))?;
         let kept = Route {
-            review: route.review && reviews_before(&plan),
+            review: route.review && !base_only && reviews_before(&plan),
             far: route.far,
         };
         let mut parameters = plan;
@@ -446,7 +453,28 @@ impl Listening {
             }
         }
         let from = self.review_marks(task_id, only.as_deref()).await?;
-        let heads = self.ship_heads(task_id, only.as_deref()).await?;
+        // What each change was at as the person pressed: one that ships after another goes no further than that.
+        let shipped: Option<Vec<String>> = only.is_some().then(|| groups.concat());
+        let mut heads = self.ship_heads(task_id, shipped.as_deref()).await?;
+        for (folder, pressed) in &asked.queued_heads {
+            match heads.iter_mut().find(|(one, _)| one == folder) {
+                Some((_, head)) => head.clone_from(pressed),
+                None => heads.push((folder.clone(), pressed.clone())),
+            }
+        }
+        let (heads, next_heads): (Heads, Heads) = heads
+            .into_iter()
+            .partition(|(folder, _)| only.as_ref().is_none_or(|only| only.contains(folder)));
+        let seen = match &asked.seen {
+            Some(seen) => seen.clone(),
+            None => {
+                let task = task_id.to_owned();
+                let seen = self.read(move |connection| seen_of(connection, &task));
+                let open = seen.await?.into_iter().filter(Snapshot::is_open);
+                let at = |one: Snapshot| Some((one.url().to_owned(), one.head_sha()?.to_owned()));
+                open.filter_map(at).collect()
+            }
+        };
         let texts = |all: Vec<(String, String)>| {
             let all = all.into_iter();
             Json::Fields(all.map(|(name, value)| (name, Json::from(value))).collect())
@@ -458,6 +486,8 @@ impl Listening {
             "route" => route_json(&kept),
             "only" if only.clone(),
             "next" if only.is_some().then_some(next),
+            "nextHeads" if (groups.len() > 1).then(|| texts(next_heads)),
+            "seen" => texts(seen),
         };
         parameters.set_before("ships", ships, &[]);
         if self.is_at_work(&task.threads) {

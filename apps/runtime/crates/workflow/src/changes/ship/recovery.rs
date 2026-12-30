@@ -15,6 +15,7 @@ use althar_rt_store::decided_from::{DecidedFrom, Sender};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
+use super::queue::unshipped_since;
 use super::records::{Attempt, PUBLISH, Run, UNENDED, current_run};
 use crate::changes::open_change::is_coming;
 use crate::changes::{Changes, Inner, cut_short};
@@ -261,8 +262,8 @@ fn answer(
 }
 
 impl Changes {
-    /// At launch: the Ships whose publishing the stop cut short carry on, once the first screen is there. One Althar crashed on
-    /// twice in a row needs the person instead.
+    /// At launch: the Ships whose publishing the stop cut short carry on, once the first screen is there, as do the changes still
+    /// to ship after one. One Althar crashed on twice in a row needs the person instead.
     pub fn carry_ships_on(&self, after_crash: bool) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         let left = async move {
@@ -278,6 +279,15 @@ impl Changes {
                 Err(error) => {
                     tracing::warn!(%error, "Could not read which Ships a restart stopped")
                 }
+            }
+            // And the changes that were to ship after one whose Ship ended just before the stop.
+            match inner.listening.read(unshipped_since).await {
+                Ok(left) => {
+                    for before in left {
+                        inner.ships_next(before);
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "Could not read what was still to ship"),
             }
         };
         let gate = listening.after_open.clone();

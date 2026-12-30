@@ -306,7 +306,16 @@ export class Changes extends Context.Service<
     stackAt(
       taskId: string,
       url: string,
-    ): Effect.Effect<ReadonlyArray<{ readonly url: string; readonly headSha: string | null; readonly folderId: string | null }>, unknown>
+    ): Effect.Effect<
+      ReadonlyArray<{
+        readonly url: string
+        readonly headSha: string | null
+        /** What Althar last pushed there. */
+        readonly sentSha: string | null
+        readonly folderId: string | null
+      }>,
+      unknown
+    >
     /**
      * The task's pull request at `url` as its host has it now, asked again for
      * a while where it hasn't read Althar's last push yet, so nothing is read
@@ -2025,12 +2034,15 @@ export class Changes extends Context.Service<
         stackAt: (taskId, url) =>
           provide(
             Effect.gen(function* () {
-              return yield* Effect.forEach(yield* stackOf(taskId, url), ({ snapshot }) =>
-                Effect.map(worktreeOf(taskId, snapshot.url), (folder) => ({
-                  url: snapshot.url,
-                  headSha: snapshot.headSha ?? null,
-                  folderId: folder?.id ?? null,
-                })),
+              return yield* Effect.forEach(yield* stackOf(taskId, url), ({ link, snapshot }) =>
+                Effect.gen(function* () {
+                  return {
+                    url: snapshot.url,
+                    headSha: snapshot.headSha ?? null,
+                    sentSha: yield* sentTo(link.projectId, snapshot.url),
+                    folderId: (yield* worktreeOf(taskId, snapshot.url))?.id ?? null,
+                  }
+                }),
               )
             }),
           ),

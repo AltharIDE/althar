@@ -249,6 +249,34 @@ describe('a Ship of several changes', () => {
     }).pipe(Effect.provide(withHost(github)))
   })
 
+  it.live('merges none of a stack whose bottom someone else pushed to since the person pressed', () => {
+    const { working, bare, github } = onGitHub('test')
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const above = yield* another(task, 'Lane heights', BRANCH)
+      commitIn(above.path, 'lanes.txt', 'Taller lanes')
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* shipped(task.taskId, 1)
+      // Pushed as Althar isn't looking, and heard before its merge stop reads it.
+      const clone = mkdtempSync(join(tmpdir(), 'althar-other-'))
+      execFileSync('git', ['clone', '-q', '-b', BRANCH, bare, clone])
+      commitIn(clone, 'theirs.txt', 'From elsewhere')
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
+      github.setChecks(2, [{ name: 'test', state: 'passed' }])
+      const sql = yield* SqlClient.SqlClient
+      const [seen] = yield* sql<{ url: string }>`SELECT url FROM external_links WHERE url = ${github.changes[0]?.url ?? ''}`
+      commitIn(above.path, 'lanes.txt', 'Taller still')
+      yield* sql`CREATE TRIGGER theirs AFTER INSERT ON runs BEGIN
+        UPDATE external_links SET snapshot = json_set(snapshot, '$.headSha', '${sql.literal(git(clone, 'rev-parse', 'HEAD'))}')
+          WHERE url = '${sql.literal(seen?.url ?? '')}'; END`
+      git(clone, 'push', '-q', 'origin', BRANCH)
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* shipped(task.taskId, 2)
+      assert.lengthOf(github.merged, 0)
+      assert.isTrue((yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged: ')))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('merges none of a stack whose bottom fails its checks, and says which', () => {
     const { working, github } = onGitHub('test')
     return Effect.gen(function* () {
