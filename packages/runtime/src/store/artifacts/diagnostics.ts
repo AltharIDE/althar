@@ -86,10 +86,13 @@ export const redactInProse = (text: string) => withoutShaped(text, isSecret, bea
 
 const isSecret = (value: string) => value.length >= 16 && /\d/.test(value)
 
+/** What reads as a word, a sentence's last too: small letters, by themselves or joined (`your-token`), all capitals, or a capital first. */
+const WORD = /^(?:[a-z]+(?:-[a-z]+)*|[A-Z]+|[A-Z][a-z]+)\.?$/
+
 /** Whether what follows `Basic` or `Bearer` is a credential, by what stands before them (`HEADED`) and what it looks like. */
 const bears = (value: string, before: string) => {
   // By a header's name, all but a short word, as `Authorization: Bearer token` says how it is sent.
-  if (/[:=]/.test(before)) return value.length >= 16 || /\d/.test(value)
+  if (/[:=]/.test(before)) return value.length >= 16 || !WORD.test(value)
   return isSecret(value) && (before !== '' || !namesFile(value))
 }
 

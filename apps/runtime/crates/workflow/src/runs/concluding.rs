@@ -366,7 +366,7 @@ impl Inner {
         ended: Ended,
     ) -> Result<(), ActError> {
         let (its, attempt) = (run.clone(), attempt.clone());
-        let system = self.instance.system_id.clone();
+        let (system, opened) = (self.instance.system_id.clone(), ended.change.is_some());
         let over = move |writing: &Writing<'_>| {
             let said = content!(StepResult;
                 "step" => "publish",
@@ -385,7 +385,12 @@ impl Inner {
         };
         self.write(over).await?;
         self.changes.rests(&run.task).await;
-        self.touched(run).await
+        self.touched(run).await?;
+        // What it opened is asked about at once, but after the run says it did.
+        if opened {
+            self.changes.refresh(&run.task);
+        }
+        Ok(())
     }
 }
 
