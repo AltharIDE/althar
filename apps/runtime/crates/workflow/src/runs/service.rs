@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_domain::kinds;
+use althar_git::Git;
 use althar_kit::background::{Background, Queue, Scope};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -13,6 +14,7 @@ use althar_record::{Envelope, Ledger, Writing};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::limits::words::Now;
 use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::connections::Connections;
 use althar_rt_place::connections::services::Services;
 use althar_rt_place::policy::revisions::{Policies, rules_of};
 use althar_rt_sessions::out_of_usage::OutOfUsage;
@@ -43,6 +45,9 @@ pub struct Parts {
     pub sessions: Sessions,
     pub agents: AgentServices,
     pub policies: Policies,
+    /// What a step waits on outside is read through these.
+    pub connections: Connections,
+    pub git: Git,
     /// Whether the computer is online, and whether an agent's service answers.
     pub services: Services,
     /// What becomes of a lead on no step whose account ran out.
@@ -69,6 +74,8 @@ pub(super) struct Inner {
     pub sessions: Sessions,
     pub agents: AgentServices,
     pub policies: Policies,
+    pub connections: Connections,
+    pub git: Git,
     pub services: Services,
     pub out_of_usage_elsewhere: OutOfUsage,
     pub checkouts: Checkouts,
@@ -119,6 +126,8 @@ impl Runs {
             sessions: parts.sessions,
             agents: parts.agents,
             policies: parts.policies,
+            connections: parts.connections,
+            git: parts.git,
             services: parts.services,
             out_of_usage_elsewhere: parts.out_of_usage,
             checkouts: parts.checkouts,

@@ -46,7 +46,7 @@ use rusqlite::Connection;
 use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 
 pub use checking::{Check, PushCause};
-pub use errors::{ConnectionError, OtherAccount, WouldLoseReach};
+pub use errors::{ConnectionError, OtherAccount, WouldLoseReach, service_failed};
 pub use guide::{CliSignIn, CommitsAs, Found, Guide, TokenPage};
 pub use offered::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, ClisHere, Connectors, Makes, Offered,

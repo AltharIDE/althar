@@ -6,8 +6,8 @@
         "StartTask",
         "StartPlan"
       ],
-      "waits": "`wait_for`, reviews, and a task's question answered (the runs)",
-      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review. It can't wait for something outside (`wait_for`), and a task it asked to make of an aside isn't made as its turn ends."
+      "waits": "Reviews, and a task's question answered (the runs)",
+      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review. A task it asked to make of an aside isn't made as its turn ends."
     },
     {
       "of": [

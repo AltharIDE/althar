@@ -18,6 +18,7 @@ use althar_rt_store::follow_ups::End;
 use althar_rt_store::reads::{ReadError, first, rows};
 
 use super::admission::Admitting;
+use super::outside::instructions;
 use super::record::{Run, current_run};
 use super::service::Inner;
 
@@ -263,14 +264,8 @@ fn release_external(
                 })
             },
         )?;
-        let said: Option<i64> = first(
-            connection,
-            "SELECT count(*) AS total FROM user_inputs u JOIN actors a ON a.id = u.author_actor_id
-            WHERE u.thread_id = ?1 AND a.kind = 'person'",
-            [thread_id],
-            |row| row.get(0),
-        )?;
-        Ok::<_, ActError>((waiting, said.unwrap_or(0)))
+        let said = instructions(connection, thread_id)?;
+        Ok::<_, ActError>((waiting, said.total))
     })?;
     for one in waiting {
         let read = external_wait_of(one.output.as_deref()).and_then(|wait| wait.instruction_count);

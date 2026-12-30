@@ -8,10 +8,12 @@ mod finishing;
 mod gallery;
 mod reported;
 mod showing;
+mod waiting;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use althar_kit::js::is_space;
 use althar_record::Writing;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -94,10 +96,16 @@ fn told(says: Says, error: ActError) -> Failure {
 const TOOL_REFUSED: &str = "ToolRefused";
 
 /// A call refused, in the tool's own words.
-fn refuses(words: impl Into<String>) -> ActError {
+pub(super) fn refuses(words: impl Into<String>) -> ActError {
     let words = words.into();
     let by = TOOL_REFUSED;
     ActError::Read(ReadError::Refused { by, words })
+}
+
+/// A line of words, each run of space in it one.
+pub(super) fn in_a_line(words: &str) -> String {
+    let words = words.split(is_space).filter(|word| !word.is_empty());
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn not_kept(Refusal(words): Refusal) -> ActError {
@@ -106,7 +114,7 @@ fn not_kept(Refusal(words): Refusal) -> ActError {
 
 /// The tools done here, with what each answers.
 pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
-    let [ends, goal, collection, asks, shows] = std::array::from_fn(|_| tools.clone());
+    let [ends, goal, collection, asks, waits, shows] = std::array::from_fn(|_| tools.clone());
     Handlers::default()
         .with("finish_step", move |call| {
             ends.clone().done(call, Tools::finish_step)
@@ -119,6 +127,9 @@ pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
         })
         .with("wait_for_person", move |call| {
             asks.clone().done(call, Tools::wait_for_person)
+        })
+        .with("wait_for", move |call| {
+            waits.clone().done(call, Tools::wait_for)
         })
         .with("show_pictures", move |call| {
             shows.clone().done(call, Tools::show_pictures)

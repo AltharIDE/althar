@@ -9,7 +9,7 @@ const lead = { key: 'implement', agentId: 'claude-code', model: null, skipped: f
 const DOT = 'GIF89a\x01\x00\x01\x00\x00\x00\x00;'
 
 /** A project of the scenario's own, whose repositories have no remote: its work ends on its branch. */
-const MADE = {
+export const MADE = {
   books: {},
   'books/ledger': { git: 'committed', files: { 'one.ts': 'export {}\n', 'shots/ledger.gif': DOT } },
   'books/tax': { git: 'committed', files: { 'two.ts': 'export {}\n' } },
@@ -29,7 +29,7 @@ const TWO = {
 const during = (step: Step): Step => ({ ...step, during: true }) as Step
 
 /** Some seconds go by, five at a time, as many times as asked. */
-const goesOn = (times: number): ReadonlyArray<Step> => Array.from({ length: times }, () => during({ do: 'advance', ms: 5_000 }))
+export const goesOn = (times: number): ReadonlyArray<Step> => Array.from({ length: times }, () => during({ do: 'advance', ms: 5_000 }))
 
 const starts = (repositories: ReadonlyArray<string>, more: Readonly<Record<string, unknown>> = {}): Step =>
   ({
@@ -40,7 +40,7 @@ const starts = (repositories: ReadonlyArray<string>, more: Readonly<Record<strin
   }) as Step
 
 /** A task on its own computer, its lead at work. */
-const under = (repositories: ReadonlyArray<string>, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Step> => [
+export const under = (repositories: ReadonlyArray<string>, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Step> => [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
   starts(repositories, more),
@@ -52,7 +52,7 @@ const takesNone = { git: ['config', 'receive.hideRefs', 'refs/heads/althar'], at
 const takesAny = { git: ['config', '--unset-all', 'receive.hideRefs'], at: '$made.kestrel' } as const
 
 /** A task whose project is on the harness's GitHub, connected, which takes its pushes or doesn't. */
-const onHost = (takes: boolean): ReadonlyArray<Step> => [
+export const onHost = (takes: boolean): ReadonlyArray<Step> => [
   { call: 'SetCoAuthor', with: { on: false } },
   { watch: [] },
   { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
@@ -65,13 +65,13 @@ const onHost = (takes: boolean): ReadonlyArray<Step> => [
   starts(['api']),
 ]
 
-const looked: ReadonlyArray<Step> = [
+export const looked: ReadonlyArray<Step> = [
   { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown', during: true },
   { call: 'GetBoard', with: { projectId: '$project.id' }, during: true },
   { call: 'GetHome', during: true },
 ]
 
-const tells = (body: string): Step => ({
+export const tells = (body: string): Step => ({
   call: 'Send',
   with: { threadId: '$task.threadId', body, disposition: 'after_current' },
   during: true,
@@ -82,7 +82,8 @@ const said = (words: string): Step => ({ call: 'GetThread', with: { threadId: '$
 
 const summary = 'The amounts are rounded.'
 const built = 'Every amount is rounded to a whole cent, in one.ts. Nothing is left open.'
-const reports = (more: Readonly<Record<string, unknown>> = {}) => ({ call: 'finish_step', input: { summary, built, ...more } }) as const
+export const reports = (more: Readonly<Record<string, unknown>> = {}) =>
+  ({ call: 'finish_step', input: { summary, built, ...more } }) as const
 const refuses = (more: Readonly<Record<string, unknown>>) => ({ ...reports(more), refused: true }) as const
 
 /** An edit of the collection as its first report left it that can't be made. */

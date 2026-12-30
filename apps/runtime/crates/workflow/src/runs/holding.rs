@@ -1,7 +1,8 @@
 //! What waits for a usage limit to reset, for an agent's service to answer, or for a cause on this computer to go, goes on once
 //! it does (`holds`, `backOnline`, `afterCause` and `lookAtCause`, packages/runtime/src/workflow/runs/recovery.ts), the soonest
 //! first, or sooner where something new waits; after a restart too. Each is its own: one whose hold can't be read is left out,
-//! and one that can't go on waits a while, as the rest go on. A step held for something outside isn't looked at here yet.
+//! and one that can't go on waits a while, as the rest go on. A step that waits on something outside is looked at as `outside`
+//! says.
 
 use std::collections::HashMap;
 
@@ -23,6 +24,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use super::answering::{Answering, StuckSaid};
 use super::carrying::{Picked, StepAnswer};
 use super::connection::tries_of;
+use super::outside::{Outside, outside};
 use super::resuming::{Failing, Resuming};
 use super::service::Runs;
 use super::stuck_info::StepKind;
@@ -148,6 +150,7 @@ fn is_asked(connection: &Connection, project_id: &str, key: &str) -> Result<bool
 #[derive(Clone, Debug)]
 enum Due {
     Step(Held),
+    Outside(Box<Outside>),
     Card(Card),
 }
 
@@ -155,6 +158,7 @@ impl Due {
     fn key(&self) -> &str {
         match self {
             Self::Step(held) => &held.resuming.attempt_id,
+            Self::Outside(held) => &held.attempt_id,
             Self::Card(card) => &card.id,
         }
     }
@@ -221,8 +225,10 @@ impl Runs {
 
     /// What goes on first, and when.
     async fn next_due(&self, known: &mut Known) -> Result<Option<(i64, Due)>, ActError> {
-        let read = |connection: &Connection| Ok((held(connection)?, cards(connection)?));
-        let (held, cards) = self.0.reads.run(Lane::Background, read).await?;
+        let read = |connection: &Connection| {
+            Ok((held(connection)?, outside(connection)?, cards(connection)?))
+        };
+        let (held, outside, cards) = self.0.reads.run(Lane::Background, read).await?;
         let mut due = Vec::new();
         // Offline, nothing waiting for the connection is due: the computer coming back says so.
         let online = self.0.services.is_online();
@@ -236,6 +242,7 @@ impl Runs {
             };
             due.push((at, Due::Step(held)));
         }
+        due.extend((outside.into_iter()).map(|held| (held.due(), Due::Outside(Box::new(held)))));
         (known.looked).retain(|id, _| cards.iter().any(|card| &card.id == id));
         for card in cards {
             // One just asked about was in the way as it was asked: first looked at a while later.
@@ -283,6 +290,7 @@ impl Runs {
                     Box::pin(self.after_cause(held, (key, path.as_deref()))).await
                 }
             },
+            Due::Outside(held) => Box::pin(self.0.looks_at_outside(held)).await,
             Due::Card(card) => {
                 (known.looked).insert(card.id.clone(), self.0.now_millis());
                 Box::pin(self.looks_at_cause(card)).await
