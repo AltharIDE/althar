@@ -89,6 +89,23 @@ impl Kept {
         turns.find_map(|(on, turn)| (on == thread_id).then_some(turn))
     }
 
+    /// A thread's turn has its place, kept for its session until it asks for it: it waits no more in the same moment, so a
+    /// session that ends finds it in one or the other.
+    pub fn gives(&mut self, thread_id: &str, session_id: String, agent: Agent) {
+        self.take_turn(thread_id);
+        *self.starting.entry(agent.clone()).or_default() += 1;
+        let given = Given { session_id, agent };
+        if let Some(before) = self.given.insert(thread_id.to_owned(), given) {
+            self.let_go(&before.agent);
+        }
+    }
+
+    /// Whether a session's place is still kept for it.
+    pub fn is_given(&self, thread_id: &str, session_id: &str) -> bool {
+        let given = self.given.get(thread_id);
+        given.is_some_and(|given| given.session_id == session_id)
+    }
+
     /// A thread's turn waits, in the place it has among the others where it waited already.
     pub fn turn_waits(&mut self, thread_id: String, turn: Turn) {
         match self.turns.iter_mut().find(|(on, _)| *on == thread_id) {
@@ -170,22 +187,6 @@ impl Mind {
 pub struct Hold {
     mind: Arc<Mind>,
     agent: Agent,
-}
-
-impl Hold {
-    /// Kept for a turn whose session is told there is a place, until it asks for it.
-    pub(super) fn given_to(self, thread_id: &str, session_id: String) {
-        let agent = self.agent.clone();
-        let mut kept = self.mind.kept();
-        *kept.starting.entry(agent.clone()).or_default() += 1;
-        let before = kept
-            .given
-            .insert(thread_id.to_owned(), Given { session_id, agent });
-        if let Some(before) = before {
-            kept.let_go(&before.agent);
-        }
-        drop(kept);
-    }
 }
 
 impl std::fmt::Debug for Hold {

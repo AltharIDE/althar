@@ -28,11 +28,17 @@ const EVERY: Duration = Duration::from_secs(5);
 /// Something that waited, with its place.
 struct Start {
     waiter: Waiter,
-    place: Hold,
+    place: Place,
     /// Where the person put its task in Up next no longer stands.
     unplaced: bool,
-    /// The session whose turn it is, where one waits to give it.
-    session_id: Option<String>,
+}
+
+/// Who a place is for.
+enum Place {
+    /// A session with a turn to give, by its id, which it is kept for already.
+    Kept(String),
+    /// What starts with it.
+    Held(Hold),
 }
 
 /// What a look came to.
@@ -201,6 +207,19 @@ impl Inner {
             if kept.is_on_its_way(agent) {
                 continue;
             }
+            if one.waiter.waits == Waits::Turn {
+                let waits = kept.turn(&one.waiter.id).map(|turn| &turn.session_id);
+                match (&one.waiter.session_id, waits) {
+                    // It ended since the queue was read, and its turn went with it: that is no agent a restart left.
+                    (Some(_), None) => continue,
+                    // Another came on the thread since: its turn is looked at next.
+                    (its, waits) if its.as_ref() != waits => {
+                        left.push(task_id.to_owned());
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let lends = taken.lent_out(&mut kept, task_id);
             let has = taken.has_place(&kept, agent);
             // Offline, only what the person did starts, and what follows on for an agent at work. Of a task's helpers, so many
@@ -259,15 +278,17 @@ impl Inner {
             taken.left.remove(agent);
             // Started anyway, it has its place: what of it waits next stands where it would.
             let started = kept.anyway.remove(task_id);
-            let turn = match one.waiter.waits {
-                Waits::Turn => kept.take_turn(&one.waiter.id),
-                _ => None,
+            let place = match &one.waiter.session_id {
+                Some(session_id) => {
+                    kept.gives(&one.waiter.id, session_id.clone(), agent.clone());
+                    Place::Kept(session_id.clone())
+                }
+                None => Place::Held(self.mind.hold_in(&mut kept, agent)),
             };
             starts.push(Start {
                 waiter: one.waiter.clone(),
-                place: self.mind.hold_in(&mut kept, agent),
+                place,
                 unplaced: one.placed || started,
-                session_id: turn.map(|turn| turn.session_id),
             });
         }
         // What waits while another agent of its task holds a place has that place first once it frees; nothing else is owed.
@@ -302,34 +323,38 @@ impl Inner {
             waiter,
             place,
             unplaced,
-            session_id,
         } = start;
         let (task, thread) = (waiter.agent.task_id.clone(), waiter.id.clone());
-        let gives_turn = session_id.is_some();
-        if unplaced || gives_turn {
+        let gives = match &place {
+            Place::Kept(session_id) => Some((session_id.clone(), self.mind.clone())),
+            Place::Held(_) => None,
+        };
+        if unplaced || gives.is_some() {
             let written = self.ledger.write(None, move |writing| {
                 if unplaced {
                     unplace(writing, &task)?;
                 }
-                if gives_turn {
+                let Some((session_id, mind)) = gives else {
+                    return Ok::<_, ActError>(());
+                };
+                // Gone meanwhile, or begun: whoever took the place from it says what its thread waits for.
+                if mind.kept().is_given(&thread, &session_id) {
                     writing.run(
                         sql!("UPDATE threads SET waits_for_place = NULL WHERE id = ?1"),
                         [&thread],
                     )?;
-                    touch_task(writing, &task)?;
                 }
-                Ok::<_, ActError>(())
+                touch_task(writing, &task)
             });
             // It has its place whatever became of that, which is written again as it takes it.
             if let Err(error) = written.await {
                 tracing::warn!(error = %error, "Could not keep that work waits no more for its place");
             }
         }
-        if let Some(session_id) = session_id {
-            place.given_to(&waiter.id, session_id);
+        let Place::Held(place) = place else {
             self.mind.agents().wake(&waiter.id);
             return Ok(());
-        }
+        };
         let Some((background, scope)) = self.begun.get() else {
             return Ok(());
         };

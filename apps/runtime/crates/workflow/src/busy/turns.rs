@@ -187,6 +187,7 @@ impl Inner {
             agent,
             order,
             since: since.unwrap_or(now),
+            session_id: Some(asked.session_id.clone()),
         };
         let session_id = asked.session_id.clone();
         (mind.kept()).turn_waits(thread.to_owned(), Turn { waiter, session_id });
@@ -295,17 +296,25 @@ impl Inner {
                 given.then(|| kept.given.remove(&end.thread_id)).flatten(),
             )
         };
+        // One given its place and not begun waited too, as far as its thread says until that is written.
+        let task = (waited.map(|turn| turn.waiter.agent.task_id))
+            .or_else(|| given.as_ref().map(|given| given.agent.task_id.clone()));
         drop(given.map(|given| self.mind.held(given.agent)));
-        let Some(waited) = waited else {
+        let Some(task) = task else {
             return Ok(());
         };
         if !superseded {
-            let thread = end.thread_id;
-            (self.ledger)
-                .write(None, move |writing| waits_no_more(writing, &thread))
-                .await?;
+            let (thread, mind) = (end.thread_id, self.mind.clone());
+            let gone = self.ledger.write(None, move |writing| {
+                // One that came on the thread since, and waits, waits still.
+                match mind.kept().turn(&thread) {
+                    Some(_) => Ok(()),
+                    None => waits_no_more(writing, &thread),
+                }
+            });
+            gone.await?;
         }
-        self.touch(&waited.waiter.agent.task_id).await;
+        self.touch(&task).await;
         Ok(())
     }
 }
