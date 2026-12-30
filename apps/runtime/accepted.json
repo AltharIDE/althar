@@ -168,6 +168,12 @@
       "reason": "What lets agents do more waits for the person's yes on a card, whatever they said in the turn: the TypeScript's words are that no message of theirs asked for it."
     },
     {
+      "at": "database › * › * › aggregate_revision",
+      "scenario": "a coordinator’s changes to the skills: off at once, and on only as the person answers yes",
+      "one": "2",
+      "reason": "A change's third state, as its Undo after a yes, is its third revision: the TypeScript counts each after the first as the second."
+    },
+    {
       "owed": "turn_ended",
       "reason": "What a task's changes, its helpers and the reviews after its merges do once a turn of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
     },

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { Scenario } from '../src/index'
 import type { Put } from '../src/scenario/tables'
 import { coordinator, goesBy, opened, said, type Step } from './turns'
@@ -73,6 +75,21 @@ const ASKING = [
   'althar/tasks',
   'althar/pull-requests',
 ]
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** Althar's own store of skills, with two of the person's: `alpha`, on, and `beta`, off, each kept by its files' hash. */
+const store = () => {
+  const skills = ['alpha', 'beta'].map((id) => {
+    const text = `---\nname: ${id}\ndescription: Use when testing ${id}.\n---\nDo ${id}.\n`
+    return { id, text, treeHash: sha256(`SKILL.md\0${sha256(text)}\n`) }
+  })
+  const installs = skills.map(({ id, treeHash }) => ({ id, source: 'local', treeHash, review: 'reviewed', active: id === 'alpha' }))
+  return {
+    'installs.json': JSON.stringify({ version: 1, installs }),
+    ...Object.fromEntries(skills.map(({ text, treeHash }) => [`objects/${treeHash}/SKILL.md`, text])),
+  }
+}
 
 /** The settings as an agent reads and changes them, and what the person answers of it. */
 export const coordinatorsSettings: ReadonlyArray<Scenario> = [
@@ -261,6 +278,34 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
       ...changed,
       { call: 'UndoSettingChange', with: { itemId: `item_${'1'.repeat(32)}` } },
       ...changed,
+    ],
+  },
+  {
+    name: 'a coordinator’s changes to the skills: off at once, and on only as the person answers yes',
+    seed: 'opened',
+    folders: { '~/../profile/skills': { files: store() } },
+    turns: {
+      coordinator: [
+        [
+          change('althar/skills', { skills: { alpha: false } }),
+          change('althar/skills', { skills: { alpha: false, beta: false } }),
+          { ...change('althar/skills', { skills: { gone: false } }), ...refused },
+          { say: 'Off.' },
+        ],
+      ],
+    },
+    steps: [
+      ...opened,
+      said('No skills, please.'),
+      goesBy,
+      ...changed,
+      { call: 'ListSkills', with: {} },
+      { beside: card(1, 'althar/skills', { skills: { beta: false } }, { skills: { beta: true } }, true) },
+      pressed(1),
+      ...changed,
+      { call: 'ListSkills', with: {} },
+      { call: 'UndoSettingChange', with: { itemId: `item_${'1'.repeat(32)}` } },
+      { call: 'ListSkills', with: {} },
     ],
   },
   {
