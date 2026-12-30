@@ -585,7 +585,7 @@ export class Sessions extends Context.Service<
       const sessionsScope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const threads = new Map<string, Running>()
       const threadMoves = makeThreadMoves(threads)
-      const { backgroundOutput, clearBackground, heardBackground, notingListening, stopBackground, stopTrees, treeOfLeft } =
+      const { backgroundOutput, clearBackground, heardBackground, notingListening, stopBackground, stopTree, treeOfLeft } =
         yield* makeBackgroundCommands(threads)
       // A flush that meets an idle retirement starts the last coordinator again once its lifecycle lock is free.
       const retired = new Set<string>()
@@ -1478,7 +1478,7 @@ export class Sessions extends Context.Service<
           startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
           skillsConfig,
           stopGrace,
-          stopTrees,
+          stopTree,
           threads,
           toolServer,
           treeOfLeft,

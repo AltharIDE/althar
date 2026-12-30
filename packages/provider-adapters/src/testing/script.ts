@@ -49,9 +49,10 @@ export type Act =
   /**
    * Leaves `bun dev` running in the background, as Claude Code reports a command it sends there, saying where it serves: stopping it ends it.
    * `quietly`, a real server whose output says nothing; `exits`, it fails by itself a moment later; `apart`, a real server
-   * under a shell in a process group of its own, of which stopping it ends the shell alone.
+   * under a shell in a process group of its own, of which stopping it ends the shell alone;
+   * `kept`, one with no output file, which the agent says it didn't stop; `apart-kept`, one apart, which it says so of too.
    */
-  | { readonly serve: true | 'quietly' | 'exits' | 'apart' }
+  | { readonly serve: true | 'quietly' | 'exits' | 'apart' | 'kept' | 'apart-kept' }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
   /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */
