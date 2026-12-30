@@ -29,7 +29,7 @@ pub fn before_start(connection: &Connection, task_id: &str) -> Result<BeforeStar
         connection,
         "SELECT n.node_key, a.state, a.hold_reason, a.output, a.provider_session_id AS session FROM runs r
       JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id JOIN node_attempts a ON a.node_id = n.id
-      WHERE r.id = (SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'",
+      WHERE r.id = (SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1) AND r.state = 'running'",
         [task_id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
     )?;

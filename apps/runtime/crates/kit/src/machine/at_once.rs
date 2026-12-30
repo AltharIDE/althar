@@ -29,10 +29,15 @@ pub fn at_once_for(size: Size) -> AtOnce {
     let by_cores = cores * 2 / 5;
     let by_memory = (memory - MEMORY_KEPT).div_euclid(MEMORY_EACH);
     AtOnce {
-        count: by_cores.min(by_memory).clamp(1, MOST),
+        count: clamp(by_cores.min(by_memory)),
         cores,
         memory,
     }
+}
+
+/// A number of agents, as many as the person may set.
+pub fn clamp(count: i64) -> i64 {
+    count.clamp(1, MOST)
 }
 
 #[cfg(test)]

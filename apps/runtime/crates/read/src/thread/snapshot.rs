@@ -172,7 +172,7 @@ impl Opening<'_> {
             opening: self,
             facts: &facts,
             head: &head,
-            places: &places(connection, reading.config.machine, &reading.connectivity)?,
+            places: &places(connection, reading.config.machine, &reading.minding)?,
             session: session.as_ref(),
         };
         let mut task = Value::Object(on.task()?);
@@ -529,7 +529,7 @@ fn step_at(connection: &Connection, task_id: &str) -> Result<Option<String>, Rea
         connection,
         "SELECT a.admitted_at FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
         JOIN runs r ON r.id = e.run_id
-        WHERE r.id = (SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at DESC LIMIT 1)
+        WHERE r.id = (SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1)
           AND a.state IN ('admitted', 'running', 'held') ORDER BY a.admitted_at DESC LIMIT 1",
         [task_id],
         |row| row.get(0),

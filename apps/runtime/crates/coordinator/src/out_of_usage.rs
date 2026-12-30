@@ -5,7 +5,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use althar_kit::background::{Background, Loop, Queue, Scope};
 use althar_kit::js::date_parse;
@@ -429,6 +428,7 @@ impl OutOfUsage {
     async fn carries_on(&self, looping: &Loop) {
         let mut tried = Tried::default();
         loop {
+            // When it looks again: at once where something was done.
             let mut next = None;
             let looks = async {
                 let due = self.next_due(&mut tried).await;
@@ -436,23 +436,20 @@ impl OutOfUsage {
                 next = match due {
                     Ok(Some((at, due))) if at <= now => {
                         self.does(due, &mut tried).await;
-                        Some(0)
+                        Some(now)
                     }
-                    Ok(next) => next.map(|(at, _)| at - now),
+                    Ok(next) => next.map(|(at, _)| at),
                     Err(error) => {
                         tracing::warn!(%error, "Could not read what waits for usage");
-                        Some(NOT_YET_BACK)
+                        Some(now + NOT_YET_BACK)
                     }
                 };
             };
             looping.round(looks).await;
             let woken = match next {
-                Some(0) => continue,
-                None => looping.take(&self.changed).await.map(Some),
-                Some(wait) => {
-                    let wait = Duration::from_millis(wait.unsigned_abs());
-                    looping.take_within(&self.changed, wait).await
-                }
+                Some(at) if at <= self.now() => continue,
+                None => looping.take(&self.changed).await,
+                Some(at) => looping.take_until(&self.changed, at).await.map(drop),
             };
             if woken.is_err() {
                 return;

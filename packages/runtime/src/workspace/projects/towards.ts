@@ -26,15 +26,13 @@ import { startOf } from './startsFrom'
  */
 
 /**
- * Points a task at another branch to work toward, in each of its
- * repositories here, or back at each one's default with null. Each must
- * have the branch on the remote its work starts from; else nothing changes.
- * The caller says whether the task may still be pointed elsewhere.
+ * Where each of a task's folders here would work toward `toward`, or its
+ * repository's default branch with null, asked of git before anything is
+ * written: each repository must have the branch on the remote its work
+ * starts from.
  */
-export const setToward = (taskId: string, toward: string | null) =>
+export const pointedAt = (taskId: string, toward: string | null) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const instance = yield* Instance
     const spots = yield* spotsOf(taskId)
     const next = yield* Effect.forEach(spots, (spot) =>
       Effect.map(towardIn({ ...spot, workToward: null }, toward), (branch) => ({ spot, toward: branch })),
@@ -44,6 +42,14 @@ export const setToward = (taskId: string, toward: string | null) =>
       const { remote } = yield* startOf({ ...spot, toward: branch })
       if (!(yield* hasBranch(spot.repository, branch, remote))) return yield* new BranchNotFound({ branch, repository: spot.name })
     }
+    return next
+  })
+
+/** Points a task's folders there, as git was asked: the caller says whether the task may still be pointed elsewhere, where it writes. */
+export const writeToward = (taskId: string, next: Effect.Success<ReturnType<typeof pointedAt>>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const instance = yield* Instance
     // An ask still waiting to be moved to (workflow/runs/runCheckouts.ts) is a folder about to move: this word takes its
     // place in the same order, as a later ask of its own, even where it names what the task works toward now, so the
     // waiting one can never move it after. Any other is pointed at once.
@@ -78,6 +84,10 @@ export const setToward = (taskId: string, toward: string | null) =>
       ),
     )
   })
+
+/** Points a task at another branch to work toward, in each of its repositories here, or back at each one's default with null. */
+export const setToward = (taskId: string, toward: string | null) =>
+  Effect.flatMap(pointedAt(taskId, toward), (next) => writeToward(taskId, next))
 
 /**
  * What a task's plan card offers to work toward: its first repository's

@@ -34,9 +34,21 @@
     },
     {
       "at": "feed › * and relaunch.objects.card task#*",
-      "scenario": "plans that count down: held where they came due while Althar was closed, but for one that waits for a task, and started as their time comes",
+      "scenario": "plans that count down: held where they came due while Althar was closed or the computer slept, but for one that waits for a task, and started as their time comes",
       "other": "(nothing)",
       "reason": "A plan's card, not moved by the launch that holds another: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
+    },
+    {
+      "at": "feed › * advance.cards.*",
+      "scenario": "plans that count down: held where they came due while Althar was closed or the computer slept, but for one that waits for a task, and started as their time comes",
+      "other": "(nothing)",
+      "reason": "The card of a settled task whose folder is cleaned as time goes on, which leaves it as it was: the TypeScript says one it told nobody of since its launch, and the Rust says one when it changes."
+    },
+    {
+      "at": "feed › * advance.objects.card task_*",
+      "scenario": "plans that count down: held where they came due while Althar was closed or the computer slept, but for one that waits for a task, and started as their time comes",
+      "other": "(nothing)",
+      "reason": "The card of a settled task whose folder is cleaned as time goes on, which leaves it as it was: the TypeScript says one it told nobody of since its launch, and the Rust says one when it changes."
     },
     {
       "at": "feed › * and relaunch.objects.item item_*",

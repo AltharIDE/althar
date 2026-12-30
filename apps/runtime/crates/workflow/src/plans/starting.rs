@@ -183,17 +183,18 @@ impl Inner {
 
     async fn run(&self, plan_id: &str, task_id: &str) -> Result<Option<Begun>, ActError> {
         let (instance, launch_id) = (self.instance.clone(), self.launch_id.clone());
-        let (places, id) = (self.places.clone(), plan_id.to_owned());
-        let begun = (self.ledger)
+        let (busy, id) = (self.busy.clone(), plan_id.to_owned());
+        let made = (self.ledger)
             .write(None, move |writing| {
                 let admitting = Admitting {
                     instance: &instance,
                     launch_id: &launch_id,
-                    places: &*places,
+                    busy: &busy,
                 };
                 admitting.run(writing, &id)
             })
             .await?;
+        let begun = made.as_ref().map(|made| made.begun);
         if begun == Some(Begun::Waiting) {
             self.busy.wake();
             // Its card says so, after what it says is written.

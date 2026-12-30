@@ -1,13 +1,14 @@
 //! The plans that start by themselves (`Plans.countdown`, packages/runtime/src/workflow/plans/plans.ts): the next one due
 //! starts when its time comes, or sooner if a plan changes. One that couldn't start is due again once it has waited, and the
 //! others start in their time meanwhile. One that waits for a task still open is looked at again when its time comes, and once
-//! its time came, whenever the record changes (a merge, a wait taken off), as nothing else says so.
+//! its time came, whenever the record changes (a merge, a wait taken off), as nothing else says so. One whose time went by while
+//! the computer slept waits for the person, as one that came due while Althar was closed does.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use althar_kit::background::{Background, Queue, Scope, Tries};
+use althar_kit::background::{Background, Queue, SLEPT_THROUGH, Scope, Tries};
 use althar_kit::js::date_parse;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::failures::Failure;
@@ -81,7 +82,7 @@ fn counting(connection: &Connection) -> Result<Vec<Counting>, ReadError> {
 /// When to look again.
 struct Again {
     /// The soonest time: the next plan's, or a blocked one's yet to come.
-    within: Option<Duration>,
+    at: Option<i64>,
     /// One that is due waits for another task.
     waits: bool,
 }
@@ -123,10 +124,15 @@ impl Plans {
             looping.claim(&wake);
             let tries = Tries::new(looping.clock().clone());
             let mut gathers = false;
+            // Since when the computer slept, until what came due meanwhile is held.
+            let mut slept = None;
             loop {
                 let looked = looping.round(async {
                     if gathers {
                         looping.sleep(GATHER).await;
+                    }
+                    if let Some(since) = slept {
+                        inner.hold_slept(since).await?;
                     }
                     inner.start_due(&tries).await
                 });
@@ -139,12 +145,13 @@ impl Plans {
                     }
                 };
                 gathers = again.waits;
-                let woken = match again.within {
-                    Some(within) => looping.take_within(&wake, within).await.map(drop),
-                    None => looping.take(&wake).await,
+                let waited = match again.at {
+                    Some(at) => looping.take_until(&wake, at).await.map(|waited| waited.slept),
+                    None => looping.take(&wake).await.map(|()| None),
                 };
-                if woken.is_err() {
-                    return;
+                match waited {
+                    Ok(since) => slept = since,
+                    Err(_) => return,
                 }
             }
         });
@@ -152,8 +159,24 @@ impl Plans {
 }
 
 impl Inner {
+    /// Holds the plans whose time went by while the computer slept, since then, rather than starting them unannounced.
+    async fn hold_slept(&self, since: i64) -> Result<(), ActError> {
+        let system = self.instance.system_id.clone();
+        let held = self.ledger.write(None, move |writing| {
+            let now = writing.millis();
+            let plans = writing.read(|connection| counting(connection).map_err(ActError::from))?;
+            for plan in plans {
+                if !plan.blocked && plan.at > since && now - plan.at > SLEPT_THROUGH {
+                    Plan::now(writing, &plan.id)?.held(writing, &system)?;
+                }
+            }
+            Ok::<_, ActError>(())
+        });
+        held.await
+    }
+
     /// Starts the plans that are due, one after another, the one due longest first.
-    async fn start_due(&self, tries: &Tries) -> Result<Again, ReadError> {
+    async fn start_due(&self, tries: &Tries) -> Result<Again, ActError> {
         loop {
             // Heard from before it looks, so nothing that changes meanwhile is missed.
             self.grown.listen(true);
@@ -185,9 +208,8 @@ impl Inner {
             let waits = blocked().any(|at| at <= now);
             self.grown.listen(waits);
             let ahead = blocked().filter(|at| *at > now);
-            let soonest = ahead.chain(next.map(|(at, _)| at)).min();
             return Ok(Again {
-                within: soonest.map(|at| Duration::from_millis(at.abs_diff(now))),
+                at: ahead.chain(next.map(|(at, _)| at)).min(),
                 waits,
             });
         }
