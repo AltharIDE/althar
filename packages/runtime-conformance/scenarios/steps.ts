@@ -33,6 +33,22 @@ const under = (title: string, given: Started = {}): Step => ({
 /** The plan made last, in Local. */
 const inLocal: Step = { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } }
 
+/** And moved to a worktree. */
+const inWorktree: Step = { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'worktree' } }
+
+/** A project of the scenario's own, for what the person does in its repository. */
+const MADE = { books: {}, 'books/ledger': { git: 'committed', files: { 'one.ts': 'export {}\n' } } } as const
+const made: ReadonlyArray<Step> = [
+  { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
+  { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
+]
+const inBooks = (title: string, keep = 'task'): Step => ({
+  call: 'StartTask',
+  with: { projectId: '$books.id', title, steps: [lead], repositories: ['ledger'] },
+  keep,
+})
+const boardOf: Step = { call: 'GetBoard', with: { projectId: '$books.id' }, during: true }
+
 /** A turn that waits for words in it, so its agent is at work until the scenario ends or says something. */
 const reading = [{ say: 'Reading the ledger.' }, { steered: 'takes' }, { say: 'It holds.' }] as const
 
@@ -145,6 +161,92 @@ export const steps: ReadonlyArray<Scenario> = [
       works,
       thread('one'),
       ...looked,
+    ],
+  },
+  {
+    name: 'a task in Local over what the person has not committed there: they are asked, and move it to a worktree',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...made,
+      {
+        byHand: [
+          { write: '$made.books/ledger/one.ts', text: 'mine\n' },
+          { write: '$made.books/ledger/notes/two.txt', text: 'mine\n' },
+        ],
+      },
+      { online: false },
+      inBooks('Round the amounts'),
+      inLocal,
+      { online: true },
+      thread('task'),
+      { online: false },
+      inWorktree,
+      { do: 'advance', ms: 5_000 },
+      thread('task'),
+      { online: true, during: true },
+      works,
+      thread('task'),
+      boardOf,
+    ],
+  },
+  {
+    name: 'a task that took its checkout and is moved to a worktree while it waits to start: the checkout goes back',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...made,
+      // The first has the checkout, and no agent to start on.
+      { online: false },
+      inBooks('Round the amounts', 'one'),
+      inLocal,
+      { call: 'SetAgentOff', with: { agentId: 'claude-code', off: true } },
+      { call: 'SetAgentOff', with: { agentId: 'codex', off: true } },
+      { online: true },
+      { call: 'SetAgentOff', with: { agentId: 'claude-code', off: false } },
+      { online: false },
+      inBooks('Sort the entries'),
+      inLocal,
+      { online: true },
+      thread('task'),
+      // Its place given back as it waits for the checkout, it has that once the first moves out, and waits for a place again.
+      { online: false },
+      { call: 'MoveTask', with: { taskId: '$one.id', to: 'worktree' } },
+      { do: 'advance', ms: 5_000 },
+      thread('task'),
+      { byHand: [{ write: '$made.books/ledger/one.ts', text: 'mine\n' }] },
+      inWorktree,
+      { do: 'advance', ms: 5_000 },
+      thread('task'),
+      { byHand: [{ git: ['checkout', '-q', '--', 'one.ts'], at: '$made.books/ledger' }] },
+      { do: 'advance', ms: 5_000 },
+      thread('task'),
+      { online: true, during: true },
+      works,
+      thread('task'),
+      boardOf,
+    ],
+  },
+  {
+    name: 'a task whose folder this computer won’t make as it starts: the person is told why',
+    seed: 'opened',
+    folders: MADE,
+    steps: [
+      ...made,
+      { online: false },
+      inBooks('Round the amounts'),
+      inLocal,
+      inWorktree,
+      { byHand: [{ write: '$worktrees/books/round-the-amounts', text: 'in the way\n' }] },
+      { online: true },
+      thread('task'),
+      boardOf,
+      home,
+      places,
     ],
   },
   {
