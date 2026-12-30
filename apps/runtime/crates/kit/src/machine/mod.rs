@@ -6,6 +6,7 @@
 //!   output whole up to a limit, the person's never waiting behind the background's.
 //! - `groups`: a tree of processes owned as one (a Unix process group, a Windows Job Object), and its staged stop.
 //! - `stopping`: processes Althar doesn't run itself, each stopped with the group it leads.
+//! - `ports`: the ports something listens on, by its processes, and which processes a command runs as.
 //! - `reader`: every process with its parent, when it started, its CPU time and its memory, and the start time of one
 //!   written as the TypeScript writes it, so a process record one runtime wrote is recognised by the other.
 //! - `at_once`: how many tasks may be at work at once on it, by default.
@@ -19,6 +20,7 @@
 
 pub mod at_once;
 pub mod groups;
+pub mod ports;
 pub mod reader;
 pub mod size;
 pub mod spawner;

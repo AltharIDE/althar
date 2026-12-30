@@ -263,6 +263,42 @@ export const turns: ReadonlyArray<Scenario> = [
     steps: [...opened, said('Serve it'), goesBy, said('Does it run?'), goesBy, { call: 'StopSession', with: { threadId: coordinator } }],
   },
   {
+    name: 'a command a coordinator left running, read and stopped by the person',
+    seed: 'opened',
+    turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }]] },
+    steps: [
+      ...opened,
+      said('Serve it'),
+      goesBy,
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-2' }, refused: true },
+      // Only one that ended is cleared.
+      { call: 'ClearBackground', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'StopBackground', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' }, refused: true },
+      { call: 'StopBackground', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'StopBackground', with: { threadId: 'thr_missing', id: 'bg-1' } },
+    ],
+  },
+  {
+    name: 'a coordinator’s conversation forgotten, with its session, and with what waits for the next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Good morning.' }]] },
+    steps: [
+      ...opened,
+      // Nothing said, there is nothing to forget.
+      { call: 'ForgetConversation', with: { threadId: coordinator } },
+      said('What are amounts in?'),
+      goesBy,
+      { call: 'ForgetConversation', with: { threadId: coordinator } },
+      said('Hello'),
+      goesBy,
+      { call: 'ForgetConversation', with: { threadId: '$listed.projects.0.coordinatorThreadId' }, refused: true },
+      { call: 'ForgetConversation', with: { threadId: 'thr_missing' }, refused: true },
+    ],
+  },
+  {
     // With no turns written, the fake plays the scenario its prompt names.
     name: 'what a coordinator asks the person, answered as it waits, and once it has gone',
     seed: 'opened',

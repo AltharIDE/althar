@@ -13,6 +13,7 @@ mod goals;
 mod going_wrong;
 mod hand_overs;
 mod here;
+mod left_commands;
 mod life;
 mod may_run;
 mod meanwhile;

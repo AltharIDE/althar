@@ -59,6 +59,9 @@
     "packages/runtime/tests/kit/machine/spawnerFallback.test.ts": {
       "none": "It tests the Node worker thread the TypeScript's runner is, and starting on the runtime's own thread where one can't be made; the Rust starts every command on threads of its own, and has no fallback to hold."
     },
+    "packages/runtime/tests/kit/machine/ports.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/machine/ports.rs"]
+    },
     "packages/runtime/tests/kit/machine/processReader.test.ts": {
       "rust": ["apps/runtime/crates/kit/tests/machine/reader.rs"],
       "none": "Building the C reader with Xcode's compiler at first use is gone: the Rust reads libproc itself."
@@ -781,7 +784,8 @@
       "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
-      "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/coordinator/tests/live/forgetting.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/keeps.ts", "packages/runtime-conformance/scenarios/turns.ts"]
     },
     "packages/runtime/tests/sessions/briefs/briefVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
@@ -1095,9 +1099,12 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/starts.json"]
     },
     "packages/runtime/tests/workspace/launches/leftRunning.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/launches.rs", "apps/runtime/crates/sessions/tests/starts.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json", "apps/runtime/crates/sessions/tests/vectors/starts.json"],
-      "owed": "What is read of what a run printed is held; what an agent leaves running, how it is shown and whether it is still at work come with sessions (R3)."
+      "rust": [
+        "apps/runtime/crates/place/tests/launches.rs",
+        "apps/runtime/crates/sessions/tests/starts.rs",
+        "apps/runtime/crates/sessions/tests/live/left_commands.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json", "apps/runtime/crates/sessions/tests/vectors/starts.json"]
     },
     "packages/runtime/tests/sessions/stalls/stallVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
@@ -1861,10 +1868,11 @@
         "apps/runtime/crates/sessions/tests/live/turns.rs",
         "apps/runtime/crates/sessions/tests/live/ways_out.rs",
         "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
-        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/sessions/tests/live/left_commands.rs"
       ],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/leads.ts"],
-      "owed": "A turn, what waits for the next, a stop, a permission, a question, and a lead changed or handed on are held, on a project’s coordinator as a process too. The servers a lead leaves running, found by their port, and the limits of several accounts come with the runs (R3, R4)."
+      "owed": "A turn, what waits for the next, a stop, a permission, a question, a lead changed or handed on, and what an agent leaves running are held, on a project’s coordinator as a process too. The limits of several accounts come with the runs (R3, R4)."
     },
     "packages/runtime/tests/sessions/sessionEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/sessions/tests/live/ways_out.rs"]

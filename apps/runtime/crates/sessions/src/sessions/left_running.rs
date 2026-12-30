@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use althar_kit::js::{patterns, slice_last};
+use althar_kit::machine::ports::local_address;
 use althar_record::json::Json;
 use althar_rt_store::live::LeftShown;
 use althar_rt_store::tools::calls::command_in;
@@ -25,8 +26,10 @@ pub struct LeftRunning {
     pub output_path: Option<String>,
     /// The end of what it printed on its tool call, where the agent streams it there (Codex).
     pub printed: String,
-    /// Where it answers, as its output said: `http://localhost:5173/`.
+    /// Where it answers, as its output said or a port of its own is: `http://localhost:5173/`.
     pub url: Option<String>,
+    /// `url` was worked out from a port, not said by its output: its output, once it says, replaces it.
+    pub inferred: bool,
     pub started_at: String,
     /// It ended by itself: when, and its exit code where its output says.
     pub ended: Option<LeftEnded>,
@@ -117,6 +120,18 @@ pub fn serving_at(output: &str) -> Option<String> {
     Some(TRAILING.replace_all(&opened, ""))
 }
 
+/// Where one answers, given what it printed and the port found for it, if any, and whether that was worked out from the
+/// port: what it printed is authoritative and replaces an address worked out from a port; a port only gives one where it has
+/// none. None where nothing changes.
+pub fn address_of(left: &LeftRunning, printed: &str, port: Option<u16>) -> Option<(String, bool)> {
+    match serving_at(printed) {
+        Some(said) if left.url.as_ref() == Some(&said) && !left.inferred => None,
+        Some(said) => Some((said, false)),
+        None if left.url.is_none() => Some((local_address(port?), true)),
+        None => None,
+    }
+}
+
 /// How a command ended, where its output says, as Claude Code writes it at the end.
 pub fn exit_code_in(output: &str) -> Option<i64> {
     let [_, code] = EXITED.exec::<2>(output)?;
@@ -161,4 +176,50 @@ pub fn command_of_call(call: Option<&Json>, name: &str) -> String {
         .and_then(command_in)
         .or_else(title)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAID: &str = "VITE ready\n  ➜  Local:   http://localhost:5173/\n";
+
+    fn at(url: &str, inferred: bool) -> LeftRunning {
+        LeftRunning {
+            url: (!url.is_empty()).then(|| url.to_owned()),
+            inferred,
+            ..LeftRunning::default()
+        }
+    }
+
+    fn found(url: &str, inferred: bool) -> Option<(String, bool)> {
+        Some((url.to_owned(), inferred))
+    }
+
+    #[test]
+    fn takes_a_ports_address_only_where_it_has_none_and_marks_it_as_worked_out() {
+        let none = at("", false);
+        let of_port = found("http://localhost:3000/", true);
+        assert_eq!(address_of(&none, "", Some(3000)), of_port);
+        assert_eq!(address_of(&none, "", None), None);
+        let has = at("http://localhost:3000/", true);
+        assert_eq!(address_of(&has, "", Some(4000)), None);
+    }
+
+    #[test]
+    fn lets_what_it_prints_replace_the_address_worked_out_even_late() {
+        let said = found("http://localhost:5173/", false);
+        let worked_out = at("http://localhost:3000/", true);
+        assert_eq!(address_of(&worked_out, SAID, None), said);
+        assert_eq!(address_of(&at("", false), SAID, Some(3000)), said);
+        // The same address, now said.
+        let same = at("http://localhost:5173/", true);
+        assert_eq!(address_of(&same, SAID, None), said);
+    }
+
+    #[test]
+    fn has_nothing_to_change_once_its_output_has_said_it() {
+        let has = at("http://localhost:5173/", false);
+        assert_eq!(address_of(&has, SAID, Some(3000)), None);
+    }
 }

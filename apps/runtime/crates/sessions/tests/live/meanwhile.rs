@@ -24,7 +24,7 @@ const TURNS: &str = "SELECT state FROM turn_deliveries ORDER BY rowid";
 const YOU: Option<TurnStopper> = Some(TurnStopper::Person);
 
 /// Has a process stand still, or go on.
-fn signal(pid: u32, signal: &str) {
+pub fn signal(pid: u32, signal: &str) {
     let said = std::process::Command::new("kill")
         .args([signal, &pid.to_string()])
         .status();

@@ -1096,7 +1096,7 @@ const playTurn = async (
     /** Sends a session update of its own, such as a tool call. */
     readonly update: (update: Record<string, unknown>) => Promise<void>
     /** Leaves `bun dev` running in the background, as Claude Code does. */
-    readonly serve: () => Promise<void>
+    readonly serve: (as: true | 'quietly' | 'exits' | 'apart') => Promise<void>
     /** Asks permission for a tool call: the option chosen, or `cancelled` or `withdrawn`. */
     readonly ask: (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => Promise<string>
   },
@@ -1194,7 +1194,7 @@ const playTurn = async (
         await script.waits?.(false)
         if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
         for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
-      } else if ('serve' in act) await aloud.serve()
+      } else if ('serve' in act) await aloud.serve(act.serve)
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
       else if ('end' in act) return { stopReason: act.end }
@@ -2372,7 +2372,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
               () => undefined,
               () => undefined,
             ),
-          serve: () => leaveRunning(params.sessionId, session, client, 'claude'),
+          serve: (as) =>
+            leaveRunning(params.sessionId, session, client, 'claude', {
+              quiet: as === 'quietly',
+              exits: as === 'exits',
+              apart: as === 'apart',
+            }),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
       // What Althar answered each call it plays from its markers, kept where the test has a script.
