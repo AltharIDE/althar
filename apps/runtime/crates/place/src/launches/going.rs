@@ -1,24 +1,32 @@
-//! What the runs, and the setups they wait for, are told as what they run for goes ([`Going`]): they stop with their project
-//! and their task, and before the folders they run from do. Agents and terminals are others' to stop.
+//! What the runs, the setups they wait for and the person's terminals are told as what they run for goes ([`Going`]): they
+//! stop with their project, and before the folders they run from do. A task that settles stops its runs alone: a terminal
+//! is the person's own, and goes on for as long as its folder is there. Agents are others' to stop.
 
 use std::collections::HashSet;
 
 use futures_util::future::BoxFuture;
 
 use super::Launches;
+use super::terminals::Terminals;
 use crate::going::{Going, NothingGoes, Quiet};
 
-/// The runs, as what a project's, a task's or a folder's going stops.
-pub struct LaunchesGo(pub Launches);
+/// The runs and the terminals, as what a project's, a task's or a folder's going stops.
+pub struct LaunchesGo {
+    pub launches: Launches,
+    pub terminals: Terminals,
+}
 
 impl Going for LaunchesGo {
     fn project_removed(&self, project_id: String, _: Vec<String>) -> BoxFuture<'static, ()> {
-        let launches = self.0.clone();
-        Box::pin(async move { launches.over(&project_id, None).await })
+        let (launches, terminals) = (self.launches.clone(), self.terminals.clone());
+        Box::pin(async move {
+            launches.over(&project_id, None).await;
+            terminals.close_all(&project_id, None).await;
+        })
     }
 
     fn task_settled(&self, project_id: String, task_id: String, _: bool) -> BoxFuture<'static, ()> {
-        let launches = self.0.clone();
+        let launches = self.launches.clone();
         Box::pin(async move { launches.over(&project_id, Some(&task_id)).await })
     }
 
@@ -35,7 +43,7 @@ impl Going for LaunchesGo {
     }
 
     fn runs_from(&self, task_id: &str, settled_at: &str) -> bool {
-        self.0.using(task_id, settled_at)
+        self.launches.using(task_id, settled_at)
     }
 
     fn keep_quiet(&self, task_id: String) -> BoxFuture<'static, Option<Quiet>> {
@@ -45,12 +53,15 @@ impl Going for LaunchesGo {
     /// Without waiting for one that starts, as its removal holds the task's folders, which a start waits for with its place
     /// held: none is on its way, as `runs_from` was asked under the same hold.
     fn folders_go(&self, project_id: String, task_id: String) -> BoxFuture<'static, ()> {
-        let launches = self.0.clone();
-        Box::pin(async move { launches.stop_those(&project_id, Some(&task_id)).await })
+        let (launches, terminals) = (self.launches.clone(), self.terminals.clone());
+        Box::pin(async move {
+            launches.stop_those(&project_id, Some(&task_id)).await;
+            terminals.close_all(&project_id, Some(&task_id)).await;
+        })
     }
 
     fn folders_gone(&self, task_id: String) -> BoxFuture<'static, ()> {
-        let launches = self.0.clone();
+        let launches = self.launches.clone();
         Box::pin(async move { launches.folders_gone(Some(task_id)).await })
     }
 }

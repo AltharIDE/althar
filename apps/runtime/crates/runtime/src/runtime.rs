@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
@@ -19,6 +20,7 @@ use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
+use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
@@ -350,8 +352,18 @@ impl Runtime {
             scope: scope.child(),
         })
         .await;
+        let terminals = Terminals::begin(terminals::Parts {
+            places: Arc::new(launches.clone()),
+            opens: Arc::new(Computers),
+            env: Variables::of_this_process(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let going: Arc<dyn Going> = Arc::new(AllGo {
-            launches: LaunchesGo(launches.clone()),
+            launches: LaunchesGo {
+                launches: launches.clone(),
+                terminals: terminals.clone(),
+            },
             sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
         });
         let local = Arc::new(Local::new(local::Parts {
@@ -458,6 +470,7 @@ impl Runtime {
             folders,
             going,
             launches,
+            terminals,
             previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
             after_open,

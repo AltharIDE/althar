@@ -9,7 +9,6 @@
     "ApplyIssueChanges",
     "ApplyPreset",
     "AttachPullRequest",
-    "AttachTerminal",
     "BeginApproval",
     "BringIn",
     "CancelCloudDeletion",
@@ -23,7 +22,6 @@
     "ChangeTeam",
     "ClearBackground",
     "CloneRepository",
-    "CloseTerminal",
     "ConfirmApprover",
     "ConfirmCloudIdentity",
     "CountTableRows",
@@ -67,7 +65,6 @@
     "ListArtifactsDrawing",
     "ListEditors",
     "ListProjectWorkers",
-    "ListTerminals",
     "LookElsewhere",
     "LookForConflicts",
     "MakeAutomation",
@@ -77,7 +74,6 @@
     "NewRelayKey",
     "OpenCode",
     "OpenInEditor",
-    "OpenTerminal",
     "PauseAutomation",
     "PlacePlan",
     "PostReviewDraft",
@@ -99,7 +95,6 @@
     "RemoveCloudPicture",
     "RemoveWorker",
     "ReportUnreached",
-    "ResizeTerminal",
     "ResolveConflictsNow",
     "ResumeTask",
     "RevokeApprover",
@@ -147,7 +142,6 @@
     "UnlinkCloudProvider",
     "UpdateWorker",
     "WatchAttention",
-    "WorkToward",
-    "WriteTerminal"
+    "WorkToward"
   ]
 }

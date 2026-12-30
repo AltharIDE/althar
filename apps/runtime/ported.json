@@ -1676,6 +1676,15 @@
       "rust": ["apps/runtime/crates/place/tests/launches.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json"]
     },
+    "packages/runtime/tests/workspace/launches/terminals.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/terminal.rs",
+        "apps/runtime/crates/place/tests/terminals.rs",
+        "apps/runtime/crates/runtime/tests/runs.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/terminals.ts"],
+      "owed": "A terminal in a task’s folder on its worker comes with the workers; it is refused until then."
+    },
     "packages/runtime/tests/workspace/launches/launchPlaces.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"],
@@ -1984,7 +1993,7 @@
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/setups.ts"],
-      "owed": "One run as a folder goes, or is moved to Local, with its setup still under way or Althar stopping meanwhile, and what is said of it are held; a change dropped or put together, a terminal’s and a lead’s stack, one a worker ran and one a lead records come with those."
+      "owed": "One run as a folder goes, or is moved to Local, with its setup still under way or Althar stopping meanwhile, and what is said of it are held; a terminal is told the stack; a change dropped or put together, a lead’s stack, one a worker ran and one a lead records come with those."
     },
     "packages/runtime/tests/workspace/launches/keptRuns.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/setups/main.rs", "apps/runtime/crates/place/tests/setups/words.rs"],
