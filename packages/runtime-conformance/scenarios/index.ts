@@ -35,6 +35,7 @@ import { settings } from './settings'
 import { shipping } from './shipping'
 import { stacks } from './stacks'
 import { steps } from './steps'
+import { stopping } from './stopping'
 import { tasks } from './tasks'
 import { terminals } from './terminals'
 import { tools } from './tools'
@@ -73,6 +74,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...finishing,
   ...handing,
   ...outside,
+  ...stopping,
   ...turns,
   ...leads,
   ...runs,
