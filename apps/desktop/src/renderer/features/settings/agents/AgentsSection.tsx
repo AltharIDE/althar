@@ -2,7 +2,16 @@ import { type ComponentProps, type ReactNode, useState } from 'react'
 
 import { type AgentStatus, isAgentDefault } from '@althar/contracts'
 import { Button, Problem, Switch } from '@althar/ui/primitives'
-import { AgentInstall, SettingDrill, SettingGroup, SettingItem, SettingItems, SettingNote } from '@althar/ui/setup'
+import {
+  AgentInstall,
+  SettingDrill,
+  SettingGroup,
+  SettingItem,
+  SettingItems,
+  SettingList,
+  SettingNote,
+  SettingSwitch,
+} from '@althar/ui/setup'
 import { words } from '@althar/words'
 
 import { canCall } from '../../../data/client'
@@ -23,6 +32,7 @@ type AccountSignInModel = ComponentProps<typeof AgentAccounts>['signIn']
 import { AgentsToInstall, markOf, present } from './AgentsToInstall'
 import { ModelsView } from './ModelsView'
 import { OwnSetupSection } from './ToolSections'
+import { useAgentTelemetry } from './useAgentTelemetry'
 
 /*
  * Settings › Agents: the agents of the workspace the window is on, a module each, as Computers lists its computers: its mark,
@@ -35,6 +45,7 @@ import { OwnSetupSection } from './ToolSections'
  */
 
 export const text = words.app.settings.agentsSection
+const telemetryText = words.app.settings.agentTelemetry
 
 /**
  * Which agent is open, kept by the page so a sign-in lasts from one section to another: the one the person was sent here
@@ -244,6 +255,7 @@ export function AgentsSection({
           })}
         </SettingItems>
       )}
+      <Telemetry />
       {/* Where the workspace doesn't show its catalog to this window, More agents is only those to install, here. */}
       {!canCall(client, 'GetAgentCatalog') && (
         <AgentsToInstall start={start} onOpen={onOpen}>
@@ -251,5 +263,27 @@ export function AgentsSection({
         </AgentsToInstall>
       )}
     </>
+  )
+}
+
+/** Whether the agents may send their makers telemetry, one switch for them all; while it is off, those Althar can't stop are named. */
+function Telemetry() {
+  const telemetry = useAgentTelemetry()
+  if (telemetry === null) return null
+  const on = telemetry.on && !telemetry.held
+  return (
+    <SettingGroup title={telemetryText.title}>
+      <SettingList>
+        <SettingSwitch
+          title={telemetryText.send}
+          note={telemetry.held ? telemetryText.doNotTrack : telemetryText.note}
+          checked={on}
+          onChange={telemetry.set}
+          disabled={telemetry.held}
+        />
+      </SettingList>
+      {!on && telemetry.noKnownWay.length > 0 && <p className={s.quiet}>{telemetryText.noKnownWay(telemetry.noKnownWay)}</p>}
+      {telemetry.failed && <Problem className={s.failed}>{settingsText.failed}</Problem>}
+    </SettingGroup>
   )
 }

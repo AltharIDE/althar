@@ -1999,6 +1999,42 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(count.getAttribute('aria-valuenow')).toBe('4'))
   })
 
+  it('lets agents send telemetry only once the person turns it on, and names those it can’t turn it off for while it is off', async () => {
+    const { client } = fakeClient()
+    const { getSettings } = client
+    const settings = await getSettings()
+    let telemetry = { on: false, held: false, noKnownWay: ['Antigravity', 'Kiro'] }
+    vi.mocked(client.getSettings).mockImplementation(async () => ({ ...settings, agentTelemetry: telemetry }))
+    vi.mocked(client.setAgentTelemetry).mockImplementation(async ({ on }) => void (telemetry = { ...telemetry, on }))
+    withServices(<Settings />, client)
+    const sends = await screen.findByRole('switch', { name: 'Let agents send usage data to their makers' })
+    expect(sends.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText('Althar can’t turn it off for Antigravity and Kiro.')).toBeTruthy()
+    await userEvent.click(sends)
+    expect(client.setAgentTelemetry).toHaveBeenLastCalledWith({ on: true })
+    await waitFor(() => expect(sends.getAttribute('aria-checked')).toBe('true'))
+    expect(screen.queryByText(/Althar can’t turn it off/)).toBeNull()
+    vi.mocked(client.setAgentTelemetry).mockRejectedValue(new Error('disk full'))
+    await userEvent.click(sends)
+    expect(await alert()).toBe('That couldn’t be kept. Try again.')
+    await waitFor(() => expect(sends.getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('holds the agents’ telemetry off while DO_NOT_TRACK is set, whatever was chosen, and shows no switch where the workspace has none', async () => {
+    const settings = await fakeClient().client.getSettings()
+    const held = { ...settings, agentTelemetry: { on: true, held: true, noKnownWay: [] } }
+    const { unmount } = withServices(<Settings />, fakeClient({ getSettings: vi.fn(async () => held) }).client)
+    const sends = await screen.findByRole('switch', { name: 'Let agents send usage data to their makers' })
+    expect(sends.getAttribute('aria-checked')).toBe('false')
+    expect(sends).toHaveProperty('disabled', true)
+    expect(screen.getByText('Off while DO_NOT_TRACK is set.')).toBeTruthy()
+    unmount()
+    const { agentTelemetry: _none, ...older } = settings
+    withServices(<Settings />, fakeClient({ getSettings: vi.fn(async () => older) }).client)
+    await screen.findByRole('list', { name: 'Agents' })
+    expect(screen.queryByRole('switch', { name: /usage data/ })).toBeNull()
+  })
+
   it('posts the team’s reviews without asking only once the person turns it on, and says when that can’t be kept', async () => {
     const { client } = fakeClient()
     withServices(<Settings at="pull-requests" />, client)

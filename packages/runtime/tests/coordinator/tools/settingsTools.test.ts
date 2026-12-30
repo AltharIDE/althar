@@ -24,6 +24,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { AgentTelemetry } from '../../../src/store/instance/agentTelemetry'
 import { SCREEN_CHANGES, SettingsTools } from '../../../src/coordinator/tools/settingsTools'
 import { shipRouteSetting } from '../../../src/workflow/runs/shipRoute'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
@@ -281,6 +282,15 @@ describe('settings, for the coordinator and leads', () => {
         yield* sql<{ words: string | null }>`SELECT words FROM setting_changes WHERE state = 'done' ORDER BY created_at DESC LIMIT 1`,
         [{ words: null }],
       )
+
+      // The agents' telemetry is the person's to turn on; off again, it tightens, and goes at once.
+      const telemetry = yield* AgentTelemetry
+      const sending = (on: boolean) => callTool(lead, 'change_settings', { section: 'althar/agents', change: { telemetry: on } })
+      assert.match(yield* sending(true), /loosens what asks \(Agents’ telemetry\).*waits for them on a card/)
+      assert.isFalse(telemetry.on())
+      yield* telemetry.set(true)
+      assert.match(yield* sending(false), /^Changed Agents/)
+      assert.isFalse(telemetry.on())
 
       // With the person's own message in the turn, it goes, and the line quotes them.
       yield* turn(coordinator, 'Turn on posting the team’s reviews without asking', true)

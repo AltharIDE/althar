@@ -155,7 +155,10 @@ setTimeout(() => { process.stdout.write(Buffer.from([0x99, 0x73])); process.exit
       (said) => answersIn(said).length === 1,
       { QUIET: 'yes' },
     )
-    expect(answersIn(printed)[0]).toMatchObject({ asked: 'hello', argv: ['--host', '/device/bin/codex', 'app-server'] })
+    expect(answersIn(printed)[0]).toMatchObject({
+      asked: 'hello',
+      argv: ['--host', '/device/bin/codex', '-c', 'analytics.enabled=false', 'app-server'],
+    })
     expect(outs).toHaveLength(1)
     expect(outs[0]).toMatchObject({ command: '/device/bin/codex', quiet: 'yes' })
     expect(outs[0]?.cwd?.startsWith(join(under, 'setup-check-'))).toBe(true)

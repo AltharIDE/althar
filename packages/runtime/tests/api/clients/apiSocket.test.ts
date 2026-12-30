@@ -339,6 +339,8 @@ describe('the authenticated private API', () => {
       // Letting team reviews post themselves, with no press of the person's, is their word.
       assert.strictEqual(yield* refused(api.SetPostTeamReviews({ commandId: commandId(), on: true })), 'PersonRequired')
       assert.notInclude(calls, 'SetPostTeamReviews')
+      // So is what their agents send their makers.
+      assert.strictEqual(yield* refused(api.SetAgentTelemetry({ commandId: commandId(), on: true })), 'PersonRequired')
       const settings = yield* api.GetSettings({})
       assert.strictEqual(settings.agentsAtOnce.count, 3)
       assert.isFalse(settings.postTeamReviews)

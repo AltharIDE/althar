@@ -6,13 +6,15 @@ import { delimiter, join } from 'node:path'
 import { available, type Fetch, type Product, type ProductInfo } from '@althar/connectors'
 import {
   adapterNode,
-  agents,
   type AgentDefinition,
+  agentsSending,
   inFlatpakSandbox,
+  type LaunchSpec,
   type SessionOptions,
   nativeAgent,
   type NativeProvider,
   type Transport,
+  withoutTelemetry,
 } from '@althar/provider-adapters'
 import { Context, type Duration, Effect, Layer } from 'effect'
 import { SecureRandom } from 'effect/crypto'
@@ -549,17 +551,19 @@ export class Agents extends Context.Service<
 
   /**
    * The registry's agents, each as `located` points its commands: at the person's own, or the copy Althar downloaded. What each
-   * process writes to stderr goes to `stderr`, where it is given.
+   * process writes to stderr goes to `stderr`, where it is given. `sends` says whether the person turned the agents'
+   * telemetry on (store/instance/agentTelemetry.ts), asked at each start: it is off unless something says so.
    */
   static readonly fromRegistry = (
     located: (definition: AgentDefinition) => AgentDefinition = (definition) => definition,
     stderr?: AgentStderr,
     nativeCopilot?: (accountId: string) => NativeProvider,
-    definitions: ReadonlyArray<AgentDefinition> = Object.values(agents),
+    definitions?: ReadonlyArray<AgentDefinition>,
+    sends: () => boolean = () => false,
   ) => {
     let signedOut: string | undefined
     return Agents.from(
-      definitions.map(located).map((definition) => ({
+      (definitions ?? Object.values(agentsSending(sends))).map(located).map((definition) => ({
         definition,
         transport: (cwd: string, env: Readonly<Record<string, string>> = {}, options: SessionOptions = {}) => {
           if (options.untrusted === true) signedOut ??= mkdtempSync(join(tmpdir(), 'althar-no-sign-in-'))
@@ -600,21 +604,25 @@ export class Agents extends Context.Service<
           const via = definition.skills?.via
           const skills =
             options.skills !== undefined && via?.kind === 'env' ? via.env(options.skills, { ...spec.env, ...own, ...held }) : {}
+          const { telemetry } = definition.strategy
+          const starts: LaunchSpec = {
+            ...spec,
+            env: {
+              ...(telemetry.kind === 'switched' ? telemetry.kept?.({ env: { ...process.env, ...env }, homeDir: homedir() }) : {}),
+              ...spec.env,
+              ...agentGit,
+              ...(signedOut !== undefined && options.untrusted === true ? withoutSignIns(signedOut) : {}),
+              ...own,
+              ...held,
+              ...skills,
+              ...definition.sessionEnv?.({ ...spec.env, ...own, ...held, ...skills }, options),
+              ...env,
+            },
+          }
           return {
             _tag: 'Process' as const,
-            spec: {
-              ...spec,
-              env: {
-                ...spec.env,
-                ...agentGit,
-                ...(signedOut !== undefined && options.untrusted === true ? withoutSignIns(signedOut) : {}),
-                ...own,
-                ...held,
-                ...skills,
-                ...definition.sessionEnv?.({ ...spec.env, ...own, ...held, ...skills }, options),
-                ...env,
-              },
-            },
+            // Again over what was put together, as a session may be given a whole `CODEX_CONFIG` of its own.
+            spec: sends() ? starts : withoutTelemetry(telemetry, starts),
             cwd,
             ...(stderr === undefined
               ? {}

@@ -14,6 +14,7 @@ import { compatibilityAgentMain } from '@althar/provider-adapters/testing'
 import { connect, externalDefinition } from '@althar/provider-adapters'
 
 import { AgentCatalog } from '../../../src/agents/installs/agentCatalog'
+import { AgentTelemetry } from '../../../src/store/instance/agentTelemetry'
 import { Agents } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
 import { Models } from '../../../src/agents/models/models'
@@ -100,7 +101,7 @@ describe('the person’s saved ACP connections', () => {
       const catalog = yield* AgentCatalog
       const agents = yield* Agents
       const sql = yield* SqlClient.SqlClient
-      const spec = { ...connection(), command: 'bun', args: [compatibilityAgentMain] }
+      const spec = { ...connection(), command: 'bun', args: [compatibilityAgentMain], registryId: 'goose' }
       yield* catalog.save(spec)
       yield* catalog.check(spec.id)
       const result = yield* until(catalog.read(), (state) => state.connections[0]?.state !== 'checking')
@@ -112,6 +113,14 @@ describe('the person’s saved ACP connections', () => {
       )
       const transport = (yield* agents.get(spec.id)).transport(tmpdir())
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')
+      // Its telemetry is off until the person turns their agents' on, from its next start (Goose's own variable here).
+      const quiet = Effect.map(agents.get(spec.id), (entry) => {
+        const started = entry.transport(tmpdir())
+        return started._tag === 'Process' && started.spec.env?.GOOSE_TELEMETRY_OFF === '1'
+      })
+      assert.isTrue(yield* quiet)
+      yield* (yield* AgentTelemetry).set(true)
+      assert.isFalse(yield* quiet)
       const [process] = yield* sql<{
         pid: number | null
         state: string

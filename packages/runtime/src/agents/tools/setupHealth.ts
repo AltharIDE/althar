@@ -781,7 +781,7 @@ const CLAUDE_ARGS = [
   '--settings',
   JSON.stringify({ disableAllHooks: true }),
 ]
-const CLAUDE_ENV = { DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
+const CLAUDE_ENV = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
 
 const askClaude = async (converse: Converse): Promise<Omit<ClaudeHeard, 'at'> | undefined> => {
   // Once both answers have come whole, each on a line of its own: never on a request's id alone, which may come in a piece.

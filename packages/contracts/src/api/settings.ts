@@ -148,6 +148,17 @@ export const NEW_PROJECT_DEFAULTS: NewProjectDefaults = {
 export const SealStyle = Schema.Literals(['ring', 'wax', 'colophon'])
 export type SealStyle = typeof SealStyle.Type
 
+/** Whether the agents Althar starts may send their makers telemetry, error reports and surveys. */
+export const AgentTelemetrySetting = Schema.Struct({
+  /** Off unless the person turns it on: every agent at once. */
+  on: Schema.Boolean,
+  /** `DO_NOT_TRACK` is set where the workspace runs, which keeps it off whatever `on` says. */
+  held: Schema.Boolean,
+  /** The agents here whose telemetry Althar knows no way to turn off, by name. */
+  noKnownWay: Schema.Array(Schema.String),
+})
+export type AgentTelemetrySetting = typeof AgentTelemetrySetting.Type
+
 /** The person's settings for the app as a whole. */
 export const AppSettings = Schema.Struct({
   plansAndReviews: PlansAndReviews,
@@ -169,6 +180,8 @@ export const AppSettings = Schema.Struct({
   automationsPaused: Schema.Boolean,
   /** When finished tasks' folders go: `smart` unless the person chose otherwise. */
   folderWait: FolderWait,
+  /** Whether the agents may send their makers telemetry, where the workspace says; absent from one older than the switch. */
+  agentTelemetry: Schema.optional(AgentTelemetrySetting),
 })
 export type AppSettings = typeof AppSettings.Type
 
@@ -218,6 +231,11 @@ export const SettingsApi = RpcGroup.make(
    * person's own window's: on, a review posts with no press of theirs, which is their word.
    */
   command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void),
+  /**
+   * Whether the agents Althar starts may send their makers telemetry, error reports and surveys, from each one's next
+   * start; off unless turned on. The person's own window's, as on it is their consent.
+   */
+  command('SetAgentTelemetry', { on: Schema.Boolean }, Schema.Void),
   /** What "Run it" on code from outside the team does without asking: ask each time, run safely, or trust it fully. */
   command('SetRunOutside', { to: Schema.Literals(['ask', 'safe', 'full']) }, Schema.Void, { socket: true }),
   /** What sending a message does while an agent is mid-turn: queue it, or steer the agent with it at once. */

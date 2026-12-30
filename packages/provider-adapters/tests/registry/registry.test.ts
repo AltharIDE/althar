@@ -117,7 +117,7 @@ describe('the agent registry', () => {
     const spec = agents.antigravity.launch('/usr/bin/node')
     assert.strictEqual(spec.command, agyServer())
     assert.deepStrictEqual(spec.args, process.platform === 'linux' ? ['--uid='] : [])
-    assert.deepStrictEqual(spec.env, { AGY_ACP_FORCE_FILE_STORAGE: '1', PYTHONUNBUFFERED: '1', BROWSER: agyBrowser() })
+    assert.deepStrictEqual(spec.env, { DO_NOT_TRACK: '1', AGY_ACP_FORCE_FILE_STORAGE: '1', PYTHONUNBUFFERED: '1', BROWSER: agyBrowser() })
     assert.isTrue(spec.privateTemp)
     // Every role in the mode that asks, and what it asks the person never answered by the rules.
     assert.deepStrictEqual(agents.antigravity.modes, { ask: 'default', readOnly: null, reader: 'default' })

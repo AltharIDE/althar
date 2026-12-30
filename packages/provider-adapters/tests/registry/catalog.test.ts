@@ -87,7 +87,7 @@ describe('external ACP connections', () => {
   }
   it('preserves the held configuration and never grants account isolation, a permission judge or implicit scopes', () => {
     const agent = externalDefinition(connection)
-    expect(agent.launch('node')).toEqual({ command: '/tools/example', args: ['acp'] })
+    expect(agent.launch('node')).toEqual({ command: '/tools/example', args: ['acp'], env: { DO_NOT_TRACK: '1' } })
     expect(agent.modes).toEqual({ ask: 'ask', readOnly: 'read', reader: 'read' })
     expect(agent.options).toEqual({ mode: 'approval', model: 'model', effort: 'effort', held: { allow_all: 'false' } })
     expect(agent.home.accounts).toBe('one')

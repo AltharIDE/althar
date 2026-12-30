@@ -249,7 +249,7 @@ export const definition = (
   ownHelpers: { off: true, how: 'nothing of its own', kept: 'none' },
   // Where agents differ, as the registry's agent of the same id says it, so the runtime takes each one's ways as it would
   // that agent's; an id the registry hasn't has none.
-  strategy: registry[id as AgentId]?.strategy ?? PLAIN_STRATEGY,
+  strategy: registry[id as AgentId]?.strategy ?? { ...PLAIN_STRATEGY, telemetry: { kind: 'none_sent', how: 'a fake sends nothing' } },
 })
 
 /**

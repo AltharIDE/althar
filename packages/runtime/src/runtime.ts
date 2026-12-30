@@ -29,6 +29,7 @@ import {
 import { Connections } from './connections/connections'
 import { Connectivity } from './connections/connectivity'
 import { Installs, type InstallsOptions } from './agents/installs/installs'
+import { AgentTelemetry } from './store/instance/agentTelemetry'
 import { Instance } from './store/instance/instance'
 import { IssueChanges } from './workflow/tasks/issueChanges'
 import { Helpers } from './coordinator/helpers'
@@ -131,18 +132,21 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
  * outside review still loads none of the repository's config or hooks and uses git's untrusted-copy settings
  * (`readingUntrusted`).
  */
-const registry = (stderr?: AgentStderr): Layer.Layer<Agents, never, Installs | Copilot> =>
+const registry = (stderr?: AgentStderr): Layer.Layer<Agents, never, Installs | Copilot | AgentTelemetry> =>
   Layer.effect(
     Agents,
     Effect.gen(function* () {
       const installs = yield* Installs
       const copilot = yield* Copilot
+      const telemetry = yield* AgentTelemetry
       // In a Flatpak a bundled copy lives inside the app's sandbox: the sign-in
       // line the person runs names the app that carries it (`usingLocated`).
       return Agents.fromRegistry(
         (definition) => usingLocated(definition, () => installs.locate(definition), process.env.FLATPAK_ID),
         stderr,
         (accountId) => copilot.provider(accountId),
+        undefined,
+        telemetry.sends,
       )
     }),
   )
@@ -203,6 +207,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.provideMerge(store),
     Layer.provideMerge(Layer.succeed(RuntimeConfig, options)),
     Layer.provideMerge(options.agents ?? registry(options.agentStderr)),
+    // Whether the person turned the agents' telemetry on, asked at each start of one.
+    Layer.provideMerge(AgentTelemetry.layer.pipe(Layer.provide(store))),
     Layer.provideMerge(
       Copilot.layer({
         ...(copilotClientId ? { clientId: copilotClientId } : {}),

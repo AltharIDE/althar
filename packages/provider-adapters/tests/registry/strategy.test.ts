@@ -84,8 +84,8 @@ describe('each agent’s strategy', () => {
     assert.deepStrictEqual(agents.copilot.usage?.run('node'), {
       command: 'copilot',
       args: ['--headless', '--stdio', '--no-auto-update'],
-      env: { COPILOT_AUTO_UPDATE: 'false', COPILOT_DISABLE_LOGIN_SHELL_ENV: '1' },
-      inheritEnv: ['COPILOT_HOME', 'GH_HOST', 'COPILOT_GH_HOST'],
+      env: { COPILOT_AUTO_UPDATE: 'false', COPILOT_DISABLE_LOGIN_SHELL_ENV: '1', COPILOT_TELEMETRY_DISABLED: 'true' },
+      inheritEnv: ['COPILOT_HOME', 'GH_HOST', 'COPILOT_GH_HOST', 'COPILOT_TELEMETRY_DISABLED'],
     })
   })
 
@@ -123,7 +123,10 @@ describe('each agent’s strategy', () => {
       registryId: null,
       registryVersion: null,
     })
-    assert.deepStrictEqual(connected.strategy, PLAIN_STRATEGY)
+    assert.deepStrictEqual(connected.strategy, {
+      ...PLAIN_STRATEGY,
+      telemetry: { kind: 'no_known_way', how: 'an agent the person connected' },
+    })
   })
 
   it('is what the runtime asks for every agent the lint knows by its id, and the lint knows them all', async () => {

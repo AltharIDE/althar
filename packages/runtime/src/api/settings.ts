@@ -6,6 +6,9 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../workflow/tasks/automations'
+import { Installs, isInstalled } from '../agents/installs/installs'
+import { AgentTelemetry } from '../store/instance/agentTelemetry'
+import { Agents } from '../store/instance/config'
 import { Changes } from '../workflow/changes/changes'
 import { coAuthorLine, coAuthorOn, setCoAuthor } from '../connections/codeHosts/credit'
 import { plansAndReviewsOf, newProjectDefaultsOf, setPlansAndReviews, setNewProjectDefaults } from '../policy/plansAndReviews'
@@ -60,6 +63,9 @@ export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiK
     const busy = yield* Busy
     const automations = yield* Automations
     const settingsTools = yield* SettingsTools
+    const telemetry = yield* AgentTelemetry
+    const agents = yield* Agents
+    const installs = yield* Installs
     return {
       GetSettings: () =>
         api(
@@ -78,6 +84,13 @@ export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiK
               ...(shipRoute === undefined ? {} : { shipRoute }),
               automationsPaused: yield* automations.allPaused,
               folderWait: yield* cleanup.wait,
+              agentTelemetry: {
+                on: telemetry.on(),
+                held: telemetry.held,
+                noKnownWay: agents.list.flatMap(({ definition }) =>
+                  definition.strategy.telemetry.kind === 'no_known_way' && isInstalled(installs, definition) ? [definition.name] : [],
+                ),
+              },
               agentsAtOnce: {
                 count: atOnce.count,
                 own: atOnce.own,
@@ -116,6 +129,7 @@ export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiK
         api(settingLogged('newProjects')(setNewProjectDefaults(change))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetPostTeamReviews: ({ on }) =>
         api(settingLogged('postTeamReviews')(setPostTeamReviews(on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetAgentTelemetry: ({ on }) => api(settingLogged('agentTelemetry', 'after')(telemetry.set(on))),
       SetSendMidTurn: ({ to }) =>
         api(settingLogged('sendMidTurn')(setSendMidTurn(to))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetShipRoute: ({ route }) =>

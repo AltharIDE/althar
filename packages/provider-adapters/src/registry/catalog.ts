@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { z } from 'zod'
 
 import { type AgentDefinition, PLAIN_STRATEGY } from './registry'
+import { offByEnvironment, quietly, type Telemetry } from './telemetry'
 
 /** A connection chosen by the person. Commands are executable/argv pairs, never shell text. */
 export interface AcpConnection {
@@ -212,10 +213,25 @@ export const ACP_PROFILES = [
   },
 ] as const
 
+/**
+ * How the telemetry of the agents above is turned off, read from each one's documentation or source on 30 December 2026.
+ * Any other agent the person connects, and those here with none, has no known way: Cursor's is its account's privacy
+ * mode, and Gemini CLI's, Kiro's and Muse Code's are only in their settings files, which are the person's.
+ */
+const CONNECTED_TELEMETRY: Readonly<Record<string, Telemetry>> = {
+  goose: offByEnvironment({ GOOSE_TELEMETRY_OFF: '1' }),
+  'pi-acp': offByEnvironment({ PI_TELEMETRY: '0' }, { since: 'before 1.7.0, which took its reporting out' }),
+  cline: offByEnvironment({ CLINE_TELEMETRY_DISABLED: '1' }),
+  kilo: offByEnvironment({ KILO_TELEMETRY_LEVEL: 'off' }),
+  mastracode: offByEnvironment({ MASTRA_TELEMETRY_DISABLED: '1' }),
+  letta: offByEnvironment({ LETTA_CODE_TELEM: '0' }),
+  hermes: { kind: 'none_sent', how: 'its sending is off until its own config turns it on' },
+}
+
 /** External agents get no implicit permission grants, extra accounts, or permission-judge role. */
-export const externalDefinition = (connection: AcpConnection): AgentDefinition => {
+export const externalDefinition = (connection: AcpConnection, sends?: () => boolean): AgentDefinition => {
   const profile = ACP_PROFILES.find((one) => one.id === connection.registryId)
-  return {
+  const definition: AgentDefinition = {
     id: connection.id,
     name: connection.name,
     source: 'user_installed',
@@ -245,6 +261,10 @@ export const externalDefinition = (connection: AcpConnection): AgentDefinition =
       'One existing sign-in; sign in with the agent’s own tools.',
       'Althar-selected skills and permission judging are unavailable.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      telemetry: CONNECTED_TELEMETRY[connection.registryId ?? ''] ?? { kind: 'no_known_way', how: 'an agent the person connected' },
+    },
   }
+  return quietly(definition, sends)
 }
