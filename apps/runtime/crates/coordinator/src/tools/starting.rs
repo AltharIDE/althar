@@ -131,7 +131,10 @@ impl Planner {
             placing,
             by_lead,
         };
-        let started = planning.with_lock(&task_id, self.start_drafted(&access, &given, drafted));
+        let started = planning.with_lock(
+            &task_id,
+            Box::pin(self.start_drafted(&access, &given, drafted)),
+        );
         started.await.map(Answer::Text)
     }
 
@@ -201,7 +204,7 @@ impl Planner {
         let plan_id = match made {
             Some(made) => made.plan_id,
             None => {
-                let proposed = self.plans.propose_sparing(plan).await;
+                let proposed = Box::pin(self.plans.propose_sparing(plan)).await;
                 (proposed.map_err(|error| self.failed(error))?)
                     .map_err(|theirs| left_theirs(slug, theirs))?
             }
@@ -234,7 +237,7 @@ impl Planner {
             )),
             (false, None) => {
                 let by = &self.parts.instance.coordinator_id;
-                let started = self.plans.start_unless_theirs(&plan_id, by).await;
+                let started = Box::pin(self.plans.start_unless_theirs(&plan_id, by)).await;
                 // Held, or changed, by the person since it was proposed, it is theirs to start.
                 let Ok(started) = started.map_err(|error| self.failed(error))? else {
                     return Ok(held_now());
@@ -305,5 +308,5 @@ fn counting_down(slug: &str, placing: Option<&Placing>, problem: Option<String>)
 
 /// `start_task`.
 pub(super) async fn start_task(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.start_now(call).await
+    Box::pin(planning.get()?.start_now(call)).await
 }

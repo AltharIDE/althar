@@ -432,7 +432,7 @@ impl OutOfUsage {
                     }
                 };
             };
-            looping.round(looks).await;
+            looping.round(Box::pin(looks)).await;
             let woken = match next {
                 Some(at) if at <= self.now() => continue,
                 None => looping.take(&self.changed).await,

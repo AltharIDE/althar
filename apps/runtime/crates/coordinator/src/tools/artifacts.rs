@@ -70,7 +70,7 @@ impl Planner {
             lead,
             title,
         };
-        let drawing = planning.with_lock(&task_id, self.draws(&access, &given, drawn));
+        let drawing = planning.with_lock(&task_id, Box::pin(self.draws(&access, &given, drawn)));
         drawing.await.map(Answer::Text)
     }
 
@@ -113,12 +113,12 @@ impl Planner {
         let plan_id = match made {
             Some(made) => made.plan_id,
             None => {
-                let proposed = self.plans.propose_sparing(plan).await;
+                let proposed = Box::pin(self.plans.propose_sparing(plan)).await;
                 (proposed.map_err(|error| self.failed(error))?)
                     .map_err(|theirs| left_theirs(&title, theirs))?
             }
         };
-        let started = self.plans.start_unless_theirs(&plan_id, by).await;
+        let started = Box::pin(self.plans.start_unless_theirs(&plan_id, by)).await;
         if let Err(theirs) = started.map_err(|error| self.failed(error))? {
             return Ok(planned_already(&title, theirs.held, "its chat"));
         }
@@ -146,5 +146,5 @@ impl Planner {
 
 /// `start_artifact`.
 pub(super) async fn start_artifact(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.start_drawing(call).await
+    Box::pin(planning.get()?.start_drawing(call)).await
 }

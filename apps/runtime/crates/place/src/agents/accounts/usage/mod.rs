@@ -407,7 +407,8 @@ impl PlanUsage {
             self.retell().await;
             Ok(())
         };
-        self.opened(work).await
+        // Kept apart, so what waits on it stays small: a reading holds all it may ask of every source.
+        self.opened(Box::pin(work)).await
     }
 
     /// The windows an agent's sessions said of an account, from one event. A session never waits on it.

@@ -94,7 +94,8 @@ impl Planner {
         let named = text(&given, "task").unwrap_or_default();
         let task = self.task_of(&access, named).await?;
         let planning = self.planning.clone();
-        let proposed = planning.with_lock(&task.id, self.proposes(&access, &given, named));
+        let proposed =
+            planning.with_lock(&task.id, Box::pin(self.proposes(&access, &given, named)));
         proposed.await.map(Answer::Text)
     }
 
@@ -351,9 +352,11 @@ impl Planner {
             starts_in: (small && !held && !held_while_drafted).then_some(Duration::ZERO),
             ..plan.clone()
         };
-        let (proposed, not_as) = match self.plans.propose(from).await {
+        let (proposed, not_as) = match Box::pin(self.plans.propose(from)).await {
             // With no such preset it is as it was given, after the countdown: what was asked of it is still to be put right.
-            Err(error) if is_presets(&error) => (self.plans.propose(plan).await, Some(error)),
+            Err(error) if is_presets(&error) => {
+                (Box::pin(self.plans.propose(plan)).await, Some(error))
+            }
             proposed => (proposed, None),
         };
         let plan_id = proposed.map_err(|error| {
@@ -424,5 +427,5 @@ impl Planner {
 
 /// `propose_plan`.
 pub(super) async fn propose_plan(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.propose(call).await
+    Box::pin(planning.get()?.propose(call)).await
 }

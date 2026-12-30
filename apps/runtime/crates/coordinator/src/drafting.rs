@@ -254,7 +254,7 @@ impl Drafting {
         let (on, heard) = (self.clone(), live.listen());
         background.run("Coordinator.drafts", scope, move |looping| async move {
             let each = |event| on.follows(event);
-            looping.stream(&heard, each).await.unwrap_or(())
+            Box::pin(looping.stream(&heard, each)).await.unwrap_or(())
         });
         let (on, grows) = (self.clone(), grown.woken().clone());
         background.run("Coordinator.discarded", scope, move |looping| async move {

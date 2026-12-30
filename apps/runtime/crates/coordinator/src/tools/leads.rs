@@ -160,7 +160,7 @@ impl Planner {
             }),
             sender: None,
         };
-        passed.answered = match self.runs.answer_stuck(answering).await {
+        passed.answered = match Box::pin(self.runs.answer_stuck(answering)).await {
             Ok(()) => true,
             // Answered meanwhile: passed on as any message is.
             Err(SessionError::Act(ActError::Refused(code)))
@@ -332,7 +332,7 @@ impl Planner {
 
 /// `message_lead`.
 pub(super) async fn message_lead(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    planning.get()?.passes(call).await
+    Box::pin(planning.get()?.passes(call)).await
 }
 
 /// `try_again`.
