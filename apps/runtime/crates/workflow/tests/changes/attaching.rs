@@ -20,11 +20,11 @@ use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
 /// Someone else's branch, and pull request #2 is from it.
-const THEIRS: &str = "colleague/retry";
-const LISTENED: &str = "SELECT key || ' ' || listening FROM external_links ORDER BY key";
+pub const THEIRS: &str = "colleague/retry";
+pub const LISTENED: &str = "SELECT key || ' ' || listening FROM external_links ORDER BY key";
 const BASE: &str = "SELECT base_commit FROM folders ORDER BY id LIMIT 1";
 
-async fn attaches(on: &Ready, asked: &str, start: bool) -> Result<Attached, Failed> {
+pub async fn attaches(on: &Ready, asked: &str, start: bool) -> Result<Attached, Failed> {
     let changes = &on.stage.changes;
     let asked = asked.to_owned();
     let attached = changes
@@ -34,14 +34,14 @@ async fn attaches(on: &Ready, asked: &str, start: bool) -> Result<Attached, Fail
     attached
 }
 
-async fn refused(on: &Ready, asked: &str, start: bool) -> ErrorCode {
+pub async fn refused(on: &Ready, asked: &str, start: bool) -> ErrorCode {
     match attaches(on, asked, start).await.unwrap_err() {
         Failed::Act(ActError::Refused(code)) => *code,
         other => panic!("another refusal: {other:?}"),
     }
 }
 
-async fn why(on: &Ready, asked: &str, start: bool) -> Why {
+pub async fn why(on: &Ready, asked: &str, start: bool) -> Why {
     match refused(on, asked, start).await {
         ErrorCode::AttachRefused { why, .. } => why,
         other => panic!("another refusal: {other:?}"),
@@ -49,7 +49,7 @@ async fn why(on: &Ready, asked: &str, start: bool) -> Why {
 }
 
 /// Someone commits to their branch of the host's repository, giving its head.
-fn they_commit(on: &Ready, file: &str, words: &str) -> String {
+pub fn they_commit(on: &Ready, file: &str, words: &str) -> String {
     let theirs = on.root.path().join("theirs");
     if !theirs.exists() {
         git(on.root.path(), &["clone", "-q", "remote.git", "theirs"]);
@@ -61,7 +61,7 @@ fn they_commit(on: &Ready, file: &str, words: &str) -> String {
 }
 
 /// A task with a commit of its own on its branch, and #2 open, which it follows nothing of yet.
-async fn beside() -> Ready {
+pub async fn beside() -> Ready {
     let on = Ready::hosted(|options| {
         let kept = options.push_url.clone().unwrap();
         options.head_of = Some(Arc::new(move |number| {
@@ -81,7 +81,7 @@ async fn beside() -> Ready {
     on
 }
 
-fn theirs_from(source: &str) -> FakePullRequest {
+pub fn theirs_from(source: &str) -> FakePullRequest {
     FakePullRequest {
         path: vec!["meridian".to_owned(), "api".to_owned()],
         title: "Retry twice".to_owned(),
@@ -95,7 +95,7 @@ fn url_of(on: &Ready, number: usize) -> String {
     on.stage.host.changes()[number - 1].url.clone()
 }
 
-fn on_branch(work: &Path) -> String {
+pub fn on_branch(work: &Path) -> String {
     git(work, &["symbolic-ref", "--short", "HEAD"])
 }
 

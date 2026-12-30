@@ -63,7 +63,7 @@ impl Pull {
 }
 
 /// What a host said no to.
-fn host_said(failed: ConnectorFailed) -> Failed {
+pub(super) fn host_said(failed: ConnectorFailed) -> Failed {
     match failed.reason {
         Reason::NotFound => refused(Why::NotThere, Because::default()),
         _ => {

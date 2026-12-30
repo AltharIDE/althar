@@ -383,6 +383,99 @@ echo 'configured git' >> auth-attempts
     }).pipe(Effect.provide(withQueries(github)))
   })
 
+  /** The words of what attaching its task to #1 was refused with. */
+  const refusedFrom = (taskId: string, personId: string) =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.flip((yield* Changes).attach({ taskId, pullRequest: '#1', start: true, actorId: personId }))
+      return words(refused, String).message
+    })
+
+  it.live('never writes over a file git ignores here that the head has', () => {
+    const { github, working, bare } = forked()
+    git(working, 'fetch', '-q', bare, 'fix-send-back')
+    git(working, 'checkout', '-q', '-b', 'fix-send-back', 'FETCH_HEAD')
+    commit(working, '.env', 'THEIRS=1\n')
+    git(working, 'push', '-q', bare, 'fix-send-back')
+    git(working, 'checkout', '-q', 'main')
+    return Effect.gen(function* () {
+      const { task, personId } = yield* project(working)
+      const mine = commit(task.worktree, '.gitignore', '.env\n')
+      writeFileSync(join(task.worktree, '.env'), 'MINE=1\n')
+      assert.strictEqual(
+        yield* refusedFrom(task.taskId, personId),
+        'What isn’t committed in its worktree would be lost: .env. Commit it or drop it, then attach PR #1.',
+      )
+      assert.strictEqual(readFileSync(join(task.worktree, '.env'), 'utf8'), 'MINE=1\n')
+      assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), mine)
+      assert.strictEqual(git(task.worktree, 'symbolic-ref', '--short', 'HEAD'), task.branch)
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('moves nothing while its folder is on another branch, whose commits aren’t the change’s', () => {
+    const { github, working } = forked()
+    return Effect.gen(function* () {
+      const { task, personId } = yield* project(working)
+      const mine = commit(task.worktree, 'mine.md', 'Mine.\n')
+      git(task.worktree, 'checkout', '-q', '-b', 'elsewhere', 'main')
+      assert.strictEqual(
+        yield* refusedFrom(task.taskId, personId),
+        `The folder of ${task.branch} is on elsewhere, so nothing was pushed. Put it back on ${task.branch}, then try again.`,
+      )
+      assert.strictEqual(git(task.worktree, 'rev-parse', task.branch), mine)
+      assert.strictEqual(git(task.worktree, 'symbolic-ref', '--short', 'HEAD'), 'elsewhere')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('takes only the task’s own commits: none its lead merged in, nor what the person left out', () => {
+    const { github, working, bare } = forked()
+    return Effect.gen(function* () {
+      const { task, personId } = yield* project(working)
+      commit(task.worktree, 'left.md', 'Left out.\n')
+      const sql = yield* SqlClient.SqlClient
+      const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
+      git(task.worktree, 'update-ref', `refs/althar/left-out/${folder?.id}`, 'HEAD')
+      // Someone else's commit on the default branch, which only the host has, merged in by its address.
+      commit(working, 'theirs.md', 'Theirs.\n')
+      git(working, 'push', '-q', bare, 'main')
+      git(task.worktree, 'pull', '-q', '--no-rebase', '--no-edit', bare, 'main')
+      commit(task.worktree, 'mine.md', 'Mine.\n')
+      const changes = yield* Changes
+      const asked = yield* changes.attach({ taskId: task.taskId, pullRequest: '#1', actorId: personId })
+      assert.deepInclude(asked, { kind: 'start', own: 1 })
+      const attached = yield* changes.attach({ taskId: task.taskId, pullRequest: '#1', start: true, actorId: personId })
+      assert.deepInclude(attached, { kind: 'attached', started: true, kept: 1 })
+      const files = git(task.worktree, 'ls-tree', '--name-only', 'HEAD').split('\n')
+      assert.include(files, 'mine.md')
+      assert.notInclude(files, 'left.md')
+      assert.notInclude(files, 'theirs.md')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('refuses to leave behind what a merge settled by hand, and keeps what an earlier start was on', () => {
+    const { github, working, bare } = forked()
+    return Effect.gen(function* () {
+      const { task, personId } = yield* project(working)
+      const before = `refs/althar/before-attach/${task.branch}`
+      git(task.worktree, 'update-ref', before, 'main')
+      commit(task.worktree, 'both.md', 'Mine.\n')
+      commit(working, 'both.md', 'Theirs.\n')
+      git(working, 'push', '-q', bare, 'main')
+      git(task.worktree, 'fetch', '-q', bare, 'main')
+      assert.throws(() => git(task.worktree, 'merge', '-q', '--no-edit', 'FETCH_HEAD'))
+      const merged = commit(task.worktree, 'both.md', 'Both.\n')
+      assert.strictEqual(
+        yield* refusedFrom(task.taskId, personId),
+        'The task’s own commits conflict with PR #1’s head in both.md, so its branch stays as it was.',
+      )
+      assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), merged)
+      git(task.worktree, 'reset', '-q', '--hard', `${merged}^`)
+      const mine = git(task.worktree, 'rev-parse', 'HEAD')
+      yield* (yield* Changes).attach({ taskId: task.taskId, pullRequest: '#1', start: true, actorId: personId })
+      assert.notStrictEqual(git(task.worktree, 'rev-parse', before), mine)
+      assert.strictEqual(git(task.worktree, 'rev-parse', `${before}-2`), mine)
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('refuses a closed pull request, and one whose branch is on someone else’s fork', () => {
     const closed = forked({ state: 'closed' })
     return Effect.gen(function* () {
