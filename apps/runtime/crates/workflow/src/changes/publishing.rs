@@ -28,7 +28,7 @@ use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
-use super::holding::kept_open;
+use super::holding::{Unheld, kept_open};
 use super::next_branch::{Onto, no_change};
 use super::opening::{Opened, Opening};
 use super::pushed::{Pull, branch_repository_of, git_target};
@@ -288,9 +288,10 @@ impl Listening {
         // Its repositories' remotes as their clones have them now: one added since the repository was, too.
         refresh_remotes(&self.git, &self.ledger, device_id, task_id).await;
         // What the person's turns committed since the run ended waits for Ship, though Althar stopped before their end said so.
-        if of.shipping.is_none() {
-            self.hold_before_push(task_id).await?;
-        }
+        let mut unheld = match of.shipping {
+            None => self.hold_before_push(task_id).await?,
+            Some(_) => Unheld::default(),
+        };
         let (task, device) = (task_id.to_owned(), device_id.to_owned());
         let project = of.project_id.to_owned();
         let read = self.read(move |connection| {
@@ -315,6 +316,7 @@ impl Listening {
         // Held for Ship, a worktree goes up only with Ship, after its review: nothing else publishes past the person's commits. A
         // change stacked on one held is held too, where it carries what waits there.
         for row in repositories.iter().filter(|_| of.shipping.is_none()) {
+            unheld.of(&row.folder_id)?;
             if row.held || self.held_below(task_id, row).await? {
                 return Err(held());
             }

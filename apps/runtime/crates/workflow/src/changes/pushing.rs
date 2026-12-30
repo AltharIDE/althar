@@ -204,8 +204,9 @@ impl Listening {
             return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
         }
         self.bases_found(task_id).await?;
-        self.hold_before_push(task_id).await?;
+        let mut unheld = self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, url).await?;
+        unheld.of(&of.folder.id)?;
         if of.folder.held_at.is_some() {
             return Err(ErrorCode::ShipRefused {
                 why: ShipRefusal::Held,
@@ -242,8 +243,9 @@ impl Listening {
         head: &str,
         url: &str,
     ) -> Result<bool, Failed> {
-        self.hold_before_push(task_id).await?;
+        let mut unheld = self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
+        unheld.of(&of.folder.id)?;
         self.not_onto_theirs(task_id, &of).await?;
         if of.folder.held_at.is_some() {
             return Ok(false);

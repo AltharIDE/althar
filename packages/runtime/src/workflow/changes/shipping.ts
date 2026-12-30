@@ -1064,14 +1064,16 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * Each of the task's worktrees' head, by folder, as the first turn
    * the person's words began after its last run ended found it, or since
    * its last hold was let go, whichever is later: what such turns
-   * committed since is theirs, held for Ship. One under way still counts
-   * only with `underWay`, as a push does. Undefined while a run is under
-   * way, whose steps push as they did, or where no such turn is.
+   * committed since is theirs, held for Ship. A change made since is as
+   * the first of them that knew it found it, and `later`. One under way
+   * still counts only with `underWay`, as a push does. Undefined while a
+   * run is under way, whose steps push as they did, or where no such turn
+   * is.
    */
   const turnHeadsOf = (taskId: string, threadId: string, underWay = false) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const [first] = yield* sql<{ heads: string }>`
+      const turns = yield* sql<{ heads: string }>`
             SELECT d.heads FROM turn_deliveries d
             WHERE d.thread_id = ${threadId} AND d.heads IS NOT NULL AND d.state <> 'pending'
               AND (${underWay ? 1 : 0} = 1 OR d.state <> 'delivered')
@@ -1081,11 +1083,58 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
                 coalesce((SELECT max(e.occurred_at) FROM record_events e JOIN folders w ON w.id = e.aggregate_id
                   WHERE e.aggregate_type = 'folder' AND w.task_id = ${taskId}
                     AND e.type IN ('folder.shipped', 'folder.hold_left')), '')))
-            ORDER BY d.delivered_at, d.rowid LIMIT 1`
-      if (first === undefined) return undefined
-      return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))(first.heads).pipe(
-        Effect.orElseSucceed(() => undefined),
-      )
+            ORDER BY d.delivered_at, d.rowid`
+      if (turns.length === 0) return undefined
+      const heads: Record<string, string> = {}
+      const later = new Set<string>()
+      for (const [nth, turn] of turns.entries()) {
+        const found = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))(
+          turn.heads,
+        ).pipe(Effect.orElseSucceed(() => ({})))
+        for (const [folder, head] of Object.entries(found)) {
+          if (heads[folder] !== undefined) continue
+          heads[folder] = head
+          if (nth > 0) later.add(folder)
+        }
+      }
+      return { heads, later }
+    })
+
+  /** What of a folder isn't sent yet: past what its open pull request has, or what Althar last pushed of it. None where it has none. */
+  const openFrom = (folder: { readonly id: string; readonly projectId: string }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [link] = yield* sql<{ url: string; snapshot: string }>`
+            SELECT l.url, l.snapshot FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
+            WHERE c.folder_id = ${folder.id} AND l.kind = 'change' AND l.state = 'open'
+            ORDER BY l.created_at DESC LIMIT 1`
+      if (link === undefined) return undefined
+      return { headSha: (yield* decodeSnapshot(link.snapshot)).headSha, sent: yield* sentTo(folder.projectId, link.url) }
+    })
+
+  /**
+   * Holds for Ship what turns the person's words began committed so far. A
+   * change one of them made, or came back to, was in no turn before it:
+   * with a pull request open, all it has that wasn't sent is theirs, what
+   * the turn that made it committed too.
+   */
+  const holdTurns = (taskId: string, threadId: string, underWay = false) =>
+    Effect.gen(function* () {
+      const turns = yield* turnHeadsOf(taskId, threadId, underWay)
+      if (turns === undefined) return
+      const sql = yield* SqlClient.SqlClient
+      const heads = { ...turns.heads }
+      const rows = yield* sql<{ id: string; path: string; projectId: string }>`
+            SELECT id, path, project_id FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
+              AND state = 'ready' AND branched_at IS NOT NULL AND held_at IS NULL`
+      for (const row of rows) {
+        if ((heads[row.id] !== undefined && !turns.later.has(row.id)) || !existsSync(row.path)) continue
+        const open = yield* openFrom(row)
+        if (open === undefined) continue
+        const here = yield* aheadOf(row.path, null, [open.sent, open.headSha]).pipe(Effect.orElseSucceed(() => undefined))
+        if (here?.kind === 'ahead') heads[row.id] = here.from
+      }
+      yield* holdAfterTurn(taskId, heads)
     })
 
   /**
@@ -1104,8 +1153,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     for (const one of talked)
       yield* locked(one.taskId)(
         Effect.gen(function* () {
-          const heads = yield* turnHeadsOf(one.taskId, one.threadId)
-          if (heads !== undefined) yield* holdAfterTurn(one.taskId, heads)
+          yield* holdTurns(one.taskId, one.threadId)
         }),
       ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hold what a turn committed before Althar restarted', cause)))
   })
@@ -1120,8 +1168,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const sql = yield* SqlClient.SqlClient
       const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
       if (thread === undefined) return
-      const heads = yield* turnHeadsOf(taskId, thread.id, true)
-      if (heads !== undefined) yield* holdAfterTurn(taskId, heads)
+      yield* holdTurns(taskId, thread.id, true)
     })
 
   /** The task's worktrees here held for Ship, the first held first. */
@@ -1190,8 +1237,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // A quick task's work stays on this Mac until the person makes it a change: nothing of it ships, so nothing is held.
-      const rows = yield* sql<{ id: string; projectId: ProjectId; path: string }>`
-            SELECT w.id, w.project_id, w.path FROM folders w JOIN tasks k ON k.id = w.task_id
+      const rows = yield* sql<{ id: string; projectId: ProjectId; path: string; branch: string }>`
+            SELECT w.id, w.project_id, w.path, w.branch FROM folders w JOIN tasks k ON k.id = w.task_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state <> 'cleaned'
               AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
       // Only where something waits to go up: a turn that pushed what it made already holds nothing.
@@ -1203,7 +1250,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (!waiting) break
         const before = heads[row.id]
         if (before === undefined || guarded.has(row.id) || !existsSync(row.path)) continue
-        const now = yield* commitOf(row.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+        // Its folder left on another branch, what is there isn't its own.
+        const on = (yield* gitOutcome(row.path, 'symbolic-ref', '--short', '-q', 'HEAD')).stdout.trim()
+        const now = yield* commitOf(row.path, on === '' || on === row.branch ? 'HEAD' : `refs/heads/${row.branch}`).pipe(
+          Effect.orElseSucceed(() => null),
+        )
         if (now === null || now === before) continue
         // A merge of its base that settled no conflict is none of the task's work: it goes up as it is, with no Ship to wait for.
         if (yield* onlyBase(row.path, before, now, yield* baseRefsOf(row.id))) continue
@@ -1581,8 +1632,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             locked(thread.taskId)(
               Effect.gen(function* () {
                 // Read again once the lead is done: what it committed just after its turn counts, and a hold comes before any push.
-                const heads = yield* turnHeadsOf(thread.taskId, event.threadId)
-                if (heads !== undefined) yield* holdAfterTurn(thread.taskId, heads)
+                yield* holdTurns(thread.taskId, event.threadId)
                 if (pushes) yield* pushLeft(thread.taskId, done === 'late')
               }),
             ),
@@ -1604,15 +1654,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    */
   const HAND_GRACE_MS = 2 * 60_000
 
-  const holdHands = (taskId: string) =>
+  /** Whether a commit was written in a turn of the task's agents, by when it was. */
+  const turnsOf = (taskId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const looked = new Map<string, string | null>()
-      const rows = yield* sql<{ id: string; path: string; projectId: string }>`
-            SELECT w.id, w.path, w.project_id FROM folders w JOIN tasks k ON k.id = w.task_id
-            WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
-              AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
-      if (rows.length === 0) return looked
       // One a crash left open was closed at the next launch: it ended with the last thing its thread has of it before that.
       const turns = yield* sql<{ from: string | null; to: string | null }>`
             SELECT d.delivered_at AS "from", CASE WHEN d.error_class = 'runtime_restarted' THEN coalesce((SELECT max(i.created_at)
@@ -1625,38 +1670,52 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           ? []
           : [{ from: Date.parse(turn.from) - 5_000, to: (turn.to === null ? now : Date.parse(turn.to)) + HAND_GRACE_MS }],
       )
-      const inATurn = (at: number) => windows.some((window) => at >= window.from && at <= window.to)
+      return (at: number) => windows.some((window) => at >= window.from && at <= window.to)
+    })
+
+  /**
+   * Whether the person committed any of what a branch has from one commit to
+   * another by hand. Only the task's own commits can be theirs: what a merge
+   * of its base brought, on `refs`, was written elsewhere, by others.
+   */
+  const byHand = (path: string, from: string, head: string, refs: ReadonlyArray<string>, inATurn: (at: number) => boolean) =>
+    Effect.gen(function* () {
+      if (yield* onlyBase(path, from, head, refs)) return false
+      const own = yield* ownCommits(path, from, head, refs)
+      if (own.length === 0) return false
+      const written = yield* git(path, 'log', '--no-walk=unsorted', '--format=%H %at', ...own).pipe(Effect.orElseSucceed(() => ''))
+      return written
+        .split('\n')
+        .filter((line) => line !== '')
+        .some((line) => !inATurn(Number(line.split(' ')[1] ?? '0') * 1000))
+    })
+
+  const holdHands = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const looked = new Map<string, string | null>()
+      const rows = yield* sql<{ id: string; path: string; projectId: string }>`
+            SELECT w.id, w.path, w.project_id FROM folders w JOIN tasks k ON k.id = w.task_id
+            WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
+              AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
+      if (rows.length === 0) return looked
+      const inATurn = yield* turnsOf(taskId)
       const moved: Record<string, string> = {}
       for (const row of rows) {
         if (!existsSync(row.path)) {
           looked.set(row.id, null)
           continue
         }
-        // What isn't sent yet: past what its open pull request has, or what Althar last pushed of it.
-        const [link] = yield* sql<{ url: string; snapshot: string }>`
-              SELECT l.url, l.snapshot FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
-              WHERE c.folder_id = ${row.id} AND l.kind = 'change' AND l.state = 'open'
-              ORDER BY l.created_at DESC LIMIT 1`
-        if (link === undefined) continue
-        const seen = yield* decodeSnapshot(link.snapshot)
-        const sent = yield* sentTo(row.projectId, seen.url)
+        const open = yield* openFrom(row)
+        if (open === undefined) continue
+        const { headSha, sent } = open
         // As it mostly is: the folder is where it was sent, and nothing in it waits.
         const tip = yield* commitOf(row.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
         looked.set(row.id, tip)
-        if (tip === null || tip === seen.headSha || tip === sent) continue
-        const here = yield* aheadOf(row.path, null, [sent, seen.headSha], tip)
+        if (tip === null || tip === headSha || tip === sent) continue
+        const here = yield* aheadOf(row.path, null, [sent, headSha], tip)
         if (here.kind !== 'ahead' || here.count === 0) continue
-        // Only the task's own commits can be the person's: what a merge of its base brought was written elsewhere, by others.
-        const refs = yield* baseRefsOf(row.id)
-        if (yield* onlyBase(row.path, here.from, here.head, refs)) continue
-        const own = yield* ownCommits(row.path, here.from, here.head, refs)
-        if (own.length === 0) continue
-        const written = yield* git(row.path, 'log', '--no-walk=unsorted', '--format=%H %at', ...own).pipe(Effect.orElseSucceed(() => ''))
-        const byHand = written
-          .split('\n')
-          .filter((line) => line !== '')
-          .some((line) => !inATurn(Number(line.split(' ')[1] ?? '0') * 1000))
-        if (byHand) moved[row.id] = here.from
+        if (yield* byHand(row.path, here.from, here.head, yield* baseRefsOf(row.id), inATurn)) moved[row.id] = here.from
       }
       if (Object.keys(moved).length > 0) yield* holdAfterTurn(taskId, moved)
       return looked
@@ -1672,6 +1731,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * website.
    */
   const followed = new Set<string>()
+
+  const COMMIT = /^[0-9a-f]{40,64}$/
 
   const saidOf = new Set<string>()
 
@@ -1715,7 +1776,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => followed.delete(event.threadId))),
           Effect.andThen(locked(thread.taskId)(followBranches(thread.taskId))),
+          // With its pull request known, what the turn that made a change committed past it is held.
           Effect.andThen(adoptOpen(thread.taskId)),
+          Effect.andThen(locked(thread.taskId)(holdTurns(thread.taskId, event.threadId))),
           Effect.catchCause((cause) => Effect.logWarning('Could not follow what the lead did with git', cause)),
           provide,
         ),
@@ -1778,6 +1841,12 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const met = (yield* gitOutcome(row.path, 'merge-base', 'HEAD', row.target)).stdout.trim()
         const at = yield* timestamp
         const made = other === undefined ? yield* newId(Ids.folder) : null
+        // A branch of the person's own, with commits of theirs: theirs to send, as those they make by hand in a task's folder are.
+        const [quick] = yield* sql`SELECT 1 FROM tasks k WHERE k.id = ${taskId} AND ${sql.unsafe(quickIn('k'))}`
+        const head = yield* commitOf(row.path, 'HEAD')
+        const refs = [...(yield* baseRefsOf(row.id)), `refs/heads/${row.branch}`]
+        const theirs =
+          made !== null && quick === undefined && COMMIT.test(met) && (yield* byHand(row.path, met, head, refs, yield* turnsOf(taskId)))
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const away = yield* change('folders', row.id, { state: 'away' })
@@ -1813,7 +1882,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
               access: 'write',
               path: row.path,
               baseRef: row.baseRef,
-              ...(/^[0-9a-f]{40,64}$/.test(met) ? { baseCommit: met } : row.baseCommit === null ? {} : { baseCommit: row.baseCommit }),
+              ...(COMMIT.test(met) ? { baseCommit: met } : row.baseCommit === null ? {} : { baseCommit: row.baseCommit }),
               branch: now,
               state: 'ready',
               createdAt: at,
@@ -1832,6 +1901,16 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
               payload: { name: now, branch: now, toward: row.toward, followed: row.id },
               actorId: instance.systemId,
             })
+            if (theirs)
+              yield* fact({
+                projectId: row.projectId,
+                aggregateType: 'folder',
+                aggregateId: made,
+                revision: yield* change('folders', made, { heldAt: at }),
+                type: 'folder.held_for_ship',
+                payload: { from: met, head },
+                actorId: instance.systemId,
+              })
           }),
         )
         if (other === undefined)

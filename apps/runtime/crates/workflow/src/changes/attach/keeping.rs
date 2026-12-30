@@ -25,7 +25,10 @@ pub(super) struct Keeping {
     pub task: Task,
     pub row: Row,
     pub instance: Instance,
-    pub person_id: String,
+    /// Who attached it.
+    pub actor_id: String,
+    /// Found where the task's pull request on its fork closed: the line says where this one is, and why it is this one.
+    pub upstream: bool,
     pub connection_id: String,
     pub product: Product,
     pub prefix: String,
@@ -65,7 +68,7 @@ impl Keeping {
             revision,
             kind,
             payload,
-            actor_id: &self.person_id,
+            actor_id: &self.actor_id,
             command_id: None,
         }
     }
@@ -226,10 +229,15 @@ impl Keeping {
         self.branched(writing, &at)?;
         index_task(writing, &self.task.id)?;
         let place = self.place.as_ref().map(|name| format!(" in {name}"));
+        let went_to = self.upstream.then(|| {
+            let path = self.snapshot.repository().join("/");
+            format!(" on {path}, from the same branch")
+        });
         let title = format!(
-            "Following {}{}: {}",
+            "Following {}{}{}: {}",
             self.snapshot.name(),
             place.unwrap_or_default(),
+            went_to.unwrap_or_default(),
             now.title
         );
         let said = content!(Notice;

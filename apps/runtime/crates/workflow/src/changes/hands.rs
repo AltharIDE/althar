@@ -4,7 +4,7 @@
 //! crediting what Althar sends keeps. Looked at before Althar pushes on its own, which sends the head looked at and no later one.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use althar_connectors::dates::date_parse;
 use althar_record::Writing;
@@ -28,14 +28,14 @@ const BEFORE_MS: i64 = 5_000;
 const HAND_GRACE_MS: i64 = 2 * 60_000;
 
 /// A folder with a pull request open, nothing of it held: that pull request, and what Althar last pushed there.
-struct Open {
-    folder: Holdable,
-    path: PathBuf,
-    seen: Snapshot,
-    sent: Option<String>,
+pub(super) struct Open {
+    pub folder: Holdable,
+    pub path: PathBuf,
+    pub seen: Snapshot,
+    pub sent: Option<String>,
 }
 
-fn open_of(
+pub(super) fn open_of(
     connection: &Connection,
     device_id: &str,
     task_id: &str,
@@ -99,6 +99,25 @@ fn turns_of(
     )
 }
 
+/// When the task's agents were at work: what was written then is theirs.
+pub(super) struct Turns(Vec<(i64, i64)>);
+
+impl Turns {
+    /// Those of a task, one under way going on `now`.
+    pub fn of(connection: &Connection, task_id: &str, now: i64) -> Result<Self, ReadError> {
+        let turns = turns_of(connection, task_id)?.into_iter();
+        let windows = turns.filter_map(|(from, to)| {
+            let to = to.as_deref().map_or(Some(now), date_parse)?;
+            Some((date_parse(&from)? - BEFORE_MS, to + HAND_GRACE_MS))
+        });
+        Ok(Self(windows.collect()))
+    }
+
+    fn has(&self, at: i64) -> bool {
+        self.0.iter().any(|(from, to)| (*from..=*to).contains(&at))
+    }
+}
+
 impl Changes {
     /// Holds what the person committed by hand in a task's folders since its lead's last turn, whatever becomes of it.
     pub(crate) async fn hold_hands(&self, task_id: &str) {
@@ -112,20 +131,12 @@ impl Listening {
     /// Holds for Ship each of the task's folders with a commit of the person's own its open pull request doesn't have.
     pub(super) async fn hold_hands(&self, task_id: &str) -> Result<Looked, Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let now = self.now();
         let read = self.read(move |connection| {
             let open = open_of(connection, &device, &task)?;
-            Ok((open, turns_of(connection, &task)?))
+            Ok((open, Turns::of(connection, &task, now)?))
         });
         let (open, turns) = read.await?;
-        let now = self.now();
-        let windows: Vec<(i64, i64)> = turns
-            .iter()
-            .filter_map(|(from, to)| {
-                let to = to.as_deref().map_or(Some(now), date_parse)?;
-                Some((date_parse(from)? - BEFORE_MS, to + HAND_GRACE_MS))
-            })
-            .collect();
-        let in_a_turn = |at: i64| windows.iter().any(|(from, to)| (*from..=*to).contains(&at));
         let (mut moved, mut looked) = (HashMap::new(), Looked::new());
         for one in open {
             if !one.path.exists() {
@@ -139,37 +150,56 @@ impl Listening {
             let Some(tip) = tip.filter(|tip| !known.contains(&Some(tip))) else {
                 continue;
             };
-            let here = self.ahead_at(&one.path, &tip, None, &known).await?;
+            let here = match self.ahead_at(&one.path, &tip, None, &known).await {
+                Ok(here) => here,
+                // What waits in one git can't read now isn't known: nothing of it goes, and the rest are looked at.
+                Err(error) => {
+                    tracing::warn!(%error, "Could not look at commits made by hand");
+                    looked.insert(one.folder.id, None);
+                    continue;
+                }
+            };
             let (from, head) = match here.standing {
                 Standing::Ahead { from, count, .. } if count > 0 => (from, here.head),
                 _ => continue,
             };
-            // Only the task's own commits can be the person's: what a merge of its base brought was written elsewhere, by others.
             let refs = self.base_refs_of(&one.folder).await;
-            if only_base(&self.git, &one.path, &from, &head, &refs).await {
-                continue;
-            }
-            let own = own_commits(&self.git, &one.path, &from, &head, &refs).await;
-            let by_hand = match own {
-                Some(own) if own.is_empty() => false,
-                Some(own) => {
-                    let mut args = vec!["log", "--no-walk=unsorted", "--format=%at"];
-                    args.extend(own.iter().map(String::as_str));
-                    let written = self.git.outcome(&one.path, args).await;
-                    let mut times = written.stdout.lines().map(|at| at.trim().parse::<i64>());
-                    !written.is_ok() || times.any(|at| !at.is_ok_and(|at| in_a_turn(at * 1000)))
-                }
-                // Whose they are git can't say: they wait for the person.
-                None => true,
-            };
-            if by_hand {
+            let between = (from.as_str(), head.as_str());
+            if self.by_hand(&one.path, between, &refs, &turns).await {
                 moved.insert(one.folder.id, from);
             }
         }
         if !moved.is_empty() {
-            self.hold_after_turn(task_id, &moved).await?;
+            let unheld = self.hold_after_turn(task_id, &moved).await?;
+            looked.extend(unheld.folders().map(|id| (id.clone(), None)));
         }
         Ok(looked)
+    }
+
+    /// Whether the person committed any of what a branch has from one commit to another by hand. Only the task's own commits can be
+    /// theirs: what a merge of its base brought, on `refs`, was written elsewhere, by others.
+    pub(super) async fn by_hand(
+        &self,
+        path: &Path,
+        (from, head): (&str, &str),
+        refs: &[String],
+        turns: &Turns,
+    ) -> bool {
+        if only_base(&self.git, path, from, head, refs).await {
+            return false;
+        }
+        match own_commits(&self.git, path, from, head, refs).await {
+            Some(own) if own.is_empty() => false,
+            Some(own) => {
+                let mut args = vec!["log", "--no-walk=unsorted", "--format=%at"];
+                args.extend(own.iter().map(String::as_str));
+                let written = self.git.outcome(path, args).await;
+                let mut times = written.stdout.lines().map(|at| at.trim().parse::<i64>());
+                !written.is_ok() || times.any(|at| !at.is_ok_and(|at| turns.has(at * 1000)))
+            }
+            // Whose they are git can't say: they wait for the person.
+            None => true,
+        }
     }
 
     /// Lets go of the hold of one of the task's folders, with nothing left to ship in it.

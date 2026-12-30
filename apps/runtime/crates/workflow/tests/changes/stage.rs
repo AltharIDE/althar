@@ -34,7 +34,7 @@ use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::{Queries, Reading};
-use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::follow_ups::{End, FollowUps};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
@@ -244,6 +244,7 @@ impl Stage {
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
         let (changes, line, queries, follow_ups) = begin((&home, 1), &open, &host, &lead).await;
+        follow_ups.resume().await;
         Self {
             home,
             open,
@@ -257,8 +258,15 @@ impl Stage {
         }
     }
 
-    /// Althar stops, and starts again.
+    /// Althar stops, and starts again, giving what an earlier launch owed.
     pub async fn starts_again(&mut self) {
+        self.starts_listening().await;
+        self.follow_ups.resume().await;
+        self.home.background.settled().await;
+    }
+
+    /// Althar stops, and starts again up to where what follows from an end is given: until it is, nothing follows.
+    pub async fn starts_listening(&mut self) {
         self.open.close().await;
         self.open = Arc::new(self.home.scope.child());
         self.launches += 1;
@@ -447,7 +455,10 @@ async fn begin(
         home.background.clone(),
         open.child(),
         launch_id.clone(),
-        |_, _| &["Changes.afterEnd"],
+        |end, _| match end {
+            End::ChangeClosed(_) => &["Changes.followUpstream"],
+            _ => &["Changes.afterEnd"],
+        },
     );
     let changes = Changes::new(changes::Parts {
         ledger: home.ledger.clone(),
@@ -472,6 +483,7 @@ async fn begin(
     changes.reconcile().await;
     changes.begin();
     changes.follow_ends();
+    changes.follow_closes();
     changes.sweep();
     let line = MergeLine::new(line::Parts {
         ledger: home.ledger.clone(),
@@ -506,7 +518,8 @@ fn seed(home: &Home, change: &ChangeRequest) {
          INSERT INTO projects (id, slug, name, created_by_actor_id, created_at)
            VALUES ('{PROJECT}', 'meridian', 'Meridian', '{PERSON}', '{AT}');
          INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at)
-           VALUES ('{launch}', '{DEVICE}', 1, '1', '{AT}'), ('{next}', '{DEVICE}', 2, '1', '{AT}');
+           VALUES ('{launch}', '{DEVICE}', 1, '1', '{AT}'), ('{next}', '{DEVICE}', 2, '1', '{AT}'),
+             ('{last}', '{DEVICE}', 3, '1', '{AT}');
          INSERT INTO connections (id, device_id, product, web_url, api_url, account_id, account_login, auth, credential_ref,
              state, created_at, updated_at)
            VALUES ('{connection}', '{DEVICE}', 'github', 'https://github.com', '{API}', '1', 'you', 'token', 'its-token',
@@ -520,6 +533,7 @@ fn seed(home: &Home, change: &ChangeRequest) {
              '{url}', '{snapshot}', 1, '2026-01-01T00:00:00.000Z', '{AT}', '{AT}', 'open');",
         launch = id("rt", 1),
         next = id("rt", 2),
+        last = id("rt", 3),
         connection = id("conn", 1),
         thread = id("thr", 1),
         external = change.id,

@@ -56,6 +56,7 @@ mod settling;
 pub mod ship;
 pub(crate) mod shipping;
 mod turns;
+mod upstream;
 mod voices;
 mod waiting;
 
@@ -81,6 +82,7 @@ use futures_util::future::BoxFuture;
 
 use self::after_end::Ends;
 pub use self::attach::Attached;
+use self::attach::Attaches;
 use self::lead::Lead;
 use self::merging::After;
 pub(crate) use self::over::Unshipped;
@@ -334,7 +336,8 @@ impl Changes {
             task_id,
             move |of, task_id| async move {
                 let listening = &of.listening;
-                let attaching = Box::pin(listening.attach(&task_id, &pull_request, start));
+                let attaching =
+                    Box::pin(listening.attach(&task_id, &pull_request, Attaches::Asked { start }));
                 let attached = listening.attaching.with_lock("", attaching).await?;
                 if !attached.asks {
                     of.wake.offer(Some(task_id));

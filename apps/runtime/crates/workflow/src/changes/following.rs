@@ -16,11 +16,15 @@ use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::connections::HostOf;
+use althar_rt_place::task_kinds::quick_in;
 use althar_rt_store::cards::touch_task;
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
+use super::attach::Attaches;
+use super::hands::Turns;
+use super::holding::Holdable;
 use super::turns::Listening;
 use crate::failed::Failed;
 
@@ -148,6 +152,8 @@ struct Switched {
     now: String,
     /// Where that branch left what the change works toward, where git can say.
     met: Option<String>,
+    /// Its head, where some of its commits are the person's own: they wait for Ship.
+    theirs: Option<String>,
 }
 
 impl Switched {
@@ -249,7 +255,7 @@ impl Switched {
             "branch" => now.to_owned(),
             "state" => "ready".to_owned(),
             "created_at" => at.clone(),
-            "branched_at" => at,
+            "branched_at" => at.clone(),
             "setup" => row.setup.clone(),
             "name" => now.to_owned(),
             "toward" => row.toward.clone(),
@@ -260,7 +266,13 @@ impl Switched {
             "toward" => row.toward.clone(),
             "followed" => row.id.as_str(),
         };
-        self.record(writing, (&id, 1), "folder.change_started", started)
+        self.record(writing, (&id, 1), "folder.change_started", started)?;
+        let Some(head) = &self.theirs else {
+            return Ok(());
+        };
+        let held = writing.change(&id, &set!("folders"; "held_at" => at))?;
+        let payload = fields! { "from" => self.met.clone(), "head" => head.as_str() };
+        self.record(writing, (&id, held), "folder.held_for_ship", payload)
     }
 }
 
@@ -288,18 +300,54 @@ impl Listening {
             };
             let met = ["merge-base", "HEAD", &row.target];
             let met = self.git.outcome(&row.path, met).await.stdout;
+            let met = Some(met).filter(|met| COMMIT.test(met));
+            let theirs = self.is_theirs_on(task_id, &row, met.as_deref()).await?;
             let switched = Switched {
                 task_id: task_id.to_owned(),
                 device_id: self.instance.device_id.clone(),
                 system_id: self.instance.system_id.clone(),
                 now,
-                met: Some(met).filter(|met| COMMIT.test(met)),
+                met,
+                theirs,
                 row,
             };
             let keeping = move |writing: &Writing<'_>| switched.keep(writing);
             self.ledger.write(None, keeping).await?;
         }
         Ok(())
+    }
+
+    /// The head of a branch its lead switched a folder to that has commits the person wrote, as one of their own has: theirs to
+    /// send, as those they make by hand in a task's folder are. None of a quick task's ship.
+    async fn is_theirs_on(
+        &self,
+        task_id: &str,
+        row: &Row,
+        met: Option<&str>,
+    ) -> Result<Option<String>, Failed> {
+        let Some(met) = met else {
+            return Ok(None);
+        };
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let (id, now) = (row.id.clone(), self.now());
+        let read = self.read(move |connection| {
+            let quick = format!(
+                "SELECT 1 FROM tasks k WHERE k.id = ?1 AND {}",
+                quick_in("k")
+            );
+            let quick: Option<i64> = first(connection, &quick, [&task], |row| row.get(0))?;
+            let mut all = Holdable::of_task(connection, &device, &task)?.into_iter();
+            let left = all.find(|one| one.id == id && quick.is_none());
+            Ok((left, Turns::of(connection, &task, now)?))
+        });
+        let (Some(left), turns) = read.await? else {
+            return Ok(None);
+        };
+        let mut refs = self.base_refs_of(&left).await;
+        refs.push(format!("refs/heads/{}", row.branch));
+        let head = self.git.commit_of(&row.path, "HEAD").await?;
+        let by_hand = self.by_hand(&row.path, (met, &head), &refs, &turns).await;
+        Ok(by_hand.then_some(head))
     }
 
     /// Where a change's folder is on no branch, or on the one it works toward, for its lead to put right.
@@ -421,7 +469,7 @@ impl Listening {
             Some(true) => url.to_owned(),
             _ => format!("#{number}"),
         };
-        let attaching = Box::pin(self.attach(task_id, &asked, false));
+        let attaching = Box::pin(self.attach(task_id, &asked, Attaches::Found));
         let attaching = Box::pin(self.attaching.with_lock("", attaching));
         let attached = self.locks.with_lock(task_id, attaching).await?;
         Ok(!attached.asks)

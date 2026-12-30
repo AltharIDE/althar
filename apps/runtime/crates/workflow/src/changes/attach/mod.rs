@@ -46,6 +46,21 @@ pub struct Attached {
     pub asks: bool,
 }
 
+/// Whose word a task is attached on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Attaches {
+    /// The person's, or its lead's.
+    Asked {
+        /// Its branch starts from there, its own commits on top, though it isn't based on its head.
+        start: bool,
+    },
+    /// Althar's own: one open from the task's branch.
+    Found,
+    /// Althar's own: the one open from its branch into the repository its fork came from, where its pull request on the fork
+    /// closed.
+    Upstream,
+}
+
 /// What a refusal says beside why.
 #[derive(Default)]
 struct Because {
@@ -167,14 +182,14 @@ fn asked(
 
 impl Listening {
     /// Attaches one of the task's repositories to the open pull request `asked` names. Where the task's branch isn't based on
-    /// its head, nothing changes but with `start`, the person's word: the branch starts from there, its own commits on top.
+    /// its head, nothing changes but on the person's word to start there: the branch starts from there, its own commits on top.
     /// Where they conflict, where the worktree has what isn't committed, or its lead is at work in it, it stays as it was. Any it
     /// followed before in that repository isn't listened to any more.
     pub(super) async fn attach(
         &self,
         task_id: &str,
         named_as: &str,
-        start: bool,
+        on: Attaches,
     ) -> Result<Attached, Failed> {
         let (id, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| asked(connection, &device, &id));
@@ -198,7 +213,9 @@ impl Listening {
             .pull_of(&task, (place, &folders), (path, number))
             .await?;
         let (name, source) = (pull.name(), pull.now.source.clone());
-        let stood = self.starts_there(&task, &pull, start).await?;
+        let stood = self
+            .starts_there(&task, &pull, on == Attaches::Asked { start: true })
+            .await?;
         let started = match stood {
             Stands::Asks { own } => {
                 return Ok(Attached {
@@ -215,7 +232,11 @@ impl Listening {
         let again = started.again;
         let several = places.len() > 1;
         let keeping = Keeping {
-            person_id: self.instance.person_id.clone(),
+            actor_id: match on {
+                Attaches::Asked { .. } => self.instance.person_id.clone(),
+                Attaches::Found | Attaches::Upstream => self.instance.system_id.clone(),
+            },
+            upstream: on == Attaches::Upstream,
             instance: self.instance.clone(),
             product: pull.host.product(),
             snapshot: pull.snapshot(),
