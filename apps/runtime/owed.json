@@ -105,7 +105,6 @@
     "StopHelper",
     "StopSavingCanvas",
     "StopTask",
-    "StopWaiting",
     "TrustBot",
     "TurnOnAutomation",
     "UndoAutomationChange",

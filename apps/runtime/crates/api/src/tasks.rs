@@ -5,16 +5,18 @@ use althar_kit::js;
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_place::projects::tasks::NewTask;
+use althar_rt_place::projects::waits;
 use althar_rt_place::worktrees::local::{MoveConsent, Moved, To};
 use althar_rt_read::tasks as listed;
 use althar_rt_store::{ActError, Lane};
+use althar_rt_workflow::course::Done;
 use althar_rt_workflow::runs::checkouts;
 use althar_rt_workflow::tasks;
 use althar_wire::generated::{
     AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
     MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
     MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, SeeTaskPayload,
-    SettledWithOnePressPayload, ShelveTaskPayload, TaskSummary, WorksIn,
+    SettledWithOnePressPayload, ShelveTaskPayload, StopWaitingPayload, TaskSummary, WorksIn,
 };
 use althar_wire::server::Answered;
 
@@ -96,7 +98,8 @@ pub async fn mark_task_done(asked: Commanded<MarkTaskDonePayload>) -> Answered<(
     let task_id = asked.payload.task_id.as_str();
     let said = asked.envelope("task.mark_done", fields! { "taskId" => task_id });
     let checkouts = &asked.services.checkouts;
-    let marked = checkouts.course().mark_done(said, task_id).await;
+    let marked = checkouts.course().mark_done(said, task_id, Done::Clears);
+    let marked = marked.await;
     if marked.map_err(act_failed("MarkTaskDone"))? {
         checkouts.moved();
     }
@@ -196,12 +199,22 @@ pub async fn see_task(asked: Commanded<SeeTaskPayload>) -> Answered<()> {
     .await
 }
 
+/// `StopWaiting`: a task no longer waits for another to merge before its plan starts.
+pub async fn stop_waiting(asked: Commanded<StopWaitingPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        let by = &asked.caller.identity.actor_id;
+        waits::stop_waiting(writing, &given.task_id, &given.on, by).map(drop)
+    })
+    .await
+}
+
 /// `KeepTaskForLater`.
 pub async fn keep_task_for_later(asked: Commanded<KeepTaskForLaterPayload>) -> Answered<()> {
     act(asked, |writing, asked| {
         let task_id = asked.payload.task_id.as_str();
         let envelope = asked.envelope("task.keep", fields! { "taskId" => task_id });
-        tasks::keep(writing, &envelope, task_id)
+        tasks::keep(writing, &envelope, task_id).map(drop)
     })
     .await
 }

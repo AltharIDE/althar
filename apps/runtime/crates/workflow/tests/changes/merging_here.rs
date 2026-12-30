@@ -3,6 +3,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, MergeRefusal, OpenRefusal};
 use althar_rt_store::{ActError, ReadError};
@@ -153,6 +155,52 @@ async fn it_goes_into_the_persons_checkout_credited_and_the_task_is_done_as_thei
     assert_eq!(done, merged);
     assert_eq!(here.marks(&here.on.work), "");
     assert_eq!(why(here.merge().await), MergeRefusal::Settled);
+}
+
+#[tokio::test]
+async fn an_agents_merge_asks_whether_the_word_it_is_done_on_stands_only_as_nothing_else_moves_its_branches()
+ {
+    let here = Here::new().await;
+    let was = here.main();
+    let changes = &here.stage().changes;
+    let heads = vec![("api".to_owned(), head(&here.tree, "HEAD"))];
+    // Another merge holds the task's branches, and is refused in the end.
+    let (let_go, held) = tokio::sync::oneshot::channel::<()>();
+    let over = |code: &'static str| Err(Failed::Refused(code.into()));
+    let holding = async move {
+        held.await.unwrap();
+        over("held")
+    };
+    let holding =
+        changes.merge_here_while(person(), TASK.to_owned(), heads.clone(), Box::pin(holding));
+    // The word stands as the merge is asked, and no more by the time the other is over.
+    let asked = Arc::new(AtomicBool::new(false));
+    let looked = Arc::clone(&asked);
+    let word = async move {
+        looked.store(true, Ordering::Relaxed);
+        over("the turn is over")
+    };
+    let merging = changes.merge_here_while(person(), TASK.to_owned(), heads, Box::pin(word));
+    let (mut holding, mut merging) = (Box::pin(holding), Box::pin(merging));
+    let first = async {
+        // Each goes as far as it can.
+        for _ in 0..200 {
+            tokio::select! {
+                biased;
+                _ = &mut holding => panic!("it was held"),
+                _ = &mut merging => panic!("it went by the one held"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+        assert!(!asked.load(Ordering::Relaxed));
+        let_go.send(()).unwrap();
+    };
+    first.await;
+    assert!(matches!(holding.await, Err(Failed::Refused(said)) if said == "held"));
+    assert!(matches!(merging.await, Err(Failed::Refused(said)) if said == "the turn is over"));
+    assert!(asked.load(Ordering::Relaxed));
+    assert_eq!(here.main(), was);
+    assert_eq!(here.stage().one::<String>(STATE), "open");
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ mod call;
 mod checks_went;
 pub mod commands;
 mod coordinator;
-mod course;
+pub mod course;
 pub mod gallery;
 mod graph;
 mod head;

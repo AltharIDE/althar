@@ -19,6 +19,7 @@ use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::errors::change_said;
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::drafting::{self, Drafting};
+use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
@@ -504,7 +505,6 @@ impl Runtime {
             lead: Arc::new(Leads {
                 sessions: sessions.clone(),
                 instance: launch.instance.clone(),
-                clock: background.clock().clone(),
             }),
             launch_id: launch.id.clone(),
             agents: credited,
@@ -590,6 +590,18 @@ impl Runtime {
             scope: scope.child(),
         });
         drafting.begin();
+        let moves = Moves {
+            ledger: ledger.clone(),
+            queries: queries.clone(),
+            instance: launch.instance.clone(),
+            sessions: sessions.clone(),
+            busy: busy.clone(),
+            plans: plans.clone(),
+            runs: runs.clone(),
+            checkouts: checkouts.clone(),
+            changes: changes.clone(),
+            answering: Arc::default(),
+        };
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -604,6 +616,10 @@ impl Runtime {
             runs: runs.clone(),
             goals: Default::default(),
             planning: Arc::default(),
+            moves: moves.clone(),
+            says_change: tools::change_worded,
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
         });
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
@@ -637,6 +653,7 @@ impl Runtime {
             busy,
             plans,
             runs,
+            moves,
             checkouts,
             task_folders,
             setups,

@@ -3,7 +3,8 @@
 //! put.
 
 use althar_record::sql;
-use althar_rt_store::reads::first;
+use althar_rt_sessions::sessions::Sessions;
+use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane};
 
 use super::{On, Plans};
@@ -53,6 +54,28 @@ impl Plans {
         let started = started?;
         unplaced?;
         Ok(started.map_or(Moved::None, |_| Moved::Started))
+    }
+
+    /// Lets go of the turns Althar asked of a task's lead or reviewer that wait for a place among the agents at work
+    /// (`cancelWaitingTurn`): the task leaves Up next, and what each would have said is noted, for its agent to read with its
+    /// next turn. How many threads let go.
+    pub async fn lets_turns_go(
+        &self,
+        sessions: &Sessions,
+        task_id: &str,
+    ) -> Result<usize, ActError> {
+        let task = task_id.to_owned();
+        let waiting = self.0.reads.run(Lane::Interactive, move |connection| {
+            let waiting =
+                "SELECT id FROM threads WHERE task_id = ?1 AND waits_for_place IS NOT NULL
+              AND coalesce(node_key, '') NOT LIKE 'helper:%'";
+            rows(connection, waiting, [&task], |row| row.get::<_, String>(0))
+        });
+        // Noted first, so nothing that waits asks for a place again before it is let go.
+        for thread in waiting.await? {
+            sessions.note_queued(&thread).await?;
+        }
+        Ok(self.0.busy.let_go(task_id).await?.len())
     }
 
     async fn puts(&self, task_id: &str, to: i64, joining: bool) -> Result<bool, ActError> {

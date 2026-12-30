@@ -28,6 +28,9 @@ use crate::turns::steering::Steering;
 /// How long quitting waits for a session to end and be recorded, before the runtime goes all the same.
 const QUIT_WITHIN: Duration = Duration::from_secs(15);
 
+/// How often a thread's agent is looked at while something waits for it to be done.
+const IDLE_EVERY: Duration = Duration::from_millis(250);
+
 /// A start the person asked for that failed.
 #[derive(Debug, thiserror::Error)]
 #[error("{error}")]
@@ -116,6 +119,20 @@ impl Sessions {
         Some(running.is_busy(self.0.now(), &self.0.times))
     }
 
+    /// Waits until the agent on a thread is done, up to `within`: whether it is; none where no session runs on it.
+    pub async fn until_idle(&self, thread_id: &str, within: Duration) -> Option<bool> {
+        let clock = self.0.background.clock();
+        let began = clock.now_millis();
+        let within = i64::try_from(within.as_millis()).unwrap_or(i64::MAX);
+        loop {
+            match self.is_busy(thread_id)? {
+                false => return Some(true),
+                true if clock.now_millis() - began >= within => return Some(false),
+                true => clock.sleep(IDLE_EVERY).await,
+            }
+        }
+    }
+
     /// The session running on a thread.
     pub fn on(&self, thread_id: &str) -> Option<Arc<Running>> {
         self.0.on(thread_id)
@@ -162,6 +179,11 @@ impl Sessions {
         background: bool,
     ) -> Result<(), ActError> {
         self.0.interrupt(thread_id, by, background).await
+    }
+
+    /// Pauses the goal a thread works toward, as the person stops it.
+    pub async fn pause_goal(&self, thread_id: &str) {
+        self.0.pauses_goal(thread_id).await;
     }
 
     /// Has a thread's deliveries look at what waits again, as when a place may be free, or its service answers: one held for

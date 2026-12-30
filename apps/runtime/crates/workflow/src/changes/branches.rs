@@ -282,12 +282,12 @@ impl Listening {
 
     /// Pushes the default branches a task's own work merged into here, in each repository without a pull request, to the remote
     /// each follows, as the person would: their sign-in, never forced. What goes is what the branch is on now, which may have
-    /// more on it than the task's.
+    /// more on it than the task's. Each branch that went, and where to.
     pub(super) async fn push_here(
         &self,
         task_id: &str,
         heads: Option<&[(String, String)]>,
-    ) -> Result<(), Failed> {
+    ) -> Result<Vec<(String, String)>, Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         // Its own work is what is past its base: one a history rewrite pruned is found again first, or an empty branch reads as
         // work.
@@ -317,11 +317,12 @@ impl Listening {
             }
             going.push((one, to));
         }
-        let (mut pushed, mut commits) = (Vec::new(), 0);
+        let (mut pushed, mut gone, mut commits) = (Vec::new(), Vec::new(), 0);
         let mut refused = None;
         for (one, to) in going {
             match self.push_landed(&one, &to).await {
                 Ok(()) => {
+                    gone.push((one.base.clone(), to.to));
                     pushed.push(one.base);
                     commits += to.ahead;
                     self.lead.host_moved(&project_id);
@@ -334,10 +335,11 @@ impl Listening {
         }
         match (pushed.is_empty(), refused) {
             (true, Some(refused)) => Err(refused),
-            (true, None) => Ok(()),
+            (true, None) => Ok(gone),
             (false, refused) => {
                 self.say_pushed((&project_id, &thread_id), (pushed, commits), refused)
-                    .await
+                    .await?;
+                Ok(gone)
             }
         }
     }

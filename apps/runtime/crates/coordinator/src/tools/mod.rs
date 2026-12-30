@@ -2,7 +2,10 @@
 //! coordinator.ts), beside those that only read the record ([`althar_rt_read::tools`]): the project and its notes, what can
 //! lead a task, drafting, planning and starting one, and the window's buttons on a task's lead.
 
+mod accepting;
+mod acting;
 mod artifacts;
+mod buttons;
 mod drafting;
 mod goals;
 mod leads;
@@ -90,6 +93,48 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .with("list_models", move |call| {
             models::list_models(usable.clone(), call)
+        })
+        .and(steering(planning))
+}
+
+/// What is done to a task as a whole, and the window's other buttons on it.
+fn steering<A>(planning: &Planning) -> Handlers<A> {
+    let [stops, holds, restarts, settles] = std::array::from_fn(|_| planning.clone());
+    let [accepts, pushes] = std::array::from_fn(|_| planning.clone());
+    let [waits, answers, fronts, anyway, unfollows] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("stop_task", move |call| {
+            acting::stop_task(stops.clone(), call)
+        })
+        .with("hold_task", move |call| {
+            acting::hold_task(holds.clone(), call)
+        })
+        .with("restart_task", move |call| {
+            acting::restart_task(restarts.clone(), call)
+        })
+        .with("settle_task", move |call| {
+            acting::settle_task(settles.clone(), call)
+        })
+        .with("accept_task", move |call| {
+            accepting::accept_task(accepts.clone(), call)
+        })
+        .with("push_accepted_task", move |call| {
+            accepting::push_accepted_task(pushes.clone(), call)
+        })
+        .with("wait_for_tasks", move |call| {
+            buttons::wait_for_tasks(waits.clone(), call)
+        })
+        .with("answer_stuck_step", move |call| {
+            buttons::answer_stuck_step(answers.clone(), call)
+        })
+        .with("move_to_front", move |call| {
+            buttons::move_to_front(fronts.clone(), call)
+        })
+        .with("start_anyway", move |call| {
+            buttons::start_anyway(anyway.clone(), call)
+        })
+        .with("stop_following", move |call| {
+            buttons::stop_following(unfollows.clone(), call)
         })
 }
 

@@ -2,8 +2,8 @@
 //! (packages/runtime/src/api/sessions.ts): starting and stopping it, interrupting, trying again and compacting, and its
 //! requests and its questions answered.
 //!
-//! So far coordinators' and tasks' leads' sessions run here. A turn a lead waits for a place with isn't let go yet as it is
-//! interrupted, nor a conflict it was resolving handed over (apps/runtime/owedParts.json).
+//! So far coordinators' and tasks' leads' sessions run here. A conflict a lead was resolving isn't handed over yet as it is
+//! interrupted (apps/runtime/owedParts.json).
 
 use althar_agents::connection::{Decided, FieldAnswer};
 use althar_kit::errors::{ErrorCode as Code, PersonRequiredWhy};
@@ -117,10 +117,35 @@ pub async fn start_session(asked: Commanded<StartSessionPayload>) -> Answered<St
     Err(failed)
 }
 
+/// Lets go of a turn Althar asked of a task that waits for a place among the agents at work, where one does: it leaves Up next,
+/// and what it would have said is read with its next turn. Whether one did.
+async fn lets_go(services: &Services, thread_id: &str) -> Result<bool, ActError> {
+    services.sessions.pause_goal(thread_id).await;
+    let id = thread_id.to_owned();
+    let task = (services.queries).read(Lane::Interactive, move |connection, _| {
+        let task = "SELECT task_id FROM threads WHERE id = ?1";
+        first(connection, task, [&id], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+    });
+    let Some(task_id) = task.await?.flatten() else {
+        return Ok(false);
+    };
+    let gone = (services.plans).lets_turns_go(&services.sessions, &task_id);
+    Ok(gone.await? > 0)
+}
+
 /// `Interrupt`.
 pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
-    (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
+    let services = &asked.services;
+    (run_here(services, thread_id).await).map_err(asked.failed())?;
+    let lead = services.sessions.summary(thread_id);
+    if lead.is_none_or(|lead| lead.turn_started_at.is_none())
+        && (lets_go(services, thread_id).await).map_err(asked.failed())?
+    {
+        return Ok(());
+    }
     let by = Some(TurnStopper::Person);
     let interrupted = asked.services.sessions.interrupt(thread_id, by, true);
     interrupted.await.map_err(asked.failed())

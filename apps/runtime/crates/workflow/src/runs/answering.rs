@@ -232,10 +232,10 @@ impl Runs {
     /// The person's answer to a step that needs them: told what to do, handed on, given up, or held until the reset.
     pub async fn answer_stuck(&self, answering: Answering) -> Result<(), SessionError> {
         let inner = &self.0;
-        let cause = Cause {
+        let cause = Cause::answered().unwrap_or_else(|| Cause {
             actor_id: answering.envelope.actor_id.clone(),
             command_id: Some(answering.envelope.command_id.clone()),
-        };
+        });
         let given = answering.clone();
         let answered = move |writing: &Writing<'_>| answers(writing, &given);
         let (call, run) = inner.ledger.write(Some(cause), answered).await?;

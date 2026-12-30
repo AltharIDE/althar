@@ -9,6 +9,7 @@ import { attaching } from './attaching'
 import { commands } from './commands'
 import { connections } from './connections'
 import { coordinatorsLeads } from './coordinatorsLeads'
+import { coordinatorsMoves } from './coordinatorsMoves'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { keeps } from './keeps'
@@ -76,4 +77,5 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...asked,
   ...coordinatorsTools,
   ...coordinatorsLeads,
+  ...coordinatorsMoves,
 ]

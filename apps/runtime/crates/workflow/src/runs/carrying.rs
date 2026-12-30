@@ -65,8 +65,8 @@ impl StepAnswer {
         }
     }
 
-    /// As it was kept with a step that waits for a place.
-    pub(super) fn read(kept: &Json) -> Option<Self> {
+    /// As it was kept: with a step that waits for a place, or on a card that asks for it.
+    pub fn read(kept: &Json) -> Option<Self> {
         let text = |name: &str| kept.text_of(name).map(str::to_owned);
         Some(match kept.text_of("kind")? {
             "retry" => Self::Retry(Picked {

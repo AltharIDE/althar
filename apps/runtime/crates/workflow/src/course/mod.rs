@@ -86,12 +86,12 @@ impl Drop for Stopping {
     }
 }
 
-/// Who a command's writes are by.
+/// Who a command's writes are by: the press they are part of, where it asked for more than this.
 fn cause_of(said: &Envelope) -> Cause {
-    Cause {
+    Cause::answered().unwrap_or_else(|| Cause {
         actor_id: said.actor_id.clone(),
         command_id: Some(said.command_id.clone()),
-    }
+    })
 }
 
 /// A task as the store has it: whose it is, and where it stands.
@@ -144,6 +144,15 @@ fn record(
         command_id: Some(&said.command_id),
     })?;
     Ok(())
+}
+
+/// Whose Done it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Done {
+    /// The person's press, from their window or any client of theirs: an aside is cleared by it as it stands.
+    Clears,
+    /// An agent's, which waits for what waits on the person.
+    Waits,
 }
 
 /// How a press of Done came out.
@@ -212,8 +221,13 @@ impl Course {
     }
 
     /// Settles a finished task that isn't a change as Done, as the person pressed it: whether it settled. An aside settles as
-    /// it stands, what waits on the person withdrawn (`markDone`, with `clear`).
-    pub async fn mark_done(&self, said: Envelope, task_id: &str) -> Result<bool, ActError> {
+    /// it stands, what waits on the person withdrawn (`markDone`, with `clear`), at their press alone.
+    pub async fn mark_done(
+        &self,
+        said: Envelope,
+        task_id: &str,
+        done: Done,
+    ) -> Result<bool, ActError> {
         let turn = async {
             let _stopping = self.counted(task_id);
             let id = task_id.to_owned();
@@ -228,13 +242,14 @@ impl Course {
             let marked = self
                 .ledger
                 .write(Some(cause_of(&said)), move |writing| {
-                    marked_done(writing, &instance, &by, &id, nothing_built)
+                    marked_done(writing, &instance, &by, &id, (nothing_built, done))
                 })
                 .await?;
             let (project_id, at_once) = match marked {
                 Marked::Settled(settled) => return Ok(settled),
                 // What it runs stops: nothing is left to stop it from. Its agents do once their turns end.
                 Marked::Now(project_id) => (project_id, false),
+                Marked::NotAsItStands if done == Done::Waits => return Ok(false),
                 Marked::NotAsItStands => {
                     let (instance, id) = (self.instance.clone(), task_id.to_owned());
                     let cleared = self
@@ -332,7 +347,7 @@ fn marked_done(
     instance: &Instance,
     said: &Envelope,
     task_id: &str,
-    nothing_built: bool,
+    (nothing_built, done): (bool, Done),
 ) -> Result<Marked, ActError> {
     let stands = writing.read(|connection| stands(connection, task_id).map_err(ActError::from))?;
     if stands.is_some_and(|task| task.state == TaskState::Done) {
@@ -347,8 +362,9 @@ fn marked_done(
         touch_card(writing, task_id)?;
         return Ok(Marked::Settled(true));
     }
+    let clears = done == Done::Clears;
     let (unbegun, ready) = writing.read(|connection| {
-        let unbegun = done::holds_for_checkout(connection, task_id)?;
+        let unbegun = clears && done::holds_for_checkout(connection, task_id)?;
         let ready = done::doneable(connection, task_id, nothing_built)?;
         Ok::<_, ActError>((unbegun, ready))
     })?;
@@ -359,7 +375,8 @@ fn marked_done(
     }
     // An aside its lead is at work on is let go of rather than settled as it stands: Done would leave its lead to end its
     // turn, at work on it until then, its pill back over the conversation.
-    let at_work = |ready: &done::Ready| ready.shelf.as_deref() == Some("scratch") && ready.working;
+    let at_work =
+        |ready: &done::Ready| clears && ready.shelf.as_deref() == Some("scratch") && ready.working;
     let Some(ready) = ready.filter(|ready| !at_work(ready)) else {
         return Ok(Marked::NotAsItStands);
     };
