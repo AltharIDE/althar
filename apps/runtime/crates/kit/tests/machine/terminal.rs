@@ -125,6 +125,8 @@ mod unix {
         assert!(until(WITHIN, front).await, "{:?}", terminal.screen.front());
         // What a program is stopped with reaches it.
         typed(&mut terminal, "\u{3}").await;
+        // Read first: on a Mac a program doesn't end until what it printed is read.
+        assert_eq!(heard(&mut terminal, "never said").await.trim(), "^C");
         assert_eq!(
             ended(&mut terminal).await,
             Exit {
@@ -132,7 +134,6 @@ mod unix {
                 signalled: true
             }
         );
-        assert_eq!(heard(&mut terminal, "never said").await.trim(), "^C");
     }
 
     #[tokio::test]

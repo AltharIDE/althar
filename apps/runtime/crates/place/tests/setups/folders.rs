@@ -36,7 +36,10 @@ async fn a_worktree_is_set_up_once_whoever_asks_with_its_files_first() {
         (&kept["code"], &kept["timedOut"]),
         (&json!(0), &json!(false))
     );
-    assert_eq!(kept["last"], "Copied .env\nout\nerrors");
+    // Cloned where the disk can, as a Mac's does.
+    let last = kept["last"].as_str().unwrap();
+    let last = last.replacen("Cloned", "Copied", 1);
+    assert_eq!(last, "Copied .env\nout\nerrors");
     let shown = yard.shown();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0]["copied"], json!([".env"]));

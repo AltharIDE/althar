@@ -351,7 +351,7 @@ describe('what sets up a worktree', () => {
   it('runs in the person’s login shell, interactive, so it finds their tools; a shell that isn’t POSIX gives way', () => {
     assert.deepStrictEqual(shellFor('bun install', 'darwin', '/opt/homebrew/bin/bash'), {
       command: '/opt/homebrew/bin/bash',
-      args: ['-i', '-l', '-c', 'exec 2>&1\n(\nbun install\n)'],
+      args: ['-i', '-l', '-c', 'exec 2>&1\nset +m\n(\nbun install\n)'],
     })
     assert.strictEqual(shellFor('bun install', 'darwin', '/opt/homebrew/bin/fish').command, '/bin/zsh')
     assert.strictEqual(shellFor('bun install', 'linux', undefined).command, '/bin/sh')
