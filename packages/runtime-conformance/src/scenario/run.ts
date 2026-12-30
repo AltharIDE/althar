@@ -320,13 +320,18 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       yield* Effect.promise(() => indexed(home.profile))
       yield* runtime.stop
       if (scenario.leftAtWork !== true) yield* Effect.sync(() => played(turns))
+      const read = readTables(home.profile)
+      // What an agent cut off as Althar stops said last is marked for search again, and whether that is read before the stop is
+      // over goes by the computer's time.
+      const marked = scenario.leftAtWork === true ? read.finder_dirty : undefined
+      const tables = marked === undefined ? read : { ...read, finder_dirty: { ...marked, rows: [] } }
       return {
         program: program.name,
         root: home.root,
         known,
         steps,
         agents: { ...received, given: turns.given, answered: turns.answered },
-        tables: readTables(home.profile),
+        tables,
         disk: diskOf(home),
         settles,
       }

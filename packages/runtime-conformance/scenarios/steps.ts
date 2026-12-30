@@ -3,28 +3,46 @@ import { coordinator, goesBy, opened, said, works, type Step } from './turns'
 
 const lead = { key: 'implement', agentId: 'claude-code', model: null, skipped: false } as const
 
+const codex = { key: 'implement', agentId: 'codex', model: null, skipped: false } as const
+
 const BOOKS = '$listed.projects.1.id'
 
 const listed: Step = { call: 'ListProjects', keep: 'listed' }
 
-const started = (title: string, more: Readonly<Record<string, unknown>> = {}, keep = 'task'): Step => ({
+/** A task started, kept under a name. */
+interface Started {
+  readonly keep?: string
+  readonly by?: typeof lead | typeof codex
+  readonly in?: string
+}
+
+const started = (title: string, given: Started = {}): Step => ({
   call: 'StartTask',
-  with: { projectId: BOOKS, title, steps: [lead], repositories: ['ledger'], ...more },
-  keep,
+  with: { projectId: BOOKS, title, steps: [given.by ?? lead], repositories: [given.in ?? 'ledger'] },
+  keep: given.keep ?? 'task',
 })
+
+/** As `started`, its lead at work from then on. */
+const under = (title: string, given: Started = {}): Step => ({
+  call: 'StartTask',
+  with: { projectId: BOOKS, title, steps: [given.by ?? lead], repositories: [given.in ?? 'ledger'], description: 'As the ledger does it.' },
+  keep: given.keep ?? 'task',
+  during: true,
+})
+
+/** The plan made last, in Local. */
+const inLocal: Step = { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } }
 
 /** A turn that waits for words in it, so its agent is at work until the scenario ends or says something. */
 const reading = [{ say: 'Reading the ledger.' }, { steered: 'takes' }, { say: 'It holds.' }] as const
 
-const during = (call: string, more: Readonly<Record<string, unknown>> = {}): Step => ({ call, with: more, during: true })
+const thread = (kept: string): Step => ({ call: 'GetThread', with: { threadId: `$${kept}.threadId` }, during: true })
+const board: Step = { call: 'GetBoard', with: { projectId: BOOKS }, during: true }
+const home: Step = { call: 'GetHome', during: true }
+const places: Step = { call: 'GetPlaces', during: true }
 
 /** The task, its thread and what is at work. */
-const looked: ReadonlyArray<Step> = [
-  during('GetThread', { threadId: '$task.threadId' }),
-  during('GetBoard', { projectId: BOOKS }),
-  during('GetHome'),
-  during('GetPlaces'),
-]
+const looked: ReadonlyArray<Step> = [thread('task'), board, home, places]
 
 /** Its coordinator's agent runs out of usage in its second turn. */
 const outOfUsage = [[{ say: 'Here.' }], [{ fail: 'usage-limit' }]] as const
@@ -38,11 +56,6 @@ const spent: ReadonlyArray<Step> = [
   goesBy,
 ]
 
-const startedByCodex: Step = {
-  ...started('Round the amounts', { steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }] }),
-  during: true,
-}
-
 /** A task's run at its steps, each as its agent starts, works and ends. */
 export const steps: ReadonlyArray<Scenario> = [
   {
@@ -50,16 +63,7 @@ export const steps: ReadonlyArray<Scenario> = [
     seed: 'opened',
     turns: { lead: [reading] },
     leftAtWork: true,
-    steps: [
-      listed,
-      { ...started('Round the amounts', { description: 'To the cent.' }), during: true },
-      { watch: ['$task.threadId'], during: true },
-      works,
-      during('GetThread', { threadId: '$task.threadId' }),
-      during('GetBoard', { projectId: BOOKS }),
-      during('GetHome'),
-      during('GetPlaces'),
-    ],
+    steps: [listed, under('Round the amounts'), { watch: ['$task.threadId'], during: true }, works, ...looked],
   },
   {
     name: 'two tasks where one agent works at once: the second’s lead starts as there is a place for it',
@@ -69,17 +73,17 @@ export const steps: ReadonlyArray<Scenario> = [
     steps: [
       listed,
       { call: 'SetAgentsAtOnce', with: { count: 1 } },
-      { ...started('Round the amounts', {}, 'one'), during: true },
+      under('Round the amounts', { keep: 'one' }),
       works,
-      { ...started('Sort the entries', { repositories: ['reports'] }, 'two'), during: true },
+      under('Sort the entries', { keep: 'two', in: 'reports' }),
       works,
-      during('GetThread', { threadId: '$two.threadId' }),
-      during('GetPlaces'),
+      thread('two'),
+      places,
       { call: 'SetAgentsAtOnce', with: { count: 2 }, during: true },
       works,
-      during('GetThread', { threadId: '$two.threadId' }),
-      during('GetBoard', { projectId: BOOKS }),
-      during('GetPlaces'),
+      thread('two'),
+      board,
+      places,
     ],
   },
   {
@@ -94,8 +98,8 @@ export const steps: ReadonlyArray<Scenario> = [
       { call: 'SetAgentOff', with: { agentId: 'claude-code', off: true } },
       { online: true, during: true },
       works,
-      during('GetThread', { threadId: '$task.threadId' }),
-      during('GetBoard', { projectId: BOOKS }),
+      thread('task'),
+      board,
     ],
   },
   {
@@ -103,14 +107,20 @@ export const steps: ReadonlyArray<Scenario> = [
     seed: 'opened',
     turns: { coordinator: outOfUsage, lead: [reading] },
     leftAtWork: true,
-    steps: [...spent, startedByCodex, works, ...looked],
+    steps: [...spent, under('Round the amounts', { by: codex }), works, ...looked],
   },
   {
     name: 'a task whose agent is out of usage as it starts, where the project waits: started on it all the same',
     seed: 'opened',
     turns: { coordinator: outOfUsage, lead: [reading] },
     leftAtWork: true,
-    steps: [...spent, { call: 'SetUsageLimit', with: { projectId: BOOKS, policy: 'wait' } }, startedByCodex, works, ...looked],
+    steps: [
+      ...spent,
+      { call: 'SetUsageLimit', with: { projectId: BOOKS, policy: 'wait' } },
+      under('Round the amounts', { by: codex }),
+      works,
+      ...looked,
+    ],
   },
   {
     name: 'two tasks in Local: the first’s lead works there, and the second’s waits for the checkout',
@@ -120,14 +130,14 @@ export const steps: ReadonlyArray<Scenario> = [
     steps: [
       listed,
       { online: false },
-      started('Round the amounts', {}, 'one'),
-      { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } },
+      started('Round the amounts', { keep: 'one' }),
+      inLocal,
       { do: 'advance', ms: 1_000 },
       started('Sort the entries'),
-      { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } },
+      inLocal,
       { online: true, during: true },
       works,
-      during('GetThread', { threadId: '$one.threadId' }),
+      thread('one'),
       ...looked,
     ],
   },
