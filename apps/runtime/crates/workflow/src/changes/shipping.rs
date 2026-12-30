@@ -154,7 +154,8 @@ fn beneath<'a>(changes: &'a [Row], of: &'a Row) -> Vec<&'a Row> {
 }
 
 /// A folder whose last change's pull request is open, but not followed any more, nor another it has: where it is, that pull
-/// request as it was last heard, and the commit Althar last pushed there.
+/// request as it was last heard, and the commit Althar last pushed there. None where it was moved onto a fresh branch since,
+/// as one that works toward another branch is: it has left that one, and its next opens.
 fn let_go_of(
     connection: &Connection,
     task_id: &str,
@@ -167,7 +168,7 @@ fn let_go_of(
               AND f.url = o.pull_request_url WHERE o.folder_id = w.id AND f.listening = 1 AND f.state = 'open') AS followed
           FROM folders w JOIN repository_changes c ON c.folder_id = w.id
           JOIN external_links l ON l.task_id = w.task_id AND l.kind = 'change' AND l.url = c.pull_request_url
-          WHERE w.id = ?1 AND w.task_id = ?2 ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1",
+          WHERE w.id = ?1 AND w.task_id = ?2 AND c.branch = w.branch ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1",
         [folder_id, task_id],
         |row| {
             let followed: bool = row.get(3)?;

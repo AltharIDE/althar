@@ -79,9 +79,9 @@ const pushOnHost = (bare: string) => {
 }
 
 /** Where the bare repository has the task's branch, as the host reads its head; null before it is pushed. */
-const tipOf = (bare: string) => () => {
+const tipOf = (bare: string, branch = BRANCH) => {
   try {
-    return git(bare, 'rev-parse', BRANCH)
+    return git(bare, 'rev-parse', branch)
   } catch {
     return null
   }
@@ -90,7 +90,10 @@ const tipOf = (bare: string) => () => {
 /** A repository on the fake GitHub, which reads a pull request's head as the branch on the host has it where `heads` says. */
 const onGitHub = (heads = false) => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare, ...(heads ? { headOf: tipOf(bare) } : {}) })
+  const github: FakeService = makeFakeService({
+    pushUrl: () => bare,
+    ...(heads ? { headOf: (number: number) => tipOf(bare, github.changes.find((one) => one.number === number)?.source) } : {}),
+  })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
