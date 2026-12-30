@@ -122,6 +122,10 @@ export class Changes extends Context.Service<
     publish(input: PublishInput): Effect.Effect<Published, unknown>
     /** The same for a run's step, at its attempt: what it first was to send, whatever was committed since (stepPublishing.ts). */
     publishStep(input: PublishInput, attemptId: string): Effect.Effect<Published, unknown>
+    /** Keeps what a run was to send whose end stopped before its publishing could. */
+    keepSends(taskId: string, runId: string): Effect.Effect<void, unknown>
+    /** Holds for Ship what was committed past what a run's step was to send, as the run ends without it: call within exclusive(taskId). */
+    holdPastStep(taskId: string, runId: string): Effect.Effect<void, unknown>
     /**
      * Brings the task's open pull requests in line with the issues it comes
      * from now, as one added or switched to only part of: each description
@@ -1946,7 +1950,7 @@ export class Changes extends Context.Service<
         worktreeOf,
       })
 
-      const { publishStep } = makeStepPublishing({
+      const { holdPastStep, keepSends, publishStep } = makeStepPublishing({
         aheadOf,
         asCredited,
         behindAny,
@@ -1961,6 +1965,8 @@ export class Changes extends Context.Service<
       return Changes.of({
         publish: (input) => provide(publish(input)),
         publishStep: (input, attemptId) => provide(publishStep(input, attemptId)),
+        keepSends: (taskId, runId) => provide(keepSends(taskId, runId)),
+        holdPastStep: (taskId, runId) => provide(holdPastStep(taskId, runId)),
         issuesChanged: (taskId) =>
           Effect.asVoid(
             Effect.forkIn(

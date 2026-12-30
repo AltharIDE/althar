@@ -148,10 +148,8 @@ interface RunRecoveryDependencies {
   readonly externalInstructions: (
     threadId: string,
   ) => Effect.Effect<{ total: number; queued: number }, SqlError.SqlError, SqlClient.SqlClient>
-  readonly finish: (
-    run: RunRow,
-    state: 'succeeded' | 'failed' | 'cancelled',
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
+  readonly holdPastStep: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient>
+  readonly finish: (run: RunRow, state: 'succeeded' | 'failed' | 'cancelled') => Effect.Effect<void, unknown, SqlClient.SqlClient | Ledger>
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
   readonly instance: InstanceInfo
@@ -296,6 +294,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       externalEvery,
       externalInstructions,
       finish,
+      holdPastStep,
       going,
       holdsChanged,
       instance,
@@ -832,6 +831,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           // Gone on without its ending, the task is ready on its branch; otherwise Althar tries again.
           yield* whileLeadRests(current.taskId, answer)
           if (answer.kind === 'abandon') {
+            // Before its attempt ends: where it can't be held, the call is open again.
+            yield* holdPastStep(current)
             if (!(yield* endAttempt('cancelled', { skipped: true }))) return
             yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
               source: 'runtime',
