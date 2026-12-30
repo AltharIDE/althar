@@ -93,9 +93,33 @@
       "of": [
         "AnswerStuck"
       ],
-      "part": "carrying a task's step on as its call is answered",
-      "waits": "The runs",
-      "what": "Any step but a Ship's."
+      "part": "carrying a review on",
+      "waits": "Reviews",
+      "what": "A review's call."
+    },
+    {
+      "of": [
+        "AnswerStuck"
+      ],
+      "part": "settling what a review found",
+      "waits": "Reviews",
+      "what": "A call of a lead settling a review, but for giving it up."
+    },
+    {
+      "of": [
+        "AnswerStuck"
+      ],
+      "part": "carrying a run's own publishing on",
+      "waits": "The run's own end",
+      "what": "A call of what a plan's run opens itself, not a Ship's."
+    },
+    {
+      "of": [
+        "AnswerStuck"
+      ],
+      "part": "giving up a round of work after its plan",
+      "waits": "The run's own end",
+      "what": "Abandon, on a round of work after the task's plan was done."
     },
     {
       "of": [

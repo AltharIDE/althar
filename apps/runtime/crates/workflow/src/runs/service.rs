@@ -25,7 +25,7 @@ use super::checkouts::Checkouts;
 use super::record::{Run, current_run};
 use super::turnstile::Turnstile;
 use super::watching::Called;
-use crate::busy::Busy;
+use crate::busy::{Busy, Entering, Hold};
 use crate::changes::{Changes, Says};
 
 /// What tasks' runs stand on.
@@ -65,7 +65,6 @@ pub(super) struct Inner {
     #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub services: Services,
     pub checkouts: Checkouts,
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub changes: Changes,
     pub says: Says,
     pub background: Background,
@@ -90,6 +89,11 @@ pub(super) struct Admits {
 }
 
 impl Admits {
+    /// A place for a step about to start, held until what is given is dropped; none where it waits for one.
+    pub fn enter(&self, writing: &Writing<'_>, asked: &Entering) -> Result<Option<Hold>, ActError> {
+        self.busy.enter(writing, asked)
+    }
+
     pub fn admitting(&self) -> Admitting<'_> {
         Admitting {
             instance: &self.instance,

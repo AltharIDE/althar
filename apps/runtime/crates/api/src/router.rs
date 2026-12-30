@@ -22,7 +22,7 @@ use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
     live_lane, marks, models, places, plans, presets, previews, projects, repositories,
-    rules as project_rules, runs, search, sending, sessions, settings, skills, starting,
+    rules as project_rules, runs, search, sending, sessions, settings, skills, starting, stuck,
     task_folders, tasks, terminals, threads, tools, workspace,
 };
 
@@ -272,7 +272,8 @@ served! {
     command ReplacePullRequest => changes::replace_pull_request;
     command Ship => changes::ship;
     command RouteShip => changes::route_ship;
-    command AnswerStuck => changes::answer_stuck;
+    command AnswerCheckout => stuck::answer_checkout;
+    command AnswerStuck => stuck::answer_stuck;
     command Merge => changes::merge;
     command MergeHere => changes::merge_here;
     command MergeWhenGreen => changes::merge_when_green;

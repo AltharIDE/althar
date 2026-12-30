@@ -215,7 +215,7 @@ impl Local {
     }
 
     /// Commits the files a task made in its checkout on its branch, there, before it moves to a worktree.
-    async fn commit_made(&self, spot: &Spot, made: &[String]) -> Result<(), ActError> {
+    pub(super) async fn commit_made(&self, spot: &Spot, made: &[String]) -> Result<(), ActError> {
         // By name, as they are: nothing of the person's, staged or not, goes with them, and no name is read as a pattern.
         let named: String = made.iter().map(|file| format!("{file}\0")).collect();
         let args = [
@@ -255,6 +255,9 @@ impl Local {
         change: Option<&str>,
         consent: Option<&MoveConsent>,
     ) -> Result<Moved, ActError> {
+        // One given back as a move out of it was cut short is in the checkout still, or in the worktree it was to have.
+        self.carries_on(self.change_spots(task_id, change).await?)
+            .await?;
         // Read again once the checkouts are held: a move that waited may have gone through since, from the loop that
         // retries it.
         let mut moving = self.change_spots(task_id, change).await?;
@@ -533,6 +536,9 @@ impl Local {
         task_id: &str,
         change: Option<&str>,
     ) -> Result<Moved, ActError> {
+        // One cut short as its checkout had gone back already: the worktree it was to have.
+        self.carries_on(self.change_spots(task_id, change).await?)
+            .await?;
         // Read again once the checkouts are held, as a move to Local is.
         let mut moving = self.change_spots(task_id, change).await?;
         moving.retain(Spot::holds);
@@ -575,7 +581,7 @@ impl Local {
         if !made.is_empty() {
             self.commit_made(spot, &made).await?;
         }
-        let why = match self.leaves_checkout(spot, &made).await? {
+        let why = match (self.leaves_checkout(spot, &made, Some(To::Worktree))).await? {
             None => return Ok(None),
             Some(Stays::Changes) => {
                 "Moves to a worktree once the checkout’s changes are committed.".to_owned()
@@ -595,6 +601,7 @@ impl Local {
         &self,
         spot: &Spot,
         made: &[String],
+        moving_to: Option<To>,
     ) -> Result<Option<Stays>, ActError> {
         let returns_to = self.returns_to_of(spot).await;
         // Changed since it was read, as by an agent still writing there: git refuses the switch, and the move waits.
@@ -605,6 +612,19 @@ impl Local {
             GaveBack::Back => "back",
             GaveBack::Moved => "moved",
         };
+        // Kept before the worktree is made: cut short here, the checkout is the person's, never taken for the task's still.
+        let (to, moving_to) = (
+            returns_to.clone(),
+            moving_to.map(|to| to.as_str().to_owned()),
+        );
+        let went = move |writing: &Writing<'_>| {
+            Ok(Kept {
+                set: set!("folders"; "returned_at" => writing.timestamp()?, "moving_to" => moving_to),
+                fact: "folder.returned",
+                payload: Some(fields! { "to" => to, "moved" => gave == "moved" }),
+            })
+        };
+        self.keep(spot, went, None).await?;
         let root = self.task_folder_of(spot).await?.join(&spot.binding_slug);
         let own = match &spot.change {
             None => root.clone(),

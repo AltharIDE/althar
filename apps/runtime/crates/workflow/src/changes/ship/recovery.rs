@@ -329,7 +329,7 @@ impl Changes {
             return Err(ErrorCode::AttentionClosed.into());
         }
         if call.payload.text_of("step") != Some(PUBLISH) || !ships {
-            return Err(ActError::owed("carrying a task's step on as its call is answered").into());
+            return Err(ActError::owed("carrying a run's own publishing on").into());
         }
         let answered = match answered {
             StuckAnswer::Retry(said) => Answer {

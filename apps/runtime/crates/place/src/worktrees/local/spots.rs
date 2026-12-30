@@ -90,9 +90,20 @@ impl Spot {
         self.removed || matches!(self.task_state.as_str(), "done" | "abandoned")
     }
 
+    /// The person's checkout, taken: the task's still, or given back.
+    fn was_checkout(&self) -> bool {
+        self.kind == Kind::Checkout && self.state == "ready"
+    }
+
     /// The person's checkout, taken and not given back.
     pub(super) fn holds(&self) -> bool {
-        self.kind == Kind::Checkout && self.state == "ready" && !self.returned
+        self.was_checkout() && !self.returned
+    }
+
+    /// The person's checkout, given back while its task goes on: as its project was removed, or as a move out of it was cut
+    /// short.
+    pub(super) fn gave_back(&self) -> bool {
+        self.was_checkout() && self.returned && !self.is_over()
     }
 
     /// The branch it goes back to where the one it was on is gone.

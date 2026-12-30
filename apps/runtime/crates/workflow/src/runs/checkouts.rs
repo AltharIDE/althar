@@ -16,7 +16,7 @@ use althar_record::{Cause, Fact, Ledger, Writing, fields, set};
 use althar_rt_place::going::Going;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::local::{
-    CheckoutConsent, Local, MoveConsent, MoveWaiting, Moved, Placed, Settling, Spot, To,
+    CheckoutConsent, Kind, Local, MoveConsent, MoveWaiting, Moved, Placed, Settling, Spot, To,
     checkouts_held, moves_waiting, settled_holding, tasks_holding,
 };
 use althar_rt_read::standing::before_start;
@@ -147,6 +147,17 @@ impl Checkouts {
             at_work: &at_work,
         };
         (inner.local.place(task_id, works_in, consents, &settling)).await
+    }
+
+    /// Whether a task that works Local isn't there yet: its folder never made, or its checkout, while no agent was on it (`led`),
+    /// not looked at since it was placed.
+    pub(super) async fn is_unplaced(&self, task_id: &str, led: bool) -> Result<bool, ActError> {
+        let spots = self.0.local.spots(task_id).await?;
+        let unplaced = |spot: &Spot| {
+            spot.kind == Kind::Checkout
+                && (spot.state == "preparing" || (!led && spot.state == "ready"))
+        };
+        Ok(spots.iter().any(unplaced))
     }
 
     /// The course of the tasks these are looked at for.
@@ -340,7 +351,14 @@ impl Inner {
         }
         let moved = match to {
             To::Checkout => self.local.move_to_local(task_id, change, consent).await?,
-            To::Worktree => self.local.move_to_worktree(task_id, change).await?,
+            To::Worktree => match self.local.move_to_worktree(task_id, change).await {
+                Ok(moved) => moved,
+                Err(error) => {
+                    // It may have given the checkout back: its lead starts afresh too, where its folder is made again first.
+                    self.going.moved(thread_id).await;
+                    return Err(error);
+                }
+            },
         };
         if moved == Moved::Moved {
             let (id, actor_id) = (task_id.to_owned(), actor_id.to_owned());
@@ -363,9 +381,14 @@ impl Inner {
 }
 
 /// Where a task's plan and run say it works: as the person's answer moved it (`moveTo`).
-fn works_in(writing: &Writing<'_>, task_id: &str, to: To, actor_id: &str) -> Result<(), ActError> {
+pub(super) fn works_in(
+    writing: &Writing<'_>,
+    task_id: &str,
+    to: To,
+    actor_id: &str,
+) -> Result<(), ActError> {
     let kept: Vec<(bool, String, String, String)> = writing.read(|connection| {
-        let kept = "SELECT 1, id, project_id, parameters FROM runs WHERE task_id = ?1 AND state = 'running'
+        let kept = "SELECT 1, id, project_id, parameters FROM runs WHERE task_id = ?1 AND state IN ('running', 'suspended')
             UNION ALL
             SELECT 0, id, project_id, parameters FROM task_plans WHERE task_id = ?1 AND state = 'accepted'";
         let row = |row: &althar_record::rusqlite::Row<'_>| {

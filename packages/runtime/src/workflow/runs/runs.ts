@@ -62,6 +62,7 @@ import {
   type Finding,
   type Hold,
   type Lead,
+  type PickedLead,
   type Place,
   type ReviewerChange,
   type RoundStart,
@@ -1106,18 +1107,26 @@ export class Runs extends Context.Service<
       /** How an attempt stands. */
       type Stands = { readonly state: string; readonly holdReason: string | null }
 
-      /** A step whose agent is at work, or about to be: starting, or its folder looked at again while it waits for its checkout. */
-      const isAtWork = (now: Stands | undefined) =>
+      /**
+       * A step whose agent is at work, or about to be: starting, or its folder looked at again while it waits for its checkout;
+       * or, let go on, still as it waited on the person.
+       */
+      const isAtWork = (now: Stands | undefined, carriedOn = false) =>
         now !== undefined &&
-        (now.state === 'admitted' || now.state === 'running' || (now.state === 'held' && now.holdReason === 'checkout'))
+        (now.state === 'admitted' ||
+          now.state === 'running' ||
+          (now.state === 'held' && now.holdReason === 'checkout') ||
+          (carriedOn && now.state === 'waiting_attention'))
 
       /**
        * A step needs the person (docs/architecture/05): its attempt waits on
        * them, and a call in the task says why. A run has one such call open at
        * a time. True where this asked, or held the step on another task's
        * call; false where the step was asked about, or moved on, already.
+       * One that needed the person and was let go on (`carriedOn`) still
+       * waits on them as it stands, its call answered: it asks anew.
        */
-      const stuckAsked = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo) =>
+      const stuckAsked = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo, carriedOn = false) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           // An agent that couldn't start because it is signed out, its sign-in ended or it isn't installed stops for that:
@@ -1145,14 +1154,21 @@ export class Runs extends Context.Service<
                   cause: { key: local.key, ...(local.path === undefined ? {} : { path: local.path }) },
                 }
           // The same cause on another task of the project, whose card says it already: this one waits on it, said once.
-          if (told.why === 'local_cause' && told.cause !== undefined && attempt !== null && told.agentId !== null) {
+          const elsewhere =
+            told.why === 'local_cause' && told.cause !== undefined && attempt !== null && told.agentId !== null
+              ? { attemptId: attempt.id, key: told.cause.key }
+              : undefined
+          const askedElsewhere = Effect.gen(function* () {
+            if (elsewhere === undefined) return undefined
             const [other] = yield* sql<{ taskId: string; title: string }>`
               SELECT q.task_id, k.title FROM attention_requests q JOIN tasks k ON k.id = q.task_id
               WHERE q.project_id = ${run.projectId} AND q.kind = 'stuck' AND q.state = 'open' AND q.task_id <> ${run.taskId}
-                AND json_extract(q.payload, '$.cause.key') = ${told.cause.key}
+                AND json_extract(q.payload, '$.cause.key') = ${elsewhere.key}
               ORDER BY q.created_at LIMIT 1`
-            if (other !== undefined) return yield* waitOnCause(run, attempt.id, told, other)
-          }
+            return other === undefined ? undefined : { ...other, attemptId: elsewhere.attemptId }
+          })
+          const other = yield* askedElsewhere
+          if (other !== undefined) return yield* waitOnCause(run, other.attemptId, told, other, carriedOn)
           // The model it was on, so handing the step on can leave out the one that failed.
           const on =
             told.agentId === null || told.step === 'publish' || told.model !== undefined
@@ -1168,12 +1184,15 @@ export class Runs extends Context.Service<
               const [open] = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE task_id = ${run.taskId} AND kind = 'stuck' AND state = 'open'`
               if (open !== undefined) return false
+              // Asked by another's step since it was looked for, as of two that start at once.
+              const other = yield* askedElsewhere
+              if (other !== undefined) return other
               // A run its task's stop suspended, or a step it cut short, asks nothing of the person: they stopped it.
               const [now] = yield* sql<Stands>`SELECT state, hold_reason FROM node_attempts WHERE id = ${attempt?.id ?? ''}`
               if (!(yield* going(run)) || now?.state === 'cancelled') return false
               // A local cause is asked about only for a step still at work: the second look into one failure finds it
               // held on another task's call, or asked about, already.
-              if (info.why === 'local_cause' && attempt !== null && !isAtWork(now)) return false
+              if (info.why === 'local_cause' && attempt !== null && !isAtWork(now, carriedOn)) return false
               if (attempt !== null) {
                 // One that couldn't start, failed at work, or was held for a limit and whose handover didn't go through, waits
                 // on the person; one the hand-over ended, as a review's or publishing's, waits again as when the person's
@@ -1222,10 +1241,13 @@ export class Runs extends Context.Service<
               return true
             }),
           )
-          if (opened) yield* touchCard(run.taskId)
+          if (typeof opened === 'object') return yield* waitOnCause(run, opened.attemptId, told, opened, carriedOn)
           if (!opened) return false
+          yield* touchCard(run.taskId)
+          // Its path is looked at from now on, as it may go with no one pressing anything (runRecovery's `holds`).
+          if (info.why === 'local_cause') yield* Queue.offer(holdsChanged, undefined)
           // A local cause is said once for the project, in the coordinator's thread, where the person looks across tasks.
-          if (opened && info.why === 'local_cause' && info.agentId !== null) {
+          if (info.why === 'local_cause' && info.agentId !== null) {
             const [home] = yield* sql<{ id: string }>`
               SELECT id FROM threads WHERE project_id = ${run.projectId} AND kind = 'coordinator' AND owner_actor_id = ${instance.personId}`
             const [task] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${run.taskId}`
@@ -1240,15 +1262,21 @@ export class Runs extends Context.Service<
           return true
         })
 
-      const stuck = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo) =>
-        Effect.asVoid(stuckAsked(run, attempt, asked))
+      const stuck = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo, carriedOn?: boolean) =>
+        Effect.asVoid(stuckAsked(run, attempt, asked, carriedOn))
 
       /**
        * A step whose agent can't start for the local cause another task of the project already asks the person about
        * (DEV-285): it waits on that one, held as for the connection, rather than asking again; its thread says it once.
        * It goes on once the cause is gone, or the other task's call is answered (runRecovery's `holds`).
        */
-      const waitOnCause = (run: RunRow, attemptId: string, told: StuckInfo, other: { readonly taskId: string; readonly title: string }) =>
+      const waitOnCause = (
+        run: RunRow,
+        attemptId: string,
+        told: StuckInfo,
+        other: { readonly taskId: string; readonly title: string },
+        carriedOn: boolean,
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const agentId = told.agentId ?? ''
@@ -1260,7 +1288,7 @@ export class Runs extends Context.Service<
               // Only a step still at work: both the agent's warning and its turn's end look into one failure, and the
               // second to see it finds the step held already, or gone on.
               const [now] = yield* sql<Stands>`SELECT state, hold_reason FROM node_attempts WHERE id = ${attemptId}`
-              if (!isAtWork(now) || !(yield* going(run))) return false
+              if (!isAtWork(now, carriedOn) || !(yield* going(run))) return false
               const revision = yield* moveAttempt(attemptId, {
                 to: 'held',
                 set: {
@@ -3049,19 +3077,23 @@ export class Runs extends Context.Service<
 
       /**
        * A plan's first step under way: its lead, as the plan says, on it. A lead that can't start leaves Implement needing the
-       * person, who can hand it to another agent. False where it is held for its checkout instead (ADR-091).
+       * person, who can hand it to another agent. False where it is held for its checkout instead (ADR-091). One carried on
+       * before it was placed starts on the lead picked for it then, in place of the plan's.
        */
-      const startFirst = (current: RunRow, attemptId: string) =>
+      const startFirst = (current: RunRow, attemptId: string, picked?: PickedLead) =>
         Effect.gen(function* () {
           // Where it works first: Local, its checkouts taken, or held for them, which are looked at from now on.
-          const placed = yield* placeFirst(current, attemptId)
+          const placed = yield* placeFirst(current, attemptId, { lead: picked })
           if (worksInOf(current) === 'checkout') yield* Queue.offer(checkoutWakes, undefined)
           if (!placed) return false
           // The plan's lead nearly out, where the project waits or asks: held or asked before it starts.
-          const { implement: lead } = yield* stepsOf(current)
+          const { implement } = yield* stepsOf(current)
+          const lead = picked === undefined ? implement : undefined
           if (lead !== undefined && (yield* heldLow(current, 'implement', attemptId, 0, lead))) return true
           const begun = yield* Effect.exit(
             Effect.gen(function* () {
+              if (picked !== undefined)
+                return yield* leadOn(current, picked.agentId, picked.model, undefined, picked.effort, picked.accountId)
               if (lead === undefined || (yield* workerChoiceFor(workers, current.projectId, current.taskId)) === undefined)
                 return yield* leadOn(current)
               const tried: ModelChoice[] = []
@@ -3091,7 +3123,6 @@ export class Runs extends Context.Service<
             )
               return true
             yield* letRefusalThrough(begun.cause)
-            const { implement } = yield* stepsOf(current)
             yield* stuck(
               current,
               { id: attemptId },
@@ -3099,7 +3130,9 @@ export class Runs extends Context.Service<
                 step: 'implement',
                 why: 'failed_to_start',
                 detail: summarize(begun.cause) || null,
-                agentId: implement?.agentId ?? null,
+                agentId: picked?.agentId ?? implement?.agentId ?? null,
+                ...(picked?.model == null ? {} : { model: picked.model }),
+                ...(picked?.effort == null ? {} : { effort: picked.effort }),
                 round: 0,
                 open: 0,
               },
@@ -3184,7 +3217,7 @@ export class Runs extends Context.Service<
         modelOnStep,
         openToSettle,
         outOfUsage,
-        placeAgain: (run, attemptId) => provide(placeAgain(run, attemptId)),
+        placeAgain: (run, attemptId, lead) => provide(placeAgain(run, attemptId, lead)),
         provide,
         questions,
         quietly,
@@ -3347,7 +3380,7 @@ export class Runs extends Context.Service<
           const { place } = waited
           switch (place.how) {
             case 'start':
-              return yield* startFirst(current, row.attemptId)
+              return yield* startFirst(current, row.attemptId, place.lead)
             case 'restart':
               return yield* carryOnAfterRestart({ ...row, current })
             case 'resume': {
@@ -3372,20 +3405,8 @@ export class Runs extends Context.Service<
                 place.connection,
               )
             case 'answered':
-              return yield* carryOn(
-                current,
-                row.attemptId,
-                place.info,
-                place.answer,
-                yield* envelope('thread.send', { placed: row.attemptId }),
-                undefined,
-                undefined,
-                undefined,
-                'person',
-                place.sender,
-              )
             case 'handed': {
-              // As one handed on at once: an agent that can't start leaves the step needing the person, not admitted with nothing at work.
+              // As one carried on at once: an agent that can't start leaves the step needing the person, not admitted with nothing at work.
               const carried = yield* Effect.exit(
                 carryOn(
                   current,
@@ -3396,7 +3417,8 @@ export class Runs extends Context.Service<
                   undefined,
                   undefined,
                   undefined,
-                  'underway',
+                  place.how === 'answered' ? 'person' : 'underway',
+                  place.how === 'answered' ? place.sender : undefined,
                 ),
               )
               if (carried._tag === 'Failure')
@@ -3807,6 +3829,19 @@ export class Runs extends Context.Service<
               }
             }
             const implement = steps.steps.find((step) => step.key === 'implement')
+            // Another lead named in the plan comes before one picked for the step while it waited.
+            const { implement: named } = yield* stepsOf(current)
+            const as = (step: PlanStep | undefined) => JSON.stringify([step?.agentId, step?.model ?? null, step?.effort ?? null])
+            if (as(named) !== as(implement)) {
+              const held = yield* sql<{ id: string; output: string | null }>`
+                SELECT a.id, a.output FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                WHERE n.execution_id = ${current.executionId} AND a.state = 'held'`
+              for (const { id, output } of held) {
+                const waits = waitingOf(output, yield* timestamp)
+                if (waits.place.how === 'start' && waits.place.lead !== undefined)
+                  yield* change('node_attempts', id, { output: JSON.stringify({ ...waits, place: { how: 'start' } }) })
+              }
+            }
             if (implement !== undefined)
               yield* sql`UPDATE nodes SET config = ${JSON.stringify(implement)} WHERE execution_id = ${current.executionId} AND node_key = 'implement'`
             return true

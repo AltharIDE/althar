@@ -39,6 +39,7 @@ mod sessions;
 mod settings;
 mod skills;
 mod starting;
+mod stuck;
 mod task_folders;
 mod tasks;
 mod terminals;
@@ -80,6 +81,7 @@ use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
+use althar_rt_workflow::runs::Runs;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
 use futures_util::future::BoxFuture;
@@ -140,6 +142,8 @@ pub struct Services {
     pub busy: Busy,
     /// The tasks' plans, until each begins.
     pub plans: Plans,
+    /// The runs of plans, as they go on.
+    pub runs: Runs,
     /// Where the tasks work, as it changes, and with it their course as the person steers it.
     pub checkouts: Checkouts,
     /// The tasks' folders, as they come back to be opened.
