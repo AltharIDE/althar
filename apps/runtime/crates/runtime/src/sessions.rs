@@ -98,6 +98,22 @@ impl SignIns for Signed {
     }
 }
 
+/// The agents by name, each with the models it offers.
+pub async fn named_models(agents: &AgentServices) -> Result<ModelNames, ActError> {
+    let mut offered = agents.models.catalog().await?;
+    let named = agents.base.agents.all().into_iter().map(|agent| {
+        let its = offered.iter_mut().find(|one| one.agent_id == agent.id);
+        let models = its.map(|its| std::mem::take(&mut its.models));
+        let models = models.unwrap_or_default().into_iter();
+        AgentModels {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+            models: models.map(|model| (model.id, model.name)).collect(),
+        }
+    });
+    Ok(ModelNames(named.collect()))
+}
+
 /// What a brief needs beside the record.
 struct Needs {
     later: Later,
@@ -112,18 +128,8 @@ impl BriefNeeds for Needs {
 
     fn models(&self) -> BoxFuture<'_, Result<ModelNames, String>> {
         Box::pin(async move {
-            let offered = self.agents.models.catalog().await;
-            let offered = offered.map_err(|error| error.to_string())?;
-            let named = offered.into_iter().map(|one| {
-                let agent = self.agents.base.agents.find(&one.agent_id);
-                let models = one.models.into_iter();
-                AgentModels {
-                    name: agent.map_or_else(|| one.agent_id.clone(), |agent| agent.name.clone()),
-                    id: one.agent_id,
-                    models: models.map(|model| (model.id, model.name)).collect(),
-                }
-            });
-            Ok(ModelNames(named.collect()))
+            let named = named_models(&self.agents).await;
+            named.map_err(|error| error.to_string())
         })
     }
 

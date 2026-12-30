@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
+use althar_kit::js::trim;
 use rusqlite::Connection;
+use serde_json::Value;
 
 use crate::reads::{ReadError, rows};
 
@@ -54,4 +56,39 @@ pub fn handed_as(pictures: &[Handed], worktree: &Path, file: &str) -> bool {
     pictures
         .iter()
         .any(|(path, of)| path == file && of.as_deref().is_none_or(|of| Path::new(of) == worktree))
+}
+
+/// What a task's lead last said of its work, from its steps' reports (`taskShown`), but for its evidence.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// What it built, as it stood then; none where no report says, as a round that changed nothing needn't.
+    pub built: Option<String>,
+    /// What it couldn't show working.
+    pub unverified: Vec<String>,
+}
+
+/// Of the task whose lead's thread this is.
+pub fn task_shown(connection: &Connection, thread_id: &str) -> Result<Shown, ReadError> {
+    let reports: Vec<String> = rows(
+        connection,
+        "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'step_result'
+        AND step IN ('implement', 'settle') ORDER BY sequence",
+        [thread_id],
+        |row| row.get(0),
+    )?;
+    let mut shown = Shown::default();
+    for report in reports {
+        let report: Value = serde_json::from_str(&report).unwrap_or_default();
+        let built = report.get("built").and_then(Value::as_str).map(trim);
+        if let Some(built) = built.filter(|built| !built.is_empty()) {
+            shown.built = Some(built.to_owned());
+        }
+        if let Some(lines) = report.get("unverified").and_then(Value::as_array) {
+            let lines = lines.iter().filter_map(Value::as_str);
+            shown.unverified = (lines.filter(|line| !line.is_empty()))
+                .map(str::to_owned)
+                .collect();
+        }
+    }
+    Ok(shown)
 }

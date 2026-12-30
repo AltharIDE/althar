@@ -1982,11 +1982,20 @@
     "packages/runtime/tests/coordinator/coordinator.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/tools/mod.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "The project and its notes, what can lead a task, and a thread and a change read are held; planning, starting and steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
+      "owed": "The project and its notes, its tasks, what can lead one, and a thread and a change read are held; planning, starting and steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
+    },
+    "packages/runtime/tests/connections/codeHosts/pullRequestStanding.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/tools/tasks/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/pullRequestWords.json"]
+    },
+    "packages/runtime/tests/coordinator/upNextWords.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/tools/tasks/waits/tests.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/upNextWords.json"],
+      "owed": "What a task placed on a worker waits for there comes with the workers (R5)."
     },
     "packages/runtime/tests/coordinator/coordinatorTools.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "The notes and a thread read are held; a lead settling its task, and the other tools' turns, come with those tools (R4)."
+      "owed": "The notes, the tasks listed, found and read, and a thread read are held; a lead settling its task, and the other tools' turns, come with those tools (R4)."
     },
     "packages/runtime/tests/coordinator/coordinatorIdle.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/resting.rs"],

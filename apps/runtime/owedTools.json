@@ -148,15 +148,6 @@
       ]
     },
     {
-      "area": "What a coordinator reads",
-      "needs": "The words a coordinator reads a project, a task and a thread in: the rules’ own (policy/rules/ruleContext.ts), what each task stands at from git and its host, and the agents’ lists of models.",
-      "tools": [
-        "list_tasks",
-        "find_tasks",
-        "read_task"
-      ]
-    },
-    {
       "area": "Plans, tasks and what they do next",
       "needs": "The store’s commands on tasks, plans and runs, and the sessions they start and are written to.",
       "tools": [

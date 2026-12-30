@@ -17,7 +17,7 @@ use crate::standing::facts::Facts;
 const SHIP_ROUTE: &str = "ship_route";
 
 /// The hosts of a project's repositories, or of those a task changes, the first first: none for each on none Althar knows.
-fn hosts_for(
+pub fn hosts_for(
     facts: &Facts<'_>,
     project_id: &str,
     task_id: Option<&str>,

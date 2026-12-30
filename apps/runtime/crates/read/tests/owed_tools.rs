@@ -13,11 +13,13 @@ use althar_kit::clock::SystemClock;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::{Options, Store};
-use althar_rt_read::tools::handlers;
+use althar_rt_read::tools::{Named, handlers};
 use althar_rt_read::{Queries, Reading};
-use althar_rt_store::{Artifacts, Config, Instance, Reads};
+use althar_rt_sessions::briefs::news::ModelNames;
+use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_tools::catalog::Catalog;
 use althar_tools::failure::{Fault, Says};
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 fn ledger() -> PathBuf {
@@ -27,6 +29,19 @@ fn ledger() -> PathBuf {
 fn names(one: &Value) -> Vec<&str> {
     let tools = one["tools"].as_array().unwrap();
     tools.iter().map(|tool| tool.as_str().unwrap()).collect()
+}
+
+/// No agents.
+struct Nobody;
+
+impl Named for Nobody {
+    fn agent(&self, id: &str) -> String {
+        id.to_owned()
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<ModelNames, ActError>> {
+        Box::pin(async { Ok(ModelNames::default()) })
+    }
 }
 
 /// Every handler there is, over a store with nothing in it: none is called.
@@ -54,7 +69,8 @@ fn done() -> althar_tools::registry::Handlers<()> {
         environment: Environment::of_this_process(),
     });
     let says = Says(|_| Fault::default());
-    handlers(&Queries::new(reading, Reads::new(store), git), says)
+    let named: Arc<dyn Named> = Arc::new(Nobody);
+    handlers(&Queries::new(reading, Reads::new(store), git), says, &named)
 }
 
 /// A tool done above this crate leaves the ledger by hand: the runtime isn't made of handlers and debts that don't match
