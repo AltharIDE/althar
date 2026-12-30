@@ -297,6 +297,26 @@ describe('a call its agent named in more than one way', () => {
           assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone')
         }
       }
+    // Two inputs it asked with are each whole, though one is part of the other: a tool may fill in the rest, as this repository.
+    const deletes = [{ branch: 'old' }, { branch: 'old', repo: 'other' }].map((input) => tool('delete_branch', input))
+    const own = (server: string, name: string, input: unknown) => ({
+      title: name,
+      kind: 'other',
+      input,
+      meta: { althar: { mcp: { server, tool: name } } },
+    })
+    const whole = [{}, { branch: 'old' }].map((input) => own('github', 'delete_branch', input))
+    for (const asked of [
+      requestSaid('meta', [...deletes, notes({}), {}], [0, 1]),
+      requestSaid('meta', [...deletes.toReversed(), notes({}), {}], [0, 1]),
+      // Nor does a bridge that sends no input in parts send one that isn't whole, one that names nothing among them.
+      requestSaid('own', [...whole, own('notes', 'list', {}), {}]),
+    ]) {
+      const verdict = decide(asked, context)
+      assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone')
+    }
+    // Written as it streams, before anything is asked, it is one.
+    assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
     // The same one said twice, or beside what can be undone, asks.
     for (const said of [
       [merge, notes({}), merge, {}],

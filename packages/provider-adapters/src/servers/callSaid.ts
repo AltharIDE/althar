@@ -345,9 +345,7 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   // Told apart by the tool too: a command may be written as a title that names one.
   const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool])
   const each = new Map(before.map((one) => [keyOf(one), one]))
-  // Before it asks, a bridge that streams an input sends it as it is written: one that goes on from the last takes its place.
-  // Once anything was asked, though the call was said to be another since, none does: a request may have shown the last.
-  const goesOn = streams(names) && known.askedOnce !== true && begins(known.rawInput, heard.rawInput)
+  const goesOn = wasPart(known, heard.rawInput, names)
   for (const one of now) {
     const had = each.get(keyOf(one))?.inputs ?? []
     const kept = goesOn && one.inputs !== undefined ? had.filter((input) => !isDeepStrictEqual(input, known.rawInput)) : had
@@ -362,6 +360,14 @@ const begins = (part: unknown, whole: unknown): boolean =>
   isRecord(part) &&
   isRecord(whole) &&
   Object.entries(part).every(([key, value]) => Object.hasOwn(whole, key) && isDeepStrictEqual(whole[key], value))
+
+/**
+ * Whether the input a call had was only a part of this one. Before it asks, a bridge that streams an input sends it as it is
+ * written: one that goes on from the last takes its place. Once anything was asked, though the call was said to be another
+ * since, none does: a request may have shown the last, and one shown is whole.
+ */
+const wasPart = (known: CallSaid, now: unknown, names: ToolNames | undefined): boolean =>
+  streams(names) && known.askedOnce !== true && begins(known.rawInput, now)
 
 /**
  * The inputs given so far with one more, each once. One past those that are kept tells that there were more, and is no more
@@ -423,7 +429,12 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
   // All of it from the call's start, though it is judged only once it changed: what it was before that may be what it does.
   const saidAs = saidOf(known, own, names, heard, disagrees !== undefined)
   // A part of its input sent late, which `heard` didn't take, is no other input.
-  const saidInputs = withInput(known.saidInputs ?? [], heard.rawInput)
+  // Nor is a part it streamed, once the rest came, but where a name keeps it as its own.
+  const part =
+    wasPart(known, heard.rawInput, names) &&
+    !saidAs.some(({ inputs }) => inputs?.some((input) => isDeepStrictEqual(input, known.rawInput)) === true)
+  const before = (known.saidInputs ?? []).filter((input) => !part || !isDeepStrictEqual(input, known.rawInput))
+  const saidInputs = withInput(before, heard.rawInput)
   const saidKinds = withAll(known.saidKinds, heard.kind === undefined ? [] : [heard.kind])
   const saidPaths = withAll(known.saidPaths, pathsIn(heard.locations))
   const more =

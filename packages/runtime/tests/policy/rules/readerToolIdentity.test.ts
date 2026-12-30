@@ -204,8 +204,24 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
     for (const asked of [
       requestSaid(undefined, [{ ...read, title: 'Read notes.md' }]),
       requestSaid('meta', [{ ...read, title: 'Read: notes.md', meta: { claudeCode: { toolName: 'Read' } } }]),
+      // Titled as a server's tool would be, and it is the very file it reads.
+      requestSaid(undefined, [{ ...read, title: 'Read: notes.md' }]),
+      requestSaid(undefined, [{ kind: 'read', title: 'Read: notes.md', input: {}, locations: [{ path: '/work/kestrel/notes.md' }] }]),
     ])
       assert.strictEqual(decideReader(asked).verdict, 'allow', asked.title)
+    // Only so: not where it names no file it reads, where a server may well be called that, or where a bridge marks it as one's.
+    for (const said of [
+      { ...read, title: 'Read: create_issue' },
+      { ...read, title: 'github: notes.md' },
+      { ...read, title: 'read: notes.md' },
+      { ...read, kind: 'fetch', title: 'Read: notes.md' },
+      { ...read, title: 'Read: notes.md', meta: { is_mcp_tool_call: true } },
+      { ...read, title: 'Read: notes.md', meta: { mcp: { server: 'Read', tool: 'notes.md' } } },
+    ])
+      assert.strictEqual(decideReader(requestSaid(undefined, [said])).verdict, 'deny', JSON.stringify(said))
+    // And by the rules for what a reader reads.
+    const env = requestSaid(undefined, [{ kind: 'read', title: 'Read: .env', input: { file_path: '/work/kestrel/.env' } }])
+    assert.strictEqual(decideReader(env, { trusted: true, cwd: '/work/meridian/.coordinator' }).verdict, 'deny')
   })
 
   it('is refused, as any call is, once what was said of the call changed', () => {

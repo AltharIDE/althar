@@ -1,4 +1,4 @@
-import { CHANGED_CALL, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
+import { CHANGED_CALL, inputsGiven, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf, operationIn, takesAway, targetsIn, wordsInName } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -68,6 +68,7 @@ import { hostOf } from '@althar/contracts'
 import { type McpCall, type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
 import { existsSync, statSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 /** Visible irreversible code-host actions. Unknown operations run (ADR-097). */
 const hostKinds = (words: ReadonlyArray<string>): ReadonlyArray<Kept> => {
@@ -1141,10 +1142,13 @@ const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray
   // A call to one of the person's MCP servers is read by its tool and arguments, not as a command (ADR-097).
   if (request.mcp !== undefined) {
     const theirs = mcpKept(request.mcp, request.rawInput, request.changed !== true)
-    if (request.mcp.server !== UNKNOWN_SERVER) return theirs
-    // Nothing says which tool it is: it is held for all it could be, its command or its paths among it, and always unclear.
+    const unnamed = request.mcp.server === UNKNOWN_SERVER
+    // Its bridge doesn't say it is that tool, so it may be what it says it does here: it is held for its command or its paths
+    // too. Words alone are no command, being the tool's name.
+    const runs = request.kind === 'execute' || request.kind === 'other'
     const { mcp: _, ...bare } = request
-    return [...theirs, ...keptOf(bare, context), kept(UNNAMED_TOOL, 'unclear')]
+    const here = (unnamed || request.mcpBy !== undefined) && (!runs || commandIn(request.rawInput) !== undefined || unnamed)
+    return [...theirs, ...(here ? keptOf(bare, context) : []), ...(unnamed ? [kept(UNNAMED_TOOL, 'unclear')] : [])]
   }
   if (request.kind === 'execute' || request.kind === 'other') {
     // A network request names a host: none of the command kinds (a deploy, a push) are what it does.
@@ -1265,14 +1269,15 @@ interface LastingAct {
   readonly call?: McpCall
   readonly operation?: string | undefined
   /** What it takes away, for one that does (`targetsIn`), which is all that tells one deletion from another. */
-  readonly targets?: ReadonlyArray<string>
+  readonly targets?: string
 }
 
 /**
  * What a request does that can't be undone, to tell two such apart: a command by its words, and a server's tool by which it is and
- * what it does there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other.
+ * what it does there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other. `own`
+ * is what is known to have been given to that very tool.
  */
-const lastingAct = (request: PermissionRequest, context: RuleContext): LastingAct | undefined => {
+const lastingAct = (request: PermissionRequest, own: ReadonlyArray<unknown>, context: RuleContext): LastingAct | undefined => {
   const lasting = lastingKept(request, context)
   if (lasting === undefined) return undefined
   if (request.mcp === undefined || mcpKept(request.mcp, request.rawInput, false).length === 0) {
@@ -1280,23 +1285,28 @@ const lastingAct = (request: PermissionRequest, context: RuleContext): LastingAc
     return { act: JSON.stringify([lasting.rule, command ? commandOf(request) : lasting.reason]) }
   }
   const act = mcpActOf(request.mcp, request.rawInput, false)
+  const targets = act.kind === 'history' || takesAway(request.mcp) ? targetsIn(request.rawInput) : undefined
+  // One that names nothing to take counts only as the tool's own input: another tool's says nothing of a deletion.
+  const its = targets?.length !== 0 || own.some((input) => isDeepStrictEqual(input, request.rawInput))
+  const taken = its ? targets : undefined
   return {
     act: JSON.stringify([act.kind, act.verb]),
     call: request.mcp,
     operation: operationIn(request.mcp, request.rawInput),
-    ...(act.kind === 'history' || takesAway(request.mcp) ? { targets: targetsIn(request.rawInput) } : {}),
+    ...(taken === undefined ? {} : { targets: JSON.stringify(taken.toSorted()) }),
   }
 }
 
 /** Whether a changed call was said to do more than one thing that can't be undone, of which its card could say only one. */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
-  const acts = [request, ...each].flatMap((one) => lastingAct(one, context) ?? [])
+  const acts = [request, ...each].flatMap(
+    (one) => lastingAct(one, one.mcp === undefined ? [] : inputsGiven(request, one.mcp), context) ?? [],
+  )
   // Two operations of one tool may read as one act: a comment and a review through `graphql` are both `Post it`.
   if (new Set(acts.flatMap(({ operation }) => operation ?? [])).size > 1) return true
-  // So may two deletions through one tool: they are the same only where what one was given to take is part of what the other was.
-  const taken = acts.flatMap(({ targets }) => (targets === undefined ? [] : [targets]))
-  const partOf = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) => one.every((each) => other.includes(each))
-  if (taken.some((one) => taken.some((other) => !partOf(one, other) && !partOf(other, one)))) return true
+  // So may two deletions through one tool: they are the same only where they were given the very same to take, as a tool may
+  // fill in what one leaves out.
+  if (new Set(acts.flatMap(({ targets }) => targets ?? [])).size > 1) return true
   const servers = [request.mcp?.server, ...(request.saidAs ?? []).map(({ call }) => call?.server)]
   const sure = acts.filter(({ call }) => call === undefined || servers.includes(call.server))
   // A title that may be a tool's name says no server: one that says no more than a tool named already, `Merge` or

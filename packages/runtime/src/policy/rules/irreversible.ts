@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 
 import type { Irreversible } from '@althar/contracts'
-import { type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
+import type { PermissionRequest } from '@althar/provider-adapters'
 
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { CHANGED_CALL, inputsGiven, namedTwice, readAsSaid } from './changedCalls'
@@ -107,8 +107,8 @@ const cardOf = (request: PermissionRequest, context: RuleContext, given = true):
         ...(act.words === undefined ? {} : { words: act.words }),
         through: { server: act.server, tool: act.tool },
       }
-    // Only a tool nothing names is kept for the command it holds, which its card then says.
-    if (request.mcp.server !== UNKNOWN_SERVER) return undefined
+    // Only one its bridge doesn't name is kept for the command it holds, which its card then says.
+    if (request.mcpBy === undefined) return undefined
   }
   // As root on a worker: it changes the machine itself.
   if (lasting.reason === AS_ROOT_REASON)

@@ -142,10 +142,11 @@ describe('the person’s saved ACP connections', () => {
           (cwd) => ({ _tag: 'Process', spec: { command: 'bun', args: [compatibilityAgentMain, ...args] }, cwd }),
           (request) => decideReader(request).verdict === 'allow',
         ).pipe(Effect.map((check) => check.reader))
+      // One that asks to read a file by a title such as `Read: notes.md` is let read it, as at work.
       assert.deepStrictEqual(yield* Effect.all([reads(named), reads(named, 'asks-read'), reads(named, 'asks-file'), reads(definition)]), [
         true,
         false,
-        false,
+        true,
         false,
       ])
     }),
