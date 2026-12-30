@@ -24,6 +24,7 @@ import {
   placeBroughtBack,
   spotsOf,
 } from '../../../src/workspace/worktrees/local'
+import { Busy } from '../../../src/workflow/busy/busy'
 import { Policies } from '../../../src/policy/policies'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -31,6 +32,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { callTool, notices, repository, runtime, until } from '../../support/support'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 
@@ -707,12 +709,60 @@ describe('a task working Local', () => {
   })
 })
 
+describe('a task moved to a worktree before it starts, its checkout taken', () => {
+  it.live('leaves the checkout as the person had it, and works in a worktree on its branch', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(root)
+      const task = yield* drafted(projectId, 'Fix the login')
+      yield* place(task.taskId, 'checkout')
+      const taken = yield* spotOf(task.taskId)
+      // The person's, made since: nothing of the task has run there.
+      writeFileSync(join(root, 'notes.txt'), 'mine\n')
+
+      assert.deepStrictEqual(yield* place(task.taskId, 'worktree'), { kind: 'ready' })
+      const moved = yield* spotOf(task.taskId)
+      assert.deepInclude(moved, { kind: null, state: 'ready', branch: taken.branch, returnsTo: null })
+      assert.notStrictEqual(moved.path, root)
+      assert.strictEqual(git(moved.path, 'branch', '--show-current'), taken.branch)
+      assert.isFalse(existsSync(join(moved.path, 'notes.txt')))
+      assert.strictEqual(branchOf(root), 'main')
+      assert.strictEqual(git(root, 'status', '--porcelain'), '?? notes.txt')
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('waits while the person’s changes keep the checkout on its branch, and starts nowhere until they are committed', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(root)
+      const task = yield* drafted(projectId, 'Fix the login')
+      yield* place(task.taskId, 'checkout')
+      const taken = yield* spotOf(task.taskId)
+      writeFileSync(join(root, 'README.md'), '# Mine\n')
+
+      assert.deepStrictEqual(yield* place(task.taskId, 'worktree'), { kind: 'changes', repository: taken.name })
+      assert.deepInclude(yield* spotOf(task.taskId), { kind: 'checkout', state: 'ready', returnedAt: null })
+      assert.strictEqual(branchOf(root), taken.branch)
+      assert.strictEqual(git(root, 'diff', '--name-only'), 'README.md')
+
+      // Committed on the task's branch, it goes with the task; the checkout goes back.
+      git(root, 'commit', '-q', '-am', 'Mine')
+      const mine = git(root, 'rev-parse', 'HEAD')
+      assert.deepStrictEqual(yield* place(task.taskId, 'worktree'), { kind: 'ready' })
+      assert.strictEqual(git((yield* spotOf(task.taskId)).path, 'rev-parse', 'HEAD'), mine)
+      assert.strictEqual(branchOf(root), 'main')
+    }).pipe(Effect.provide(byHand()))
+  })
+})
+
 describe('a Local plan', () => {
   const person = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ id: string }>`SELECT id FROM actors WHERE kind = 'person'`
     return (row?.id ?? '') as ActorId
   })
+
+  const lead = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }] as const
 
   /** A task planned Local, its lead Codex with no review, started now: whether it runs or waits. */
   const started = (projectId: ProjectId, title: string) =>
@@ -723,7 +773,7 @@ describe('a Local plan', () => {
       const planId = yield* plans.propose({
         projectId,
         taskId: task.taskId,
-        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        steps: lead,
         reason: null,
         actorId: actor,
         end: null,
@@ -739,6 +789,17 @@ describe('a Local plan', () => {
       settle(taskId),
       Effect.flatMap(LeftBehind, (left) => left.settled(taskId)),
     )
+
+  /** How a task's latest step stands. */
+  const attemptOf = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [now] = yield* sql<{ state: string; holdReason: string | null }>`
+        SELECT a.state, a.hold_reason FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+        JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${taskId} ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1`
+      return now
+    })
 
   const cardOf = (projectId: string, taskId: string) =>
     Effect.gen(function* () {
@@ -782,6 +843,66 @@ describe('a Local plan', () => {
       assert.strictEqual(branchOf(root), (yield* spotOf(second.taskId)).branch)
       const after = yield* until(cardOf(projectId, second.taskId), (card) => card?.waitsForCheckout == null, 'it no longer waits')
       assert.isTrue(after?.local)
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('gives its checkout back as the person moves it to a worktree while it waits for a place, and its lead never works there', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const projectId = yield* opened(root)
+      // It waits for the person's changes, as they answered; meanwhile a task of another project has the one place there is.
+      writeFileSync(join(root, 'README.md'), '# Mine\n')
+      const second = yield* started(projectId, 'Fix the login [lead:wait]')
+      const sql = yield* SqlClient.SqlClient
+      const [call] = yield* until(
+        sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${second.taskId} AND kind = 'checkout' AND state = 'open'`,
+        (rows) => rows.length === 1,
+        'Althar asks about the checkout',
+      )
+      yield* runs.answerCheckout({
+        envelope: yield* Runtime.envelope('attention.answer_checkout', {}),
+        attentionId: call?.id ?? '',
+        answer: 'wait',
+      })
+      yield* (yield* Busy).set(1)
+      const other = yield* started(yield* opened(repository()), 'Dark mode [lead:wait]')
+      assert.strictEqual(other.outcome, 'running')
+      git(root, 'commit', '-q', '-am', 'Mine')
+      const taken = yield* until(spotOf(second.taskId), (spot) => spot.state === 'ready', 'it takes the checkout')
+      const stands = attemptOf(second.taskId)
+      yield* until(stands, (now) => now?.holdReason === 'machine_busy', 'it waits for a place')
+      assert.strictEqual(branchOf(root), taken.branch)
+
+      yield* (yield* Plans).change(second.planId, lead, yield* person, undefined, 'worktree')
+      const moved = yield* until(spotOf(second.taskId), (spot) => spot.kind === null, 'it works in a worktree')
+      assert.strictEqual(branchOf(root), 'main')
+      assert.strictEqual(git(moved.path, 'branch', '--show-current'), taken.branch)
+      assert.deepInclude(yield* stands, { state: 'held', holdReason: 'machine_busy' })
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('starts nowhere in the checkout as it is, stopped while it waits for it and resumed', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const tasks = yield* Tasks
+      const projectId = yield* opened(root)
+      const first = yield* started(projectId, 'Dark mode [lead:finish]')
+      const held = branchOf(root)
+      const second = yield* started(projectId, 'Fix the login [lead:finish]')
+      yield* until(cardOf(projectId, second.taskId), (card) => card?.waitsForCheckout != null, 'it waits for the checkout')
+      yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: second.taskId })
+      yield* tasks.resume({ envelope: yield* Runtime.envelope('task.resume', {}), taskId: second.taskId })
+      // It waits for the checkout again, with no agent started in it.
+      const again = yield* until(attemptOf(second.taskId), (now) => now?.holdReason === 'checkout', 'it waits again')
+      assert.deepInclude(again, { state: 'held', holdReason: 'checkout' })
+      const sql = yield* SqlClient.SqlClient
+      assert.lengthOf(yield* sql`SELECT id FROM provider_sessions WHERE thread_id = ${second.threadId}`, 0)
+      assert.strictEqual(branchOf(root), held)
+      yield* merged(first.taskId)
+      const taken = yield* until(spotOf(second.taskId), (spot) => spot.state === 'ready', 'it takes the checkout')
+      assert.strictEqual(branchOf(root), taken.branch)
+      yield* until(attemptOf(second.taskId), (now) => now?.state === 'succeeded', 'its lead does it')
     }).pipe(Effect.provide(withQueries()))
   })
 

@@ -30,7 +30,7 @@ import { items, repository, runtime, until } from '../../support/support'
  */
 
 /** The fake Codex fails as in ai-teacher while `state.local` is set; its log goes to a `CODEX_HOME` of the test's own. */
-const setUp = () => {
+const setUp = (worktreeRoot?: string) => {
   const state: { local: boolean; server: boolean; answers: boolean } = { local: true, server: false, answers: true }
   process.env['CODEX_HOME'] = mkdtempSync(join(tmpdir(), 'althar-codex-home-'))
   const layer = Queries.layer.pipe(
@@ -39,6 +39,7 @@ const setUp = () => {
         ':memory:',
         { connection: () => (state.local ? 'local' : state.server ? 'server' : undefined) },
         {
+          ...(worktreeRoot === undefined ? {} : { worktreeRoot }),
           connectivity: {
             answers: () => Effect.sync(() => state.answers),
             pauses: [Duration.millis(30), Duration.millis(60), Duration.millis(90)],
@@ -69,8 +70,8 @@ const trackedStray = () => {
   return path
 }
 
-/** A Codex task planned on its lead alone, started now. */
-const planned = (path: string, title: string) =>
+/** A Codex task planned on its lead alone, started now; drafted Local, its worktree is made only as it starts. */
+const planned = (path: string, title: string, draftedLocal = false) =>
   Effect.gen(function* () {
     const plans = yield* Plans
     const projects = yield* Projects
@@ -82,6 +83,7 @@ const planned = (path: string, title: string) =>
       title,
       description: 'Fix the heading. [lead:finish]',
       draft: true,
+      ...(draftedLocal ? { worksIn: 'checkout' as const } : {}),
     })
     const planId = yield* plans.propose({
       projectId: project.projectId as ProjectId,
@@ -90,6 +92,7 @@ const planned = (path: string, title: string) =>
       reason: null,
       actorId: instance.personId,
       held: true,
+      worksIn: 'worktree',
     })
     yield* plans.start(planId, instance.personId)
     return { projectId: project.projectId, ...task }
@@ -188,6 +191,39 @@ describe('a step whose agent fails for a reason on this computer', () => {
       yield* implementOf(first.taskId, (one) => one.state === 'succeeded')
       yield* implementOf(second.taskId, (one) => one.state === 'succeeded')
       assert.lengthOf(yield* openCalls(first.taskId), 0)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('says so of a step that couldn’t be placed, its worktree in the way of a file, and places it once the file is gone', () => {
+    const root = join(mkdtempSync(join(tmpdir(), 'althar-in-the-way-')), 'worktrees')
+    const { state, layer } = setUp(root)
+    state.local = false
+    const path = repository()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      rmSync(root, { recursive: true, force: true })
+      writeFileSync(root, 'left here by something else\n')
+      const first = yield* planned(path, 'Retry the checkout', true)
+      const [call] = yield* until(openCalls(first.taskId), (calls) => calls.length > 0)
+      assert.deepInclude(JSON.parse(call?.payload ?? '{}'), { step: 'implement', why: 'local_cause' })
+      assert.strictEqual((yield* implementOf(first.taskId, () => true)).state, 'waiting_attention')
+      // Another task stopped by the same (its own worktree's path here, so the first's is made to name it) waits on that card,
+      // and keeps no place among the agents at work.
+      yield* sql`UPDATE attention_requests SET payload = json_set(payload, '$.cause.key',
+        replace(json_extract(payload, '$.cause.key'), 'retry-the-checkout', 'tidy-the-header')) WHERE id = ${call?.id ?? ''}`
+      const second = yield* planned(path, 'Tidy the header', true)
+      const held = yield* implementOf(second.taskId, (one) => one.state === 'held')
+      assert.strictEqual(held.holdReason, 'agent_unavailable')
+      assert.lengthOf(yield* openCalls(second.taskId), 0)
+      // The file goes: each is placed in a worktree of its own before its lead starts, which works there, not in the checkout.
+      rmSync(root)
+      for (const { taskId } of [first, second]) {
+        yield* implementOf(taskId, (one) => one.state === 'succeeded')
+        const [folder] = yield* sql<{ kind: string | null; state: string; path: string }>`
+          SELECT kind, state, path FROM folders WHERE task_id = ${taskId}`
+        assert.deepInclude(folder, { kind: null, state: 'ready' })
+        assert.isTrue(folder?.path.startsWith(root))
+      }
     }).pipe(Effect.provide(layer))
   })
 

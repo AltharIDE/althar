@@ -195,6 +195,8 @@ interface RunRecoveryDependencies {
     agentId: string,
     accountId: string | null,
   ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
+  /** Places a step carried on whose task never was (runCheckouts.ts): whether it is, for its lead to start. */
+  readonly placeAgain: (run: RunRow, attemptId: string) => Effect.Effect<boolean, unknown>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly questions: Questions['Service']
   readonly quietly: (
@@ -299,6 +301,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       modelOnStep,
       openToSettle,
       outOfUsage,
+      placeAgain,
       provide,
       questions,
       quietly,
@@ -894,6 +897,18 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is. Not where it reported
         // as it was handed on: the agent that reported stays its lead, and isn't told to carry on with what it finished.
         if (!(yield* stillOpen)) return
+        // Never placed, its lead starts nowhere yet: what it is told waits for it in its thread.
+        if (info.step === 'implement' && attemptId !== null && !(yield* placeAgain(current, attemptId))) {
+          if (answer.kind === 'tell')
+            yield* sessions.send({
+              envelope: envelope,
+              threadId: current.threadId,
+              body: answer.note,
+              sender: sender ?? { kind: 'internal' },
+              ...(answer.quiet === true ? { quiet: true } : {}),
+            })
+          return yield* touchCard(current.taskId)
+        }
         const sessionId = yield* leadOn(
           current,
           answer.kind === 'retry' ? answer.agentId : undefined,
