@@ -30,6 +30,11 @@ impl Going for LaunchesGo {
         Box::pin(async move { launches.over(&project_id, Some(&task_id)).await })
     }
 
+    /// Nothing of these: what a task runs goes on as its agents stop.
+    fn task_stopped(&self, task_id: String) -> BoxFuture<'static, ()> {
+        NothingGoes.task_stopped(task_id)
+    }
+
     fn at_work(&self) -> HashSet<String> {
         NothingGoes.at_work()
     }

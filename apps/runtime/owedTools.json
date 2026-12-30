@@ -137,7 +137,7 @@
     },
     {
       "area": "Plans, tasks and what they do next",
-      "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project.",
+      "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project. A Ship its lead asks for once its turn ends (`ship_task`) is let go as its task is stopped (`dropKept`).",
       "tools": [
         "change_lead",
         "make_it_a_change",

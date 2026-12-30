@@ -113,10 +113,10 @@ says whether the computer is online; the harness sets it, and what the computer 
    half minute, later each time where its host can't be read, and carried on as it is over, or the person asked where it can't be.
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
-   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck` and `AnswerCheckout`. What the person answers stays with its step
+   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout` and `StopTask`
+   (`course/stopping.rs`): its run suspended first, then every agent on it stopped, one still starting too. What the person answers stays with its step
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
-   picked. A step that waits for a place as a restart or a stop left it gets none until (c), and `AbandonTask` of a task under way comes with
-   `StopTask`. Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
+   picked. A step that waits for a place as a restart or a stop left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
 
 Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.

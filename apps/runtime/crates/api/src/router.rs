@@ -203,6 +203,7 @@ served! {
     command CreateTask gives(
         "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
     ) => tasks::create_task;
+    command StopTask => tasks::stop_task;
     command AbandonTask => tasks::abandon_task;
     command MarkTaskDone => tasks::mark_task_done;
     command ReopenTask => tasks::reopen_task;

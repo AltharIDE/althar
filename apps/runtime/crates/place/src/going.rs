@@ -23,6 +23,9 @@ pub trait Going: Send + Sync {
         at_once: bool,
     ) -> BoxFuture<'static, ()>;
 
+    /// The person stopped a task: every agent on it stops, a step's too, and one still starting as it is up.
+    fn task_stopped(&self, task_id: String) -> BoxFuture<'static, ()>;
+
     /// The tasks with something of theirs still at work: an agent, in a turn or not, or what settling them is stopping.
     fn at_work(&self) -> HashSet<String>;
 
@@ -63,6 +66,10 @@ impl Going for NothingGoes {
     }
 
     fn task_settled(&self, _: String, _: String, _: bool) -> BoxFuture<'static, ()> {
+        at_once(())
+    }
+
+    fn task_stopped(&self, _: String) -> BoxFuture<'static, ()> {
         at_once(())
     }
 

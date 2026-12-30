@@ -19,6 +19,7 @@ use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rules::always::AlwaysScope;
 use althar_wire::generated::{
     AlwaysScope as WireScope, AnswerPayload, AnswerPayloadDecision, AnswerQuestionPayload,
@@ -146,6 +147,9 @@ pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
     {
         return Ok(());
     }
+    // Its change is theirs first, so the turn's end asks its lead nothing again.
+    let changes = &asked.services.changes;
+    (changes.lead_stopped(StoppedOf::Thread(thread_id), Stopped::Interrupted)).await;
     let by = Some(TurnStopper::Person);
     let interrupted = asked.services.sessions.interrupt(thread_id, by, true);
     interrupted.await.map_err(asked.failed())
@@ -156,7 +160,10 @@ pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> 
     let thread_id = asked.payload.thread_id.as_str();
     (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let stopped = asked.services.sessions.stop(thread_id);
-    stopped.await.map_err(asked.failed())
+    stopped.await.map_err(asked.failed())?;
+    let changes = &asked.services.changes;
+    (changes.lead_stopped(StoppedOf::Thread(thread_id), Stopped::Stopped)).await;
+    Ok(())
 }
 
 /// `UndoTurn`: a turn of a task's, and the conversation after it. It starts nothing, so it is served wherever its lead runs.

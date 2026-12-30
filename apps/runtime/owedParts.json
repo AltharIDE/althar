@@ -19,10 +19,11 @@
     {
       "of": [
         "Interrupt",
-        "StopSession"
+        "StopSession",
+        "StopTask"
       ],
       "waits": "The round that resolves conflicts",
-      "what": "A conflict its lead was resolving isn't handed over to the person."
+      "what": "A conflict its lead was resolving isn't settled for the person, though its checks are theirs from then."
     },
     {
       "of": [
@@ -163,14 +164,6 @@
       "part": "a task started on an open pull request",
       "waits": "The code host’s tools (`attach_pull_request`)",
       "what": "draft_task with a pull request: refused before anything is drafted."
-    },
-    {
-      "of": [
-        "AnswerTaskAsk"
-      ],
-      "part": "stopping a task at work",
-      "waits": "StopTask",
-      "what": "The person's yes, and stop_task without turn, on a task with work under way: refused before anything stops."
     },
     {
       "of": [

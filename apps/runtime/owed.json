@@ -100,7 +100,6 @@
     "StartCloudSignIn",
     "StopHelper",
     "StopSavingCanvas",
-    "StopTask",
     "TrustBot",
     "TurnOnAutomation",
     "UndoAutomationChange",
