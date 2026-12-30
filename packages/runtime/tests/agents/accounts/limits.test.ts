@@ -12,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Agents } from '../../../src/store/instance/config'
+import { Background } from '../../../src/kit/background/background'
 import { turnAgentOff } from '../../../src/sessions/turningOff'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { NotFound } from '../../../src/kit/errors/errors'
@@ -295,6 +296,27 @@ describe('an agent out of usage', () => {
       assert.strictEqual(ready?.lead, 'claude-code')
       assert.include(yield* said(task.threadId), 'implement: Did the task.')
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } }, codex: gone, opencode: gone })), onTestClock)
+  })
+
+  it.effect('leaves a step to the agent taking it over where the one it is taken from is turned off meanwhile', () => {
+    let go = () => {}
+    const started = new Promise<void>((resolve) => (go = resolve))
+    const slow = { beforeNewSession: () => started }
+    return Effect.gen(function* () {
+      const { projectId, task, start } = yield* planned([lead('claude-code')])
+      yield* start
+      const sql = yield* SqlClient.SqlClient
+      const others = sql<{ agentId: string; state: string }>`
+        SELECT agent_id, state FROM provider_sessions WHERE thread_id = ${task.threadId} AND agent_id <> 'claude-code'`
+      yield* until(others, (all) => all.some((one) => one.state === 'starting'))
+      // Held only for the hand-over, whose agent is starting still.
+      yield* turnAgentOff('claude-code', true)
+      yield* Effect.repeat(Effect.yieldNow, { times: 500 })
+      go()
+      yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
+      yield* (yield* Background).settled
+      assert.lengthOf(yield* others, 1, 'nothing took it over again')
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: later() } }, codex: slow, opencode: slow })), onTestClock)
   })
 
   it.live('runs a held step again soon after the computer wakes, where its reset came while it slept', () => {
