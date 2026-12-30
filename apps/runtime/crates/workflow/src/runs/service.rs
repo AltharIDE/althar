@@ -23,6 +23,7 @@ use althar_wire::generated::UsageLimit;
 use super::admission::Admitting;
 use super::checkouts::Checkouts;
 use super::record::{Run, current_run};
+use super::turnstile::Turnstile;
 use super::watching::Called;
 use crate::busy::Busy;
 use crate::changes::{Changes, Says};
@@ -61,15 +62,21 @@ pub(super) struct Inner {
     pub sessions: Sessions,
     pub agents: AgentServices,
     pub policies: Policies,
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub services: Services,
     pub checkouts: Checkouts,
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub changes: Changes,
     pub says: Says,
     pub background: Background,
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub scope: Scope,
     /// What waits for a reset or a connection is to be looked at again.
     pub holds_changed: Queue<()>,
+    /// The steps given a place in one look are placed in its order.
+    pub placing: Turnstile,
     /// The threads whose agent's warning is being looked into: each once at a time.
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub looking: Mutex<HashSet<String>>,
     /// What watches the steps' agents, which is made after.
     pub stalls: OnceLock<Stalls>,
@@ -110,6 +117,7 @@ impl Runs {
             background: parts.background,
             scope: parts.scope,
             holds_changed: Queue::sliding(1),
+            placing: Turnstile::default(),
             looking: Mutex::default(),
             stalls: OnceLock::new(),
         }))
@@ -201,6 +209,7 @@ impl Inner {
     }
 
     /// Whether a run is still the one it was read as.
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub async fn is_going(&self, run: &Run) -> Result<bool, ActError> {
         let run = run.clone();
         self.read(move |connection| run.is_going(connection)).await

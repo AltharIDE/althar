@@ -8,7 +8,7 @@ use althar_rt_store::reads::rows;
 use rusqlite::Connection;
 
 use super::Agent;
-use super::minding::Minds;
+use super::minding::{Minds, Session};
 
 /// Why an agent holds a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,14 +122,14 @@ impl Taking<'_> {
     }
 }
 
-/// Who holds the places now. `on_their_way` is asked before anything of the store is read (`Minds::on_their_way`):
+/// Who holds the places now, and the sessions they were read from. `on_their_way` is asked before anything of the store is read (`Minds::on_their_way`):
 /// a hold is let go of only once what holds the place next is so, which is found in what is read after it.
 pub fn holders(
     connection: &Connection,
     minds: &dyn Minds,
     on_their_way: &[Agent],
     asides: &HashSet<String>,
-) -> Result<Vec<Holder>, ReadError> {
+) -> Result<(Vec<Holder>, Vec<Session>), ReadError> {
     let under = include_str!("../../sql/onItsWay.sql");
     let under = rows(connection, under, [], |row| {
         let agent = Agent {
@@ -206,7 +206,8 @@ pub fn holders(
             taking.takes(agent, thread, Reason::Background);
         }
     }
-    Ok(one_a_task(taking.holders))
+    let holders = one_a_task(taking.holders);
+    Ok((holders, sessions))
 }
 
 /// One task, one place: what its agents left running counts once, and not at all beside an agent of its at work.

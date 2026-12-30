@@ -25,6 +25,7 @@ use super::record::{Planned, Run, current_run};
 use super::service::{Inner, Runs};
 use super::steps::Started;
 use super::stuck_info::StepKind;
+use super::turnstile::Turn;
 use super::waiting::{Waiting, waited_since};
 use super::watching::Called;
 use crate::busy::{Hold, Starts};
@@ -333,20 +334,29 @@ impl Inner {
     /// A plan's first step under way: its lead, as the plan says, on it. A lead that can't start leaves its step needing the
     /// person, who can hand it to another agent. False where it is held for its checkout instead (ADR-091).
     pub async fn starts_first(&self, run: &Run, attempt: &Attempt) -> Result<bool, ActError> {
-        // Where it works first: Local, its checkouts taken, or held for them, which are looked at from now on.
+        let placed = self.places(run, attempt).await?;
+        if placed {
+            self.leads_first(run, attempt).await?;
+        }
+        Ok(placed)
+    }
+
+    /// Where it works first: Local, its checkouts taken, or held for them, which are looked at from now on.
+    async fn places(&self, run: &Run, attempt: &Attempt) -> Result<bool, ActError> {
         let placed = self.places_first(run, &attempt.id, None).await?;
         if run.is_local() {
             self.checkouts.moved();
         }
-        if !placed {
-            return Ok(false);
-        }
+        Ok(placed)
+    }
+
+    async fn leads_first(&self, run: &Run, attempt: &Attempt) -> Result<(), ActError> {
         // The plan's lead nearly out, where the project waits or asks: held or asked before it starts.
         let lead = run.steps()?.implement;
         if let Some(lead) = &lead {
             let step = (StepKind::Implement, attempt, 0);
             if self.held_low(run, step, lead).await? {
-                return Ok(true);
+                return Ok(());
             }
         }
         match self.lead_on(run, None).await {
@@ -361,7 +371,7 @@ impl Inner {
                     .await?;
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     /// A first step whose lead didn't start, or whose folder couldn't be made, needs the person.
@@ -387,8 +397,10 @@ impl Inner {
 
     /// Starts a step that waited for a place, now it has one, as it would have started. Its place is taken in the store, read
     /// where it is written: stopped since it was listed, it is the person's to resume. Admitted from here on, a restart
-    /// carries it on as any step a restart stopped.
-    async fn starts_placed(&self, waiter: &Waiter) -> Result<(), ActError> {
+    /// carries it on as any step a restart stopped. What stood before it in the queue is placed first: of two for one Local
+    /// checkout, that one has it. `turn` is let go of once it is.
+    async fn starts_placed(&self, waiter: &Waiter, turn: Turn) -> Result<(), ActError> {
+        let turn = turn.comes().await;
         let (attempt, task) = (waiter.id.clone(), waiter.agent.task_id.clone());
         let (system, now) = (self.instance.system_id.clone(), self.now_millis());
         let placed = self.write(move |writing| {
@@ -428,7 +440,13 @@ impl Inner {
             return Ok(());
         };
         self.touch(&step.run.task).await;
-        self.starts_first(&step.run, &step.attempt).await.map(drop)
+        // Where its worktree is made or set up may take a while, and it is no other's: nobody waits for that.
+        let turn = step.run.is_local().then_some(turn);
+        if !self.places(&step.run, &step.attempt).await? {
+            return Ok(());
+        }
+        drop(turn);
+        self.leads_first(&step.run, &step.attempt).await
     }
 }
 
@@ -471,10 +489,13 @@ fn still_waits(
 
 impl Starts for Called {
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {
-        let runs = self.runs();
+        let runs = self.runs().map(|runs| {
+            let turn = runs.0.placing.turn();
+            (runs, turn)
+        });
         Box::pin(async move {
             let started = match runs {
-                Some(runs) => runs.0.starts_placed(&waiter).await,
+                Some((runs, turn)) => runs.0.starts_placed(&waiter, turn).await,
                 None => Ok(()),
             };
             drop(place);

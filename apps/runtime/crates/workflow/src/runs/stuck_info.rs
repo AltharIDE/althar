@@ -61,6 +61,7 @@ impl StuckInfo {
     }
 
     /// As it was kept.
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub fn read(kept: Json) -> Self {
         Self(kept)
     }
@@ -109,6 +110,7 @@ impl StuckInfo {
         self.0.text_of("model")
     }
 
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub fn round(&self) -> i64 {
         match self.0.get("round") {
             Some(Json::Number(round)) => *round as i64,

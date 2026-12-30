@@ -443,23 +443,7 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
-        // No review of a pull request is led here yet.
-        let plans = Plans::new(plans::Parts {
-            busy: busy.clone(),
-            ledger: ledger.clone(),
-            instance: launch.instance.clone(),
-            launch_id: launch.id.clone(),
-            local: local.clone(),
-            checkouts: checkouts.clone(),
-            limits: agents.services.limits.clone(),
-            plan_usage: agents.services.plan_usage.clone(),
-            reviews: Arc::new(NoReviews),
-            failures: failures.clone(),
-            grown: grows,
-        });
-        plans.settle_left().await;
         busy.begin(background, scope, &live, &follow_ups);
-        plans.begin(background, scope);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {
             let models = models.clone();
@@ -482,7 +466,7 @@ impl Runtime {
             launch_id: launch.id.clone(),
             agents: credited,
             models: Arc::new(catalog),
-            local,
+            local: local.clone(),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
@@ -517,6 +501,22 @@ impl Runtime {
         };
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
         runs.begin();
+        // No review of a pull request is led here yet.
+        let plans = Plans::new(plans::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            local,
+            checkouts: checkouts.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            busy: busy.clone(),
+            runs,
+            reviews: Arc::new(NoReviews),
+            failures: failures.clone(),
+            grown: grows,
+        });
+        plans.settle_left().await;
+        plans.begin(background, scope);
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),

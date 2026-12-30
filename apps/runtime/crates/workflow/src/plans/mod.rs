@@ -32,6 +32,7 @@ use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
 use crate::busy::Busy;
+use crate::runs::Runs;
 use crate::runs::checkouts::Checkouts;
 
 pub use changing::Reshaped;
@@ -77,15 +78,14 @@ impl ReviewLeads for NoReviews {
 pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
-    /// This launch of the runtime, which moves the runs it makes on until another does.
-    pub launch_id: String,
     pub local: Arc<Local>,
     pub checkouts: Checkouts,
     /// Where work can run now, and what the plans it runs on have left: which models a preset can take.
     pub limits: Limits,
     pub plan_usage: PlanUsage,
-    /// The places among the agents at work, which a run's first step asks for one of.
+    /// Up next, which the person orders.
     pub busy: Busy,
+    pub runs: Runs,
     pub reviews: Arc<dyn ReviewLeads>,
     /// Told of one that couldn't start as its time came.
     pub failures: Failures,
@@ -101,12 +101,12 @@ struct Inner {
     ledger: Ledger,
     reads: Reads,
     instance: Instance,
-    launch_id: String,
     local: Arc<Local>,
     checkouts: Checkouts,
     limits: Limits,
     plan_usage: PlanUsage,
     busy: Busy,
+    runs: Runs,
     reviews: Arc<dyn ReviewLeads>,
     failures: Failures,
     grown: Grown,
@@ -118,12 +118,12 @@ impl Plans {
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
             instance: parts.instance,
-            launch_id: parts.launch_id,
             local: parts.local,
             checkouts: parts.checkouts,
             limits: parts.limits,
             plan_usage: parts.plan_usage,
             busy: parts.busy,
+            runs: parts.runs,
             reviews: parts.reviews,
             failures: parts.failures,
             grown: parts.grown,
@@ -132,11 +132,17 @@ impl Plans {
 
     /// Proposes a task's plan: its id. It starts by itself after the countdown, or at once with `starts_in` none.
     pub async fn propose(&self, proposal: Proposal) -> Result<String, ActError> {
-        let write =
-            move |writing: &althar_record::Writing<'_>| proposing::propose(writing, &proposal);
-        let proposed = self.0.ledger.write(None, write).await?;
+        let proposed = self.propose_to_start(proposal).await?;
         self.0.wake();
         Ok(proposed)
+    }
+
+    /// Proposes a plan whoever asks starts right after: the countdown isn't woken for it, which would start it as Althar and
+    /// leave them told of it before its lead is on it.
+    pub async fn propose_to_start(&self, proposal: Proposal) -> Result<String, ActError> {
+        let write =
+            move |writing: &althar_record::Writing<'_>| proposing::propose(writing, &proposal);
+        self.0.ledger.write(None, write).await
     }
 
     /// Holds a plan until someone starts it: one counting down, or one started whose first step still waits for a place or

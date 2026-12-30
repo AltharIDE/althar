@@ -28,16 +28,17 @@ pub struct Admitting<'a> {
 /// How a plan's first step stands as its run is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Begun {
-    /// It has its place.
+    /// It has its place, and its lead is on it, or it needs the person.
     Running,
-    /// It waits for one.
+    /// It waits for its place, or for its checkout.
     Waiting,
 }
 
-/// A run as it is made: how its first step stands, and the place that has, held until its agent is started.
+/// A run as it is made, its first step, and the place that has, held until its agent is started; none where it waits for one.
 #[derive(Debug)]
 pub struct Made {
-    pub begun: Begun,
+    pub run: Run,
+    pub attempt: Attempt,
     pub place: Option<Hold>,
 }
 
@@ -209,11 +210,11 @@ impl Admitting<'_> {
                 None,
             )?;
         }
-        let begun = match place {
-            Some(_) => Begun::Running,
-            None => Begun::Waiting,
-        };
-        Ok(Some(Made { begun, place }))
+        Ok(Some(Made {
+            run,
+            attempt,
+            place,
+        }))
     }
 
     /// Adds a node for a step, for a round of the review loop, and admits an attempt at it; none where its run isn't going any

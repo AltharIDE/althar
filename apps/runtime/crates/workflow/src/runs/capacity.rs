@@ -396,6 +396,7 @@ impl Inner {
     }
 
     /// Holds a step while the next agent takes it over, so nothing that one says before it is told the step counts for it.
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub async fn holds_for_handover(&self, on: &OnStep, stops: Stops<'_>) -> Result<(), ActError> {
         let hold = LimitHold {
             agent_id: stops.agent_id,
@@ -494,6 +495,7 @@ impl Inner {
     }
 
     /// Whether two choices run the same model.
+    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub async fn same_model(&self, a: Choice<'_>, b: Choice<'_>) -> Result<bool, ActError> {
         self.limits().same_model(a, b).await
     }

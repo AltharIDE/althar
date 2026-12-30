@@ -139,7 +139,10 @@ fn until(so: impl Fn() -> bool) -> impl Future<Output = ()> {
     async move {
         let began = Instant::now();
         while !so() {
-            assert!(began.elapsed() < Duration::from_secs(20), "not so at {from}");
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "not so at {from}"
+            );
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
@@ -163,20 +166,19 @@ async fn one_stopped_as_it_is_given_its_place_gives_it_back() {
     let stage = waits_with_room().await;
     // The write that says it waits no more is held up, its place decided on already.
     let (writes, held) = mpsc::channel::<()>();
-    let ledger = stage.home.ledger.clone();
-    let holds = tokio::spawn(async move {
-        let hold = move |_: &Writing<'_>| {
-            let _ = held.recv();
-            Ok::<_, ActError>(())
-        };
-        ledger.write(None, hold).await
+    let holds = (stage.home.ledger).write(None, move |_: &Writing<'_>| {
+        let _ = held.recv();
+        Ok::<_, ActError>(())
     });
-    stage.busy.wake();
-    until(|| stage.busy() == 1).await;
-    stage.stops(2);
-    until(|| stage.busy() == 0).await;
-    drop(writes);
-    holds.await.unwrap().unwrap();
+    let stopped_meanwhile = async {
+        stage.busy.wake();
+        until(|| stage.busy() == 1).await;
+        stage.stops(2);
+        until(|| stage.busy() == 0).await;
+        drop(writes);
+    };
+    let (holds, ()) = tokio::join!(holds, stopped_meanwhile);
+    holds.unwrap();
     stage.home.background.settled().await;
     let waiting = "SELECT id FROM threads WHERE waits_for_place IS NOT NULL";
     assert!(stage.column::<String>(waiting).is_empty());

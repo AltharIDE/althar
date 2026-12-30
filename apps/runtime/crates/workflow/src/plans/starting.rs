@@ -14,7 +14,7 @@ use super::holding::hold_unstarted;
 use super::placing::{On, begun, placement};
 use super::record::Plan;
 use super::{Inner, Plans};
-use crate::runs::admission::{Admitting, Begun};
+use crate::runs::admission::Begun;
 
 /// A plan's first task still open that it waits for (workspace/tasks/waits.ts, `blockedIn`), over a row called `p`.
 pub(super) const BLOCKED: &str =
@@ -166,7 +166,7 @@ impl Inner {
         if !accepted && (due || plan.state != PlanState::Accepted) {
             return Ok(None);
         }
-        let started = self.run(plan_id, &plan.task).await;
+        let started = self.runs.run(plan_id, &plan.task).await;
         // A failure before the run was recorded leaves a visible, startable plan, without masking the failure.
         if !matches!(started, Ok(Some(_))) {
             let held = self.hold_unstarted(Some(plan_id)).await;
@@ -179,30 +179,6 @@ impl Inner {
             }
         }
         started
-    }
-
-    async fn run(&self, plan_id: &str, task_id: &str) -> Result<Option<Begun>, ActError> {
-        let (instance, launch_id) = (self.instance.clone(), self.launch_id.clone());
-        let (busy, id) = (self.busy.clone(), plan_id.to_owned());
-        let made = (self.ledger)
-            .write(None, move |writing| {
-                let admitting = Admitting {
-                    instance: &instance,
-                    launch_id: &launch_id,
-                    busy: &busy,
-                };
-                admitting.run(writing, &id)
-            })
-            .await?;
-        let begun = made.as_ref().map(|made| made.begun);
-        if begun == Some(Begun::Waiting) {
-            self.busy.wake();
-            // Its card says so, after what it says is written.
-            let task = task_id.to_owned();
-            let touched = (self.ledger).write(None, move |writing| touch_card(writing, &task));
-            touched.await?;
-        }
-        Ok(begun)
     }
 
     pub(super) async fn hold_unstarted(&self, plan_id: Option<&str>) -> Result<(), ActError> {
