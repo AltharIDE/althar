@@ -828,10 +828,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             return yield* new AgentRequestFailed({
               method: 'session/new',
               failure: 'invalid_request',
-              message:
-                definition.noReader === 'refused'
-                  ? `The check of ${definition.name} couldn’t confirm that Althar’s tools work in its reading mode, so it can’t review. Choose another agent.`
-                  : `${definition.name} needs a new compatibility check before it can review. Check it again in Settings, or choose another agent.`,
+              message: `${definition.name} can’t do this review. Agents added in Settings can’t review yet: choose another, such as Claude Code or Codex.`,
             })
           let agentCwd = cwdOf(thread)
           let workspaceWorktree: string | undefined
@@ -950,17 +947,15 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
             onPermission: (request) =>
               Effect.gen(function* () {
-                // A tool of Althar's this session isn't listed, by its guards, is none the rules may allow it as Althar's own: it
-                // stays a server's tool, as one never offered is, so it isn't read as the file or the command it is said to be.
+                // A tool of Althar's this session's guards refuse it now is refused here too, in their words, whatever its role
+                // and whatever is allowed. It stays a server's tool, so it isn't read as the file or the command it is said to be.
                 const { althar, ...asked } =
                   activeWorker === undefined || localRoot === undefined ? request : onWorkspace(request, activeWorker.path, localRoot)
-                const own =
-                  althar !== undefined && !(yield* tools.allows(althar))
-                    ? { mcp: { server: 'althar', tool: althar } }
-                    : althar === undefined
-                      ? {}
-                      : { althar }
-                return yield* permissions.decide(held, { ...asked, ...own })
+                if (althar === undefined) return yield* permissions.decide(held, asked)
+                const refused = yield* tools.refusal(althar)
+                return yield* refused === null
+                  ? permissions.decide(held, { ...asked, althar })
+                  : permissions.decide(held, { ...asked, mcp: { server: 'althar', tool: althar } }, refused)
               }),
             offersTool: tools.offers,
             permissions: definition.permissions,

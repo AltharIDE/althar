@@ -57,6 +57,10 @@ afterEach(() => {
   for (const path of folders.splice(0)) removeTreeSync(path)
 })
 
+/** What Settings says of one that is ready: no check would change it, so it offers none. */
+const CANNOT_REVIEW =
+  'It can lead tasks and coordinate. Agents added in Settings can’t review yet: choose another for reviews, such as Claude Code or Codex.'
+
 describe('the person’s saved ACP connections', () => {
   it.live('keeps native Copilot sessions working beside dynamically registered ACP connections', () =>
     Effect.scoped(
@@ -115,7 +119,7 @@ describe('the person’s saved ACP connections', () => {
         // Its bridge is none Althar knows to say whose tool a call is, so nothing it asks for is Althar's.
         { state: 'ready', version: '1.2.3', reader: false },
       )
-      assert.strictEqual((yield* agents.get(spec.id)).definition.noReader, 'refused')
+      assert.strictEqual((yield* agents.get(spec.id)).definition.noReader, true)
       const transport = (yield* agents.get(spec.id)).transport(tmpdir())
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')
       const [process] = yield* sql<{
@@ -162,11 +166,11 @@ describe('the person’s saved ACP connections', () => {
       const result = yield* until(catalog.read(), (state) => state.connections[0]?.state !== 'checking')
       const checked = result.connections[0]
       assert.deepInclude(checked, { state: 'ready', version: '1.2.3', reader: false })
-      assert.include(checked?.reason ?? '', 'can lead tasks and coordinate. It can’t review:')
-      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, 'refused')
+      assert.include(checked?.reason ?? '', CANNOT_REVIEW)
+      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, true)
     }).pipe(Effect.provide(runtime(file)))
     const again = Effect.gen(function* () {
-      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, 'refused')
+      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, true)
       const projects = yield* Projects
       const sessions = yield* Sessions
       const { projectId: opened } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
@@ -191,7 +195,7 @@ describe('the person’s saved ACP connections', () => {
       const [work] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
       mkdirSync(reviewCopyOf(work?.path ?? assert.fail('no worktree')), { recursive: true })
       const failed = yield* Effect.flip(sessions.start({ threadId, agentId: spec.id }))
-      assert.include(failed instanceof Error ? failed.message : String(failed), 'so it can’t review.')
+      assert.include(failed instanceof Error ? failed.message : String(failed), 'Agents added in Settings can’t review yet')
     }).pipe(Effect.provide(runtime(file)))
     return Effect.andThen(check, again)
   })
@@ -277,9 +281,9 @@ describe('the person’s saved ACP connections', () => {
     const read = Effect.gen(function* () {
       const agents = yield* Agents
       const entry = yield* agents.get(spec.id)
-      // Checked before the check looked at a reading role: it leads, and reads only once checked again.
-      assert.strictEqual(entry.definition.noReader, 'unchecked')
-      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', 'Check it again')
+      // Checked before the check looked at a reading role: it leads, and no check would let it review yet.
+      assert.strictEqual(entry.definition.noReader, true)
+      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', CANNOT_REVIEW)
       const transport = entry.transport(tmpdir())
       assert.strictEqual(transport._tag, 'Process')
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')

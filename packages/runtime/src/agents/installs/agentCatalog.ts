@@ -38,12 +38,12 @@ import { redact } from '../../store/artifacts/diagnostics'
 /** A person's own agent connection not changed, by why; one blocked in the words of the agents' catalog. */
 const refused = (why: Exclude<CodeOf<'AgentConnectionRefused'>['why'], 'unknown'>, said?: string) =>
   codedError({ _tag: 'AgentConnectionRefused', why }, { reason: 'AcpConnectionRefused', ...(said === undefined ? {} : { said }) })
-/** What a ready connection can't do, said on it in Settings: no reviewer or review lead runs on it (`noReader`). */
-const NO_READER = {
-  refused: 'It can lead tasks and coordinate. It can’t review: the check couldn’t confirm that Althar’s tools work in its reading mode.',
-  unchecked: 'It can lead tasks and coordinate. Check it again to see whether it can review.',
-} as const
-const noReaderOf = (reader: boolean | undefined) => (reader === true ? undefined : reader === false ? 'refused' : 'unchecked')
+/**
+ * What a ready connection can't do, said on it in Settings: no reviewer or review lead runs on it (`noReader`). It offers no
+ * new check, which would find the same: Althar knows no such agent's bridge to say whose tool a call is.
+ */
+const NO_READER =
+  'It can lead tasks and coordinate. Agents added in Settings can’t review yet: choose another for reviews, such as Claude Code or Codex.'
 const keyOf = (device: string, id: string) => `acp:${device}:${id}`
 const profiles: ReadonlyArray<AcpCatalogItem> = ACP_PROFILES.map((profile) => ({
   ...profile,
@@ -106,10 +106,10 @@ export class AgentCatalog extends Context.Service<
         return next
       })
       const decode = Schema.decodeUnknownSync(Schema.fromJsonString(AcpSavedConnection))
-      const asDefinition = (connection: AcpConnection, noReader?: 'refused' | 'unchecked') =>
+      const asDefinition = (connection: AcpConnection, noReader?: true) =>
         externalDefinition({ ...connection, id: connection.id as `acp-${string}` }, noReader)
       const entryOf = (connection: AcpConnection, version?: string, reader?: boolean): AgentEntry => {
-        const definition = asDefinition(connection, version === undefined ? undefined : noReaderOf(reader))
+        const definition = asDefinition(connection, version === undefined || reader === true ? undefined : true)
         const [entry] = Agents.fromRegistry(
           (one) => usingLocated(one, () => installs.locate(one), process.env.FLATPAK_ID),
           config.agentStderr,
@@ -153,8 +153,8 @@ export class AgentCatalog extends Context.Service<
               ? { ...value, state: 'failed' as const, version: null, reason: blocked }
               : value.state === 'checking'
                 ? { ...value, state: 'unchecked' as const, reason: 'The compatibility check was interrupted. Check again.' }
-                : value.state === 'ready' && value.reader === undefined
-                  ? { ...value, reason: NO_READER.unchecked }
+                : value.state === 'ready' && value.reader !== true
+                  ? { ...value, reason: NO_READER }
                   : value
           saved.set(kept.connection.id, kept)
           if (kept.state === 'ready' && kept.version !== null) agents.register?.(entryOf(kept.connection, kept.version, kept.reader))
@@ -344,7 +344,7 @@ export class AgentCatalog extends Context.Service<
                             ...checking,
                             ...exit.value,
                             state: 'ready' as const,
-                            reason: exit.value.reader ? null : NO_READER.refused,
+                            reason: exit.value.reader ? null : NO_READER,
                           }
                         : { ...checking, state: 'failed' as const, reason: failure(exit.cause) }
                       yield* persist(result)

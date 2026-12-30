@@ -221,8 +221,11 @@ type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom
 export class Permissions extends Context.Service<
   Permissions,
   {
-    /** Decides a request: the adapter's `onPermission`. */
-    decide(context: RequestContext, request: PermissionRequest): Effect.Effect<PermissionDecision>
+    /**
+     * Decides a request: the adapter's `onPermission`. `refused`, why Althar's own server would refuse the call: then no rule,
+     * switch or person allows it, and it is recorded as refused for that.
+     */
+    decide(context: RequestContext, request: PermissionRequest, refused?: string): Effect.Effect<PermissionDecision>
     /**
      * The person's answer to an attention request; with `always`, the rule it keeps, by the scope they chose of those
      * offered. Its decision keeps the client it came over (`sender`) and the envelope's device.
@@ -620,7 +623,7 @@ export class Permissions extends Context.Service<
           )
         })
 
-      const decideRequest = (asked: RequestContext, request: PermissionRequest) =>
+      const decideRequest = (asked: RequestContext, request: PermissionRequest, refused?: string) =>
         Effect.gen(function* () {
           const requestContext = withShell(asked, request)
           const sql = yield* SqlClient.SqlClient
@@ -655,6 +658,15 @@ export class Permissions extends Context.Service<
                 })
               }),
             )
+            if (refused !== undefined) {
+              const decision: PermissionDecision = { decision: 'reject', reason: refused, decidedBy: 'rules' }
+              const { rules } = requestContext
+              const kind = rules.role === 'reader' ? 'reader' : tallyKindOf(request, rules.context)
+              yield* sql.withTransaction(
+                recordDecision({ context: requestContext, request, requestId, digest, decision, actorId: instance.systemId, kind }),
+              )
+              return decision
+            }
             // A shell command the session's sandbox holds runs there without being read (ADR-071).
             const inside = requestContext.sandbox !== undefined && runsInside(request, requestContext.sandbox)
             // A role that only reads is answered at once: allowed, or refused with a reason it reads.
@@ -860,11 +872,11 @@ export class Permissions extends Context.Service<
 
       return Permissions.of({
         upFront: (projectId, taskId, rules) => run(upFront(projectId, taskId, rules)),
-        decide: (requestContext, request) =>
+        decide: (requestContext, request, refused) =>
           Effect.gen(function* () {
             // Track the whole callback, including its commit, until the adapter gets the answer.
             const fiber = yield* Effect.forkChild(
-              run(decideRequest(requestContext, request)).pipe(
+              run(decideRequest(requestContext, request, refused)).pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterrupts(cause)
                     ? Effect.interrupt

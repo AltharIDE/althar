@@ -5,6 +5,7 @@ import { join, sep } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { holds, played, type Script, script } from '@althar/provider-adapters/testing'
+import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -15,6 +16,9 @@ import { Busy } from '../../src/workflow/busy/busy'
 import { Coordinator } from '../../src/coordinator/coordinator'
 import { Helpers } from '../../src/coordinator/helpers'
 import { Instance } from '../../src/store/instance/instance'
+import { Permissions } from '../../src/policy/permissions/permissions'
+import { Models } from '../../src/agents/models/models'
+import { Plans } from '../../src/workflow/plans/plans'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import { Sessions } from '../../src/sessions/sessions'
@@ -247,6 +251,66 @@ describe('a lead’s helpers', () => {
       assert.strictEqual(its?.taskId, task.taskId)
       assert.isNotTrue(its?.review)
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('keep the lead’s report from being allowed while one is at work, though everything is allowed, and say why', () => {
+    const agent = script({
+      lead: [
+        [
+          { call: 'start_helper', input: { name: 'Look', brief: 'Look around slowly. [lead:slowly]', model: 'Claude Large' } },
+          { call: 'finish_step', asks: 'codex', input: { summary: 'Done.' }, refused: true },
+        ],
+        // Told why, as Codex's answer to a refusal says nothing of it.
+        [{ say: 'I wait for it.' }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: hosted().working })
+      const { taskId } = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Retry the checkout',
+        description: 'Add a retry.',
+        draft: true,
+      })
+      yield* (yield* Permissions).allowEverything({
+        envelope: yield* Runtime.envelope('task.set_allow_everything', { taskId, allowEverything: true }),
+        taskId,
+        on: true,
+      })
+      // The helper's own model, listed in the background as Althar starts.
+      yield* until((yield* Models).catalog, (all) => all.some((one) => one.agentId === 'claude-code'))
+      const plans = yield* Plans
+      const planId = yield* plans.propose({
+        projectId: project.projectId as ProjectId,
+        taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        held: true,
+      })
+      yield* plans.start(planId, instance.personId)
+      yield* until(
+        Effect.sync(() => agent.given.length),
+        (count) => count === 2,
+      )
+      const decided = yield* sql<{ title: string; outcome: string; reason: string | null }>`
+        SELECT r.title, d.outcome, d.reason FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id`
+      assert.deepStrictEqual(
+        decided.map(({ title, outcome }) => [title, outcome.startsWith('allow')]),
+        [['althar: finish_step', false]],
+      )
+      assert.include(decided[0]?.reason ?? '', 'Your helpers are still at work: "Look"')
+      assert.include(agent.given[1]?.prompt ?? '', 'Your helpers are still at work: "Look"')
+      played(agent)
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { holds: holds() }, { each: { codex: { script: agent } } }))),
+      ),
+    )
   })
 
   it.live('a helper in its own turn still holds a place after the lead finishes', () => {

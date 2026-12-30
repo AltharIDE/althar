@@ -27,8 +27,8 @@ still passes, leads tasks and coordinates, but no reviewer or review lead starts
 on it. Which calls are to Althar's tools is what the agent's bridge says, and
 only where Althar knows how that bridge says it (`permissions.names`), never a
 title or an input. It knows of no generic connection's yet, so none reviews
-until its bridge's own source shows how. One checked before the check looked at
-this needs a new check for those roles. The coordinator starts all the same: it works in the asking mode by the
+until its bridge's own source shows how: Settings and a review that can't start
+on one say so, and to choose another agent, never to check it again. The coordinator starts all the same: it works in the asking mode by the
 project's rules, as a task's lead does.
 
 Only a successful connection enters the runtime's existing agent, account and

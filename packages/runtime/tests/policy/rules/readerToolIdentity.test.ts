@@ -287,6 +287,25 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       assert.isTrue(asked.changed, JSON.stringify(said))
       for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
     }
+    // Nor a tool of the agent's own the call was, or is, said to be, where a title is the whole name of a server's.
+    for (const title of ['mcp__github__create_issue', 'mcp.github.create_issue']) {
+      const retitled = { kind: 'read', title }
+      for (const said of [
+        [tool, retitled],
+        [tool, retitled, {}],
+        [tool, { ...read, title }, {}],
+        [{ ...tool, title }],
+        [{ ...tool, title }, {}],
+        // A command beside it is no command it runs.
+        [tool, { ...retitled, input: { command: title } }],
+        [retitled, tool],
+      ]) {
+        const asked = requestSaid('meta', said)
+        assert.isTrue(asked.changed, JSON.stringify(said))
+        for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
+      }
+      assert.deepStrictEqual(requestSaid('meta', [tool, retitled, {}]).mcp, { server: 'github', tool: 'create_issue' })
+    }
     // Nor where any title of the call was the whole name of a server's tool, however it is titled as it asks.
     const file = { ...read, title: 'Read: notes.md' }
     for (const title of ['mcp__Read__notes.md', 'mcp.Read.notes.md'])

@@ -76,6 +76,9 @@ const given = <R>(tool: Tool<R>, context: Context.Context<R>): Tool =>
     ? { ...tool, action: (input: unknown, access: ToolAccess) => Effect.provideContext(tool.action(input, access), context) }
     : { ...tool, call: (input: unknown, access: ToolAccess) => Effect.provideContext(tool.call(input, access), context) }
 
+/** What a call to a tool its role has none of is told. */
+const noTool = (name: string) => `Althar has no tool called ${name}.`
+
 export class ToolServer extends Context.Service<
   ToolServer,
   {
@@ -83,7 +86,8 @@ export class ToolServer extends Context.Service<
     readonly port: number
     /**
      * The server a session is given, and how to take it back. `offers`: whether its role has a tool by a name there, which a
-     * call is shown by. `allows`: whether the session may call it now, by the guards its listing and its calls ask.
+     * call is shown by. `refusal`: why the session may not call it now, by the guards its listing and its calls ask; null where
+     * it may.
      */
     grant(
       access: ToolAccess,
@@ -91,7 +95,7 @@ export class ToolServer extends Context.Service<
     ): Effect.Effect<{
       readonly server: McpServer
       readonly offers: (tool: string) => boolean
-      readonly allows: (tool: string) => Effect.Effect<boolean>
+      readonly refusal: (tool: string) => Effect.Effect<string | null>
       readonly revoke: Effect.Effect<void>
     }>
     mountWorkerServer(
@@ -162,7 +166,7 @@ export class ToolServer extends Context.Service<
           if (tool === undefined)
             return {
               isError: true,
-              content: [{ type: 'text' as const, text: redactCredentials(`Althar has no tool called ${request.params.name}.`) }],
+              content: [{ type: 'text' as const, text: redactCredentials(noTool(request.params.name)) }],
             }
           const guarded = await refusal(tool)
           if (guarded !== null) return { isError: true, content: [{ type: 'text' as const, text: redactCredentials(guarded) }] }
@@ -270,12 +274,15 @@ export class ToolServer extends Context.Service<
             return {
               server: { type: 'http', name: 'althar', url, headers: { Authorization: `Bearer ${token}` } },
               offers: (name: string) => toolOf(access, name) !== undefined,
-              allows: (name: string) =>
+              refusal: (name: string) =>
                 Effect.suspend(() => {
                   const tool = toolOf(access, name)
-                  return tool === undefined ? Effect.succeed(false) : Effect.map(refusalOf(access, tool), (why) => why === null)
+                  return tool === undefined ? Effect.succeed(noTool(name)) : refusalOf(access, tool)
+                }).pipe(
                   // Where Althar can't tell, it may not.
-                }).pipe(Effect.orElseSucceed(() => false)),
+                  Effect.orElseSucceed(() => `Althar couldn't tell whether ${name} may be used now. Try again.`),
+                  Effect.map((why) => (why === null ? null : redactCredentials(why))),
+                ),
               revoke: Effect.sync(() => void grants.delete(token)),
             }
           }),

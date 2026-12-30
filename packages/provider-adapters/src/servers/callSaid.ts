@@ -105,6 +105,13 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** Whether an input gives a command to run, by either name the runtime reads one by (`commandIn`). */
 const givesCommand = (input: unknown): boolean => isRecord(input) && ('command' in input || 'cmd' in input)
 
+/** Whether a message's title is the very command its call runs, as Claude Code titles one. */
+const titledByCommand = (known: CallSaid, own: Said): boolean => {
+  const input = own.input ?? known.rawInput
+  const command = isRecord(input) ? (input.command ?? input.cmd) : undefined
+  return (own.kind ?? known.kind) === 'execute' && typeof command === 'string' && command.trim() === own.title?.trim()
+}
+
 const exactly = (one: McpCall, other: McpCall) => one.server === other.server && one.tool === other.tool
 
 /**
@@ -249,7 +256,10 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   const its = tool ?? known.tool
   if ((tool ?? claimed) !== undefined && its !== undefined && fromTitle(its) === undefined && (claimed ?? known.server) !== undefined)
     return 'call'
-  // Where the bridge has said what tool it is, only the bridge says it is another: a command may be titled as anything.
+  // A tool of the agent's own, titled now by the whole name of a server's: only a command it runs may read so, titled by itself.
+  if (its !== undefined && fromTitle(its) === undefined && fromTitle(own.title ?? '') !== undefined && !titledByCommand(known, own))
+    return 'call'
+  // By any other title, only the bridge says a tool it named is another: a command may be titled as anything.
   const reads = bridge === undefined && known.tool === undefined ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined) : undefined
   const now = bridge === undefined ? reads : bridge.call
   const said = known.title?.trim() ?? ''
