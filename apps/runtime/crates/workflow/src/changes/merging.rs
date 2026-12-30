@@ -24,7 +24,7 @@ use super::records::{Link, links_of};
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
-use crate::outward::Again;
+use crate::outward::{Again, Stands};
 
 /// How often a merge its host took but hasn't landed is asked about, and how many times.
 pub const LANDING_EVERY: Duration = Duration::from_secs(2);
@@ -37,6 +37,9 @@ pub(super) enum After {
     /// Taken by its host, but not landed yet.
     Taken(Link),
 }
+
+/// Asked for each merge: whether what it was wanted for still stands.
+pub(super) type StandsStill<'a> = dyn Fn() -> Option<Stands> + Sync + 'a;
 
 /// The commits here that a merge of a pull request as it stands would leave out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,29 +86,64 @@ impl Listening {
             return Ok(());
         }
         self.is_here(task_id).await?;
-        // From the one asked for down: two that go into each other are read once.
-        let mut stack = vec![on.seen.url().to_owned()];
-        loop {
-            let (task, above) = (task_id.to_owned(), stack[stack.len() - 1].clone());
-            let below = self.read(move |connection| beneath(connection, &task, &above));
-            match below.await? {
-                Some(below) if !stack.contains(&below) => stack.push(below),
-                _ => break,
-            }
-        }
+        let stack = self.stack_of(task_id, on.seen.url()).await?;
         // Merged as it stands, any of them would leave out what waits for Ship, unreviewed.
         self.hold_before_push(task_id).await?;
         for url in &stack {
             self.leaves_nothing(&self.current(task_id, Some(url)).await?)
                 .await?;
         }
+        let stands = || None;
+        self.merge_stack((task_id, head), stack, without_queue, (&stands, after))
+            .await
+    }
+
+    /// Merges the task's pull request at `head`, whatever waits here past it: what the person's Ship, or Merge now, sent, or saw.
+    /// `stands` is asked as each merge's intent is kept.
+    pub(super) async fn merge_as_it_stands(
+        &self,
+        (task_id, url, head): (&str, &str, &str),
+        (stands, after): (&StandsStill<'_>, &mut Vec<After>),
+    ) -> Result<(), Failed> {
+        let on = self.current(task_id, Some(url)).await?;
+        if !on.seen.is_open() {
+            return Ok(());
+        }
+        self.is_here(task_id).await?;
+        let stack = self.stack_of(task_id, on.seen.url()).await?;
+        self.merge_stack((task_id, head), stack, false, (stands, after))
+            .await
+    }
+
+    /// One and those beneath it in its stack that are open, from it down: two that go into each other are read once.
+    async fn stack_of(&self, task_id: &str, url: &str) -> Result<Vec<String>, Failed> {
+        let mut stack = vec![url.to_owned()];
+        loop {
+            let (task, above) = (task_id.to_owned(), stack[stack.len() - 1].clone());
+            let below = self.read(move |connection| beneath(connection, &task, &above));
+            match below.await? {
+                Some(below) if !stack.contains(&below) => stack.push(below),
+                _ => return Ok(stack),
+            }
+        }
+    }
+
+    /// Merges a stack from the bottom, each at the head Althar showed last, the one asked for at `head`.
+    async fn merge_stack(
+        &self,
+        (task_id, head): (&str, &str),
+        mut stack: Vec<String>,
+        without_queue: bool,
+        (stands, after): (&StandsStill<'_>, &mut Vec<After>),
+    ) -> Result<(), Failed> {
         while stack.len() > 1 {
             let Some(url) = stack.pop() else { break };
             let below = self.current(task_id, Some(&url)).await?;
             let Some(seen) = below.seen.head_sha().map(str::to_owned) else {
                 return Err(moved());
             };
-            self.merge_one(&below, &seen, false, after).await?;
+            self.merge_one(&below, &seen, false, (stands(), after))
+                .await?;
             let below = self.current(task_id, Some(&url)).await?;
             if below.seen.state() != ChangeState::Merged {
                 return self
@@ -117,7 +155,8 @@ impl Listening {
         if !on.seen.is_open() {
             return Ok(());
         }
-        self.merge_one(&on, head, without_queue, after).await
+        self.merge_one(&on, head, without_queue, (stands(), after))
+            .await
     }
 
     /// Refuses one with commits here that merging it as it stands would leave out.
@@ -221,7 +260,7 @@ impl Listening {
         on: &Reached,
         head: &str,
         without_queue: bool,
-        after: &mut Vec<After>,
+        (stands, after): (Option<Stands>, &mut Vec<After>),
     ) -> Result<(), Failed> {
         let (host, repository) = (on.host.as_ref(), &on.repository);
         let read = host.change(repository, on.seen.number(), true).await?;
@@ -279,7 +318,7 @@ impl Listening {
                 host.merge(repository, &seen, Default::default()).await
             }
         };
-        let merged = match self.outside.act(merging, None, |_| true, asking).await {
+        let merged = match self.outside.act(merging, stands, |_| true, asking).await {
             // Its head moved while its host merged.
             Err(Failed::Host(failed)) if failed.status == Some(409) => return Err(moved()),
             merged => merged?,

@@ -54,7 +54,7 @@ pub fn session_failed(
 }
 
 /// The kind of client a call came over, which a decision keeps.
-fn sender(role: &ClientRole) -> Sender {
+pub(crate) fn sender(role: &ClientRole) -> Sender {
     match role {
         ClientRole::Window => Sender::Window,
         ClientRole::PairedDevice => Sender::PairedDevice,

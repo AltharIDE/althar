@@ -13,7 +13,7 @@ use althar_rt_store::items::At;
 use althar_rt_store::reads::first;
 
 use super::aside::{Made, brought_in, lines, settled_by_hand};
-use super::branch_moves::{Move, Moving};
+use super::branch_moves::{Move, Moving, Shipped};
 use super::publishing::{After, Of, Row};
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -144,10 +144,14 @@ impl Listening {
             start = brought.is_none().then(|| tip.clone());
             base = Some(brought.unwrap_or(tip));
         }
-        let made = match &start {
+        let (accepted, made) = match &start {
             Some(start) => self.made_on(of, row, after, start).await?,
-            None => source.to_owned(),
+            None => (row.accepted.clone(), source.to_owned()),
         };
+        let ship = (of.shipping).and(accepted.clone()).map(|head| Shipped {
+            run: of.run_id.to_owned(),
+            head,
+        });
         let moving = Moving {
             project_id: of.project_id.to_owned(),
             task_id: of.task_id.to_owned(),
@@ -161,39 +165,56 @@ impl Listening {
             base,
             follows: last.map(|last| last.url().to_owned()),
             commits: after.commits.len() as i64,
+            ship,
         };
         self.move_onto(&moving, &fresh, &to).await?;
         row.branch = fresh;
         row.base_commit = to.base;
         row.head = to.made;
+        row.accepted = accepted;
         Ok(())
     }
 
-    /// A branch's commits after its last pull request made again on `start`, off to the side: the last of them.
+    /// A branch's commits after its last pull request made again on `start`, off to the side: the last of them, and, for a Ship,
+    /// the one its accepted commit became, those committed since going on after it.
     async fn made_on(
         &self,
         of: &Of<'_>,
         row: &Row,
         after: &After,
         start: &str,
-    ) -> Result<String, Failed> {
+    ) -> Result<(Option<String>, String), Failed> {
         let (path, source) = (row.path.as_path(), row.head.as_str());
         // What a merge left out settled by hand would be left behind without a word: the lead merges the default branch in first.
         let (range, not) = (format!("{}..{source}", after.head), format!("^{start}"));
         if let Some(files) = settled_by_hand(&self.git, path, &[&range, &not]).await? {
             return Err(no_change(OpenRefusal::Conflicts, files));
         }
-        let commits = self.commits_after(path, (&after.head, source), start);
-        let commits = commits.await?;
-        if commits.is_empty() {
-            return Ok(start.to_owned());
+        let first = self.commits_after(path, (&after.head, row.end()), start);
+        let mut parts = vec![first.await?];
+        if let Some(accepted) = &row.accepted {
+            let since = self.commits_after(path, (accepted, source), start);
+            parts.push(since.await?);
         }
-        let at = At::of(of.project_id, &row.thread_id);
-        let who = self.committer_in(path, &at).await?;
-        let folder = (row.folder_id.as_str(), path);
-        match self.picked_aside(folder, start, &commits, &who).await? {
-            Made::At(made) => Ok(made),
-            Made::Conflicts(files) => Err(no_change(OpenRefusal::Conflicts, files)),
+        let saying = At::of(of.project_id, &row.thread_id);
+        let who = match parts.iter().all(Vec::is_empty) {
+            true => Default::default(),
+            false => self.committer_in(path, &saying).await?,
+        };
+        let (mut at, mut ends) = (start.to_owned(), Vec::new());
+        for commits in parts {
+            if !commits.is_empty() {
+                let folder = (row.folder_id.as_str(), path);
+                at = match self.picked_aside(folder, &at, &commits, &who).await? {
+                    Made::At(made) => made,
+                    Made::Conflicts(files) => {
+                        return Err(no_change(OpenRefusal::Conflicts, files));
+                    }
+                };
+            }
+            ends.push(at.clone());
         }
+        let accepted = row.accepted.is_some().then(|| ends[0].clone());
+        Ok((accepted, at))
     }
 }

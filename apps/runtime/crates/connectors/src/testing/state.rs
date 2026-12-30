@@ -163,6 +163,8 @@ pub(super) struct State {
     pub reads_back_later: bool,
     /// Whether merges go through a merge queue.
     pub queues: bool,
+    /// The checks its target branches require, where an act said.
+    pub required: Option<Vec<String>>,
     /// Each branch's commits, oldest first, by its repository's id and its name: its head is the last.
     histories: HashMap<(String, String), Vec<String>>,
     pub merges_asked: Vec<AskedMerge>,
@@ -208,6 +210,7 @@ impl State {
             lands_later: false,
             reads_back_later: false,
             queues: false,
+            required: None,
             histories: HashMap::new(),
             merges_asked: Vec::new(),
             updates: Vec::new(),

@@ -1,0 +1,214 @@
+//! A Ship as far as merged: once the checks its target requires pass, at what the person shipped, and never once they said
+//! not to.
+
+use std::sync::Arc;
+
+use althar_connectors::errors::Reason;
+use althar_connectors::model::{CheckState, MergeRules, RequiredChecks};
+use althar_connectors::testing::{FakeCheck, FakeFailure, FakeServiceOptions};
+use althar_kit::errors::ShipRefusal;
+use althar_rt_workflow::changes::ship::MergeHow;
+use althar_rt_workflow::failed::Failed;
+
+use crate::merging::is_moved;
+use crate::opening::{BRANCH, Ready};
+use crate::pushing::head;
+use crate::shipping::{OVER, RUNS, is_refused, route};
+use crate::stage::{TASK, check, person};
+use crate::waiting::git;
+
+const LINES: &str =
+    "SELECT content ->> '$.title' FROM thread_items WHERE kind = 'notice' ORDER BY sequence";
+pub const WAITS: &str = "PR #2 merges once test passes, as main requires.";
+pub const NOT_NOW: &str = "Not merged: the Ship goes as far as ready for review now.";
+
+/// One whose pull request, #2, is open and requires `test`, with a commit that waits.
+pub async fn requires() -> Ready {
+    requires_on(|_| {}).await
+}
+
+/// One whose host is said more of.
+pub async fn requires_on(says: impl FnOnce(&mut FakeServiceOptions)) -> Ready {
+    let on = Ready::hosted(|options| {
+        says(options);
+        options.rules_of = Some(Arc::new(|_| MergeRules {
+            required_checks: RequiredChecks::Named(vec!["test".to_owned()]),
+            needs: Vec::new(),
+            can_bypass_queue: None,
+        }));
+    });
+    let on = on.await.with_plan("");
+    on.open().await.unwrap();
+    on.commits("c.txt", "three");
+    on.holds();
+    on
+}
+
+impl Ready {
+    pub fn lines(&self) -> Vec<String> {
+        self.stage.column(LINES)
+    }
+
+    /// So long that the Ship looks at what it waits for again.
+    pub async fn waits(&self) {
+        self.stage.later(31).await;
+    }
+
+    pub async fn reroutes(&self, far: &str) -> Result<(), Failed> {
+        let changes = &self.stage.changes;
+        let routed = changes
+            .route_ship(person(), TASK.to_owned(), route(far).unwrap())
+            .await;
+        self.stage.home.background.settled().await;
+        routed
+    }
+
+    async fn merges_waiting(&self, how: MergeHow, head: &str) -> Result<(), Failed> {
+        let changes = &self.stage.changes;
+        let at = (head.to_owned(), None);
+        let merged = changes
+            .merge_waiting(person(), TASK.to_owned(), how, at)
+            .await;
+        self.stage.home.background.settled().await;
+        merged
+    }
+
+    pub fn times(&self) -> usize {
+        self.stage.merges().len()
+    }
+}
+
+#[tokio::test]
+async fn it_waits_for_the_checks_its_target_requires_and_merges_once() {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    assert!(!on.opened()[0].draft);
+    assert_eq!(on.lines(), [WAITS]);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    let running = [
+        FakeCheck::new("lint", CheckState::Passed),
+        check(CheckState::Running),
+    ];
+    on.stage.host.set_checks(2, &running);
+    on.waits().await;
+    assert_eq!(on.times(), 0);
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.waits().await;
+    assert_eq!(on.times(), 1);
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    assert_eq!(on.stage.one::<String>("SELECT state FROM tasks"), "done");
+    on.waits().await;
+    assert_eq!(on.times(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_check_leaves_it_ready() {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
+    on.waits().await;
+    assert_eq!(on.times(), 0);
+    let failed = "Not merged: test failed on PR #2, so it stays ready for review.";
+    assert_eq!(on.lines()[..2], [WAITS, failed]);
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+#[tokio::test]
+async fn what_someone_pushed_while_it_waited_isn_t_merged_for_it() {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    let theirs = on.root.path().join("theirs");
+    git(
+        on.root.path(),
+        &["clone", "-q", "-b", BRANCH, "remote.git", "theirs"],
+    );
+    crate::waiting::commit(&theirs, "f.txt", "theirs");
+    git(&theirs, &["push", "-q", "origin", BRANCH]);
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.stage.look().await;
+    on.waits().await;
+    assert_eq!(on.times(), 0);
+    let lines = on.lines();
+    assert!(
+        lines
+            .last()
+            .unwrap()
+            .starts_with("Shipped, but not merged: "),
+        "{lines:?}"
+    );
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+#[tokio::test]
+async fn dont_merge_ends_it_at_ready_and_no_further_back() {
+    let on = requires().await;
+    let not = on.reroutes("ready").await.unwrap_err();
+    assert!(is_refused(not, ShipRefusal::NotShipping));
+    on.ship("merge").await.unwrap();
+    on.reroutes("push").await.unwrap();
+    assert_eq!(on.lines(), [WAITS, NOT_NOW]);
+    let far = "SELECT parameters ->> '$.ships.route.far' FROM runs ORDER BY rowid DESC LIMIT 1";
+    assert_eq!(on.stage.one::<String>(far), "ready");
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.waits().await;
+    assert_eq!(on.times(), 0);
+}
+
+#[tokio::test]
+async fn stopped_while_it_waits_it_waits_again_at_the_same_commit_with_nothing_said_twice() {
+    let mut on = requires().await;
+    on.ship("merge").await.unwrap();
+    on.restarts(false).await;
+    let carried = "Carried on after Althar restarted.";
+    assert_eq!(on.lines(), [WAITS, carried]);
+    let said = "SELECT count(*) FROM thread_items WHERE kind = 'step_result'";
+    let before = on.stage.one::<i64>(said);
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.waits().await;
+    assert_eq!(on.times(), 1, "{:?}", on.lines());
+    assert_eq!(on.stage.one::<i64>(said), before);
+}
+
+#[tokio::test]
+async fn refused_by_its_host_it_says_so_and_a_merge_whose_answer_is_lost_isn_t_asked_twice() {
+    let on = requires().await;
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    let no = FakeFailure {
+        message: Some("Two approvals are needed.".to_owned()),
+        ..FakeFailure::default()
+    };
+    on.ship("ready").await.unwrap();
+    on.commits("d.txt", "four");
+    on.holds();
+    on.stage.host.fail_next("merge", Reason::Rejected, no);
+    on.ship("merge").await.unwrap();
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.waits().await;
+    on.waits().await;
+    let lines = on.lines();
+    assert!(
+        lines.last().unwrap().contains("Two approvals are needed."),
+        "{lines:?}"
+    );
+    assert_eq!(on.times(), 0);
+}
+
+#[tokio::test]
+async fn merge_now_sends_what_waits_and_merges_it_and_review_and_merge_is_a_ship() {
+    let on = Ready::held().await;
+    let was = on.opened()[0].head_sha.clone().unwrap();
+    let moved = on.merges_waiting(MergeHow::Now, &"0".repeat(40)).await;
+    assert!(is_moved(moved.unwrap_err()));
+    assert_eq!(on.there(BRANCH), was);
+    on.merges_waiting(MergeHow::Now, &was).await.unwrap();
+    assert_eq!(on.there(BRANCH), head(&on.work, "HEAD"));
+    assert_eq!(on.times(), 1);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded"]);
+
+    let on = Ready::held().await;
+    let was = on.opened()[0].head_sha.clone().unwrap();
+    on.merges_waiting(MergeHow::Review, &was).await.unwrap();
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    assert_eq!(on.times(), 1, "{:?}", on.lines());
+}

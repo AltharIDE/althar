@@ -501,6 +501,14 @@ pub fn change_failed(tag: &'static str) -> impl Fn(Failed) -> Failure {
     }
 }
 
+/// What went wrong with a change, in the words a call refused for it says: for a line in its task's thread.
+pub fn change_said(failed: Failed) -> String {
+    match change_failed("Ship")(failed) {
+        Failure::Fail(error) => error.message.clone(),
+        _ => UNSAID.to_owned(),
+    }
+}
+
 /// A push refused: why, beside its code too, and all git said, for Details.
 fn push_refused(refused: &PushRefused) -> Box<ApiError> {
     let code = change_words::push_refused(refused);

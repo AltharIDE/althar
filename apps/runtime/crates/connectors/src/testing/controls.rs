@@ -194,6 +194,11 @@ impl FakeService {
         self.lock().queues = true;
     }
 
+    /// Its target branches require these checks from now on, as its rules say where a test's `rules_of` doesn't.
+    pub fn requires(&self, checks: Vec<String>) {
+        self.lock().required = Some(checks);
+    }
+
     /// Someone puts a change in the merge queue outside Althar, as on the host's site.
     pub fn enqueue_by_hand(&self, number: u64) {
         self.lock().queue(number);

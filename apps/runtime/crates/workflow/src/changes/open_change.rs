@@ -5,6 +5,7 @@
 
 use althar_domain::{AggregateType, TaskState};
 use althar_kit::errors::OpenRefusal;
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::tasks::move_task;
@@ -14,6 +15,7 @@ use althar_rt_place::worktrees::bases_found::find_bases_again;
 use althar_rt_place::worktrees::first_write::unbranched;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, add_item};
+use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
@@ -53,7 +55,7 @@ struct Asked {
 /// Whether an agent is on its way to work on a task, as its card counts it under way: a session starting, a step admitted, or
 /// what carries on by itself: a step held for a place, a reset or the connection, its lead about to be asked about a conflict,
 /// an answer kept for a place, or a thread waiting for one.
-fn is_coming(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+pub(super) fn is_coming(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let coming: Option<bool> = first(
         connection,
         "SELECT (SELECT count(*) FROM provider_sessions s JOIN threads h ON h.id = s.thread_id WHERE h.task_id = ?1 AND s.state = 'starting')
@@ -113,7 +115,7 @@ fn asked(
 }
 
 /// What publishing did, in words: in each repository, by name where there are several.
-fn summary_of(published: &[Published]) -> String {
+pub(super) fn summary_of(published: &[Published]) -> String {
     let lines = published.iter().map(|one| {
         let mut said = match &one.did {
             Did::Opened(opened) => {
@@ -123,6 +125,7 @@ fn summary_of(published: &[Published]) -> String {
                     false => format!("Opened {noun} {number} for review."),
                 }
             }
+            Did::Pushed(branch) => format!("Pushed {branch}."),
             Did::Nothing => "Nothing to publish: no commits past the branch it goes into, so no pull request opened.".to_owned(),
             Did::Branch => {
                 "It isn't on a code host Althar knows, so it ends on its branch.".to_owned()
@@ -138,6 +141,14 @@ fn summary_of(published: &[Published]) -> String {
         }
     });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The pull request publishing opened, for the thread to show: the first, where it opened several.
+pub(super) fn opened_of(published: &[Published]) -> Option<Json> {
+    published.iter().find_map(|one| match &one.did {
+        Did::Opened(opened) => Some(opened.shown()),
+        Did::Pushed(_) | Did::Nothing | Did::Branch => None,
+    })
 }
 
 fn refused(why: OpenRefusal) -> Failed {
@@ -203,6 +214,8 @@ impl Listening {
             task_id,
             run_id: &last.run_id,
             again,
+            end: TaskEnd::Draft,
+            shipping: None,
         };
         let published = self.publish(of).await?;
         self.say_published(&last, task_id, &published).await
@@ -257,15 +270,11 @@ impl Listening {
         task_id: &str,
         published: &[Published],
     ) -> Result<(), Failed> {
-        let opened = published.iter().find_map(|one| match &one.did {
-            Did::Opened(opened) => Some(opened.shown()),
-            Did::Nothing | Did::Branch => None,
-        });
         let content = content!(StepResult;
             "step" => "publish",
             "round" => 0,
             "summary" => summary_of(published),
-            "change" if opened,
+            "change" if opened_of(published),
         );
         let (at, task) = (
             At::of(&last.project_id, &last.thread_id),

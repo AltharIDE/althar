@@ -19,6 +19,7 @@ import { rules } from './rules'
 import { runs } from './runs'
 import { setups } from './setups'
 import { settings } from './settings'
+import { shipping } from './shipping'
 import { stacks } from './stacks'
 import { tasks } from './tasks'
 import { terminals } from './terminals'
@@ -37,6 +38,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...projects,
   ...pullRequests,
   ...pushes,
+  ...shipping,
   ...stacks,
   ...mergeLine,
   ...marks,

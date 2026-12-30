@@ -1981,9 +1981,14 @@
       "owed": "What a thread shows of it, brought up from what is kept, is held by apps/runtime/compare/threads.test.ts, and read with its reports in one transaction, so none comes between; its edits through report_step come with reporting (R3)."
     },
     "packages/runtime/tests/workflow/runs/shipRoute.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
+      "rust": [
+        "apps/runtime/crates/read/src/thread/vectors.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_far.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_refused.rs"
+      ],
       "vectors": ["apps/runtime/crates/read/tests/vectors/shipRoutes.json"],
-      "owed": "The route a thread offers and the stop a Ship is at are held; shipping comes with it (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts"],
+      "owed": "A route changed as a review reads, and ship_task's own, come with sessions and agents' tools (R4)."
     },
     "packages/runtime/tests/connections/codeHosts/credit.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
@@ -2109,6 +2114,28 @@
     "packages/runtime/tests/coordinator/sanityMergeLine.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs"],
       "owed": "The line as a press takes it is held; the agent's part comes with agents' tools (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/ship.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs", "apps/runtime/crates/workflow/tests/changes/shipping_far.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts"],
+      "owed": "What goes up, how far and what a stop leaves of it are held; its review, what a lead asks for in its turn and what a turn holds come with sessions (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/boundedShip.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs"],
+      "owed": "The commit pressed on bounds what goes, over a stop too; the tests of a review and of a person's turn beside it come with sessions, an attached pull request's with AttachPullRequest (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/shipRebranchRecovery.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs", "apps/runtime/crates/workflow/tests/changes/shipping.rs"],
+      "owed": "A branch moved is marked in git here, and put back or finished from that; a run an earlier Althar journalled the move in is refused, its work held."
+    },
+    "packages/runtime/tests/workflow/changes/severalChanges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/shipping.rs",
+        "apps/runtime/crates/workflow/tests/changes/merged.rs",
+        "apps/runtime/crates/workflow/tests/changes/merging_home.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/stacks.ts"],
+      "owed": "Each change shipped and a stack merged are held; starting a change, dropping one and following a branch its lead made come with JoinChanges, DropChange and agents' tools (R4)."
     }
   }
 }

@@ -15,7 +15,7 @@ mod rounds;
 pub mod runnables;
 pub(crate) mod screenshots;
 mod session;
-mod ship;
+pub mod ship;
 mod small_change;
 mod small_words;
 mod snapshot;
@@ -23,4 +23,5 @@ pub mod spending;
 #[cfg(test)]
 mod vectors;
 
+pub use host::{end_of, route_of};
 pub use snapshot::{Beside, Opened, thread};
