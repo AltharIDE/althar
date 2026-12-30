@@ -108,6 +108,12 @@ Owed before R6, beside what the parts below say:
 - The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
   passes over them.
 
+A wait for a time on the clock goes by the clock (`kit/time/wallWait.ts`, `Loop::take_until`), as a timer stands still while the computer sleeps:
+plans' countdown, what is held for a reset, and a settled task's card. Four waits of the TypeScript's are let be, each late by as long as the
+computer slept, and go by the clock in Rust as each is ported: a draft's deadline (`workflow/plans/draftDeadlines.ts`), a card that couldn't be
+worked out, before it is tried again (`read/queries/cardWatcher.ts`), a change to an issue its tracker asked to wait with
+(`workflow/tasks/issueChanges.ts`), and Copilot's sign-in (`agents/accounts/copilot.ts`).
+
 Owed after (c): the reviews of other people's pull requests and those after a merge, helpers, the coordinator's tools, automations, and a
 task on a worker (R5).
 
