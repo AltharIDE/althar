@@ -33,6 +33,7 @@ use super::outfitting::{FitFailed, Fitted, SkillsGiven};
 use super::ports::ForSession;
 use super::running::Holds;
 use super::{Core, locked};
+use crate::never_started::Unstarted as NotYet;
 use crate::state::limits::SESSION_START_TIMEOUT;
 use crate::state::options::{held_for, option_value};
 use crate::state::thread::ThreadContext;
@@ -51,6 +52,20 @@ pub(super) struct Connecting {
 impl Connecting {
     pub fn thread(&self) -> &ThreadContext {
         &self.loaded.thread
+    }
+
+    /// Its session as one that hasn't started, should it never.
+    pub fn unstarted(&self) -> NotYet {
+        let thread = self.thread();
+        NotYet {
+            project_id: thread.project_id().to_owned(),
+            thread_id: thread.thread_id().to_owned(),
+            session_id: self.session_id.clone(),
+            agent_id: self.agent.id.clone(),
+            agent_name: self.agent.name.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
     }
 }
 

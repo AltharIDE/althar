@@ -307,6 +307,9 @@ served! {
     answer ListPresets => presets::list_presets;
     command SetDefaultEffort => models::set_default_effort;
     command SetModelBlocked => models::set_model_blocked;
+    command SetModel => models::set_model;
+    command SetEffort => models::set_effort;
+    command SetAgent => models::set_agent;
     command SetAgentOff => models::set_agent_off;
     command UndoTheModelMove => models::undo_the_model_move;
     answer GetAgentCatalog => models::get_agent_catalog;
@@ -332,6 +335,7 @@ served! {
     answer SayPresence => live_lane::say_presence;
     command StartSession => sessions::start_session;
     command Send => sending::send;
+    command SwitchAgent => sending::switch_agent;
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;

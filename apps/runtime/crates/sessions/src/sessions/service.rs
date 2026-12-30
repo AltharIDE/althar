@@ -21,6 +21,7 @@ use super::{Core, Parts};
 use crate::input::batches::InputBatches;
 use crate::lead_choice::LeadChoice;
 use crate::never_started::NeverStarted;
+use crate::state::thread::ThreadContext;
 use crate::turns::steering::Steering;
 
 /// How long quitting waits for a session to end and be recorded, before the runtime goes all the same.
@@ -215,6 +216,15 @@ impl Sessions {
             error,
             said: recorded.is_open(),
         })
+    }
+
+    /// The project's code host moved, as Althar saw: its coordinator's copies are made fresh again.
+    pub fn host_moved(&self, project_id: &str) {
+        let here = self.0.running().values().any(|running| {
+            matches!(running.thread, ThreadContext::Coordinator(_))
+                && running.project_id() == project_id
+        });
+        self.0.copies.host_moved(project_id, here);
     }
 
     /// Starts the agent last on a thread again; false where none ever was.

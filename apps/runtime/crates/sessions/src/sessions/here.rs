@@ -14,7 +14,7 @@ use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::agents::accounts::limits::off_route::{OFF_WAITS, RoutedWords};
 use althar_rt_place::agents::accounts::limits::words::{Onto, back_words, gone_words, route_words};
 use althar_rt_place::agents::accounts::limits::{self, CalledAs, Choice, Pick, Ranking, Routed};
-use althar_rt_place::agents::models::names::{Named as Model, is_agent_default, known_model_name};
+use althar_rt_place::agents::models::names::is_agent_default;
 use althar_rt_place::agents::models::offered::{is_model, models_of, settings_of, stands_for};
 use althar_rt_place::agents::models::preferences::{blocked_models, default_effort, is_agent_off};
 use althar_rt_place::agents::reaching::Start;
@@ -26,6 +26,7 @@ use super::errors::SessionFailed;
 use super::ports::{AgentsHere, Further, Gone, Named, Onward, Picking, Route, Routing, SameModel};
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::{StandIn, StandsInWhy};
+use crate::state::options::model_named;
 
 /// This computer's agents, by their services.
 #[derive(Clone)]
@@ -112,6 +113,7 @@ impl Here {
                 agent_id: agent_id.to_owned(),
                 account_id: None,
                 model: Some(instead),
+                off: false,
             },
         })
     }
@@ -132,6 +134,7 @@ impl Here {
             Routed::Nowhere => return self.on_another_model(&routing).await,
             Routed::Elsewhere(..) | Routed::Off(_) => {}
         }
+        let off = matches!(way, Routed::Elsewhere(_, Some(_)));
         let (agent_id, model) = (&routing.agent_id, routing.model.as_deref());
         let from = limits.named(agent_id, model, None).await?;
         let words = limits.routed_words(&from, &way).await?;
@@ -141,6 +144,7 @@ impl Here {
                     agent_id: to.agent_id,
                     account_id: Some(to.account_id),
                     model: to.model,
+                    off,
                 },
                 said,
             },
@@ -196,11 +200,7 @@ impl Here {
             return Ok(Some(instead.id.clone()));
         }
         let (id, name) = (agent.id.as_str(), agent.name.as_str());
-        let named = offered.models.iter().find(|one| one.id == on);
-        let model = named.map_or_else(
-            || on.to_owned(),
-            |one| known_model_name(Model { id, name }, one.named()),
-        );
+        let model = model_named(agent, options, on);
         let words = format!(
             "{model} is switched off for {name}, and it has no other model on. Switch one on in Settings, or pick another agent."
         );
@@ -317,6 +317,7 @@ impl AgentsHere for Here {
                     agent_id: to.agent_id,
                     account_id: Some(to.account_id),
                     model: to.model,
+                    off: false,
                 },
             })
         })

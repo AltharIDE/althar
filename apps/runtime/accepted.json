@@ -43,6 +43,11 @@
       "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
     },
     {
+      "at": "feed › * SwitchAgent.objects.item item#*.item.model",
+      "one": "(nothing)",
+      "reason": "The line that says who takes a thread over names its session's model, which the TypeScript keeps only as that session is active, a moment later: whether the line is said with it is a matter of time there. The Rust keeps it first."
+    },
+    {
       "receipts": "rerun_check",
       "reason": "A check run again is asked of its host through the outward record, so a stop as it is asked asks it no second time: the TypeScript asks it with no receipt."
     },

@@ -197,6 +197,7 @@ async fn a_model_gone_from_its_agents_list_carries_on_through_another_that_has_i
                 agent_id: "claude-code".to_owned(),
                 account_id: Some(account("claude-code").await.id),
                 model: Some("small".to_owned()),
+                off: false,
             },
             agent: "Claude Code".to_owned(),
             said: "Codex stopped listing Small: it carries on through Claude Code.".to_owned(),

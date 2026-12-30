@@ -2,30 +2,30 @@ import type { Scenario } from '../src/index'
 import { programs } from './tools'
 
 /** What is said to a project's coordinator, and what becomes of its turns. */
-const coordinator = '$listed.projects.1.coordinatorThreadId'
+export const coordinator = '$listed.projects.1.coordinatorThreadId'
 
 /** One dot, as a PNG. */
 const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
-type Step = Scenario['steps'][number]
+export type Step = Scenario['steps'][number]
 
 /** A project's coordinator, its thread watched. */
-const opened: ReadonlyArray<Step> = [{ call: 'ListProjects', keep: 'listed' }, { watch: [coordinator] }]
+export const opened: ReadonlyArray<Step> = [{ call: 'ListProjects', keep: 'listed' }, { watch: [coordinator] }]
 
-const said = (body: string): Step => ({ call: 'Send', with: { threadId: coordinator, body, disposition: 'after_current' } })
+export const said = (body: string): Step => ({ call: 'Send', with: { threadId: coordinator, body, disposition: 'after_current' } })
 
 /** Said while a turn runs, which goes on. */
-const saidMeanwhile = (body: string, disposition: 'after_current' | 'interrupt_and_continue' = 'after_current'): Step => ({
+export const saidMeanwhile = (body: string, disposition: 'after_current' | 'interrupt_and_continue' = 'after_current'): Step => ({
   call: 'Send',
   with: { threadId: coordinator, body, disposition },
   during: true,
 })
 
 /** A minute goes by: what was said is a turn, and that turn ends. */
-const goesBy: Step = { do: 'advance', ms: 60_000 }
+export const goesBy: Step = { do: 'advance', ms: 60_000 }
 
 /** A minute goes by, and the turn that began waits for words. */
-const works: Step = { do: 'advance', ms: 60_000, during: true }
+export const works: Step = { do: 'advance', ms: 60_000, during: true }
 
 /** A person's messages, an agent's turns and what stops one, on the thread every project has. */
 export const turns: ReadonlyArray<Scenario> = [

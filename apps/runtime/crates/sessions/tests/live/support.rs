@@ -38,7 +38,7 @@ use althar_rt_sessions::sessions::{Asked, Parts, Sessions};
 use althar_rt_sessions::testing::{FakeAgents, Program};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
 use althar_rt_sessions::turns::undo::TurnUndo;
-use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::follow_ups::{End, FollowUps};
 use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reserve::Reserve;
 use althar_rt_store::{ActError, Failures, Launch, Live, Reads};
@@ -164,6 +164,8 @@ struct Given {
     around: Arc<dyn AroundTurns>,
     /// The sessions have the agents' own services, over the scripted agents.
     services: bool,
+    /// What a coordinator's turns' ends owe, as the whole runtime owes it.
+    followed: bool,
 }
 
 impl Default for Given {
@@ -173,6 +175,7 @@ impl Default for Given {
             may_run: Arc::new(AnyThread),
             around: Arc::new(Alone),
             services: false,
+            followed: false,
         }
     }
 }
@@ -185,6 +188,8 @@ pub struct Launched {
     pub services: Option<AgentServices>,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
+    #[allow(dead_code, reason = "the coordinator's tests use it")]
+    pub follow_ups: FollowUps,
     pub permissions: Permissions,
     scope: Arc<Scope>,
 }
@@ -234,8 +239,12 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         background.clone(),
         scope.child(),
         launch.id.clone(),
-        |_, _| &[],
+        match given.followed {
+            true => End::followed_by,
+            false => |_, _| &[],
+        },
     );
+    let ends = follow_ups.clone();
     let agents = FakeAgents::new(
         &program(script),
         home.root().join("homes"),
@@ -336,6 +345,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         services,
         said,
         launch,
+        follow_ups: ends,
     }
 }
 
@@ -376,6 +386,17 @@ impl Runtime {
     pub async fn with_services() -> Self {
         Self::given(Given {
             services: true,
+            ..Given::default()
+        })
+        .await
+    }
+
+    /// One whose sessions have them so, and what follows from their ends is owed.
+    #[allow(dead_code, reason = "the coordinator's tests use it")]
+    pub async fn followed() -> Self {
+        Self::given(Given {
+            services: true,
+            followed: true,
             ..Given::default()
         })
         .await
