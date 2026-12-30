@@ -34,22 +34,34 @@ export interface Put {
   readonly row: Readonly<Record<string, unknown>>
 }
 
+/** The last row of a table with other values in some of its columns, as `Put` writes them. */
+export interface Changed {
+  readonly last: string
+  readonly set: Readonly<Record<string, unknown>>
+}
+
 /**
- * Puts rows into a profile's store beside the runtime that has it, all or none: what an agent or a tool would have left
- * there, where no scenario can have one do it on both runtimes yet.
+ * Puts rows into a profile's store, or changes them, beside the runtime that has it, all or none: what an agent, a tool or
+ * an earlier Althar would have left there, where no scenario can have one do it on both runtimes yet.
  */
-export const putBeside = (profile: string, rows: ReadonlyArray<Put>): void => {
+export const putBeside = (profile: string, rows: ReadonlyArray<Put | Changed>): void => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { timeout: 5_000 })
   try {
     db.exec('BEGIN IMMEDIATE')
-    for (const { into, row } of rows) {
+    for (const one of rows) {
+      const row = 'into' in one ? one.row : one.set
       const keys = Object.keys(row)
       const values = Object.values(row).map((value) => {
         if (typeof value !== 'object' || value === null) return value as string | number | null
         if (!isLastOf(value)) return JSON.stringify(value)
         return db.prepare(`SELECT id FROM "${value.lastOf}" ORDER BY rowid DESC LIMIT 1`).get()?.id ?? null
       })
-      db.prepare(`INSERT INTO "${into}" (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...values)
+      if ('into' in one)
+        db.prepare(`INSERT INTO "${one.into}" (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...values)
+      else
+        db.prepare(
+          `UPDATE "${one.last}" SET ${keys.map((key) => `${key} = ?`).join(', ')} WHERE rowid = (SELECT max(rowid) FROM "${one.last}")`,
+        ).run(...values)
     }
     db.exec('COMMIT')
   } finally {

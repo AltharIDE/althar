@@ -18,7 +18,19 @@ import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
 import { diskOf } from './disk'
 import type { Scenario, Step } from './scenario'
-import { bindingsIn, idsIn, indexed, lastIn, type Places, placesIn, type Put, putBeside, readTables, type Tables } from './tables'
+import {
+  bindingsIn,
+  idsIn,
+  indexed,
+  lastIn,
+  type Places,
+  placesIn,
+  type Changed,
+  type Put,
+  putBeside,
+  readTables,
+  type Tables,
+} from './tables'
 
 /** What a step gave, as the wire carried it. */
 export type Given = { readonly answer: unknown } | { readonly refused: unknown }
@@ -254,7 +266,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return { answer: null }
           }
           if ('beside' in step) {
-            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put>))
+            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put | Changed>))
             return { answer: null }
           }
           if ('online' in step) {

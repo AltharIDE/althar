@@ -88,6 +88,23 @@ const goesOn: Step = {
   during: true,
 }
 
+/** The step waits for its place with what the person answered its call, as an earlier Althar kept it: at its next look, it goes on. */
+const answeredBefore = (answer: Readonly<Record<string, unknown>>): ReadonlyArray<Step> => {
+  const info = { step: 'implement', why: 'stalled', detail: null, agentId: 'claude-code', round: 0, open: 0 }
+  const place = { how: 'answered', info, answer, sender: { kind: 'window' } }
+  return [
+    listed,
+    { online: false },
+    task,
+    turned('claude-code', true),
+    turned('codex', true),
+    { beside: [{ last: 'node_attempts', set: { output: { place, since: '2026-12-01T09:00:00.000Z' } } }] },
+    { do: 'advance', ms: 5_000 },
+    { online: true },
+    { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown' },
+  ]
+}
+
 /** What the person answers where a task needs them: a step that stopped, and the checkout it waits for. */
 export const answers: ReadonlyArray<Scenario> = [
   {
@@ -133,6 +150,34 @@ export const answers: ReadonlyArray<Scenario> = [
       ...unstarted,
       turned('claude-code', false),
       { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'tell', note: 'Keep the cents.' } }, during: true },
+      works,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step that waited for a place with what the person said, where its agent then can’t start: its lead reads it as it is tried again',
+    seed: 'opened',
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...answeredBefore({ kind: 'tell', note: 'Use the second API.' }),
+      ...looked,
+      turned('claude-code', false),
+      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } }, during: true },
+      works,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step that waited for a place for the agent the person picked, which can’t start: it is asked about, and tried again on what they picked',
+    seed: 'opened',
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...answeredBefore({ kind: 'retry', agentId: 'codex', model: 'small', effort: 'high' }),
+      ...looked,
+      turned('codex', false),
+      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'codex' } }, during: true },
       works,
       ...looked,
     ],

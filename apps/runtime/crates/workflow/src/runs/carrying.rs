@@ -15,6 +15,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
+use super::kept_answers::as_picked;
 use super::leading::Onto;
 use super::placing::Placing;
 use super::record::{Planned, Run};
@@ -218,7 +219,9 @@ impl Inner {
         let Some(agent_id) = agent_id.or(info.agent_id()) else {
             return Ok(None);
         };
-        if retry.is_none() && Some(agent_id) == plans && info.model().is_none() {
+        let before_it = info.picked().filter(|_| retry.is_none());
+        let plans_own = Some(agent_id) == plans && info.model().is_none() && before_it.is_none();
+        if retry.is_none() && plans_own {
             return Ok(None);
         }
         let before = Some(info).filter(|info| info.agent_id() == Some(agent_id));
@@ -247,7 +250,10 @@ impl Inner {
                 let said = before.and_then(StuckInfo::effort);
                 known(said, planned.and_then(|plan| plan.effort.as_ref()))
             }),
-            account_id: retry.and_then(|retry| retry.account_id.clone()),
+            account_id: match retry {
+                Some(retry) => retry.account_id.clone(),
+                None => before_it.and_then(|picked| picked.account_id),
+            },
             said: None,
         };
         let on = Planned {
@@ -291,8 +297,10 @@ impl Inner {
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,
-        carrying: Carrying,
+        mut carrying: Carrying,
     ) -> Result<(), SessionError> {
+        // Tried again on an agent that couldn't start, it goes on what was picked for it then.
+        carrying.answer = as_picked(info, carrying.answer);
         let (of, step) = (run.clone(), info.step());
         let gives_up = carrying.answer == StepAnswer::Abandon;
         let owed = self.read(move |connection| not_carried(connection, &of, step, gives_up));
@@ -321,7 +329,12 @@ impl Inner {
                 return Ok(self.touched(run).await?);
             }
         }
-        let picked = carrying.answer.picked();
+        // One told rather than handed on goes to who was picked for it before, where someone was.
+        let tells = matches!(carrying.answer, StepAnswer::Tell { .. });
+        let picked = match carrying.answer.picked() {
+            Some(picked) => Some(picked.clone()),
+            None => info.picked().filter(|_| tells),
+        };
         let onto = match first {
             Some(first) => Some(first.lead),
             None => picked.map(|picked| Onto {
@@ -337,6 +350,10 @@ impl Inner {
             ..onto
         });
         let session = self.lead_on(run, onto).await?;
+        // The words before the step says it runs, which is when it stops keeping them.
+        if tells && self.still_open(run, attempt_id).await? {
+            self.tells(run, carrying.clone()).await?;
+        }
         if let Some(attempt_id) = attempt_id {
             let on = (session.as_str(), run.thread.as_str());
             if !self.begins(run, attempt_id, on, true).await?
@@ -345,13 +362,15 @@ impl Inner {
                 return Ok(());
             }
         }
-        self.tells(run, carrying).await?;
+        if !tells {
+            self.tells(run, carrying).await?;
+        }
         self.sessions.wake(&run.thread);
         Ok(self.touched(run).await?)
     }
 
     /// Tells the lead what the person said, or, where they said nothing, to carry on, quietly.
-    async fn tells(&self, run: &Run, carrying: Carrying) -> Result<(), ActError> {
+    pub(super) async fn tells(&self, run: &Run, carrying: Carrying) -> Result<(), ActError> {
         let message = match &carrying.answer {
             StepAnswer::Tell { note, quiet } => Message {
                 sender: carrying.sender.unwrap_or(Sender::Internal),

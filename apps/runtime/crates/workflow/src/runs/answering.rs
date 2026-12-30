@@ -5,7 +5,7 @@
 use althar_domain::{AggregateType, AttentionState, NodeAttemptState, kinds};
 use althar_kit::errors::ErrorCode;
 use althar_kit::js::date_parse;
-use althar_record::json::{Json, sha256_hex};
+use althar_record::json::Json;
 use althar_record::ledger::Cause;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
@@ -415,45 +415,5 @@ impl Inner {
             self.holds_changed.offer(());
         }
         Ok(())
-    }
-
-    /// Carries on a step the person answered for, now it has the place it waited for.
-    pub(super) async fn carries_on_answered(
-        &self,
-        run: &Run,
-        attempt_id: &str,
-        (place, since): (&Json, &str),
-    ) -> Result<(), ActError> {
-        let read = place.get("info").zip(place.get("answer"));
-        let read = read.and_then(|(info, answer)| {
-            Some((StuckInfo::read(info.clone()), StepAnswer::read(answer)?))
-        });
-        let Some((info, answer)) = read else {
-            return Err(ActError::owed("carrying on a step that waited for a place"));
-        };
-        // Its words by an id made of the wait they follow, so started twice they go once.
-        let once = format!("placed:{attempt_id}:{since}");
-        let envelope = Envelope {
-            command_id: format!("cmd_{}", &sha256_hex(&once)[..32]),
-            command_type: "thread.send",
-            actor_id: self.instance.system_id.clone(),
-            on_behalf_of: None,
-            device_id: self.instance.device_id.clone(),
-            aggregate_id: None,
-            payload: fields! { "placed" => attempt_id },
-        };
-        let carrying = Carrying::of(answer, envelope, place.get("sender").and_then(Sender::read));
-        let carried = self.carries_on(run, Some(attempt_id), &info, carrying);
-        let Err(error) = carried.await else {
-            return Ok(());
-        };
-        // As one carried on at once: an agent that can't start leaves the step needing the person, not admitted with nothing at
-        // work.
-        if error.is_quit() {
-            return Ok(());
-        }
-        let detail = self.summarized(error).map_or(Json::Null, Json::from);
-        let asks = info.with("why", "failed_to_start").with("detail", detail);
-        self.stuck(run, Some(attempt_id), asks).await.map(drop)
     }
 }

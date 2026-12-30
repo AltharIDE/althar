@@ -437,11 +437,13 @@ impl Inner {
             if !matches!(step.waiting.how(), "start" | "answered") {
                 return Err(ActError::owed("carrying on a step that waited for a place"));
             }
+            // What the person answered stays with it until its agent has started: a start that fails loses none of it.
+            let forgets = step.waiting.how() != "answered";
             let admitted = Move {
                 to: NodeAttemptState::Admitted,
                 set: set!("node_attempts";
                     "hold_reason" => None::<String>,
-                    "output" => None::<String>,
+                    "output" if forgets.then_some(None::<String>),
                 ),
                 by: "Runs.startPlaced",
             };
