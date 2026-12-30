@@ -54,7 +54,7 @@ import { DRAFTING_MS } from '../workspace/tasks/needsYou'
 import type { Installs } from '../agents/installs/installs'
 import type { Models } from '../agents/models/models'
 import { Plans } from '../workflow/plans/plans'
-import { PlanIsTheirs } from '../workflow/plans/theirs'
+import { heldForThem, PlanIsTheirs } from '../workflow/plans/theirs'
 import type { PlanUsage } from '../agents/accounts/planUsage'
 import {
   BaseAsked,
@@ -80,7 +80,7 @@ import { localTakenFor, worksLocal } from '../workspace/worktrees/local'
 import { Projects } from '../workspace/projects/projects'
 import { Helpers } from './helpers'
 import { ReviewRefused, Reviews } from '../workflow/reviews/reviews'
-import { asideFact, shelve } from '../workspace/tasks/scratch'
+import { asideFact, shelve, wasPutAside } from '../workspace/tasks/scratch'
 import { asidesAmong, findTasks, foundWords } from '../workspace/tasks/search'
 import { changeOf, diffWords, touchedWords } from '../workspace/worktrees/otherTasks'
 import { taskFindingsOf } from '../workspace/worktrees/taskFindings'
@@ -1424,9 +1424,9 @@ export class Coordinator extends Context.Service<
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
           const proposed = yield* sql<{ id: string }>`
-            SELECT id FROM task_plans WHERE task_id = ${taskId} AND state = 'proposed' AND starts_at IS NOT NULL`
-          for (const plan of proposed) yield* plans.hold(plan.id, actorId)
-          if (proposed.length > 0) heldTasks.delete(taskId)
+            SELECT id FROM task_plans WHERE task_id = ${taskId} AND state = 'proposed'`
+          const held = yield* Effect.forEach(proposed, (plan) => plans.hold(plan.id, actorId))
+          if (held.includes(true)) heldTasks.delete(taskId)
         })
 
       /**
@@ -1531,8 +1531,8 @@ export class Coordinator extends Context.Service<
       const planOfCall = (taskId: string, proposal: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [made] = yield* sql<{ state: string; held: number }>`
-            SELECT state, starts_at IS NULL AS held FROM task_plans
+          const [made] = yield* sql<{ id: string; state: string; held: number }>`
+            SELECT id, state, starts_at IS NULL AS held FROM task_plans
             WHERE task_id = ${taskId} AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ${proposal}
             LIMIT 1`
           return made
@@ -1592,17 +1592,19 @@ export class Coordinator extends Context.Service<
           const { state } = yield* taskOf(access, created.taskId)
           if (state === 'abandoned') return discardedBefore(created.slug)
           if (state !== 'draft') return `${created.slug} has started already.`
-          // Nor does the same call plan it twice: the plan it made stands, whatever the person did with it since.
+          // Nor does the same call plan it twice: the plan it made stands, and what the person did with it since. The coordinator's
+          // own, which nobody held, is started now, as it was to be: Althar stopped before it was, or its run couldn't be made.
           const proposal = createHash('sha256')
             .update(JSON.stringify([created.taskId, 'start_task', asked]))
             .digest('hex')
           const made = yield* planOfCall(created.taskId, proposal)
-          if (made !== undefined)
-            return made.held === 1
+          const plannedAlready = (held: boolean) =>
+            held
               ? `${created.slug} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
               : `${created.slug} is planned already, so nothing changed: its lead starts when its countdown ends, unless the person holds or changes it.`
+          if (made !== undefined && byLead) return plannedAlready(made.held === 1)
           // Drafted before and held by the person as it was: what they hold is theirs to start.
-          if (heldTasks.has(created.taskId))
+          if (made === undefined && heldTasks.has(created.taskId))
             return yield* new ToolRefused({
               message: `The person holds ${created.slug}, so it isn't started. Propose its plan with propose_plan: it comes held, for them to start.`,
             })
@@ -1614,7 +1616,7 @@ export class Coordinator extends Context.Service<
             reason: pick.reason ?? null,
             actorId: instance.coordinatorId,
             end: null,
-            ...(byLead ? {} : { held: true }),
+            ...(byLead ? {} : { held: true, atOnce: true }),
             // It said nothing goes outside the project when it is done: nor does it once its lead writes and it has a branch.
             here: true,
             worksIn,
@@ -1625,9 +1627,10 @@ export class Coordinator extends Context.Service<
             // A plan it was given before, which the person holds or changed since, is theirs: it isn't replaced, nor started.
             sparesTheirs: true,
           })
-          const planId = yield* proposing.pipe(
+          const making = proposing.pipe(
             Effect.catch((error) => Effect.fail(error instanceof PlanIsTheirs ? leftTheirs(created.slug, error) : error)),
           )
+          const planId = made?.id ?? (yield* making)
           const runsLine = placing === undefined ? '' : ` It runs on ${placing.name}.`
           if (byLead) {
             if (heldTasks.delete(created.taskId)) yield* plans.hold(planId, instance.personId)
@@ -1638,16 +1641,29 @@ export class Coordinator extends Context.Service<
           }
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
           // parts, "Asides"). Made there; one this session drafted before, under the same title, is put there now.
-          yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
-          yield* asideFact(created.taskId, 'task.started_at_once')
+          // Once: where the person moved it since, a repeat of the call leaves it.
+          if (made === undefined || !(yield* wasPutAside(created.taskId))) {
+            yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
+            yield* asideFact(created.taskId, 'task.started_at_once')
+          }
+          // Held as it was being planned: held it stays.
+          const heldNow = `Planned ${created.slug}, which the person holds: it starts when they start it from its card.`
+          if (heldTasks.delete(created.taskId)) {
+            yield* plans.hold(planId, instance.personId)
+            return made === undefined ? heldNow : plannedAlready(true)
+          }
           // Placed where it can't start now, it stays held for the person, its card saying why.
           const problem = yield* placedProblem(planId, placing)
           if (problem !== undefined)
             return `Made ${created.slug} on ${placing?.name ?? 'the workspace'}, but it can't start there now, so it is held for the person: ${problem}`
-          // Held as it was being planned: held it stays.
-          if (heldTasks.delete(created.taskId))
-            return `Planned ${created.slug}, which the person holds: it starts when they start it from its card.`
-          const started = yield* plans.start(planId, instance.coordinatorId)
+          // Held, or changed, by the person since it was proposed, it is theirs to start.
+          const started = yield* plans.startUnlessTheirs(planId, instance.coordinatorId).pipe(
+            Effect.catchIf(
+              (error) => error instanceof PlanIsTheirs,
+              () => Effect.succeed('theirs' as const),
+            ),
+          )
+          if (started === 'theirs') return made === undefined ? heldNow : plannedAlready(true)
           if (started === 'waiting' && worksIn === 'checkout') {
             const taken = yield* localTakenFor(created.taskId)
             if (taken !== null)
@@ -1760,17 +1776,13 @@ export class Coordinator extends Context.Service<
           const { state } = yield* taskOf(access, created.taskId)
           if (state === 'abandoned') return discardedBefore(title)
           if (state !== 'draft') return `${title} is being drawn already, in its own chat.`
-          // Called again, unsure the first worked, the plan it made stands, whatever the person did with it since; nor is one they
-          // hold or changed replaced, or started.
+          // Called again, unsure the first worked, the plan it made stands: started now where it wasn't, as where Althar stopped in
+          // between, unless the person held or changed it since. Nor is one of theirs replaced.
           const proposal = createHash('sha256')
             .update(JSON.stringify([created.taskId, 'start_artifact', asked]))
             .digest('hex')
           const made = yield* planOfCall(created.taskId, proposal)
-          if (made !== undefined)
-            return made.held === 1
-              ? `${title} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
-              : `${title} is planned already, so nothing changed: its chat starts when its countdown ends, unless the person holds or changes it.`
-          const planId = yield* plans
+          const proposing = plans
             .propose({
               projectId: access.projectId as ProjectId,
               taskId: created.taskId,
@@ -1782,9 +1794,18 @@ export class Coordinator extends Context.Service<
               aside: true,
               proposal,
               sparesTheirs: true,
+              atOnce: true,
             })
             .pipe(Effect.catch((error) => Effect.fail(error instanceof PlanIsTheirs ? leftTheirs(title, error) : error)))
-          yield* plans.start(planId, instance.coordinatorId)
+          const planId = made?.id ?? (yield* proposing)
+          const theirs = yield* plans.startUnlessTheirs(planId, instance.coordinatorId).pipe(
+            Effect.as(undefined),
+            Effect.catch((error) => (error instanceof PlanIsTheirs ? Effect.succeed(error) : Effect.fail(error))),
+          )
+          if (theirs !== undefined)
+            return theirs.held
+              ? `${title} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
+              : `${title} is planned already, so nothing changed: its chat starts when its countdown ends, unless the person holds or changes it.`
           // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104).
           // Of the turn that called it, so it stands under what that turn says rather than in one of its own.
           const place = {
@@ -2184,7 +2205,7 @@ export class Coordinator extends Context.Service<
           const worksIn = yield* worksInFor(access.projectId, proposed.works_in ?? drafted)
           const sql = yield* SqlClient.SqlClient
           const [held] = yield* sql<{ id: string }>`
-            SELECT id FROM task_plans WHERE task_id = ${task.id} AND state = 'proposed' AND starts_at IS NULL`
+            SELECT p.id FROM task_plans p WHERE p.task_id = ${task.id} AND p.state = 'proposed' AND ${yield* heldForThem(instance)}`
           // What it waits for, recorded before its plan, so no countdown can start it first.
           const blockers = yield* Effect.forEach(proposed.waits_for ?? [], (one) => taskOf(access, one))
           const waits =

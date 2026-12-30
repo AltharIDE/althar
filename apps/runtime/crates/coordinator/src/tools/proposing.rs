@@ -13,7 +13,7 @@ use althar_rt_read::thread::after_merge_now;
 use althar_rt_sessions::worker_wait::worker_name;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
-use althar_rt_workflow::plans::{AsPreset, Proposal};
+use althar_rt_workflow::plans::{AsPreset, Proposal, held_for_them};
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::failure::Failure;
@@ -73,6 +73,7 @@ fn reviewed(parameters: &Kept, after: &str) -> &'static str {
 
 /// How the plan a call made stands.
 pub(super) struct Made {
+    pub plan_id: String,
     /// It still waits to start, rather than having gone through.
     waits: bool,
     pub held: bool,
@@ -125,13 +126,14 @@ impl Planner {
     ) -> Result<Option<Made>, Failure> {
         let (id, proposal) = (task_id.to_owned(), proposal.to_owned());
         let made = self.read(move |connection| {
-            let made = "SELECT state = 'proposed', starts_at IS NULL FROM task_plans
+            let made = "SELECT id, state = 'proposed', starts_at IS NULL FROM task_plans
               WHERE task_id = ?1 AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ?2
               LIMIT 1";
             first(connection, made, [&id, &proposal], |row| {
                 Ok(Made {
-                    waits: row.get(0)?,
-                    held: row.get(1)?,
+                    plan_id: row.get(0)?,
+                    waits: row.get(1)?,
+                    held: row.get(2)?,
                 })
             })
         });
@@ -198,12 +200,9 @@ impl Planner {
 
     /// Whether the task has a plan the person held.
     async fn has_held(&self, task_id: &str) -> Result<bool, Failure> {
-        let task = task_id.to_owned();
-        let held = self.read(move |connection| {
-            let held = "SELECT 1 FROM task_plans WHERE task_id = ?1 AND state = 'proposed' AND starts_at IS NULL";
-            first(connection, held, [&task], |_| Ok(()))
-        });
-        Ok(held.await?.is_some())
+        let (task, instance) = (task_id.to_owned(), self.parts.instance.clone());
+        let held = self.read(move |connection| held_for_them(connection, &task, &instance));
+        held.await
     }
 
     async fn parameters(&self, plan_id: &str) -> Result<Kept, Failure> {

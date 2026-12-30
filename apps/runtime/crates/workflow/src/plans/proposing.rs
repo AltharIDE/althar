@@ -7,18 +7,18 @@ use althar_domain::{PlanState, kinds};
 use althar_kit::clock::iso_of_millis;
 use althar_kit::js;
 use althar_record::json::Json;
-use althar_record::rusqlite::Row;
 use althar_record::states::Move;
 use althar_record::states::plans::{PlanFact, propose_plan};
 use althar_record::{Writing, fields, set};
 use althar_rt_place::settings::plans_and_reviews;
 use althar_rt_store::cards::post_card;
-use althar_rt_store::reads::{first, rows};
+use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance};
 
 use super::changing::FromPreset;
 use super::placing::hold_if_unfit;
 use super::record::Plan;
+use super::theirs::held_for_them;
 use crate::runs::record::workflow_version;
 
 /// A plan for a task. What isn't said is as it is without it.
@@ -39,6 +39,10 @@ pub struct Proposal {
     pub end_chosen: bool,
     /// It waits until someone starts it, with no countdown.
     pub held: bool,
+    /// Proposed by a tool that starts it right after (`Plans::start_unless_theirs`), which its proposal says for good: left
+    /// held where Althar stopped in between, or its run couldn't be made, it is nobody's hold, and the tool called again
+    /// starts it.
+    pub at_once: bool,
     /// Nothing of it leaves this computer when it is done, whatever the project's host.
     pub here: bool,
     /// Whether it runs only on this workspace, where that isn't as `here` says.
@@ -68,29 +72,6 @@ pub struct Proposal {
 pub struct AsPreset {
     pub named: String,
     pub project_end: Option<String>,
-}
-
-/// A task's plan waiting to start that is the person's now, which a proposal wasn't to replace: held, whoever held it for
-/// them, or changed by anyone but Althar's own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Theirs {
-    pub held: bool,
-}
-
-/// The plan of the task that is the person's now.
-pub(super) fn theirs(
-    writing: &Writing<'_>,
-    task_id: &str,
-    instance: &Instance,
-) -> Result<Option<Theirs>, ActError> {
-    let theirs = "SELECT p.starts_at IS NULL FROM task_plans p
-      WHERE p.task_id = ?1 AND p.state = 'proposed' AND (p.starts_at IS NULL OR EXISTS (
-        SELECT 1 FROM record_events e WHERE e.aggregate_type = 'task_plan' AND e.aggregate_id = p.id AND e.type = 'task_plan.changed'
-          AND e.actor_id NOT IN (?2, ?3)))
-      LIMIT 1";
-    let by = [task_id, &instance.coordinator_id, &instance.system_id];
-    let read = |row: &Row<'_>| Ok(Theirs { held: row.get(0)? });
-    writing.read(|connection| first(connection, theirs, by, read).map_err(ActError::from))
 }
 
 impl Proposal {
@@ -138,7 +119,6 @@ impl Proposal {
 /// A plan still waiting, which another takes the place of.
 struct Earlier {
     id: String,
-    held: bool,
     runs_on: Option<String>,
 }
 
@@ -147,27 +127,28 @@ pub(super) fn propose(
     writing: &Writing<'_>,
     proposal: &Proposal,
     preset: Option<&FromPreset>,
+    instance: &Instance,
 ) -> Result<String, ActError> {
     let plan_id = writing.id::<kinds::TaskPlan>()?;
     let version = workflow_version(writing)?;
     let at = writing.timestamp()?;
     let (task, actor_id) = (&proposal.task_id, &proposal.actor_id);
-    let (countdown, earlier) = writing.read(|connection| {
+    let (countdown, earlier, held) = writing.read(|connection| {
         let earlier = rows(
             connection,
-            "SELECT id, starts_at IS NULL, json_extract(parameters, '$.runsOn') FROM task_plans
+            "SELECT id, json_extract(parameters, '$.runsOn') FROM task_plans
               WHERE task_id = ?1 AND state = 'proposed'",
             [task],
             |row| {
                 Ok(Earlier {
                     id: row.get(0)?,
-                    held: row.get(1)?,
-                    runs_on: row.get(2)?,
+                    runs_on: row.get(1)?,
                 })
             },
         )?;
         let seconds = plans_and_reviews(connection)?.countdown;
-        Ok::<_, ActError>((Duration::from_secs(seconds.into()), earlier))
+        let held = held_for_them(connection, task, instance)?;
+        Ok::<_, ActError>((Duration::from_secs(seconds.into()), earlier, held))
     })?;
     let starts_in = proposal.starts_in.unwrap_or(countdown);
     let starts_at = iso_of_millis(writing.millis() + starts_in.as_millis() as i64);
@@ -177,7 +158,7 @@ pub(super) fn propose(
         None => earlier.iter().find_map(|plan| plan.runs_on.clone()),
     };
     // A plan the person held stays held when it is re-planned, unless this one is to start at once or says how soon.
-    let keeps_hold = proposal.starts_in.is_none() && earlier.iter().any(|plan| plan.held);
+    let keeps_hold = proposal.starts_in.is_none() && held;
     let starts_at = (!proposal.held && !keeps_hold).then_some(starts_at);
     for plan in &earlier {
         let replaced = Move {
@@ -221,6 +202,7 @@ pub(super) fn propose(
         "reason" => proposal.reason.clone(),
         "end" => parameters.get("end").cloned().unwrap_or(Json::Null),
         "startsAt" => starts_at,
+        "atOnce" if proposal.at_once.then_some(true),
     };
     propose_plan(writing, &plan_id, columns, fact, payload)?;
     if let Some(preset) = preset {

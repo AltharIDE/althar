@@ -10,7 +10,7 @@ use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Shelf};
 use althar_rt_store::content;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::task_title::TITLE_LENGTH;
-use althar_rt_workflow::plans::{On, Proposal};
+use althar_rt_workflow::plans::Proposal;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::failure::Failure;
@@ -18,7 +18,7 @@ use althar_tools::json::written;
 use althar_tools::registry::{Answer, Call};
 
 use super::planner::{Planner, Planning, text, turn_of};
-use super::starting::{discarded_before, left_theirs};
+use super::starting::{discarded_before, left_theirs, planned_already};
 use crate::picks::{Asked, Pick, Step};
 
 /// An artifact's chat, made to start.
@@ -87,24 +87,15 @@ impl Planner {
                 return Ok(format!("{title} is being drawn already, in its own chat."));
             }
         }
-        // Called again, unsure the first worked, the plan it made stands, whatever the person did with it since; nor is one
-        // they hold or changed replaced, or started.
+        // Called again, unsure the first worked, the plan it made stands: started now where it wasn't, as where Althar stopped
+        // in between, unless the person held or changed it since. Nor is one of theirs replaced.
         let asked = Json::Array(vec![
             Json::String(created.task_id.clone()),
             Json::String("start_artifact".to_owned()),
             given.clone(),
         ]);
         let proposal = sha256_hex(&written(&asked));
-        if let Some(made) = self.plan_of_call(&created.task_id, &proposal).await? {
-            return Ok(match made.held {
-                true => format!(
-                    "{title} is planned already, so nothing changed: it is held, and starts when the person starts it from its card."
-                ),
-                false => format!(
-                    "{title} is planned already, so nothing changed: its chat starts when its countdown ends, unless the person holds or changes it."
-                ),
-            });
-        }
+        let made = self.plan_of_call(&created.task_id, &proposal).await?;
         let by = &self.parts.instance.coordinator_id;
         let reason = given.field("lead").and_then(|lead| text(lead, "reason"));
         let plan = Proposal {
@@ -115,14 +106,22 @@ impl Planner {
             actor_id: by.clone(),
             here: true,
             aside: true,
+            at_once: true,
             proposal: Some(proposal),
             ..Proposal::default()
         };
-        let proposed = self.plans.propose_sparing(plan).await;
-        let plan_id = (proposed.map_err(|error| self.failed(error))?)
-            .map_err(|theirs| left_theirs(&title, theirs))?;
-        let started = self.plans.start(&plan_id, by, On::AsPlaced).await;
-        started.map_err(|error| self.failed(error))?;
+        let plan_id = match made {
+            Some(made) => made.plan_id,
+            None => {
+                let proposed = self.plans.propose_sparing(plan).await;
+                (proposed.map_err(|error| self.failed(error))?)
+                    .map_err(|theirs| left_theirs(&title, theirs))?
+            }
+        };
+        let started = self.plans.start_unless_theirs(&plan_id, by).await;
+        if let Err(theirs) = started.map_err(|error| self.failed(error))? {
+            return Ok(planned_already(&title, theirs.held, "its chat"));
+        }
         // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104). Of the turn that called
         // it, so it stands under what that turn says rather than in one of its own.
         let at = At {

@@ -34,14 +34,19 @@ const goal = (task: string, objective: string, message: string, more: { readonly
 const atWork = [{ say: 'Looking.' }, { steered: 'takes' }] as const
 
 const artifact = (title: string, more: Readonly<Record<string, unknown>> = {}) =>
-  ({ call: 'start_artifact', input: { title, request: 'Draw the statuses.', lead: { agent: 'codex', reason: 'A sketch.' }, ...more } }) as const
+  ({
+    call: 'start_artifact',
+    input: { title, request: 'Draw the statuses.', lead: { agent: 'codex', reason: 'A sketch.' }, ...more },
+  }) as const
 
 /** The coordinator started on codex, the one agent there is. */
 const turned = (agentId: 'claude-code' | 'codex', off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId, off } })
 
 /** What a task's lead waits on the person for, in place of what stopped it. */
 const question: Step = {
-  beside: [{ last: 'attention_requests', set: { payload: { step: 'implement', why: 'waiting_on_person', detail: 'Cents, or whole?', round: 0 } } }],
+  beside: [
+    { last: 'attention_requests', set: { payload: { step: 'implement', why: 'waiting_on_person', detail: 'Cents, or whole?', round: 0 } } },
+  ],
 }
 
 /** The same, asked by a lead that goes on working. */
@@ -57,6 +62,14 @@ const asks: Put = {
     created_at: '2026-01-01T00:00:00.000Z',
   },
 }
+
+/** The store lets no run be made, as where Althar stops as a plan is accepted; or no plan be accepted. */
+const noRun: Step = { beside: [{ refuses: 'INSERT', of: 'runs' }] }
+const runsAgain: Step = { beside: [{ takes: 'runs' }] }
+const noStart: Step = { beside: [{ refuses: 'UPDATE', of: 'task_plans' }] }
+const startsAgain: Step = { beside: [{ takes: 'task_plans' }] }
+
+const failed = { refused: true } as const
 
 /** What the coordinator, or a lead, does of a task's lead with the window's buttons, and the goals and artifacts they start. */
 export const coordinatorsLeads: ReadonlyArray<Scenario> = [
@@ -225,7 +238,15 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       ],
       lead: [[{ fail: 'gone' }], atWork],
     },
-    steps: [...opened, said('Round the amounts.'), goesBy, { ...bySocket('Again.'), during: undefined } as Step, goesBy, said('Again.'), works],
+    steps: [
+      ...opened,
+      said('Round the amounts.'),
+      goesBy,
+      { ...bySocket('Again.'), during: undefined } as Step,
+      goesBy,
+      said('Again.'),
+      works,
+    ],
     leftAtWork: true,
   },
   {
@@ -294,7 +315,10 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
           { call: 'list_presets' },
           { call: 'tune_preset', input: { preset: 'no such' }, refused: true },
           { call: 'tune_preset', input: { preset: 'change', lead: { model: 'Nobody 9' } }, refused: true },
-          { call: 'tune_preset', input: { preset: ' Change ', lead: { agent: 'codex' }, review: { agent: 'claude-code' }, brief: ' Keep it small. ' } },
+          {
+            call: 'tune_preset',
+            input: { preset: ' Change ', lead: { agent: 'codex' }, review: { agent: 'claude-code' }, brief: ' Keep it small. ' },
+          },
           { call: 'tune_preset', input: { preset: 'change', review: null } },
           { call: 'tune_preset', input: { preset: 'change', brief: null } },
           { call: 'tune_preset', input: { preset: 'prototype' } },
@@ -305,5 +329,100 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       ],
     },
     steps: [...opened, said('Tune my presets.'), goesBy, { call: 'ListPresets', with: { projectId: project } }],
+  },
+  {
+    name: 'a coordinator whose start_task was cut off before its lead was on it: the same call starts it, and other words do',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ ...quick('Round the amounts'), ...failed }, { say: 'It failed.' }],
+        [{ ...quick('Name the months'), ...failed }, { ...quick('Split the ledger'), ...failed }, { say: 'These too.' }],
+        [
+          quick('Round the amounts'),
+          { call: 'start_task', input: { title: 'Name the months', description: 'In full.', lead: { agent: 'codex' } } },
+          { call: 'propose_plan', input: { task: 'split-the-ledger', lead: { agent: 'codex' }, small_change: true } },
+          { say: 'Started.' },
+        ],
+      ],
+      lead: [atWork, atWork, atWork],
+    },
+    steps: [
+      ...opened,
+      noRun,
+      said('Round the amounts.'),
+      goesBy,
+      runsAgain,
+      noStart,
+      said('Name the months, and split the ledger.'),
+      goesBy,
+      startsAgain,
+      { call: 'GetBoard', with: { projectId: project } },
+      said('Again.'),
+      works,
+    ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator whose start_task was cut off, and whose plan the person then held or changed: it stays theirs to start',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ ...quick('Round the amounts'), ...failed }, { say: 'It failed.' }],
+        [
+          quick('Round the amounts'),
+          { call: 'start_task', input: { title: 'Round the amounts', description: 'Whole.', lead: { agent: 'codex' } }, refused: true },
+          { ...quick('Name the months'), ...failed },
+          { say: 'It is held.' },
+        ],
+        [
+          quick('Name the months'),
+          { call: 'propose_plan', input: { task: 'name-the-months', lead: { agent: 'codex' } } },
+          { say: 'Held too.' },
+        ],
+      ],
+    },
+    steps: [
+      ...opened,
+      noRun,
+      said('Round the amounts.'),
+      goesBy,
+      { call: 'HoldPlan', with: { planId: '$last.plan' } },
+      { call: 'HoldPlan', with: { planId: '$last.plan' } },
+      said('Again, and name the months.'),
+      goesBy,
+      {
+        call: 'ChangePlan',
+        with: { planId: '$last.plan', steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }] },
+      },
+      runsAgain,
+      said('And again.'),
+      goesBy,
+      { call: 'GetBoard', with: { projectId: project } },
+    ],
+  },
+  {
+    name: 'a coordinator whose artifacts were cut off before they were drawn: the same call draws one, and leaves one the person held',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ ...artifact('Checkout statuses'), ...failed }, { say: 'It failed.' }],
+        [{ ...artifact('Months'), ...failed }, { say: 'It failed too.' }],
+        [artifact('Checkout statuses'), artifact('Months'), { say: 'It draws one.' }],
+      ],
+      lead: [atWork],
+    },
+    steps: [
+      ...opened,
+      noRun,
+      said('Draw the checkout statuses.'),
+      goesBy,
+      said('Draw the months.'),
+      goesBy,
+      { call: 'HoldPlan', with: { planId: '$last.plan' } },
+      runsAgain,
+      said('Again.'),
+      works,
+    ],
+    leftAtWork: true,
   },
 ]

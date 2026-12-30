@@ -40,15 +40,28 @@ export interface Changed {
   readonly set: Readonly<Record<string, unknown>>
 }
 
+/** The store turns down every such write of a table, as where Althar stopped just before it, until it takes them again. */
+export type Refusing = { readonly refuses: 'INSERT' | 'UPDATE'; readonly of: string } | { readonly takes: string }
+
+const refusing = (one: Refusing) =>
+  'refuses' in one
+    ? `CREATE TRIGGER "refused_${one.of}" BEFORE ${one.refuses} ON "${one.of}" BEGIN SELECT RAISE(ABORT, 'Failed to execute statement'); END`
+    : `DROP TRIGGER "refused_${one.takes}"`
+
 /**
  * Puts rows into a profile's store, or changes them, beside the runtime that has it, all or none: what an agent, a tool or
- * an earlier Althar would have left there, where no scenario can have one do it on both runtimes yet.
+ * an earlier Althar would have left there, where no scenario can have one do it on both runtimes yet. Or has it turn writes
+ * down (`Refusing`).
  */
-export const putBeside = (profile: string, rows: ReadonlyArray<Put | Changed>): void => {
+export const putBeside = (profile: string, rows: ReadonlyArray<Put | Changed | Refusing>): void => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { timeout: 5_000 })
   try {
     db.exec('BEGIN IMMEDIATE')
     for (const one of rows) {
+      if ('refuses' in one || 'takes' in one) {
+        db.exec(refusing(one))
+        continue
+      }
       const row = 'into' in one ? one.row : one.set
       const keys = Object.keys(row)
       const values = Object.values(row).map((value) => {

@@ -27,6 +27,7 @@ import {
   placesIn,
   type Changed,
   type Put,
+  type Refusing,
   putBeside,
   readTables,
   type Tables,
@@ -108,7 +109,8 @@ const asAnswered = (turns: Scenario['turns'], answered: () => Script['answered']
   const named = (act: Turn[number]): Turn[number] => {
     if (!('call' in act) || typeof act.input === 'function' || !names(act.input)) return act
     const { input } = act
-    const told = () => Object.fromEntries(answered().flatMap(({ call, answer }) => (answer.startsWith('{') ? [[call, JSON.parse(answer)]] : [])))
+    const told = () =>
+      Object.fromEntries(answered().flatMap(({ call, answer }) => (answer.startsWith('{') ? [[call, JSON.parse(answer)]] : [])))
     return { ...act, input: () => resolved(input, told()) as Readonly<Record<string, unknown>> }
   }
   return Object.fromEntries(Object.entries(turns ?? {}).map(([role, all]) => [role, all.map((turn) => turn.map(named))]))
@@ -289,7 +291,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return { answer: null }
           }
           if ('beside' in step) {
-            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put | Changed>))
+            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put | Changed | Refusing>))
             return { answer: null }
           }
           if ('online' in step) {

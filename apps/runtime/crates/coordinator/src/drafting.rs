@@ -223,15 +223,19 @@ impl Drafting {
         };
         self.kept().held.insert(task_id.clone());
         let task = task_id.clone();
-        let read = self.0.parts.reads.run(Lane::Interactive, move |connection| {
-            let counting = "SELECT id FROM task_plans WHERE task_id = ?1 AND state = 'proposed' AND starts_at IS NOT NULL";
-            rows(connection, counting, [&task], |row| row.get::<_, String>(0))
-        });
-        let counting = read.await?;
-        for plan_id in &counting {
-            self.0.parts.plans.hold(plan_id, actor_id).await?;
+        let read = self
+            .0
+            .parts
+            .reads
+            .run(Lane::Interactive, move |connection| {
+                let waiting = "SELECT id FROM task_plans WHERE task_id = ?1 AND state = 'proposed'";
+                rows(connection, waiting, [&task], |row| row.get::<_, String>(0))
+            });
+        let mut held = false;
+        for plan_id in &read.await? {
+            held |= self.0.parts.plans.hold(plan_id, actor_id).await?;
         }
-        if !counting.is_empty() {
+        if held {
             self.kept().held.remove(&task_id);
         }
         Ok(())
