@@ -88,6 +88,7 @@ impl Changes {
         let asked = Asked {
             route,
             change,
+            at: self.0.listening.heads_at_press(&task_id).await?,
             pressed: true,
             ..Asked::default()
         };
@@ -102,6 +103,7 @@ impl Changes {
         how: MergeHow,
         (head, url): (String, Option<String>),
     ) -> Result<(), Failed> {
+        let at = self.0.listening.heads_at_press(&task_id).await?;
         if how == MergeHow::Review && self.0.waits_with(&task_id, url.as_deref()).await? {
             let change = match &url {
                 Some(url) => self.0.change_at(&task_id, url).await?,
@@ -114,6 +116,7 @@ impl Changes {
             let asked = Asked {
                 route: Some(route),
                 change,
+                at,
                 ..Asked::default()
             };
             return self.0.presses(cause, task_id, asked).await;
@@ -122,7 +125,9 @@ impl Changes {
             cause,
             "Changes.mergeWaiting",
             task_id,
-            move |of, task_id| async move { of.merges_now(&task_id, &head, url.as_deref()).await },
+            move |of, task_id| async move {
+                of.merges_now(&task_id, (&head, &at), url.as_deref()).await
+            },
         )
         .await
     }
@@ -247,11 +252,12 @@ impl Inner {
     async fn merges_now(
         self: &Arc<Self>,
         task_id: &str,
-        head: &str,
+        (head, pressed): (&str, &Heads),
         url: Option<&str>,
     ) -> Result<(), Failed> {
         let listening = &self.listening;
         listening.is_here(task_id).await?;
+        let at = listening.at_press(task_id, pressed).await?;
         listening.take_up_in(task_id).await?;
         listening.on_its_branches(task_id).await?;
         let task = task_id.to_owned();
@@ -275,6 +281,7 @@ impl Inner {
         }
         if waits {
             let heads = listening.ship_heads(task_id, Some(&folders)).await?;
+            let heads = listening.up_to_press(task_id, &at, heads).await?;
             let sending = Sending {
                 only: Some(&folders),
                 heads: &heads,

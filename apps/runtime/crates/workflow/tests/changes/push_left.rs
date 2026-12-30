@@ -5,6 +5,7 @@ use althar_connectors::errors::Reason;
 use althar_connectors::testing::FakeFailure;
 
 use crate::merged::id;
+use crate::opening::BRANCH;
 use crate::pushing::{Pushed, head};
 use crate::stage::Stage;
 use crate::support::home::PROJECT;
@@ -12,6 +13,8 @@ use crate::waiting::{commit, git};
 
 /// Within the turn below.
 const AT: &str = "2026-11-02T08:00:30Z";
+/// Outside every turn, by the clock of the tests.
+const LATER: &str = "2026-11-02T08:30:00Z";
 const HELD: &str = "SELECT payload ->> '$.why' FROM observations WHERE kind = 'push_held' ORDER BY observed_at, rowid";
 const UP: &str = "Pushed 1 commit to PR #1 as the lead's turn ended.";
 
@@ -28,10 +31,14 @@ pub fn turn(stage: &Stage) {
 
 /// Commits as its lead did, in that turn.
 pub fn by_lead(work: &std::path::Path, file: &str, words: &str) -> String {
+    commit_at(work, (file, words), AT)
+}
+
+fn commit_at(work: &std::path::Path, (file, words): (&str, &str), at: &str) -> String {
     commit(work, file, words);
     git(
         work,
-        &["commit", "-q", "--amend", "--no-edit", "--date", AT],
+        &["commit", "-q", "--amend", "--no-edit", "--date", at],
     );
     head(work, "HEAD")
 }
@@ -202,4 +209,56 @@ async fn once_the_person_stopped_its_lead_it_waits_for_them() {
     on.goes().await;
     assert_eq!(on.there(), on.first);
     on.waits("You stopped the lead before it pushed");
+}
+
+#[tokio::test]
+async fn what_the_person_commits_as_its_host_is_asked_stays_and_waits_for_ship() {
+    let (on, held) = crate::shipping_refused::held().await;
+    on.stage.run("UPDATE folders SET held_at = NULL");
+    let before = git(&on.work, &["rev-parse", "HEAD~1"]);
+    git(&on.work, &["reset", "-q", "--hard", &before]);
+    turn(&on.stage);
+    let left = by_lead(&on.work, "c.txt", "three");
+    held.holds("change");
+    on.stage.changes.push_now(PROJECT);
+    held.is_asked().await;
+    let theirs = commit_at(&on.work, ("d.txt", "four"), LATER);
+    held.lets_go();
+    on.stage.home.background.settled().await;
+    assert_eq!(on.there(BRANCH), left);
+    // Theirs is found by the next look.
+    on.stage.changes.push_now(PROJECT);
+    on.stage.home.background.settled().await;
+    assert_eq!(on.there(BRANCH), left);
+    assert_eq!(head(&on.work, "HEAD"), theirs);
+    let held = "SELECT payload ->> '$.head' FROM record_events WHERE type = 'folder.held_for_ship'";
+    assert_eq!(on.stage.column::<String>(held), [theirs]);
+}
+
+#[tokio::test]
+async fn a_turn_a_crash_left_open_ended_with_the_last_thing_it_did() {
+    // What it did last, by a line of its own; a line it had after the launch isn't one of the turn's.
+    for (last, goes) in [
+        (None, false),
+        (Some("08:29:00"), true),
+        (Some("08:50:00"), false),
+    ] {
+        let (on, _) = Pushed::left().await;
+        on.stage.run(
+            "UPDATE turn_deliveries SET state = 'interruption_uncertain', error_class = 'runtime_restarted',
+               ended_at = '2026-11-02T08:45:00.000Z'",
+        );
+        if let Some(at) = last {
+            on.stage.run(&format!(
+                "INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, delivery_id, content, created_at)
+                   VALUES ('{}', '{PROJECT}', '{}', 900, 'agent_message', '{}', '{{}}', '2026-11-02T{at}.000Z')",
+                id("item", 900),
+                id("thr", 1),
+                id("turn", 1),
+            ));
+        }
+        let made = commit_at(&on.work, ("d.txt", "four"), LATER);
+        on.goes().await;
+        assert_eq!(on.there() == made, goes, "{last:?}");
+    }
 }

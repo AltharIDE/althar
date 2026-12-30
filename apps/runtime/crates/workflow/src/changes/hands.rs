@@ -1,7 +1,7 @@
 //! What the person committed by hand in a task's folder, held for Ship as what their turns committed is (`holdHands`,
 //! packages/runtime/src/workflow/changes/shipping.ts; a task is a conversation plus parts, "A tweak waits for Ship"): of what
 //! isn't sent yet, a commit written outside every turn of the task's agents is theirs. Told by when it was written, which
-//! crediting what Althar sends keeps. Looked at before Althar pushes on its own.
+//! crediting what Althar sends keeps. Looked at before Althar pushes on its own, which sends the head looked at and no later one.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -78,14 +78,20 @@ fn open_of(
     Ok(open)
 }
 
-/// When each turn of the task's agents began, and ended where it has.
+/// The head each folder had as it was looked at, by its id; none where it couldn't be read.
+pub(super) type Looked = HashMap<String, Option<String>>;
+
+/// When each turn of the task's agents began, and ended where it has. One a crash left open was closed at the next launch: it
+/// ended with the last thing its thread has of it before that.
 fn turns_of(
     connection: &Connection,
     task_id: &str,
 ) -> Result<Vec<(String, Option<String>)>, ReadError> {
     rows(
         connection,
-        "SELECT d.delivered_at, d.ended_at FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+        "SELECT d.delivered_at, CASE WHEN d.error_class = 'runtime_restarted' THEN coalesce((SELECT max(i.created_at)
+              FROM thread_items i WHERE i.delivery_id = d.id AND i.created_at > d.delivered_at AND i.created_at < d.ended_at),
+              d.delivered_at) ELSE d.ended_at END FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
             WHERE t.task_id = ?1 AND d.delivered_at IS NOT NULL",
         [task_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
@@ -94,7 +100,7 @@ fn turns_of(
 
 impl Listening {
     /// Holds for Ship each of the task's folders with a commit of the person's own its open pull request doesn't have.
-    pub(super) async fn hold_hands(&self, task_id: &str) -> Result<(), Failed> {
+    pub(super) async fn hold_hands(&self, task_id: &str) -> Result<Looked, Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| {
             let open = open_of(connection, &device, &task)?;
@@ -110,18 +116,20 @@ impl Listening {
             })
             .collect();
         let in_a_turn = |at: i64| windows.iter().any(|(from, to)| (*from..=*to).contains(&at));
-        let mut moved = HashMap::new();
+        let (mut moved, mut looked) = (HashMap::new(), Looked::new());
         for one in open {
             if !one.path.exists() {
+                looked.insert(one.folder.id, None);
                 continue;
             }
             // As it mostly is: the folder is where it was sent, and nothing in it waits.
             let known = [one.sent.as_deref(), one.seen.head_sha()];
             let tip = self.git.commit_of(&one.path, "HEAD").await.ok();
-            if tip.is_none() || known.contains(&tip.as_deref()) {
+            looked.insert(one.folder.id.clone(), tip.clone());
+            let Some(tip) = tip.filter(|tip| !known.contains(&Some(tip))) else {
                 continue;
-            }
-            let here = self.ahead_of(&one.path, None, &known).await?;
+            };
+            let here = self.ahead_at(&one.path, &tip, None, &known).await?;
             let (from, head) = match here.standing {
                 Standing::Ahead { from, count, .. } if count > 0 => (from, here.head),
                 _ => continue,
@@ -148,16 +156,18 @@ impl Listening {
                 moved.insert(one.folder.id, from);
             }
         }
-        if moved.is_empty() {
-            return Ok(());
+        if !moved.is_empty() {
+            self.hold_after_turn(task_id, &moved).await?;
         }
-        self.hold_after_turn(task_id, &moved).await
+        Ok(looked)
     }
 
-    /// Lets go of the task's holds, with nothing left to ship.
-    pub(super) async fn leave_holds(&self, task_id: &str) -> Result<(), Failed> {
-        let (task, instance) = (task_id.to_owned(), self.instance.clone());
-        let leaving = move |writing: &Writing<'_>| release_holds(writing, &instance, &task);
+    /// Lets go of the hold of one of the task's folders, with nothing left to ship in it.
+    pub(super) async fn leave_hold(&self, task_id: &str, folder_id: &str) -> Result<(), Failed> {
+        let (task, folder) = (task_id.to_owned(), folder_id.to_owned());
+        let instance = self.instance.clone();
+        let leaving =
+            move |writing: &Writing<'_>| release_holds(writing, &instance, &task, Some(&folder));
         Ok(self.ledger.write(None, leaving).await?)
     }
 }

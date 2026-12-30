@@ -55,6 +55,8 @@ pub(super) struct Asked {
     pub seen: Option<Heads>,
     /// A new pull request opens a draft, whatever the task's ending.
     pub open_draft: bool,
+    /// What each change was at as the person pressed, by folder, read before the press waited for its turn.
+    pub at: Heads,
     /// The person's own press, which may take the committed work of a stopped run, without resuming it.
     pub pressed: bool,
 }
@@ -389,6 +391,7 @@ impl Listening {
             return Err(nothing());
         }
         self.is_here(task_id).await?;
+        let at = self.at_press(task_id, &asked.at).await?;
         // A move onto a next branch that a stop kept from the record is taken up first, and a base a history rewrite pruned is
         // found again: what waits, and its push, are read from them. What is in a folder on another branch isn't its change's.
         self.take_up_in(task_id).await?;
@@ -468,7 +471,8 @@ impl Listening {
         let from = self.review_marks(task_id, only.as_deref()).await?;
         // What each change was at as the person pressed: one that ships after another goes no further than that.
         let shipped: Option<Vec<String>> = only.is_some().then(|| groups.concat());
-        let mut heads = self.ship_heads(task_id, shipped.as_deref()).await?;
+        let heads = self.ship_heads(task_id, shipped.as_deref()).await?;
+        let mut heads = self.up_to_press(task_id, &at, heads).await?;
         for (folder, pressed) in &asked.queued_heads {
             match heads.iter_mut().find(|(one, _)| one == folder) {
                 Some((_, head)) => head.clone_from(pressed),
