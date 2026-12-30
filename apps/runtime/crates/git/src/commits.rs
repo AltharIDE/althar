@@ -9,13 +9,20 @@ use crate::failure::GitFailed;
 use crate::js;
 use crate::runner::{Git, MAX_OUTPUT, Run};
 
+/// The address Althar commits with, where it does as itself: no person's.
+pub const ALTHAR_EMAIL: &str = "althar@localhost";
+
+/// Where Althar keeps, by its id, a commit it made itself of what was left in a folder, so it is known for one of its own:
+/// made as the person, and between turns, it would read as theirs by hand.
+pub const OWN: &str = "refs/althar/own/";
+
 /// Who Althar commits as: its snapshots, and a new repository's first commit where git doesn't know who the person is.
 pub(crate) fn althar_identity() -> Variables {
     variables([
         ("GIT_AUTHOR_NAME", "Althar"),
-        ("GIT_AUTHOR_EMAIL", "althar@localhost"),
+        ("GIT_AUTHOR_EMAIL", ALTHAR_EMAIL),
         ("GIT_COMMITTER_NAME", "Althar"),
-        ("GIT_COMMITTER_EMAIL", "althar@localhost"),
+        ("GIT_COMMITTER_EMAIL", ALTHAR_EMAIL),
     ])
 }
 
@@ -109,6 +116,18 @@ pub fn read_commit(raw: &str) -> Option<CommitRecord> {
 }
 
 impl Git {
+    /// Keeps the commit a folder is on as one Althar made itself ([`OWN`]).
+    pub async fn made_by_althar(&self, cwd: &Path) {
+        let keeping = async {
+            let commit = self.commit_of(cwd, "HEAD").await?;
+            let own = format!("{OWN}{commit}");
+            self.git(cwd, ["update-ref", &own, &commit]).await
+        };
+        if let Err(error) = keeping.await {
+            tracing::warn!(%error, "Could not keep a commit as one Althar made");
+        }
+    }
+
     /// Commits a tree on top of its parents without touching any branch, as Althar: a snapshot a worktree can check out.
     pub async fn commit_tree(
         &self,

@@ -152,6 +152,26 @@ async fn whats_not_committed_waits_and_a_folder_off_its_branch_or_the_persons_ow
 }
 
 #[tokio::test]
+async fn a_copy_with_no_branch_yet_goes_only_with_nothing_in_it() {
+    let on = Ready::new().await;
+    let docs = on.starts(2, "Docs", "althar/docs");
+    git(&docs, &["switch", "-q", "--detach"]);
+    let head = git(&docs, &["rev-parse", "HEAD"]);
+    on.stage.run(&format!(
+        "UPDATE folders SET branched_at = NULL, base_commit = '{}' WHERE name = 'Docs'",
+        head.trim()
+    ));
+    commit(&docs, "half.md", "half");
+    let works = "“Docs” has work of its own and no branch for it yet: it takes one as its lead’s turn ends, and then it goes.";
+    assert_eq!(on.drops("Docs").await.unwrap_err(), works);
+    assert_eq!(on.joins("Docs", None).await.unwrap_err(), works);
+    assert!(docs.join("half.md").exists());
+    git(&docs, &["reset", "-q", "--hard", "HEAD~1"]);
+    on.drops("Docs").await.unwrap();
+    assert!(!docs.exists());
+}
+
+#[tokio::test]
 async fn a_dropped_ones_work_is_committed_first_and_its_pull_request_followed_no_more() {
     let on = Ready::new().await;
     on.open().await.unwrap();

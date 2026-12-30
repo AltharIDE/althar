@@ -225,6 +225,11 @@ fn without_credit<'a>(text: &'a str, agents: &[String]) -> (Vec<&'a str>, bool) 
     (kept, any)
 }
 
+/// Whether a text has an agent's credit line in it, or Althar's.
+pub(super) fn is_credited(text: &str, agents: &[String]) -> bool {
+    without_credit(text, agents).1
+}
+
 /// A commit message as Althar sends it: the agents' credit lines out, and Althar's trailer last when it is co-author, in the
 /// message's own trailers where it ends with some. A message that needs nothing comes back as it was.
 pub fn credited_message(message: &str, co_author: bool, agents: &[String]) -> String {

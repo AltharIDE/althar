@@ -38,6 +38,8 @@ struct Row {
     name: Option<String>,
     path: PathBuf,
     branch: String,
+    /// It has its branch; else its folder is a copy, detached where its work starts.
+    is_branched: bool,
     base_commit: Option<String>,
     /// Its folder is there; else it was left for another change's, whose folder it is now.
     is_ready: bool,
@@ -52,7 +54,7 @@ fn rows_of(connection: &Connection, task_id: &str, device: &str) -> Result<Vec<R
         connection,
         "SELECT w.id, w.project_id, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task'),
               w.binding_id, w.name, w.path, w.branch, w.base_commit, w.state = 'ready', coalesce(w.kind = 'checkout', 0),
-              w.made_by IS NOT NULL
+              w.made_by IS NOT NULL, w.branched_at IS NOT NULL
             FROM folders w WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write'
               AND w.reviewing IS NULL AND w.state IN ('ready', 'away')
             ORDER BY w.created_at, w.rowid",
@@ -70,6 +72,7 @@ fn rows_of(connection: &Connection, task_id: &str, device: &str) -> Result<Vec<R
                 is_ready: row.get(8)?,
                 is_local: row.get(9)?,
                 made_elsewhere: row.get(10)?,
+                is_branched: row.get(11)?,
             })
         },
     )
@@ -220,9 +223,21 @@ impl Listening {
     }
 
     /// Refuses one whose folder isn't on its branch: what is committed there isn't on the branch that stays, and would go with
-    /// the folder.
+    /// the folder. A copy with no branch yet may go only with nothing in it, as no branch would keep that.
     async fn put_back_first(&self, row: &Row) -> Result<(), Failed> {
         let on = self.branch_in(&row.path).await?;
+        if !row.is_branched {
+            let head = self.git.commit_of(&row.path, "HEAD").await?;
+            let is_empty = self.git.uncommitted_files(&row.path).await?.is_empty()
+                && row.base_commit.as_ref() == Some(&head);
+            if on.is_none() && is_empty {
+                return Ok(());
+            }
+            let said = row.said();
+            return Err(refused(format!(
+                "{said} has work of its own and no branch for it yet: it takes one as its lead’s turn ends, and then it goes."
+            )));
+        }
         if on.as_ref() == Some(&row.branch) {
             return Ok(());
         }
@@ -262,6 +277,7 @@ impl Listening {
         let who = self.as_committer(row, path).await?;
         git.git_with(who, path, ["commit", "-q", "-m", message])
             .await?;
+        git.made_by_althar(path).await;
         Ok(true)
     }
 
@@ -371,7 +387,10 @@ impl Listening {
             }
         }
         for one in [from, into] {
-            self.put_back_first(one).await?;
+            // One that stays, with no branch yet, takes one for what it is given as its lead's turn ends.
+            if one.id == from.id || one.is_branched {
+                self.put_back_first(one).await?;
+            }
             let left = self.local.left_in(&one.id, &one.path).await?;
             if !left.is_empty() {
                 let (said, files) = (one.said(), files_word(&left));
@@ -534,11 +553,12 @@ impl Listening {
                 }
                 None => self.take_away(row).await?,
             }
-            let title = format!(
-                "Dropped {}: its folder went, {} stays.",
-                row.called(),
-                row.branch
-            );
+            let stays = if row.is_branched {
+                format!(", {} stays", row.branch)
+            } else {
+                String::new()
+            };
+            let title = format!("Dropped {}: its folder went{stays}.", row.called());
             let said = row.step(title, "dropped", &row.branch);
             let gone = fields! { "committed" => committed };
             self.gone(
@@ -563,15 +583,19 @@ impl Listening {
                 tracing::warn!(%error, "Could not stop following a dropped change's pull request");
             }
         }
+        let stays = if row.is_branched {
+            format!(", and its branch, {}, stays", row.branch)
+        } else {
+            String::new()
+        };
         let body = format!(
-            "{} was dropped: its folder went{}, and its branch, {}, stays. Its work isn't the task's any more; start it again with start_change if it is needed.",
+            "{} was dropped: its folder went{}{stays}. Its work isn't the task's any more; start it again with start_change if it is needed.",
             row.said(),
             if committed {
                 ", what it hadn’t committed committed first"
             } else {
                 ""
-            },
-            row.branch
+            }
         );
         self.lead_hears(row, ("dropped", &cause.actor_id), body)
             .await;
