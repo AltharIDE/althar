@@ -7,7 +7,7 @@ import { Models } from '../../../src/agents/models/models'
 import { Policies } from '../../../src/policy/policies'
 import { makeSessionBriefs } from '../../../src/sessions/briefs/briefs'
 import { COMPACT } from '../../../src/sessions/briefs/compact'
-import { retriesNothingOfTheirs, retryOf } from '../../../src/sessions/retries'
+import { failedStartOf, retriesNothingOfTheirs, retryOf } from '../../../src/sessions/retries'
 import type { Running, Store, TaskThread, Why } from '../../../src/sessions/state'
 import { Agents } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
@@ -48,6 +48,25 @@ const DONE = [turnRow(1), ...said(1), answered(11)]
 
 const interrupted = (by?: string) =>
   eventRows([['turn_delivery', idOf('turn', 2), 'turn_delivery.interrupted', by === undefined ? {} : { stoppedBy: by }]])
+
+/** A later start that failed, once its session was recorded, or before. */
+const FAILED_LATER = (session: string | null) =>
+  itemRow(
+    12,
+    'notice',
+    { source: 'runtime', severity: 'error', title: 'It could not start.', startFailed: { agentId: 'codex' } },
+    { provider_session_id: session, created_at: at(-20) },
+  )
+
+const sessionRow = (n: number, state: string, started: number) =>
+  row('provider_sessions', {
+    id: idOf('sess', n),
+    project_id: PROJECT,
+    thread_id: THREAD,
+    agent_id: 'codex',
+    state,
+    started_at: at(started),
+  })
 
 const FAILED_START = (started: unknown) => [
   `DELETE FROM provider_sessions`,
@@ -148,6 +167,15 @@ const THREADS: Readonly<Record<string, Case>> = {
   'a chat on this computer': { seed: [`UPDATE projects SET kind = 'computer', device_id = '${DEVICE}' WHERE id = '${PROJECT}'`, ...DONE] },
   'an artifact’s own chat': { seed: [`UPDATE tasks SET artifact_chat = 1 WHERE id = '${TASK}'`, ...DONE] },
   'a thread whose first start failed': { seed: FAILED_START({ agentId: 'codex', model: 'small', effort: 'high' }) },
+  'an aside whose later start failed': aside(null, ...DONE, sessionRow(2, 'failed', -21), FAILED_LATER(idOf('sess', 2))),
+  'an aside whose later start failed before its session was recorded': aside(null, ...DONE, FAILED_LATER(null)),
+  'an aside whose start failed, and another since': aside(null, ...DONE, FAILED_LATER(null), sessionRow(2, 'completed', -10)),
+  'an aside whose start failed, and asked for a turn since': aside(
+    null,
+    ...DONE,
+    FAILED_LATER(null),
+    turnRow(2, { requested_at: at(-10) }),
+  ),
   'a thread whose first start failed on an agent alone': { seed: FAILED_START({ agentId: 'codex', model: 3 }) },
   'a thread whose first start failed on nobody knows what': { seed: FAILED_START({ model: 'small' }) },
 }
@@ -238,6 +266,8 @@ describe('what a session starts with, and what is left to go on with', () => {
                       own: last.compacting === 0 && last.back === 0 && last.goalRound === 0 && last.stopped === 0,
                     },
               started: ('started' in retry ? retry.started : undefined) ?? null,
+              // Whether a start that failed is still the last that happened there: what a tool may try again.
+              startFailed: (yield* failedStartOf(THREAD))?.stands ?? null,
               nothingOfTheirs: yield* retriesNothingOfTheirs(THREAD),
             }
           }).pipe(

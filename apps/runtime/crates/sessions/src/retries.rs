@@ -71,6 +71,8 @@ pub struct FailedStart {
     pub agent_id: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Whether it is still the last that happened there: no other session started since, and no turn was asked for.
+    pub stands: bool,
 }
 
 /// What the thread's last start that failed was started on, as its notice says.
@@ -78,11 +80,19 @@ pub fn failed_start_of(
     connection: &Connection,
     thread_id: &str,
 ) -> Result<Option<FailedStart>, ReadError> {
-    let said = "SELECT json_extract(content, '$.startFailed') FROM thread_items
-        WHERE thread_id = ?1 AND kind = 'notice' AND json_extract(content, '$.startFailed') IS NOT NULL
-        ORDER BY sequence DESC LIMIT 1";
-    let said: Option<String> = first(connection, said, [thread_id], |row| row.get(0))?;
-    let Some(started) = said.and_then(|said| Json::parse(&said).ok()) else {
+    let said = "SELECT json_extract(i.content, '$.startFailed'),
+          NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = i.thread_id AND s.started_at > i.created_at)
+          AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = i.thread_id AND d.requested_at > i.created_at)
+        FROM thread_items i
+        WHERE i.thread_id = ?1 AND i.kind = 'notice' AND json_extract(i.content, '$.startFailed') IS NOT NULL
+        ORDER BY i.sequence DESC LIMIT 1";
+    let said: Option<(String, bool)> = first(connection, said, [thread_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    let Some((said, stands)) = said else {
+        return Ok(None);
+    };
+    let Ok(started) = Json::parse(&said) else {
         return Ok(None);
     };
     let of = |name: &str| started.text_of(name).map(str::to_owned);
@@ -90,6 +100,7 @@ pub fn failed_start_of(
         agent_id,
         model: of("model"),
         effort: of("effort"),
+        stands,
     }))
 }
 

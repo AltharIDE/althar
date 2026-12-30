@@ -17,7 +17,8 @@ import { Errands } from '../connections/errands/errands'
 import { cardIn, postCard, touchCard, touchTask } from '../store/threads/cards'
 import { Changes } from '../workflow/changes/changes'
 import { endWords, modelNamer, teamOf, withEffort } from '../sessions/briefs/coordinatorNews'
-import { words } from '../store/words/words'
+import { redactCredentials } from '../store/artifacts/diagnostics'
+import { sentence, words } from '../store/words/words'
 import { teamChanges, teamLine } from '../workflow/plans/teamWords'
 import { armDraftDeadlines, draftedIn, planMade, stillDraft, surfaceDraftAt } from '../workflow/plans/draftDeadlines'
 import { Live, type LiveEvent } from '../store/instance/live'
@@ -25,7 +26,7 @@ import { suggestedCoordinator } from '../agents/models/coordinatorChoice'
 import type { Accounts } from '../agents/accounts/accounts'
 import type { Automations } from '../workflow/tasks/automations'
 import { Agents, RuntimeConfig } from '../store/instance/config'
-import { AttachRefused, ChangeRefused, NotFound, TaskRefused } from '../kit/errors/errors'
+import { AttachRefused, ChangeRefused, NotFound, SessionFailed, TaskRefused } from '../kit/errors/errors'
 import { taskShown } from '../store/artifacts/evidence'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
 import { FollowUps, type TurnEnd } from '../store/records/followUps'
@@ -2573,14 +2574,15 @@ export class Coordinator extends Context.Service<
           // otherwise, as by a socket's message or news, only a failed turn with none of theirs in it or waiting, as a
           // socket's own Try again.
           const theirs = access.role !== 'reviewer' && access.byPerson === true && access.turnId != null
-          const retryable = yield* sessions.retryable(task.threadId).pipe(Effect.orElseSucceed(() => false))
-          if (!retryable) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
+          // Never a lead the person stopped, or whose work is done: only what failed is tried again here.
+          const failed = yield* sessions.hasFailed(task.threadId).pipe(Effect.orElseSucceed(() => false))
+          if (!failed) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
           if (!theirs && !(yield* sessions.retriesNothingOfTheirs(task.threadId).pipe(Effect.orElseSucceed(() => false))))
             return yield* new ToolRefused({
               message: `Trying ${task.slug}'s lead's last turn again would send what the person said there as their word: only their own message, or their Try again, sends it. Tell them it waits for them.`,
             })
           const again = yield* sessions
-            .tryAgain(task.threadId, theirs)
+            .tryAgain(task.threadId, theirs, true)
             .pipe(Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't try ${task.slug} again: ${error._tag}.` })))
           if (!again) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
           yield* saidOn(access, asked, task, `Tried “${task.title}” again`, 'tried its lead’s last turn again')
@@ -2667,6 +2669,12 @@ export class Coordinator extends Context.Service<
           return `${task.slug} comes from ${added.key} too${part}: ${added.title}. Its card and thread show it, its pull request names it, and as it merges Althar ${asked.part_of === true ? 'comments on it with what landed and leaves it open' : 'closes it, where the project moves issues'}.${begun === undefined ? '' : ' Althar moves it to In Progress now, where the project moves issues.'}`
         })
 
+      /** Why a lead couldn't start, in a sentence for an agent; nothing where nothing says so. */
+      const unstartedWords = (error: unknown) => {
+        const why = redactCredentials(error instanceof SessionFailed ? error.summary : words(error, (id) => id).message).trim()
+        return why === '' ? '' : sentence(why)
+      }
+
       const message = (access: ToolAccess, { task: reference, message: body, now, answers_question: answers }: typeof Passed.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, reference)
@@ -2685,8 +2693,13 @@ export class Coordinator extends Context.Service<
             disposition: now === true ? 'interrupt_and_continue' : 'after_current',
             quiet: true,
           })
-          const started = Option.isNone(lead) && (yield* sessions.startLast(task.threadId))
-          return Option.isSome(lead) || started
+          // The message waits in its thread whether or not its lead starts: told it failed, whoever passes it on would say it again.
+          const started = yield* Option.isSome(lead)
+            ? Effect.succeed(true)
+            : sessions.startLast(task.threadId).pipe(Effect.catch((error) => Effect.succeed(unstartedWords(error))))
+          if (typeof started === 'string' && Option.isNone(yield* sessions.running(task.threadId)))
+            return `Your message waits for ${task.slug}'s lead, which reads it as it starts: don't pass it on again. It couldn't start now${started === '' ? '.' : `: ${started}`} Tell the person.${open}`
+          return started !== false
             ? `Passed on to ${task.slug}'s lead.${open}`
             : `No lead is running on ${task.slug}, so nobody reads this yet; its lead will when one starts. Tell the person.`
         })

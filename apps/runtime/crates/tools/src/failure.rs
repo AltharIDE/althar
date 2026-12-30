@@ -58,7 +58,7 @@ impl Says {
 }
 
 /// A sentence, with its full stop.
-fn sentence(words: &str) -> String {
+pub fn sentence(words: &str) -> String {
     if words.ends_with(['.', '!', '?', '…']) {
         words.to_owned()
     } else {

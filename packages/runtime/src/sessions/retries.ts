@@ -26,19 +26,26 @@ const stoppedByPerson = (sql: SqlClient.SqlClient) => sql`(d.state = 'interrupte
     AND e.type = 'turn_delivery.interrupted' AND e.payload ->> '$.stoppedBy' = 'person')
   OR EXISTS (SELECT 1 FROM thread_items i WHERE i.delivery_id = d.id AND i.kind = 'notice' AND i.content ->> '$.role' = 'interrupted')))`
 
-/** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
-const failedStartOf = (threadId: string) =>
+/**
+ * What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`), and whether
+ * that is still the last that happened there (`stands`): no other session started since, and no turn was asked for.
+ */
+export const failedStartOf = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [said] = yield* sql<{ started: string }>`
-      SELECT json_extract(content, '$.startFailed') AS started FROM thread_items
-      WHERE thread_id = ${threadId} AND kind = 'notice' AND json_extract(content, '$.startFailed') IS NOT NULL
-      ORDER BY sequence DESC LIMIT 1`
+    const [said] = yield* sql<{ started: string; stands: number }>`
+      SELECT json_extract(i.content, '$.startFailed') AS started,
+        NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = i.thread_id AND s.started_at > i.created_at)
+        AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = i.thread_id AND d.requested_at > i.created_at) AS stands
+      FROM thread_items i
+      WHERE i.thread_id = ${threadId} AND i.kind = 'notice' AND json_extract(i.content, '$.startFailed') IS NOT NULL
+      ORDER BY i.sequence DESC LIMIT 1`
     if (said === undefined) return undefined
     const started = JSON.parse(said.started) as { agentId?: unknown; model?: unknown; effort?: unknown }
     if (typeof started.agentId !== 'string') return undefined
     return {
       agentId: started.agentId,
+      stands: said.stands === 1,
       ...(typeof started.model === 'string' ? { model: started.model } : {}),
       ...(typeof started.effort === 'string' ? { effort: started.effort } : {}),
     }
@@ -76,6 +83,18 @@ export const retryOf = (threads: ReadonlyMap<string, Running>, threadId: string)
       last?.state !== 'delivered'
     const retryable = ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery')
     return { last, retryable, agentId: session.agentId }
+  })
+
+/**
+ * Whether what Try again would go on from failed: its last turn, its last start, or a connection lost before a turn. A session
+ * that is only over, as where the person stopped it or its work was done, is theirs alone to try again.
+ */
+export const failedOf = (threads: ReadonlyMap<string, Running>, threadId: string) =>
+  Effect.gen(function* () {
+    const { last, retryable } = yield* retryOf(threads, threadId)
+    if (!retryable) return false
+    if (last?.state === 'failed' || threads.get(threadId)?.deliveryHeld === 'recovery') return true
+    return (yield* failedStartOf(threadId))?.stands === true
   })
 
 /** Whether its last turn failed with nothing the person said in it or waiting (`Sessions.retriesNothingOfTheirs`). */

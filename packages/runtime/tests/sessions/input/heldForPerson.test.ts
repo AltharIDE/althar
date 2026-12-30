@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect } from 'effect'
+import { Deferred, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -214,6 +214,50 @@ describe('The coordinator trying a lead’s turn again', () => {
       }),
     ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
   })
+
+  it.live('leaves a lead the person stopped as it is, and what is held for them', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const { project, task: created } = yield* task()
+      const { taskId, threadId } = created
+      const projectId = project.projectId as ProjectId
+      yield* sessions.start({ threadId, agentId: 'codex' })
+      yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+      const held = yield* say(threadId, SAID)
+      yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+      yield* sessions.stop(threadId)
+      yield* sql`UPDATE user_inputs SET state = 'queued', held_for_person = 1 WHERE id = ${held.inputId}`
+      const { access, turn } = yield* turnsFor({
+        role: 'coordinator',
+        projectId,
+        threadId: yield* (yield* Coordinator).thread(projectId),
+        sessionId: 'coordinator-session',
+        taskId: null,
+      })
+      yield* turn('Try the task again, please.')
+      assert.match(yield* callTool(access, 'try_again', { task: taskId }), /^Nothing changed: .*last turn didn't fail\.$/)
+      const kept = () => sql<{ held: number }>`SELECT held_for_person AS held FROM user_inputs WHERE id = ${held.inputId}`
+      assert.deepStrictEqual(yield* kept(), [{ held: 1 }])
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+
+      // Told while its agent can't start: the message waits, and whoever passed it on hears so, and why.
+      yield* sql`CREATE TRIGGER cut BEFORE INSERT ON provider_sessions BEGIN SELECT RAISE(ABORT, 'cut off'); END`
+      const told = yield* callTool(access, 'message_lead', { task: taskId, message: 'In whole cents.' })
+      assert.match(
+        told,
+        /^Your message waits for .*'s lead, which reads it as it starts: don't pass it on again\. It couldn't start now: \S.*\. Tell the person\.$/,
+      )
+      const passed =
+        yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE '%In whole cents.%' AND state = 'queued'`
+      assert.lengthOf(passed, 1)
+
+      // The person's own Try again starts it, as it did.
+      yield* sql`DROP TRIGGER cut`
+      assert.isTrue(yield* sessions.tryAgain(threadId, true))
+      assert.deepStrictEqual(yield* kept(), [{ held: 0 }])
+    }).pipe(Effect.provide(served(runtime(':memory:')))),
+  )
 })
 
 describe('What the person said, held as their own next word was on its way', () => {
