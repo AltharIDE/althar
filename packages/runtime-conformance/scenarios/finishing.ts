@@ -46,6 +46,8 @@ const onHost = (takes: boolean): ReadonlyArray<Step> => [
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
   { byHand: takes ? [...started, reached] : [...started, reached, takesNone] },
   models,
+  // No conflict is looked for, which would have the branch it goes into fetched.
+  { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 1, resolveConflicts: false } },
   starts(['api']),
 ]
 

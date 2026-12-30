@@ -46,7 +46,7 @@ patterns! {
 }
 
 /// A sentence, with its full stop.
-fn sentence(words: String) -> String {
+pub fn sentence(words: String) -> String {
     if ENDS.test(&words) {
         words
     } else {

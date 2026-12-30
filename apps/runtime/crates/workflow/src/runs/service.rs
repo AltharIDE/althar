@@ -18,6 +18,7 @@ use althar_rt_place::policy::revisions::{Policies, rules_of};
 use althar_rt_sessions::out_of_usage::OutOfUsage;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
+use althar_rt_sessions::sessions::start_words::sentence;
 use althar_rt_sessions::stalls::{Stalls, Steps};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
@@ -30,6 +31,7 @@ use super::turnstile::Turnstile;
 use super::watching::Called;
 use crate::busy::{Busy, Entering, Hold};
 use crate::changes::{Changes, Says};
+use crate::failed::Failed;
 
 /// What tasks' runs stand on.
 pub struct Parts {
@@ -274,8 +276,18 @@ impl Inner {
     pub fn summarized(&self, error: SessionError) -> Option<String> {
         let said = match error {
             SessionError::Failed(failed) => failed.summary,
-            SessionError::Act(error) => (self.says)(error.into()),
+            SessionError::Act(error) => self.in_a_line(error.into()),
         };
         Some(said).filter(|said| !said.is_empty())
+    }
+
+    /// What a step's call says of a failure: git's as the line it gave, anything else in its own words.
+    pub fn in_a_line(&self, failed: Failed) -> String {
+        match failed {
+            Failed::Git(git) | Failed::Act(ActError::Read(ReadError::Git(git))) => {
+                sentence(git.to_string())
+            }
+            other => (self.says)(other),
+        }
     }
 }

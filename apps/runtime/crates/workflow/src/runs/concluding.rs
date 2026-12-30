@@ -10,7 +10,7 @@ use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
-use althar_record::{Cause, Writing, fields, set};
+use althar_record::{Writing, fields, set};
 use althar_rt_place::worktrees::first_write::unbranched;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::plan_parameters::TaskEnd;
@@ -169,8 +169,7 @@ impl Runs {
         let (runs, its) = (self.clone(), run.clone());
         let next = async move {
             let inner = &runs.0;
-            let cause = inner.by_itself();
-            let opened = Box::pin(inner.changes.open_change(cause, its.task.clone()));
+            let opened = Box::pin(inner.changes.open_next(its.task.clone()));
             if let Err(error) = opened.await
                 && !inner.scope.is_closed()
             {
@@ -190,14 +189,6 @@ impl Runs {
 }
 
 impl Inner {
-    /// What Althar does of itself, for what is written under it.
-    fn by_itself(&self) -> Cause {
-        Cause::answered().unwrap_or_else(|| Cause {
-            actor_id: self.instance.system_id.clone(),
-            command_id: None,
-        })
-    }
-
     /// A run is over, its work done.
     pub(super) async fn finish(&self, run: &Run) -> Result<(), ActError> {
         let (its, system) = (run.clone(), self.instance.system_id.clone());
@@ -263,7 +254,7 @@ impl Inner {
             Err(failed) => {
                 tracing::warn!(error = %failed, "What a run committed didn’t go up");
                 let why = why_unpublished(&failed);
-                let detail = (self.says)(failed);
+                let detail = self.in_a_line(failed);
                 let on = On {
                     step: StepKind::Publish,
                     round: 0,
@@ -306,8 +297,7 @@ impl Inner {
             attempt_id: attempt.id.clone(),
             end: end_of(end).unwrap_or(TaskEnd::None),
         };
-        let publishing = (self.changes).publish_ending(self.by_itself(), run.task.clone(), ending);
-        Box::pin(publishing).await
+        Box::pin(self.changes.publish_ending(run.task.clone(), ending)).await
     }
 
     /// Stopped or abandoned while it published, what it did on the host is said, and the run waits: publishing again, as

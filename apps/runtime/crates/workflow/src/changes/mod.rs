@@ -291,28 +291,19 @@ impl Changes {
 
     /// Opens the task's pull request, or its next, after its last merged or closed: a draft.
     pub async fn open_change(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
-        self.asked(
-            cause,
-            "Runs.publish",
-            task_id,
-            move |of, task_id| async move {
-                of.listening.open_change(&task_id).await?;
-                of.wake.offer(Some(task_id));
-                Ok(())
-            },
-        )
-        .await
+        self.asked(cause, "Runs.publish", task_id, Inner::opens_change)
+            .await
+    }
+
+    /// The same as a run ends with commits past its last, by itself.
+    pub async fn open_next(&self, task_id: String) -> Result<(), Failed> {
+        self.in_turn("Runs.publish", task_id, Inner::opens_change)
+            .await
     }
 
     /// Publishes what a run committed as its plan ends, for the run's step that does.
-    pub async fn publish_ending(
-        &self,
-        cause: Cause,
-        task_id: String,
-        ending: Ending,
-    ) -> Result<Ended, Failed> {
-        self.asked(
-            cause,
+    pub async fn publish_ending(&self, task_id: String, ending: Ending) -> Result<Ended, Failed> {
+        self.in_turn(
             "Changes.publishEnding",
             task_id,
             move |of, task_id| async move {
@@ -538,6 +529,21 @@ impl Changes {
         T: Send + 'static,
         F: Future<Output = Result<T, Failed>> + Send + 'static,
     {
+        let caused = move |of: Arc<Inner>, task: String| cause.over(act(of, task));
+        self.in_turn(name, task_id, caused).await
+    }
+
+    /// The same of what Althar does by itself, as a run that ends.
+    async fn in_turn<T, F>(
+        &self,
+        name: &str,
+        task_id: String,
+        act: impl FnOnce(Arc<Inner>, String) -> F + Send + 'static,
+    ) -> Result<T, Failed>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, Failed>> + Send + 'static,
+    {
         let inner = self.0.clone();
         let listening = &self.0.listening;
         let acting = async move {
@@ -548,7 +554,7 @@ impl Changes {
                 if listening.scope.is_closed() {
                     return Err(cut_short());
                 }
-                Box::pin(cause.over(act(its, task))).await
+                Box::pin(act(its, task)).await
             };
             listening.locks.with_lock(&task_id, acting).await
         };
@@ -572,6 +578,13 @@ fn cut_short() -> Failed {
 }
 
 impl Inner {
+    /// Opens a task's pull request, and has it asked about at once.
+    async fn opens_change(self: Arc<Self>, task_id: String) -> Result<(), Failed> {
+        self.listening.open_change(&task_id).await?;
+        self.wake.offer(Some(task_id));
+        Ok(())
+    }
+
     /// Has what follows each merge done, once the task is let go of.
     fn after_merges(self: &Arc<Self>, after: Vec<After>) {
         let listening = &self.listening;

@@ -383,9 +383,7 @@ async fn ends(on: &Ready, end: TaskEnd) -> Result<Ended, Failed> {
         end,
     };
     let changes = &on.stage.changes;
-    let ended = changes
-        .publish_ending(person(), TASK.to_owned(), ending)
-        .await;
+    let ended = changes.publish_ending(TASK.to_owned(), ending).await;
     on.stage.home.background.settled().await;
     ended
 }
