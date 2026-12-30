@@ -123,6 +123,29 @@ async fn taken_back_as_it_first_reads_the_checks_nothing_merges() {
 }
 
 #[tokio::test]
+async fn taken_back_while_its_host_answers_anything_before_the_merge_it_ends_and_nothing_merges() {
+    for method in [
+        "repository",
+        "pushTarget",
+        "change",
+        "markReady",
+        "mergeWays",
+        "checks",
+    ] {
+        let (on, held) = held().await;
+        on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+        held.holds(method);
+        on.begins().await;
+        held.is_asked().await;
+        on.routes("ready").await.unwrap();
+        held.lets_go();
+        on.stage.home.background.settled().await;
+        assert_eq!(on.asked("merge"), 0, "{method}");
+        assert_eq!(on.stage.column::<String>(RUNS), OVER, "{method}");
+    }
+}
+
+#[tokio::test]
 async fn once_its_merge_is_on_its_way_it_can_t_be_taken_back() {
     let (on, held) = held().await;
     on.stage.host.set_checks(2, &[check(CheckState::Passed)]);

@@ -39,6 +39,8 @@ pub async fn requires_on(says: impl FnOnce(&mut FakeServiceOptions)) -> Ready {
     });
     let on = on.await.with_plan("");
     on.open().await.unwrap();
+    // The look its opening asks for is over: it has its task's lock while its host answers, which a test may hold back.
+    on.stage.home.background.settled().await;
     on.commits("c.txt", "three");
     on.holds();
     on
