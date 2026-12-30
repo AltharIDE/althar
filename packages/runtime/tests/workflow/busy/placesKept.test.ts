@@ -330,6 +330,22 @@ describe('a step an earlier Althar kept waiting for a place as the person resume
     }).pipe(Effect.provide(oneAtOnce({ each: { 'claude-code': { beforeNewSession: () => refusing(fails) } } })))
   })
 
+  it.live('asks about a step held for a reset whose agent can’t start once it comes', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
+      const held = yield* started(projectId, 'Held', 'Do it.', [{ key: 'implement', agentId: 'claude-code' }])
+      const waiting = yield* waitingStep(held.taskId)
+      const place = { how: 'reset', agentId: 'claude-code', accountId: null, model: null }
+      yield* keptAs(waiting.id, waiting.output, place)
+      const [other] = yield* sql<{ taskId: string }>`SELECT id AS task_id FROM tasks WHERE title = 'Hold the place'`
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: other?.taskId ?? '' })
+      const call = yield* askedOf(held.taskId)
+      assert.deepInclude(call.payload, { step: 'implement', why: 'failed_to_start', agentId: 'claude-code' })
+    }).pipe(Effect.provide(oneAtOnce({ each: { 'claude-code': { beforeNewSession: () => refusing(true) } } }))),
+  )
+
   it.live('goes on with what the person had answered, where the task is stopped before its agent started, then resumed', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient

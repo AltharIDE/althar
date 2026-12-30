@@ -1631,18 +1631,19 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             round: held.iteration,
             open: 0,
           }
-          yield* carryOn(
-            current,
-            held.attemptId,
-            info,
-            {
-              kind: 'retry',
-              agentId: held.agentId,
-              ...(held.accountId === null ? {} : { accountId: held.accountId }),
-              ...(held.model === null ? {} : { model: held.model }),
-            },
-            resuming,
-          )
+          const again = {
+            kind: 'retry',
+            agentId: held.agentId,
+            ...(held.accountId === null ? {} : { accountId: held.accountId }),
+            ...(held.model === null ? {} : { model: held.model }),
+          } as const
+          const carrying = carryOn(current, held.attemptId, info, again, resuming)
+          // One a worker is still to start stays held, and is tried again.
+          if (worker !== undefined) return yield* carrying
+          // Its hold is over, so nothing tries it again: an agent that can't start leaves the step needing the person.
+          const carried = yield* Effect.exit(carrying)
+          if (carried._tag === 'Failure')
+            yield* refusedOr(carried.cause, stuck(current, { id: held.attemptId }, couldNotStart(info, again, carried.cause)))
         }).pipe(
           Effect.ensuring(
             Effect.gen(function* () {
