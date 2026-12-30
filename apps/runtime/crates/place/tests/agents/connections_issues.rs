@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_connectors::errors::Reason;
-use althar_connectors::model::{Account, NewChange, Product, Workspace};
+use althar_connectors::model::{
+    Account, ChangeEdit, LineComment, NewChange, NewReview, Product, Reply, ReviewEvent, Workspace,
+};
 use althar_connectors::products::{Adapter, info_of};
 use althar_connectors::testing::{
     FakeFailure, FakeIssue, FakeService, FakeServiceOptions, by_token,
@@ -226,5 +228,90 @@ async fn unfurl_where_their_link_was_pasted_and_so_does_a_change() {
     assert_eq!(
         kept[1],
         json!({ "text": "Only https://example.com/x here.", "sender": "window" })
+    );
+}
+
+#[tokio::test]
+async fn a_host_hears_nothing_of_althar_s_that_looks_like_a_credential_and_a_person_s_words_as_they_are()
+ {
+    let services = Services::new();
+    let case = Case::with(&project(json!([])), |all| services.offered(all)).await;
+    let id = connect(&case, Product::GitHub, "made-up").await;
+    let host = case
+        .connections
+        .adapters(&id)
+        .await
+        .unwrap()
+        .1
+        .host
+        .unwrap();
+    let repository = ["kestrel".to_owned(), "api".to_owned()];
+    let repository = host.repository(&repository).await.unwrap();
+    let secret = format!("sk-{}", "words-4-".repeat(3));
+    let change = NewChange {
+        title: format!("Send {secret}"),
+        source: "a".to_owned(),
+        target: "main".to_owned(),
+        draft: false,
+        body: format!("Sends {secret}."),
+        from: None,
+    };
+    let opened = host.open_change(&repository, &change).await.unwrap();
+    assert_eq!(
+        [opened.title.as_str(), &opened.body],
+        ["Send [REDACTED]", "Sends [REDACTED]."]
+    );
+    // What a person added stays as they wrote it.
+    let theirs = format!("Dana: with {secret}.");
+    let n = opened.number.0 as u64;
+    let body = format!("{}\n\n{theirs}", opened.body);
+    services.github.edit_by_hand(n, None, Some(&body));
+    let read = host
+        .change(&repository, opened.number, false)
+        .await
+        .unwrap();
+    let edit = ChangeEdit {
+        title: Some(format!("Send no {secret}")),
+        body: Some(format!("No {secret}.\n\n{theirs}")),
+        ..ChangeEdit::default()
+    };
+    let edited = host.edit_change(&repository, &read, &edit).await.unwrap();
+    assert_eq!(edited.title, "Send no [REDACTED]");
+    assert_eq!(edited.body, format!("No [REDACTED].\n\n{theirs}"));
+    let reply = Reply {
+        body: format!("Not {secret}."),
+        thread_id: None,
+    };
+    let said = host.reply(&repository, read.number, &reply).await.unwrap();
+    assert_eq!(said.body, "Not [REDACTED].");
+    let anew = format!("Nor {secret}.");
+    let anew = host.edit_comment(&repository, read.number, &said.id, &anew);
+    assert_eq!(anew.unwrap().await.unwrap().body, "Nor [REDACTED].");
+    // A review an agent wrote, and one a person had before them.
+    let comment = LineComment {
+        path: "a.ts".to_owned(),
+        line: 1,
+        body: secret.clone(),
+    };
+    let mut review = NewReview {
+        event: ReviewEvent::Comment,
+        body: secret.clone(),
+        commit: None,
+        comments: vec![comment],
+        typed: false,
+    };
+    for typed in [false, true] {
+        review.typed = typed;
+        let posted = host.post_review(&repository, read.number, &review).await;
+        posted.unwrap();
+    }
+    let posted = services.github.reviews_posted();
+    let said = posted
+        .iter()
+        .map(|one| [&one.review.body, &one.review.comments[0].body]);
+    let hidden = "[REDACTED]".to_owned();
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [[&hidden, &hidden], [&secret, &secret]]
     );
 }

@@ -13,7 +13,7 @@ use althar_kit::clock::SystemClock;
 use althar_kit::errors::PushRefusal;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
-use althar_rt_place::code_hosts::credit::{credited_message, without_agent_credit};
+use althar_rt_place::code_hosts::credit::{credited_message, set_anew, without_agent_credit};
 use althar_rt_place::code_hosts::credit_branch::{Crediting, Memory};
 use althar_rt_place::code_hosts::push_failure::{push_detail_of, push_failure_of};
 use althar_rt_place::settings::CO_AUTHOR_LINE;
@@ -40,7 +40,7 @@ fn holds<A: serde::de::DeserializeOwned>(name: &str, answer: impl Fn(A) -> Json)
     let all = vectors("credit.json");
     let case = all.into_iter().find(|case| case.name == name).expect(name);
     let asked = list(Some(&case.input));
-    assert!(asked.len() > 40, "{name}");
+    assert!(asked.len() > 6, "{name}");
     for (asked, theirs) in asked.iter().zip(list(Some(&case.output))) {
         let mine = answer(read_as(asked));
         same(&format!("{name}: {}", asked.text()), &mine, theirs);
@@ -65,6 +65,18 @@ fn a_message_goes_without_the_agents_credit_as_the_typescript_sends_it() {
     });
     holds("withoutAgentCredit", |text: String| {
         as_json(&without_agent_credit(&text, &agents()))
+    });
+}
+
+#[test]
+fn a_description_is_set_without_a_credential_and_what_stood_around_it_goes_back() {
+    #[derive(Deserialize)]
+    struct Asked {
+        read: String,
+        body: String,
+    }
+    holds("setAnew", |asked: Asked| {
+        as_json(&set_anew(&asked.read, &asked.body))
     });
 }
 

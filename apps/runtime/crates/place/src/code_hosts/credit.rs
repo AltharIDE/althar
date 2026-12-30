@@ -8,6 +8,7 @@
 //! Codex, Copilot, or the name of any agent Althar runs) at a machine's address (a noreply one, a bot's, an AI company's). A
 //! person called Claude, at their own address or their GitHub one, is kept.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use althar_kit::js::pattern::SPACES;
@@ -259,6 +260,25 @@ pub fn without_agent_credit(text: &str, agents: &[String]) -> String {
     } else {
         kept.join("\n")
     }
+}
+
+/// A description to set, without what looks like a credential in what it sets: the paragraphs it starts and ends with as they
+/// were read go back as they are, someone else's as Althar's, as an edit gives one stretch of it anew.
+pub fn set_anew(read: &str, body: &str) -> String {
+    const PARAGRAPH: &str = "\n\n";
+    let read = read.replace("\r\n", "\n");
+    let was: Vec<&str> = trim(&read).split(PARAGRAPH).collect();
+    let mut now: Vec<Cow<'_, str>> = body.split(PARAGRAPH).map(Cow::from).collect();
+    let both = was.len().min(now.len());
+    let same = |(one, other): &(&&str, &Cow<'_, str>)| **one == other.as_ref();
+    let start = was.iter().zip(&now).take_while(same).count();
+    let ends = was.iter().rev().zip(now.iter().rev()).take(both - start);
+    let set = start..now.len() - ends.take_while(same).count();
+    if !set.is_empty() {
+        let anew = redact_in_prose(&now[set.clone()].join(PARAGRAPH));
+        now.splice(set, [Cow::from(anew)]);
+    }
+    now.join(PARAGRAPH)
 }
 
 /// What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential.
