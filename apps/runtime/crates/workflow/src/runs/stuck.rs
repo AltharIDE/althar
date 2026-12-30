@@ -10,6 +10,7 @@ use althar_record::states::node_attempts::{move_attempt, reopen_attempt};
 use althar_record::{Writing, fields, set};
 use althar_rt_place::agents::installs::start_cause::diagnose;
 use althar_rt_place::connections::services::EVERY;
+use althar_rt_place::scratch::{BuildsAs, builds_as};
 use althar_rt_sessions::sessions::start_words::{SIGN_IN_ENDED, SIGNED_OUT};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, add_item};
@@ -299,6 +300,14 @@ fn asks(
     })?;
     if open.is_some() {
         return Ok(false);
+    }
+    // An aside made a task just before its call to be made one was kept waits for nothing.
+    if told.is_to_be_task() {
+        let builds = |connection: &Connection| builds_as(connection, &run.task);
+        if writing.read(|connection| builds(connection).map_err(ActError::from))? != BuildsAs::Never
+        {
+            return Ok(false);
+        }
     }
     let state = match attempt_id {
         None => None,

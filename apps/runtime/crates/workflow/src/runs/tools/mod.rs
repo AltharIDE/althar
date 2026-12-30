@@ -2,6 +2,7 @@
 //! visual collection, and the pictures it shows in its thread, which the coordinator shows too. What each tool is, its words
 //! and its input, is the catalog's (`althar_tools::catalog`), and so is who may call it.
 
+mod asking;
 mod gallery;
 mod showing;
 
@@ -98,13 +99,16 @@ fn not_kept(Refusal(words): Refusal) -> ActError {
 
 /// The tools done here, with what each answers.
 pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
-    let [goal, collection, shows] = std::array::from_fn(|_| tools.clone());
+    let [goal, collection, asks, shows] = std::array::from_fn(|_| tools.clone());
     Handlers::default()
         .with("report_goal", move |call| {
             goal.clone().done(call, Tools::report_goal)
         })
         .with("read_gallery", move |call| {
             collection.clone().done(call, Tools::read_gallery)
+        })
+        .with("wait_for_person", move |call| {
+            asks.clone().done(call, Tools::wait_for_person)
         })
         .with("show_pictures", move |call| {
             shows.clone().done(call, Tools::show_pictures)

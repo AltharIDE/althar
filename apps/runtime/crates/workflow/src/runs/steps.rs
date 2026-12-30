@@ -48,7 +48,6 @@ pub(super) enum Started {
 
 /// The attempt a run is at.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
 pub(super) struct Now {
     pub attempt: Attempt,
     pub key: String,
@@ -204,7 +203,6 @@ impl Run {
     }
 
     /// The attempt running now, at one of these steps.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub(super) fn running(
         &self,
         connection: &Connection,
