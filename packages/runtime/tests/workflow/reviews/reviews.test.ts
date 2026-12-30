@@ -403,6 +403,8 @@ describe('reviewing someone else’s pull request', () => {
       lead: [
         [
           { call: 'draft_task', asks: 'codex', input: { title: 'Retry' }, refused: true },
+          // Said to be only a read, which its lead may make of a file: it is the same tool.
+          { call: 'draft_task', asks: 'codex', kind: 'read', input: { title: 'Retry' }, refused: true },
           { call: 'read_pull_request', asks: 'codex' },
         ],
         // Told why, as Codex's cancel says nothing of it.
@@ -422,6 +424,7 @@ describe('reviewing someone else’s pull request', () => {
       assert.deepStrictEqual(
         decided.map(({ title, outcome }) => [title, outcome.startsWith('allow')]),
         [
+          ['althar: draft_task', false],
           ['althar: draft_task', false],
           ['althar: read_pull_request', true],
         ],

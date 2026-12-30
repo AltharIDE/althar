@@ -207,6 +207,9 @@ export const scenarios = {
   heldThenOtherArgument: 'held-then-other-argument',
   /** As `heldThenChanged`, where only the path the call touches is said to be another. */
   heldThenOtherPath: 'held-then-other-path',
+  /** As `heldThenOtherArgument` and `heldThenOtherPath`, of a call only marked as a server's, with no tool named. */
+  markedHeldThenOtherArgument: 'marked-held-then-other-argument',
+  markedHeldThenOtherPath: 'marked-held-then-other-path',
   /** Claude Code's bridge: as `heldThenChanged`, where only the server is said, and parts the same whole name elsewhere. */
   claudeHeldThenParted: 'claude-held-then-parted',
   /** As `claudeHeldThenParted`, where the server is the same and only where it came from is another. */
@@ -1239,19 +1242,19 @@ const playTurn = async (
               ? {
                   toolCallId,
                   title: `althar: ${act.call}`,
-                  kind: 'execute' as const,
+                  kind: act.kind ?? ('execute' as const),
                   rawInput: { server: 'althar', tool: act.call, arguments: { ...input } },
                   _meta: { is_mcp_tool_call: true },
                 }
               : {
                   toolCallId,
                   title: `althar_${act.call}`,
-                  kind: 'other' as const,
+                  kind: act.kind ?? ('other' as const),
                   rawInput: { arguments: { ...input }, ...input },
                   _meta: { mcp: { tool: act.call, server: 'althar' }, is_mcp_tool_call: true },
                 }
           await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
-          const chosen = await aloud.ask(act.asks === 'codex' ? { toolCallId, kind: 'execute', status: 'pending' } : toolCall, [
+          const chosen = await aloud.ask(act.asks === 'codex' ? { toolCallId, kind: toolCall.kind, status: 'pending' } : toolCall, [
             { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
             { optionId: 'allow_session', name: 'Allow for this session', kind: 'allow_always' },
             { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
@@ -2791,9 +2794,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             ? scenarios.commandChoices
             : text.startsWith(scenarios.pointsAt)
               ? scenarios.pointsAt
-              : text.startsWith(`${scenarios.heldThenChanged}:`)
-                ? scenarios.heldThenChanged
-                : text
+              : ([scenarios.heldThenChanged, scenarios.markedHeldThenOtherArgument].find((gated) => text.startsWith(`${gated}:`)) ?? text)
 
       switch (scenario) {
         case scenarios.silentEndTurn:
@@ -3372,17 +3373,20 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         case scenarios.heldThenEndedAndReopened:
         case scenarios.heldThenOtherArgument:
         case scenarios.heldThenOtherPath:
+        case scenarios.markedHeldThenOtherArgument:
+        case scenarios.markedHeldThenOtherPath:
         case scenarios.heldThenEndedThenAnother:
         case scenarios.heldThenAskedAnew: {
           const toolCallId = `call-19-${Date.now()}`
+          const marked = scenario === scenarios.markedHeldThenOtherArgument || scenario === scenarios.markedHeldThenOtherPath
+          const otherPath = scenario === scenarios.heldThenOtherPath || scenario === scenarios.markedHeldThenOtherPath
           const began = {
             toolCallId,
-            title: 'mcp__notes__list',
+            title: marked ? 'Look' : 'mcp__notes__list',
             kind: 'other' as const,
             rawInput: { page: 1 },
-            ...(scenario === scenarios.heldThenOtherPath || scenario === scenarios.heldThenEndedAndReopened
-              ? { locations: [{ path: '/tmp/one.md' }] }
-              : {}),
+            ...(marked ? { _meta: { is_mcp_tool_call: true } } : {}),
+            ...(otherPath || scenario === scenarios.heldThenEndedAndReopened ? { locations: [{ path: '/tmp/one.md' }] } : {}),
           }
           await update({ sessionUpdate: 'tool_call', ...began, status: 'pending' })
           const held = ask(
@@ -3414,9 +3418,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
                   sessionUpdate: 'tool_call_update',
                   ...(scenario === scenarios.heldThenMore
                     ? { ...began, status: 'pending' }
-                    : scenario === scenarios.heldThenOtherArgument
+                    : scenario === scenarios.heldThenOtherArgument || scenario === scenarios.markedHeldThenOtherArgument
                       ? { ...began, rawInput: { page: 2 } }
-                      : scenario === scenarios.heldThenOtherPath
+                      : otherPath
                         ? { toolCallId, locations: [{ path: '/tmp/two.md' }] }
                         : other),
                 },

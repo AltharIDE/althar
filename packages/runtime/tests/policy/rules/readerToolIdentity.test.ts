@@ -168,7 +168,7 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
     for (const meta of [{ is_mcp_tool_call: true }, { is_mcp_tool_call: true, mcp: { server: 'notes', tool: 'create issue' } }])
       for (const names of ['envelope', 'input'] as const)
         for (const kind of ['read', 'search', 'think', 'fetch', 'execute', 'other'])
-          for (const input of [{}, { command: 'git log' }])
+          for (const input of [{}, { command: 'git log' }] as ReadonlyArray<{ command?: string }>)
             for (const said of [[{ title: 'Look', kind, input }, { meta }], [{ title: 'Look', kind, input, meta }]]) {
               const asked = requestSaid(names, said)
               assert.deepStrictEqual(asked.mcp, { server: 'unknown', tool: 'Look' })
@@ -177,7 +177,17 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
               assert.isFalse(runsInside(asked, { outside: [], unsandboxed: false }))
               // Nor is it let through elsewhere for the command it holds, which a rule of the person's may allow.
               const project = { ...MVP_RULES, commands: [{ pattern: 'git log', decision: 'allow' as const }] }
-              assert.strictEqual(decide(asked, { worktree: '/work/kestrel', defaultBranch: 'main', project }).verdict, 'ask')
+              const context = { worktree: '/work/kestrel', defaultBranch: 'main' }
+              assert.strictEqual(decide(asked, { ...context, project }).verdict, 'ask')
+              // Nor by a task allowed everything, which trusts what an agent does here, but for what is refused whoever asks.
+              for (const [never, verdict] of [
+                [[], 'ask'],
+                [input.command === undefined ? [] : [{ pattern: 'git log', decision: 'never' as const }], undefined],
+              ] as const) {
+                const all = decide(asked, { ...context, project: { ...MVP_RULES, mode: 'allow', commands: never } }).verdict
+                const reads = kind === 'execute' || kind === 'other'
+                assert.strictEqual(all, verdict ?? (reads && never.length > 0 ? 'deny' : 'ask'), kind)
+              }
             }
     // What the command it holds says is still read, for what it could be.
     for (const [command, verdict] of [

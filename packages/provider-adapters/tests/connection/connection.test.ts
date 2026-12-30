@@ -831,6 +831,9 @@ describe('AgentConnection', () => {
           // The same call still, only not what was asked about: asked again, by the rules, as what it is now.
           [scenarios.heldThenOtherArgument, [undefined, undefined]],
           [scenarios.heldThenOtherPath, [undefined, undefined]],
+          // So with one its bridge only marks as a server's, whichever tool that is.
+          [scenarios.markedHeldThenOtherArgument, [undefined, undefined]],
+          [scenarios.markedHeldThenOtherPath, [undefined, undefined]],
         ] as const) {
           const met = yield* held(prompt)
           assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)

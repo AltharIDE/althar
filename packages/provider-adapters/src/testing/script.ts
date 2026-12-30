@@ -40,6 +40,8 @@ export type Act =
       readonly input?: ToolInput | ((given: string) => ToolInput)
       readonly refused?: true
       readonly asks?: 'codex' | 'antigravity'
+      /** The kind it asks as, where that is another than the agent's own for such a call. */
+      readonly kind?: 'read'
     }
   /**
    * Runs this shell command, asking first as Codex 0.169 asks through codex-acp 2.13.0 for a command it proposes a rule

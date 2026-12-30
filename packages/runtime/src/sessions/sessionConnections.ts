@@ -950,10 +950,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
             onPermission: (request) =>
               Effect.gen(function* () {
-                // A tool of Althar's this session isn't listed, by its guards, is none the rules may allow it as Althar's own.
+                // A tool of Althar's this session isn't listed, by its guards, is none the rules may allow it as Althar's own: it
+                // stays a server's tool, as one never offered is, so it isn't read as the file or the command it is said to be.
                 const { althar, ...asked } =
                   activeWorker === undefined || localRoot === undefined ? request : onWorkspace(request, activeWorker.path, localRoot)
-                const own = althar !== undefined && (yield* tools.allows(althar)) ? { althar } : {}
+                const own =
+                  althar !== undefined && !(yield* tools.allows(althar))
+                    ? { mcp: { server: 'althar', tool: althar } }
+                    : althar === undefined
+                      ? {}
+                      : { althar }
                 return yield* permissions.decide(held, { ...asked, ...own })
               }),
             offersTool: tools.offers,

@@ -1238,7 +1238,8 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  * - what the project never allows is refused: any kind it is, or a command
  *   the project named;
  * - with everything allowed, opaque commands run; visible irreversible
- *   operations (`lastingOf`) and the person's own Ask rules ask;
+ *   operations (`lastingOf`), a server's tool the agent doesn't name and
+ *   the person's own Ask rules ask;
  * - a kind on the always-ask list, or a command the project asks about, is
  *   held for the person, whatever else would answer;
  * - what could lose work or a secret asks the person where the project would
@@ -1360,6 +1361,8 @@ const decided = (request: PermissionRequest, context: RuleContext): Verdict => {
     // could take back if it went wrong, and trusts the agent with what the rules can't read.
     const lasting = lastingOf(request, context)
     if (lasting !== undefined) return ask(evenAllowed(lasting.reason), false)
+    // Nor is a server's tool the agent doesn't name: what can't be undone could be any of it, and it runs where no sandbox holds it.
+    if (request.mcp?.server === UNKNOWN_SERVER) return ask(UNNAMED_TOOL, false)
     // The person's own Ask me holds with everything allowed too: it is their answer given ahead (ADR-097).
     if (named?.decision === 'ask') return ask(`The project's rules ask before \`${named.pattern.trim()}\`.`, true)
     return ALLOW

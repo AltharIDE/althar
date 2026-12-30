@@ -603,7 +603,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     /**
      * What is known of a call once a message has said its part. Where that makes it something else than was asked about, or
      * the same tool given other arguments or paths, or says whose tool it is otherwise than the request did, what is still
-     * being decided is refused at once, so no answer to what it was lets through what it became. A call that never was an MCP call is held to neither (`servers/callSaid.ts`).
+     * being decided is refused at once, so no answer to what it was lets through what it became. A call that never was
+     * an MCP call, by what a request about it would say (`whoseTool`), is held to neither (`servers/callSaid.ts`).
      */
     const heardNow = (key: string, own: Said, asks: boolean): CallSaid => {
       const before = calls.get(key) ?? {}
@@ -612,6 +613,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const overtaken = overtakes(before, heard)
       const streamed = !asks && streams(names)
       const whose = whoseTool(heard, names, offered)
+      const served = whose.althar !== undefined || whose.mcp !== undefined
       const replaced = ({ rawInput, paths, althar, mcp, serverFrom }: PermissionRequest) =>
         whose.althar !== althar ||
         whose.serverFrom !== serverFrom ||
@@ -619,8 +621,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         whose.mcp?.tool !== mcp?.tool ||
         replacesArguments(rawInput, own.input, streamed) ||
         replacesPaths(paths, own.locations, streamed)
-      for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
-        if (overtaken || (heard.call !== undefined && replaced(shown))) refuse()
+      for (const { shown, refuse } of [...(undecided.get(key) ?? [])]) if (overtaken || (served && replaced(shown))) refuse()
       return heard
     }
 

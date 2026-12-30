@@ -283,6 +283,28 @@ describe('allow everything on a task (ADR-043)', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('asks before a server’s tool the agent doesn’t name, and anew where what it is given changes', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* working('ask')
+      yield* allow(created.taskId, true)
+      const gate = join(mkdtempSync(join(tmpdir(), 'althar-held-')), 'open')
+      yield* say(created.threadId, `${scenarios.markedHeldThenOtherArgument}:${gate}`)
+      assert.include(JSON.stringify(yield* waitingCall(created.threadId)), 'which server')
+      writeFileSync(gate, '')
+      const states = () =>
+        sql<{ state: string }>`
+          SELECT state FROM attention_requests WHERE task_id = ${created.taskId} AND kind = 'permission' ORDER BY created_at, id`
+      const both = yield* until(states(), (rows) => rows.length === 2 && rows[0]?.state !== 'open')
+      assert.deepStrictEqual(
+        both.map(({ state }) => state),
+        ['withdrawn', 'open'],
+      )
+      yield* (yield* Sessions).interrupt(created.threadId)
+      yield* until(calls(created.threadId), (open) => open.length === 0)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('says a call is held where a kind the project always asks about keeps it, and lets it through once everything is', () =>
     Effect.gen(function* () {
       const { task: created } = yield* working('rules')
