@@ -10,6 +10,7 @@ use althar_record::Ledger;
 use althar_record::json::Json;
 use althar_rt_api::errors::act_failed;
 use althar_rt_coordinator::tools as doing;
+use althar_rt_coordinator::tools::planner::Planning;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_read::tools::{Named, handlers, session};
 use althar_rt_read::{Connection, Queries, Reading};
@@ -141,16 +142,16 @@ impl Named for Names {
 /// Why the tools couldn't be served.
 pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 
-/// Starts serving them, on a port of their own, until `scope` closes.
+/// Starts serving them, those that plan once `planning` has a planner, on a port of their own, until `scope` closes.
 pub async fn serve(
     queries: &Queries,
-    parts: &doing::Parts,
+    (parts, planning): (&doing::Parts, &Planning),
     agents: &AgentServices,
     background: &Background,
     scope: &Scope,
 ) -> Result<ToolServer, NoTools> {
     let named: Arc<dyn Named> = Arc::new(Names(agents.clone()));
-    let done = handlers(queries, parts.says, &named).and(doing::handlers(parts));
+    let done = handlers(queries, parts.says, &named).and(doing::handlers(parts, planning));
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;

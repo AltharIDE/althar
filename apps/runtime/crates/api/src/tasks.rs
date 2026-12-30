@@ -67,7 +67,11 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
         ..NewTask::called(envelope, &given.project_id, title)
     };
     let cause = cause(&asked.caller.identity, &asked.command_id);
-    let made = services.tasks.create(&cause, task).await.map_err(failed)?;
+    let made = services
+        .tasks
+        .create(Some(&cause), task)
+        .await
+        .map_err(failed)?;
     let read = services
         .queries
         .read(Lane::Interactive, move |connection, reading| {

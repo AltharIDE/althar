@@ -1,9 +1,15 @@
 //! What the coordinator's tools do, which a task's lead has too (ADR-097; the `pool` of packages/runtime/src/coordinator/
-//! coordinator.ts), beside those that only read the record ([`althar_rt_read::tools`]): the project and its notes, and
-//! what can lead a task.
+//! coordinator.ts), beside those that only read the record ([`althar_rt_read::tools`]): the project and its notes, what can
+//! lead a task, and drafting, planning and starting one.
 
+mod drafting;
 mod models;
 mod notes;
+pub mod planner;
+mod proposing;
+mod starting;
+mod whereabouts;
+pub mod words;
 
 use althar_domain::kinds;
 use althar_record::json::Json;
@@ -17,6 +23,8 @@ use althar_rt_store::notes::notes_of;
 use althar_rt_store::{Instance, Lane, ReadError, Reads};
 use althar_tools::failure::{Failure, Says};
 use althar_tools::registry::{Answer, Call, Handlers};
+
+use planner::Planning;
 
 /// What they stand on. Cloning it shares it.
 #[derive(Clone)]
@@ -32,10 +40,21 @@ pub struct Parts {
     pub says: Says,
 }
 
-/// The tools done here, with what each answers.
-pub fn handlers<A>(parts: &Parts) -> Handlers<A> {
+/// The tools done here, with what each answers: those that make and plan tasks through `planning`, once the runtime has all they
+/// stand on.
+pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
+    let [drafts, proposes, starts] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
+        .with("draft_task", move |call| {
+            drafting::draft_task(drafts.clone(), call)
+        })
+        .with("propose_plan", move |call| {
+            proposing::propose_plan(proposes.clone(), call)
+        })
+        .with("start_task", move |call| {
+            starting::start_task(starts.clone(), call)
+        })
         .with("project_overview", move |call| {
             overview.clone().overview(call)
         })

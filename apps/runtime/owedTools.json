@@ -151,10 +151,7 @@
       "area": "Plans, tasks and what they do next",
       "needs": "The store’s commands on tasks, plans and runs, and the sessions they start and are written to.",
       "tools": [
-        "draft_task",
         "tune_preset",
-        "propose_plan",
-        "start_task",
         "set_goal",
         "start_artifact",
         "rename_task",

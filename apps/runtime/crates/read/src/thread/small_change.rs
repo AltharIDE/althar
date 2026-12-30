@@ -102,11 +102,11 @@ struct Rule {
 }
 
 impl Rule {
-    fn of(connection: &Connection, task: &Task) -> Result<Self, ReadError> {
+    fn of(connection: &Connection, project_id: &str, task_id: &str) -> Result<Self, ReadError> {
         let rules: Option<String> = first(
             connection,
             "SELECT rules FROM policies WHERE project_id = ?1 ORDER BY revision DESC LIMIT 1",
-            [&task.project_id],
+            [project_id],
             |row| row.get(0),
         )?;
         let rules = rules.and_then(|rules| ProjectRules::read(&rules).ok());
@@ -115,7 +115,7 @@ impl Rule {
             connection,
             "SELECT payload FROM record_events WHERE aggregate_type = 'task' AND aggregate_id = ?1
         AND type = 'task.after_merge_review_set' ORDER BY sequence DESC LIMIT 1",
-            [&task.id],
+            [task_id],
             |row| row.get(0),
         )?;
         let said = set.map_or(Value::Null, |set| parse(&set));
@@ -134,6 +134,15 @@ impl Rule {
             _ => self.project.as_str(),
         }
     }
+}
+
+/// What a task's review after its merge would bring back now (`afterMergeNow`): by its project's rule and its own word.
+pub fn after_merge_now(
+    connection: &Connection,
+    (project_id, task_id): (&str, &str),
+) -> Result<String, ReadError> {
+    let rule = Rule::of(connection, project_id, task_id)?;
+    Ok(rule.holds().to_owned())
 }
 
 fn reviewed_by(connection: &Connection, url: &str) -> Result<Option<Reviewed>, ReadError> {
@@ -332,7 +341,7 @@ pub fn card(facts: &Facts<'_>, thread_id: &str) -> Result<Option<ThreadItem>, Re
         None
     };
     // What its review after the merge brings back: as the rule and its own word say now, and once owed, as it was kept then.
-    let rule = Rule::of(connection, &task)?;
+    let rule = Rule::of(connection, &task.project_id, &task.id)?;
     let holds = match &review {
         None => rule.holds(),
         Some(review) if review.brings_back.as_deref() == Some("all") => "all",

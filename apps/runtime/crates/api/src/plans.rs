@@ -114,7 +114,7 @@ pub async fn hold_draft(asked: Commanded<HoldDraftPayload>) -> Answered<()> {
     let given = &asked.payload;
     let by = &asked.caller.identity.actor_id;
     let task_id = given.task_id.as_deref();
-    let held = (asked.services.plans).hold_draft(by, &given.thread_id, &given.key, task_id);
+    let held = (asked.services.drafting).hold(by, &given.thread_id, &given.key, task_id);
     held.await.map_err(asked.failed())
 }
 

@@ -21,6 +21,7 @@ import { PlanParameters } from '../../src/store/plans/parameters'
 import * as Runtime from '../../src/runtime'
 import { Tasks } from '../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
+import { knownModels } from '../support/knownModels'
 import { callTool, fakeConnectors, HOST, hosted, items, notices, repository, runtime, turns, turnsFor, until } from '../support/support'
 
 const opened = (path: string) =>
@@ -135,6 +136,70 @@ describe('coordinator planning at the task boundary', () => {
       const [plan] = yield* sql<{ state: string }>`SELECT state FROM task_plans WHERE task_id = ${other.taskId}`
       assert.strictEqual(plan?.state, 'proposed')
       assert.include(yield* callTool(coordinator, 'list_tasks'), 'Other task (planned)')
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { countdown: Duration.minutes(10) }))),
+  )
+
+  it.live('never starts with start_task a task the person holds, planned or not', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { personId } = yield* Instance
+      const { coordinator } = yield* opened(repository())
+      const start = (title: string) => callTool(coordinator, 'start_task', { title, description: 'Look.', lead: { agent: 'codex' } })
+      const plan = (task: string) => callTool(coordinator, 'propose_plan', { task, lead: { agent: 'codex' }, review: null })
+      yield* callTool(coordinator, 'draft_task', { title: 'Shape it' })
+      yield* plan('shape-it')
+      const [planned] = yield* sql<{ id: string }>`SELECT id FROM task_plans`
+      yield* (yield* Plans).hold(planned?.id ?? '', personId)
+      assert.include(yield* start('Shape it'), 'shape-it has a plan that is held, so nothing changed')
+      // Held as it was drafted, before any plan of it: the plan proposed for it comes held.
+      yield* callTool(coordinator, 'draft_task', { title: 'Look it over' })
+      const [draft] = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE title = 'Look it over'`
+      yield* (yield* Coordinator).holdDraft(coordinator.threadId, `task:${draft?.id}`, personId, draft?.id)
+      assert.include(yield* start('Look it over'), "The person holds look-it-over, so it isn't started")
+      yield* plan('look-it-over')
+      assert.deepStrictEqual(yield* sql`SELECT state, starts_at FROM task_plans ORDER BY rowid`, [
+        { state: 'proposed', startsAt: null },
+        { state: 'proposed', startsAt: null },
+      ])
+      assert.deepStrictEqual(yield* sql`SELECT DISTINCT state FROM tasks`, [{ state: 'draft' }])
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { countdown: Duration.minutes(10) }))),
+  )
+
+  it.live('has a small change’s preset in its plan from the moment it is proposed, as it starts at once', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, coordinator } = yield* opened(repository())
+      yield* knownModels
+      const planned = (title: string, slug: string, preset: string) =>
+        Effect.gen(function* () {
+          const { taskId } = yield* create(projectId, title)
+          const said = yield* callTool(coordinator, 'propose_plan', {
+            task: slug,
+            lead: { agent: 'codex' },
+            review: { agent: 'claude-code' },
+            small_change: true,
+            preset,
+          })
+          const events = yield* sql<{ type: string; payload: string }>`
+            SELECT e.type, e.payload FROM record_events e JOIN task_plans p ON p.id = e.aggregate_id
+            WHERE p.task_id = ${taskId} ORDER BY e.sequence LIMIT 2`
+          const [plan] = yield* sql<{ parameters: string; startsAt: string; proposedAt: string }>`
+            SELECT parameters, starts_at, proposed_at FROM task_plans WHERE task_id = ${taskId}`
+          return { said, events, parameters: JSON.parse(plan?.parameters ?? '{}'), atOnce: plan?.startsAt === plan?.proposedAt }
+        })
+      const prototype = yield* planned('Sketch it', 'sketch-it', 'prototype')
+      assert.include(prototype.said, 'as a small change:  As Prototype.')
+      assert.deepInclude(prototype.parameters, { preset: 'Prototype', smallChange: false, end: 'none' })
+      assert.isTrue(prototype.atOnce)
+      // Proposed with it: nothing of the plan changed after.
+      const [proposed, next] = prototype.events
+      assert.strictEqual(proposed?.type, 'task_plan.proposed')
+      assert.deepStrictEqual(JSON.parse(proposed?.payload ?? '{}').steps, prototype.parameters.steps)
+      assert.notStrictEqual(next?.type, 'task_plan.changed')
+      // With no such preset, it isn't started before that is put right.
+      const misspelt = yield* planned('Draw it', 'draw-it', 'Protoype')
+      assert.include(misspelt.said, "there's no preset “Protoype”")
+      assert.isFalse(misspelt.atOnce)
     }).pipe(Effect.provide(withQueries(':memory:', {}, { countdown: Duration.minutes(10) }))),
   )
 

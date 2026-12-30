@@ -15,7 +15,8 @@ import { fact, timestamp } from '../../store/records/records'
  * and said on the task's record (`task.waits_added`, `task.waits_removed`),
  * so its card and those it names are read again. One that merged is cleared
  * once and stays cleared (`cleared_at`, set as it is done), though it opens
- * again for follow-up work later.
+ * again for follow-up work later; a task told again to wait for one open
+ * again waits for it anew.
  */
 
 /**
@@ -88,12 +89,14 @@ export const waitFor = (input: { readonly taskId: string; readonly on: ReadonlyA
             said.push({ on: on.slug, refused: `${on.slug} waits for ${task.slug} already, so neither would ever start.` })
             continue
           }
-          const [had] = yield* sql<{ taskId: string }>`
-            SELECT task_id FROM task_waits WHERE task_id = ${task.id} AND on_task_id = ${on.id}`
-          if (had !== undefined) {
+          const [had] = yield* sql<{ clearedAt: string | null }>`
+            SELECT cleared_at FROM task_waits WHERE task_id = ${task.id} AND on_task_id = ${on.id}`
+          if (had !== undefined && had.clearedAt === null) {
             said.push({ on: on.slug, added: false, why: 'waits' })
             continue
           }
+          // One that merged and opened again is waited for anew, last of those it was told.
+          if (had !== undefined) yield* sql`DELETE FROM task_waits WHERE task_id = ${task.id} AND on_task_id = ${on.id}`
           yield* sql`INSERT INTO task_waits ${sql.insert({ taskId: task.id, onTaskId: on.id, createdAt: yield* timestamp })}`
           yield* fact({
             projectId: task.projectId,

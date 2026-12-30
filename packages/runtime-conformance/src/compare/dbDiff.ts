@@ -34,6 +34,13 @@ const VARIES: Readonly<Record<string, RegExp>> = {
   'command_receipts.payload_digest': DIGEST,
 }
 
+/** What is each run's own within the JSON a column holds, a field each. */
+const VARIES_WITHIN: Readonly<Record<string, RegExp>> = {
+  // Of the call a plan was proposed by, its task's id with it.
+  'task_plans.parameters': /("proposal":")[0-9a-f]{64}"/,
+  'runs.parameters': /("proposal":")[0-9a-f]{64}"/,
+}
+
 /** What a table's rows are told apart by where its key varies. */
 const KEYS: Readonly<Record<string, ReadonlyArray<string>>> = { finder_rows: ['source', 'source_id'] }
 
@@ -45,9 +52,13 @@ const rowsNamed = (name: string, table: Table, { named, ordered }: Naming): Read
   const varying = Object.entries(VARIES).flatMap(([column, shape]) =>
     column.startsWith(`${name}.`) ? [[column.slice(name.length + 1), shape] as const] : [],
   )
+  const within = Object.entries(VARIES_WITHIN).flatMap(([column, field]) =>
+    column.startsWith(`${name}.`) ? [[column.slice(name.length + 1), field] as const] : [],
+  )
   /** The row, what varies in it by its shape. */
   const shaped = (row: Row): Row => ({
     ...row,
+    ...Object.fromEntries(within.map(([column, field]) => [column, String(row[column]).replace(field, '$1<of the call>"')])),
     ...Object.fromEntries(varying.flatMap(([column, shape]) => (shape.test(String(row[column])) ? [[column, `<${column}>`]] : []))),
   })
   const inOrder = table.rows

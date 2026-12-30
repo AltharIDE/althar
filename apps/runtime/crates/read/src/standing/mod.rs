@@ -41,6 +41,9 @@ pub use on_git::IN_TARGET;
 pub use runs::{BeforeStart, before_start, waiting};
 pub use unshipped::{AfterLast, LEFT_OUT, Shipping, after_last, commits_in};
 
+/// How long a task drafted with no plan stays off the board when no turn covers it (`DRAFTING_MS`, needsYou.ts).
+pub const DRAFTING_MS: i64 = 5 * 60_000;
+
 /// Whether a task without an open or merged pull request has nothing on any of its branches, nor changes not committed:
 /// asked of git, so through [`crate::Queries::read_cards`].
 pub fn built_nothing(

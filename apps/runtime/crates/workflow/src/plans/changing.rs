@@ -1,6 +1,8 @@
 //! A plan changed before it begins (`change`, `applyPreset` and `reshape`, packages/runtime/src/workflow/plans/plans.ts):
 //! proposed, or started with its first step waiting for a place, its run with it.
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, PlanState};
 use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
 use althar_kit::js;
@@ -134,59 +136,64 @@ impl Plans {
         project_end: Option<Option<String>>,
     ) -> Result<String, ActError> {
         let plan = self.0.load(plan_id).await?;
-        let project = plan.project.clone();
-        let presets = move |connection: &Connection| presets_in(connection, Some(&project));
-        let presets = self.0.reads.run(Lane::Interactive, presets).await?;
-        let named = js::trim(asked).to_lowercase();
-        let is_asked = |one: &Preset| one.id == asked || one.name.to_lowercase() == named;
-        let preset = (presets.into_iter())
-            .find(is_asked)
-            .ok_or_else(|| ActError::not_found("preset", asked))?;
-        // A review of someone's pull request is its own: a plan of work doesn't become one, nor one of those work.
-        let reads = plan.says("reads");
-        if (preset.parts.reviews == Some(true)) != reads {
-            let why = match reads {
-                true => ChangeRefusedWhy::ReviewStays,
-                false => ChangeRefusedWhy::ReviewFromPullRequest,
-            };
-            return Err(change_refused(why, None));
-        }
-        let models = self.0.models(&plan.project).await?;
-        has_reviewer(&plan.parameters, &preset, &models)?;
-        if reads {
-            let known = models.known();
-            let planned = plan_from_preset(&plan.parameters, &preset.parts, Some(&known), None);
-            if let Some(Json::List(steps)) = planned.get("steps") {
-                self.0.can_lead(steps)?;
-            }
-        }
-        let parts = preset.clone();
-        let changed = move |before: &Json| {
-            // Its lead may be another by now.
-            has_reviewer(before, &parts, &models)?;
-            let end = project_end.as_ref().map(Option::as_deref);
-            let known = models.known();
-            let mut plan = plan_from_preset(before, &parts.parts, Some(&known), end);
-            plan.set_before("smallChange", parts.id == "builtin:small-change", &[]);
-            // Its card names the preset it was planned from, rather than guessing it from the parts.
-            plan.set_before("preset", parts.name, &[]);
-            Ok(plan)
-        };
-        let (by, name) = (actor_id.to_owned(), preset.name.clone());
+        let from = self
+            .0
+            .preset_for(&plan.project, asked, &plan.parameters)
+            .await?;
+        let name = from.preset.name.clone();
+        let (from, by) = (Arc::new(from), actor_id.to_owned());
+        let over = from.clone();
         let change = Change {
             toward: None,
             moved: true,
-            parameters: Box::new(changed),
-            // Where it sits, and a few lines for its lead, as the preset has them.
+            // Its lead may be another by now.
+            parameters: Box::new(move |before| {
+                over.over(before, project_end.as_ref().map(Option::as_deref))
+            }),
             also: Box::new(move |writing, plan| {
-                let on_scratch = preset.parts.shelf == PresetPartsShelf::Scratch;
-                shelve(writing, &plan.task, on_scratch, &by)?;
-                adds_brief(writing, plan, &preset, &by)?;
+                from.seats(writing, (&plan.project, &plan.task), &by)?;
                 touch_card(writing, &plan.task)
             }),
         };
         self.0.reshape(&plan, actor_id, change).await?;
         Ok(name)
+    }
+}
+
+/// A preset a plan is planned from, with the models it picks from.
+pub(super) struct FromPreset {
+    preset: Preset,
+    models: Usable,
+}
+
+impl FromPreset {
+    /// A plan's parameters, as the preset has them; refused where nobody can give the review it promises. A preset with no
+    /// ending of its own ends as `project_end` says.
+    pub(super) fn over(
+        &self,
+        before: &Json,
+        project_end: Option<Option<&str>>,
+    ) -> Result<Json, ActError> {
+        let preset = &self.preset;
+        has_reviewer(before, preset, &self.models)?;
+        let known = self.models.known();
+        let mut plan = plan_from_preset(before, &preset.parts, Some(&known), project_end);
+        plan.set_before("smallChange", preset.id == "builtin:small-change", &[]);
+        // Its card names the preset it was planned from, rather than guessing it from the parts.
+        plan.set_before("preset", preset.name.as_str(), &[]);
+        Ok(plan)
+    }
+
+    /// Where a task planned from it sits, and a few lines for its lead, as the preset has them.
+    pub(super) fn seats(
+        &self,
+        writing: &Writing<'_>,
+        (project_id, task_id): (&str, &str),
+        actor_id: &str,
+    ) -> Result<(), ActError> {
+        let on_scratch = self.preset.parts.shelf == PresetPartsShelf::Scratch;
+        shelve(writing, task_id, on_scratch, actor_id)?;
+        adds_brief(writing, (project_id, task_id), &self.preset, actor_id)
     }
 }
 
@@ -221,7 +228,7 @@ fn has_reviewer(plan: &Json, preset: &Preset, models: &Usable) -> Result<(), Act
 /// Adds a preset's brief to the task's description, unless it is in it.
 fn adds_brief(
     writing: &Writing<'_>,
-    plan: &Plan,
+    (project_id, task_id): (&str, &str),
     preset: &Preset,
     actor_id: &str,
 ) -> Result<(), ActError> {
@@ -231,7 +238,7 @@ fn adds_brief(
     }
     let task: Option<String> = writing.read(|connection| {
         let task = "SELECT description FROM tasks WHERE id = ?1";
-        first(connection, task, [&plan.task], |row| row.get(0)).map_err(ActError::from)
+        first(connection, task, [task_id], |row| row.get(0)).map_err(ActError::from)
     })?;
     let Some(description) = task.filter(|description| !description.contains(brief)) else {
         return Ok(());
@@ -241,11 +248,11 @@ fn adds_brief(
         "" => brief.to_owned(),
         before => format!("{before}\n\n{brief}"),
     };
-    let revision = writing.change(&plan.task, &set!("tasks"; "description" => description))?;
+    let revision = writing.change(task_id, &set!("tasks"; "description" => description))?;
     writing.record(&Fact {
-        project_id: Some(&plan.project),
+        project_id: Some(project_id),
         aggregate_type: AggregateType::Task,
-        aggregate_id: &plan.task,
+        aggregate_id: task_id,
         revision,
         kind: "task.described",
         payload: fields! { "preset" => preset.name.as_str() },
@@ -280,6 +287,39 @@ impl Inner {
             self.may_lead(step.text_of("agentId").unwrap_or_default())?;
         }
         Ok(())
+    }
+
+    /// A preset by its id or name, for a plan with these parameters; refused where it can't be one's.
+    pub(super) async fn preset_for(
+        &self,
+        project_id: &str,
+        asked: &str,
+        before: &Json,
+    ) -> Result<FromPreset, ActError> {
+        let project = project_id.to_owned();
+        let presets = move |connection: &Connection| presets_in(connection, Some(&project));
+        let presets = self.reads.run(Lane::Interactive, presets).await?;
+        let named = js::trim(asked).to_lowercase();
+        let is_asked = |one: &Preset| one.id == asked || one.name.to_lowercase() == named;
+        let preset = (presets.into_iter())
+            .find(is_asked)
+            .ok_or_else(|| ActError::not_found("preset", asked))?;
+        // A review of someone's pull request is its own: a plan of work doesn't become one, nor one of those work.
+        let reads = says(before, "reads");
+        if (preset.parts.reviews == Some(true)) != reads {
+            let why = match reads {
+                true => ChangeRefusedWhy::ReviewStays,
+                false => ChangeRefusedWhy::ReviewFromPullRequest,
+            };
+            return Err(change_refused(why, None));
+        }
+        let models = self.models(project_id).await?;
+        let from = FromPreset { preset, models };
+        let planned = from.over(before, None)?;
+        if reads && let Some(Json::List(steps)) = planned.get("steps") {
+            self.can_lead(steps)?;
+        }
+        Ok(from)
     }
 
     async fn models(&self, project_id: &str) -> Result<Usable, ActError> {

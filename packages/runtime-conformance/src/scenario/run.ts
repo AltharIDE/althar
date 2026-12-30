@@ -98,7 +98,8 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
   return value
 }
 
-const dataOf = (piece: unknown) => (piece as { readonly data?: string } | undefined)?.data ?? ''
+const isData = (piece: unknown): piece is { readonly data: string } =>
+  typeof (piece as { readonly data?: unknown } | undefined)?.data === 'string'
 
 /** What a stream gave, with what a terminal printed in one piece, however it came. */
 const joined = (given: ReadonlyArray<unknown>, more: unknown): ReadonlyArray<unknown> => {
@@ -218,10 +219,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             const client = yield* runtime.connect(step.as ?? 'person', said.heard)
             const stream = (client[step.call] as unknown as (payload: unknown) => Stream.Stream<unknown, unknown>)(payload)
             let given: ReadonlyArray<unknown> = []
-            /** The end of the words waited for, in the last of what it gave. */
+            /** The end of the words waited for, in the last of what it gave: of what it printed, or of an event as a whole. */
             const upTo = () => {
-              const at = step.until === undefined ? -1 : dataOf(given.at(-1)).indexOf(step.until)
-              return at === -1 ? undefined : at + (step.until?.length ?? 0)
+              const last = given.at(-1)
+              if (step.until === undefined || last === undefined) return undefined
+              const at = (isData(last) ? last.data : JSON.stringify(last)).indexOf(step.until)
+              return at === -1 ? undefined : at + step.until.length
             }
             const listening = Stream.runForEachWhile(stream, (one) =>
               Effect.sync(() => {
@@ -231,7 +234,11 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             )
             yield* Effect.exit(Effect.timeout(listening, UNTIL))
             const end = upTo()
-            if (end !== undefined) return { answer: [...given.slice(0, -1), { _tag: 'Data', data: dataOf(given.at(-1)).slice(0, end) }] }
+            const last = given.at(-1)
+            if (end !== undefined && isData(last))
+              return { answer: [...given.slice(0, -1), { _tag: 'Data', data: last.data.slice(0, end) }] }
+            // Which events came before the one waited for goes by when it was asked.
+            if (end !== undefined) return { answer: [last] }
             const ended = said.answer()
             if (ended === undefined || ('answer' in ended && step.until !== undefined))
               return yield* Effect.fail(new Error(`${scenario.name}: ${step.call} never said ${step.until}: ${JSON.stringify(given)}`))
@@ -338,7 +345,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const before = scenario.leftAtWork === true ? readTables(home.profile) : {}
       const caughtUp = Object.fromEntries(Object.entries(before).filter(([name]) => CATCH_UP.has(name)))
       yield* runtime.stop
-      if (scenario.leftAtWork !== true) yield* Effect.sync(() => played(turns))
+      // Left at work, a role may have turns it never came to, or be prompted past its last: what was played went as written.
+      const wrong = turns.wrong.filter((one) => !one.includes('was prompted after its last scripted turn'))
+      const asLeft = { ...turns, coordinator: [], lead: [], reviewer: [], helper: [], wrong }
+      yield* Effect.sync(() => played(scenario.leftAtWork === true ? asLeft : turns))
       return {
         program: program.name,
         root: home.root,

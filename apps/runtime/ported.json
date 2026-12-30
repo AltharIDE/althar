@@ -1745,8 +1745,7 @@
       "rust": ["apps/runtime/crates/kit/src/machine/at_once.rs"]
     },
     "packages/runtime/tests/workflow/plans/draftHold.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "A Hold for a draft it never had is turned down as there; no turn drafts here, so everything of a draft under way comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/waiting.ts"]
     },
     "packages/runtime/tests/workflow/reviews/fastLane.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/workflow/tests/model_moves.rs"],
@@ -1993,7 +1992,7 @@
     "packages/runtime/tests/coordinator/coordinator.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/tools/mod.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "The project and its notes, its tasks, what can lead one, and a thread and a change read are held; planning, starting and steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
+      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, and tasks planned and started are held; steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
     },
     "packages/runtime/tests/connections/codeHosts/pullRequestStanding.test.ts": {
       "rust": ["apps/runtime/crates/read/src/tools/tasks/vectors.rs"],
@@ -2003,6 +2002,29 @@
       "rust": ["apps/runtime/crates/read/src/tools/tasks/waits/tests.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/upNextWords.json"],
       "owed": "What a task placed on a worker waits for there comes with the workers (R5)."
+    },
+    "packages/runtime/tests/coordinator/askedReviewVectors.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/askedReview.json"]
+    },
+    "packages/runtime/tests/coordinator/coordinatorPlanningEdges.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "What a lead may plan, a plan's blockers, a misspelled preset and quick tasks in the person's checkout are held; artifacts, tracker pages, an issue's parts and a review offered come with those tools (R4)."
+    },
+    "packages/runtime/tests/coordinator/leadsStartTasks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "What it drafts, plans and starts, how many in a turn, and that a call repeated changes nothing, are held; the ten in all, a prototype's attachments and a message to another lead come with message_lead (R4)."
+    },
+    "packages/runtime/tests/workspace/tasks/waits.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/waits.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "What a task may wait for, and what propose_plan says of it, are held; a plan that starts once they merge is workflow's (plans); wait_for_tasks comes with steering (R4)."
+    },
+    "packages/runtime/tests/workflow/reviews/reviewRouting.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "start_task and draft_task refused for a review asked for are held; review_pull_request comes with reviews (R4)."
     },
     "packages/runtime/tests/coordinator/coordinatorTools.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],

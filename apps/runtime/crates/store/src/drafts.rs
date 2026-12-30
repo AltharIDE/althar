@@ -156,6 +156,36 @@ impl Drafts {
         self.drafts.iter_mut().find(|draft| draft.key == key)
     }
 
+    /// Whether there is nothing left of them.
+    pub fn is_over(&self) -> bool {
+        self.drafts.is_empty() && self.calls.is_empty()
+    }
+
+    /// Whether a call is one of those followed.
+    pub fn follows(&self, call_id: &str) -> bool {
+        self.calls.contains_key(call_id)
+    }
+
+    fn of_call(&self, call_id: &str) -> Option<&Draft> {
+        let key = self.calls.get(call_id)?.draft.as_ref()?;
+        self.drafts.iter().find(|draft| draft.key == *key)
+    }
+
+    /// Whether who does a step of the draft a call writes is known already.
+    pub fn is_resolved(&self, call_id: &str, step: Step) -> bool {
+        self.of_call(call_id).is_some_and(|draft| match step {
+            Step::Lead => draft.lead.is_some(),
+            Step::Review => draft.review.is_some(),
+        })
+    }
+
+    /// The task whose plan a call writes; none for a call that writes none.
+    pub fn planned_by(&self, call_id: &str) -> Option<&str> {
+        let call = self.calls.get(call_id)?;
+        let plans = call.tool == Followed::ProposePlan;
+        self.of_call(call_id).filter(|_| plans)?.task_id.as_deref()
+    }
+
     /// A call to one of the tools followed began; a draft's call makes a draft of the key given, unique to it: the agent may
     /// give a call of a later turn the same id, and a hold from a window behind, by this draft's key, must never reach that
     /// one's draft.
