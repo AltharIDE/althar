@@ -42,11 +42,11 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
 - **`$last.said`, `$last.asked` and `$last.plan`** are the item of the message said last, the first thing still asked of the person and the plan made last, read from the store before each step: no answer names them.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
-- **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work.
+- **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work. A scenario that ends so says `leftAtWork: true`.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.
 - **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
-- **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time.
+- **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time. Of a scenario that leaves an agent at work, what search and the board keep is read before the runtime stops, as either may still be catching up with what the stop changed.
 
 ## What is compared
 
-What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason: where it is, or `receipts`, what one keeps receipts of asking outside Althar and the other doesn't, or `observed`, what one observes for itself and the other doesn't.
+What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason: where it is, or `receipts`, what one keeps receipts of asking outside Althar and the other doesn't, or `observed`, what one observes for itself and the other doesn't, or `owed`, a kind of follow-up one doesn't do all of yet.

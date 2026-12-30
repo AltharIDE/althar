@@ -15,6 +15,7 @@ pub(crate) mod links;
 mod local;
 pub mod on_board;
 pub(crate) mod on_git;
+mod on_it;
 mod parts;
 mod pictures;
 mod pull_page;

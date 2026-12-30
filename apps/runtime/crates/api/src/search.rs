@@ -31,7 +31,7 @@ pub async fn get_search_documents(
         }
         Some(typed) => {
             let found = queries.read(Lane::Background, move |connection, reading| {
-                documents::find(connection, reading.clock.now_millis(), typed)
+                documents::find(connection, reading, typed)
             });
             found.await
         }

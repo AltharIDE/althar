@@ -2,7 +2,7 @@
 //! full-text index: the tasks holding every word typed, each as the start of a word, best first by bm25 with the title
 //! counting most, recent first among equals; in one project, or in every one still in the window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use althar_kit::js::{date_parse, is_space, trim};
@@ -100,6 +100,25 @@ struct Found {
     marked: [Option<String>; 4],
 }
 
+/// What tasks' phases are worked out as of: the moment, and the tasks an agent is at a turn on.
+pub(crate) struct AsOf {
+    now: i64,
+    working: HashSet<String>,
+}
+
+impl AsOf {
+    pub fn read(reading: &Reading) -> Self {
+        let sessions = reading.minding.now().sessions().into_iter();
+        Self {
+            now: reading.clock.now_millis(),
+            working: sessions
+                .filter(|on| on.in_turn)
+                .map(|on| on.agent.task_id)
+                .collect(),
+        }
+    }
+}
+
 /// What a found task's phase is worked out from (`phaseRead`).
 pub(crate) struct Standing {
     pub state: String,
@@ -133,9 +152,9 @@ impl Standing {
     }
 
     /// Where it stands, as its card's phase is worked out, from the store alone (`phaseOf`): what git would add isn't read
-    /// for a search. No agent works in this runtime, so none is at a turn on it.
-    pub fn phase(&self, now: i64) -> TaskPhase {
-        let phase = self.ready_or_not(now);
+    /// for a search.
+    pub fn phase(&self, task_id: &str, at: &AsOf) -> TaskPhase {
+        let phase = self.ready_or_not(task_id, at);
         // Finished and kept for later by the person, as its card says.
         if phase == TaskPhase::Ready && self.kept {
             return TaskPhase::Kept;
@@ -143,7 +162,7 @@ impl Standing {
         phase
     }
 
-    fn ready_or_not(&self, now: i64) -> TaskPhase {
+    fn ready_or_not(&self, task_id: &str, at: &AsOf) -> TaskPhase {
         if self.state == "abandoned" {
             return TaskPhase::Settled;
         }
@@ -157,8 +176,11 @@ impl Standing {
         if self.waiting > 0 {
             return TaskPhase::Waiting;
         }
+        if at.working.contains(task_id) {
+            return TaskPhase::Running;
+        }
         // Drafted with no plan yet, within its moment and not after the turn that made it ended: off the board, as its card is.
-        let drafting = date_parse(&self.created_at).is_some_and(|made| now - made < DRAFTING_MS);
+        let drafting = date_parse(&self.created_at).is_some_and(|made| at.now - made < DRAFTING_MS);
         if self.state == "draft"
             && self.run_state.is_none()
             && drafting
@@ -206,10 +228,10 @@ pub fn tasks(
         Some(typed) => best(connection, typed, project_id, limit)?,
     };
     let mut found = read(connection, typed.as_deref(), &ranked)?;
-    let now = reading.clock.now_millis();
+    let at = AsOf::read(reading);
     let found = ranked.iter().filter_map(|id| found.remove(id));
     Ok(FoundTasks {
-        tasks: found.map(|task| shown(text, task, now)).collect(),
+        tasks: found.map(|task| shown(text, task, &at)).collect(),
         extra: Default::default(),
     })
 }
@@ -303,13 +325,13 @@ fn read(
 }
 
 /// A found task as a search shows it, and what matched beside its title.
-fn shown(typed: &str, task: Found, now: i64) -> FoundTask {
+fn shown(typed: &str, task: Found, at: &AsOf) -> FoundTask {
     // Not where its title holds every word typed already: its branch, named after it, would only say it again.
     let matched = Some(())
         .filter(|()| !in_title(typed, &task.title))
         .and_then(|()| matched(&task.marked, task.pull_request.as_deref()));
     FoundTask {
-        phase: task.standing.phase(now),
+        phase: task.standing.phase(&task.task_id, at),
         state: task.standing.state,
         task_id: task.task_id,
         thread_id: task.thread_id,

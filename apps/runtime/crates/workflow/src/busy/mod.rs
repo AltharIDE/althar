@@ -68,6 +68,11 @@ pub struct Now {
 /// Starts what waited, once it has its place: held until what is let go of here is dropped, by when it counts by itself, or
 /// has stopped waiting another way.
 pub trait Starts: Send + Sync {
+    /// Whether it can start this one: one nobody can yet stays where it is, and stands before nothing.
+    fn takes(&self, _waiter: &Waiter) -> bool {
+        true
+    }
+
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>>;
 }
 
@@ -89,9 +94,9 @@ impl Starters {
         }
     }
 
-    /// Whether something of the kind can be started: a turn always, by its session.
-    fn starts(&self, waits: Waits) -> bool {
-        self.of(waits).is_none_or(|one| one.get().is_some())
+    /// Whether something that waits can be started: a turn always, by its session.
+    fn starts(&self, waiter: &Waiter) -> bool {
+        (self.of(waiter.waits)).is_none_or(|one| one.get().is_some_and(|one| one.takes(waiter)))
     }
 }
 
@@ -141,6 +146,12 @@ impl Busy {
     /// Looks at the queue again: a place may have freed, or something waits.
     pub fn wake(&self) {
         self.0.mind.wake();
+    }
+
+    /// Gives no place from here on, as Althar quits: what its agents free as they stop is nobody's, and what waits stays as it
+    /// stands, for the next launch to start.
+    pub fn closes(&self) {
+        self.0.mind.closes();
     }
 
     /// Follows what frees a place and looks at the queue, from now on: the launch is up, and what a restart stopped waits

@@ -38,6 +38,14 @@ pub enum Moved {
     },
 }
 
+/// What keeps a task in a checkout it is to leave.
+pub(super) enum Stays {
+    /// Changes not committed there, which are the person's.
+    Changes,
+    /// Files git doesn't track there, which it would write over.
+    Overwrites(Vec<String>),
+}
+
 /// The person's word to switch their checkout off a branch of their own, for the checkout as it was when they were asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveConsent {
@@ -557,7 +565,6 @@ impl Local {
 
     /// Moves one folder out of the checkout; what holds it, where something does.
     async fn out_of_checkout(&self, spot: &Spot, on_it: bool) -> Result<Option<Moved>, ActError> {
-        let returns_to = self.returns_to_of(spot).await;
         // What the task made in the checkout and didn't commit goes with it, committed on its branch: untracked files never
         // hold a move, and the task's own aren't left behind.
         let made = if on_it {
@@ -568,22 +575,33 @@ impl Local {
         if !made.is_empty() {
             self.commit_made(spot, &made).await?;
         }
+        let why = match self.leaves_checkout(spot, &made).await? {
+            None => return Ok(None),
+            Some(Stays::Changes) => {
+                "Moves to a worktree once the checkout’s changes are committed.".to_owned()
+            }
+            Some(Stays::Overwrites(files)) => format!(
+                "Moves to a worktree once {}, which git doesn’t track, {} moved or removed.",
+                listed(&files),
+                has(&files)
+            ),
+        };
+        self.waits(spot, To::Worktree, why).await.map(Some)
+    }
+
+    /// Moves one folder out of its checkout, which goes back to what it was on, to a worktree on the task's branch, with what
+    /// it `made`, committed there by now; or what keeps it in the checkout, nothing changed.
+    pub(super) async fn leaves_checkout(
+        &self,
+        spot: &Spot,
+        made: &[String],
+    ) -> Result<Option<Stays>, ActError> {
+        let returns_to = self.returns_to_of(spot).await;
         // Changed since it was read, as by an agent still writing there: git refuses the switch, and the move waits.
         let gave = give_back(&self.git, &spot.repository, &spot.branch, &returns_to).await;
         let gave = match gave.unwrap_or(GaveBack::Changes(Vec::new())) {
-            GaveBack::Changes(_) => {
-                let why = "Moves to a worktree once the checkout’s changes are committed.";
-                let waits = self.waits(spot, To::Worktree, why.to_owned()).await;
-                return waits.map(Some);
-            }
-            GaveBack::Overwrites(files) => {
-                let why = format!(
-                    "Moves to a worktree once {}, which git doesn’t track, {} moved or removed.",
-                    listed(&files),
-                    has(&files)
-                );
-                return self.waits(spot, To::Worktree, why).await.map(Some);
-            }
+            GaveBack::Changes(_) => return Ok(Some(Stays::Changes)),
+            GaveBack::Overwrites(files) => return Ok(Some(Stays::Overwrites(files))),
             GaveBack::Back => "back",
             GaveBack::Moved => "moved",
         };
@@ -610,8 +628,8 @@ impl Local {
         } else {
             format!(
                 " {}, which it made in your checkout and hadn’t committed, {} committed on {} and came with it.",
-                listed(&made),
-                has(&made),
+                listed(made),
+                has(made),
                 spot.branch
             )
         };

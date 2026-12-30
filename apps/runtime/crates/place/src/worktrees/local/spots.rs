@@ -194,6 +194,17 @@ pub fn holding(
     )
 }
 
+/// The tasks here that hold a checkout, taken and not given back.
+pub fn tasks_holding(connection: &Connection, device_id: &str) -> Result<Vec<String>, ReadError> {
+    rows(
+        connection,
+        "SELECT DISTINCT task_id FROM folders
+        WHERE device_id = ?1 AND kind = 'checkout' AND state = 'ready' AND returned_at IS NULL",
+        [device_id],
+        |row| row.get(0),
+    )
+}
+
 /// Checkouts settled tasks still hold, a removed project's tasks too, to give back: as they settle, or whose changes kept
 /// them on their task's branch.
 pub fn settled_holding(connection: &Connection, device_id: &str) -> Result<Vec<Spot>, ReadError> {

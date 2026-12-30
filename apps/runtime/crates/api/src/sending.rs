@@ -2,16 +2,17 @@
 //! message with its images, its files and its comments on a canvas, accepted in its place in the thread's line, and one
 //! taken back while it waits; and what they say to the agent they hand a thread to (`SwitchAgent`, api/models.ts).
 //!
-//! So far to a project's coordinator, which it starts where none runs. What is said to a task's agents is refused before
-//! anything of it is kept, as nothing here follows what comes of their turns yet.
+//! What is said to a project's coordinator starts it where none runs; a task kept for later is back as it is written to.
+//! What is said to a task's reviewers and helpers is refused before anything of it is kept, as none of them run here yet.
 
 use althar_record::json::{Json, sha256_hex};
-use althar_record::{Envelope, fields};
+use althar_record::{Cause, Envelope, fields};
 use althar_rt_sessions::input::files::{InputFile, SentFile as File};
 use althar_rt_sessions::input::images::{
     ImageSource, InputImage, SentImage as Picture, keep_images,
 };
 use althar_rt_sessions::sessions::Asked;
+use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
 use althar_rt_sessions::sessions::switching::Switch;
 use althar_rt_sessions::state::prompt::Disposition;
@@ -136,12 +137,44 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
         canvas_comments: given.canvas_comments.as_deref().unwrap_or_default(),
     };
     let message = words.said(&asked, asked.command_id.clone()).await;
-    let said = (services.coordinator).say(message.map_err(asked.failed())?);
-    let said = said.await;
+    let by = asked.cause();
+    let said = say(services, by, message.map_err(asked.failed())?).await;
     said.map_err(session_failed(services, asked.caller.rules.tag))?;
     // Links in what the person said unfurl on their message, without holding up the reply.
     services.connections.unfurl_input(&asked.command_id);
     Ok(())
+}
+
+/// Says it to whom the thread is with.
+async fn say(services: &Services, by: Cause, message: Message) -> Result<(), SessionError> {
+    let with = threads_with(services, &message.thread_id).await?;
+    match with {
+        Some((kind, _)) if kind == "coordinator" => services.coordinator.say(message).await,
+        // Written to again, a task kept for later is back: what its lead does next ends in Needs you.
+        Some((_, Some(task_id))) => {
+            let sent = async { Ok(services.sessions.send(message).await.map(drop)?) };
+            (services.checkouts.course())
+                .written_to(by, &task_id, sent)
+                .await
+        }
+        _ => Ok(services.sessions.send(message).await.map(drop)?),
+    }
+}
+
+/// A thread's kind, and the task it is the lead's of.
+async fn threads_with(
+    services: &Services,
+    thread_id: &str,
+) -> Result<Option<(String, Option<String>)>, ActError> {
+    let id = thread_id.to_owned();
+    let read = services
+        .queries
+        .read(Lane::Interactive, move |connection, _| {
+            let sql =
+                "SELECT kind, CASE WHEN kind = 'task' THEN task_id END FROM threads WHERE id = ?1";
+            first(connection, sql, [&id], |row| Ok((row.get(0)?, row.get(1)?)))
+        });
+    Ok(read.await?)
 }
 
 /// What the person says to a thread, as a call has it.
@@ -240,7 +273,19 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
         by_person: sender(&asked.caller.identity).is_the_person(),
         ..Switch::default()
     });
-    let session = switched.await;
+    let with = match &said_by {
+        Some(_) => threads_with(services, thread_id).await,
+        None => Ok(None),
+    };
+    // Written to again with the switch, a task kept for later is back, as when it is sent on its own.
+    let session = match with.map_err(asked.failed())? {
+        Some((_, Some(task_id))) => {
+            let course = services.checkouts.course();
+            let by = asked.cause();
+            course.written_to(by, &task_id, switched).await
+        }
+        _ => switched.await,
+    };
     let session = session.map_err(session_failed(services, asked.caller.rules.tag))?;
     if let Some(command_id) = said_by {
         services.connections.unfurl_input(&command_id);

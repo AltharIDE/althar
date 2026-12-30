@@ -1103,6 +1103,14 @@ export class Runs extends Context.Service<
           yield* touchCard(run.taskId)
         })
 
+      /** How an attempt stands. */
+      type Stands = { readonly state: string; readonly holdReason: string | null }
+
+      /** A step whose agent is at work, or about to be: starting, or its folder looked at again while it waits for its checkout. */
+      const isAtWork = (now: Stands | undefined) =>
+        now !== undefined &&
+        (now.state === 'admitted' || now.state === 'running' || (now.state === 'held' && now.holdReason === 'checkout'))
+
       /**
        * A step needs the person (docs/architecture/05): its attempt waits on
        * them, and a call in the task says why. A run has one such call open at
@@ -1161,21 +1169,20 @@ export class Runs extends Context.Service<
                 SELECT id FROM attention_requests WHERE task_id = ${run.taskId} AND kind = 'stuck' AND state = 'open'`
               if (open !== undefined) return false
               // A run its task's stop suspended, or a step it cut short, asks nothing of the person: they stopped it.
-              const [now] = yield* sql<{ attempt: string | null }>`
-                SELECT (SELECT state FROM node_attempts WHERE id = ${attempt?.id ?? ''}) AS attempt`
-              if (!(yield* going(run)) || now?.attempt === 'cancelled') return false
+              const [now] = yield* sql<Stands>`SELECT state, hold_reason FROM node_attempts WHERE id = ${attempt?.id ?? ''}`
+              if (!(yield* going(run)) || now?.state === 'cancelled') return false
               // A local cause is asked about only for a step still at work: the second look into one failure finds it
               // held on another task's call, or asked about, already.
-              if (info.why === 'local_cause' && attempt !== null && now?.attempt !== 'running') return false
+              if (info.why === 'local_cause' && attempt !== null && !isAtWork(now)) return false
               if (attempt !== null) {
                 // One that couldn't start, failed at work, or was held for a limit and whose handover didn't go through, waits
                 // on the person; one the hand-over ended, as a review's or publishing's, waits again as when the person's
                 // answer fails to carry on, unless another attempt took its place: then there is nothing to ask about it.
                 // One that ended otherwise meanwhile moved on.
                 const revision =
-                  now?.attempt === 'failed'
+                  now?.state === 'failed'
                     ? yield* reopenAttempt(attempt.id, 'Runs.stuckAsked')
-                    : ['admitted', 'running', 'held', 'waiting_attention'].includes(now?.attempt ?? '')
+                    : ['admitted', 'running', 'held', 'waiting_attention'].includes(now?.state ?? '')
                       ? yield* moveAttempt(attempt.id, { to: 'waiting_attention', set: { holdReason: null }, by: 'Runs.stuckAsked' })
                       : undefined
                 if (revision === undefined) return false
@@ -1252,8 +1259,8 @@ export class Runs extends Context.Service<
             Effect.gen(function* () {
               // Only a step still at work: both the agent's warning and its turn's end look into one failure, and the
               // second to see it finds the step held already, or gone on.
-              const [now] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attemptId}`
-              if (now?.state !== 'running' || !(yield* going(run))) return false
+              const [now] = yield* sql<Stands>`SELECT state, hold_reason FROM node_attempts WHERE id = ${attemptId}`
+              if (!isAtWork(now) || !(yield* going(run))) return false
               const revision = yield* moveAttempt(attemptId, {
                 to: 'held',
                 set: {
@@ -2883,6 +2890,7 @@ export class Runs extends Context.Service<
         lookAtTowards,
         moving,
         place,
+        placeAgain,
         placeFirst,
         towardWakes,
         workToward,
@@ -3176,6 +3184,7 @@ export class Runs extends Context.Service<
         modelOnStep,
         openToSettle,
         outOfUsage,
+        placeAgain: (run, attemptId) => provide(placeAgain(run, attemptId)),
         provide,
         questions,
         quietly,

@@ -5,6 +5,7 @@ use althar_domain::kinds;
 use althar_record::json::{Json, sha256_hex};
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, fields, set};
+use althar_rt_place::agents::accounts::limits::Choice;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
@@ -21,13 +22,18 @@ pub struct Run {
     pub project: String,
     pub task: String,
     pub thread: String,
+    /// Its plan's parameters, as they were when it was read.
+    pub parameters: String,
+    /// The plan it was made from.
+    pub plan: Option<String>,
 }
 
 /// The run a task is on now.
 pub fn current_run(connection: &Connection, task_id: &str) -> Result<Option<Run>, ReadError> {
     first(
         connection,
-        "SELECT r.id AS run_id, a.id AS run_attempt_id, e.id AS execution_id, r.project_id, r.task_id, t.id AS thread_id
+        "SELECT r.id AS run_id, a.id AS run_attempt_id, e.id AS execution_id, r.project_id, r.task_id, t.id AS thread_id, r.parameters,
+              r.plan_id
             FROM runs r
             JOIN run_attempts a ON a.run_id = r.id AND a.state = 'active'
             JOIN workflow_executions e ON e.run_id = r.id
@@ -43,6 +49,8 @@ pub fn current_run(connection: &Connection, task_id: &str) -> Result<Option<Run>
                 project: row.get(3)?,
                 task: row.get(4)?,
                 thread: row.get(5)?,
+                parameters: row.get(6)?,
+                plan: row.get(7)?,
             })
         },
     )
@@ -59,6 +67,83 @@ impl Run {
             |_| Ok(()),
         )?;
         Ok(going.is_some())
+    }
+
+    /// Whether it works Local, in its repositories' own checkouts, as its plan said when it was read.
+    pub fn is_local(&self) -> bool {
+        let plan = Json::parse(&self.parameters).ok();
+        plan.is_some_and(|plan| plan.text_of("worksIn") == Some("checkout"))
+    }
+
+    /// Its plan's steps and its ending, as it was read.
+    pub fn steps(&self) -> Result<Steps, ReadError> {
+        Steps::of(&self.parameters)
+    }
+}
+
+/// A step a plan names an agent for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planned {
+    pub agent_id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl Planned {
+    /// A plan's step as it is kept; none where it names no agent.
+    pub fn of(step: &Json) -> Option<Self> {
+        let text = |name: &str| step.text_of(name).map(str::to_owned);
+        Some(Self {
+            agent_id: text("agentId")?,
+            model: text("model"),
+            effort: text("effort"),
+        })
+    }
+
+    pub fn choice(&self) -> Choice<'_> {
+        Choice {
+            agent_id: &self.agent_id,
+            model: self.model.as_deref(),
+        }
+    }
+}
+
+/// What a run goes by of its plan's parameters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Steps {
+    pub implement: Option<Planned>,
+    /// None where it is skipped.
+    pub review: Option<Planned>,
+    /// The review's step, as its node keeps it.
+    pub review_config: Option<Json>,
+    /// How the plan ends, where it says.
+    pub end: Option<String>,
+    /// Nothing of it leaves this computer when it is done.
+    pub here: bool,
+    /// It is made to publish what the task has, and nothing else.
+    pub publishes: bool,
+    /// It is a Ship's.
+    pub ships: bool,
+}
+
+impl Steps {
+    pub fn of(parameters: &str) -> Result<Self, ReadError> {
+        let plan = Json::parse(parameters)
+            .map_err(|error| ReadError::unreadable("a run’s parameters", error))?;
+        let steps = steps_of(&plan);
+        let is = |name: &str| plan.get(name) == Some(&Json::Bool(true));
+        let review_config = (steps.iter())
+            .find(|step| step.text_of("key") == Some("review") && !is_skipped(step))
+            .cloned();
+        Ok(Self {
+            implement: implement_of(&steps).and_then(Planned::of),
+            review: review_config.as_ref().and_then(Planned::of),
+            review_config,
+            end: plan.text_of("end").map(str::to_owned),
+            here: is("here"),
+            publishes: is("publishes"),
+            ships: plan.get("ships").is_some(),
+        })
     }
 }
 

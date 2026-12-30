@@ -1,8 +1,14 @@
 //! A turn's place (waitingTurns.test.ts, turnsKept.test.ts and busy.test.ts there).
 
+use std::panic::Location;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use althar_record::Writing;
+use althar_rt_store::ActError;
 use althar_rt_store::live::{LeftShown, LiveEvent};
 
-use crate::stage::{Stage, session, task, thread};
+use crate::stage::{Stage, session, stopped, task, thread};
 
 #[tokio::test]
 async fn a_turn_althar_asks_for_waits_and_is_told_as_there_is_a_place() {
@@ -124,4 +130,92 @@ async fn a_server_that_sits_idle_takes_no_place() {
     stage.home.background.settled().await;
     assert_eq!(stage.started(), [task(3)]);
     assert_eq!(session(2).len(), 37);
+}
+
+/// Waits until something is so, which another thread makes so.
+#[track_caller]
+fn until(so: impl Fn() -> bool) -> impl Future<Output = ()> {
+    let from = Location::caller();
+    async move {
+        let began = Instant::now();
+        while !so() {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "not so at {from}"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+/// A stage with room for one, whose second task's lead waits to give a turn, the place just freed.
+async fn waits_with_room() -> Stage {
+    let stage = Stage::of(1).await;
+    stage.at_work(1);
+    stage.at_work(2);
+    stage.step_done(2);
+    stage.on(2, |session| session.in_turn = false);
+    assert!(stage.asks(2, false).await.is_none());
+    stage.step_done(1);
+    stage.on(1, |session| session.in_turn = false);
+    stage
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_stopped_as_it_is_given_its_place_gives_it_back() {
+    let stage = waits_with_room().await;
+    stage.end_is_owed(2);
+    // The write that says it waits no more is held up, its place decided on already.
+    let (writes, held) = mpsc::channel::<()>();
+    let holds = (stage.home.ledger).write(None, move |_: &Writing<'_>| {
+        let _ = held.recv();
+        Ok::<_, ActError>(())
+    });
+    let stopped_meanwhile = async {
+        stage.busy.wake();
+        until(|| stage.busy() == 1).await;
+        stage.stops(2);
+        until(|| stage.busy() == 0).await;
+        drop(writes);
+    };
+    let (holds, ()) = tokio::join!(holds, stopped_meanwhile);
+    holds.unwrap();
+    stage.home.background.settled().await;
+    let waiting = "SELECT id FROM threads WHERE waits_for_place IS NOT NULL";
+    assert!(stage.column::<String>(waiting).is_empty());
+    assert!(stage.stand.started.lock().unwrap().is_empty());
+    // It is another's now.
+    stage.waits(3);
+    stage.look().await;
+    assert_eq!(stage.started(), [task(3)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_stopped_while_the_queue_is_looked_at_is_not_started_again() {
+    let stage = waits_with_room().await;
+    // The look is held once it has read what waits, as it asks who is at work.
+    let (seen, looks) = mpsc::channel::<()>();
+    let (goes, held) = mpsc::channel::<()>();
+    let mut asks = 0;
+    *stage.stand.asked.lock().unwrap() = Some(Box::new(move || {
+        asks += 1;
+        if asks == 2 {
+            let _ = seen.send(());
+            let _ = held.recv();
+        }
+    }));
+    stage.busy.wake();
+    tokio::task::block_in_place(|| looks.recv()).unwrap();
+    stage.ends.unowed(&stopped(2));
+    let waiting = "SELECT id FROM threads WHERE waits_for_place IS NOT NULL";
+    until(|| stage.column::<String>(waiting).is_empty()).await;
+    drop(goes);
+    stage.home.background.settled().await;
+    *stage.stand.asked.lock().unwrap() = None;
+    stage.gone(2);
+    assert!(stage.stand.started.lock().unwrap().is_empty());
+    assert!(stage.stand.woken.lock().unwrap().is_empty());
+    stage.waits(3);
+    stage.look().await;
+    assert_eq!(stage.started(), [task(3)]);
 }

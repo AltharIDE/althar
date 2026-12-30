@@ -19,7 +19,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use self::at_work::Holder;
-use self::minding::{Capacity, Minding};
+use self::minding::{Capacity, Minding, Session};
 
 /// The setting that says how many, where the person did.
 const KEY: &str = "agents_at_once";
@@ -50,6 +50,8 @@ pub struct Places {
     pub capacity: Capacity,
     pub online: bool,
     pub asides: HashSet<String>,
+    /// The sessions on tasks' threads.
+    pub sessions: Vec<Session>,
     minding: Minding,
 }
 
@@ -64,8 +66,10 @@ impl Places {
         let minds = minding.now();
         let asides = at_work::asides(connection)?;
         let configured = configured(connection, machine)?;
+        let (holders, sessions) = at_work::holders(connection, minds, &on_their_way, &asides)?;
         Ok(Self {
-            holders: at_work::holders(connection, minds, &on_their_way, &asides)?,
+            holders,
+            sessions,
             capacity: minds.capacity(configured),
             configured,
             online: minds.is_online(),
@@ -114,7 +118,7 @@ pub fn queued(
     if places.working().contains(task_id) {
         return Ok(None);
     }
-    let sessions = places.minding.now().sessions();
+    let sessions = &places.sessions;
     let mut holders = Vec::with_capacity(places.holders.len());
     for holder in &places.holders {
         let agent = &holder.agent;

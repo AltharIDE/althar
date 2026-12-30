@@ -16,8 +16,8 @@ SELECT p.id, p.name, p.slug, p.ink,
         (SELECT count(*) FROM tasks k
           WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned')
             AND (k.id IN (SELECT h.task_id FROM provider_sessions s JOIN threads h ON h.id = s.thread_id
-                WHERE s.id IN (SELECT value FROM json_each('[]')) AND s.state <> 'waiting_approval')
-              OR k.id IN (SELECT value FROM json_each('[]'))
+                WHERE s.id IN (SELECT value FROM json_each(?3)) AND s.state <> 'waiting_approval')
+              OR k.id IN (SELECT value FROM json_each(?4))
               OR EXISTS (SELECT 1 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
                 JOIN node_attempts a ON a.node_id = n.id
                 WHERE r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AND r.state = 'running'

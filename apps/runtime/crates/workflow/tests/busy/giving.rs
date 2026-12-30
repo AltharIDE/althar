@@ -4,6 +4,8 @@ use althar_kit::machine::pressure::MemoryLevel;
 use althar_rt_read::standing::line::queue::Order;
 use althar_rt_workflow::busy::{Entering, Follows};
 
+use std::sync::atomic::Ordering;
+
 use crate::stage::{Stage, task};
 
 const SMALL: &str = r#"{"steps":[{"key":"implement","effort":"low","skipped":false}]}"#;
@@ -35,6 +37,43 @@ async fn what_the_person_did_starts_though_every_place_is_taken() {
     stage.waits_as(3, "resume", "{}");
     stage.look().await;
     assert_eq!(stage.started(), [task(3)]);
+}
+
+#[tokio::test]
+async fn one_nobody_can_start_yet_is_given_no_place_and_stands_before_nothing() {
+    let stage = Stage::of(1).await;
+    stage.steps.only_first.store(true, Ordering::Relaxed);
+    stage.waits_as(1, "answered", "{}");
+    stage.waits(2);
+    // Settles: one given its place only to be left where it was would be given it again for ever.
+    stage.look().await;
+    assert_eq!(stage.started(), [task(2)]);
+    stage.let_go().await;
+    stage.step_done(2);
+    stage.look().await;
+    assert!(stage.started().is_empty());
+    // Nor does new work stand behind it.
+    let busy = stage.busy.clone();
+    let place = (stage.home.ledger).write(None, move |writing| {
+        busy.enter(writing, &Entering::first(&task(3)))
+    });
+    let place = place.await.unwrap();
+    assert!(place.is_some());
+}
+
+#[tokio::test]
+async fn as_althar_quits_nothing_is_given_what_its_agents_free() {
+    let stage = Stage::of(1).await;
+    stage.at_work(1);
+    stage.waits(2);
+    stage.waits_as(3, "resume", "{}");
+    stage.busy.closes();
+    stage.stops(1);
+    stage.step_done(1);
+    stage.look().await;
+    assert!(stage.started().is_empty());
+    let held = "SELECT id FROM node_attempts WHERE state = 'held'";
+    assert_eq!(stage.column::<String>(held).len(), 2);
 }
 
 #[tokio::test]

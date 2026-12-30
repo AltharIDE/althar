@@ -47,10 +47,10 @@ impl Busy {
     /// is to be written so. What is held is let go of as the transaction fails, too.
     pub fn enter(&self, writing: &Writing<'_>, asked: &Entering) -> Result<Option<Hold>, ActError> {
         let mind = &self.0.mind;
-        if !mind.gives {
+        let _deciding = mind.decide();
+        if !mind.gives() {
             return Ok(None);
         }
-        let _deciding = mind.decide();
         let agent = Agent {
             task_id: asked.task_id.clone(),
             review: asked.review,
@@ -72,7 +72,7 @@ impl Busy {
                 return Ok(true);
             }
             let mut waiting = queue::waiters(connection, &**mind, None)?;
-            waiting.retain(|one| one.agent != agent);
+            waiting.retain(|one| one.agent != agent && inner.starters.starts(one));
             let ground = Ground {
                 connection,
                 places: &places,

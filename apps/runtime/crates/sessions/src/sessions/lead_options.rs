@@ -9,9 +9,9 @@ use althar_record::{fields, set};
 use althar_rt_store::items::add_item;
 use althar_rt_store::{ActError, content};
 
-use super::Core;
 use super::running::Running;
 use super::start_words::agent_said;
+use super::{Core, Sessions};
 use crate::lead_choice::LeadChoice;
 use crate::state::options::{model_named, option_value};
 
@@ -42,6 +42,23 @@ impl Setting {
 impl Drop for Setting {
     fn drop(&mut self) {
         self.0.now().setting_lead = false;
+    }
+}
+
+impl Sessions {
+    /// Sets the agent running on a thread to a model, as a step on it asks for: whether it took it. What it is on then is what
+    /// the agent says it took, which may not be what was asked for.
+    pub async fn set_model(&self, thread_id: &str, model: &str) -> bool {
+        let Some(running) = self.0.on(thread_id) else {
+            return false;
+        };
+        let _choosing = running.lead_lock.lock().await;
+        let _setting = Setting::of(&running);
+        let set = self.0.set_model(&running, model).await;
+        if let Err(unset) = &set {
+            tracing::warn!(?unset, "An agent wouldn’t move to its step’s model");
+        }
+        set.is_ok()
     }
 }
 

@@ -1,6 +1,9 @@
 //! Try again: what a failed turn said goes again, once, and what the person said in it only at their own word; and a thread
 //! whose agent went, or never started, gets one.
 
+use std::sync::Arc;
+
+use althar_kit::background::Latch;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::live::TurnStopper;
 use futures_util::future::join;
@@ -147,4 +150,41 @@ async fn a_start_that_failed_is_made_again_on_what_it_was_started_on() {
     until("its turn", || runtime.script.played().prompts.len() == 1).await;
     let on = "SELECT agent_id, effort FROM provider_sessions";
     assert_eq!(runtime.rows(on), r#"[["codex","high"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_said_as_a_start_fails_and_as_it_is_made_again_go_once_with_one_brief() {
+    let runtime = Runtime::start().await;
+    let (agents, sessions) = (&runtime.now.agents, runtime.sessions());
+    runtime.say("Before it starts.").await;
+    agents.says(|says| says.instead = Some(("/nowhere/agent".to_owned(), Vec::new())));
+    sessions.start(asked("codex")).await.unwrap_err();
+    runtime.say("Before it starts again.").await;
+    let held = Arc::new(Latch::default());
+    agents.says(|says| (says.instead, says.held) = (None, Some(held.clone())));
+    for _ in 0..3 {
+        runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    }
+    let says = async {
+        let starting = "SELECT state FROM provider_sessions WHERE state = 'starting'";
+        let begun = || runtime.rows(starting).contains("starting");
+        until("it starts again", begun).await;
+        runtime.say("As it starts again.").await;
+        held.open();
+    };
+    let (started, ()) = join(sessions.start(asked("codex")), says).await;
+    started.unwrap();
+    let delivered = || runtime.rows(INPUTS).matches("delivered").count() == 3;
+    until("each is delivered", delivered).await;
+    runtime.turns(1).await;
+    runtime.settled().await;
+    let told = runtime.script.played().prompts.join("\n");
+    for once in [
+        "Before it starts.",
+        "Before it starts again.",
+        "As it starts again.",
+        "Task: Fix the total",
+    ] {
+        assert_eq!(told.matches(once).count(), 1, "{once} in {told}");
+    }
 }

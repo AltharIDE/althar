@@ -1,5 +1,6 @@
 //! A home whose tasks' first steps wait for places, with sessions on their threads as a test says they are.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,11 +12,11 @@ use althar_record::rusqlite::types::FromSql;
 use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_read::standing::line::Agent;
 use althar_rt_read::standing::line::minding::{Minding, Session};
-use althar_rt_read::standing::line::queue::{Waiter, Waits};
+use althar_rt_read::standing::line::queue::{Order, Waiter, Waits};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::PlaceAsked;
 use althar_rt_store::ActError;
-use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::follow_ups::{End, FollowUps, SessionEnd};
 use althar_rt_store::live::{LeftShown, Live, LiveEvent};
 use althar_rt_workflow::busy::agents::{Agents, OnTask};
 use althar_rt_workflow::busy::{self, Busy, Hold, Starts};
@@ -38,16 +39,30 @@ pub fn session(n: u32) -> String {
     format!("sess_{n:032}")
 }
 
+/// The end of a task's session, as the person stops it.
+pub fn stopped(n: u32) -> End {
+    End::SessionEnded(SessionEnd {
+        thread_id: thread(n),
+        session_id: session(n),
+        state: "completed".to_owned(),
+    })
+}
+
 /// The sessions a test has on its tasks' threads.
 #[derive(Default)]
 pub struct Stand {
     on: Mutex<Vec<OnTask>>,
     pub woken: Mutex<Vec<String>>,
     pub started: Mutex<Vec<String>>,
+    /// What is done as the sessions are asked about, by who asks.
+    pub asked: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl Agents for Stand {
     fn on_tasks(&self) -> Vec<OnTask> {
+        if let Some(asked) = &mut *self.asked.lock().unwrap() {
+            asked();
+        }
         self.on.lock().unwrap().clone()
     }
 
@@ -65,9 +80,15 @@ impl Agents for Stand {
 #[derive(Default)]
 pub struct Steps {
     begun: Mutex<Vec<(Waiter, Hold)>>,
+    /// Only a first step can be started.
+    pub only_first: AtomicBool,
 }
 
 impl Starts for Steps {
+    fn takes(&self, waiter: &Waiter) -> bool {
+        waiter.order == Order::New || !self.only_first.load(Ordering::Relaxed)
+    }
+
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {
         self.begun.lock().unwrap().push((waiter, place));
         Box::pin(async { Ok(()) })
@@ -82,6 +103,7 @@ pub struct Stage {
     pub online: Connectivity,
     pub live: Live,
     pub level: Arc<Mutex<MemoryLevel>>,
+    pub ends: FollowUps,
     scope: Scope,
 }
 
@@ -142,6 +164,7 @@ impl Stage {
             "rt_00000000000000000000000000000001".to_owned(),
         );
         busy.begin(&home.background, &scope, &live, &ends);
+        ends.resume().await;
         let stage = Self {
             home,
             busy,
@@ -150,6 +173,7 @@ impl Stage {
             online,
             live,
             level,
+            ends,
             scope,
         };
         stage.home.background.settled().await;
@@ -254,6 +278,31 @@ impl Stage {
     pub fn gone(&self, n: u32) {
         let mut on = self.stand.on.lock().unwrap();
         on.retain(|one| one.session.thread_id != thread(n));
+    }
+
+    /// A task's session is stopped, and what follows from its end begins.
+    pub fn stops(&self, n: u32) {
+        self.gone(n);
+        self.ends.unowed(&stopped(n));
+    }
+
+    /// The end of a task's session, owed in the store what follows from it, as whatever ends one writes it first.
+    pub fn end_is_owed(&self, n: u32) {
+        self.run(&format!(
+            "INSERT INTO provider_sessions (id, project_id, thread_id, agent_id, state, started_at, ended_at)
+               VALUES ('{session}', '{PROJECT}', '{thread}', 'fake', 'completed', '{AT}', '2099-01-01T00:00:00.000Z');
+             INSERT INTO work_items (id, project_id, kind, subject_type, subject_id, state, available_at, claimed_by_instance_id,
+                 lease_expires_at, created_at, updated_at)
+               VALUES ('work_{n:032}', '{PROJECT}', 'session_ended', 'provider_session', '{session}', 'claimed', '{AT}',
+                 'rti_00000000000000000000000000000001', '2099-01-01T00:00:00.000Z', '{AT}', '{AT}');",
+            session = session(n),
+            thread = thread(n),
+        ));
+    }
+
+    /// How many hold a place now.
+    pub fn busy(&self) -> i64 {
+        self.busy.now(&self.home.beside).unwrap().busy
     }
 
     /// Something a session left running.

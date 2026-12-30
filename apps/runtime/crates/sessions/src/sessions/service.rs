@@ -21,6 +21,7 @@ use super::{Core, Parts};
 use crate::input::batches::InputBatches;
 use crate::lead_choice::LeadChoice;
 use crate::never_started::NeverStarted;
+use crate::stand_in::StandIn;
 use crate::state::thread::ThreadContext;
 use crate::turns::steering::Steering;
 
@@ -190,12 +191,22 @@ impl Sessions {
 
     /// Starts a session on a thread: its id. By work of its own, so a caller that gives up never leaves it half started.
     pub async fn start(&self, asked: Asked) -> Result<String, NotStarted> {
+        self.start_standing_in(asked, None).await
+    }
+
+    /// The same, of one that leads only until the lead it stands in for is back.
+    pub async fn start_standing_in(
+        &self,
+        asked: Asked,
+        stands_in: Option<StandIn>,
+    ) -> Result<String, NotStarted> {
         let agent_id = asked.agent_id.clone();
         // Asked for here: a stop that comes before its work has begun calls it off too.
         let (call, since) = self.0.calls.asked(&asked.thread_id);
         let starts = Starts {
             asked,
             since,
+            stands_in,
             ..Starts::default()
         };
         let (core, recorded) = (self.0.clone(), starts.recorded.clone());

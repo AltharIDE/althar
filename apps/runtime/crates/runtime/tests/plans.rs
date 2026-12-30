@@ -5,11 +5,12 @@
 
 mod support;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
-use support::{Window, profile, start, store, until};
+use support::{Window, profile, start, start_with, store, until};
 use tempfile::TempDir;
 
 const AT: &str = "2026-11-01T10:00:00.000Z";
@@ -89,10 +90,40 @@ impl Project {
         ));
     }
 
+    /// The runtime on it, with the computer offline: what starts waits for its place, and no agent is run.
     fn open(&self) -> Window {
         let mut app = start(self.profile.path());
+        app.post(0, json!({ "type": "online", "online": false }));
         app.ready();
         Window::open(app)
+    }
+
+    /// The runtime on it, offline yet, with an OpenCode that never answers: a lead starts for ever. The first won't end as it
+    /// is asked to.
+    fn open_on_an_agent_that_hangs(&self) -> Window {
+        let bin = self.root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let script = format!(
+            "#!/bin/sh\n[ \"$1\" = acp ] || exit 1\ncd '{}'\nif mkdir first; then trap '' TERM HUP INT; else mkdir second; fi
+while true; do sleep 1; done\n",
+            self.root.display()
+        );
+        std::fs::write(bin.join("opencode"), script).unwrap();
+        let runs = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(bin.join("opencode"), runs).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let mut app = start_with(self.profile.path(), &[("PATH", &path)]);
+        app.post(0, json!({ "type": "online", "online": false }));
+        app.ready();
+        Window::open(app)
+    }
+
+    /// How a task's first step stands, and what it is held for.
+    fn step(&self, task: &str) -> (String, Option<String>) {
+        let read = "SELECT a.state, a.hold_reason FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+          JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id WHERE r.task_id = ?1";
+        let row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+        store(&self.root).query_row(read, [task], row).unwrap()
     }
 
     fn stands(&self, number: u32) -> Stands {
@@ -233,6 +264,45 @@ fn the_countdown_starts_the_plans_after_one_that_cant_start_which_waits_before_i
         .collect();
     assert_eq!(crashes, [&json!("Plans.start")]);
     window.stop();
+}
+
+#[test]
+fn quitting_leaves_what_starts_and_what_waits_as_they_stand() {
+    let project = Project::new();
+    let repo = project.root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let mut window = project.open_on_an_agent_that_hangs();
+    let grant = window.call("GrantWorkspaceFolder", json!({ "path": repo }));
+    let grant = grant.unwrap()["grant"].clone();
+    let opened = window.call("OpenProject", json!({ "grant": grant }));
+    let opened = opened.unwrap()["id"].clone();
+    window
+        .call("SetAgentsAtOnce", json!({ "count": 2 }))
+        .unwrap();
+    let steps =
+        json!([{ "key": "implement", "agentId": "opencode", "model": null, "skipped": false }]);
+    let task = |title: &str| json!({ "projectId": opened, "title": title, "steps": steps.clone() });
+    // All wait for a place, and two have the ones there are as Althar is online. One ends well before the other as it quits.
+    let tasks = ["Round the amounts", "Sort the entries", "Name the columns"].map(|title| {
+        let started = window.call("StartTask", task(title)).unwrap();
+        started["id"].as_str().unwrap().to_owned()
+    });
+    window.post(json!({ "type": "online", "online": true }));
+    let second = project.root.join("second");
+    until("started two leads", || second.exists().then_some(()));
+    window.stop();
+    let waits = ("held".to_owned(), Some("machine_busy".to_owned()));
+    let stands = tasks.map(|task| project.step(&task));
+    let starting = ("admitted".to_owned(), None);
+    assert_eq!(stands, [starting.clone(), starting, waits]);
+    let asked: i64 = store(&project.root)
+        .query_row("SELECT count(*) FROM attention_requests", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(asked, 0);
 }
 
 fn git(folder: &Path, args: &[&str]) {

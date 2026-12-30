@@ -28,16 +28,17 @@ pub struct Admitting<'a> {
 /// How a plan's first step stands as its run is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Begun {
-    /// It has its place.
+    /// It has its place, and its lead is on it, or it needs the person.
     Running,
-    /// It waits for one.
+    /// It waits for its place, or for its checkout.
     Waiting,
 }
 
-/// A run as it is made: how its first step stands, and the place that has, held until its agent is started.
+/// A run as it is made, its first step, and the place that has, held until its agent is started; none where it waits for one.
 #[derive(Debug)]
 pub struct Made {
-    pub begun: Begun,
+    pub run: Run,
+    pub attempt: Attempt,
     pub place: Option<Hold>,
 }
 
@@ -196,7 +197,8 @@ impl Admitting<'_> {
             return Ok(None);
         };
         let place = self.busy.enter(writing, &Entering::first(&plan.task))?;
-        let Some(attempt) = self.admit(writing, &run, ("implement", 0), implement)? else {
+        let Some(attempt) = self.admit(writing, &run, ("implement", 0), implement, &fields! {})?
+        else {
             return Ok(None);
         };
         if place.is_none() {
@@ -208,21 +210,22 @@ impl Admitting<'_> {
                 None,
             )?;
         }
-        let begun = match place {
-            Some(_) => Begun::Running,
-            None => Begun::Waiting,
-        };
-        Ok(Some(Made { begun, place }))
+        Ok(Some(Made {
+            run,
+            attempt,
+            place,
+        }))
     }
 
     /// Adds a node for a step, for a round of the review loop, and admits an attempt at it; none where its run isn't going any
-    /// more: nothing new starts on one its task's stop suspended.
+    /// more: nothing new starts on one its task's stop suspended. `input`: what the attempt is given.
     pub fn admit(
         &self,
         writing: &Writing<'_>,
         run: &Run,
         (step, iteration): (&str, i64),
         config: &Json,
+        input: &Json,
     ) -> Result<Option<Attempt>, ActError> {
         let (going, existing): (bool, Option<String>) = writing.read(|connection| {
             let node =
@@ -278,7 +281,7 @@ impl Admitting<'_> {
                 node_id: &node,
                 attempt_number: before.unwrap_or_default() + 1,
                 run_attempt_id: &run.attempt,
-                input: "{}",
+                input: &input.text(),
                 admitted_at: &at,
             },
         )?;

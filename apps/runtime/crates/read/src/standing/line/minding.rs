@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
+use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_store::live::LeftShown;
 use althar_wire::generated::PlacesWhy;
 
@@ -26,6 +27,18 @@ pub struct Session {
     pub left: Vec<LeftShown>,
     /// What it left running is at work: it used the CPU lately, or started lately.
     pub left_works: bool,
+    /// Who leads from its next turn, where that was changed.
+    pub next_lead: Option<LeadChoice>,
+    /// Its next turn waits for its account's usage to reset.
+    pub out: Option<Out>,
+}
+
+/// An account out of usage, until its reset.
+#[derive(Clone, Debug, Default)]
+pub struct Out {
+    pub agent_id: String,
+    pub account_id: String,
+    pub until: String,
 }
 
 /// How many agents this computer lets work for now, of the person's number, and why fewer.

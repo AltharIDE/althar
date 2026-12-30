@@ -210,6 +210,7 @@ pub(super) fn has_room(
         agent: agent.clone(),
         order: asked,
         since: LAST.to_owned(),
+        session_id: None,
     });
     let queue = queue::rank(connection, &places.asides, &ground.standings, all)?;
     let Some(mine) = queue.iter().find(|one| one.waiter.id.is_empty()) else {

@@ -21,6 +21,7 @@ use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
+use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
@@ -58,7 +59,7 @@ use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::{follow_person, mend_stranded_ships};
+use althar_rt_workflow::runs::{self, Runs, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -70,7 +71,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
-use crate::running::{LEADS_RUN, NoSteps};
+use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -241,7 +242,6 @@ impl Runtime {
             scope.child(),
             launch.id.clone(),
         );
-        follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
         let live = Live::new();
         let presence = Presence::begin(live.clone(), background, scope);
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
@@ -262,6 +262,11 @@ impl Runtime {
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
         let credited = agents.services.base.agents.clone();
+        let agents_answer = AgentsAnswer::new(
+            connectivity,
+            background.clock().clone(),
+            Arc::new(agents.outside.web.clone()),
+        );
         let given = &environment.connections;
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
@@ -361,16 +366,6 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
-        let watched = StallParts {
-            live: live.clone(),
-            reads: reads.clone(),
-            ledger: ledger.clone(),
-            background: background.clone(),
-            scope: Arc::new(scope.child()),
-            sessions: Arc::new(sessions.clone()),
-            steps: Arc::new(NoSteps),
-        };
-        Stalls::watch(watched, StallOptions::default());
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),
@@ -469,23 +464,7 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
-        // No review of a pull request is led here yet.
-        let plans = Plans::new(plans::Parts {
-            busy: busy.clone(),
-            ledger: ledger.clone(),
-            instance: launch.instance.clone(),
-            launch_id: launch.id.clone(),
-            local: local.clone(),
-            checkouts: checkouts.clone(),
-            limits: agents.services.limits.clone(),
-            plan_usage: agents.services.plan_usage.clone(),
-            reviews: Arc::new(NoReviews),
-            failures: failures.clone(),
-            grown: grows,
-        });
-        plans.settle_left().await;
         busy.begin(background, scope, &live, &follow_ups);
-        plans.begin(background, scope);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {
             let models = models.clone();
@@ -508,7 +487,7 @@ impl Runtime {
             launch_id: launch.id.clone(),
             agents: credited,
             models: Arc::new(catalog),
-            local,
+            local: local.clone(),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
@@ -517,6 +496,49 @@ impl Runtime {
         changes.reconcile().await;
         changes.begin();
         changes.sweep();
+        let runs = Runs::new(runs::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            busy: busy.clone(),
+            sessions: sessions.clone(),
+            agents: agents.services.clone(),
+            policies: policies.clone(),
+            services: agents_answer,
+            checkouts: checkouts.clone(),
+            changes: changes.clone(),
+            says: Arc::new(change_said),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        let watched = StallParts {
+            live: live.clone(),
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+            sessions: Arc::new(sessions.clone()),
+            steps: runs.steps(),
+        };
+        runs.watched_by(Stalls::watch(watched, StallOptions::default()));
+        runs.follow(&follow_ups, scope);
+        runs.begin();
+        // No review of a pull request is led here yet.
+        let plans = Plans::new(plans::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            local,
+            checkouts: checkouts.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            busy: busy.clone(),
+            runs,
+            reviews: Arc::new(NoReviews),
+            failures: failures.clone(),
+            grown: grows,
+        });
+        plans.settle_left().await;
+        plans.begin(background, scope);
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -632,6 +654,8 @@ impl Runtime {
     /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
     /// scope closes, which would leave them nothing to be recorded by.
     pub async fn quit(&self) {
+        // First, so what they free starts nothing.
+        self.api.0.busy.closes();
         self.sessions.stop_all().await;
     }
 

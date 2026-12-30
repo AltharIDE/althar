@@ -2,20 +2,22 @@
 //! packages/runtime/src/workflow/runs/runs.ts): its one step Althar does itself, publishing, begun, over, or waiting on the
 //! person. What a stop or another attempt took over meanwhile is left as it is.
 
-use althar_domain::{AggregateType, AttentionState, NodeAttemptState, RunState, kinds};
+use althar_domain::{AggregateType, NodeAttemptState, RunState, kinds};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::states::attention::{move_attention, open_attention};
+use althar_record::states::attention::open_attention;
 use althar_record::states::node_attempts::{Admitted, admit_attempt, move_attempt, reopen_attempt};
-use althar_record::states::runs::move_run;
 use althar_record::states::{Move, MoveFrom};
-use althar_record::{Fact, Writing, fields, set, sql};
+use althar_record::{Writing, fields, set, sql};
 use althar_rt_store::cards::touch_card;
-use althar_rt_store::items::{At, Content, add_item};
-use althar_rt_store::reads::{first, rows};
+use althar_rt_store::items::Content;
+use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::parameters::{Ship, plan_of};
+pub(super) use crate::runs::admission::Attempt;
+pub(super) use crate::runs::record::{Run, current_run};
+pub(super) use crate::runs::steps::attempt_state;
 
 /// The step a Ship ends with.
 pub(super) const PUBLISH: &str = "publish";
@@ -28,75 +30,7 @@ pub(super) const UNENDED: [NodeAttemptState; 4] = [
     NodeAttemptState::WaitingAttention,
 ];
 
-/// A task's run, under way.
-#[derive(Clone, Debug)]
-pub(super) struct Run {
-    pub id: String,
-    /// Its own attempt, which a stop ends: what read it before then writes to it no more.
-    pub attempt: String,
-    pub execution: String,
-    pub project: String,
-    pub task: String,
-    pub thread: String,
-}
-
-/// A step's attempt.
-#[derive(Clone, Debug)]
-pub(super) struct Attempt {
-    pub id: String,
-    pub node: String,
-}
-
-/// The run a task is on now.
-pub(super) fn current_run(
-    connection: &Connection,
-    task_id: &str,
-) -> Result<Option<Run>, ReadError> {
-    first(
-        connection,
-        "SELECT r.id AS run_id, a.id AS run_attempt_id, e.id AS execution_id, r.project_id, r.task_id, t.id AS thread_id
-            FROM runs r
-            JOIN run_attempts a ON a.run_id = r.id AND a.state = 'active'
-            JOIN workflow_executions e ON e.run_id = r.id
-            JOIN threads t ON t.task_id = r.task_id AND t.kind = 'task'
-            WHERE r.task_id = ?1 AND r.state = 'running'
-            ORDER BY r.created_at DESC LIMIT 1",
-        [task_id],
-        |row| {
-            Ok(Run {
-                id: row.get(0)?,
-                attempt: row.get(1)?,
-                execution: row.get(2)?,
-                project: row.get(3)?,
-                task: row.get(4)?,
-                thread: row.get(5)?,
-            })
-        },
-    )
-}
-
-/// A row's state, by its id; none where it isn't there.
-pub(super) fn attempt_state(
-    connection: &Connection,
-    id: &str,
-) -> Result<Option<String>, ReadError> {
-    let state = "SELECT state FROM node_attempts WHERE id = ?1";
-    first(connection, state, [id], |row| row.get(0))
-}
-
 impl Run {
-    /// Whether it is still the one this was read from: running, on the same attempt.
-    pub fn is_going(&self, connection: &Connection) -> Result<bool, ReadError> {
-        let going: Option<i64> = first(
-            connection,
-            "SELECT 1 FROM runs r JOIN run_attempts a ON a.run_id = r.id
-            WHERE r.id = ?1 AND r.state = 'running' AND a.id = ?2 AND a.state = 'active'",
-            [&self.id, &self.attempt],
-            |row| row.get(0),
-        )?;
-        Ok(going.is_some())
-    }
-
     /// Its plan as it has it now, whose parts may have changed since it was admitted.
     pub fn plan(&self, connection: &Connection) -> Result<Json, ReadError> {
         let kept = "SELECT parameters FROM runs WHERE id = ?1";
@@ -105,24 +39,8 @@ impl Run {
     }
 
     /// The Ship it is, as it has it now; none where it is no Ship's.
-    pub fn ship(&self, connection: &Connection) -> Result<Option<Ship>, ReadError> {
+    pub(super) fn ship(&self, connection: &Connection) -> Result<Option<Ship>, ReadError> {
         Ok(Ship::of(&self.plan(connection)?))
-    }
-
-    fn reads_going(&self, writing: &Writing<'_>) -> Result<bool, ActError> {
-        writing.read(|connection| self.is_going(connection).map_err(ActError::from))
-    }
-
-    fn state_of(&self, writing: &Writing<'_>, attempt: &str) -> Result<Option<String>, ActError> {
-        writing.read(|connection| attempt_state(connection, attempt).map_err(ActError::from))
-    }
-
-    fn at(&self) -> At {
-        At::of(&self.project, &self.thread)
-    }
-
-    pub fn say(&self, writing: &Writing<'_>, said: &Content) -> Result<(), ActError> {
-        add_item(writing, &self.at(), said).map(|_| ())
     }
 
     /// Says a line in its task's thread.
@@ -135,26 +53,6 @@ impl Run {
             "description" => None::<String>,
         );
         self.say(writing, &said)
-    }
-
-    fn record(
-        &self,
-        writing: &Writing<'_>,
-        actor: &str,
-        (of, id, revision): (AggregateType, &str, i64),
-        (kind, payload): (&'static str, Json),
-    ) -> Result<(), ActError> {
-        writing.record(&Fact {
-            project_id: Some(&self.project),
-            aggregate_type: of,
-            aggregate_id: id,
-            revision,
-            kind,
-            payload,
-            actor_id: actor,
-            command_id: None,
-        })?;
-        Ok(())
     }
 
     /// Sets something of its Ship, at a path in its parameters.
@@ -283,29 +181,8 @@ impl Run {
         if let Some(said) = said {
             self.say(writing, said)?;
         }
-        self.ends(writing, actor)?;
+        self.ends(writing, actor, RunState::Succeeded)?;
         Ok(true)
-    }
-
-    /// It is over, unless its task's stop suspended it meanwhile.
-    pub fn ends(&self, writing: &Writing<'_>, actor: &str) -> Result<(), ActError> {
-        if !self.reads_going(writing)? {
-            return Ok(());
-        }
-        let at = writing.timestamp()?;
-        let over = "succeeded".to_owned();
-        let ended = set!("run_attempts"; "state" => over.clone(), "ended_at" => at.clone());
-        writing.change(&self.attempt, &ended)?;
-        let ended = set!("workflow_executions"; "state" => over, "ended_at" => at.clone());
-        writing.change(&self.execution, &ended)?;
-        let ended = Move {
-            to: RunState::Succeeded,
-            set: set!("runs"; "ended_at" => at),
-            by: "Runs.ends",
-        };
-        let revision = move_run(writing, &self.id, ended)?;
-        let of = (AggregateType::Run, self.id.as_str(), revision);
-        self.record(writing, actor, of, ("run.succeeded", fields! {}))
     }
 
     /// Ends an attempt the person, or Althar as it starts again, goes on from: whether it was still to be ended.
@@ -401,25 +278,5 @@ impl Run {
         let opened = ("attention_request.opened", why.clone());
         self.record(writing, system, of, opened)?;
         touch_card(writing, &self.task)
-    }
-
-    /// One that went after all needs the person no longer: its call is withdrawn.
-    pub fn unstuck(&self, writing: &Writing<'_>, actor: &str) -> Result<(), ActError> {
-        let open: Vec<String> = writing.read(|connection| {
-            let open = "SELECT id FROM attention_requests WHERE task_id = ?1 AND kind = 'stuck' AND state = 'open'";
-            rows(connection, open, [&self.task], |row| row.get(0)).map_err(ActError::from)
-        })?;
-        for call in open {
-            let withdraw = Move {
-                to: AttentionState::Withdrawn,
-                set: set!("attention_requests";),
-                by: "Runs.unstuck",
-            };
-            let revision = move_attention(writing, &call, withdraw)?;
-            let of = (AggregateType::AttentionRequest, call.as_str(), revision);
-            let withdrawn = ("attention_request.withdrawn", fields! {});
-            self.record(writing, actor, of, withdrawn)?;
-        }
-        Ok(())
     }
 }

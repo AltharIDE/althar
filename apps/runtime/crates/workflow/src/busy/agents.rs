@@ -1,10 +1,11 @@
 //! The agents' sessions, as the places have them: whose they are, whether they work, and a turn told there is a place for it.
 
 use althar_rt_read::standing::line::Agent;
-use althar_rt_read::standing::line::minding::Session;
+use althar_rt_read::standing::line::minding::{Out, Session};
 use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::left_running::LeftRunning;
+use althar_rt_sessions::sessions::running::Held;
 use althar_rt_sessions::state::thread::ThreadContext;
 use futures_util::future::BoxFuture;
 
@@ -54,6 +55,14 @@ impl Agents for Later {
                     takes_turns: !now.stopping && !now.handing_over && now.held.is_none(),
                     left: now.background.iter().map(LeftRunning::shown).collect(),
                     left_works: true,
+                    next_lead: now.moves.next_lead.clone(),
+                    out: (now.usage_out.clone())
+                        .filter(|_| now.held == Some(Held::UsageLimit))
+                        .map(|until| Out {
+                            agent_id: running.agent.id.clone(),
+                            account_id: running.account.id.clone(),
+                            until,
+                        }),
                     session_id: running.session_id.clone(),
                     of: running.agent.id.clone(),
                     thread_id,

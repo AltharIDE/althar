@@ -7,7 +7,7 @@ import { dbDiff, tablesNamed } from './dbDiff'
 import { type Difference, differencesIn } from './differences'
 import { alike, naming } from './normalize'
 import { transcriptOf } from './transcript'
-import { withoutObserved, withoutReceipts } from './without'
+import { withoutDone, withoutObserved, withoutReceipts } from './without'
 
 /** A difference let be: where, `*` for anything, in one scenario or any, and why. */
 export interface Accepted {
@@ -16,6 +16,8 @@ export interface Accepted {
   readonly receipts?: string
   /** Or what one runtime observes for itself and the other doesn't, as `subject_type.kind`: neither's are compared (`withoutObserved`). */
   readonly observed?: string
+  /** Or a kind of follow-up (`work_items.kind`) one runtime doesn't do all of yet: that it is done with isn't compared (`withoutDone`). */
+  readonly owed?: string
   readonly scenario?: string
   /** What the first runtime has there and what the other, as the report shows each, where only that is let be. */
   readonly one?: string
@@ -47,11 +49,11 @@ const lets = ({ at, scenario, one, other }: Accepted, name: string) => {
 
 /** Where two runs of a scenario differ, in what they answered, their feed, what their agents received, their stores and what they left on the disk. */
 export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray<Accepted> = accepted()): ReadonlyArray<Difference> => {
-  const left = (of: 'receipts' | 'observed') =>
+  const left = (of: 'receipts' | 'observed' | 'owed') =>
     new Set(letBe.flatMap((one) => (one[of] === undefined || (one.scenario ?? name) !== name ? [] : [one[of]])))
-  const [receipts, observed] = [left('receipts'), left('observed')]
+  const [receipts, observed, owed] = [left('receipts'), left('observed'), left('owed')]
   const read = (whole: Ran) => {
-    const ran = withoutObserved(withoutReceipts(whole, receipts), observed)
+    const ran = withoutDone(withoutObserved(withoutReceipts(whole, receipts), observed), owed)
     const names = naming(ran)
     // The transcript first: the rows' new ids are named by where a client met them, where one did.
     const { answers, feed, agents } = transcriptOf(ran, names)

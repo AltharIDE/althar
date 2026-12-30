@@ -9,6 +9,7 @@ mod done;
 pub(crate) mod letting_go;
 mod reopening;
 mod shelves;
+mod written_to;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

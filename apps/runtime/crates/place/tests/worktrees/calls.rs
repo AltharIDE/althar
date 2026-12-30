@@ -267,7 +267,7 @@ impl Functions {
             "launch" | "rows" | "sweep" | "mend" | "git" | "bringBack" | "unbranched"
             | "branchOnFirstWrite" | "findBasesAgain" | "place" | "settled" | "reopened"
             | "placeBroughtBack" | "foldersBackFor" | "moveToLocal" | "moveToWorktree"
-            | "waitMove" | "dropMove" | "madeHere" | "leftIn" | "who" => {
+            | "leaveCheckouts" | "waitMove" | "dropMove" | "madeHere" | "leftIn" | "who" => {
                 self.on_record.call(git, name, args).await
             }
             _ => crate::folder_calls::call(git, name, args).await,

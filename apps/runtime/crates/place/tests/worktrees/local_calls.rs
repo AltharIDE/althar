@@ -8,6 +8,7 @@ use althar_git::Git;
 use althar_rt_place::worktrees::local::{
     Agreed, CheckoutConsent, CheckoutSeen, Given, Kind, Local, MoveConsent, Moved, Placed,
     Settling, Spot, To, checkouts_held, local_tasks_in, moves_waiting, settled_holding,
+    tasks_holding,
 };
 use althar_rt_place::worktrees::making::{
     Binding, Planned, StartCommit, branch_name, has_branch, prepare_worktree, start_commit_of,
@@ -152,6 +153,7 @@ async fn who(local: &Local, reads: &Reads, task: &str, repository: &Path) -> Val
         let settled = settled_holding(connection, DEVICE)?.into_iter();
         Ok(json!({
             "held": checkouts_held(connection, DEVICE)?,
+            "holding": tasks_holding(connection, DEVICE)?,
             "settled": settled.map(|spot| spot.id).collect::<Vec<_>>(),
             "inProject": local_tasks_in(connection, DEVICE, PROJECT)?,
             "moving": moving.collect::<Vec<_>>(),
@@ -194,6 +196,11 @@ pub async fn call(
             let consents: Vec<CheckoutConsent> = consents.map(consent).collect();
             let at = local.place(text(0), works_in, &consents, &settling).await;
             at.map(placed)
+        }
+        "leaveCheckouts" => {
+            let waits = args[1] == true;
+            let left = local.leave_checkouts(text(0), std::future::ready(Ok(waits)));
+            left.await.map(|()| Value::Null)
         }
         "settled" => {
             let gave = local.give_back(&spot(text(1)).await, &settling).await;

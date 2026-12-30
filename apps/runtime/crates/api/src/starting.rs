@@ -131,7 +131,11 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         aside,
         ..Proposal::default()
     };
-    let plan_id = services.plans.propose(plan).await.map_err(failed())?;
+    let plan_id = services
+        .plans
+        .propose_to_start(plan)
+        .await
+        .map_err(failed())?;
     let started = services.plans.start(&plan_id, by, On::AsPlaced).await;
     started.map_err(failed())?;
     answer(&asked, task_id).await

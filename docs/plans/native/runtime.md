@@ -90,10 +90,13 @@ says whether the computer is online; the harness sets it, and what the computer 
 
 1. Done: the rest of `busy/` (`busy.ts`), who is at work, a turn's and a step's place, what the line starts and what moves in it. Which of what
    waits has a place is decided on a reader, or in the transaction a step is taken in, one at a time under one lock, and a place is held until what it
-   is for is under way. Until `LEADS_RUN` it gives nothing out, so an admitted run waits in Up next, whole, for whichever runtime runs leads.
+   is for is under way. What a look places in Local is placed in the order of the line, so the first of two tasks has the checkout.
    How hard the computer works is read as the system says it (`kit/machine/reading`), and the number lowered by it (`kit/machine/pressure.rs`).
-2. `runs/{leading,steps,capacity}.rs`: the lead on its step, a step's start and end, its checkout taken first (`runCheckouts.ts`), and what a
-   usage limit or a lost connection does to it. From here `LEADS_RUN` is on, and `MayRun` lets a task's lead run.
+2. `runs/{starting,leading,steps,capacity,checkouts}.rs`: the lead on its step, its checkout taken first (`runCheckouts.ts`), and what a
+   usage limit does as it starts. Done: a run's first step is given its place and its lead started, on another agent where its own is off or
+   out of usage, held for the checkout or a reset, or left to the person. `LEADS_RUN` is on, and `MayRun` lets a task's lead run. Left of it:
+   a usage limit met in the middle of a turn, and a lost connection. The TypeScript's `issues.started`, which moves a task's issue along as its
+   run starts, comes with trackers' own parts.
 3. `runs/{ends,stuck,reminding}.rs`: what follows a turn or a session that ended without a report, and what the person is asked.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
    `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/shipping.rs`).
@@ -114,6 +117,12 @@ Owed before R6, beside what the parts below say:
   that starts on one is held here: the served scenarios leave those out.
 - The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
   passes over them.
+
+A wait for a time on the clock goes by the clock (`kit/time/wallWait.ts`, `Loop::take_until`), as a timer stands still while the computer sleeps:
+plans' countdown, what is held for a reset, and a settled task's card. Four waits of the TypeScript's are let be, each late by as long as the
+computer slept, and go by the clock in Rust as each is ported: a draft's deadline (`workflow/plans/draftDeadlines.ts`), a card that couldn't be
+worked out, before it is tried again (`read/queries/cardWatcher.ts`), a change to an issue its tracker asked to wait with
+(`workflow/tasks/issueChanges.ts`), and Copilot's sign-in (`agents/accounts/copilot.ts`).
 
 Owed after (c): the reviews of other people's pull requests and those after a merge, helpers, the coordinator's tools, automations, and a
 task on a worker (R5).
@@ -139,9 +148,11 @@ What the harness doesn't hold yet (`packages/runtime-conformance`):
 - **Digests are compared by their shape alone** (`request_digest`, `payload_digest`, `environment_digest`), since what they are made of
   holds each run's own paths. Vectors of fixed payloads hold the Rust's
   (`apps/runtime/crates/record/tests/vectors`, and `requestDigests.json` in the API's).
-- **What of a task's card comes from its agents at work** is in no scenario, as the Rust runs no task's yet: who holds the places, what is on its way
+- **What of a task's card comes from its agents at work** is held for a lead mid-turn alone (`scenarios/steps.ts`): what is on its way
   or wasn't pushed, a merge that couldn't be looked at, and a worker's word. Its pictures on a pull request are left out too. All else of a
   card is worked out whole, git asked (`apps/runtime/compare/cards.test.ts`).
+- **What a turn's end on a task's thread owes** isn't compared (`owed` in `accepted.json`), as not every reaction to one is in the Rust. The line
+  goes once they are.
 - **A card's `turnsAt`** isn't asked of a runtime run as a process.
 - **The end-to-end specs' calls aren't recorded yet** (`ALTHAR_RECORD_WIRE`), which is where most scenarios are to come from.
 - **A TypeScript runtime once didn't stop** after a lead's script went wrong. It wasn't seen again, and why isn't known.
