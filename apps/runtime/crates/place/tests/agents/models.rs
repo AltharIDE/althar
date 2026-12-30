@@ -9,6 +9,7 @@ use althar_agents::connection::{Connector, Transport};
 use althar_agents::processes::Processes;
 use althar_agents::registry::{Agent, NoLaunch};
 use althar_agents::system::Variables;
+use althar_kit::background::AfterOpen;
 use althar_kit::clock::Clock as _;
 use althar_record::json::Json;
 use althar_rt_place::agents::accounts::limits::off_route::{FreshRoute, RoutedWords};
@@ -22,7 +23,7 @@ use althar_rt_place::agents::accounts::usage::PlanUsage;
 use althar_rt_place::agents::accounts::{Accounts, Add};
 use althar_rt_place::agents::installs::downloads::{Answer, Downloads};
 use althar_rt_place::agents::installs::{Installs, InstallsOptions};
-use althar_rt_place::agents::models::coordinator::suggested_coordinator;
+use althar_rt_place::agents::models::coordinator::{suggested_at_once, suggested_coordinator};
 use althar_rt_place::agents::models::facts::{ModelFact, ModelFacts, facts_in};
 use althar_rt_place::agents::models::missed::missed_reports;
 use althar_rt_place::agents::models::moves::{Step, lighter};
@@ -701,6 +702,42 @@ impl Run {
         });
         Ok(json!({ "moved": moved, "said": lines }))
     }
+}
+
+/// A screen is told at once, before the first screen shows and any agent's command is run; and where the check says otherwise,
+/// the windows read the project again.
+#[tokio::test]
+async fn a_coordinators_screen_waits_for_no_sign_in_check() {
+    const PROJECT: &str = "proj_00000000000000000000000000000001";
+    let signed_out = "the coordinator, where none was used before or the last one is gone";
+    let mut cases = vectors(VECTORS).into_iter();
+    let (_, input, _) = cases.find(|(name, ..)| name == signed_out).unwrap();
+    let mut ground = Ground::of(&input["ground"]).await;
+    ground.with_programs();
+    let (gate, opener) = AfterOpen::gate();
+    ground.base.after_open = gate;
+    let run = Run::over(&ground, &input["facts"]);
+    let told = "SELECT count(*) FROM change_log WHERE aggregate_type = 'project'";
+    let before = ground.rows(told).await;
+    // Asked twice, it is checked once.
+    for _ in 0..2 {
+        let said = suggested_at_once(&run.limits, PROJECT).await.unwrap();
+        assert!(said.unwrap().available);
+    }
+    ground.base.background.settled().await;
+    assert_eq!(ground.rows(told).await, before);
+    opener.open();
+    ground.base.background.settled().await;
+    let after = ground.rows(told).await;
+    assert_eq!(
+        after[0][0].as_i64().unwrap(),
+        before[0][0].as_i64().unwrap() + 1
+    );
+    let said = suggested_at_once(&run.limits, PROJECT).await.unwrap();
+    assert!(!said.unwrap().available);
+    ground.base.background.settled().await;
+    // Sure of it now, nothing is checked or told again.
+    assert_eq!(ground.rows(told).await, after);
 }
 
 #[tokio::test]

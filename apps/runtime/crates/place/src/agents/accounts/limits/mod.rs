@@ -9,7 +9,8 @@ mod routes;
 mod ways;
 pub mod words;
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_agents::registry::Agent;
 use althar_rt_store::ActError;
@@ -69,6 +70,8 @@ pub struct LimitsParts {
 struct Shared {
     base: Base,
     parts: LimitsParts,
+    /// The projects whose coordinator's sign-in is being checked behind an answer already given.
+    checked_after: Mutex<HashSet<String>>,
 }
 
 /// Where work can run now. Cloning it shares it.
@@ -97,11 +100,20 @@ impl CalledAs {
 impl Limits {
     /// Those the store keeps.
     pub fn new(base: Base, parts: LimitsParts) -> Self {
-        Self(Arc::new(Shared { base, parts }))
+        Self(Arc::new(Shared {
+            base,
+            parts,
+            checked_after: Mutex::default(),
+        }))
     }
 
     pub fn base(&self) -> &Base {
         &self.0.base
+    }
+
+    /// The projects whose coordinator's sign-in is being checked behind an answer.
+    pub(crate) fn checked_after(&self) -> MutexGuard<'_, HashSet<String>> {
+        (self.0.checked_after.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn parts(&self) -> &LimitsParts {

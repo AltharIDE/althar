@@ -173,9 +173,15 @@ pub struct Window {
 
 impl Window {
     /// The app's first window, on a runtime that is ready.
-    pub fn open(mut app: App) -> Self {
+    pub fn open(app: App) -> Self {
+        let mut window = Self::drawing(app);
+        window.app.post(0, json!({ "type": "first-screen" }));
+        window
+    }
+
+    /// The same, its first screen not shown yet.
+    pub fn drawing(mut app: App) -> Self {
         app.post(0, json!({ "type": "open-window", "c": 1 }));
-        app.post(0, json!({ "type": "first-screen" }));
         Self {
             app,
             asked: 0,
