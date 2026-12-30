@@ -1,4 +1,4 @@
-import type { PermissionRequest } from '@althar/provider-adapters'
+import type { McpCall, PermissionRequest } from '@althar/provider-adapters'
 
 /*
  * What the person is shown of a call its agent named in more than one way (the adapters' `callSaid.ts`): every name it was
@@ -27,11 +27,28 @@ export const namedTwice = (request: PermissionRequest): string | undefined => {
   return `The agent named this call in more than one way, so Althar can't tell what it does: ${names.join(', ')}${more}.`
 }
 
-/** The call as each thing it was said to be, for the rules to read: a server's tool with the input it has, or a command. */
+/** What is said of a changed call with no second name to show: its kind, or what it is given, is what changed. */
+export const CHANGED_CALL = "The agent changed what it says this call does, so Althar can't tell, and asks."
+
+/** Why a call said to be more things than are kept is refused: some of them could be judged by no one. */
+export const SAID_TOO_MUCH =
+  'You changed what you say this call does too many times for Althar to tell what it is. Make the call again, as one thing from its start.'
+
+/** A tool's name that says no server apart, as `github_merge_pull_request` or `merge_pull_request`. */
+const BARE = /^[A-Za-z][\w./-]*$/
+
+/**
+ * The call as each thing it was said to be, for the rules to read: a server's tool with each input the call was given, as no
+ * telling which was whose, or a command, which a name on its own may be a tool's instead of.
+ */
 export const readAsSaid = (request: PermissionRequest): ReadonlyArray<PermissionRequest> => {
   if (request.changed !== true) return []
   const { mcp: _, ...bare } = request
-  return (request.saidAs ?? []).map(({ words, call }) =>
-    call === undefined ? { ...bare, kind: 'execute', title: words, rawInput: { command: words } } : { ...bare, mcp: call },
-  )
+  const inputs = [request.rawInput, ...(request.saidInputs ?? [])]
+  const asTool = (call: McpCall) => inputs.map((rawInput) => ({ ...bare, mcp: call, rawInput }))
+  return (request.saidAs ?? []).flatMap(({ words, call }): ReadonlyArray<PermissionRequest> => {
+    if (call !== undefined) return asTool(call)
+    const command = { ...bare, kind: 'execute' as const, title: words, rawInput: { command: words } }
+    return BARE.test(words) ? [command, ...asTool({ server: words.split(/[_./-]/)[0]!, tool: words })] : [command]
+  })
 }

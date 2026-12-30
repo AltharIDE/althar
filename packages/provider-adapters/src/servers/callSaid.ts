@@ -77,6 +77,10 @@ export interface CallSaid {
   readonly names?: Names
   /** Everything it was said to be, each once: the servers' tools, and the title and command it had, all of them once it changed. */
   readonly saidAs?: ReadonlyArray<SaidAs>
+  /** The inputs it was given: the one it has, and once it changed, each it had since, as any may be the input of any name. */
+  readonly saidInputs?: ReadonlyArray<unknown>
+  /** Whether it was said to be, or given, more than is kept: what was left out can't be judged. */
+  readonly saidMore?: true
   readonly changed?: true
   /** Whether it has been asked about, as Claude Code's bridge does with the whole input, whatever parts of it come after. */
   readonly asked?: true
@@ -178,11 +182,17 @@ const titles = (title: string, call: McpCall, writing: Writing, name?: string) =
   return read !== undefined && (title.startsWith('mcp__') ? like(read, call) : apart(read, call, writing))
 }
 
+/** The call a title names, in any form that says where its server ends: `mcp__server__tool`, `mcp.server.tool`, `server: tool`. */
+const inTitle = (title: string): McpCall | undefined => {
+  const [, server, tool] = /^([\w.-]+): ([\w.-]+)$/.exec(title) ?? []
+  return fromTitle(title) ?? (server !== undefined && tool !== undefined ? { server, tool } : undefined)
+}
+
 /** Whether a title, in a form agents title an MCP call by, names another than this one. Any other words only describe it. */
 const titlesAnother = (title: string, call: McpCall, writing: Writing, name: string | undefined) => {
   if (titles(title, call, writing, name)) return false
-  const [, server, tool] = /^([\w.-]+): ([\w.-]+)$/.exec(title) ?? []
-  return fromTitle(title) !== undefined || (server !== undefined && tool !== undefined && !apart({ server, tool }, call, writing))
+  const named = inTitle(title)
+  return named !== undefined && (fromTitle(title) !== undefined || !apart(named, call, writing))
 }
 
 /** The calls said so far as a server and tool as such, each by the very name of its server. */
@@ -278,8 +288,8 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   return another || servedElsewhere(known.server, served, call, wrote) ? 'server' : undefined
 }
 
-/** How much of what a call was said to be is kept. */
-const SAID_KEPT = 100
+/** How many names, and how many inputs, a call may be given before it is only refused. */
+const SAID_KEPT = 20
 
 const toolSaid = (call: McpCall, source?: unknown): SaidAs => ({
   words: `${call.server}: ${call.tool}${typeof source === 'string' && source !== '' ? ` (${source})` : ''}`,
@@ -306,14 +316,22 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   // A title that is only the name of a tool listed already says nothing more.
   const listed = [...before, ...now].flatMap((one) => one.call ?? [])
   if (title !== '' && !listed.some((one) => title === one.tool || titles(title, one, writing, one === call ? name : undefined))) {
-    const titled = fromTitle(title)
+    const titled = inTitle(title)
     now.push(titled === undefined ? { words: title } : toolSaid(titled))
   }
   const input = heard.rawInput
   const command = isRecord(input) ? (input['command'] ?? input['cmd']) : undefined
   if (typeof command === 'string' || Array.isArray(command)) now.push({ words: Array.isArray(command) ? command.join(' ') : command })
   const each = new Map([...before, ...now].map((one) => [one.words, one]))
-  return [...each.values()].slice(0, SAID_KEPT)
+  return [...each.values()]
+}
+
+/** The inputs a call was given, once a message left it as `heard`: only the one it has until it changes, and then each it has had. */
+const inputsOf = (known: CallSaid, own: Said, heard: CallSaid): ReadonlyArray<unknown> => {
+  if (heard.changed !== true) return heard.rawInput === undefined ? [] : [heard.rawInput]
+  const before = known.saidInputs ?? []
+  const said = own.input === undefined || own.input === null || before.some((one) => isDeepStrictEqual(one, own.input))
+  return said ? before : [...before, own.input]
 }
 
 /**
@@ -359,7 +377,15 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
   }
-  return { ...heard, saidAs: saidOf(known, own, names, heard) }
+  const saidAs = saidOf(known, own, names, heard)
+  const saidInputs = inputsOf(known, own, heard)
+  const more = known.saidMore === true || saidAs.length > SAID_KEPT || saidInputs.length > SAID_KEPT
+  return {
+    ...heard,
+    saidAs: saidAs.slice(0, SAID_KEPT),
+    saidInputs: saidInputs.slice(0, SAID_KEPT),
+    ...(more ? { saidMore: true } : {}),
+  }
 }
 
 /**

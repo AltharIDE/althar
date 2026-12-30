@@ -108,6 +108,10 @@ export interface PermissionRequest {
   readonly named?: string
   /** Where it changed, everything the agent said it is, for the person to see before they decide it. */
   readonly saidAs?: ReadonlyArray<SaidAs>
+  /** Where it changed, every input it was given, any of which may be the input of any of those. */
+  readonly saidInputs?: ReadonlyArray<unknown>
+  /** Where it changed, whether it was said to be more than those say, which none can judge. */
+  readonly saidMore?: true
   /**
    * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
    * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
@@ -434,7 +438,7 @@ const whoseTool = (
  * of Althar's. Never its title or its input alone: by those it is only read as a call to someone else's server (`mcp`), which
  * the rules hold to what its tool does.
  */
-const permissionRequest = (
+export const permissionRequest = (
   params: acp.RequestPermissionRequest,
   names: ToolNames | undefined,
   offered: (tool: string) => boolean,
@@ -452,7 +456,13 @@ const permissionRequest = (
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(heard.changed === true
-      ? { changed: true as const, named: JSON.stringify([heard.names, heard.saidAs]), saidAs: heard.saidAs ?? [] }
+      ? {
+          changed: true as const,
+          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs]),
+          saidAs: heard.saidAs ?? [],
+          saidInputs: heard.saidInputs ?? [],
+          ...(heard.saidMore === true ? { saidMore: true as const } : {}),
+        }
       : {}),
     ...whoseTool(heard, names, offered),
   }

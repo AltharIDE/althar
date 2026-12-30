@@ -1,4 +1,4 @@
-import { namedTwice } from './changedCalls'
+import { CHANGED_CALL, namedTwice, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -1250,9 +1250,10 @@ export const decide = (request: PermissionRequest, context: RuleContext): Verdic
 /** A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands, or a question. */
 const unlessChanged = (request: PermissionRequest, verdict: Verdict): Verdict => {
   if (request.changed !== true || verdict.verdict === 'deny') return verdict
+  if (request.saidMore === true) return { verdict: 'deny', reason: SAID_TOO_MUCH }
   const named = namedTwice(request)
   if (verdict.verdict === 'ask') return named === undefined ? verdict : ask(`${named} ${verdict.reason}`, verdict.held)
-  return ask(named ?? "The agent changed what it says this call does, so Althar can't tell, and asks.", false)
+  return ask(named ?? CHANGED_CALL, false)
 }
 
 const decided = (request: PermissionRequest, context: RuleContext): Verdict => {

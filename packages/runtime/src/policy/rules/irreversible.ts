@@ -2,7 +2,7 @@ import type { Irreversible } from '@althar/contracts'
 import type { PermissionRequest } from '@althar/provider-adapters'
 
 import { mcpActOf } from '../../store/tools/mcpActs'
-import { namedTwice, readAsSaid } from './changedCalls'
+import { CHANGED_CALL, namedTwice, readAsSaid } from './changedCalls'
 import type { RuleContext } from './ruleContext'
 import { commandOf } from './rulePaths'
 import { AS_ROOT_REASON, lastingKept } from './rules'
@@ -71,8 +71,8 @@ const COMMANDS: Readonly<Record<Rule, (context: RuleContext) => Omit<Irreversibl
 export const irreversibleOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
   for (const one of [request, ...readAsSaid(request)]) {
     const card = cardOf(one, context)
-    const named = namedTwice(request)
-    if (card !== undefined) return named === undefined ? card : { ...card, stays: `${named} ${card.stays}` }
+    if (card !== undefined)
+      return request.changed === true ? { ...card, stays: `${namedTwice(request) ?? CHANGED_CALL} ${card.stays}` } : card
   }
   return undefined
 }
