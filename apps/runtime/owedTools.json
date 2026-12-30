@@ -42,7 +42,7 @@
     },
     {
       "area": "Pushes, releases and the merge queue",
-      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store.",
+      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store. A lead’s push asks the person while its run has yet to publish (`step_owes`, changes/plan_ending.rs), as changeLeadTools.ts does.",
       "tools": [
         "push_to_pull_request",
         "push_tag (lead)",
