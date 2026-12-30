@@ -1,7 +1,7 @@
 import type { ConversationView } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Option } from 'effect'
+import { Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { clearView, FRESH_SESSION, showEarlier, undoClearView } from '../../../src/store/threads/chatView'
@@ -15,7 +15,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { addItem, transcript } from '../../../src/store/threads/threads'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, items, repository, runtime, until } from '../../support/support'
+import { callTool, items, repository, runtime, settle, until } from '../../support/support'
 
 /*
  * The person can clear the coordinator's chat (docs/decisions/101). Clearing
@@ -276,6 +276,18 @@ describe('clearing the coordinator’s view', () => {
   )
 })
 
+/** A coordinator's agent whose session takes, as it is closed, until the test lets it. */
+const stopping = () => {
+  const closing = Promise.withResolvers<void>()
+  const closed = Promise.withResolvers<void>()
+  const beforeClose = async (_sessionId: string, coordinator: boolean) => {
+    if (!coordinator) return
+    closing.resolve()
+    await closed.promise
+  }
+  return { agent: { beforeClose }, closing, closed }
+}
+
 describe('forgetting the coordinator’s conversation', () => {
   it.live('ends the session, drops its queue and deletes the conversation, keeping what is open and the records', () =>
     Effect.gen(function* () {
@@ -354,6 +366,55 @@ describe('forgetting the coordinator’s conversation', () => {
       assert.deepStrictEqual(after.slice(0, 2), ['notice', 'user_message'])
     }).pipe(Effect.provide(withQueries())),
   )
+
+  it.live('keeps what the person says as its session stops, for the session that starts next', () => {
+    const { agent, closing, closed } = stopping()
+    return Effect.gen(function* () {
+      const { threadId } = yield* opened
+      const sql = yield* SqlClient.SqlClient
+      yield* talk(threadId, 'Remember the codeword Zebra', 1)
+      const forgetting = yield* Effect.forkChild(forget(threadId))
+      yield* Effect.promise(() => closing.promise)
+      const saying = yield* Effect.forkChild(say(threadId, 'What are amounts in?'))
+      yield* until(sql`SELECT id FROM user_inputs`, (rows) => rows.length === 2)
+      closed.resolve()
+      yield* Fiber.join(forgetting)
+      yield* Fiber.join(saying)
+      yield* answered(threadId, 2)
+      assert.deepStrictEqual(yield* sql`SELECT body, state FROM user_inputs ORDER BY sequence`, [
+        { body: 'Remember the codeword Zebra', state: 'delivered' },
+        { body: 'What are amounts in?', state: 'delivered' },
+      ])
+      const turns = yield* prompts(threadId)
+      assert.include(turns.at(-1)?.prompt, 'What are amounts in?')
+      assert.notInclude(turns.at(-1)?.prompt, 'Zebra')
+      assert.strictEqual(new Set(turns.map((turn) => turn.providerSessionId)).size, 2)
+      // Read by the new session, they stand under the line it begins at.
+      assert.deepStrictEqual((yield* items(threadId)).map((item) => item.kind).slice(0, 2), ['notice', 'user_message'])
+    }).pipe(Effect.provide(withQueries(':memory:', agent)))
+  })
+
+  it.live('keeps what was open as it was asked, though the person settles it as its session stops, and starts none for it', () => {
+    const { agent, closing, closed } = stopping()
+    return Effect.gen(function* () {
+      const { projectId, threadId } = yield* opened
+      const sql = yield* SqlClient.SqlClient
+      yield* talk(threadId, 'Remember the codeword Zebra', 1)
+      yield* ask(projectId, threadId)
+      const forgetting = yield* Effect.forkChild(forget(threadId))
+      yield* Effect.promise(() => closing.promise)
+      yield* sql`UPDATE thread_items SET content = json_set(content, '$.state', 'done') WHERE kind = 'task_ask'`
+      closed.resolve()
+      yield* Fiber.join(forgetting)
+      assert.deepStrictEqual(
+        (yield* items(threadId)).map((item) => item.kind),
+        ['task_ask', 'notice'],
+      )
+      yield* settle()
+      assert.lengthOf(yield* prompts(threadId), 1)
+      assert.isTrue(Option.isNone(yield* (yield* Sessions).running(threadId)))
+    }).pipe(Effect.provide(withQueries(':memory:', agent)))
+  })
 
   it.live('is no harm said twice or with nothing said', () =>
     Effect.gen(function* () {

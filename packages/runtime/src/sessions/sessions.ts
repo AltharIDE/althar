@@ -13,7 +13,7 @@ import { Background } from '../kit/background/background'
 import { foldersBackFor } from '../workspace/worktrees/local'
 import { keepComments } from '../store/threads/canvasComments'
 import { touchTask } from '../store/threads/cards'
-import { coordinatorRow, forgetItems } from '../store/threads/chatView'
+import { forgetItems, forgettingNow } from '../store/threads/chatView'
 import { COMPACT } from './briefs/compact'
 import { Agents, RuntimeConfig } from '../store/instance/config'
 import {
@@ -3056,6 +3056,8 @@ export class Sessions extends Context.Service<
           startingAgain.fork(
             'Sessions.startAgain',
             Effect.gen(function* () {
+              // Once whoever stopped it is done with the thread, as a conversation being forgotten still takes back what waited.
+              yield* exclusive(threadId, Effect.void)
               const waits = (yield* recoverable).find((one) => one.threadId === threadId)
               if (stopsOf(threadId) !== since || waits === undefined) return
               yield* run(startLast(threadId)).pipe(
@@ -3481,16 +3483,19 @@ export class Sessions extends Context.Service<
           ),
         forget: (input) =>
           run(
-            exclusive(
-              input.threadId,
-              Effect.gen(function* () {
-                // Only a project's coordinator forgets: a task's lead is stopped by Stop, not by this.
-                yield* coordinatorRow(input.threadId)
-                const running = threads.get(input.threadId)
-                if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
-                yield* forgetItems({ envelope: input.envelope, threadId: input.threadId, ended: running !== undefined })
-              }),
-            ),
+            Effect.gen(function* () {
+              // Only a project's coordinator forgets: a task's lead is stopped by Stop, not by this. What is said from here on, as
+              // its session stops, is the next conversation's.
+              const asked = yield* forgettingNow(input.threadId)
+              yield* exclusive(
+                input.threadId,
+                Effect.gen(function* () {
+                  const running = threads.get(input.threadId)
+                  if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+                  yield* forgetItems({ envelope: input.envelope, threadId: input.threadId, asked, ended: running?.sessionId ?? null })
+                }),
+              )
+            }),
           ),
         takeBack: (input) => run(takeBack(input)),
         undoTurn: (input) =>
