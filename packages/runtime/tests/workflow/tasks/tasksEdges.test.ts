@@ -3,6 +3,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Connectivity } from '../../../src/connections/connectivity'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
@@ -94,6 +95,41 @@ describe('reopening a quick task abandoned before it started', () => {
         SELECT state, parameters FROM task_plans WHERE task_id = ${created.taskId} ORDER BY proposed_at DESC, rowid DESC LIMIT 1`
       assert.strictEqual(plan?.state, 'proposed')
       assert.deepInclude(JSON.parse(plan?.parameters ?? '{}'), { here: true, reason: 'Quick to start.' })
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('brings back the plan of one started, and held while its first step waited for a place', () =>
+    Effect.gen(function* () {
+      const tasks = yield* Tasks
+      const plans = yield* Plans
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const created = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Try the cache',
+        draft: true,
+      })
+      const planId = yield* plans.propose({
+        projectId: project.projectId as ProjectId,
+        taskId: created.taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: 'Quick to start.',
+        actorId: instance.personId,
+        held: true,
+      })
+      yield* (yield* Connectivity).set(false)
+      yield* plans.start(planId, instance.personId)
+      yield* plans.hold(planId, instance.personId)
+      assert.deepStrictEqual(yield* sql`SELECT state, plan_id FROM runs`, [{ state: 'cancelled', planId: null }])
+      yield* tasks.abandon({ envelope: yield* Runtime.envelope('task.abandon', {}), taskId: created.taskId })
+      yield* tasks.reopen({ envelope: yield* Runtime.envelope('task.reopen', {}), taskId: created.taskId })
+      const [row] = yield* sql<{ task: string; plan: string; startsAt: string | null }>`
+        SELECT k.state AS task, p.state AS plan, p.starts_at FROM tasks k JOIN task_plans p ON p.task_id = k.id
+        WHERE k.id = ${created.taskId} ORDER BY p.rowid DESC LIMIT 1`
+      assert.deepStrictEqual(row, { task: 'draft', plan: 'proposed', startsAt: null })
     }).pipe(Effect.provide(runtime())),
   )
 })

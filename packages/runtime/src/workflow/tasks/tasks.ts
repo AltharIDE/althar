@@ -508,8 +508,10 @@ export class Tasks extends Context.Service<
               // Read again where it is written: reopened meanwhile, the lifecycle refuses it.
               const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
               const now = yield* Schema.decodeUnknownEffect(TaskState)(task?.state)
-              // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person says.
-              const [ran] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${input.taskId} LIMIT 1`
+              // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person
+              // says. A run taken back as its plan was held, off its plan and cancelled, started nothing.
+              const [ran] = yield* sql<{ id: string }>`
+                SELECT id FROM runs WHERE task_id = ${input.taskId} AND (plan_id IS NOT NULL OR state <> 'cancelled') LIMIT 1`
               const [declined] =
                 ran === undefined
                   ? yield* sql<{ parameters: string }>`
