@@ -128,7 +128,7 @@ impl StuckInfo {
         self.0.get("limit")
     }
 
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
+    #[expect(dead_code, reason = "for a review carried on, with the reviews")]
     pub fn round(&self) -> i64 {
         match self.0.get("round") {
             Some(Json::Number(round)) => *round as i64,

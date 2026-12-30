@@ -12,7 +12,7 @@ use althar_record::{Writing, fields, set};
 use althar_rt_place::agents::accounts::limits::words::{
     OutStep, Taker, Then, Waits, low_words, out_words,
 };
-use althar_rt_place::agents::accounts::limits::{Choice, Out, Ranking, Room, Routed, Routing};
+use althar_rt_place::agents::accounts::limits::{Out, Ranking, Room, Routed, Routing};
 use althar_rt_place::agents::models::moves::{Moved, Step, lighter};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, Content, add_item};
@@ -41,6 +41,13 @@ pub(super) struct OnStep {
 }
 
 impl OnStep {
+    /// What it keeps, read; none where it keeps nothing.
+    pub fn kept(&self) -> Option<Json> {
+        self.output
+            .as_deref()
+            .and_then(|kept| Json::parse(kept).ok())
+    }
+
     /// A call about it, of an agent on it.
     pub fn asks(&self, agent_id: Option<&str>, why: &str, detail: Option<&str>) -> StuckInfo {
         let on = On {
@@ -396,7 +403,6 @@ impl Inner {
     }
 
     /// Holds a step while the next agent takes it over, so nothing that one says before it is told the step counts for it.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub async fn holds_for_handover(&self, on: &OnStep, stops: Stops<'_>) -> Result<(), ActError> {
         let hold = LimitHold {
             agent_id: stops.agent_id,
@@ -492,12 +498,6 @@ impl Inner {
         let task = run.task.clone();
         self.write(move |writing: &Writing<'_>| touch_card(writing, &task))
             .await
-    }
-
-    /// Whether two choices run the same model.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
-    pub async fn same_model(&self, a: Choice<'_>, b: Choice<'_>) -> Result<bool, ActError> {
-        self.limits().same_model(a, b).await
     }
 }
 

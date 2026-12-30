@@ -15,9 +15,9 @@ use crate::changes::turns::Listening;
 use crate::failed::Failed;
 
 /// One of a task's worktrees here.
-struct Worktree {
+pub(in crate::changes) struct Worktree {
     id: String,
-    path: PathBuf,
+    pub path: PathBuf,
     base: Option<String>,
     /// The copy its last review read.
     read: Option<String>,
@@ -102,10 +102,13 @@ fn worktrees_in(
 }
 
 impl Listening {
-    async fn worktrees(&self, task_id: &str) -> Result<Vec<Worktree>, Failed> {
+    pub(in crate::changes) async fn worktrees(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<Worktree>, ReadError> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| worktrees_in(connection, &device, &task));
-        Ok(read.await?)
+        read.await
     }
 
     /// The commit each of the task's worktrees is on now, of `only` where one change ships: what a Ship is admitted at.
