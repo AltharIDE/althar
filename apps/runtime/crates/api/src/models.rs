@@ -10,16 +10,17 @@ use althar_rt_place::agents::installs::catalog::{AgentCatalog, ConnectionRefused
 use althar_rt_place::agents::models::missed::missed_reports;
 use althar_rt_place::agents::models::preferences;
 use althar_rt_place::agents::models::rooms::model_rooms;
+use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_sessions::sessions::leading::Pick;
 use althar_rt_sessions::turning_off::{AgentSwitch, turn_agent_off};
 use althar_rt_store::{ActError, ReadError};
-use althar_rt_workflow::model_moves;
+use althar_rt_workflow::model_moves::{self, Kept};
 use althar_wire::generated::{
     AcpCatalog, AcpConnection, AgentModels, ApiError, CheckAcpConnectionPayload,
-    GetAgentCatalogPayload, GetModelRoomsPayload, InstallAgentPayload, MissedReports, ModelRoom,
-    RemoveAcpConnectionPayload, SaveAcpConnectionPayload, SetAgentOffPayload, SetAgentPayload,
-    SetDefaultEffortPayload, SetEffortPayload, SetModelBlockedPayload, SetModelPayload,
-    UndoTheModelMovePayload,
+    GetAgentCatalogPayload, GetModelRoomsPayload, InstallAgentPayload, KeepTheModelPayload,
+    MissedReports, ModelRoom, RemoveAcpConnectionPayload, SaveAcpConnectionPayload,
+    SetAgentOffPayload, SetAgentPayload, SetDefaultEffortPayload, SetEffortPayload,
+    SetModelBlockedPayload, SetModelPayload, UndoTheModelMovePayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::{Answered, Failure};
@@ -200,6 +201,43 @@ pub async fn set_agent(asked: Commanded<SetAgentPayload>) -> Answered<()> {
         ..Pick::default()
     };
     lead_picked(&asked, pick).await
+}
+
+/// `KeepTheModel`: kept, it leads the task's thread again from its next turn, where a session is on it.
+pub async fn keep_the_model(asked: Commanded<KeepTheModelPayload>) -> Answered<()> {
+    let (sessions, failed) = (asked.services.sessions.clone(), asked.failed());
+    let kept = act(asked, |writing, asked| {
+        model_moves::keep(writing, &asked.payload.item_id)
+    });
+    let Kept {
+        thread_id,
+        agent_id,
+        model,
+    } = kept.await?;
+    let Some(thread_id) = thread_id else {
+        return Ok(());
+    };
+    let on = sessions.on(&thread_id);
+    let led = if on.is_some_and(|on| on.agent.id == agent_id) {
+        let pick = Pick {
+            thread_id,
+            model: Some(model),
+            ..Pick::default()
+        };
+        match sessions.choose_lead(pick).await {
+            // Over by now, with none to lead.
+            Err(ActError::Refused(code)) if *code == ErrorCode::NoSession => Ok(()),
+            chosen => chosen.map(drop),
+        }
+    } else {
+        let lead = LeadChoice {
+            agent_id,
+            model: Some(model),
+            effort: None,
+        };
+        sessions.lead_by(&thread_id, lead).await.map(drop)
+    };
+    led.map_err(failed)
 }
 
 /// `UndoTheModelMove`.
