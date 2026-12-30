@@ -320,7 +320,12 @@ const storeFailed = (error: unknown): string | undefined => (tagOf(error) === 'S
 export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string => {
   const error = Cause.findErrorOption(cause)
   const said = Option.isSome(error)
-    ? (agentSaid(error.value, whose) ?? hostFailed(error.value) ?? pushFailed(error.value) ?? gitFailed(error.value) ?? noRoom(error.value) ?? storeFailed(error.value))
+    ? (agentSaid(error.value, whose) ??
+      hostFailed(error.value) ??
+      pushFailed(error.value) ??
+      gitFailed(error.value) ??
+      noRoom(error.value) ??
+      storeFailed(error.value))
     : undefined
   if (said !== undefined) return said
   const first = lastLine(Cause.pretty(cause).split('\n')[0] ?? '').replace(/^\w*Error: /, '')

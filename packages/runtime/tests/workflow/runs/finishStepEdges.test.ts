@@ -215,7 +215,10 @@ describe('a lead’s report that its step is done', () => {
       git(api?.path ?? '', 'commit', '-q', '-m', 'Show the panel')
       const shot = (caption: string) => ({ kind: 'screenshot', caption, path: join(api?.path ?? '', 'panel.gif') })
       const report = { summary: 'Shared the retry.', built: 'Both retry once.' }
-      const asked = yield* callTool(both.access, 'finish_step', { ...report, descriptions: [{ repository: 'api', text: 'The API retries.' }] })
+      const asked = yield* callTool(both.access, 'finish_step', {
+        ...report,
+        descriptions: [{ repository: 'api', text: 'The API retries.' }],
+      })
       assert.match(asked, /web/)
       const web = [{ repository: 'web', text: 'The web app retries.' }]
       const twice = yield* callTool(both.access, 'finish_step', {
