@@ -38,6 +38,8 @@ pub(crate) struct HeldScroll {
     felt: VecDeque<Felt>,
     /// How far the elements have heard it go.
     gone: Point<f64>,
+    /// Which way it was guessed on from the last the pad had said, where its last step was: what may have gone too far.
+    guessed: Point<f64>,
     /// The last heard, whose place and keys are its next step's.
     last: Option<ScrollEvent>,
     /// The fingers were lifted: said once what they did before has been.
@@ -155,9 +157,26 @@ impl HeldScroll {
             return Vec::new();
         };
         let step = sum(to, self.gone, -1.);
-        // What was guessed too far is waited for, never taken back but as they rest.
-        let forward = |step: f64, way: f64| if rests || step * way > 0. { step } else { 0. };
-        let step = point(forward(step.x, way.x), forward(step.y, way.y));
+        // What was guessed too far is waited for while the fingers go on that way, and not taken back but as they rest. Where
+        // they turned, it is gone after at once: to the turn first, where that is still to be seen.
+        let waits = |step: f64, guessed: f64, way: f64| {
+            !rests && step * guessed < 0. && way * guessed >= 0.
+        };
+        let (x, y) = (
+            waits(step.x, self.guessed.x, way.x),
+            waits(step.y, self.guessed.y, way.y),
+        );
+        let ahead = self.felt.back().is_some_and(|last| moment > last.at);
+        let guess = |waits: bool, was: f64, way: f64| match (waits, ahead) {
+            (true, _) => was,
+            (false, true) => way,
+            (false, false) => 0.,
+        };
+        self.guessed = point(
+            guess(x, self.guessed.x, way.x),
+            guess(y, self.guessed.y, way.y),
+        );
+        let step = point(if x { 0. } else { step.x }, if y { 0. } else { step.y });
         self.gone = sum(self.gone, step, 1.);
         let mut heard = Vec::new();
         if (step.x != 0. || step.y != 0.)
@@ -230,9 +249,9 @@ mod tests {
             .sum()
     }
 
-    /// Fingers on a pad of a beat of `pad` ms, seen on a display of `every` ms: how uneven the worst step of all is, in px, with
-    /// each frame going to where they were, or adding what was heard by it.
-    fn worst_step(pad: f64, every: f64, held: bool) -> f64 {
+    /// `hand` on a pad of a beat of `pad` ms, seen on a display of `every` ms: how far each frame is from where the fingers were
+    /// 8 ms before its tick, in px, with each going there, or adding what was heard by it.
+    fn off(hand: impl Fn(f64) -> f64, pad: f64, every: f64, held: bool) -> Vec<f64> {
         let start = Instant::now();
         let mut shakes = 7_u32;
         let mut shake = move || {
@@ -274,9 +293,32 @@ mod tests {
                 off.push(to - hand(tick - 8.));
             }
         }
-        off.windows(2)
+        off
+    }
+
+    /// How uneven the worst step of a flick is, in px.
+    fn worst_step(pad: f64, every: f64, held: bool) -> f64 {
+        off(hand, pad, every, held)
+            .windows(2)
             .map(|two| (two[1] - two[0]).abs())
             .fold(0., f64::max)
+    }
+
+    /// Fingers that turn round between two words of the pad's are followed to where they turned, and back at once.
+    #[test]
+    fn a_shake_is_followed_through_its_turns() {
+        for every in [1000. / 60., 1000. / 120.] {
+            for shakes in [4., 5., 6.] {
+                let turn = std::f64::consts::TAU * shakes / 1000.;
+                let shake = |ms: f64| 60. * (1. - (ms * turn).cos());
+                // As far as the fingers go in a ms at their quickest.
+                let quickest = 60. * turn;
+                let most = off(shake, 8., every, true)
+                    .into_iter()
+                    .fold(0., |most: f64, off| most.max(off.abs()));
+                assert!(most / quickest < 1., "{most:.1} px off, {shakes} a second");
+            }
+        }
     }
 
     #[test]
