@@ -62,17 +62,15 @@ async fn over(stage: &Stage) {
 }
 
 async fn ends(stage: &Stage, end: &End) {
-    // Nothing of a launch's follows before what an earlier one owed.
-    stage.follow_ups.resume().await;
     stage.follow_ups.unowed(end);
     over(stage).await;
 }
 
-async fn turn_ends(stage: &Stage) {
+pub async fn turn_ends(stage: &Stage) {
     ends(stage, &turn_ended("completed")).await;
 }
 
-fn switch(work: &Path, args: &[&str]) {
+pub fn switch(work: &Path, args: &[&str]) {
     let mut all = vec!["switch", "-q"];
     all.extend(args);
     git(work, &all);
@@ -234,7 +232,12 @@ async fn what_a_turn_the_person_s_words_began_committed_is_held_for_ship() {
 
 #[tokio::test]
 async fn cut_short_as_it_waited_what_follows_is_done_at_the_next_launch() {
-    let (mut on, left) = committed().await;
+    let mut on = Pushed::new().await;
+    on.stage.look().await;
+    // Althar stops before anything follows from an end of this launch.
+    on.stage.starts_listening().await;
+    turn(&on.stage);
+    let left = by_lead(&on.work, "c.txt", "three");
     let follow_ups = on.stage.follow_ups.clone();
     let owing = move |writing: &althar_record::Writing<'_>| {
         follow_ups
@@ -243,9 +246,9 @@ async fn cut_short_as_it_waited_what_follows_is_done_at_the_next_launch() {
             .map_err(ActError::from)
     };
     on.stage.home.ledger.write(None, owing).await.unwrap();
-    // Nothing of the end is given before Althar stops. The launch's own look is kept from it, so only what was owed sends it.
+    // The launch's own look is kept from it, so only what was owed sends it.
     on.stage.run("UPDATE external_links SET listening = 0");
-    on.stage.starts_again().await;
+    on.stage.starts_listening().await;
     assert_eq!(on.there(), on.first);
     on.stage.run("UPDATE external_links SET listening = 1");
     on.stage.follow_ups.resume().await;

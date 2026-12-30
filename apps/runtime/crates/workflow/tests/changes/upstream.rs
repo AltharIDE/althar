@@ -34,8 +34,6 @@ async fn on_a_fork(says: impl FnOnce(&mut FakeServiceOptions)) -> Ready {
         .run("UPDATE repository_bindings SET change_target = 'fork'");
     on.open().await.unwrap();
     assert_eq!(on.stage.column::<String>(LINKS), ["you/api#2 open 1"]);
-    // Nothing of a launch's follows before what an earlier one owed.
-    on.stage.follow_ups.resume().await;
     on
 }
 
@@ -173,8 +171,6 @@ async fn stopped_as_it_looked_it_looks_at_the_next_launch() {
     on.looked(1).await;
     holding.store(false, Ordering::SeqCst);
     on.stage.starts_again().await;
-    on.stage.follow_ups.resume().await;
-    on.stage.home.background.settled().await;
     assert_eq!(looks(&on), 2);
     assert_eq!(following(&on), [LINE]);
     assert_eq!(on.stage.column::<String>(OWED), ["done 2"]);

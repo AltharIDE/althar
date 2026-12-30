@@ -211,9 +211,12 @@ impl Listening {
         task_id: &str,
         urls: &[String],
     ) -> Result<LeftOut, Failed> {
-        self.hold_before_push(task_id).await?;
+        let mut unheld = self.hold_before_push(task_id).await?;
         let mut lacked = Vec::new();
         for url in urls {
+            if let Some(folder) = self.worktree_of(task_id, url).await? {
+                unheld.of(&folder.id)?;
+            }
             let on = self.current(task_id, Some(url)).await?;
             if on.seen.is_open() && self.left_out(&on).await? == LeftOut::Unsent {
                 lacked.push((url, on.seen.head_sha().map(str::to_owned)));

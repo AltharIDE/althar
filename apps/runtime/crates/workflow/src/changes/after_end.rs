@@ -334,13 +334,17 @@ impl Inner {
             return Ok(());
         };
         let name = ("Changes.branchesAfterTurn", &listening.ends.branches);
+        let thread = thread_id.to_owned();
         self.once_done(name, thread_id, given, move |inner, _| async move {
             let listening = &inner.listening;
             let following = Box::pin(listening.follow_branches(&task_id));
             listening.locks.with_lock(&task_id, following).await?;
             if Box::pin(listening.adopt_open(&task_id)).await? {
-                inner.wake.offer(Some(task_id));
+                inner.wake.offer(Some(task_id.clone()));
             }
+            // With its pull request, what a change's own first turn left past it waits too.
+            let held = Box::pin(listening.hold_turns(&task_id, &thread, false));
+            let _ = listening.locks.with_lock(&task_id, held).await?;
             Ok(())
         });
         Ok(())
@@ -356,11 +360,8 @@ impl Listening {
         pushes: bool,
         done: Idle,
     ) -> Result<(), Failed> {
-        let task = task_id.to_owned();
-        let read = self.read(move |connection| turn_heads_of(connection, &task, &thread_id, false));
-        if let Some(heads) = read.await? {
-            self.hold_after_turn(task_id, &heads).await?;
-        }
+        // What couldn't be held isn't pushed either: each push looks again.
+        let _ = self.hold_turns(task_id, &thread_id, false).await?;
         if pushes {
             self.push_left(task_id, done == Idle::Late).await?;
         }

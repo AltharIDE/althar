@@ -350,6 +350,77 @@ describe('a task with several changes', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  /** The task's folder on a branch of git's own with a commit, and that branch's pull request, opened outside Althar. */
+  const switchedTo = (task: { readonly path: string }, branch: string, bare: string, github: FakeService) => {
+    git(task.path, 'switch', '-q', '-c', branch)
+    writeFileSync(join(task.path, 'docs.txt'), 'docs\n')
+    git(task.path, 'add', 'docs.txt')
+    git(task.path, 'commit', '-q', '-m', 'Docs')
+    git(task.path, 'push', '-q', bare, branch)
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'Docs', author: 'fake', source: branch, target: 'main' })
+  }
+
+  /** Which of the task's changes are held for Ship, by branch. */
+  const heldOf = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* sql<{ branch: string }>`
+        SELECT branch FROM folders WHERE task_id = ${taskId} AND held_at IS NOT NULL ORDER BY created_at, rowid`
+      return rows.map((row) => row.branch)
+    })
+
+  it.live('holds a tweak on a change its lead made after the person’s first turn, which no push but Ship’s takes up', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* say(task.threadId, 'How is it going?')
+      switchedTo(task, 'althar/docs-only', bare, github)
+      yield* say(task.threadId, 'And the docs?')
+      yield* until(
+        Effect.map((yield* Changes).ofTask(task.taskId), (all) => all.filter((one) => one.listening)),
+        (all) => all.length === 2,
+      )
+      // All of it is up: nothing of either change waits.
+      assert.deepStrictEqual(yield* heldOf(task.taskId), [])
+      const sent = git(bare, 'rev-parse', 'althar/docs-only')
+      yield* say(task.threadId, 'Say it twice. [lead:commit]')
+      assert.deepStrictEqual(yield* until(heldOf(task.taskId), (held) => held.length > 0), ['althar/docs-only'])
+      assert.notStrictEqual(git(task.path, 'rev-parse', 'HEAD'), sent)
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/docs-only'), sent)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('holds what the turn that made a change left past its pull request, and not the change it left', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      switchedTo(task, 'althar/docs-only', bare, github)
+      const sent = git(bare, 'rev-parse', 'althar/docs-only')
+      writeFileSync(join(task.path, 'more.txt'), 'more\n')
+      git(task.path, 'add', 'more.txt')
+      git(task.path, 'commit', '-q', '-m', 'More docs')
+      yield* say(task.threadId, 'How is it going?')
+      assert.deepStrictEqual(yield* until(heldOf(task.taskId), (held) => held.length > 0), ['althar/docs-only'])
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/docs-only'), sent)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('holds a branch of the person’s own its lead switched to, with their commits as they are', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      git(task.path, 'switch', '-q', '-c', 'sam/idea', 'main')
+      writeFileSync(join(task.path, 'idea.txt'), 'idea\n')
+      git(task.path, 'add', 'idea.txt')
+      git(task.path, 'commit', '-q', '-m', 'An idea', '--date', '2026-01-02T03:04:05Z')
+      const mine = git(task.path, 'rev-parse', 'HEAD')
+      yield* say(task.threadId, 'How is it going?')
+      assert.deepStrictEqual(yield* until(heldOf(task.taskId), (held) => held.length > 0), ['sam/idea'])
+      assert.strictEqual(git(task.path, 'rev-parse', 'sam/idea'), mine)
+      assert.strictEqual(git(bare, 'branch', '--list', 'sam/idea'), '')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('marks the draft the person merges ready, not another of the task’s', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
