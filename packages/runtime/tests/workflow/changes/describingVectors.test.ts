@@ -1,7 +1,14 @@
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 
-import { bodyOf, descriptionAsk, framedOf, sameDescription, titleWords, withDescribed } from '../../../src/connections/codeHosts/pullRequestWords'
+import {
+  bodyOf,
+  descriptionAsk,
+  framedOf,
+  sameDescription,
+  titleWords,
+  withDescribed,
+} from '../../../src/connections/codeHosts/pullRequestWords'
 import { answersOf, followUpBody, followUpWords } from '../../../src/workflow/changes/followUpWords'
 import { detailsOf, sealOf, type ReviewRecord, SEAL_STYLES, unreviewedNote } from '../../../src/workflow/changes/pullRequestReview'
 
