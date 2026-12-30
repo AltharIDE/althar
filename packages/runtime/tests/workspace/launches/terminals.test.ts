@@ -1,4 +1,6 @@
-import { basename } from 'node:path'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
@@ -20,6 +22,7 @@ import {
   shellOf,
   Terminals,
 } from '../../../src/workspace/launches/terminals'
+import { withFolder } from '../../../src/workspace/worktrees/bringBack'
 import { programsOf } from '../../../src/workspace/launches/shellsPrograms'
 import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
 import { tick } from '../../support/support'
@@ -81,20 +84,27 @@ class FakePty implements Pty {
 }
 
 /** The service with fake shells, or with what a test starts them with instead. */
-const setUp = (spawn?: PtySpawner['Service']['spawn'], programsIn?: PtySpawner['Service']['programsIn']) => {
+const setUp = (
+  spawn?: PtySpawner['Service']['spawn'],
+  programsIn?: PtySpawner['Service']['programsIn'],
+  finds?: () => Effect.Effect<{ readonly path: string; readonly where: string }>,
+) => {
   const ptys: Array<FakePty> = []
   const asked: Array<{ readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }> = []
   const launches = Layer.succeed(
     Launches,
     Launches.of({
       terminalFolder: (input: { readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           asked.push(input)
-          return input.launchId !== undefined
-            ? { path: '/runs/ios', where: 'main' }
-            : input.taskId === null
-              ? { path: '/repo', where: 'althar' }
-              : { path: `/worktrees/${input.taskId}`, where: 'A task' }
+          if (finds !== undefined) return finds()
+          return Effect.succeed(
+            input.launchId !== undefined
+              ? { path: '/runs/ios', where: 'main' }
+              : input.taskId === null
+                ? { path: '/repo', where: 'althar' }
+                : { path: `/worktrees/${input.taskId}`, where: 'A task' },
+          )
         }),
     } as unknown as Launches['Service']),
   )
@@ -145,7 +155,7 @@ describe('terminals', () => {
       assert.deepStrictEqual([project.folder, task.folder, run.folder, again.folder], ['/repo', '/worktrees/t', '/runs/ios', '/repo'])
       assert.deepStrictEqual([project.where, task.where, run.where], ['althar', 'A task', 'main'])
       assert.strictEqual(ptys.length, 3)
-      assert.strictEqual(asked.length, 3)
+      assert.deepStrictEqual([...new Set(asked.map((one) => one.launchId ?? one.taskId))], [null, 't', 'l'])
       assert.deepStrictEqual([ptys[1]?.options.cwd, ptys[1]?.options.cols, ptys[1]?.options.rows], ['/worktrees/t', 100, 30])
       assert.strictEqual(ptys[0]?.options.env.TERM, 'xterm-256color')
       assert.deepStrictEqual(
@@ -156,6 +166,32 @@ describe('terminals', () => {
       yield* settle
       const last = events.findLast((event) => event._tag === 'Terminals')
       assert.strictEqual(last?._tag === 'Terminals' ? last.terminals.length : 0, 3)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('opens elsewhere where its folder went once it was found, so none is left open in a folder that is gone', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-terminal-'))
+    let asked = 0
+    const { ptys, layer } = setUp(undefined, undefined, () =>
+      Effect.gen(function* () {
+        const found = existsSync(folder) ? folder : '/repo'
+        // As a removal does, between the first asking and the shell's start: what is open there closes, and the folder goes.
+        if (asked++ === 0)
+          yield* withFolder(
+            't',
+            Effect.sync(() => rmSync(folder, { recursive: true })),
+          )
+        return { path: found, where: 'A task' }
+      }),
+    )
+    return Effect.gen(function* () {
+      const terminals = yield* Terminals
+      const opened = yield* terminals.open({ id: 'term_task0001', projectId: 'p', taskId: 't', cols: 80, rows: 24 })
+      assert.strictEqual(opened.folder, '/repo')
+      assert.deepStrictEqual(
+        ptys.map((pty) => pty.options.cwd),
+        ['/repo'],
+      )
     }).pipe(Effect.provide(layer))
   })
 

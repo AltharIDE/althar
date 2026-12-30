@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_agents::system::Variables;
-use althar_kit::background::{Background, Scope};
+use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_kit::clock::SystemClock;
 use althar_kit::machine::terminal::{Exit, Screen, Shell, Starts, Terminal};
 use althar_rt_place::launches::terminals::{
@@ -124,6 +124,8 @@ struct Plays {
     programs: Option<Mutex<BTreeMap<u32, String>>>,
     asked: Mutex<Vec<Vec<u32>>>,
     refuses: Option<&'static str>,
+    /// What the next one to open waits for.
+    waits: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 const PID: u32 = 4_242;
@@ -132,6 +134,9 @@ impl OpensTerminals for Plays {
     fn open(&self, starts: &Starts) -> io::Result<Terminal> {
         if let Some(why) = self.refuses {
             return Err(io::Error::other(why));
+        }
+        if let Some(waits) = self.waits.lock().unwrap().take() {
+            waits.recv().unwrap();
         }
         let (prints, output) = duplex(HOLDS);
         let (input, typed) = duplex(HOLDS);
@@ -177,6 +182,8 @@ struct Places {
     /// Where all open, rather than somewhere only said.
     all_in: Option<PathBuf>,
     removed: Mutex<bool>,
+    /// The tasks' folders, one thing at a time.
+    folders: KeyedLock,
 }
 
 impl PlacesTerminals for Places {
@@ -197,6 +204,17 @@ impl PlacesTerminals for Places {
             env: stack.collect(),
         };
         Box::pin(async move { Ok(opens) })
+    }
+
+    fn while_folders_stay<'a>(
+        &'a self,
+        asked: &'a ToOpen,
+        work: BoxFuture<'a, ()>,
+    ) -> BoxFuture<'a, ()> {
+        match &asked.task_id {
+            None => work,
+            Some(task) => Box::pin(self.folders.with_lock(task, work)),
+        }
     }
 
     fn is_there(&self, _: &str) -> BoxFuture<'static, Result<bool, ReadError>> {
@@ -240,6 +258,7 @@ fn plays() -> Plays {
         programs: None,
         asked: Mutex::default(),
         refuses: None,
+        waits: Mutex::default(),
     }
 }
 
@@ -667,6 +686,33 @@ async fn one_that_opens_as_its_project_goes_is_closed() {
 }
 
 #[tokio::test]
+async fn one_that_opens_as_its_folder_goes_is_closed_with_it() {
+    let (starts, started) = std::sync::mpsc::channel();
+    let stage = staged(Plays {
+        waits: Mutex::new(Some(started)),
+        ..plays()
+    });
+    let opening = stage.terminals.open(to_open("term_task0001", Some("t")));
+    // As a removal does, once this one is on its way: what is open there closes, then the folder goes.
+    let going = async {
+        while stage.places.asked.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let closes = stage.terminals.close_all("p", Some("t"));
+        let mut goes = Box::pin(stage.places.folders.with_lock("t", closes));
+        let waits = tokio::time::timeout(A_WHILE, &mut goes).await;
+        starts.send(()).unwrap();
+        if waits.is_err() {
+            goes.await;
+        }
+    };
+    let (opened, ()) = tokio::join!(opening, going);
+    opened.unwrap();
+    assert!(stage.all().is_empty());
+    assert_eq!(*stage.played().played.hung_up.lock().unwrap(), 1);
+}
+
+#[tokio::test]
 async fn every_shell_stops_as_althar_does_and_one_deaf_to_it_is_killed() {
     let stage = staged(Plays {
         minds: false,
@@ -855,6 +901,26 @@ mod shells {
         tokio::time::timeout(WITHIN, named).await.unwrap();
         stage.terminals.close_all("p", None).await;
         stage.until(|_| !runs(front)).await;
+    }
+
+    /// As `nohup` runs one, or a server that reads its settings again as it is hung up.
+    #[tokio::test]
+    async fn what_minds_no_hang_up_goes_with_its_terminal() {
+        let at = tempfile::tempdir().unwrap();
+        let stage = real(at.path());
+        stage.opens("term_real0001", None).await;
+        let mut window = stage.terminals.attach("term_real0001").unwrap();
+        types(
+            &stage,
+            "sh -c 'trap \"\" HUP; echo fr\"\"ont:$$:here; sleep 600; sleep 600'\n",
+        )
+        .await;
+        let read = reads(&mut window, ":here\r").await;
+        let front = read.rsplit("front:").next().unwrap();
+        let front: u32 = front.split(':').next().unwrap().parse().unwrap();
+        assert!(runs(front));
+        stage.terminals.close_all("p", None).await;
+        assert!(!runs(front));
     }
 
     /// The bytes as they were printed, held back by a window behind, however many.
