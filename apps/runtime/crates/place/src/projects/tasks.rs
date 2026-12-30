@@ -266,8 +266,13 @@ impl Tasks {
     }
 
     /// Makes a task, its thread, and a worktree for each repository it changes. One whose worktree can't be made is there all
-    /// the same, that folder said failed, and what git said is the answer.
-    pub async fn create(&self, cause: &Cause, task: NewTask) -> Result<CreatedTask, ActError> {
+    /// the same, that folder said failed, and what git said is the answer. Its changes name the call they answer (`cause`),
+    /// where it is one: what an agent asked of a tool is none.
+    pub async fn create(
+        &self,
+        cause: Option<&Cause>,
+        task: NewTask,
+    ) -> Result<CreatedTask, ActError> {
         let project_id = task.project_id.clone();
         let project = self
             .read(move |connection, device_id| project(connection, device_id, &project_id))
@@ -295,7 +300,7 @@ impl Tasks {
                 let (envelope, project_id) = (&making.task.envelope, &making.task.project_id);
                 writing.once(envelope, Some(project_id), || making.make(writing))
             };
-            self.parts.ledger.write(Some(cause.clone()), write).await?
+            self.parts.ledger.write(cause.cloned(), write).await?
         };
         let first = self
             .prepare_folders(&task, &made, &chosen, rule.is_some())

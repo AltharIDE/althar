@@ -54,6 +54,7 @@ use std::sync::Arc;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_coordinator::drafting::Drafting;
 use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
@@ -130,12 +131,14 @@ pub struct Services {
     pub sessions: Sessions,
     /// The projects' coordinators, which start as they are spoken to.
     pub coordinator: Coordinator,
+    /// What they are drafting now, which the person may hold.
+    pub drafting: Drafting,
     /// The projects' rules, as they stand.
     pub policies: Policies,
     /// The projects, as what they are made of is read with git and changed.
     pub projects: Projects,
     /// What makes the projects' tasks, each with its worktrees.
-    pub tasks: Tasks,
+    pub tasks: Arc<Tasks>,
     /// The places agents take on this computer, and what waits for them.
     pub busy: Busy,
     /// The tasks' plans, until each begins.

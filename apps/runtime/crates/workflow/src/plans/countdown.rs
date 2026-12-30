@@ -25,7 +25,8 @@ const GATHER: Duration = Duration::from_millis(300);
 /// How long the countdown waits after it couldn't read the plans.
 const FAILED: Duration = Duration::from_secs(10);
 
-/// What wakes the countdown: a plan changed, and, only while one that is due waits for another task, the record grown.
+/// What wakes the countdown: a plan changed, and, only while one that is due waits for another task, the record grown. A
+/// coordinator's drafts are followed by one of their own, for one that is discarded meanwhile.
 #[derive(Clone, Debug)]
 pub struct Grown {
     wake: Queue<()>,
@@ -49,11 +50,13 @@ impl Grown {
         }
     }
 
-    pub(super) fn woken(&self) -> &Queue<()> {
+    /// What waits for it to grow takes from here.
+    pub fn woken(&self) -> &Queue<()> {
         &self.wake
     }
 
-    fn listen(&self, listens: bool) {
+    /// Whether anything waits for it to grow from now on: until it does, growing wakes nothing.
+    pub fn listen(&self, listens: bool) {
         self.listens.store(listens, Ordering::SeqCst);
     }
 }

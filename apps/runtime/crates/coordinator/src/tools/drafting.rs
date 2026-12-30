@@ -1,0 +1,257 @@
+//! `draft_task`: a task made with no plan yet, from what the coordinator or a lead wrote of it (`drafting` and `draft`,
+//! packages/runtime/src/coordinator/coordinator.ts).
+
+use althar_kit::errors::ErrorCode;
+use althar_kit::js;
+use althar_record::json::sha256_hex;
+use althar_record::rusqlite::Connection;
+use althar_record::{Envelope, fields};
+use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Shelf};
+use althar_rt_sessions::sessions::sending::Message;
+use althar_rt_sessions::siblings::{Sibling, also_planned, siblings_of};
+use althar_rt_store::drafts::Drafted;
+use althar_rt_store::reads::{first, rows};
+use althar_rt_store::task_title::TITLE_LENGTH;
+use althar_rt_store::{ActError, ReadError};
+use althar_rules::json::Json;
+use althar_tools::access::Access;
+use althar_tools::catalog::Role;
+use althar_tools::failure::Failure;
+use althar_tools::registry::{Answer, Call};
+
+use super::planner::{Planner, Planning, text, turn_of};
+use super::whereabouts::Placing;
+
+/// How a task is drafted beside what was written of it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Kind {
+    /// One started with no plan: its worktrees have no branch until its lead changes the repository.
+    pub plain: bool,
+    /// One the coordinator starts at once: made on Scratch, so its copy is never set up (no install, no setup, no fetch).
+    pub aside: bool,
+}
+
+/// What the person said in the turn the session is on, by id, in the order the turn read it: what they asked for, not what
+/// they sent since.
+fn said_in(connection: &Connection, session_id: &str) -> Result<Vec<(String, String)>, ReadError> {
+    let said = "SELECT u.id, u.body FROM turn_deliveries d
+        JOIN turn_delivery_inputs di ON di.delivery_id = d.id JOIN user_inputs u ON u.id = di.user_input_id
+      WHERE d.provider_session_id = ?1
+        AND d.requested_at = (SELECT max(requested_at) FROM turn_deliveries WHERE provider_session_id = ?1)
+      ORDER BY di.position";
+    rows(connection, said, [session_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })
+}
+
+/// Why a task wasn't made, in the tool's words where the coordinator can put it right.
+fn refused(planner: &Planner, error: ActError) -> Failure {
+    let ActError::Refused(code) = &error else {
+        return planner.failed(error);
+    };
+    Failure::Refused(match &**code {
+        ErrorCode::BranchNotFound { repository, branch } => format!(
+            "{repository} has no branch {branch} on its remote, so the task wasn't drafted. Check the name with the person; create_branch makes one, when they ask for it."
+        ),
+        // A project of several repositories needs to hear which the task changes: said so, with the ones it has.
+        ErrorCode::RepositoriesNeeded { unknown, choices } if !unknown.is_empty() => format!(
+            "The project has no repository called {}. Its repositories: {}.",
+            unknown.join(" or "),
+            choices.join(", ")
+        ),
+        ErrorCode::RepositoriesNeeded { choices, .. } => format!(
+            "Say which of the project's repositories the task changes, as repositories: {}.",
+            choices.join(", ")
+        ),
+        _ => return planner.failed(error),
+    })
+}
+
+/// Whether a task names an issue it comes from: read from its tracker first, as the first one's key goes in its branch.
+fn names_an_issue(given: &Json) -> bool {
+    let is_named = |issue: &str| !js::trim(issue).is_empty();
+    let issues = given
+        .field("issues")
+        .and_then(Json::array)
+        .unwrap_or_default();
+    text(given, "issue").is_some_and(is_named)
+        || issues.iter().any(|one| {
+            let issue = one.text().or_else(|| text(one, "issue"));
+            issue.is_some_and(is_named)
+        })
+}
+
+impl Planner {
+    /// Drafts a task: the task made, or the one this session made under that title before.
+    pub(super) async fn drafting(
+        &self,
+        access: &Access,
+        given: &Json,
+        kind: Kind,
+    ) -> Result<CreatedTask, Failure> {
+        // A title is read at a glance, in a line on every screen: the rest of what was asked goes in the description.
+        let title = text(given, "title").unwrap_or_default();
+        let trimmed = js::trim(title);
+        let length = js::length(trimmed);
+        if length > TITLE_LENGTH {
+            return Err(Failure::Refused(format!(
+                "That title is {length} characters. Keep it to {TITLE_LENGTH}: what should change, in a few words. The rest belongs in the description."
+            )));
+        }
+        if names_an_issue(given) {
+            return Err(self.failed(ActError::owed("reading an issue from its tracker")));
+        }
+        // The images and files they sent with it are the task's too, referred to where their messages keep them.
+        let session_id = access.session_id.clone();
+        let said = self
+            .read(move |connection| said_in(connection, &session_id))
+            .await?;
+        let (inputs, bodies): (Vec<String>, Vec<String>) = said.into_iter().unzip();
+        let request = (!inputs.is_empty()).then(|| bodies.join("\n\n"));
+        // The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets
+        // the first task.
+        let lower = trimmed.to_lowercase();
+        let digest = sha256_hex(&format!("{}\0{lower}", access.session_id));
+        let envelope = Envelope {
+            command_id: format!("cmd_{}", &digest[..32]),
+            ..self
+                .command("task.create", fields! { "title" => lower })
+                .await?
+        };
+        // Called again, it makes no task and tells nobody of one.
+        let (by, command) = (envelope.actor_id.clone(), envelope.command_id.clone());
+        let again = self.read(move |connection| {
+            let receipt = "SELECT 1 FROM command_receipts WHERE actor_id = ?1 AND command_id = ?2";
+            first(connection, receipt, [&by, &command], |_| Ok(()))
+        });
+        let again = again.await?.is_some();
+        if !again {
+            self.fan_out(access).await?;
+        }
+        let repositories = given.field("repositories").and_then(Json::array);
+        let repositories = repositories.unwrap_or_default().iter();
+        let toward = text(given, "toward").filter(|toward| !js::trim(toward).is_empty());
+        let task = NewTask {
+            description: text(given, "description").map(str::to_owned),
+            draft: true,
+            // Drafted in the coordinator's own thread, its card takes its place there with the task, in the transaction that
+            // makes it, and keeps it: the live draft fills it in, then its plan, or its saying it has none. An aside's comes
+            // with its plan, as ever.
+            card: !kind.aside && self.is_coordinators(&access.thread_id).await?,
+            repositories: repositories
+                .filter_map(|one| one.text().map(str::to_owned))
+                .collect(),
+            // Sent with no words, its images and files are still what they asked for.
+            request: request.clone(),
+            request_inputs: inputs,
+            plain: kind.plain,
+            // An aside is on Scratch from the moment it is made: its worktree's setup, begun as it is made, never runs.
+            shelf: if kind.aside {
+                Shelf::Scratch
+            } else {
+                Shelf::Board
+            },
+            // Where it works: as the coordinator said, else the project's default (ADR-091).
+            local: self
+                .works_local(&access.project_id, text(given, "works_in"))
+                .await?,
+            // What it works toward: as the coordinator said, else the project's Work toward (ADR-093).
+            toward: toward.map(|toward| Some(toward.to_owned())),
+            ..NewTask::called(envelope, &access.project_id, title)
+        };
+        let created = self.tasks.create(None, task).await;
+        let created = created.map_err(|error| refused(self, error))?;
+        self.adopt(access, &created.task_id, trimmed).await?;
+        if !again && request.is_some() {
+            self.tell_siblings(access, &created).await?;
+        }
+        Ok(created)
+    }
+
+    async fn is_coordinators(&self, thread_id: &str) -> Result<bool, Failure> {
+        let project = self.drafting.project_of(thread_id).await;
+        Ok(project.map_err(|error| self.failed(error))?.is_some())
+    }
+
+    /// The leads already at work on tasks from this message hear of this one: their opening briefs were written before it was
+    /// made. Althar's words, not the coordinator's, so not passed on as its: the thread would show them as something it relayed.
+    async fn tell_siblings(&self, access: &Access, created: &CreatedTask) -> Result<(), Failure> {
+        let task = self.task_of(access, &created.task_id).await?;
+        let id = task.id.clone();
+        let others = self
+            .read(move |connection| siblings_of(connection, &id))
+            .await?;
+        let this = Sibling {
+            task_id: task.id,
+            slug: task.slug,
+            title: task.title,
+            thread_id: task.thread_id,
+            state: task.state,
+            heard: false,
+        };
+        let body = also_planned(&[this], true);
+        for other in (others.iter()).filter(|other| other.heard && other.state == "open") {
+            let payload =
+                fields! { "threadId" => other.thread_id.as_str(), "body" => body.as_str() };
+            let message = Message {
+                quiet: true,
+                ..Message::of(
+                    self.command("thread.send", payload).await?,
+                    &other.thread_id,
+                    &body,
+                )
+            };
+            let sent = self.sessions.send(message).await;
+            sent.map_err(|error| self.failed(error))?;
+        }
+        Ok(())
+    }
+
+    /// Where an agent said a task runs, where it said so: found first, so a worker that can't be used drafts nothing.
+    pub(super) fn placing_of(given: &Json) -> Result<Option<Placing>, Failure> {
+        text(given, "runs_on").map(Placing::of).transpose()
+    }
+
+    async fn draft(self, call: Call) -> Result<Answer, Failure> {
+        let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
+        // Work on a pull request names it; asked only to review one, the person gets a review task.
+        if given.field("pull_request").is_some() {
+            return Err(self.failed(ActError::owed("a task started on an open pull request")));
+        }
+        self.parts.not_a_review(&access).await?;
+        let placing = Self::placing_of(&given)?;
+        let created = self.drafting(&access, &given, Kind::default()).await?;
+        if let Some(placing) = &placing {
+            self.place_draft(&access.project_id, &created.task_id, placing)
+                .await?;
+        }
+        if access.role == Role::Coordinator {
+            let turn = turn_of(&access).unwrap_or(&access.thread_id);
+            self.coordinator
+                .drafted(turn, &created.task_id, &created.slug);
+            self.drafting.made(
+                &access.thread_id,
+                Drafted {
+                    task_id: &created.task_id,
+                    slug: &created.slug,
+                    title: text(&given, "title").unwrap_or_default(),
+                },
+            );
+        }
+        // Its plan comes in this turn. If it never does, every open board is told when its moment ends, so the draft shows in
+        // Needs you then: a board reads again only when the feed says something changed.
+        self.drafting.surfaces(&created.task_id);
+        let runs = placing.map_or_else(String::new, |placing| {
+            format!(" Its plan runs on {}.", placing.name)
+        });
+        Ok(Answer::Text(format!(
+            "Drafted {}.{runs} Now propose its plan with propose_plan.",
+            created.slug
+        )))
+    }
+}
+
+/// `draft_task`.
+pub(super) async fn draft_task(planning: Planning, call: Call) -> Result<Answer, Failure> {
+    planning.get()?.draft(call).await
+}

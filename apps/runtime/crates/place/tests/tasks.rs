@@ -130,7 +130,7 @@ impl Yard {
         };
         let mut task = NewTask::called(envelope, PROJECT, "Pay");
         with(&mut task);
-        let made = self.tasks.create(&cause, task).await;
+        let made = self.tasks.create(Some(&cause), task).await;
         self.home.background.settled().await;
         made
     }

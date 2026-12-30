@@ -2,6 +2,9 @@
 //! isn't running, with what was said as its first turn; and what follows of its own turns and of what it set aside
 //! (`unplannedNews` there, and `answered`, packages/runtime/src/workflow/tasks/situations.ts).
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use althar_kit::background::{Background, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::{Json, sha256_hex};
@@ -22,6 +25,8 @@ use althar_rt_store::follow_ups::{
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
+use crate::drafting::still_draft;
+
 /// What it stands on.
 #[derive(Clone)]
 pub struct Parts {
@@ -34,7 +39,12 @@ pub struct Parts {
 
 /// The projects' coordinators, as they are spoken to. Cloning it shares it.
 #[derive(Clone)]
-pub struct Coordinator(Parts);
+pub struct Coordinator(Parts, Arc<Mutex<Turns>>);
+
+/// The drafts the coordinators made since this launch, each by its id and slug, by the turn it was made in: told at that
+/// turn's end where one has no plan. By turn, one that ends as the next has drafted already never takes the next one's. A
+/// draft whose call names no turn is kept by its thread, for its next end.
+type Turns = HashMap<String, Vec<(String, String)>>;
 
 /// A thread's kind; none where there is no such thread.
 fn kind_of(connection: &Connection, thread_id: &str) -> Result<Option<String>, ReadError> {
@@ -62,7 +72,20 @@ fn waiting_unstarted(connection: &Connection) -> Result<Vec<(String, String)>, R
 
 impl Coordinator {
     pub fn new(parts: Parts) -> Self {
-        Self(parts)
+        Self(parts, Arc::default())
+    }
+
+    fn drafts(&self) -> MutexGuard<'_, Turns> {
+        self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A coordinator drafted a task in a turn, or on a thread where its call names none.
+    pub(crate) fn drafted(&self, turn: &str, task_id: &str, slug: &str) {
+        let mut turns = self.drafts();
+        let drafts = turns.entry(turn.to_owned()).or_default();
+        if !drafts.iter().any(|(id, _)| id == task_id) {
+            drafts.push((task_id.to_owned(), slug.to_owned()));
+        }
     }
 
     /// Says something to a project's coordinator, which starts where it isn't running. Refused where its agent can't run
@@ -236,12 +259,21 @@ impl Coordinator {
     /// that worked. The person's stopping the turn, or a failed one, tells it nothing. After a restart the news waits for
     /// its next turn rather than start it.
     async fn unplanned(&self, turn: &TurnEnd, after_restart: bool) -> Result<(), SessionError> {
-        if turn.state != "completed" {
+        // After a restart, what it drafted in the turn is read from the store. What this launch's turns drafted is its own:
+        // one given again leaves it be.
+        let made = (!after_restart).then(|| {
+            let mut turns = self.drafts();
+            let on_thread = turns.remove(&turn.thread_id).unwrap_or_default();
+            let in_turn = turns.remove(&turn.turn_id).unwrap_or_default();
+            [on_thread, in_turn].concat()
+        });
+        if turn.state != "completed" || made.as_ref().is_some_and(Vec::is_empty) {
             return Ok(());
         }
         let turn_id = turn.turn_id.clone();
-        let read = (self.0.reads).run(Lane::Background, move |connection| {
-            bare_drafts(connection, &turn_id)
+        let read = (self.0.reads).run(Lane::Background, move |connection| match made {
+            None => bare_drafts(connection, &turn_id),
+            Some(made) => still_drafts(connection, made),
         });
         let bare = read.await?;
         if bare.is_empty() {
@@ -334,6 +366,20 @@ pub fn is_unavailable(error: &SessionError) -> bool {
         return false;
     };
     matches!(**code, ErrorCode::CoordinatorUnavailable { .. })
+}
+
+/// Those still drafts with no plan, by their slugs.
+fn still_drafts(
+    connection: &Connection,
+    made: Vec<(String, String)>,
+) -> Result<Vec<String>, ReadError> {
+    let mut bare = Vec::new();
+    for (task_id, slug) in made {
+        if still_draft(connection, &task_id)? {
+            bare.push(slug);
+        }
+    }
+    Ok(bare)
 }
 
 /// The drafts a coordinator made in a turn that have no plan, by their slugs, as the store keeps them: the tasks asked for

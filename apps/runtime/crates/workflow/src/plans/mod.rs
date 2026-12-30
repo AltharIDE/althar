@@ -24,17 +24,19 @@ use std::sync::Arc;
 use althar_kit::errors::{ErrorCode, ReviewRefusedWhy};
 use althar_record::Ledger;
 use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::usage::PlanUsage;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_store::failures::Failures;
-use althar_rt_store::{ActError, Instance, Reads};
+use althar_rt_store::{ActError, Instance, Lane, Reads};
 use futures_util::future::BoxFuture;
 
 use crate::busy::Busy;
 use crate::runs::Runs;
 use crate::runs::checkouts::Checkouts;
 
+pub use crate::runs::admission::Begun;
 pub use changing::Reshaped;
 pub use countdown::Grown;
 pub use placing::{Choice, On, unplaced};
@@ -155,22 +157,11 @@ impl Plans {
         Ok(held)
     }
 
-    /// Holds a draft from its card in the coordinator's thread: what its task's plan counts down to.
-    pub async fn hold_draft(
-        &self,
-        actor_id: &str,
-        thread_id: &str,
-        key: &str,
-        task_id: Option<&str>,
-    ) -> Result<(), ActError> {
-        let (by, thread) = (actor_id.to_owned(), thread_id.to_owned());
-        let (key, task) = (key.to_owned(), task_id.map(str::to_owned));
-        let hold = move |writing: &althar_record::Writing<'_>| {
-            holding::hold_draft(writing, &by, &thread, &key, task.as_deref())
-        };
-        self.0.ledger.write(None, hold).await?;
-        self.0.wake();
-        Ok(())
+    /// What keeps a plan not yet begun from starting where it is placed, as its card says it; none where nothing does.
+    pub async fn problem(&self, plan_id: &str) -> Result<Option<ActError>, ActError> {
+        let id = plan_id.to_owned();
+        let read = move |connection: &Connection| placing::problem(connection, &id);
+        Ok(self.0.reads.run(Lane::Background, read).await?)
     }
 
     /// Where a plan not yet begun runs (ADR-103): its countdown starts it there, as Start does without a worker of its own.

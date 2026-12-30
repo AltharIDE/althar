@@ -14,6 +14,7 @@ use rusqlite::{Connection, Row, params_from_iter};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::Reading;
+use crate::standing::DRAFTING_MS;
 
 /// The most words a search reads.
 const WORDS: usize = 12;
@@ -21,9 +22,6 @@ const WORDS: usize = 12;
 /// Marks around a matched word, in what the index hands back; characters nobody types.
 const OPEN: char = '\u{2}';
 const CLOSE: char = '\u{3}';
-
-/// How long a draft with no plan yet stays off the board (`DRAFTING_MS`, needsYou.ts).
-const DRAFTING_MS: i64 = 5 * 60_000;
 
 /// What isn't a letter or a digit, and what a letter carries: classes the regular expressions name, not Rust's own, which
 /// take in more.

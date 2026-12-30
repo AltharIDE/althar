@@ -1,4 +1,4 @@
-//! Where a plan not yet begun runs (`placeOn`, `holdIfUnfit`, `place` and `moveOut`, packages/runtime/src/workflow/plans/plans.ts;
+//! Where a plan not yet begun runs (`placeOn`, `holdIfUnfit`, `problem`, `place` and `moveOut`, packages/runtime/src/workflow/plans/plans.ts;
 //! ADR-103): on the workspace, or a worker chosen as it counts down or is held. No worker is enrolled here yet (R5), so a place
 //! on one is refused as the TypeScript refuses it where none is.
 
@@ -123,6 +123,15 @@ pub(super) fn placement(
     parameters: &Json,
     on: On<'_>,
 ) -> Result<Option<Json>, ActError> {
+    writing.read(|connection| place_on(connection, plan, parameters, on))
+}
+
+fn place_on(
+    connection: &Connection,
+    plan: &Plan,
+    parameters: &Json,
+    on: On<'_>,
+) -> Result<Option<Json>, ActError> {
     let chosen = parameters.text_of("runsOn");
     let worker = match on {
         On::Workspace => None,
@@ -139,9 +148,24 @@ pub(super) fn placement(
         here.remove("workerId");
         return Ok(Some(here));
     };
-    let unfit =
-        writing.read(|connection| unfit(connection, plan, parameters).map_err(ActError::from))?;
+    let unfit = unfit(connection, plan, parameters)?;
     Err(unfit.unwrap_or_else(|| no_worker(worker)))
+}
+
+/// What keeps a plan not yet begun from starting where it is placed; none where nothing does.
+pub(super) fn problem(
+    connection: &Connection,
+    plan_id: &str,
+) -> Result<Option<ActError>, ReadError> {
+    let plan = Plan::load(connection, plan_id)?;
+    if plan.state != PlanState::Proposed {
+        return Ok(None);
+    }
+    match place_on(connection, &plan, &plan.parameters, On::AsPlaced) {
+        Ok(_) => Ok(None),
+        Err(ActError::Read(error)) => Err(error),
+        Err(problem) => Ok(Some(problem)),
+    }
 }
 
 /// Holds a plan counting down whose place can no longer take it, as a change to it or the place chosen made it: whether it
