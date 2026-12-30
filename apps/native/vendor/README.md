@@ -1008,6 +1008,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     on a full board with no graphics card). A part kept from frame to frame (patch 181) that is laid out otherwise than it was
     drawn, and shows neither where it was nor where it goes, stays as it was drawn, moved; it is drawn at its new size as it
     comes into sight, before a press is heard, or six a frame once sizing rests. A page read whole is drawn whole as before.
+236. **A window says what each frame showed, and when** (`gpui`, and each system's `gpui_platform_…`). A count of frames can't
+    say whether what moves is seen to move evenly: that goes by the moment each is seen at, and the moment what is in it was
+    drawn for. `RequestFrameOptions::shows` is when the display shows what is asked for: by the display link's target on a
+    Mac, the compositor's last blank on Windows, the refresh timer on X11. `Window::on_shown` hears of each frame when it was
+    begun, handed over and to be seen, the time its motion was drawn at, and how far what was scrolled had gone;
+    `Window::take_shown` is when a Mac says it was seen indeed. `conformance/budget/judder.ts` reads them.
 
 ### What the patches don't do yet
 

@@ -62,10 +62,10 @@ use crate::linux::{
 };
 
 use gpui::{
-    AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
-    RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
+    AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, DisplayTime, FileDropEvent,
+    FrameRequestSource, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels,
+    PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow,
+    Point, RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
     WindowVisibility, point, px,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
@@ -868,6 +868,7 @@ impl X11Client {
                         force_render: false,
                         signal_at: PlatformFrameSignal::capture(Instant::now),
                         signal_source: FrameRequestSource::NativeCallback,
+                        shows: None,
                     });
                 }
             }
@@ -995,6 +996,7 @@ impl X11Client {
                 force_render: false,
                 signal_at: PlatformFrameSignal::capture(Instant::now),
                 signal_source: FrameRequestSource::LocalSchedule,
+                shows: None,
             });
         }
         *looked = Instant::now();
@@ -2260,6 +2262,11 @@ impl X11ClientState {
                                 force_render: false,
                                 signal_at: PlatformFrameSignal::capture(|| instant),
                                 signal_source: FrameRequestSource::LocalSchedule,
+                                shows: Some(DisplayTime {
+                                    // The timer runs with the display: what it asks for shows as it next comes due.
+                                    at: instant + refresh_rate,
+                                    every: refresh_rate,
+                                }),
                             });
                         }
                         xcb_connection

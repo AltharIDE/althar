@@ -1,7 +1,7 @@
 import { deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { lettersIn, type Traced } from './inside'
+import { lettersIn, showedIn, type Traced } from './inside'
 
 const stage = (name: string, ph: 'b' | 'e', ms: number, event_type?: string): Traced => ({
   name,
@@ -23,4 +23,42 @@ test('a letter is timed to the frame it is in, not to the next of what moves alr
   const heard = [...swaps, ...key(0, 71), ...key(120, 167), ...key(240, undefined)]
   deepEqual(lettersIn(heard, 0), [71, 47])
   deepEqual(lettersIn(heard, 100_000), [47])
+})
+
+test('a frame of the page is seen as it is presented, drawn at its own time, with what was scrolled before it was submitted', () => {
+  const of = (local: string, name: string, ph: 'b' | 'e', ms: number, pid = 7): Traced => ({
+    name,
+    ph,
+    pid,
+    id2: { local },
+    ts: ms * 1000,
+    args: {},
+  })
+  const frame = (local: string, from: number, submitted: number | undefined, to: number, pid?: number) => [
+    of(local, 'PipelineReporter', 'b', from, pid),
+    ...(submitted === undefined ? [] : [of(local, 'SubmitCompositorFrameToPresentationCompositorFrame', 'b', submitted, pid)]),
+    of(local, 'PipelineReporter', 'e', to, pid),
+  ]
+  const scrolled = (ms: number, visual_offset_y: number): Traced => ({
+    name: 'InputHandlerProxy::HandleGestureScrollUpdate_Result',
+    ph: 'X',
+    pid: 7,
+    ts: ms * 1000,
+    args: { scroll_deltas: { visual_offset_y } },
+  })
+  const heard = [
+    { name: 'felt', ph: 'I', pid: 7, ts: 100_000, args: {} },
+    scrolled(90, 500),
+    scrolled(112, 490),
+    scrolled(118, 470),
+    ...frame('0x1', 105, 115, 133),
+    // Another process's, and one that was never submitted.
+    ...frame('0x1', 105, 115, 134, 8),
+    ...frame('0x2', 121, undefined, 140),
+    ...frame('0x2', 141, 144, 167),
+  ]
+  deepEqual(showedIn(heard, 100_000, 16), [
+    { at: 33, timed: 5, scrolled: 10, every: 16 },
+    { at: 67, timed: 41, scrolled: 30, every: 16 },
+  ])
 })

@@ -1,4 +1,5 @@
 use crate::dispatcher::{MainQueue, main_queue};
+use gpui::DisplayTime;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained,
@@ -6,11 +7,44 @@ use objc2::{
     sel,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
+use objc2_quartz_core::CACurrentMediaTime;
 pub use objc2_quartz_core::CADisplayLink;
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// An instant of Core Animation's clock on Rust's own: both count the machine's uptime, from another start.
+pub fn instant_of(media_time: f64) -> Option<Instant> {
+    let (now, media_now) = (Instant::now(), CACurrentMediaTime());
+    let ahead = media_time - media_now;
+    let far = Duration::try_from_secs_f64(ahead.abs()).ok()?;
+    match ahead >= 0. {
+        true => now.checked_add(far),
+        false => now.checked_sub(far),
+    }
+}
+
+/// When what is drawn at this tick shows, as the link says it.
+fn display_time_of(link: &CADisplayLink) -> Option<DisplayTime> {
+    let (last, target) = (link.timestamp(), link.targetTimestamp());
+    // A display whose rate varies says how long it shows this frame by the two; one that says nothing of it, its own.
+    let every = if target > last {
+        target - last
+    } else {
+        link.duration()
+    };
+    Some(DisplayTime {
+        at: instant_of(target)?,
+        every: Duration::try_from_secs_f64(every)
+            .ok()
+            .filter(|every| !every.is_zero())?,
+    })
+}
 
 struct DisplayLinkTargetIvars {
-    callback: Box<dyn Fn()>,
+    callback: Box<dyn Fn(&CADisplayLink)>,
 }
 
 define_class!(
@@ -24,17 +58,20 @@ define_class!(
 
     impl DisplayLinkTarget {
         #[unsafe(method(displayLinkFired:))]
-        fn display_link_fired(&self, _link: &CADisplayLink) {
+        fn display_link_fired(&self, link: &CADisplayLink) {
             // The callback may drop its `DisplayLink`, which calls `invalidate`
             // and releases the link's strong reference to `self`.
             let target = self.retain();
-            (target.ivars().callback)();
+            (target.ivars().callback)(link);
         }
     }
 );
 
 impl DisplayLinkTarget {
-    fn new(main_thread: MainThreadMarker, callback: impl Fn() + 'static) -> Retained<Self> {
+    fn new(
+        main_thread: MainThreadMarker,
+        callback: impl Fn(&CADisplayLink) + 'static,
+    ) -> Retained<Self> {
         let this = Self::alloc(main_thread).set_ivars(DisplayLinkTargetIvars {
             callback: Box::new(callback),
         });
@@ -62,7 +99,7 @@ impl DisplayLink {
     pub fn new(
         main_thread: MainThreadMarker,
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
-        callback: impl Fn() + 'static,
+        callback: impl Fn(&CADisplayLink) + 'static,
     ) -> Self {
         Self::build(main_thread, false, create, callback)
     }
@@ -72,7 +109,7 @@ impl DisplayLink {
     pub fn new_paused(
         main_thread: MainThreadMarker,
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
-        callback: impl Fn() + 'static,
+        callback: impl Fn(&CADisplayLink) + 'static,
     ) -> Self {
         Self::build(main_thread, true, create, callback)
     }
@@ -81,7 +118,7 @@ impl DisplayLink {
         main_thread: MainThreadMarker,
         paused: bool,
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
-        callback: impl Fn() + 'static,
+        callback: impl Fn(&CADisplayLink) + 'static,
     ) -> Self {
         let target = DisplayLinkTarget::new(main_thread, callback);
         let link = Self::attach(&target, paused, create);
@@ -119,7 +156,10 @@ impl DisplayLink {
 
     /// Starts delivering vsync ticks for the main display on iOS/iPadOS.
     #[cfg(target_os = "ios")]
-    pub fn for_main_display(main_thread: MainThreadMarker, callback: impl Fn() + 'static) -> Self {
+    pub fn for_main_display(
+        main_thread: MainThreadMarker,
+        callback: impl Fn(&CADisplayLink) + 'static,
+    ) -> Self {
         Self::new(
             main_thread,
             |target, selector| {
@@ -241,6 +281,8 @@ pub struct DisplayLinkFrames {
     link: RefCell<DisplayLink>,
     demand: FrameDemand,
     turns: FrameTurns,
+    /// When the display shows what was asked for by the last tick.
+    shows: Rc<Cell<Option<DisplayTime>>>,
 }
 
 impl DisplayLinkFrames {
@@ -249,11 +291,23 @@ impl DisplayLinkFrames {
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
         callback: impl Fn() + 'static,
     ) -> Self {
+        let shows = Rc::new(Cell::new(None));
+        let ticked = shows.clone();
+        let tick = move |link: &CADisplayLink| {
+            ticked.set(display_time_of(link));
+            callback();
+        };
         Self {
-            link: RefCell::new(DisplayLink::new_paused(main_thread, create, callback)),
+            link: RefCell::new(DisplayLink::new_paused(main_thread, create, tick)),
             demand: FrameDemand::default(),
             turns: FrameTurns::default(),
+            shows,
         }
+    }
+
+    /// When the display shows its frames, by its last tick.
+    pub fn shows(&self) -> Option<DisplayTime> {
+        self.shows.get()
     }
 
     /// Whether this tick's frame is to be drawn at the end of the main queue, since what waits there had no turn since

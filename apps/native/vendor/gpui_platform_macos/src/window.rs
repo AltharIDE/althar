@@ -2311,6 +2311,18 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().toggle_tab_bar_callback = Some(callback);
     }
 
+    fn watch_shown(&self, watched: bool) {
+        self.0.lock().renderer.watch_shown(watched);
+    }
+
+    fn take_shown(&self) -> Vec<Option<std::time::Instant>> {
+        let shown = self.0.lock().renderer.take_shown();
+        shown
+            .into_iter()
+            .map(|at| at.and_then(gpui_platform_apple::display_link::instant_of))
+            .collect()
+    }
+
     fn draw(&self, scene: &gpui::Scene) {
         if let Some(view_link) = &self.2 {
             view_link.did_present();
@@ -3952,6 +3964,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
+        shows: frames.shows(),
         ..Default::default()
     });
     window_state.lock().request_frame_callback = Some(callback);
@@ -3981,6 +3994,7 @@ fn draw_after_input(this: &AnyObject) {
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::LocalSchedule,
+        shows: view_link.shows(),
         ..Default::default()
     });
     window_state.lock().request_frame_callback = Some(callback);

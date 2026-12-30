@@ -44,7 +44,7 @@ bun run budget --compare
 bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board,busy] [--app /path/to/althar-native]
 
 # How both feel to use, side by side (How it feels, below); the native app is its release build with test hooks
-bun run budget:feel [--app native,electron] [--only typing,flick,opening,finder,dragging,resizing,streaming] [--inside]
+bun run budget:feel [--app native,electron] [--only evenness,typing,flick,opening,finder,dragging,resizing,streaming] [--inside]
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app
@@ -183,6 +183,34 @@ The bar's CPU and memory meter is off in both apps: it fades for a third of a se
 what is timed.
 `native-budget`, run by hand with `feel` ticked, takes it on a Mac's runner, whose card is a virtual machine's share of one
 (Metal through its paravirtual device), and on Windows', which has none.
+
+### How evenly it moves
+
+Frames can all come on time and what they show still shake, where each has it a little before or after the place it should be at
+as the frame is seen: an eye that follows it sees that. `evenness` (`judder.ts`) holds each frame to that place, in both apps by
+the same measure, from inside:
+
+- **A trackpad's flick**, over a long thread and a full board. The fingers quicken for 240 ms to 2,400 px a second and let go,
+  and what runs on slows as a Mac's does. The pad says so every 8 ms, up to 1.5 off its beat, and is heard 1 to 2.5 later, in
+  step with no display. That is a pad's timing as it is taken to be, not as measured on one.
+- **A motion**, as the finder opens and shuts, and words and marks as an agent answers: the time each frame's motion was drawn at,
+  against when the frame is seen.
+
+| Figure | What it is |
+|---|---|
+| behind | How long after the hand, or the motion's own time, it is seen: the same in each frame, so no judder. In Electron the inspector that sends the events is in it |
+| off its place | How far it is from where it should be with that, at the 95th percentile |
+| uneven steps, worst step | How much more or less it went than it should have since the frame before, at the 95th percentile and at most |
+| missed | The display's frames that went by with none new |
+| work a frame | How long the window's thread worked on each, without its wait for the display: the native app's alone |
+
+When a frame is seen is the native app's `Window::on_shown`: the time Metal says the drawable was shown, else the display's next
+beat. Electron's is the presentation in Chromium's trace, and what it drew is timed by its frame's own time (`PipelineReporter`).
+What the page's own thread draws there may be a frame older, which the trace doesn't say.
+
+A Mac's runner has a display of 60 Hz. For another rate `display.m` makes a virtual one, says what a display link really ticks at
+there, and has the menu bar put on it, so both apps open on it (`rates` of `native-budget`). It is no real one: nothing says how a
+MacBook's own, whose rate varies, does.
 
 ## Every press
 

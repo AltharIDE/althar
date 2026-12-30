@@ -6,7 +6,9 @@
  * this machine, and before and after a change, not how fast either is on a screen of its own. Elsewhere, or with `--inside`,
  * from inside each app (inside.ts): when it handed each frame to the system, on whatever draws there, which it says.
  *
- *   bun conformance/budget/feel.ts [--app native,electron] [--only streaming,typing,flick,opening,finder,dragging,board,resizing]
+ * `evenness` is how evenly what moves is seen to (judder.ts), and always from inside.
+ *
+ *   bun conformance/budget/feel.ts [--app native,electron] [--only evenness,streaming,typing,flick,opening,finder,dragging,board,resizing]
  *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
  *     [--node <path>] [--read]
  *
@@ -23,11 +25,12 @@ import { parseArgs } from 'node:util'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb } from '../../../desktop/scripts/display'
 import { insideElectron, insideNative, type Seen } from './inside'
+import { flick, type Judder, movedUnevenly, scrolledUnevenly, share } from './judder'
 import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
-const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'board', 'resizing', 'streaming'] as const
+const ROWS = ['evenness', 'typing', 'flick', 'opening', 'finder', 'dragging', 'board', 'resizing', 'streaming'] as const
 
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
@@ -64,6 +67,8 @@ const program = resolve(
 /** A frame of a 60 Hz screen, and the longest between two changes before one was missed: half of another late. */
 const FRAME = 1000 / 60
 const MISSED = FRAME * 1.5
+/** Nothing new for so long, in ms, and what moved has come to rest (judder.ts). */
+const STILL = 100
 
 const say = (what: string) => process.stdout.write(`${what}\n`)
 mkdirSync(out, { recursive: true })
@@ -139,6 +144,21 @@ const evenness = (all: ReadonlyArray<Seen>, ms = Number.POSITIVE_INFINITY): Figu
     'over 16.7 ms by half': gaps.filter((gap) => gap > MISSED).length,
     'worst, ms': round(worst(gaps)),
     ...(late.length === 0 ? {} : { 'its wheel left late, ms': round(median(late)), 'at most, ms': round(worst(late)) }),
+  }
+}
+
+/** How evenly it moved, over all the times it was done: the middle of them, and the worst of any. */
+const evenly = (all: ReadonlyArray<Judder>, unit: 'px' | 'ms', seen: ReadonlyArray<Seen>): Figures => {
+  const worked = seen.flatMap(({ showed = [] }) => showed.flatMap((one) => one.worked ?? []))
+  return {
+    'display, Hz': round(1000 / (seen[0]?.showed?.[0]?.every ?? Number.NaN)),
+    frames: median(all.map(({ frames }) => frames)),
+    missed: median(all.map(({ missed }) => missed)),
+    'behind, ms': round(median(all.map(({ lag }) => lag))),
+    [`off its place, ${unit}`]: round(median(all.map(({ off }) => off))),
+    [`uneven steps, ${unit}`]: round(median(all.map(({ uneven }) => uneven))),
+    [`worst step, ${unit}`]: round(worst(all.map(({ unevenMost }) => unevenMost))),
+    ...(worked.length === 0 ? {} : { 'work a frame at 95%, ms': round(share(worked, 0.95)), 'most, ms': round(worst(worked)) }),
   }
 }
 
@@ -228,6 +248,49 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   /** What is measured begins: what was drawn to come to it isn't its. */
   const begins = () => {
     if (app === 'native') work(log)
+  }
+
+  if (only.includes('evenness') && inside) {
+    const every = (seen: Seen) => seen.showed?.[0]?.every ?? FRAME
+    /** A flick back and forward over (x, y): each frame against where the fingers had it. */
+    const flicked = async (what: string, x: number, y: number) => {
+      const seen: Seen[] = []
+      const all: Judder[] = []
+      begins()
+      for (let n = 0; n < rounds * 2; n++) {
+        const hand = flick({ seed: n + 1 })
+        const way = n % 2 === 0 ? -1 : 1
+        const deltas = hand.deltas.map(({ felt, heard, by }) => [round(felt), round(heard), by * way])
+        const one = await act(`flick ${Math.round(x)} ${Math.round(y)} ${JSON.stringify(deltas)}`)
+        const frames = (one.showed ?? []).map(({ at, scrolled }) => ({ at, stands: Math.abs(scrolled) }))
+        seen.push(one)
+        all.push(scrolledUnevenly(frames, hand, every(one)))
+      }
+      row(`${what}, a trackpad's flick`, evenly(all, 'px', seen))
+    }
+    /** What moves by itself after an act: each frame's own time against when it was seen. */
+    const moved = async (what: string, acts: ReadonlyArray<string>) => {
+      const seen: Seen[] = []
+      begins()
+      for (let n = 0; n < rounds; n++) for (const one of acts) seen.push(await act(one))
+      const all = seen
+        .filter(({ showed = [] }) => showed.length > 4)
+        .map((one) => {
+          // What is still moving is one run of frames: a rest between two is no unevenness.
+          const frames = (one.showed ?? []).map(({ at, timed }) => ({ at, stands: timed }))
+          const rests = frames.findIndex(({ at }, i) => (frames[i + 1]?.at ?? Number.POSITIVE_INFINITY) - at > STILL)
+          return movedUnevenly(frames.slice(0, rests + 1), every(one))
+        })
+      if (all.length > 0) row(what, evenly(all, 'ms', seen))
+    }
+    await open({ thread: thread(long) })
+    await rest()
+    await flicked('a long thread', width / 2, height / 2)
+    await open({ project })
+    await rest()
+    const edge = await found(/^Width of the conversation$/)
+    await flicked('a full board', (edge.x + width) / 2, height / 2)
+    await moved('the finder opening and shutting', ['key ctrl+k', 'key Escape'])
   }
 
   if (only.includes('dragging')) {
@@ -402,6 +465,9 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     const seen = await act('watch 12000')
     const cpu = (spent(hand) - before) / ((performance.now() - from) / 1000)
     await shot('streaming')
+    const showed = (seen.showed ?? []).map(({ at, timed }) => ({ at, stands: timed }))
+    if (only.includes('evenness') && showed.length > 0)
+      row('words and marks as they come', evenly([movedUnevenly(showed, seen.showed?.[0]?.every ?? FRAME)], 'ms', [seen]))
     row('words streaming to a coordinator of 280 items', {
       'its CPU, ms a second': round(cpu),
       ...evenness([seen]),

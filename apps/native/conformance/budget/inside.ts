@@ -24,6 +24,22 @@ export interface Seen {
   readonly letters: ReadonlyArray<number>
   /** How late each notch of the native app's wheel left, in ms: by what held its window's thread. */
   readonly late?: ReadonlyArray<number>
+  /** What each frame was of, for judder.ts. */
+  readonly showed?: ReadonlyArray<Showed>
+}
+
+/** A frame that was seen, in ms from when the act began. */
+export interface Showed {
+  /** When it was seen: by the system's word where it gives one, else by the display's own beat. */
+  readonly at: number
+  /** The moment what moves was drawn at. */
+  readonly timed: number
+  /** How far what is scrolled had gone, in px. */
+  readonly scrolled: number
+  /** How long the native app's window worked on it, in ms. */
+  readonly worked?: number
+  /** How often the display shows one, in ms. */
+  readonly every: number
 }
 
 /** No frame for so long is as it stays: shorter than seen.c's, which can tell a frame that changed little, as a clock's. */
@@ -58,12 +74,28 @@ const electronKey = (name: string) =>
 /** Acts in the native app, through its driver. */
 export const insideNative = (driver: NativeDriver) => {
   const felt = async (what: string) => {
-    const { frames, letters, late } = (await driver.ask(`felt ${what}`)) as {
+    const { frames, letters, late, showed } = (await driver.ask(`felt ${what}`)) as {
       frames: number[]
       letters: number[]
       late: number[]
+      showed: {
+        began: number
+        handed: number
+        waited: number
+        seen: number | null
+        every: number | null
+        timed: number
+        scrolled: number
+      }[]
     }
-    return { ...seen(frames, letters), late }
+    const from = showed[0]?.scrolled ?? 0
+    return {
+      ...seen(frames, letters),
+      late,
+      showed: showed.flatMap(({ began, handed, waited, seen: at, every, timed, scrolled }) =>
+        at === null ? [] : [{ at, timed, scrolled: scrolled - from, worked: handed - began - waited, every: every ?? 1000 / 60 }],
+      ),
+    }
   }
   return async (what: string): Promise<Seen> => {
     const [does = '', ...rest] = what.split(' ')
@@ -86,7 +118,44 @@ export interface Traced {
   readonly id2?: { readonly local?: string; readonly global?: string }
   /** In µs. */
   readonly ts: number
-  readonly args: { readonly event_latency?: { readonly event_type?: string } }
+  readonly args: {
+    readonly event_latency?: { readonly event_type?: string }
+    readonly scroll_deltas?: { readonly visual_offset_y?: number }
+  }
+}
+
+/**
+ * The frames of the page `felt` was marked in, as Chromium's trace has them: each `PipelineReporter` is of one, and begins at
+ * the time all that moves in it is drawn at; the compositor has it as it stands when it is submitted, and it is seen when it
+ * is presented. What is scrolled is where the last scroll the compositor took before then put it. What the page's own
+ * thread draws may be of the frame before, which the trace doesn't say.
+ */
+export const showedIn = (heard: ReadonlyArray<Traced>, since: number, every: number): ReadonlyArray<Showed> => {
+  const page = heard.findLast(({ name }) => name === 'felt')?.pid
+  const ours = heard.filter(({ pid }) => pid === page).toSorted((one, other) => one.ts - other.ts)
+  const scrolls = ours.flatMap(({ name, ts, args }) =>
+    name === 'InputHandlerProxy::HandleGestureScrollUpdate_Result' && args.scroll_deltas?.visual_offset_y !== undefined
+      ? [{ ts, to: args.scroll_deltas.visual_offset_y }]
+      : [],
+  )
+  const from = scrolls.findLast(({ ts }) => ts < since)?.to ?? scrolls[0]?.to ?? 0
+  const begun = new Map<string, { timed: number; submitted?: number }>()
+  const shown: Showed[] = []
+  for (const { name, ph, id2, ts } of ours) {
+    const id = id2?.local ?? id2?.global ?? ''
+    if (name === 'PipelineReporter' && ph === 'b') begun.set(id, { timed: ts })
+    const frame = begun.get(id)
+    if (frame === undefined) continue
+    if (name === 'SubmitCompositorFrameToPresentationCompositorFrame' && ph === 'b') frame.submitted = ts
+    if (name === 'PipelineReporter' && ph === 'e') {
+      begun.delete(id)
+      if (frame.submitted === undefined || ts < since) continue
+      const { submitted, timed } = frame
+      const to = scrolls.findLast((scroll) => scroll.ts <= submitted)?.to ?? from
+      shown.push({ at: (ts - since) / 1000, timed: (timed - since) / 1000, scrolled: Math.abs(to - from), every })
+    }
+  }
+  return shown.toSorted((one, other) => one.at - other.at)
 }
 
 /**
@@ -116,6 +185,7 @@ export const insideElectron = async (driver: ElectronDriver) => {
   const page = driver.page()
   const cdp: CDPSession = await page.context().newCDPSession(page)
   let heard: Traced[] = []
+  const every = await driver.every()
   cdp.on('Tracing.dataCollected', ({ value }) => heard.push(...(value as unknown as Traced[])))
   const mark = () => page.evaluate(() => performance.mark('felt')).then(() => undefined)
   /** Sent without a wait for its answer, which comes once the page has heard it: a hand waits for nothing. */
@@ -166,6 +236,18 @@ export const insideElectron = async (driver: ElectronDriver) => {
       }
       return { input: undefined }
     }
+    if (act === 'flick') {
+      mouse('mouseMoved', a, b)
+      await Bun.sleep(300)
+      const deltas = JSON.parse(what.slice(what.indexOf('['))) as ReadonlyArray<readonly [number, number, number]>
+      await mark()
+      const began = performance.now()
+      for (const [, at, by] of deltas) {
+        await until(began + at)
+        mouse('mouseWheel', a, b, { deltaX: 0, deltaY: by })
+      }
+      return { input: undefined }
+    }
     if (act === 'drag') {
       mouse('mouseMoved', a, b)
       mouse('mousePressed', a, b, LEFT)
@@ -203,14 +285,15 @@ export const insideElectron = async (driver: ElectronDriver) => {
     await cdp.send('Tracing.start', {
       transferMode: 'ReportEvents',
       traceConfig: {
-        includedCategories: ['viz', 'input', 'blink.user_timing'],
+        includedCategories: ['viz', 'input', 'input.scrolling', 'benchmark', 'blink.user_timing'],
         excludedCategories: ['*'],
       },
     })
     const { input, undo } = await does(what)
     const act = what.split(' ')[0]
     // Longer than any of its places takes to come, as what is still to come can't be asked: the frames past its rest are cut below.
-    if (act !== 'watch' && act !== 'send') await Bun.sleep(act === 'wheel' || act === 'type' || act === 'size' ? FIRST : FIRST + 1000)
+    if (act !== 'watch' && act !== 'send')
+      await Bun.sleep(act === 'wheel' || act === 'flick' || act === 'type' || act === 'size' ? FIRST : FIRST + 1000)
     const ended = new Promise((done) => cdp.once('Tracing.tracingComplete', done))
     await cdp.send('Tracing.end')
     await ended
@@ -231,9 +314,12 @@ export const insideElectron = async (driver: ElectronDriver) => {
     const rests = swaps.findIndex((one, i) => (swaps[i + 1] ?? Number.POSITIVE_INFINITY) - one > QUIET)
     const kept = act === 'key' || act === 'click' ? swaps.slice(0, rests + 1) : swaps
     const letters = act === 'type' ? lettersIn(heard, marked * 1000) : []
-    return seen(
-      kept.map((one) => one - began),
-      letters,
-    )
+    return {
+      ...seen(
+        kept.map((one) => one - began),
+        letters,
+      ),
+      showed: showedIn(heard, began * 1000, every),
+    }
   }
 }

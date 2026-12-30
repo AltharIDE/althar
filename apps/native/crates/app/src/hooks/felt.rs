@@ -6,18 +6,22 @@
 //! - `felt keys ["cmd-k", …]`: keys, one straight after another, or `felt send …`, left to do what they do; `felt type <every> <letters>`: a letter each so many ms;
 //! - `felt click <x> <y>`, `felt wheel <times> <every> <x> <y> <px>`, `felt drag <x> <y> <to x> <to y> <ms>`, whose Escape
 //!   puts back what it moved, `felt pinch <times> <every> <x> <y> <share>`, `felt size <w> <h> <to w> <to h> <ms>`;
+//! - `felt flick <x> <y> [[felt, heard, by], …]`: a trackpad's wheel events (conformance/budget/judder.ts): when the pad felt
+//!   each and when it is heard, in ms, and how far it goes, in px;
 //! - `felt wait <ms>`: until nothing is drawn, from then; `felt watch <ms>`: that long.
 //!
 //! The others answer once no frame came for a while after the last of it. Frames are in ms from when it began, the pointer
 //! already there and what it hovers drawn, and each letter from its key to its frame; `cpu` is how long the window's own
-//! thread worked meanwhile, in ms.
+//! thread worked meanwhile, in ms. `showed` is what each frame was of, by the window's own word of it (`Window::on_shown`):
+//! when it was begun, handed over and seen, how often the display shows one, the time its motion was drawn at, and how far
+//! what was scrolled had gone; `seen_by` is who says when it was seen: the `system`, once it was, or the `display`'s own beat.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Keystroke, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
-    Window, point, px, size,
+    Showed, Window, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +40,9 @@ const SIZES: Duration = Duration::from_millis(16);
 
 /// When each frame was handed to the system since a movement began; none is kept while nothing asks.
 static FRAMES: Mutex<Option<Vec<Instant>>> = Mutex::new(None);
+
+/// What each frame since a movement began was of, and which the first is of all its window handed over.
+static SHOWED: Mutex<Vec<Showed>> = Mutex::new(Vec::new());
 
 /// How long the window's thread had worked as a movement began.
 static WORKED: Mutex<Duration> = Mutex::new(Duration::ZERO);
@@ -65,7 +72,19 @@ pub fn drawn() {
     }
 }
 
+/// What a frame handed to the system was of.
+pub fn showed(frame: Showed) {
+    if FRAMES.lock().is_ok_and(|frames| frames.is_some())
+        && let Ok(mut showed) = SHOWED.lock()
+    {
+        showed.push(frame);
+    }
+}
+
 fn begin() -> Instant {
+    if let Ok(mut showed) = SHOWED.lock() {
+        showed.clear();
+    }
     if let Ok(mut frames) = FRAMES.lock() {
         *frames = Some(Vec::new());
     }
@@ -187,6 +206,11 @@ pub(super) async fn answer(
         .filter_map(|word| word.parse().ok())
         .collect();
     let mut hand = Hand { window, cx };
+    let mut first = 0;
+    hand.does(|window, _| {
+        window.watch_shown(true);
+        first = window.frames_presented() + 1;
+    })?;
     let mut began = begin();
     let mut sent = Vec::new();
     // How late each notch of the wheel left, in ms: by what held the window's thread.
@@ -226,6 +250,24 @@ pub(super) async fn answer(
                 hand.sends(PlatformInput::Scroll(ScrollEvent {
                     position: point(px(x), px(y)),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+                    ..ScrollEvent::default()
+                }))?;
+            }
+        }
+        ("flick", &[x, y, ..]) => {
+            let deltas = rest.split_once('[').ok_or("which deltas")?.1;
+            let deltas: Vec<[f64; 3]> =
+                serde_json::from_str(&format!("[{deltas}")).map_err(|why| why.to_string())?;
+            hand.points("move", (x, y), false)?;
+            hand.waits(Duration::from_millis(300)).await;
+            began = begin();
+            for [_, heard, by] in deltas {
+                let due = began + Duration::from_secs_f64(heard / 1000.);
+                hand.until(due).await;
+                late.push(due.elapsed().as_secs_f64() * 1000.);
+                hand.sends(PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(x), px(y)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-by as f32))),
                     ..ScrollEvent::default()
                 }))?;
             }
@@ -286,8 +328,49 @@ pub(super) async fn answer(
         hand.points("up", (x, y), true)?;
     }
     let ms = |at: Instant| at.saturating_duration_since(began).as_secs_f64() * 1000.;
+    // The last of them are seen after they were handed over.
+    hand.waits(Duration::from_millis(60)).await;
+    let mut seen = Vec::new();
+    hand.does(|window, _| {
+        seen = window.take_shown();
+        window.watch_shown(false);
+    })?;
+    let showed = SHOWED
+        .lock()
+        .map_or_else(|_| Vec::new(), |mut all| std::mem::take(&mut *all));
+    let by_system = seen.iter().any(Option::is_some);
+    let showed: Vec<Value> = (showed.iter())
+        .filter_map(|one| {
+            let seen = match by_system {
+                true => seen.get(one.frame.checked_sub(first)?).copied().flatten(),
+                false => one.display.map(|display| display.at),
+            };
+            // Before it began, for what was drawn just then.
+            let ms = |at: Instant| match at.checked_duration_since(began) {
+                Some(after) => after.as_secs_f64() * 1000.,
+                None => -began.duration_since(at).as_secs_f64() * 1000.,
+            };
+            Some(json!({
+                "began": ms(one.began),
+                "handed": ms(one.handed),
+                "waited": one.waited.as_secs_f64() * 1000.,
+                "seen": seen.map(ms),
+                "every": one.display.map(|display| display.every.as_secs_f64() * 1000.),
+                "timed": ms(one.timed),
+                "drawn": one.drawn,
+                "scrolled": -f64::from(one.scrolled.y.as_f32()),
+            }))
+        })
+        .collect();
     let frames: Vec<f64> = frames.unwrap_or_default().into_iter().map(ms).collect();
-    Ok(json!({ "frames": frames, "letters": letters, "late": late, "cpu": cpu }))
+    Ok(json!({
+        "frames": frames,
+        "letters": letters,
+        "late": late,
+        "cpu": cpu,
+        "showed": showed,
+        "seen_by": if by_system { "system" } else { "display" },
+    }))
 }
 
 #[cfg(test)]

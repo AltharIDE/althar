@@ -1416,6 +1416,7 @@ impl WindowsWindowInner {
             force_render,
             signal_at,
             signal_source,
+            shows: crate::vsync::display_time(),
         });
 
         self.state.callbacks.request_frame.set(Some(request_frame));

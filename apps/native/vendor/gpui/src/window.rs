@@ -12,22 +12,22 @@ use crate::{
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
     BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
     CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
-    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
-    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
-    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
-    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
-    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
-    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
-    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
-    ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
-    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabPlace, TabStopMap, Task, TextInputConfiguration,
-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
-    WindowTextSystem, WindowVisibility, point,
+    DispatchTree, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId, EventEmitter,
+    FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler,
+    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
+    KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers,
+    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
+    PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
+    PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, RoundedClip, Rounding,
+    SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
+    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
+    SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabPlace, TabStopMap,
+    Task, TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
+    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
+    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
     prelude::*,
     px, rems,
     scene::{Fade, Ink},
@@ -1844,6 +1844,14 @@ pub struct Window {
     presented: usize,
     /// Who hears how long each frame and each press took ([`Window::on_took`]).
     took: Option<Rc<dyn Fn(Took)>>,
+    /// How long the last frame took to hand over.
+    present_took: Duration,
+    /// Who hears what each frame it hands to the system is of ([`Window::on_shown`]).
+    shows: Option<Rc<dyn Fn(Showed)>>,
+    /// When the display shows the frame that is made now, or was last.
+    display_time: Rc<Cell<Option<DisplayTime>>>,
+    /// How far all that was scrolled went, as the elements heard it.
+    scrolled: Point<Pixels>,
     /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
     presses: SmallVec<[(Instant, &'static str, u32); 4]>,
     /// What the last press was on, by its role.
@@ -1899,6 +1907,27 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
+}
+
+/// A frame handed to the system, as [`Window::on_shown`] hears it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Showed {
+    /// Which it is of all it handed over ([`Window::frames_presented`]).
+    pub frame: usize,
+    /// When it was begun.
+    pub began: Instant,
+    /// When it was handed over.
+    pub handed: Instant,
+    /// How long handing it over took, which is a wait where the display isn't done with an earlier one.
+    pub waited: Duration,
+    /// When the display was to show it, and how often it shows one, where the platform knows.
+    pub display: Option<DisplayTime>,
+    /// The time what moves was drawn at.
+    pub timed: Instant,
+    /// Whether the window was drawn for it, or the scene alone moved.
+    pub drawn: bool,
+    /// How far all that was scrolled had gone.
+    pub scrolled: Point<Pixels>,
 }
 
 /// How long a frame or a press took, as [`Window::on_took`] hears it.
@@ -2553,6 +2582,7 @@ impl Window {
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let present_waited = Rc::new(Cell::new(false));
+        let display_time = Rc::new(Cell::new(None));
         let unshown = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
@@ -2728,6 +2758,8 @@ impl Window {
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
+            let display_time = display_time.clone();
+            let mut display = None;
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
@@ -2866,6 +2898,9 @@ impl Window {
                 }
 
                 let frame_began = Instant::now();
+                // Known by an earlier tick where this frame came by none of its own.
+                display = request_frame_options.shows.or(display);
+                display_time.set(display.map(|display: DisplayTime| display.after(frame_began)));
                 // What it asked for as it was drawn is for the frame after it.
                 let shows_it = unshown.take() && needs_present.get() && !force_render;
                 let pending_next_frame_callbacks = match shows_it {
@@ -2908,11 +2943,13 @@ impl Window {
                                     // atlas tile references after a GPU device recovery.
                                     window.refresh_whole();
                                 }
+                                let timed = cx.background_executor().now();
                                 let arena_clear_needed = window.draw(cx);
                                 window.advance_scene_animations(cx);
                                 window.present();
                                 arena_clear_needed.clear(cx);
                                 window.frame_took(frame_began);
+                                window.frame_showed(frame_began, timed, true);
                             })
                             .with_context(|| {
                                 format!(
@@ -2925,8 +2962,13 @@ impl Window {
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {
+                            let moves = window.scene_animation_interval.get().is_some();
                             window.advance_scene_animations(cx);
+                            let timed = cx.background_executor().now();
                             window.present();
+                            if moves {
+                                window.frame_showed(frame_began, timed, false);
+                            }
                         })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
@@ -3358,6 +3400,10 @@ impl Window {
             held: Default::default(),
             presented: 0,
             took: None,
+            present_took: Duration::ZERO,
+            shows: None,
+            display_time,
+            scrolled: Point::default(),
             presses: SmallVec::new(),
             pressed_on: None,
             pressed: 0,
@@ -4186,6 +4232,39 @@ impl Window {
     /// draws, so what hears it only keeps it.
     pub fn on_took(&mut self, hears: impl Fn(Took) + 'static) {
         self.took = Some(Rc::new(hears));
+    }
+
+    /// Has `hears` told of each frame as it is handed to the system, whether the window was drawn for it or the scene
+    /// alone moved. One shown again with nothing changed isn't told of.
+    pub fn on_shown(&mut self, hears: impl Fn(Showed) + 'static) {
+        self.shows = Some(Rc::new(hears));
+    }
+
+    /// Keeps when the display showed each frame handed over from now on ([`Self::take_shown`]), or no longer does.
+    pub fn watch_shown(&self, watched: bool) {
+        self.platform_window.watch_shown(watched);
+    }
+
+    /// When the display showed the frames handed over since they were last taken, those shown again among them, in
+    /// order: `None` for one it never showed, and nothing at all where the system doesn't say.
+    pub fn take_shown(&self) -> Vec<Option<Instant>> {
+        self.platform_window.take_shown()
+    }
+
+    /// Tells of a frame that was handed over just now.
+    fn frame_showed(&self, began: Instant, timed: Instant, drawn: bool) {
+        if let Some(shows) = &self.shows {
+            shows(Showed {
+                frame: self.presented,
+                began,
+                handed: Instant::now(),
+                waited: self.present_took,
+                display: self.display_time.get(),
+                timed,
+                drawn,
+                scrolled: self.scrolled,
+            });
+        }
     }
 
     /// A frame was drawn and handed to the system.
@@ -5562,7 +5641,8 @@ impl Window {
         let present_start = Instant::now();
         let asked = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
-        self.present_waited.set(asked.elapsed() >= PRESENT_WAITED);
+        self.present_took = asked.elapsed();
+        self.present_waited.set(self.present_took >= PRESENT_WAITED);
         self.presses_took();
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -9056,6 +9136,7 @@ impl Window {
             PlatformInput::Scroll(scroll_wheel) => {
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
+                self.scrolled += scroll_wheel.delta.pixel_delta(px(20.));
                 PlatformInput::Scroll(scroll_wheel)
             }
             PlatformInput::Pinch(pinch) => {
@@ -13279,6 +13360,62 @@ mod tests {
     /// rely on the frame waker firing whenever frame demand arises; a demand
     /// source that skips the waker shows up there as a window that silently
     /// stops repainting until unrelated activity wakes it.
+    /// What hears of the frames handed over is told when the display shows each, in its own time however late its tick came,
+    /// and not of one shown again.
+    #[gpui::test]
+    fn a_window_tells_of_each_frame_and_when_it_shows(cx: &mut TestAppContext) {
+        use crate::DisplayTime;
+        use gpui_scheduler::Instant;
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_active_status_change(true);
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        window
+            .update(cx, |_, window, _| {
+                let heard = heard.clone();
+                window.on_shown(move |showed| heard.borrow_mut().push(showed));
+            })
+            .unwrap();
+        let every = Duration::from_millis(100);
+        let shows = DisplayTime {
+            at: Instant::now() - Duration::from_millis(40),
+            every,
+        };
+        let asked = RequestFrameOptions {
+            shows: Some(shows),
+            require_presentation: true,
+            ..Default::default()
+        };
+        platform_window.simulate_frame_request(asked);
+        assert!(heard.borrow().is_empty(), "nothing is new in it");
+        window
+            .update(cx, |_, window, _| window.refresh_whole())
+            .unwrap();
+        platform_window.simulate_frame_request(asked);
+        let heard = heard.borrow();
+        let [showed] = heard.as_slice() else {
+            panic!("one frame was drawn, not {}", heard.len());
+        };
+        let display = showed.display.expect("the platform said when");
+        assert!(showed.drawn && display.every == every);
+        assert!(display.at > showed.began, "it is still to show");
+        let since = display.at - shows.at;
+        assert_eq!(
+            since.as_nanos() % every.as_nanos(),
+            0,
+            "in the display's time"
+        );
+        assert_eq!(
+            window
+                .update(cx, |_, window, _| window.frames_presented())
+                .unwrap(),
+            showed.frame
+        );
+    }
+
     #[gpui::test]
     fn a_display_that_has_all_it_can_show_is_not_waited_for_again(cx: &mut TestAppContext) {
         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;

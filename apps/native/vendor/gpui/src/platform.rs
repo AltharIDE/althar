@@ -1156,6 +1156,35 @@ pub struct RequestFrameOptions {
     pub signal_at: Option<Instant>,
     /// Distinguishes native callbacks from local scheduling requests.
     pub signal_source: FrameRequestSource,
+    /// When the display shows what is handed to it next, where the platform knows.
+    pub shows: Option<DisplayTime>,
+}
+
+/// When a display shows a frame, and how often it does.
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub struct DisplayTime {
+    /// When one of its frames shows.
+    pub at: Instant,
+    /// How long it shows each.
+    pub every: Duration,
+}
+
+impl DisplayTime {
+    /// The display's first frame that one begun at `now` can still be shown in: a tick that has come late, or a frame drawn
+    /// between two of them, is shown in the display's own time all the same. What begins in the last eighth of one is for
+    /// the next.
+    pub fn after(self, now: Instant) -> Self {
+        let every = self.every.max(Duration::from_micros(500));
+        let earliest = now + every / 8;
+        let at = match earliest.checked_duration_since(self.at) {
+            Some(late) => {
+                let frames = late.as_nanos() / every.as_nanos() + 1;
+                self.at + Duration::from_nanos((every.as_nanos() * frames) as u64)
+            }
+            None => self.at,
+        };
+        Self { at, every }
+    }
 }
 
 /// Preserves the first platform frame request time across coalesced notifications.
@@ -1416,6 +1445,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         None
     }
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
+    /// Keeps when the display showed each frame drawn from now on, or no longer does, where the system says.
+    fn watch_shown(&self, _watched: bool) {}
+    /// When the display showed the frames drawn since they were last taken, in the order they were drawn: `None` for one
+    /// it never showed.
+    fn take_shown(&self) -> Vec<Option<Instant>> {
+        Vec::new()
+    }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
     /// Registers the callback invoked when [`Self::visibility`] changes. Only
@@ -4302,6 +4338,22 @@ mod frame_signal_tests {
 mod tests {
     use super::*;
     use gpui_util::collections::FxHashSet;
+
+    #[test]
+    fn a_late_frame_shows_in_the_displays_own_time() {
+        let every = Duration::from_micros(8_333);
+        let at = Instant::now();
+        let shows = DisplayTime { at, every };
+        let before = |by: u64| at - Duration::from_micros(by);
+        assert_eq!(shows.after(before(8_000)).at, at, "as the tick said");
+        assert_eq!(shows.after(before(2_000)).at, at, "begun late, and in time");
+        assert_eq!(shows.after(before(500)).at, at + every, "too late for it");
+        assert_eq!(shows.after(at).at, at + every);
+        let long_after = at + Duration::from_millis(500);
+        let next = shows.after(long_after).at;
+        assert!(next > long_after && next <= long_after + every * 2);
+        assert_eq!((next - at).as_nanos() % every.as_nanos(), 0);
+    }
 
     #[test]
     fn test_refresh_interval_from_hz() {
