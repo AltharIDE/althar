@@ -645,6 +645,8 @@ impl Runtime {
     /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
     /// scope closes, which would leave them nothing to be recorded by.
     pub async fn quit(&self) {
+        // First, so what they free starts nothing.
+        self.api.0.busy.closes();
         self.sessions.stop_all().await;
     }
 

@@ -164,6 +164,7 @@ async fn waits_with_room() -> Stage {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_stopped_as_it_is_given_its_place_gives_it_back() {
     let stage = waits_with_room().await;
+    stage.end_is_owed(2);
     // The write that says it waits no more is held up, its place decided on already.
     let (writes, held) = mpsc::channel::<()>();
     let holds = (stage.home.ledger).write(None, move |_: &Writing<'_>| {

@@ -226,8 +226,7 @@ impl Inner {
             // at most, however many places are free.
             let waits_anyway =
                 (!places.online && order != Order::Person) || taken.helpers_full(agent);
-            if !self.mind.gives || !self.starters.starts(one.waiter.waits) || (!has && waits_anyway)
-            {
+            if !self.mind.gives() || !self.starters.starts(&one.waiter) || (!has && waits_anyway) {
                 left.push(task_id.to_owned());
                 continue;
             }

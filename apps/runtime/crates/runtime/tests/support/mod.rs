@@ -233,6 +233,11 @@ impl Window {
         self.answer(&id)
     }
 
+    /// Tells the runtime what the app does.
+    pub fn post(&mut self, message: Value) {
+        self.app.post(0, message);
+    }
+
     /// Tells the runtime to stop, and waits until it has.
     pub fn stop(mut self) {
         self.app.post(0, json!({ "type": "shutdown" }));

@@ -1,5 +1,6 @@
 //! A home whose tasks' first steps wait for places, with sessions on their threads as a test says they are.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use althar_record::rusqlite::types::FromSql;
 use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_read::standing::line::Agent;
 use althar_rt_read::standing::line::minding::{Minding, Session};
-use althar_rt_read::standing::line::queue::{Waiter, Waits};
+use althar_rt_read::standing::line::queue::{Order, Waiter, Waits};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::PlaceAsked;
 use althar_rt_store::ActError;
@@ -79,9 +80,15 @@ impl Agents for Stand {
 #[derive(Default)]
 pub struct Steps {
     begun: Mutex<Vec<(Waiter, Hold)>>,
+    /// Only a first step can be started.
+    pub only_first: AtomicBool,
 }
 
 impl Starts for Steps {
+    fn takes(&self, waiter: &Waiter) -> bool {
+        waiter.order == Order::New || !self.only_first.load(Ordering::Relaxed)
+    }
+
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {
         self.begun.lock().unwrap().push((waiter, place));
         Box::pin(async { Ok(()) })
@@ -277,6 +284,20 @@ impl Stage {
     pub fn stops(&self, n: u32) {
         self.gone(n);
         self.ends.unowed(&stopped(n));
+    }
+
+    /// The end of a task's session, owed in the store what follows from it, as whatever ends one writes it first.
+    pub fn end_is_owed(&self, n: u32) {
+        self.run(&format!(
+            "INSERT INTO provider_sessions (id, project_id, thread_id, agent_id, state, started_at, ended_at)
+               VALUES ('{session}', '{PROJECT}', '{thread}', 'fake', 'completed', '{AT}', '2099-01-01T00:00:00.000Z');
+             INSERT INTO work_items (id, project_id, kind, subject_type, subject_id, state, available_at, claimed_by_instance_id,
+                 lease_expires_at, created_at, updated_at)
+               VALUES ('work_{n:032}', '{PROJECT}', 'session_ended', 'provider_session', '{session}', 'claimed', '{AT}',
+                 'rti_00000000000000000000000000000001', '2099-01-01T00:00:00.000Z', '{AT}', '{AT}');",
+            session = session(n),
+            thread = thread(n),
+        ));
     }
 
     /// How many hold a place now.

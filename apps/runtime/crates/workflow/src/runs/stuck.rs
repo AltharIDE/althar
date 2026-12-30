@@ -185,8 +185,7 @@ impl Inner {
         let held = self.write(move |writing| {
             // Only a step still at work: both the agent's warning and its turn's end look into one failure, and the second to see
             // it finds the step held already, or gone on.
-            let state = run.state_of(writing, &attempt)?;
-            if state.as_deref() != Some("running") || !run.reads_going(writing)? {
+            if !run.is_at_work(writing, &attempt)? || !run.reads_going(writing)? {
                 return Ok(false);
             }
             let until = iso_of_millis(writing.millis() + EVERY.as_millis() as i64);
@@ -255,7 +254,10 @@ fn asks(
     }
     // A local cause is asked about only for a step still at work: the second look into one failure finds it held on another
     // task's call, or asked about, already.
-    if told.why() == "local_cause" && attempt_id.is_some() && state != "running" {
+    if told.why() == "local_cause"
+        && let Some(attempt_id) = attempt_id
+        && !run.is_at_work(writing, attempt_id)?
+    {
         return Ok(false);
     }
     if let Some(attempt_id) = attempt_id {

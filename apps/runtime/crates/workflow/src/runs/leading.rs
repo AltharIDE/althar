@@ -10,7 +10,7 @@ use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
 use althar_record::{fields, set};
 use althar_rt_place::agents::accounts::limits::Choice;
-use althar_rt_read::standing::line::queue::{Waiter, Waits};
+use althar_rt_read::standing::line::queue::{Order, Waiter, Waits};
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
@@ -382,6 +382,10 @@ impl Inner {
         agent_id: Option<&str>,
         error: SessionError,
     ) -> Result<(), ActError> {
+        // Only Althar closing called it off: its step stays as it stands, for the next launch to carry on.
+        if error.is_quit() {
+            return Ok(());
+        }
         let on = OnStep {
             run: run.clone(),
             step: StepKind::Implement,
@@ -488,6 +492,11 @@ fn still_waits(
 }
 
 impl Starts for Called {
+    /// A plan's first step: carrying on one that waited otherwise, as a restart or an answer left it, comes with recovery.
+    fn takes(&self, waiter: &Waiter) -> bool {
+        waiter.order == Order::New
+    }
+
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {
         let runs = self.runs().map(|runs| {
             let turn = runs.0.placing.turn();

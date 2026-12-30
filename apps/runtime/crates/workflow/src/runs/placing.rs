@@ -17,7 +17,7 @@ use althar_rt_place::worktrees::local::{Agreed, CheckoutConsent, CheckoutSeen, P
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
-use althar_wire::generated::{CheckoutAsk, CheckoutAskHoldup};
+use althar_wire::generated::{CheckoutAsk, CheckoutAskHoldup, CheckoutMidway};
 use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
@@ -117,12 +117,20 @@ fn waits_for(placed: &Placed) -> Option<Json> {
     }
 }
 
-/// What the person is asked, as its call keeps it.
-fn ask_json(ask: &CheckoutAsk) -> Result<Json, ReadError> {
-    let said = serde_json::to_string(ask)
-        .map_err(|error| ReadError::unreadable("what a checkout is asked about", error))?;
-    Json::parse(&said)
-        .map_err(|error| ReadError::unreadable("what a checkout is asked about", error))
+/// What the person is asked, as its call keeps it: its fields in the order the TypeScript writes them.
+fn ask_json(ask: &CheckoutAsk) -> Json {
+    let untracked = ask.untracked.as_ref().map(|untracked| {
+        fields! { "count" => untracked.count, "folders" => untracked.folders.clone() }
+    });
+    fields! {
+        "repository" => &ask.repository,
+        "holdup" => ask.holdup.as_str(),
+        "files" => ask.files.clone(),
+        "branch" => ask.branch.clone(),
+        "base" => &ask.base,
+        "untracked" if untracked,
+        "midway" if ask.midway.as_ref().map(CheckoutMidway::as_str),
+    }
 }
 
 /// Asks the person about a checkout before the task takes it, once, keeping what was seen, which the answer holds for.
@@ -141,7 +149,7 @@ fn asks_checkout(
         return Ok(());
     }
     let id = writing.id::<kinds::AttentionRequest>()?;
-    let asked = ask_json(ask)?;
+    let asked = ask_json(ask);
     let mut kept = asked.clone();
     let seen = fields! {
         "spotId" => &seen.spot_id,

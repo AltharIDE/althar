@@ -2,6 +2,7 @@
 //! beside the store. It is what the reads ask ([`Minds`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::background::Queue;
@@ -119,7 +120,7 @@ pub(super) struct Mind {
     agents: Arc<dyn Agents>,
     connectivity: Connectivity,
     /// Whether any place is given out.
-    pub gives: bool,
+    gives: AtomicBool,
     /// Held while a place is decided on, from before what it goes by is read until what it lets start is held.
     pub deciding: Mutex<()>,
     kept: Mutex<Kept>,
@@ -133,12 +134,23 @@ impl Mind {
         Self {
             agents,
             connectivity,
-            gives,
+            gives: AtomicBool::new(gives),
             deciding: Mutex::default(),
             kept: Mutex::default(),
             wakes: Queue::sliding(1),
             pressed: Queue::sliding(1),
         }
+    }
+
+    /// Whether any place is given out, read under a decision.
+    pub fn gives(&self) -> bool {
+        self.gives.load(Ordering::Relaxed)
+    }
+
+    /// Gives no place from here on: one being decided on is given first.
+    pub fn closes(&self) {
+        let _deciding = self.decide();
+        self.gives.store(false, Ordering::Relaxed);
     }
 
     pub fn agents(&self) -> &dyn Agents {

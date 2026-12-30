@@ -59,6 +59,21 @@ impl Run {
         writing.read(|connection| attempt_state(connection, attempt).map_err(ActError::from))
     }
 
+    /// Whether a step's agent is at work, or about to be: starting, or its folder looked at again while it waits for its
+    /// checkout.
+    pub(super) fn is_at_work(
+        &self,
+        writing: &Writing<'_>,
+        attempt: &str,
+    ) -> Result<bool, ActError> {
+        let at_work = "SELECT 1 FROM node_attempts WHERE id = ?1
+          AND (state IN ('admitted', 'running') OR (state = 'held' AND hold_reason = 'checkout'))";
+        writing.read(|connection| {
+            let one = first(connection, at_work, [attempt], |_| Ok(()));
+            one.map(|one| one.is_some()).map_err(ActError::from)
+        })
+    }
+
     /// Its task's thread.
     pub(crate) fn at(&self) -> At {
         At::of(&self.project, &self.thread)
