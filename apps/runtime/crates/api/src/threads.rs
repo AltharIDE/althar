@@ -13,13 +13,15 @@ use althar_rt_read::collections;
 use althar_rt_read::files::{self, Asking};
 use althar_rt_read::items::item_shown;
 use althar_rt_read::output;
+use althar_rt_read::thread::commands::agent_commands;
 use althar_rt_read::thread::spending::Paying;
 use althar_rt_read::thread::{Beside, coordinator, gallery, page, thread};
 use althar_rt_store::ReadError;
 use althar_wire::generated::{
-    CollectionsRead, CoordinatorSnapshot, FilePiece, GetCollectionsPayload, GetCoordinatorPayload,
-    GetThreadItemPayload, GetThreadItemsPayload, GetThreadPayload, OutputText,
-    ReadCanvasPiecePayload, ReadFilePiecePayload, ReadOutputPayload, ThreadItem, ThreadSnapshot,
+    AgentCommands, CollectionsRead, CoordinatorSnapshot, FilePiece, GetCollectionsPayload,
+    GetCoordinatorPayload, GetThreadItemPayload, GetThreadItemsPayload, GetThreadPayload,
+    ListAgentCommandsPayload, OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload,
+    ReadOutputPayload, ThreadItem, ThreadSnapshot,
 };
 use althar_wire::server::Answered;
 
@@ -56,6 +58,22 @@ pub async fn get_coordinator(
     let runs = services.launches.of_project(&opened.project.id);
     opened.launches = runs.iter().map(wire_of).collect();
     Ok(opened)
+}
+
+/// `ListAgentCommands`: what the composer's `/` lists of an agent on a thread, before it starts there too.
+pub async fn list_agent_commands(
+    (services, caller, payload): Asked<ListAgentCommandsPayload>,
+) -> Answered<AgentCommands> {
+    let ListAgentCommandsPayload {
+        thread_id,
+        agent_id,
+        ..
+    } = payload;
+    let started = HeldHere(services.sessions.clone()).started(&thread_id, &agent_id);
+    let (queries, agents) = (&services.queries, &services.agents);
+    let of = (thread_id, agent_id.as_str());
+    let listed = agent_commands(queries, lane(&caller), agents, of, started).await;
+    listed.map_err(read_failed("ListAgentCommands"))
 }
 
 /// `GetThread`. A page of what came earlier says no places: a client watches from the latest.

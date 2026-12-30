@@ -289,6 +289,7 @@ export const turns: ReadonlyArray<Scenario> = [
     turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Good morning.' }]] },
     steps: [
       ...opened,
+      { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'codex' } },
       // Nothing said, there is nothing to forget.
       { call: 'ForgetConversation', with: { threadId: coordinator } },
       said('What are amounts in?'),
@@ -300,6 +301,8 @@ export const turns: ReadonlyArray<Scenario> = [
       goesBy,
       { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id', limit: 2 } },
       { call: 'GetCoordinator', with: { projectId: 'proj_missing' }, refused: true },
+      { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'codex' } },
+      { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'claude-code' } },
       { call: 'ForgetConversation', with: { threadId: '$listed.projects.0.coordinatorThreadId' }, refused: true },
       { call: 'ForgetConversation', with: { threadId: 'thr_missing' }, refused: true },
     ],

@@ -54,7 +54,6 @@
     "KeepTheModel",
     "LeaveAfterMerge",
     "LeaveOutCommits",
-    "ListAgentCommands",
     "ListApprovers",
     "ListArtifactsDrawing",
     "ListEditors",

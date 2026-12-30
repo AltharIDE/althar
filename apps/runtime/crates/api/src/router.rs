@@ -112,6 +112,7 @@ served! {
     answer GetOlderSettled => home::get_older_settled;
     answer GetThread => threads::get_thread;
     answer GetCoordinator => threads::get_coordinator;
+    answer ListAgentCommands => threads::list_agent_commands;
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;
