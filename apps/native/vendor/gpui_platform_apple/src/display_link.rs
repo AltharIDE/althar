@@ -7,8 +7,8 @@ use objc2::{
     sel,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
-use objc2_quartz_core::CACurrentMediaTime;
 pub use objc2_quartz_core::CADisplayLink;
+use objc2_quartz_core::{CACurrentMediaTime, CAFrameRateRange};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -24,6 +24,13 @@ pub fn instant_of(media_time: f64) -> Option<Instant> {
         true => now.checked_add(far),
         false => now.checked_sub(far),
     }
+}
+
+/// What a window asks of a display that shows up to `most` frames a second, and may show fewer: all of them, while it asks
+/// for any, and no fewer than two in three. Left to itself such a display goes by what it takes the content to need, which
+/// falls while something moves that no hand does. One of 60 or fewer has no other rate to go by.
+fn rates_of(most: f32) -> Option<(f32, f32, f32)> {
+    (most.is_finite() && most > 60.).then(|| ((most * 2. / 3.).floor(), most, most))
 }
 
 /// When what is drawn at this tick shows, as the link says it.
@@ -90,6 +97,8 @@ pub struct DisplayLink {
     link: Retained<CADisplayLink>,
     target: Retained<DisplayLinkTarget>,
     invalidated: Cell<bool>,
+    /// The most frames a second its display shows, as last said; nothing where it wasn't.
+    most: Cell<Option<f32>>,
     _main_thread: MainThreadMarker,
 }
 
@@ -126,6 +135,7 @@ impl DisplayLink {
             link,
             target,
             invalidated: Cell::new(false),
+            most: Cell::new(None),
             _main_thread: main_thread,
         }
     }
@@ -152,6 +162,20 @@ impl DisplayLink {
         let paused = self.is_paused();
         self.link.invalidate();
         self.link = Self::attach(&self.target, paused, create);
+        if let Some(most) = self.most.take() {
+            self.shows_up_to(most);
+        }
+    }
+
+    /// Its display shows up to `most` frames a second: it ticks at that rate while it isn't paused.
+    pub fn shows_up_to(&self, most: f32) {
+        if self.is_invalidated() || self.most.replace(Some(most)) == Some(most) {
+            return;
+        }
+        // Nothing is asked of one that has but its own, as of a link just made.
+        let (least, most, wanted) = rates_of(most).unwrap_or_default();
+        self.link
+            .setPreferredFrameRateRange(CAFrameRateRange::new(least, most, wanted));
     }
 
     /// Starts delivering vsync ticks for the main display on iOS/iPadOS.
@@ -321,6 +345,11 @@ impl DisplayLinkFrames {
         self.turns.take_handed() && self.demand.active.get()
     }
 
+    /// Its display shows up to `most` frames a second ([`DisplayLink::shows_up_to`]).
+    pub fn shows_up_to(&self, most: f32) {
+        self.link.borrow().shows_up_to(most);
+    }
+
     pub fn resume(&self) {
         self.demand.active.set(true);
         self.link.borrow().set_paused(false);
@@ -393,6 +422,15 @@ impl DisplayLinkFrames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_display_of_more_than_60_is_asked_for_all_it_can_show() {
+        assert_eq!(rates_of(120.), Some((80., 120., 120.)));
+        assert_eq!(rates_of(144.), Some((96., 144., 144.)));
+        for most in [60., 50., 0., f32::NAN] {
+            assert_eq!(rates_of(most), None, "it has but its own");
+        }
+    }
 
     #[test]
     fn frames_pause_only_when_gpui_neither_presents_nor_asks_again() {

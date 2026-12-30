@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Wed, 30 Dec 2026 22:00:40 +0000
+Subject: [PATCH] A display of 120 Hz is asked for all of its frames, and a
+ wait is told by how long it shows one
+
+A display link that asks for no rate is given one by what the system takes the content to need, which on a display whose rate
+varies may fall while something moves that no hand does. A window on a display of more than 60 Hz asks for all it can show, and no
+fewer than two in three, while it asks for frames at all; the link still stops where nothing does. The last frame isn't shown
+again to a display that waited for it (patch 233): a wait was four ms, a quarter of a frame at 60 Hz and half of one at 120,
+where one of two or three held up the frame wanted next and wasn't seen. It is a quarter of a frame at either.
+---
+ gpui/src/window.rs                      | 20 ++++++++++++-
+ gpui_platform_apple/Cargo.toml          |  1 +
+ gpui_platform_apple/src/display_link.rs | 40 ++++++++++++++++++++++++-
+ gpui_platform_macos/src/window.rs       | 16 +++++++++-
+ 4 files changed, 74 insertions(+), 3 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index ac3e242..b9dc185 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1976,6 +1976,12 @@ const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
+ /// How long showing a frame takes where it waits for the display to be done with an earlier one.
+ const PRESENT_WAITED: Duration = Duration::from_millis(4);
+ 
++/// Whether a frame that `took` so long to show waited, on a display that shows each for `every`: four ms, and no more than
++/// a quarter of a frame, which at 120 Hz is two, where four would be half of all there is.
++fn present_waited(took: Duration, every: Option<Duration>) -> bool {
++    took >= every.map_or(PRESENT_WAITED, |every| PRESENT_WAITED.min(every / 4))
++}
++
+ const FRAME_INTERVAL_TOLERANCE: Duration = Duration::from_millis(1);
+ 
+ /// Keeps throttled frames on a stable cadence despite callback delivery jitter.
+@@ -5687,7 +5693,10 @@ impl Window {
+         let asked = Instant::now();
+         self.platform_window.draw(&self.rendered_frame.scene);
+         self.present_took = asked.elapsed();
+-        self.present_waited.set(self.present_took >= PRESENT_WAITED);
++        self.present_waited.set(present_waited(
++            self.present_took,
++            self.display_time.get().map(|display| display.every),
++        ));
+         self.presses_took();
+         #[cfg(feature = "profiler")]
+         self.window_profiler.record_present(
+@@ -13607,6 +13616,15 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_wait_for_the_display_is_told_by_how_long_it_shows_a_frame() {
++        let us = Duration::from_micros;
++        let waited = |took, every| super::present_waited(us(took), every);
++        assert!(!waited(3_000, None) && waited(4_000, None));
++        assert!(!waited(3_000, Some(us(16_667))) && waited(4_000, Some(us(16_667))));
++        assert!(!waited(2_000, Some(us(8_333))) && waited(3_000, Some(us(8_333))));
++    }
++
+     #[gpui::test]
+     fn a_display_that_has_all_it_can_show_is_not_waited_for_again(cx: &mut TestAppContext) {
+         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+diff --git a/gpui_platform_apple/Cargo.toml b/gpui_platform_apple/Cargo.toml
+index 58e4d7d..1265d19 100644
+--- a/gpui_platform_apple/Cargo.toml
++++ b/gpui_platform_apple/Cargo.toml
+@@ -245,6 +245,7 @@ features = [
+     "CAMetalLayer",
+     "objc2-metal",
+     "CADisplayLink",
++    "CAFrameRateRange",
+     "objc2-core-foundation",
+     "objc2-core-graphics",
+     "objc2-metal",
+diff --git a/gpui_platform_apple/src/display_link.rs b/gpui_platform_apple/src/display_link.rs
+index bdb2800..a72b2b1 100644
+--- a/gpui_platform_apple/src/display_link.rs
++++ b/gpui_platform_apple/src/display_link.rs
+@@ -7,8 +7,8 @@ use objc2::{
+     sel,
+ };
+ use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
+-use objc2_quartz_core::CACurrentMediaTime;
+ pub use objc2_quartz_core::CADisplayLink;
++use objc2_quartz_core::{CACurrentMediaTime, CAFrameRateRange};
+ use std::{
+     cell::{Cell, RefCell},
+     rc::Rc,
+@@ -26,6 +26,13 @@ pub fn instant_of(media_time: f64) -> Option<Instant> {
+     }
+ }
+ 
++/// What a window asks of a display that shows up to `most` frames a second, and may show fewer: all of them, while it asks
++/// for any, and no fewer than two in three. Left to itself such a display goes by what it takes the content to need, which
++/// falls while something moves that no hand does. One of 60 or fewer has no other rate to go by.
++fn rates_of(most: f32) -> Option<(f32, f32, f32)> {
++    (most.is_finite() && most > 60.).then(|| ((most * 2. / 3.).floor(), most, most))
++}
++
+ /// When what is drawn at this tick shows, as the link says it.
+ fn display_time_of(link: &CADisplayLink) -> Option<DisplayTime> {
+     let (last, target) = (link.timestamp(), link.targetTimestamp());
+@@ -90,6 +97,8 @@ pub struct DisplayLink {
+     link: Retained<CADisplayLink>,
+     target: Retained<DisplayLinkTarget>,
+     invalidated: Cell<bool>,
++    /// The most frames a second its display shows, as last said; nothing where it wasn't.
++    most: Cell<Option<f32>>,
+     _main_thread: MainThreadMarker,
+ }
+ 
+@@ -126,6 +135,7 @@ impl DisplayLink {
+             link,
+             target,
+             invalidated: Cell::new(false),
++            most: Cell::new(None),
+             _main_thread: main_thread,
+         }
+     }
+@@ -152,6 +162,20 @@ impl DisplayLink {
+         let paused = self.is_paused();
+         self.link.invalidate();
+         self.link = Self::attach(&self.target, paused, create);
++        if let Some(most) = self.most.take() {
++            self.shows_up_to(most);
++        }
++    }
++
++    /// Its display shows up to `most` frames a second: it ticks at that rate while it isn't paused.
++    pub fn shows_up_to(&self, most: f32) {
++        if self.is_invalidated() || self.most.replace(Some(most)) == Some(most) {
++            return;
++        }
++        // Nothing is asked of one that has but its own, as of a link just made.
++        let (least, most, wanted) = rates_of(most).unwrap_or_default();
++        self.link
++            .setPreferredFrameRateRange(CAFrameRateRange::new(least, most, wanted));
+     }
+ 
+     /// Starts delivering vsync ticks for the main display on iOS/iPadOS.
+@@ -321,6 +345,11 @@ impl DisplayLinkFrames {
+         self.turns.take_handed() && self.demand.active.get()
+     }
+ 
++    /// Its display shows up to `most` frames a second ([`DisplayLink::shows_up_to`]).
++    pub fn shows_up_to(&self, most: f32) {
++        self.link.borrow().shows_up_to(most);
++    }
++
+     pub fn resume(&self) {
+         self.demand.active.set(true);
+         self.link.borrow().set_paused(false);
+@@ -394,6 +423,15 @@ impl DisplayLinkFrames {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_display_of_more_than_60_is_asked_for_all_it_can_show() {
++        assert_eq!(rates_of(120.), Some((80., 120., 120.)));
++        assert_eq!(rates_of(144.), Some((96., 144., 144.)));
++        for most in [60., 50., 0., f32::NAN] {
++            assert_eq!(rates_of(most), None, "it has but its own");
++        }
++    }
++
+     #[test]
+     fn frames_pause_only_when_gpui_neither_presents_nor_asks_again() {
+         let demand = FrameDemand::default();
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 5376f8a..f1d7db9 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -908,7 +908,11 @@ impl MacWindowState {
+             return;
+         }
+         match &mut self.frame_source {
+-            FrameSource::View(frames) => frames.resume(),
++            FrameSource::View(frames) => {
++                let frames = frames.clone();
++                self.ask_for_the_displays_rate();
++                frames.resume();
++            }
+             FrameSource::DisplayLink(frame_source) => {
+                 if let Some(existing) = frame_source.as_mut() {
+                     existing.stop();
+@@ -927,6 +931,15 @@ impl MacWindowState {
+         }
+     }
+ 
++    /// Has the window's frames come at the rate its display can show them at.
++    fn ask_for_the_displays_rate(&self) {
++        if let FrameSource::View(frames) = &self.frame_source
++            && let Some(screen) = self.native_window().screen()
++        {
++            frames.shows_up_to(screen.maximumFramesPerSecond() as f32);
++        }
++    }
++
+     fn stop_display_link(&mut self) {
+         match &mut self.frame_source {
+             FrameSource::View(link) => link.stop(),
+@@ -3670,6 +3683,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
+     if matches!(lock.frame_source, FrameSource::DisplayLink(_)) {
+         lock.start_display_link();
+     }
++    lock.ask_for_the_displays_rate();
+     drop(lock);
+     update_window_scale_factor(&window_state);
+     report_display_change(&window_state);

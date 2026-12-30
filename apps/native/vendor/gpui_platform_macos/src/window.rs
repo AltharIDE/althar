@@ -908,7 +908,11 @@ impl MacWindowState {
             return;
         }
         match &mut self.frame_source {
-            FrameSource::View(frames) => frames.resume(),
+            FrameSource::View(frames) => {
+                let frames = frames.clone();
+                self.ask_for_the_displays_rate();
+                frames.resume();
+            }
             FrameSource::DisplayLink(frame_source) => {
                 if let Some(existing) = frame_source.as_mut() {
                     existing.stop();
@@ -924,6 +928,15 @@ impl MacWindowState {
                     .start(display_id)
                     .log_err();
             }
+        }
+    }
+
+    /// Has the window's frames come at the rate its display can show them at.
+    fn ask_for_the_displays_rate(&self) {
+        if let FrameSource::View(frames) = &self.frame_source
+            && let Some(screen) = self.native_window().screen()
+        {
+            frames.shows_up_to(screen.maximumFramesPerSecond() as f32);
         }
     }
 
@@ -3670,6 +3683,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
     if matches!(lock.frame_source, FrameSource::DisplayLink(_)) {
         lock.start_display_link();
     }
+    lock.ask_for_the_displays_rate();
     drop(lock);
     update_window_scale_factor(&window_state);
     report_display_change(&window_state);

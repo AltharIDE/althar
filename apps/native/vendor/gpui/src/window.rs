@@ -12,14 +12,14 @@ use crate::{
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
     BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
     CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
-    DispatchTree, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId, EventEmitter,
-    FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler,
-    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
-    KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers,
-    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
-    PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
+    DispatchTree, DisplayBeat, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId,
+    EventEmitter, FileDropEvent, FontId, FrameTime, Global, GlobalElementId, GlyphId, GpuSpecs,
+    HeldScroll, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext,
+    KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex,
+    LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+    Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, RoundedClip, Rounding,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
     SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
@@ -1850,6 +1850,9 @@ pub struct Window {
     shows: Option<Rc<dyn Fn(Showed)>>,
     /// When the display shows the frame that is made now, or was last.
     display_time: Rc<Cell<Option<DisplayTime>>>,
+    /// What a trackpad scrolled that the elements have yet to hear, and whether there is some.
+    held_scroll: HeldScroll,
+    scroll_held: Rc<Cell<bool>>,
     /// How far all that was scrolled went, as the elements heard it.
     scrolled: Point<Pixels>,
     /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
@@ -1972,6 +1975,12 @@ const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
 
 /// How long showing a frame takes where it waits for the display to be done with an earlier one.
 const PRESENT_WAITED: Duration = Duration::from_millis(4);
+
+/// Whether a frame that `took` so long to show waited, on a display that shows each for `every`: four ms, and no more than
+/// a quarter of a frame, which at 120 Hz is two, where four would be half of all there is.
+fn present_waited(took: Duration, every: Option<Duration>) -> bool {
+    took >= every.map_or(PRESENT_WAITED, |every| PRESENT_WAITED.min(every / 4))
+}
 
 const FRAME_INTERVAL_TOLERANCE: Duration = Duration::from_millis(1);
 
@@ -2583,6 +2592,7 @@ impl Window {
         let needs_present = Rc::new(Cell::new(false));
         let present_waited = Rc::new(Cell::new(false));
         let display_time = Rc::new(Cell::new(None));
+        let scroll_held = Rc::new(Cell::new(false));
         let unshown = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
@@ -2759,7 +2769,10 @@ impl Window {
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let display_time = display_time.clone();
+            let scroll_held = scroll_held.clone();
             let mut display = None;
+            // Of a display whose platform only calls for its frames.
+            let mut beat = Some(DisplayBeat::default());
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
@@ -2820,6 +2833,7 @@ impl Window {
                 let has_demand_besides_animation = invalidator.is_dirty()
                     || force_render
                     || has_next_frame_callbacks
+                    || scroll_held.get()
                     || request_frame_options.require_presentation
                     || needs_present.get()
                     || high_rate_input;
@@ -2899,8 +2913,28 @@ impl Window {
 
                 let frame_began = Instant::now();
                 // Known by an earlier tick where this frame came by none of its own.
-                display = request_frame_options.shows.or(display);
-                display_time.set(display.map(|display: DisplayTime| display.after(frame_began)));
+                display = match request_frame_options.shows {
+                    Some(shows) => {
+                        beat = None;
+                        Some(shows)
+                    }
+                    None => (beat.as_mut())
+                        .filter(|_| {
+                            request_frame_options.signal_source
+                                == crate::FrameRequestSource::NativeCallback
+                        })
+                        .and_then(|beat| {
+                            let every = handle
+                                .update(&mut cx, |_, window, cx| window.refresh_interval(cx))
+                                .ok()??;
+                            Some(beat.called(frame_began, every))
+                        })
+                        .or(display),
+                };
+                let shows = display.map(|display: DisplayTime| display.after(frame_began));
+                display_time.set(shows);
+                // All that moves in it is drawn for when it is seen.
+                let _frame_time = shows.map(|shows| FrameTime::begin(shows.at, frame_began));
                 // What it asked for as it was drawn is for the frame after it.
                 let shows_it = unshown.take() && needs_present.get() && !force_render;
                 let pending_next_frame_callbacks = match shows_it {
@@ -2918,6 +2952,19 @@ impl Window {
                                 handle.window_id()
                             )
                         })
+                        .log_err();
+                }
+
+                if scroll_held.get() && !shows_it {
+                    handle
+                        .update(&mut cx, |_, window, cx| {
+                            let moment = shows.map_or(frame_began, |shows| {
+                                crate::resample::moment(shows.at, shows.every)
+                            });
+                            let steps = window.held_scroll.step(moment);
+                            window.scroll_by(steps, cx);
+                        })
+                        .with_context(|| format!("scrolling for window {:?}", handle.window_id()))
                         .log_err();
                 }
 
@@ -2981,6 +3028,7 @@ impl Window {
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
                             || window.scene_animation_interval.get().is_some()
+                            || window.scroll_held.get()
                         {
                             window.platform_window.schedule_frame();
                         }
@@ -3002,6 +3050,7 @@ impl Window {
                     || invalidator.is_dirty()
                     || !next_frame_callbacks.borrow().is_empty()
                     || scene_animation_interval.get().is_some()
+                    || scroll_held.get()
                 {
                     invalidator.wake_platform();
                 }
@@ -3171,7 +3220,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         let event = event.in_page(window.page_zoom);
-                        window.dispatch_event(event, cx)
+                        window.hear_input(event, cx)
                     })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
@@ -3403,6 +3452,8 @@ impl Window {
             present_took: Duration::ZERO,
             shows: None,
             display_time,
+            held_scroll: HeldScroll::default(),
+            scroll_held,
             scrolled: Point::default(),
             presses: SmallVec::new(),
             pressed_on: None,
@@ -5642,7 +5693,10 @@ impl Window {
         let asked = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
         self.present_took = asked.elapsed();
-        self.present_waited.set(self.present_took >= PRESENT_WAITED);
+        self.present_waited.set(present_waited(
+            self.present_took,
+            self.display_time.get().map(|display| display.every),
+        ));
         self.presses_took();
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -9035,6 +9089,48 @@ impl Window {
                     .join(" ")
             })
             .unwrap_or_else(|| action.name().to_string())
+    }
+
+    /// Hears `event` as the platform gives it. What a trackpad scrolls is held for the frame, where the display says when it
+    /// shows one: the elements hear one step for each, to where the fingers were at one moment. All else is
+    /// [dispatched](Self::dispatch_event) at once, what was scrolled before it first.
+    pub fn hear_input(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        match event {
+            PlatformInput::Scroll(event)
+                if self.display_time.get().is_some() && self.held_scroll.holds(&event) =>
+            {
+                self.held_scroll.hears(event);
+                self.scroll_held.set(true);
+                // As input that changes something does, though it does so with the frame.
+                self.input_rate_tracker.borrow_mut().record_input();
+                self.platform_window.schedule_frame();
+                self.invalidator.wake_platform();
+                DispatchEventResult {
+                    propagate: false,
+                    default_prevented: false,
+                }
+            }
+            event => {
+                // A pointer that only shakes under the fingers stops nothing.
+                let stays = matches!(
+                    event,
+                    PlatformInput::MouseMove(_) | PlatformInput::MousePressure(_)
+                );
+                if !stays && self.held_scroll.is_moving() {
+                    let steps = self.held_scroll.rest();
+                    self.scroll_by(steps, cx);
+                }
+                self.dispatch_event(event, cx)
+            }
+        }
+    }
+
+    /// Has the elements hear what was held of a trackpad's scrolling.
+    fn scroll_by(&mut self, steps: Vec<crate::ScrollEvent>, cx: &mut App) {
+        self.scroll_held.set(self.held_scroll.is_moving());
+        for step in steps {
+            self.dispatch_event(PlatformInput::Scroll(step), cx);
+        }
     }
 
     /// Dispatch a mouse, keyboard, or touch event on the window.
@@ -13360,6 +13456,110 @@ mod tests {
     /// rely on the frame waker firing whenever frame demand arises; a demand
     /// source that skips the waker shows up there as a window that silently
     /// stops repainting until unrelated activity wakes it.
+    /// What moves is drawn for the moment the frame is seen at, all of it for the same, by a display's own beat though its
+    /// ticks come late and what is drawn takes long.
+    #[gpui::test]
+    fn what_moves_is_drawn_for_when_its_frame_is_seen(cx: &mut TestAppContext) {
+        use crate::DisplayTime;
+        use gpui_scheduler::Instant;
+
+        struct Moves(Rc<RefCell<Vec<[Instant; 2]>>>);
+
+        impl Render for Moves {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let first = cx.background_executor().now();
+                std::thread::sleep(Duration::from_millis(2));
+                self.0
+                    .borrow_mut()
+                    .push([first, cx.background_executor().now()]);
+                window.request_animation_frame();
+                crate::div()
+            }
+        }
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let drawn = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let drawn = drawn.clone();
+            |_, _| Moves(drawn)
+        });
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_active_status_change(true);
+        let every = Duration::from_millis(12);
+        let started = Instant::now();
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        drawn.borrow_mut().clear();
+        for frame in 1..=6_u32 {
+            // Each tick comes later than it should, by another amount.
+            let tick = started + every * frame;
+            let late = Duration::from_micros(u64::from(frame * 5 % 7) * 500);
+            std::thread::sleep((tick + late).saturating_duration_since(Instant::now()));
+            platform_window.simulate_frame_request(RequestFrameOptions {
+                shows: Some(DisplayTime {
+                    at: tick + every,
+                    every,
+                }),
+                ..Default::default()
+            });
+        }
+        let drawn = drawn.borrow();
+        assert_eq!(drawn.len(), 6);
+        for [first, last] in drawn.iter() {
+            assert_eq!(first, last, "all of a frame is drawn for one moment");
+            let since = *first - started;
+            assert_eq!(
+                since.as_nanos() % every.as_nanos(),
+                0,
+                "and that is one it shows at"
+            );
+        }
+        assert!(drawn.windows(2).all(|two| two[1][0] >= two[0][0]));
+    }
+
+    /// A trackpad's scroll comes to the elements once a frame, to where its fingers were at one moment before it, and as far
+    /// as it said in all; a press is heard after all of it.
+    #[gpui::test]
+    fn a_trackpad_scrolls_a_step_a_frame(cx: &mut TestAppContext) {
+        use crate::{DisplayTime, ScrollDelta, ScrollEvent};
+        use gpui_scheduler::Instant;
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_active_status_change(true);
+        let every = Duration::from_millis(200);
+        let start = Instant::now();
+        let frame = |platform_window: &mut crate::TestWindow, seen: Instant| {
+            platform_window.simulate_frame_request(RequestFrameOptions {
+                shows: Some(DisplayTime { at: seen, every }),
+                ..Default::default()
+            });
+        };
+        frame(&mut platform_window.clone(), start + every);
+        let scrolled =
+            |cx: &mut TestAppContext| window.update(cx, |_, window, _| window.scrolled.y).unwrap();
+        let mut pad = platform_window.clone();
+        for n in 1..=4_u32 {
+            pad.simulate_input(PlatformInput::Scroll(ScrollEvent {
+                delta: ScrollDelta::Pixels(point(px(0.), px(10.))),
+                felt: Some(start + Duration::from_millis(8) * n),
+                ..ScrollEvent::default()
+            }));
+        }
+        assert_eq!(scrolled(cx), px(0.), "held for the frame");
+        // Seen a frame and 8 ms after the fingers were halfway through the third.
+        window
+            .update(cx, |_, window, cx| {
+                let steps = window.held_scroll.step(start + Duration::from_millis(20));
+                assert_eq!(steps.len(), 1);
+                window.scroll_by(steps, cx);
+            })
+            .unwrap();
+        assert!((scrolled(cx) - px(25.)).abs() < px(0.01));
+        pad.simulate_input(PlatformInput::MouseDown(MouseDownEvent::default()));
+        assert!((scrolled(cx) - px(40.)).abs() < px(0.01), "all of it");
+    }
+
     /// What hears of the frames handed over is told when the display shows each, in its own time however late its tick came,
     /// and not of one shown again.
     #[gpui::test]
@@ -13414,6 +13614,15 @@ mod tests {
                 .unwrap(),
             showed.frame
         );
+    }
+
+    #[test]
+    fn a_wait_for_the_display_is_told_by_how_long_it_shows_a_frame() {
+        let us = Duration::from_micros;
+        let waited = |took, every| super::present_waited(us(took), every);
+        assert!(!waited(3_000, None) && waited(4_000, None));
+        assert!(!waited(3_000, Some(us(16_667))) && waited(4_000, Some(us(16_667))));
+        assert!(!waited(2_000, Some(us(8_333))) && waited(3_000, Some(us(8_333))));
     }
 
     #[gpui::test]

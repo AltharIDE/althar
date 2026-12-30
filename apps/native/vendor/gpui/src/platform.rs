@@ -1169,6 +1169,37 @@ pub struct DisplayTime {
     pub every: Duration,
 }
 
+/// The beat of a display whose platform calls for each frame as one begins and says no more: worked out from when the calls
+/// come, which is late by more or less.
+#[derive(Default)]
+pub(crate) struct DisplayBeat(Option<DisplayTime>);
+
+impl DisplayBeat {
+    /// A frame was called for at `now`, by a display that shows each for `every`: when it shows what is drawn for it.
+    pub(crate) fn called(&mut self, now: Instant, every: Duration) -> DisplayTime {
+        let ends = now + every;
+        let beats = self.0.filter(|last| last.every == every).and_then(|last| {
+            // The one of its own that is nearest: near enough, it is drawn that way by a little of how far it is.
+            let frames = match ends >= last.at {
+                true => (ends - last.at).as_secs_f64() / every.as_secs_f64(),
+                false => 0.,
+            };
+            let near = last.at + every.mul_f64(frames.round());
+            let (late, early) = (
+                ends.saturating_duration_since(near),
+                near.saturating_duration_since(ends),
+            );
+            (late.max(early) <= every / 3).then(|| near + late / 8 - early / 8)
+        });
+        let shows = DisplayTime {
+            at: beats.unwrap_or(ends),
+            every,
+        };
+        self.0 = Some(shows);
+        shows
+    }
+}
+
 impl DisplayTime {
     /// The display's first frame that one begun at `now` can still be shown in: a tick that has come late, or a frame drawn
     /// between two of them, is shown in the display's own time all the same. What begins in the last eighth of one is for
@@ -4338,6 +4369,33 @@ mod frame_signal_tests {
 mod tests {
     use super::*;
     use gpui_util::collections::FxHashSet;
+
+    #[test]
+    fn a_displays_beat_is_heard_through_calls_that_come_late() {
+        let every = Duration::from_micros(16_667);
+        let start = Instant::now();
+        let mut beat = DisplayBeat::default();
+        let mut steps = Vec::new();
+        let mut last: Option<Instant> = None;
+        for frame in 0..200_u32 {
+            // Up to 4 ms late, and now and then one is missed.
+            if frame % 37 == 36 {
+                continue;
+            }
+            let late = Duration::from_micros(u64::from(frame * 7919 % 4_000));
+            let shows = beat.called(start + every * frame + late, every);
+            if let Some(last) = last.replace(shows.at) {
+                steps.push((shows.at - last).as_secs_f64() * 1000.);
+            }
+        }
+        for step in &steps[20..] {
+            let frames = (step / 16.667).round();
+            assert!(
+                (step - frames * 16.667).abs() < 0.6,
+                "a step of {step:.2} ms, by calls 4 ms apart"
+            );
+        }
+    }
 
     #[test]
     fn a_late_frame_shows_in_the_displays_own_time() {

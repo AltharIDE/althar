@@ -1,0 +1,396 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Wed, 30 Dec 2026 21:57:52 +0000
+Subject: [PATCH] What moves is drawn for when the display shows it
+
+A motion read the clock as it was drawn: a little into the frame, by how late its tick came and by how much was drawn before it,
+and two parts of one frame read two times. Each frame then showed what moves somewhat before or after where it is as it is seen,
+by another amount each time. While a frame is made, BackgroundExecutor::now is on that thread the moment the display shows it, by
+the display link's own target, the compositor's last blank or the refresh timer, and by the beat its calls come at where a
+platform says no more; between two frames it is never before the last one's, so what a press has turn back goes on from where
+it was seen. BackgroundExecutor::clock_now stays the time itself, which what waits for a rest goes by.
+---
+ gpui/src/executor.rs | 75 +++++++++++++++++++++++++++++++--
+ gpui/src/kept.rs     | 12 +++---
+ gpui/src/platform.rs | 58 ++++++++++++++++++++++++++
+ gpui/src/window.rs   | 98 ++++++++++++++++++++++++++++++++++++++++----
+ 4 files changed, 226 insertions(+), 17 deletions(-)
+
+diff --git a/gpui/src/executor.rs b/gpui/src/executor.rs
+index a48c33c..2644a62 100644
+--- a/gpui/src/executor.rs
++++ b/gpui/src/executor.rs
+@@ -5,7 +5,7 @@ use futures::prelude::*;
+ use gpui_scheduler::Instant;
+ use gpui_scheduler::Scheduler;
+ use gpui_util::{TryFutureExt, TryFutureExtBacktrace};
+-use std::{future::Future, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
++use std::{cell::Cell, future::Future, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
+ #[cfg(not(target_family = "wasm"))]
+ use std::{mem, pin::Pin};
+ 
+@@ -17,6 +17,36 @@ pub use gpui_scheduler::{
+ #[cfg(any(test, feature = "test-support"))]
+ pub type DrawnAt = Rc<dyn Fn(Instant) -> Instant>;
+ 
++thread_local! {
++    /// When the display shows the frame that is made on this thread now, and the last that was ([`FrameTime`]).
++    static FRAME_TIME: Cell<(Option<Instant>, Option<Instant>)> = const { Cell::new((None, None)) };
++}
++
++/// While it is held, [`BackgroundExecutor::now`] is, on this thread, when the display shows the frame being made: all that
++/// moves in it is drawn for one moment, the one it is seen at, however late the frame was begun and however long it takes.
++pub(crate) struct FrameTime(Option<Instant>);
++
++/// No frame is drawn for a moment further off than this: a display that rested says its next is as far as its last was long.
++const FURTHEST: Duration = Duration::from_millis(34);
++
++impl FrameTime {
++    /// A frame shown at `at`, begun at `now`.
++    pub(crate) fn begin(at: Instant, now: Instant) -> Self {
++        let (around, last) = FRAME_TIME.get();
++        // Nothing that moves goes back.
++        let at = at.min(now + FURTHEST);
++        let at = last.map_or(at, |last| at.max(last.min(now + FURTHEST)));
++        FRAME_TIME.set((Some(at), Some(at)));
++        Self(around)
++    }
++}
++
++impl Drop for FrameTime {
++    fn drop(&mut self) {
++        FRAME_TIME.set((self.0, FRAME_TIME.get().1));
++    }
++}
++
+ #[cfg(any(test, feature = "test-support"))]
+ thread_local! {
+     /// When a motion that reads the clock is drawn ([`BackgroundExecutor::draw_at`]).
+@@ -195,7 +225,9 @@ impl BackgroundExecutor {
+         }
+     }
+ 
+-    /// Get the current time.
++    /// Get the current time. On a window's thread it is, while a frame is made, when the display shows that frame, and
++    /// between two it is never before the last one's: what moves is drawn where it is as it is seen, and what an event
++    /// has it do goes on from where it was seen. [`Self::clock_now`] is the time itself.
+     ///
+     /// Calling this instead of `std::time::Instant::now` allows the use
+     /// of fake timers in tests.
+@@ -205,7 +237,12 @@ impl BackgroundExecutor {
+         if let Some(drawn_at) = DRAWN_AT.with_borrow(Clone::clone) {
+             return drawn_at(now);
+         }
+-        now
++        match FRAME_TIME.get() {
++            (Some(frame), _) => frame,
++            // Of a frame long gone, or of another clock's, it says nothing.
++            (None, Some(last)) if last > now && last - now <= FURTHEST => last,
++            _ => now,
++        }
+     }
+ 
+     /// The time on the clock timers run on, whatever [`Self::now`] says of what is drawn: when an event was heard,
+@@ -635,6 +672,38 @@ mod test {
+         assert_eq!(executor.now() - start, Duration::from_millis(10));
+     }
+ 
++    /// While a frame is made what moves reads when that is seen, on the thread that makes it alone, and never goes back.
++    #[test]
++    fn a_frame_is_drawn_for_the_moment_it_is_seen_at() {
++        let app = crate::TestAppContext::single();
++        let executor = app.executor();
++        let start = executor.now();
++        let ms = Duration::from_millis;
++        {
++            let _frame = FrameTime::begin(start + ms(16), start);
++            executor.advance_clock(ms(9));
++            assert_eq!(executor.now(), start + ms(16), "however long it takes");
++            assert_eq!(executor.clock_now(), start + ms(9));
++            let elsewhere = executor.clone();
++            let there = std::thread::spawn(move || elsewhere.now()).join().unwrap();
++            assert_eq!(there, start + ms(9));
++        }
++        assert_eq!(
++            executor.now(),
++            start + ms(16),
++            "what is seen was drawn for then"
++        );
++        executor.advance_clock(ms(11));
++        assert_eq!(executor.now(), start + ms(20));
++        drop(FrameTime::begin(start + ms(24), start + ms(20)));
++        {
++            let _early = FrameTime::begin(start + ms(20), start + ms(20));
++            assert_eq!(executor.now(), start + ms(24), "it never goes back");
++        }
++        let _far = FrameTime::begin(start + ms(900), start + ms(20));
++        assert_eq!(executor.now(), start + ms(20) + FURTHEST);
++    }
++
+     #[test]
+     fn send_foreground_executor_submits_from_worker() {
+         let dispatcher = TestDispatcher::new(0);
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index c479c43..0bef89f 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1191,7 +1191,7 @@ impl Window {
+ 
+     /// Whether what is drawn anew now is about to be moved, as one that travels.
+     fn is_moving(&self, facts: &Facts, moved: bool, cx: &App) -> bool {
+-        let now = cx.background_executor().now();
++        let now = cx.background_executor().clock_now();
+         let lately = (self.keeping.travelled_at)
+             .is_some_and(|at| now.saturating_duration_since(at) < MOVING);
+         facts.travels.get() && self.cut.is_none() && !self.is_read_whole() && (moved || lately)
+@@ -1301,7 +1301,7 @@ impl Window {
+         let was = last.place.as_ref()?;
+         // As large, it is moved alone, as what scrolls does, which [`Kept::travels`] is for: but beside what is sized.
+         let beside = || {
+-            let now = cx.background_executor().now();
++            let now = cx.background_executor().clock_now();
+             self.keeping.drawn_in != self.viewport_size
+                 || (self.keeping.hidden_at)
+                     .is_some_and(|at| now.saturating_duration_since(at) < RESTS)
+@@ -1355,7 +1355,7 @@ impl Window {
+     fn hides(&mut self, facts: &Rc<Facts>, cx: &mut App) {
+         // Drawn past what showed of it, it was as it was laid out then.
+         facts.last.borrow_mut().drawn_in = None;
+-        self.keeping.hidden_at = Some(cx.background_executor().now());
++        self.keeping.hidden_at = Some(cx.background_executor().clock_now());
+         if !facts.hidden.replace(true) {
+             self.keeping.behind.push(Rc::downgrade(facts));
+         }
+@@ -1368,7 +1368,7 @@ impl Window {
+             loop {
+                 cx.background_executor().timer(wait).await;
+                 let done = window.update(cx, |_, window, cx| {
+-                    let now = cx.background_executor().now();
++                    let now = cx.background_executor().clock_now();
+                     let since = (window.keeping.hidden_at)
+                         .map_or(RESTS, |at| now.saturating_duration_since(at));
+                     if since < RESTS {
+@@ -1458,7 +1458,7 @@ impl Window {
+ 
+     /// Something that travels has: it is drawn where it is once it rests.
+     fn has_moved(&mut self, cx: &mut App) {
+-        self.keeping.travelled_at = Some(cx.background_executor().now());
++        self.keeping.travelled_at = Some(cx.background_executor().clock_now());
+         if self.keeping.resting.is_some() {
+             return;
+         }
+@@ -1467,7 +1467,7 @@ impl Window {
+             loop {
+                 cx.background_executor().timer(RESTS).await;
+                 let rested = window.update(cx, |_, window, cx| {
+-                    let now = cx.background_executor().now();
++                    let now = cx.background_executor().clock_now();
+                     let since = (window.keeping.travelled_at)
+                         .map_or(RESTS, |at| now.saturating_duration_since(at));
+                     if since < RESTS {
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index a8171db..9bb9938 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1169,6 +1169,37 @@ pub struct DisplayTime {
+     pub every: Duration,
+ }
+ 
++/// The beat of a display whose platform calls for each frame as one begins and says no more: worked out from when the calls
++/// come, which is late by more or less.
++#[derive(Default)]
++pub(crate) struct DisplayBeat(Option<DisplayTime>);
++
++impl DisplayBeat {
++    /// A frame was called for at `now`, by a display that shows each for `every`: when it shows what is drawn for it.
++    pub(crate) fn called(&mut self, now: Instant, every: Duration) -> DisplayTime {
++        let ends = now + every;
++        let beats = self.0.filter(|last| last.every == every).and_then(|last| {
++            // The one of its own that is nearest: near enough, it is drawn that way by a little of how far it is.
++            let frames = match ends >= last.at {
++                true => (ends - last.at).as_secs_f64() / every.as_secs_f64(),
++                false => 0.,
++            };
++            let near = last.at + every.mul_f64(frames.round());
++            let (late, early) = (
++                ends.saturating_duration_since(near),
++                near.saturating_duration_since(ends),
++            );
++            (late.max(early) <= every / 3).then(|| near + late / 8 - early / 8)
++        });
++        let shows = DisplayTime {
++            at: beats.unwrap_or(ends),
++            every,
++        };
++        self.0 = Some(shows);
++        shows
++    }
++}
++
+ impl DisplayTime {
+     /// The display's first frame that one begun at `now` can still be shown in: a tick that has come late, or a frame drawn
+     /// between two of them, is shown in the display's own time all the same. What begins in the last eighth of one is for
+@@ -4339,6 +4370,33 @@ mod tests {
+     use super::*;
+     use gpui_util::collections::FxHashSet;
+ 
++    #[test]
++    fn a_displays_beat_is_heard_through_calls_that_come_late() {
++        let every = Duration::from_micros(16_667);
++        let start = Instant::now();
++        let mut beat = DisplayBeat::default();
++        let mut steps = Vec::new();
++        let mut last: Option<Instant> = None;
++        for frame in 0..200_u32 {
++            // Up to 4 ms late, and now and then one is missed.
++            if frame % 37 == 36 {
++                continue;
++            }
++            let late = Duration::from_micros(u64::from(frame * 7919 % 4_000));
++            let shows = beat.called(start + every * frame + late, every);
++            if let Some(last) = last.replace(shows.at) {
++                steps.push((shows.at - last).as_secs_f64() * 1000.);
++            }
++        }
++        for step in &steps[20..] {
++            let frames = (step / 16.667).round();
++            assert!(
++                (step - frames * 16.667).abs() < 0.6,
++                "a step of {step:.2} ms, by calls 4 ms apart"
++            );
++        }
++    }
++
+     #[test]
+     fn a_late_frame_shows_in_the_displays_own_time() {
+         let every = Duration::from_micros(8_333);
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 45b98f0..8fee3dc 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -12,12 +12,12 @@ use crate::{
+     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
+     BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
+     CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+-    DispatchTree, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId, EventEmitter,
+-    FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler,
+-    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
+-    KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers,
+-    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
+-    PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
++    DispatchTree, DisplayBeat, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId,
++    EventEmitter, FileDropEvent, FontId, FrameTime, Global, GlobalElementId, GlyphId, GpuSpecs,
++    Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent,
++    KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex, LoopMotion,
++    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
++    MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
+     PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
+     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, RoundedClip, Rounding,
+@@ -2760,6 +2760,8 @@ impl Window {
+             let input_rate_tracker = input_rate_tracker.clone();
+             let display_time = display_time.clone();
+             let mut display = None;
++            // Of a display whose platform only calls for its frames.
++            let mut beat = Some(DisplayBeat::default());
+             let mut deferred_force_render = false;
+             let mut frame_pacer = FramePacer::default();
+             move |request_frame_options| {
+@@ -2899,8 +2901,28 @@ impl Window {
+ 
+                 let frame_began = Instant::now();
+                 // Known by an earlier tick where this frame came by none of its own.
+-                display = request_frame_options.shows.or(display);
+-                display_time.set(display.map(|display: DisplayTime| display.after(frame_began)));
++                display = match request_frame_options.shows {
++                    Some(shows) => {
++                        beat = None;
++                        Some(shows)
++                    }
++                    None => (beat.as_mut())
++                        .filter(|_| {
++                            request_frame_options.signal_source
++                                == crate::FrameRequestSource::NativeCallback
++                        })
++                        .and_then(|beat| {
++                            let every = handle
++                                .update(&mut cx, |_, window, cx| window.refresh_interval(cx))
++                                .ok()??;
++                            Some(beat.called(frame_began, every))
++                        })
++                        .or(display),
++                };
++                let shows = display.map(|display: DisplayTime| display.after(frame_began));
++                display_time.set(shows);
++                // All that moves in it is drawn for when it is seen.
++                let _frame_time = shows.map(|shows| FrameTime::begin(shows.at, frame_began));
+                 // What it asked for as it was drawn is for the frame after it.
+                 let shows_it = unshown.take() && needs_present.get() && !force_render;
+                 let pending_next_frame_callbacks = match shows_it {
+@@ -13360,6 +13382,66 @@ mod tests {
+     /// rely on the frame waker firing whenever frame demand arises; a demand
+     /// source that skips the waker shows up there as a window that silently
+     /// stops repainting until unrelated activity wakes it.
++    /// What moves is drawn for the moment the frame is seen at, all of it for the same, by a display's own beat though its
++    /// ticks come late and what is drawn takes long.
++    #[gpui::test]
++    fn what_moves_is_drawn_for_when_its_frame_is_seen(cx: &mut TestAppContext) {
++        use crate::DisplayTime;
++        use gpui_scheduler::Instant;
++
++        struct Moves(Rc<RefCell<Vec<[Instant; 2]>>>);
++
++        impl Render for Moves {
++            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++                let first = cx.background_executor().now();
++                std::thread::sleep(Duration::from_millis(2));
++                self.0
++                    .borrow_mut()
++                    .push([first, cx.background_executor().now()]);
++                window.request_animation_frame();
++                crate::div()
++            }
++        }
++
++        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
++        let drawn = Rc::new(RefCell::new(Vec::new()));
++        let window = cx.add_window({
++            let drawn = drawn.clone();
++            |_, _| Moves(drawn)
++        });
++        let platform_window = cx.test_window(window.into());
++        platform_window.simulate_active_status_change(true);
++        let every = Duration::from_millis(12);
++        let started = Instant::now();
++        platform_window.simulate_frame_request(RequestFrameOptions::default());
++        drawn.borrow_mut().clear();
++        for frame in 1..=6_u32 {
++            // Each tick comes later than it should, by another amount.
++            let tick = started + every * frame;
++            let late = Duration::from_micros(u64::from(frame * 5 % 7) * 500);
++            std::thread::sleep((tick + late).saturating_duration_since(Instant::now()));
++            platform_window.simulate_frame_request(RequestFrameOptions {
++                shows: Some(DisplayTime {
++                    at: tick + every,
++                    every,
++                }),
++                ..Default::default()
++            });
++        }
++        let drawn = drawn.borrow();
++        assert_eq!(drawn.len(), 6);
++        for [first, last] in drawn.iter() {
++            assert_eq!(first, last, "all of a frame is drawn for one moment");
++            let since = *first - started;
++            assert_eq!(
++                since.as_nanos() % every.as_nanos(),
++                0,
++                "and that is one it shows at"
++            );
++        }
++        assert!(drawn.windows(2).all(|two| two[1][0] >= two[0][0]));
++    }
++
+     /// What hears of the frames handed over is told when the display shows each, in its own time however late its tick came,
+     /// and not of one shown again.
+     #[gpui::test]

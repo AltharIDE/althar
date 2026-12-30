@@ -1014,6 +1014,21 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     Mac, the compositor's last blank on Windows, the refresh timer on X11. `Window::on_shown` hears of each frame when it was
     begun, handed over and to be seen, the time its motion was drawn at, and how far what was scrolled had gone;
     `Window::take_shown` is when a Mac says it was seen indeed. `conformance/budget/judder.ts` reads them.
+237. **What moves is drawn for when the display shows it** (`gpui`). A motion read the clock as it was drawn: later or earlier in
+    the frame by how late its tick came and how much was drawn before it, so each step was longer or shorter than the time it
+    was seen for. While a frame is made, `BackgroundExecutor::now` is, on that thread, the moment the display shows it, as
+    Chromium times all of a frame alike; where a platform only calls for frames, as Wayland's, by the beat its calls come at.
+    Between two frames it is never before the last one's. `clock_now` stays the time itself, for what waits for a rest.
+238. **A trackpad's scroll is moved with the display** (`gpui`, `gpui_platform_macos`, `gpui_platform_linux`). Its deltas were
+    added as they were heard, two in one frame and none in the next. They are held for the frame (`gpui/src/resample.rs`),
+    which goes to where the fingers were at one moment, 8 ms before the display's beat, between what the pad said around it
+    or a little on from the last. It goes as far in all as the pad said, and a press is heard after all of it. Chromium
+    does so for a touchscreen alone (`ScrollPredictor`), so this is more than Electron's. Only what says when it was felt
+    (`ScrollEvent::felt`) is held: a Mac's trackpad and Wayland's, not a wheel's notches nor X11's.
+239. **A display of 120 Hz is asked for all of its frames, and a wait is told by how long it shows one** (`gpui`,
+    `gpui_platform_apple`, `gpui_platform_macos`). The display link says it wants all that a display of more than 60 Hz can
+    show (`preferredFrameRateRange`), which one whose rate varies may otherwise not give to what moves with no hand on it;
+    it still stops where nothing moves. Patch 233's wait of four ms, half a frame at 120 Hz, is a quarter of one at any rate.
 
 ### What the patches don't do yet
 

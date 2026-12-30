@@ -1191,7 +1191,7 @@ impl Window {
 
     /// Whether what is drawn anew now is about to be moved, as one that travels.
     fn is_moving(&self, facts: &Facts, moved: bool, cx: &App) -> bool {
-        let now = cx.background_executor().now();
+        let now = cx.background_executor().clock_now();
         let lately = (self.keeping.travelled_at)
             .is_some_and(|at| now.saturating_duration_since(at) < MOVING);
         facts.travels.get() && self.cut.is_none() && !self.is_read_whole() && (moved || lately)
@@ -1301,7 +1301,7 @@ impl Window {
         let was = last.place.as_ref()?;
         // As large, it is moved alone, as what scrolls does, which [`Kept::travels`] is for: but beside what is sized.
         let beside = || {
-            let now = cx.background_executor().now();
+            let now = cx.background_executor().clock_now();
             self.keeping.drawn_in != self.viewport_size
                 || (self.keeping.hidden_at)
                     .is_some_and(|at| now.saturating_duration_since(at) < RESTS)
@@ -1355,7 +1355,7 @@ impl Window {
     fn hides(&mut self, facts: &Rc<Facts>, cx: &mut App) {
         // Drawn past what showed of it, it was as it was laid out then.
         facts.last.borrow_mut().drawn_in = None;
-        self.keeping.hidden_at = Some(cx.background_executor().now());
+        self.keeping.hidden_at = Some(cx.background_executor().clock_now());
         if !facts.hidden.replace(true) {
             self.keeping.behind.push(Rc::downgrade(facts));
         }
@@ -1368,7 +1368,7 @@ impl Window {
             loop {
                 cx.background_executor().timer(wait).await;
                 let done = window.update(cx, |_, window, cx| {
-                    let now = cx.background_executor().now();
+                    let now = cx.background_executor().clock_now();
                     let since = (window.keeping.hidden_at)
                         .map_or(RESTS, |at| now.saturating_duration_since(at));
                     if since < RESTS {
@@ -1458,7 +1458,7 @@ impl Window {
 
     /// Something that travels has: it is drawn where it is once it rests.
     fn has_moved(&mut self, cx: &mut App) {
-        self.keeping.travelled_at = Some(cx.background_executor().now());
+        self.keeping.travelled_at = Some(cx.background_executor().clock_now());
         if self.keeping.resting.is_some() {
             return;
         }
@@ -1467,7 +1467,7 @@ impl Window {
             loop {
                 cx.background_executor().timer(RESTS).await;
                 let rested = window.update(cx, |_, window, cx| {
-                    let now = cx.background_executor().now();
+                    let now = cx.background_executor().clock_now();
                     let since = (window.keeping.travelled_at)
                         .map_or(RESTS, |at| now.saturating_duration_since(at));
                     if since < RESTS {

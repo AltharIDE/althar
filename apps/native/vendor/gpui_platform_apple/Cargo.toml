@@ -245,6 +245,7 @@ features = [
     "CAMetalLayer",
     "objc2-metal",
     "CADisplayLink",
+    "CAFrameRateRange",
     "objc2-core-foundation",
     "objc2-core-graphics",
     "objc2-metal",

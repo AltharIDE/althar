@@ -261,15 +261,20 @@ pub(super) async fn answer(
             hand.points("move", (x, y), false)?;
             hand.waits(Duration::from_millis(300)).await;
             began = begin();
-            for [_, heard, by] in deltas {
+            for [felt, heard, by] in deltas {
                 let due = began + Duration::from_secs_f64(heard / 1000.);
                 hand.until(due).await;
                 late.push(due.elapsed().as_secs_f64() * 1000.);
-                hand.sends(PlatformInput::Scroll(ScrollEvent {
+                let event = PlatformInput::Scroll(ScrollEvent {
                     position: point(px(x), px(y)),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-by as f32))),
+                    felt: Some(began + Duration::from_secs_f64(felt / 1000.)),
                     ..ScrollEvent::default()
-                }))?;
+                });
+                // As the system's come, which are held for the frame.
+                hand.does(|window, cx| {
+                    window.hear_input(event, cx);
+                })?;
             }
         }
         ("pinch", &[times, every, x, y, by]) => {
