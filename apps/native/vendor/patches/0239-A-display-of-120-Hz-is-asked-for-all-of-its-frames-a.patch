@@ -17,7 +17,7 @@ where one of two or three held up the frame wanted next and wasn't seen. It is a
  4 files changed, 74 insertions(+), 3 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 3ff12a9..dd8772d 100644
+index 26788c5..1dcc336 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1976,6 +1976,12 @@ const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
@@ -168,7 +168,7 @@ index bdb2800..a72b2b1 100644
      fn frames_pause_only_when_gpui_neither_presents_nor_asks_again() {
          let demand = FrameDemand::default();
 diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
-index 5376f8a..f1d7db9 100644
+index 697c343..28c8b22 100644
 --- a/gpui_platform_macos/src/window.rs
 +++ b/gpui_platform_macos/src/window.rs
 @@ -908,7 +908,11 @@ impl MacWindowState {
@@ -200,7 +200,7 @@ index 5376f8a..f1d7db9 100644
      fn stop_display_link(&mut self) {
          match &mut self.frame_source {
              FrameSource::View(link) => link.stop(),
-@@ -3670,6 +3683,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
+@@ -3677,6 +3690,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
      if matches!(lock.frame_source, FrameSource::DisplayLink(_)) {
          lock.start_display_link();
      }

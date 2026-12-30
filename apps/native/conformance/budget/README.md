@@ -204,12 +204,15 @@ the same measure, from inside:
 | missed | The display's frames that went by with none new |
 | work a frame | How long the window's thread worked on each, without its wait for the display: the native app's alone |
 
-When a frame is seen is the native app's `Window::on_shown`: the time Metal says the drawable was shown, else the display's next
-beat. Electron's is the presentation in Chromium's trace, and what it drew is timed by its frame's own time (`PipelineReporter`).
-What the page's own thread draws there may be a frame older, which the trace doesn't say.
-`seen, by the system's word` is 1 where it is really when each was shown, and 0 where it is the first of the display's beats after
-it was handed over, as for the native app on Linux and on a Mac's runner, whose virtual card says nothing of it: such figures leave out what the card took, and
-compare only with its own, before and after a change, not closely with Electron's.
+When a frame is seen is what the display says, where it does (`seen, by the word of` says who: Metal's presented handler). A Mac's
+runner has a virtual card that says nothing of it, and there it is the display's next beat after the card was done with the frame,
+which is how Chromium has its own presentations on a Mac. On Linux it is the next beat after the window handed it over, which leaves
+out what drawing it took, so those figures compare only with the native app's own. Electron's frames and what it scrolled by are
+Chromium's trace's (`PipelineReporter`, its compositor's deltas): what the page's own thread draws there may be a frame older.
+
+`--before` measures the native app as it moved before its frames were drawn for when they are seen, in the same program, in a column
+of its own. `motions` sweeps each overlay, menu, dialog, panel and change of place, and `screens` flicks through each screen that
+scrolls: what to read of them is the work of every frame, and how many took longer than one of 120 Hz has.
 
 A Mac's runner has a display of 60 Hz. For another rate `display.m` makes a virtual one, says what a display link really ticks at
 there, and has the menu bar put on it, so both apps open on it (`rates` of `native-budget`). It is no real one: nothing says how a

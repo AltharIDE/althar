@@ -42,7 +42,7 @@ use objc2_metal::{
     target_os = "macos"
 ))]
 use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable, CAMetalLayer};
 use parking_lot::Mutex;
 
 #[cfg(feature = "bench-support")]
@@ -128,39 +128,38 @@ impl InstanceBufferPool {
     }
 }
 
-/// When each frame drawn was shown, those not taken yet.
+/// What came of a frame, on Core Animation's clock.
+#[derive(Clone, Copy, Default)]
+pub struct FrameShown {
+    /// When the graphics card was done with it.
+    pub done: Option<f64>,
+    /// When the display showed it, which some never say: a virtual machine's card says nothing of it.
+    pub shown: Option<f64>,
+}
+
+/// What came of each frame drawn, those not taken yet.
 #[derive(Default)]
 struct Shown {
     /// How many were taken before the first of `frames`.
     taken: usize,
-    /// Nothing for one the display has yet to say of.
-    frames: std::collections::VecDeque<Option<Option<f64>>>,
+    frames: Vec<FrameShown>,
 }
 
 impl Shown {
     /// Another frame is drawn: which it is.
     fn drawn(&mut self) -> usize {
-        self.frames.push_back(None);
+        self.frames.push(FrameShown::default());
         self.taken + self.frames.len() - 1
     }
 
-    fn showed(&mut self, index: usize, at: Option<f64>) {
-        let frame = index
-            .checked_sub(self.taken)
-            .and_then(|index| self.frames.get_mut(index));
-        if let Some(frame) = frame {
-            *frame = Some(at);
-        }
+    /// What is known of one, where it wasn't taken yet.
+    fn known(&mut self, index: usize) -> Option<&mut FrameShown> {
+        self.frames.get_mut(index.checked_sub(self.taken)?)
     }
 
-    fn take(&mut self) -> Vec<Option<f64>> {
-        let known = self
-            .frames
-            .iter()
-            .take_while(|frame| frame.is_some())
-            .count();
-        self.taken += known;
-        self.frames.drain(..known).flatten().collect()
+    fn take(&mut self) -> Vec<FrameShown> {
+        self.taken += self.frames.len();
+        std::mem::take(&mut self.frames)
     }
 }
 
@@ -519,9 +518,8 @@ impl MetalRenderer {
         self.shown = watched.then(Default::default);
     }
 
-    /// When the display showed the frames drawn since this was last asked, in the order they were drawn, on Core
-    /// Animation's clock; `None` for one it never showed. One it may still show, and those after it, wait.
-    pub fn take_shown(&self) -> Vec<Option<f64>> {
+    /// What came of the frames drawn since this was last asked, in the order they were drawn.
+    pub fn take_shown(&self) -> Vec<FrameShown> {
         self.shown
             .as_ref()
             .map_or_else(Vec::new, |shown| shown.lock().take())
@@ -533,18 +531,12 @@ impl MetalRenderer {
             let index = shown.lock().drawn();
             (shown, index)
         });
-        let never = |shown: &Option<(Arc<Mutex<Shown>>, usize)>| {
-            if let Some((shown, index)) = shown {
-                shown.lock().showed(*index, None);
-            }
-        };
         let layer = match &self.layer {
             Some(l) => l.clone(),
             None => {
                 log::error!(
                     "draw() called on headless renderer - use render_scene_to_image() instead"
                 );
-                never(&shown);
                 return;
             }
         };
@@ -567,7 +559,6 @@ impl MetalRenderer {
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()
             );
-            never(&shown);
             return;
         };
         // The drawable was sized when the layer handed it out, which can be
@@ -582,21 +573,33 @@ impl MetalRenderer {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
                 log::error!("failed to render: {error:#}");
-                never(&shown);
                 return;
             }
         };
 
         if let Some((shown, index)) = shown {
-            let block = RcBlock::new(
+            let done = shown.clone();
+            let completed = RcBlock::new(
+                move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                    if let Some(frame) = done.lock().known(index) {
+                        frame.done = Some(CACurrentMediaTime());
+                    }
+                },
+            );
+            let presented = RcBlock::new(
                 move |drawable: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
                     // SAFETY: Metal gives the drawable that was shown, for as long as this runs.
                     let at = unsafe { drawable.as_ref() }.presentedTime();
-                    shown.lock().showed(index, (at > 0.).then_some(at));
+                    if let Some(frame) = shown.lock().known(index) {
+                        frame.shown = (at > 0.).then_some(at);
+                    }
                 },
             );
-            // SAFETY: Metal copies the block, and it owns what it reads.
-            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&block)) };
+            // SAFETY: Metal copies each block, and they own what they read.
+            unsafe {
+                command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed));
+                drawable.addPresentedHandler(RcBlock::as_ptr(&presented));
+            }
         }
         if self.presents_with_transaction {
             command_buffer.commit();

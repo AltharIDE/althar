@@ -535,7 +535,7 @@ index 0000000..cccaa83
 +    }
 +}
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index d99bdb6..3ff12a9 100644
+index f9a2305..26788c5 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -14,12 +14,12 @@ use crate::{

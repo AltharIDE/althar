@@ -1160,6 +1160,15 @@ pub struct RequestFrameOptions {
     pub shows: Option<DisplayTime>,
 }
 
+/// What came of a frame handed to the system, where it says.
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq)]
+pub struct Shown {
+    /// When the graphics card was done with it: the display shows it at its next beat at the earliest.
+    pub done: Option<Instant>,
+    /// When the display showed it.
+    pub shown: Option<Instant>,
+}
+
 /// When a display shows a frame, and how often it does.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct DisplayTime {
@@ -1478,9 +1487,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
     /// Keeps when the display showed each frame drawn from now on, or no longer does, where the system says.
     fn watch_shown(&self, _watched: bool) {}
-    /// When the display showed the frames drawn since they were last taken, in the order they were drawn: `None` for one
-    /// it never showed.
-    fn take_shown(&self) -> Vec<Option<Instant>> {
+    /// What came of the frames drawn since they were last taken, in the order they were drawn.
+    fn take_shown(&self) -> Vec<Shown> {
         Vec::new()
     }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);

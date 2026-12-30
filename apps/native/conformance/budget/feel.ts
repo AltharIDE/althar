@@ -12,6 +12,8 @@
  *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
  *     [--node <path>] [--read]
  *
+ * With `--before` the native app is measured as it moved before its frames were drawn for when they are seen, in a column of its own.
+ *
  * With `--read` something asks the native app what its window holds, as dictation and launchers do on a Mac: it is slower then
  * only by what that costs.
  *
@@ -30,12 +32,25 @@ import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
-const ROWS = ['evenness', 'screens', 'typing', 'flick', 'opening', 'finder', 'dragging', 'board', 'resizing', 'streaming'] as const
+const ROWS = [
+  'evenness',
+  'motions',
+  'screens',
+  'typing',
+  'flick',
+  'opening',
+  'finder',
+  'dragging',
+  'board',
+  'resizing',
+  'streaming',
+] as const
 
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
   options: {
     app: { type: 'string', default: 'electron,native' },
+    before: { type: 'boolean', default: false },
     only: { type: 'string', default: ROWS.join(',') },
     window: { type: 'string', default: '1440x900' },
     rounds: { type: 'string', default: '3' },
@@ -125,7 +140,7 @@ const middle = (at: { readonly x: number; readonly y: number; readonly width: nu
 })
 
 /** One figure of a row, less being better. */
-type Figures = Record<string, number>
+type Figures = Record<string, number | string>
 const results: Record<string, Record<string, Figures>> = {}
 
 const round = (n: number) => Math.round(n * 10) / 10
@@ -153,15 +168,23 @@ const evenness = (all: ReadonlyArray<Seen>, ms = Number.POSITIVE_INFINITY): Figu
 const evenly = (all: ReadonlyArray<Judder>, unit: 'px' | 'ms', seen: ReadonlyArray<Seen>): Figures => {
   const worked = seen.flatMap(({ showed = [] }) => showed.flatMap((one) => one.worked ?? []))
   return {
+    'seen, by the word of': seen[0]?.seenBy ?? '',
     'display, Hz': round(1000 / (seen.flatMap(({ showed = [] }) => showed)[0]?.every ?? Number.NaN)),
-    "seen, by the system's word": seen.every(({ seenIndeed }) => seenIndeed) ? 1 : 0,
     frames: median(all.map(({ frames }) => frames)),
     missed: median(all.map(({ missed }) => missed)),
     'behind, ms': round(median(all.map(({ lag }) => lag))),
     [`off its place, ${unit}`]: round(median(all.map(({ off }) => off))),
     [`uneven steps, ${unit}`]: round(median(all.map(({ uneven }) => uneven))),
     [`worst step, ${unit}`]: round(worst(all.map(({ unevenMost }) => unevenMost))),
-    ...(worked.length === 0 ? {} : { 'work a frame at 95%, ms': round(share(worked, 0.95)), 'most, ms': round(worst(worked)) }),
+    ...(worked.length === 0
+      ? {}
+      : {
+          'work a frame, ms': round(median(worked)),
+          'work a frame at 95%, ms': round(share(worked, 0.95)),
+          'frames worked on for longer than 8.3 ms': worked.filter((ms) => ms > 1000 / 120).length,
+          of: worked.length,
+          'most, ms': round(worst(worked)),
+        }),
   }
 }
 
@@ -220,7 +243,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       JSON.stringify(seen.map(({ showed, late }) => ({ showed, late }))),
     )
   const row = (what: string, figures: Figures) => {
-    const all = app === 'native' ? { ...figures, ...work(log) } : figures
+    const all = app === 'electron' ? figures : { ...figures, ...work(log) }
     ;(results[what] ??= {})[app] = all
     say(
       `  ${what}: ${Object.entries(all)
@@ -256,19 +279,19 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   const log = join(out, 'feel-native.log')
   /** What is measured begins: what was drawn to come to it isn't its. */
   const begins = () => {
-    if (app === 'native') work(log)
+    if (app !== 'electron') work(log)
   }
 
   const every = (seen: Seen) => seen.showed?.[0]?.every ?? FRAME
   /** A flick back and forward over (x, y): each frame against where the fingers had it. */
-  const flicked = async (what: string, x: number, y: number, way: '' | ' across' = '') => {
+  const flicked = async (what: string, x: number, y: number, way: '' | ' across' = '', first: 1 | -1 = 1) => {
     const seen: Seen[] = []
     const all: Judder[] = []
     begins()
     for (let n = 0; n < rounds * 2; n++) {
       const hand = flick({ seed: n + 1 })
-      const way = n % 2 === 0 ? -1 : 1
-      const deltas = hand.deltas.map(({ felt, heard, by }) => [round(felt), round(heard), by * way])
+      const turn = n % 2 === 0 ? first : -first
+      const deltas = hand.deltas.map(({ felt, heard, by }) => [round(felt), round(heard), by * turn])
       const one = await act(`flick ${Math.round(x)} ${Math.round(y)}${way} ${JSON.stringify(deltas)}`)
       const frames = (one.showed ?? []).map(({ at, scrolled }) => ({ at, stands: Math.abs(scrolled) }))
       seen.push(one)
@@ -276,6 +299,59 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     }
     keep(what, seen)
     row(`${what}, a trackpad's flick`, evenly(all, 'px', seen))
+  }
+
+  /** What moves by itself after an act: each frame's own time against when it was seen. */
+  const moved = async (what: string, acts: ReadonlyArray<string | (() => Promise<Seen>)>) => {
+    const seen: Seen[] = []
+    begins()
+    for (let n = 0; n < rounds; n++) for (const one of acts) seen.push(await (typeof one === 'string' ? act(one) : one()))
+    const all = seen
+      .filter(({ showed = [] }) => showed.length > 4)
+      .map((one) => {
+        // What is still moving is one run of frames: a rest between two is no unevenness.
+        const frames = (one.showed ?? []).map(({ at, timed }) => ({ at, stands: timed }))
+        const rests = frames.findIndex(({ at }, i) => (frames[i + 1]?.at ?? Number.POSITIVE_INFINITY) - at > STILL)
+        return movedUnevenly(frames.slice(0, rests + 1), every(one))
+      })
+    keep(what, seen)
+    if (all.length > 0) row(what, evenly(all, 'ms', seen))
+  }
+
+  // Each overlay, menu, dialog, panel and change of place, as answersOf.ts names them: what each frame of the whole of it costs.
+  if (only.includes('motions') && inside) {
+    const press = (name: RegExp) => () => click(name)
+    const onProject = [
+      ['the finder', 'key ctrl+k', 'key Escape'],
+      ['quick settings', press(/^Althar settings/), 'key Escape'],
+      ['a project’s menu', press(/^More$/), 'key Escape'],
+      ['the model picker', press(/^(Coordinator model|Claude Small)/), 'key Escape'],
+      ['the menu of computers', press(/^Computers$/), 'key Escape'],
+      ['a card’s menu', press(/^The team$/), 'key Escape'],
+      ['a lane folding', press(/^Collapse Up next$/), press(/^Expand Up next/)],
+      ['Artifacts and back', press(/^Artifacts/), press(/^Tasks/)],
+      ['Automations and back', press(/^Automations/), press(/^Tasks/)],
+      ['a project’s settings and back', press(/^Settings/), press(/^Tasks/)],
+    ] as const
+    await open({ project })
+    await rest()
+    for (const [what, ...acts] of onProject) await moved(what, acts)
+    await open({ thread: thread(long) })
+    await rest()
+    await moved('a task’s outputs and back', [press(/^Outputs/), press(/^Conversation/)])
+    await moved('a task’s graph and back', [press(/^Graph/), press(/^Conversation/)])
+    await moved('a task’s menu', [press(/^More for this task$/), 'key Escape'])
+    await click(/^Outputs/)
+    await rest()
+    await moved('the changes', ['key ctrl+d', 'key Escape'])
+    await moved(
+      'another thread opening, from the finder',
+      [other, long].map((title) => async () => {
+        await act('key ctrl+k')
+        await act(`key ${[...title].map((letter) => (letter === ' ' ? 'space' : letter)).join(' ')}`)
+        return act('key Return')
+      }),
+    )
   }
 
   // The other screens a person scrolls: what a frame costs there is what to read of them.
@@ -306,25 +382,9 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   }
 
   if (only.includes('evenness') && inside) {
-    /** What moves by itself after an act: each frame's own time against when it was seen. */
-    const moved = async (what: string, acts: ReadonlyArray<string>) => {
-      const seen: Seen[] = []
-      begins()
-      for (let n = 0; n < rounds; n++) for (const one of acts) seen.push(await act(one))
-      const all = seen
-        .filter(({ showed = [] }) => showed.length > 4)
-        .map((one) => {
-          // What is still moving is one run of frames: a rest between two is no unevenness.
-          const frames = (one.showed ?? []).map(({ at, timed }) => ({ at, stands: timed }))
-          const rests = frames.findIndex(({ at }, i) => (frames[i + 1]?.at ?? Number.POSITIVE_INFINITY) - at > STILL)
-          return movedUnevenly(frames.slice(0, rests + 1), every(one))
-        })
-      keep(what, seen)
-      if (all.length > 0) row(what, evenly(all, 'ms', seen))
-    }
     await open({ thread: thread(long) })
     await rest()
-    await flicked('a long thread', width / 2, height / 2)
+    await flicked('a long thread', width / 2, height / 2, '', -1)
     await open({ project })
     await rest()
     const edge = await found(/^Width of the conversation$/)
@@ -553,6 +613,7 @@ const on = async (app: string) => {
     await Bun.sleep(12_000)
     await driver.roles()
     if (electron === undefined) await driven.ask('motion full')
+    if (app === 'before') await driven.ask('felt before on')
     // Something reads the window, as a Mac's dictation or a launcher does, from here on.
     if (values.read && electron === undefined) await driven.ask('aloud')
     // A window that isn't the active one is drawn 30 times a second at most by the native app, which isn't what is timed.
@@ -649,16 +710,15 @@ if (inside) say(`Drawn by: ${draws()}`)
 
 const kept = join(out, inside ? 'feel-inside.json' : 'feel.json')
 if (!existsSync(program) && values.app.includes('native')) throw new Error(`No native app at ${program}`)
-for (const app of values.app.split(',')) await on(app)
+for (const app of [...values.app.split(','), ...(values.before ? ['before'] : [])]) await on(app)
 const before = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as typeof results) : {}
 for (const [what, by] of Object.entries(results)) before[what] = { ...before[what], ...by }
 writeFileSync(kept, `${JSON.stringify(before, undefined, 2)}\n`)
 
-say(`\n${''.padEnd(76)}${'electron'.padStart(10)}${'native'.padStart(10)}`)
+const apps = ['electron', 'before', 'native'].filter((app) => Object.values(before).some((by) => by[app] !== undefined))
+say(`\n${''.padEnd(76)}${apps.map((app) => app.padStart(10)).join('')}`)
 for (const [what, by] of Object.entries(before))
-  for (const figure of Object.keys(by.native ?? by.electron ?? {}))
-    say(
-      `${`${what}: ${figure}`.padEnd(76)}${String(by.electron?.[figure] ?? '').padStart(10)}${String(by.native?.[figure] ?? '').padStart(10)}`,
-    )
+  for (const figure of Object.keys(by.native ?? by.before ?? by.electron ?? {}))
+    say(`${`${what}: ${figure}`.padEnd(76)}${apps.map((app) => String(by[app]?.[figure] ?? '').padStart(10)).join('')}`)
 screen?.stop()
 process.exit(0)

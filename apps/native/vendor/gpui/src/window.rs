@@ -4296,9 +4296,9 @@ impl Window {
         self.platform_window.watch_shown(watched);
     }
 
-    /// When the display showed the frames handed over since they were last taken, those shown again among them, in
-    /// order: `None` for one it never showed, and nothing at all where the system doesn't say.
-    pub fn take_shown(&self) -> Vec<Option<Instant>> {
+    /// What came of the frames handed over since they were last taken, those shown again among them, in order; nothing at
+    /// all where the system doesn't say.
+    pub fn take_shown(&self) -> Vec<crate::Shown> {
         self.platform_window.take_shown()
     }
 

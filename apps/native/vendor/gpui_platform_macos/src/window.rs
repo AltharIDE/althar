@@ -2328,11 +2328,18 @@ impl PlatformWindow for MacWindow {
         self.0.lock().renderer.watch_shown(watched);
     }
 
-    fn take_shown(&self) -> Vec<Option<std::time::Instant>> {
+    fn take_shown(&self) -> Vec<gpui::Shown> {
         let shown = self.0.lock().renderer.take_shown();
         shown
             .into_iter()
-            .map(|at| at.and_then(gpui_platform_apple::display_link::instant_of))
+            .map(|frame| gpui::Shown {
+                done: frame
+                    .done
+                    .and_then(gpui_platform_apple::display_link::instant_of),
+                shown: frame
+                    .shown
+                    .and_then(gpui_platform_apple::display_link::instant_of),
+            })
             .collect()
     }
 

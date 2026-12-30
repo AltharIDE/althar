@@ -14,14 +14,19 @@
 //! already there and what it hovers drawn, and each letter from its key to its frame; `cpu` is how long the window's own
 //! thread worked meanwhile, in ms. `showed` is what each frame was of, by the window's own word of it (`Window::on_shown`):
 //! when it was begun, handed over and seen, how often the display shows one, the time its motion was drawn at, and how far
-//! what was scrolled had gone; `seen_by` is who says when it was seen: the `system`, once it was, or the `display`'s own beat.
+//! what was scrolled had gone; `seen_by` is who says when each was
+//! seen: the `display`, that it was; the graphics `card`, that it was done with it; or the `window`, that it handed it over.
+//!
+//! `felt before on|off` has all that follows drawn as it was before what moves was drawn for when it is seen, and a trackpad's
+//! scroll with the frame: for the two to be held side by side in one program.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyWindowHandle, AsyncApp, Keystroke, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
-    Showed, Window, point, px, size,
+    AnyWindowHandle, AsyncApp, BackgroundExecutor, Keystroke, PinchEvent, PlatformInput,
+    ScrollDelta, ScrollEvent, Showed, Window, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +48,16 @@ static FRAMES: Mutex<Option<Vec<Instant>>> = Mutex::new(None);
 
 /// What each frame since a movement began was of, and which the first is of all its window handed over.
 static SHOWED: Mutex<Vec<Showed>> = Mutex::new(Vec::new());
+
+/// How far what was scrolled had gone in the last frame handed over, and in the last before a movement began.
+static SCROLLED: Mutex<(f64, f64)> = Mutex::new((0., 0.));
+
+fn gone(frame: &Showed) -> f64 {
+    -f64::from((frame.scrolled.x + frame.scrolled.y).as_f32())
+}
+
+/// Whether what is done is shown as it was before a frame's time was the display's and a trackpad's scroll the frame's.
+static BEFORE: AtomicBool = AtomicBool::new(false);
 
 /// How long the window's thread had worked as a movement began.
 static WORKED: Mutex<Duration> = Mutex::new(Duration::ZERO);
@@ -74,6 +89,9 @@ pub fn drawn() {
 
 /// What a frame handed to the system was of.
 pub fn showed(frame: Showed) {
+    if let Ok(mut scrolled) = SCROLLED.lock() {
+        scrolled.0 = gone(&frame);
+    }
     if FRAMES.lock().is_ok_and(|frames| frames.is_some())
         && let Ok(mut showed) = SHOWED.lock()
     {
@@ -84,6 +102,9 @@ pub fn showed(frame: Showed) {
 fn begin() -> Instant {
     if let Ok(mut showed) = SHOWED.lock() {
         showed.clear();
+    }
+    if let Ok(mut scrolled) = SCROLLED.lock() {
+        scrolled.1 = scrolled.0;
     }
     if let Ok(mut frames) = FRAMES.lock() {
         *frames = Some(Vec::new());
@@ -201,6 +222,11 @@ pub(super) async fn answer(
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
     let (does, rest) = asked.split_once(' ').ok_or("felt what")?;
+    if does == "before" {
+        BEFORE.store(rest == "on", Ordering::Relaxed);
+        cx.update(|_| BackgroundExecutor::draw_by_the_clock(rest == "on"));
+        return Ok(json!({ "before": rest == "on" }));
+    }
     let numbers: Vec<f32> = rest
         .split_whitespace()
         .filter_map(|word| word.parse().ok())
@@ -276,8 +302,9 @@ pub(super) async fn answer(
                     ..ScrollEvent::default()
                 });
                 // As the system's come, which are held for the frame.
-                hand.does(|window, cx| {
-                    window.hear_input(event, cx);
+                hand.does(|window, cx| match BEFORE.load(Ordering::Relaxed) {
+                    true => _ = window.dispatch_event(event, cx),
+                    false => _ = window.hear_input(event, cx),
                 })?;
             }
         }
@@ -347,13 +374,30 @@ pub(super) async fn answer(
     let showed = SHOWED
         .lock()
         .map_or_else(|_| Vec::new(), |mut all| std::mem::take(&mut *all));
-    let by_system = seen.iter().any(Option::is_some);
+    // The least that is known of all of them says when each was seen.
+    let of = |one: &Showed| seen.get(one.frame.checked_sub(first)?).copied();
+    let known = |what: fn(gpui_kit::Shown) -> bool| {
+        !showed.is_empty()
+            && showed
+                .iter()
+                .filter_map(of)
+                .filter(|one| what(*one))
+                .count()
+                * 2
+                > showed.len()
+    };
+    let seen_by = match (
+        known(|one| one.shown.is_some()),
+        known(|one| one.done.is_some()),
+    ) {
+        (true, _) => "display",
+        (_, true) => "card",
+        _ => "window",
+    };
+    let from = SCROLLED.lock().map_or(0., |scrolled| scrolled.1);
     let showed: Vec<Value> = (showed.iter())
         .filter_map(|one| {
-            let seen = match by_system {
-                true => seen.get(one.frame.checked_sub(first)?).copied().flatten(),
-                false => one.display.map(|display| display.at),
-            };
+            let came = of(one).unwrap_or_default();
             // Before it began, for what was drawn just then.
             let ms = |at: Instant| match at.checked_duration_since(began) {
                 Some(after) => after.as_secs_f64() * 1000.,
@@ -363,11 +407,13 @@ pub(super) async fn answer(
                 "began": ms(one.began),
                 "handed": ms(one.handed),
                 "waited": one.waited.as_secs_f64() * 1000.,
-                "seen": seen.map(ms),
+                "planned": one.display.map(|display| ms(display.at)),
+                "done": came.done.map(ms),
+                "seen": came.shown.map(ms),
                 "every": one.display.map(|display| display.every.as_secs_f64() * 1000.),
                 "timed": ms(one.timed),
                 "drawn": one.drawn,
-                "scrolled": -f64::from((one.scrolled.x + one.scrolled.y).as_f32()),
+                "scrolled": gone(one) - from,
             }))
         })
         .collect();
@@ -378,7 +424,7 @@ pub(super) async fn answer(
         "late": late,
         "cpu": cpu,
         "showed": showed,
-        "seen_by": if by_system { "system" } else { "display" },
+        "seen_by": seen_by,
     }))
 }
 

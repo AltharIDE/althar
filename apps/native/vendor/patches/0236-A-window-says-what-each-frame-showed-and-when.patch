@@ -9,28 +9,37 @@ link on a Mac, the compositor's last blank on Windows and the refresh timer on X
 when it was begun, handed over and to be seen, the time its motion was drawn at, and how far what was scrolled had gone.
 Window::take_shown is when a Mac says it was seen indeed. Nothing is drawn otherwise for it.
 ---
- gpui/src/platform.rs                          |  52 ++++++
+ gpui/src/platform.rs                          |  60 ++++++
  gpui/src/window.rs                            | 171 ++++++++++++++++--
  gpui_platform_apple/Cargo.toml                |   1 +
  gpui_platform_apple/src/display_link.rs       |  74 +++++++-
- gpui_platform_apple/src/metal_renderer.rs     |  76 ++++++++
+ gpui_platform_apple/src/metal_renderer.rs     |  81 ++++++++-
  .../src/linux/wayland/window.rs               |   1 +
  gpui_platform_linux/src/linux/x11/client.rs   |  15 +-
- gpui_platform_macos/src/window.rs             |  14 ++
+ gpui_platform_macos/src/window.rs             |  21 +++
  gpui_platform_windows/src/events.rs           |   1 +
  gpui_platform_windows/src/vsync.rs            |  33 +++-
- 10 files changed, 405 insertions(+), 33 deletions(-)
+ 10 files changed, 424 insertions(+), 34 deletions(-)
 
 diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
-index 38ab68a..a8171db 100644
+index 38ab68a..5f9293f 100644
 --- a/gpui/src/platform.rs
 +++ b/gpui/src/platform.rs
-@@ -1156,6 +1156,35 @@ pub struct RequestFrameOptions {
+@@ -1156,6 +1156,44 @@ pub struct RequestFrameOptions {
      pub signal_at: Option<Instant>,
      /// Distinguishes native callbacks from local scheduling requests.
      pub signal_source: FrameRequestSource,
 +    /// When the display shows what is handed to it next, where the platform knows.
 +    pub shows: Option<DisplayTime>,
++}
++
++/// What came of a frame handed to the system, where it says.
++#[derive(Debug, Copy, Clone, Default, Eq, PartialEq)]
++pub struct Shown {
++    /// When the graphics card was done with it: the display shows it at its next beat at the earliest.
++    pub done: Option<Instant>,
++    /// When the display showed it.
++    pub shown: Option<Instant>,
 +}
 +
 +/// When a display shows a frame, and how often it does.
@@ -61,21 +70,20 @@ index 38ab68a..a8171db 100644
  }
  
  /// Preserves the first platform frame request time across coalesced notifications.
-@@ -1416,6 +1445,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+@@ -1416,6 +1454,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
          None
      }
      fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
 +    /// Keeps when the display showed each frame drawn from now on, or no longer does, where the system says.
 +    fn watch_shown(&self, _watched: bool) {}
-+    /// When the display showed the frames drawn since they were last taken, in the order they were drawn: `None` for one
-+    /// it never showed.
-+    fn take_shown(&self) -> Vec<Option<Instant>> {
++    /// What came of the frames drawn since they were last taken, in the order they were drawn.
++    fn take_shown(&self) -> Vec<Shown> {
 +        Vec::new()
 +    }
      fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
      fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
      /// Registers the callback invoked when [`Self::visibility`] changes. Only
-@@ -4303,6 +4339,22 @@ mod tests {
+@@ -4303,6 +4347,22 @@ mod tests {
      use super::*;
      use gpui_util::collections::FxHashSet;
  
@@ -99,7 +107,7 @@ index 38ab68a..a8171db 100644
      fn test_refresh_interval_from_hz() {
          assert_eq!(
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c80f962..45b98f0 100644
+index c80f962..89edbc6 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -12,22 +12,22 @@ use crate::{
@@ -265,9 +273,9 @@ index c80f962..45b98f0 100644
 +        self.platform_window.watch_shown(watched);
 +    }
 +
-+    /// When the display showed the frames handed over since they were last taken, those shown again among them, in
-+    /// order: `None` for one it never showed, and nothing at all where the system doesn't say.
-+    pub fn take_shown(&self) -> Vec<Option<Instant>> {
++    /// What came of the frames handed over since they were last taken, those shown again among them, in order; nothing at
++    /// all where the system doesn't say.
++    pub fn take_shown(&self) -> Vec<crate::Shown> {
 +        self.platform_window.take_shown()
 +    }
 +
@@ -540,46 +548,54 @@ index f830b20..bdb2800 100644
      /// the last one. The caller puts it there, and asks [`Self::take_handed`] once it comes up.
      pub fn hands_over(&self) -> bool {
 diff --git a/gpui_platform_apple/src/metal_renderer.rs b/gpui_platform_apple/src/metal_renderer.rs
-index 1b60a8a..606af69 100644
+index 1b60a8a..9d1f55b 100644
 --- a/gpui_platform_apple/src/metal_renderer.rs
 +++ b/gpui_platform_apple/src/metal_renderer.rs
-@@ -128,12 +128,50 @@ impl InstanceBufferPool {
+@@ -42,7 +42,7 @@ use objc2_metal::{
+     target_os = "macos"
+ ))]
+ use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
+-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
++use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable, CAMetalLayer};
+ use parking_lot::Mutex;
+ 
+ #[cfg(feature = "bench-support")]
+@@ -128,12 +128,49 @@ impl InstanceBufferPool {
      }
  }
  
-+/// When each frame drawn was shown, those not taken yet.
++/// What came of a frame, on Core Animation's clock.
++#[derive(Clone, Copy, Default)]
++pub struct FrameShown {
++    /// When the graphics card was done with it.
++    pub done: Option<f64>,
++    /// When the display showed it, which some never say: a virtual machine's card says nothing of it.
++    pub shown: Option<f64>,
++}
++
++/// What came of each frame drawn, those not taken yet.
 +#[derive(Default)]
 +struct Shown {
 +    /// How many were taken before the first of `frames`.
 +    taken: usize,
-+    /// Nothing for one the display has yet to say of.
-+    frames: std::collections::VecDeque<Option<Option<f64>>>,
++    frames: Vec<FrameShown>,
 +}
 +
 +impl Shown {
 +    /// Another frame is drawn: which it is.
 +    fn drawn(&mut self) -> usize {
-+        self.frames.push_back(None);
++        self.frames.push(FrameShown::default());
 +        self.taken + self.frames.len() - 1
 +    }
 +
-+    fn showed(&mut self, index: usize, at: Option<f64>) {
-+        let frame = index
-+            .checked_sub(self.taken)
-+            .and_then(|index| self.frames.get_mut(index));
-+        if let Some(frame) = frame {
-+            *frame = Some(at);
-+        }
++    /// What is known of one, where it wasn't taken yet.
++    fn known(&mut self, index: usize) -> Option<&mut FrameShown> {
++        self.frames.get_mut(index.checked_sub(self.taken)?)
 +    }
 +
-+    fn take(&mut self) -> Vec<Option<f64>> {
-+        let known = self
-+            .frames
-+            .iter()
-+            .take_while(|frame| frame.is_some())
-+            .count();
-+        self.taken += known;
-+        self.frames.drain(..known).flatten().collect()
++    fn take(&mut self) -> Vec<FrameShown> {
++        self.taken += self.frames.len();
++        std::mem::take(&mut self.frames)
 +    }
 +}
 +
@@ -594,7 +610,7 @@ index 1b60a8a..606af69 100644
      /// For headless rendering, tracks whether output should be opaque
      opaque: bool,
      /// Whether the last scene drawn to the layer let native views show through it.
-@@ -405,6 +443,7 @@ impl MetalRenderer {
+@@ -405,6 +442,7 @@ impl MetalRenderer {
              device,
              layer,
              presents_with_transaction: false,
@@ -602,7 +618,7 @@ index 1b60a8a..606af69 100644
              is_apple_gpu,
              is_unified_memory,
              opaque,
-@@ -475,13 +514,37 @@ impl MetalRenderer {
+@@ -475,7 +513,24 @@ impl MetalRenderer {
          // nothing to do
      }
  
@@ -611,9 +627,8 @@ index 1b60a8a..606af69 100644
 +        self.shown = watched.then(Default::default);
 +    }
 +
-+    /// When the display showed the frames drawn since this was last asked, in the order they were drawn, on Core
-+    /// Animation's clock; `None` for one it never showed. One it may still show, and those after it, wait.
-+    pub fn take_shown(&self) -> Vec<Option<f64>> {
++    /// What came of the frames drawn since this was last asked, in the order they were drawn.
++    pub fn take_shown(&self) -> Vec<FrameShown> {
 +        self.shown
 +            .as_ref()
 +            .map_or_else(Vec::new, |shown| shown.lock().take())
@@ -625,48 +640,36 @@ index 1b60a8a..606af69 100644
 +            let index = shown.lock().drawn();
 +            (shown, index)
 +        });
-+        let never = |shown: &Option<(Arc<Mutex<Shown>>, usize)>| {
-+            if let Some((shown, index)) = shown {
-+                shown.lock().showed(*index, None);
-+            }
-+        };
          let layer = match &self.layer {
              Some(l) => l.clone(),
              None => {
-                 log::error!(
-                     "draw() called on headless renderer - use render_scene_to_image() instead"
-                 );
-+                never(&shown);
-                 return;
-             }
-         };
-@@ -504,6 +567,7 @@ impl MetalRenderer {
-                 "failed to retrieve next drawable, drawable size: {:?}",
-                 layer.drawableSize()
-             );
-+            never(&shown);
-             return;
-         };
-         // The drawable was sized when the layer handed it out, which can be
-@@ -518,10 +582,22 @@ impl MetalRenderer {
-             Ok(command_buffer) => command_buffer,
-             Err(error) => {
-                 log::error!("failed to render: {error:#}");
-+                never(&shown);
-                 return;
+@@ -522,6 +577,30 @@ impl MetalRenderer {
              }
          };
  
 +        if let Some((shown, index)) = shown {
-+            let block = RcBlock::new(
++            let done = shown.clone();
++            let completed = RcBlock::new(
++                move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++                    if let Some(frame) = done.lock().known(index) {
++                        frame.done = Some(CACurrentMediaTime());
++                    }
++                },
++            );
++            let presented = RcBlock::new(
 +                move |drawable: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
 +                    // SAFETY: Metal gives the drawable that was shown, for as long as this runs.
 +                    let at = unsafe { drawable.as_ref() }.presentedTime();
-+                    shown.lock().showed(index, (at > 0.).then_some(at));
++                    if let Some(frame) = shown.lock().known(index) {
++                        frame.shown = (at > 0.).then_some(at);
++                    }
 +                },
 +            );
-+            // SAFETY: Metal copies the block, and it owns what it reads.
-+            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&block)) };
++            // SAFETY: Metal copies each block, and they own what they read.
++            unsafe {
++                command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed));
++                drawable.addPresentedHandler(RcBlock::as_ptr(&presented));
++            }
 +        }
          if self.presents_with_transaction {
              command_buffer.commit();
@@ -731,10 +734,10 @@ index 29b1c2b..e7ca172 100644
                          }
                          xcb_connection
 diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
-index 9674f89..5376f8a 100644
+index 9674f89..697c343 100644
 --- a/gpui_platform_macos/src/window.rs
 +++ b/gpui_platform_macos/src/window.rs
-@@ -2311,6 +2311,18 @@ impl PlatformWindow for MacWindow {
+@@ -2311,6 +2311,25 @@ impl PlatformWindow for MacWindow {
          self.0.as_ref().lock().toggle_tab_bar_callback = Some(callback);
      }
  
@@ -742,18 +745,25 @@ index 9674f89..5376f8a 100644
 +        self.0.lock().renderer.watch_shown(watched);
 +    }
 +
-+    fn take_shown(&self) -> Vec<Option<std::time::Instant>> {
++    fn take_shown(&self) -> Vec<gpui::Shown> {
 +        let shown = self.0.lock().renderer.take_shown();
 +        shown
 +            .into_iter()
-+            .map(|at| at.and_then(gpui_platform_apple::display_link::instant_of))
++            .map(|frame| gpui::Shown {
++                done: frame
++                    .done
++                    .and_then(gpui_platform_apple::display_link::instant_of),
++                shown: frame
++                    .shown
++                    .and_then(gpui_platform_apple::display_link::instant_of),
++            })
 +            .collect()
 +    }
 +
      fn draw(&self, scene: &gpui::Scene) {
          if let Some(view_link) = &self.2 {
              view_link.did_present();
-@@ -3952,6 +3964,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+@@ -3952,6 +3971,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
      callback(RequestFrameOptions {
          signal_at,
          signal_source: FrameRequestSource::NativeCallback,
@@ -761,7 +771,7 @@ index 9674f89..5376f8a 100644
          ..Default::default()
      });
      window_state.lock().request_frame_callback = Some(callback);
-@@ -3981,6 +3994,7 @@ fn draw_after_input(this: &AnyObject) {
+@@ -3981,6 +4001,7 @@ fn draw_after_input(this: &AnyObject) {
      callback(RequestFrameOptions {
          signal_at,
          signal_source: FrameRequestSource::LocalSchedule,

@@ -26,8 +26,11 @@ export interface Seen {
   readonly late?: ReadonlyArray<number>
   /** What each frame was of, for judder.ts. */
   readonly showed?: ReadonlyArray<Showed>
-  /** Whether the system said when each was seen, as it was: by a display's beat alone, one that came late isn't told from one in time. */
-  readonly seenIndeed?: boolean
+  /**
+   * Who says when each was seen: the `display`, that it was; the graphics `card` or the `window`, that it was done with it, and the
+   * display's next beat is when it was seen, which is what Chromium says of its own on a Mac.
+   */
+  readonly seenBy?: string
 }
 
 /** A frame that was seen, in ms from when the act began. */
@@ -88,30 +91,23 @@ export const insideNative = (driver: NativeDriver) => {
         began: number
         handed: number
         waited: number
+        planned: number | null
+        done: number | null
         seen: number | null
         every: number | null
         timed: number
         scrolled: number
       }[]
     }
-    const from = showed[0]?.scrolled ?? 0
     return {
       ...seen(frames, letters),
       late,
-      seenIndeed: seen_by === 'system',
-      showed: showed.flatMap(({ began, handed, waited, seen: at, every, timed, scrolled }) =>
-        at === null
-          ? []
-          : [
-              {
-                at: seen_by === 'system' ? at : beatAfter(handed, at, every ?? 1000 / 60),
-                timed,
-                scrolled: scrolled - from,
-                worked: handed - began - waited,
-                every: every ?? 1000 / 60,
-              },
-            ],
-      ),
+      seenBy: seen_by,
+      showed: showed.flatMap(({ began, handed, waited, planned, done, seen: at, every, timed, scrolled }) => {
+        // One never shown, of a display that says which were, was seen by no one.
+        if (planned === null || every === null || (seen_by === 'display' && at === null)) return []
+        return [{ at: at ?? beatAfter(done ?? handed, planned, every), timed, scrolled, worked: handed - began - waited, every }]
+      }),
     }
   }
   return async (what: string): Promise<Seen> => {
@@ -347,7 +343,7 @@ export const insideElectron = async (driver: ElectronDriver) => {
         kept.map((one) => one - began),
         letters,
       ),
-      seenIndeed: true,
+      seenBy: 'chromium',
       showed: showedIn(heard, began * 1000, every).map((one) => ({ ...one, scrolled: one.scrolled / dense })),
     }
   }
