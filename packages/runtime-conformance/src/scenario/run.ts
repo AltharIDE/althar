@@ -379,7 +379,8 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         agents: { ...received, given: turns.given, answered: turns.answered },
         tables: { ...readTables(home.profile), ...caughtUp },
         disk: diskOf(home),
-        settles,
+        // The record as one window, where which step wrote what is no part of what either does.
+        settles: scenario.recordInAnyOrder === true ? settles.map((places) => ({ ...places, sequence: Infinity })) : settles,
       }
     }),
   )

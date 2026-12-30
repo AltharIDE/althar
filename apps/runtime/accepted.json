@@ -87,6 +87,13 @@
     {
       "owed": "session_ended",
       "reason": "What a task's changes and its helpers do once a session of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
+    },
+    {
+      "at": "database › record_events › * › occurred_at",
+      "scenario": "a lead that stops, holds and restarts nothing of its own, holds another’s plan, and discards its own as its turn ends",
+      "one": "\"2026-12-01T09:01:05.000Z\"",
+      "other": "\"2026-12-01T09:00:05.000Z\"",
+      "reason": "When the stopped lead's process was seen gone: the TypeScript looks again each 25 ms of the clock, which the harness holds, and the Rust each 25 ms of the computer's own time."
     }
   ]
 }

@@ -86,4 +86,9 @@ export interface Scenario {
    * runtime doesn't keep something else yet, which the scenario names.
    */
   readonly compared?: ReadonlyArray<string>
+  /**
+   * What the record holds is compared whichever step it was written in, where two agents are at work beside each other: each
+   * object's events in their order still, the objects in any.
+   */
+  readonly recordInAnyOrder?: true
 }

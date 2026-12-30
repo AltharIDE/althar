@@ -1,4 +1,5 @@
 import type { Scenario } from '../src/index'
+import { card, yes } from './coordinatorsMoves'
 import { folders as hosted, models, reached, started } from './pushes'
 import type { Step } from './turns'
 
@@ -299,6 +300,38 @@ export const finishing: ReadonlyArray<Scenario> = [
       ...looked,
       { byHand: [takesAny] },
       answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task’s push refused, tried again by the coordinator’s card and then by the coordinator: its run goes on, as the person’s own press',
+    seed: 'fresh',
+    folders: hosted,
+    turns: {
+      lead: [ships],
+      coordinator: [
+        [{ call: 'answer_stuck_step', input: { task: 'round-the-amounts', answer: 'again' } }, { say: 'It is on its way again.' }],
+      ],
+    },
+    steps: [
+      ...onHost(false),
+      ...goesOn(20),
+      ...looked,
+      {
+        beside: [
+          card('1', 101, 'again', {
+            attentionId: '$shown.attention.0.id',
+            answer: { kind: 'retry', agentId: 'claude-code' },
+          }),
+        ],
+      },
+      yes('1', { during: true }),
+      ...goesOn(4),
+      ...looked,
+      { byHand: [takesAny] },
+      { call: 'Send', with: { threadId: '$project.coordinatorThreadId', body: 'Try it again.', disposition: 'after_current' } },
+      // Over before the next half minute, when Rust asks about all it listens to.
       ...goesOn(4),
       ...looked,
     ],

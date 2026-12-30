@@ -62,7 +62,7 @@ const stuck = (of: string, payload: Input, taskId: Put['row'][string] = '$task.i
 })
 
 /** The coordinator's card in its chat, asking the person to move a task. */
-const card = (of: string, sequence: number, move: string, more: Input = {}): Put => ({
+export const card = (of: string, sequence: number, move: string, more: Input = {}, made = at): Put => ({
   into: 'thread_items',
   row: {
     id: `item_${of.repeat(32)}`,
@@ -81,10 +81,15 @@ const card = (of: string, sequence: number, move: string, more: Input = {}): Put
       said: null,
       ...more,
     },
-    created_at: at,
+    created_at: made,
   },
 })
-const yes = (of: string, more: Input = {}): Step =>
+/** One to restart a task, in the chat of the project every scenario opens. */
+const listedCard = (of: string, sequence: number, made: string): Put => {
+  const put = card(of, sequence, 'restart', {}, made)
+  return { ...put, row: { ...put.row, project_id: project, thread_id: coordinator } }
+}
+export const yes = (of: string, more: Input = {}): Step =>
   ({ call: 'AnswerTaskAsk', with: { itemId: `item_${of.repeat(32)}`, yes: true }, ...more }) as Step
 
 /** Said to the coordinator of the project a scenario opened itself. */
@@ -153,9 +158,6 @@ const done = [
   'agents',
   ...['attention_requests', 'record_events', 'task_plans', 'tasks', 'thread_items', 'user_inputs'].map((table) => `database › ${table}`),
 ]
-
-/** The same where a task starts or stops beside: which of its folder, its plan, its session and its turn is written first is time's too. */
-const outcome = done.filter((place) => !place.endsWith('record_events'))
 
 /** What the coordinator, a lead, or the person from the coordinator's card, does to a task as a whole. */
 export const coordinatorsMoves: ReadonlyArray<Scenario> = [
@@ -294,7 +296,8 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
       works,
     ],
     leftAtWork: true,
-    compared: outcome,
+    compared: done,
+    recordInAnyOrder: true,
   },
   {
     name: 'a lead that stops, holds and restarts nothing of its own, holds another’s plan, and discards its own as its turn ends',
@@ -322,7 +325,8 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
       goesBy,
       { call: 'GetBoard', with: { projectId: project } },
     ],
-    compared: outcome,
+    compared: done,
+    recordInAnyOrder: true,
   },
   {
     name: 'a review’s lead that settles only its own review',
@@ -497,9 +501,40 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
       yes('7'),
       yes('b'),
       yes('8'),
+      // Pushed only from where the card shows the branch: one that names no commit, or another, pushes nothing.
       yes('9'),
+      { commitAt: '$made.api', keep: 'merged' },
+      {
+        beside: [
+          card('c', 112, 'push_here', { heads: [{ repository: 'api', head: '0'.repeat(40) }] }),
+          card('d', 113, 'push_here', { heads: [{ repository: 'api', head: '$merged' }] }),
+        ],
+      },
+      yes('c'),
+      yes('d'),
       yes('a'),
       { call: 'GetCoordinator', with: { projectId: '$project.id' } },
+    ],
+  },
+  {
+    name: 'the coordinator’s cards to restart a held task, answered yes: only the plan it showed starts, never one changed since',
+    seed: 'opened',
+    steps: [
+      { call: 'ListProjects', keep: 'listed' },
+      { online: false },
+      { ...started('Round the amounts'), keep: 'task' } as Step,
+      { call: 'HoldPlan', with: { planId: '$last.plan' } },
+      goesBy,
+      { beside: [listedCard('1', 101, '2026-12-01T09:00:30.000Z')] },
+      {
+        call: 'ChangePlan',
+        with: { planId: '$last.plan', steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }] },
+      },
+      yes('1'),
+      goesBy,
+      { beside: [listedCard('2', 102, '2026-12-01T09:01:30.000Z')] },
+      yes('2'),
+      { call: 'GetCoordinator', with: { projectId: project } },
     ],
   },
 ]
