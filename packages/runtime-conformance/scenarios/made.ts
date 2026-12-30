@@ -101,10 +101,9 @@ export const made: ReadonlyArray<Scenario> = [
       { call: 'ListProjects', keep: 'home' },
       { watch: ['$task.threadId'] },
       { call: 'Send', with: { threadId: '$task.threadId', body: ' /Goal ', disposition: 'after_current' } },
-      ...['pause', 'resume', 'clear'].map((action) => ({
-        call: 'SetThreadGoal' as const,
-        with: { threadId: '$task.threadId', control: { action } },
-      })),
+      { call: 'SetThreadGoal', with: { threadId: '$task.threadId', control: { action: 'pause' } } },
+      { call: 'SetThreadGoal', with: { threadId: '$task.threadId', control: { action: 'resume' } } },
+      { call: 'SetThreadGoal', with: { threadId: '$task.threadId', control: { action: 'clear' } } },
       { call: 'Send', with: { threadId: '$task.threadId', body: '/goal edit Ship it', disposition: 'after_current' } },
       { call: 'SetThreadGoal', with: { threadId: '$task.threadId', control: { action: 'set', objective: ' ' } }, refused: true },
       { call: 'SetThreadGoal', with: { threadId: 'thr_missing', control: { action: 'pause' } }, refused: true },
