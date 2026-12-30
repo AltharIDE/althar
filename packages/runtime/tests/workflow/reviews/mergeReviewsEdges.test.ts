@@ -952,6 +952,23 @@ describe('the review after a merge, at its edges', () => {
       yield* keep
       yield* tryAgain
       assert.deepInclude(yield* now, { agentId: 'acp-example', model: 'its-own' })
+      // Nor on the last session's list, shown while it is asked, though that one has the model.
+      const [place] = yield* sql<{ projectId: string; config: string }>`
+        SELECT project_id, config FROM provider_sessions WHERE thread_id = ${task.threadId} AND config <> '{}' LIMIT 1`
+      yield* sql`INSERT INTO provider_sessions ${sql.insert({
+        id: `sess_${'c'.repeat(32)}`,
+        projectId: place!.projectId,
+        threadId: task.threadId,
+        agentId: 'codex',
+        config: place!.config.replaceAll('"large"', '"retired"'),
+        state: 'completed',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        endedAt: '2026-01-01T00:01:00.000Z',
+      })}`
+      const cached = yield* codexOffers
+      assert.isTrue(cached?.probing === true && cached.models.some((model) => model.id === 'retired'), JSON.stringify(cached))
+      yield* tryAgain
+      assert.deepInclude(yield* now, { agentId: 'acp-example', model: 'its-own' })
       answer()
       yield* until(codexOffers, (offers) => offers?.probing === false)
       assert.deepStrictEqual(

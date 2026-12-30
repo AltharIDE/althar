@@ -626,6 +626,11 @@ export class Agents extends Context.Service<
   }
 }
 
+/** The agents no reviewer runs on (`noReader`), by id: one the person added in Settings may lead work, and can't review yet. */
+export const noReaders = Effect.map(Agents, ({ list }) =>
+  list.filter(({ definition }) => definition.noReader === true).map(({ definition }) => definition.id as string),
+)
+
 /** How many ordinary git config entries precede the lead's guard. */
 export const SIGNED_OUT_GIT_CONFIG = 1
 

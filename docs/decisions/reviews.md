@@ -208,8 +208,13 @@ report read the same rule, whatever changes meanwhile.
 
 A review kept for an agent that can't review (one added in Settings) goes to
 the plan's reviewer as it is now, where that one can and its model is still
-offered, else to the best model free to review, and the task's thread says so. Where none can, it stays owed,
+offered, else to the best model free to review, and the task's thread says so. While the agent is still asked
+for its models it waits, as a list from the last session may be out of date. Where none can, it stays owed,
 says what to do, and looks again at each try.
+
+Such an agent may lead a change and is refused as its reviewer, wherever one
+is named. Where Althar picks the reviewer it is passed over, and a plan kept
+from before that names it has its review start on another agent.
 
 What Merge now merges with commits not shipped is reviewed after the merge
 the same way, where the task has a reviewer, and brings back what the rule

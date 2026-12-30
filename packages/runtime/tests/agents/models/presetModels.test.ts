@@ -289,3 +289,32 @@ describe('a preset or project that keeps the work on this Mac', () => {
     assert.isUndefined(planFromPreset(kept, { ...prototype, end: 'ready' }, presetModels([OPUS])).here)
   })
 })
+
+describe('a reviewer on an agent that can’t review', () => {
+  const added = (one: UsableModel): UsableModel => ({ ...one, routes: [{ ...one.routes[0]!, agentId: 'acp-example' }] })
+  const best = added(model('Example Max', 'Example', 90, 'acp-example', 'max'))
+
+  it('is never picked, nor kept from the plan, though the same agent may lead', () => {
+    const models = presetModels([best, SOL, OPUS], [], ['acp-example'])
+    const lead = { agentId: 'acp-example', model: 'max' }
+    assert.deepStrictEqual(models.named(lead), lead)
+    assert.strictEqual(models.reviewerFor({ agentId: 'claude-code', model: 'claude-opus-5' }, undefined)?.agentId, 'codex')
+    assert.deepStrictEqual(models.reviewerFor({ agentId: 'claude-code', model: 'claude-opus-5' }, lead), {
+      agentId: 'codex',
+      model: 'gpt-6-1-sol',
+      note: 'Instead of Example Max: its agent can’t review',
+    })
+    assert.isNull(
+      presetModels([best, OPUS], [], ['acp-example']).reviewerFor({ agentId: 'claude-code', model: 'claude-opus-5' }, undefined),
+    )
+    // The same model through one that can.
+    const both = { ...SOL, routes: [...added(SOL).routes, ...SOL.routes] }
+    assert.deepStrictEqual(
+      presetModels([both, OPUS], [], ['acp-example']).reviewerFor(
+        { agentId: 'claude-code', model: 'claude-opus-5' },
+        { agentId: 'acp-example', model: 'gpt-6-1-sol' },
+      ),
+      { agentId: 'codex', model: 'gpt-6-1-sol' },
+    )
+  })
+})

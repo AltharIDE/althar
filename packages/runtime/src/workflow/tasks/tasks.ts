@@ -541,6 +541,7 @@ export class Tasks extends Context.Service<
               reason: plan.reason,
               end: plan.end ?? null,
               actorId: input.envelope.actorId,
+              chosenBefore: true,
               held: true,
               // A quick task's stays on this Mac, as it was started.
               ...(plan.here === true ? { here: true } : {}),

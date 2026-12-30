@@ -35,7 +35,7 @@ import { suggestedCoordinator } from '../agents/models/coordinatorChoice'
 import type { Accounts } from '../agents/accounts/accounts'
 import { AutomationRefused, Automations } from '../workflow/tasks/automations'
 import { localZone } from '../kit/time/slots'
-import { Agents, RuntimeConfig } from '../store/instance/config'
+import { Agents, noReaders, RuntimeConfig } from '../store/instance/config'
 import { AttachRefused, ChangeRefused, NotFound, TaskRefused } from '../kit/errors/errors'
 import { taskShown } from '../store/artifacts/evidence'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
@@ -129,7 +129,7 @@ import {
   turnEnded,
   type WrittenPick,
 } from '../store/threads/drafts'
-import { stepOf, StepPick } from '../workflow/plans/stepPick'
+import { reviewStepOf, stepOf, StepPick } from '../workflow/plans/stepPick'
 import {
   ChangedAutomation,
   DAY_NAMES,
@@ -1782,7 +1782,9 @@ export class Coordinator extends Context.Service<
           if (lead === undefined) return yield* new ToolRefused({ message: 'This task has no lead in its plan to make a change of.' })
           const own = before.steps.find((step) => step.key === 'review')
           const review: PlanStep | null =
-            asked.review === null ? null : { key: 'review', ...(yield* stepOf(access.projectId, asked.review, REVIEWER)), skipped: false }
+            asked.review === null
+              ? null
+              : { key: 'review', ...(yield* reviewStepOf(access.projectId, asked.review, REVIEWER)), skipped: false }
           // A pull request where its repositories are on a host Althar knows; else on its branch, nothing going up, as the quick
           // task's way and a plan made there end.
           const hosts = yield* changes.hostsFor(access.projectId, task.id)
@@ -1847,7 +1849,9 @@ export class Coordinator extends Context.Service<
               message: `That title is ${title.length} characters. Keep it to ${TITLE_LENGTH}: what the change does, in a few words.`,
             })
           const review: PlanStep | null =
-            asked.review === null ? null : { key: 'review', ...(yield* stepOf(access.projectId, asked.review, REVIEWER)), skipped: false }
+            asked.review === null
+              ? null
+              : { key: 'review', ...(yield* reviewStepOf(access.projectId, asked.review, REVIEWER)), skipped: false }
           // A pull request where its repositories are on a host Althar knows; else it ends on its branch, as a planned task there does.
           const hosts = yield* changes.hostsFor(access.projectId, taskId)
           const end = hosts.some((host) => host !== null) ? asked.output : null
@@ -1963,7 +1967,7 @@ export class Coordinator extends Context.Service<
           }
           const steps: Array<PlanStep> = [{ key: 'implement', ...(yield* stepOf(access.projectId, proposed.lead)), skipped: false }]
           if (proposed.review !== null && proposed.review !== undefined)
-            steps.push({ key: 'review', ...(yield* stepOf(access.projectId, proposed.review)), skipped: false })
+            steps.push({ key: 'review', ...(yield* reviewStepOf(access.projectId, proposed.review)), skipped: false })
           // Size changes the countdown, not review timing. The configured reviewer reads before Ship unless explicitly set otherwise.
           const small = proposed.small_change === true
           const smallSteps = small
@@ -2134,7 +2138,7 @@ export class Coordinator extends Context.Service<
           if (asked.lead === undefined && asked.review === undefined)
             return yield* new ToolRefused({ message: 'Name the lead, the review, or both: what should change on the task.' })
           const lead = asked.lead === undefined ? undefined : yield* stepOf(access.projectId, asked.lead)
-          const reviewer = asked.review == null ? asked.review : yield* stepOf(access.projectId, asked.review, 'the review')
+          const reviewer = asked.review == null ? asked.review : yield* reviewStepOf(access.projectId, asked.review, 'the review')
           const named = yield* modelNamer
           const said: Array<string> = []
           const sql = yield* SqlClient.SqlClient
@@ -2277,12 +2281,13 @@ export class Coordinator extends Context.Service<
           const lead = parameters.steps.find((step) => step.key === 'implement')
           const reviewer =
             asked.review !== undefined
-              ? yield* stepOf(access.projectId, asked.review, 'the review')
+              ? yield* reviewStepOf(access.projectId, asked.review, 'the review')
               : yield* (yield* Limits)
                   .free({
                     besides: [],
                     projectId: access.projectId,
                     ...(lead === undefined ? {} : { other: { agentId: lead.agentId, model: lead.model } }),
+                    reviewing: true,
                   })
                   .pipe(Effect.orElseSucceed(() => undefined))
           if (reviewer === undefined)
@@ -3074,7 +3079,11 @@ export class Coordinator extends Context.Service<
             Effect.gen(function* () {
               const all = yield* presetsIn(access.projectId)
               // Its lead as list_models names it, not by the id a preset was written with.
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
+              const models = presetModels(
+                yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])),
+                yield* agentsOff,
+                yield* noReaders,
+              )
               return all
                 .map(
                   (one) =>
@@ -3117,7 +3126,11 @@ export class Coordinator extends Context.Service<
                 return yield* new ToolRefused({
                   message: `“${asked.preset}” isn’t a built-in preset: Chat, Change, Small change, Review a PR or Prototype. The person changes their own in Settings.`,
                 })
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
+              const models = presetModels(
+                yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])),
+                yield* agentsOff,
+                yield* noReaders,
+              )
               if (asked.reset === true) {
                 const back = yield* resetPreset(now.id)
                 return `${back.name} is back to the built-in: ${describePreset(back.parts, models)}.`
@@ -3133,7 +3146,7 @@ export class Coordinator extends Context.Service<
                   ? Effect.succeed({ named: was, effort: wasEffort ?? null })
                   : step === null
                     ? Effect.succeed({ named: null, effort: null })
-                    : Effect.map(stepOf(access.projectId, step, name), (one) => ({
+                    : Effect.map((name === 'its review' ? reviewStepOf : stepOf)(access.projectId, step, name), (one) => ({
                         named: `${one.agentId}/${one.model ?? 'default'}`,
                         effort: 'effort' in one && typeof one.effort === 'string' ? one.effort : null,
                       }))

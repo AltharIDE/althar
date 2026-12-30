@@ -113,6 +113,26 @@ export class ReviewRefused extends Schema.TaggedError<ReviewRefused>()('ReviewRe
   }
 }
 
+/**
+ * Refuses a plan's steps where who reviews is on an agent Althar can't have review (`noReader`): its reviewer, one that reads
+ * only after the merge too (`after`), whose step is skipped before it; or, where the plan is a review of a pull request
+ * (`reads`), any of them.
+ */
+export const reviewersCan = (
+  list: Agents['Service']['list'],
+  steps: ReadonlyArray<{ readonly key: string; readonly agentId: string; readonly skipped?: boolean | undefined }>,
+  { reads = false, after = false }: { readonly reads?: boolean | undefined; readonly after?: boolean | undefined } = {},
+): Effect.Effect<void, ReviewRefused> => {
+  for (const step of steps) {
+    const reviews = reads || step.key === 'review'
+    if (!reviews || (step.skipped === true && !(after && step.key === 'review'))) continue
+    const definition = list.find((entry) => entry.definition.id === step.agentId)?.definition
+    if (definition === undefined && reads) return Effect.fail(ReviewRefused.of({ why: 'no_agent' }))
+    if (definition?.noReader === true) return Effect.fail(ReviewRefused.of({ why: 'cannot_review', name: definition.name }))
+  }
+  return Effect.void
+}
+
 /** A draft that can't take that turn now: posted, discarded, or being posted. */
 export class ReviewDraftClosed extends Schema.TaggedError<ReviewDraftClosed>()('ReviewDraftClosed', {
   draftId: Schema.String,

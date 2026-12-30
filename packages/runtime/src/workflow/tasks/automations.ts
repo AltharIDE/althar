@@ -906,6 +906,7 @@ export class Automations extends Context.Service<
             reason: null,
             actorId: instance.systemId,
             end: definition.work.end,
+            chosenBefore: true,
             held: true,
             ...(definition.work.end === null ? { here: true } : {}),
           })

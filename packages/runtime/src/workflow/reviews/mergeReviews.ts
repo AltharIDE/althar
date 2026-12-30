@@ -10,7 +10,7 @@ import { SqlClient } from 'effect/sql'
 import { Background } from '../../kit/background/background'
 import { Limits } from '../../agents/accounts/limits'
 import { Agents } from '../../store/instance/config'
-import { Models } from '../../agents/models/models'
+import { type AgentModels, Models } from '../../agents/models/models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
 import { touchTask } from '../../store/threads/cards'
 import { envelope } from '../../store/records/envelope'
@@ -612,10 +612,10 @@ export class MergeReviews extends Context.Service<
        * aren't known. Missing where they are and none is it: that is what the catalog says now, which may be the last session's list
        * while the agent is asked again (`probing`), so it is not final.
        */
-      const offeredAs = (agentId: string, model: string | null) =>
+      const offeredAs = (agentId: string, model: string | null, catalog?: ReadonlyArray<AgentModels>) =>
         Effect.gen(function* () {
           if (model === null) return { found: true as const, model }
-          const offered = (yield* (yield* Models).catalog).find((one) => one.agentId === agentId)
+          const offered = (catalog ?? (yield* (yield* Models).catalog)).find((one) => one.agentId === agentId)
           if (offered === undefined || offered.models.length === 0) return { found: true as const, model }
           const agent = (yield* Agents).list.find((one) => one.definition.id === agentId)
           const squash = (words: string) => words.toLowerCase().replace(/[^a-z0-9]+/g, '')
@@ -648,20 +648,17 @@ export class MergeReviews extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const plan = yield* reviewerOf(row.taskId)
           const could = plan !== undefined && (yield* canReview(plan.reviewer.agentId)) ? plan.reviewer : undefined
-          const offered = could === undefined ? undefined : yield* offeredAs(could.agentId, could.model)
           const catalog = yield* (yield* Models).catalog
-          // What is kept here isn't looked for again, so a model counts only once its agent has said it offers it: none known is no yes.
-          const known = (agentId: string, model: string | null) =>
-            model === null || (catalog.find((one) => one.agentId === agentId)?.models.length ?? 0) > 0
-          const verified = could !== undefined && known(could.agentId, could.model)
+          // What is kept here isn't looked for again, so a model counts only once its agent has answered this launch: a list shown
+          // while it is asked (`probing`) may be the last session's, and none known is no yes.
+          const settled = (agentId: string, model: string | null) =>
+            model === null || catalog.some((one) => one.agentId === agentId && !one.probing && one.models.length > 0)
+          const verified = could !== undefined && settled(could.agentId, could.model)
           // Its agent being asked this moment, the next listening turn reads whether it offers the model.
-          if (
-            could !== undefined &&
-            (!verified || offered?.found === false) &&
-            catalog.some((one) => one.agentId === could.agentId && one.probing)
-          )
-            return undefined
-          const planned = verified && offered?.found === true ? could : undefined
+          if (could !== undefined && !verified && catalog.some((one) => one.agentId === could.agentId && one.probing)) return undefined
+          // Read from the same list: asked again, the catalog could be one still being asked.
+          const offered = could === undefined || !verified ? undefined : yield* offeredAs(could.agentId, could.model, catalog)
+          const planned = offered?.found === true ? could : undefined
           const next =
             planned ??
             (yield* (yield* Limits).free({
@@ -670,7 +667,7 @@ export class MergeReviews extends Context.Service<
               from: { agentId: was.agentId, model: was.model },
               ...(plan?.lead === undefined ? {} : { other: plan.lead }),
               reviewing: true,
-              accepts: (choice) => known(choice.agentId, choice.model),
+              accepts: (choice) => settled(choice.agentId, choice.model),
             }))
           // One that can review and is still being asked may offer a model yet: nothing to tell the person until it has said.
           if (next === undefined) for (const { agentId, probing } of catalog) if (probing && (yield* canReview(agentId))) return undefined

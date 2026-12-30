@@ -512,7 +512,9 @@ describe('AgentConnection', () => {
                   ? undefined
                   : events.reduce(
                       (whose: { readonly althar: string | undefined; readonly mcp: McpCall | undefined }, event) =>
-                        event._tag === 'ToolCallUpdate' && event.althar === null ? { althar: undefined, mcp: event.mcp } : whose,
+                        event._tag === 'ToolCallUpdate' && event.althar === null
+                          ? { althar: undefined, mcp: event.mcp ?? undefined }
+                          : whose,
                       { althar: call.althar, mcp: call.mcp },
                     ),
             }

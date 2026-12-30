@@ -153,7 +153,8 @@ export type SessionEvent =
       readonly content?: ReadonlyArray<ToolContent>
       readonly terminal?: TerminalReport
       readonly skill?: string
-      readonly mcp?: McpCall
+      /** The person's server's tool it calls; null where it was shown as one and turns out to be the agent's own. */
+      readonly mcp?: McpCall | null
       readonly server?: string
       readonly web?: WebCall
       readonly subAgent?: SubAgentCall
@@ -429,8 +430,15 @@ const serverNoticeOf = (meta: unknown) => {
  * `permissions.names`): a call to one of Althar's own tools is read only from there, never from its title or
  * input. A call to one of the person's servers is shown by how it reads too, where the bridge names none.
  * `offered` says whether Althar offered the session a tool of its own by a name: a call to any other is none of Althar's.
+ * `known` is what is known of the call it is about, this update included: a read titled by its file (`Read: notes.md`) is
+ * titled there so it reads as no server's tool, and one shown as a server's before it said its file is taken back (`unserved`).
  */
-export const normalize = (update: acp.SessionUpdate, names?: ToolNames, offered: (tool: string) => boolean = () => false): SessionEvent => {
+export const normalize = (
+  update: acp.SessionUpdate,
+  names?: ToolNames,
+  offered: (tool: string) => boolean = () => false,
+  known: { readonly title?: string | undefined; readonly unserved?: boolean | undefined } = {},
+): SessionEvent => {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk': {
       const text = textOf(update.content)
@@ -446,7 +454,7 @@ export const normalize = (update: acp.SessionUpdate, names?: ToolNames, offered:
       return text === undefined ? { _tag: 'Other', update: update.sessionUpdate, raw: update } : { _tag: 'AgentThought', text }
     }
     case 'tool_call': {
-      const said = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput }
+      const said = { title: known.title ?? update.title, kind: update.kind, meta: update._meta, input: update.rawInput }
       return {
         _tag: 'ToolCall',
         toolCallId: update.toolCallId,
@@ -474,7 +482,12 @@ export const normalize = (update: acp.SessionUpdate, names?: ToolNames, offered:
       }
     }
     case 'tool_call_update': {
-      const said = { title: update.title ?? '', kind: update.kind, meta: update._meta, input: update.rawInput }
+      const said = {
+        title: (update.title ? known.title : undefined) ?? update.title ?? '',
+        kind: update.kind,
+        meta: update._meta,
+        input: update.rawInput,
+      }
       return {
         _tag: 'ToolCallUpdate',
         toolCallId: update.toolCallId,
@@ -486,7 +499,7 @@ export const normalize = (update: acp.SessionUpdate, names?: ToolNames, offered:
         ...defined('content', toolContentOf(update.content)),
         ...defined('terminal', terminalOf(update._meta)),
         ...defined('skill', skillLoadedBy(update)),
-        ...defined('mcp', mcpCallOf(said, names)),
+        ...(known.unserved === true && mcpCallOf(said, names) === undefined ? { mcp: null } : defined('mcp', mcpCallOf(said, names))),
         ...defined('server', serverOfCall(update.title ?? '', update._meta)),
         ...defined(
           'web',

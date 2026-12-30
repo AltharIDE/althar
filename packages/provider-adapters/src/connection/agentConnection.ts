@@ -541,10 +541,20 @@ interface Turn {
   recovering: boolean
 }
 
+/**
+ * What is known of a call once an update has said its part (`servers/callSaid.ts`): whether it was said to be something else
+ * than before, its title as it reads, and whether it was taken for a server's tool until now.
+ */
+interface CallNow {
+  readonly changed?: boolean
+  readonly title?: string | undefined
+  readonly unserved?: boolean
+}
+
 /** What reaches a session from the agent, in the order it arrived. */
 type Inbound =
-  /** An update; `changed` where it says a call is something else than was said of it, itself included (`servers/callSaid.ts`). */
-  | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate; readonly changed?: boolean }
+  /** An update, with what is known of the call it is about, where it is about one. */
+  | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate; readonly call?: CallNow }
   | {
       readonly _tag: 'Event'
       readonly event: SessionEvent
@@ -845,9 +855,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       said.set(sessionId, heard)
     }
 
-    /** Remembers what an update says of a call; whether the call has been said to be two things by now. */
-    const remember = (sessionId: string, update: acp.SessionUpdate): boolean => {
-      if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return false
+    /** Remembers what an update says of a call: whether it has been said to be two things by now, and how it reads. */
+    const remember = (sessionId: string, update: acp.SessionUpdate): CallNow => {
+      if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return {}
       const key = `${sessionId}\u0000${update.toolCallId}`
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
       const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
@@ -857,7 +867,13 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         for (const { refuse } of undecided.get(key) ?? []) refuse()
         calls.delete(key)
       }
+      const before = update.sessionUpdate === 'tool_call' ? undefined : calls.get(key)
       const heard = heardNow(key, own, false)
+      const now: CallNow = {
+        changed: heard.changed === true,
+        title: heard.title,
+        unserved: heard.changed !== true && before?.call !== undefined && heard.call === undefined,
+      }
       // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
       if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
       if (update.status === 'completed' || update.status === 'failed') {
@@ -865,14 +881,14 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         if (undecided.has(key)) endedUndecided.add(key)
         else calls.delete(key)
         shownAs.delete(key)
-        return heard.changed === true
+        return now
       }
       const shown =
         update.sessionUpdate === 'tool_call' && heard.changed !== true
           ? altharToolOf({ ...own, title: update.title }, names, offered)
           : undefined
       if (shown !== undefined) shownAs.set(key, shown)
-      return heard.changed === true
+      return now
     }
     const described = (params: acp.RequestPermissionRequest): acp.RequestPermissionRequest => {
       const known = calls.get(`${params.sessionId}\u0000${params.toolCall.toolCallId}`)
@@ -902,9 +918,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     const app = acp
       .client({ name: 'althar' })
       .onNotification(acp.methods.client.session.update, ({ params }) => {
-        const changed = remember(params.sessionId, params.update)
+        const call = remember(params.sessionId, params.update)
         hear(params.sessionId, params.update)
-        receive(params.sessionId, { _tag: 'Update', update: params.update, changed })
+        receive(params.sessionId, { _tag: 'Update', update: params.update, call })
       })
       .onRequest(acp.methods.client.session.requestPermission, (request) =>
         options.permissions?.questions !== undefined && request.params.toolCall.toolCallId.startsWith(options.permissions.questions)
@@ -1198,9 +1214,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         const heldMode = modeOption === undefined && legacyIds.length > 0 ? sessionOptions.held?.[modeKey] : undefined
 
         /** What an update means here: the mode it changes, and a failure the agent reported in structured form. A call it says two things of is shown as none of Althar's. */
-        const interpret = (update: acp.SessionUpdate, changed: boolean) =>
+        const interpret = (update: acp.SessionUpdate, about: CallNow = {}) =>
           Effect.gen(function* () {
-            const event = normalize(update, names, changed ? () => false : offered)
+            const event = normalize(update, names, about.changed === true ? () => false : offered, about)
             const events: Array<SessionEvent> = [event]
             const failsInText = options.failsInText
             if (event._tag === 'AgentMessage' && failsInText !== undefined && event.text.startsWith(failsInText)) {
@@ -1386,7 +1402,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               const turn = Option.getOrUndefined(yield* Ref.get(state.current))
               switch (inbound._tag) {
                 case 'Update':
-                  for (const event of yield* interpret(inbound.update, inbound.changed === true)) yield* deliver(event)
+                  for (const event of yield* interpret(inbound.update, inbound.call)) yield* deliver(event)
                   return
                 case 'Event':
                   if (turn !== undefined && inbound.refusedBecause !== undefined) turn.refusedBecause = inbound.refusedBecause

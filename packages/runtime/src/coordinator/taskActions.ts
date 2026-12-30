@@ -13,12 +13,12 @@ import { Limits } from '../agents/accounts/limits'
 import type { ModelFacts } from '../agents/models/modelFacts'
 import type { Models } from '../agents/models/models'
 import type { SignIns } from '../agents/accounts/signIns'
-import { StepPick, stepOf } from '../workflow/plans/stepPick'
+import { reviewStepOf, StepPick, stepOf } from '../workflow/plans/stepPick'
 import { modelNamer, withEffort } from '../sessions/briefs/coordinatorNews'
 import { type Preset, presetsIn } from '../agents/models/presets'
 import { TITLES_FOLLOW_WORK } from '../agents/models/presetBrief'
 import { isAgentOff } from '../agents/models/preferences'
-import { type Agents, RuntimeConfig } from '../store/instance/config'
+import { type Agents, noReaders, RuntimeConfig } from '../store/instance/config'
 import { envelope } from '../store/records/envelope'
 import { Errands } from '../connections/errands/errands'
 import { CantMerge, PushRefused, ShipRefused } from '../kit/errors/errors'
@@ -1239,11 +1239,16 @@ export class TaskActions extends Context.Service<
        */
       const reviewerFor = (task: Task, lead: PlanStep, had: PlanStep | undefined) =>
         Effect.gen(function* () {
-          // Not one the person has turned off since: the next free reviewer instead.
-          if (had !== undefined && (had.agentId !== lead.agentId || had.model !== lead.model) && !(yield* isAgentOff(had.agentId)))
+          // Not one the person has turned off since, nor one on an agent no reviewer runs on: the next free reviewer instead.
+          if (
+            had !== undefined &&
+            (had.agentId !== lead.agentId || had.model !== lead.model) &&
+            !(yield* isAgentOff(had.agentId)) &&
+            !(yield* noReaders).includes(had.agentId)
+          )
             return pickedStep(had)
           const free = yield* (yield* Limits)
-            .free({ besides: [], projectId: task.projectId, other: { agentId: lead.agentId, model: lead.model } })
+            .free({ besides: [], projectId: task.projectId, other: { agentId: lead.agentId, model: lead.model }, reviewing: true })
             .pipe(Effect.orElseSucceed(() => undefined))
           return free === undefined ? undefined : pickedStep({ agentId: free.agentId, model: free.model })
         })
@@ -1303,7 +1308,8 @@ export class TaskActions extends Context.Service<
             )
             return changed.review === undefined && !after ? [] : ['no review']
           }
-          const reviewer = pick === undefined ? yield* reviewerFor(task, lead, review) : yield* stepOf(task.projectId, pick, 'the review')
+          const reviewer =
+            pick === undefined ? yield* reviewerFor(task, lead, review) : yield* reviewStepOf(task.projectId, pick, 'the review')
           if (reviewer === undefined)
             return yield* new ToolRefused({
               message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
@@ -1325,7 +1331,8 @@ export class TaskActions extends Context.Service<
         Effect.gen(function* () {
           const { plan, lead, review } = yield* teamOf(task)
           const named = withEffort(yield* modelNamer)
-          const reviewer = pick === undefined ? yield* reviewerFor(task, lead, review) : yield* stepOf(task.projectId, pick, 'the review')
+          const reviewer =
+            pick === undefined ? yield* reviewerFor(task, lead, review) : yield* reviewStepOf(task.projectId, pick, 'the review')
           if (reviewer === undefined)
             return yield* new ToolRefused({
               message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',

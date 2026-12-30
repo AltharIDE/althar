@@ -89,6 +89,22 @@ describe('the thread recorder, at its edges', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('drops the server a read was taken for once it says it only reads a file, and keeps the file', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const writer = recorder(where)
+      const mcp = { server: 'Read', tool: 'notes.md' }
+      yield* writer.record({ _tag: 'ToolCall', toolCallId: 'read', title: 'Read: notes.md', kind: 'read', status: 'pending', mcp })
+      const read = Effect.map(items(where.threadId), (all) => all.find((item) => item.content.title === 'Read: notes.md')?.content)
+      assert.deepInclude((yield* read)?.mcp, mcp)
+      const locations = [{ path: '/tmp/notes.md' }]
+      yield* writer.record({ _tag: 'ToolCallUpdate', toolCallId: 'read', status: 'completed', locations, mcp: null })
+      const after = yield* read
+      assert.isUndefined(after?.mcp)
+      assert.deepStrictEqual([after?.status, after?.locations], ['completed', locations])
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('says under a call to a server that was down which server and how, only once it failed', () =>
     Effect.gen(function* () {
       const where = yield* place

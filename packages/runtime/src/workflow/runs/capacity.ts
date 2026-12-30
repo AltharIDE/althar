@@ -591,6 +591,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         ...(worker === undefined ? {} : { accepts: worker.accepts }),
         accountId: low === undefined ? accountId : null,
         projectId: on.run.projectId,
+        ...(on.step === 'review' ? { reviewing: true } : {}),
         rather: other === undefined ? [] : [other.agentId],
         ...(planned === undefined ? {} : { planned }),
       })
