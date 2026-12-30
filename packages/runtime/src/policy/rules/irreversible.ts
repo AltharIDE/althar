@@ -4,7 +4,7 @@ import type { Irreversible } from '@althar/contracts'
 import type { PermissionRequest } from '@althar/provider-adapters'
 
 import { mcpActOf } from '../../store/tools/mcpActs'
-import { CHANGED_CALL, inputsGiven, namedTwice, readAsSaid } from './changedCalls'
+import { CHANGED_CALL, inputsGiven, inputsPerhaps, namedTwice, readAsSaid } from './changedCalls'
 import type { RuleContext } from './ruleContext'
 import { commandOf } from './rulePaths'
 import { AS_ROOT_REASON, lastingKept } from './rules'
@@ -83,12 +83,14 @@ export const irreversibleOf = (request: PermissionRequest, context: RuleContext)
 
 /**
  * The card of a changed call read as one of the tools it was said to be. The rules read each tool with every input, but the card
- * shows only what that tool itself was given to act on, or to post, and none of it where it was given more than one.
+ * shows only what that tool itself was given to act on, or to post, and none of it where it was given more than one, or may have
+ * been, by a message that said no tool.
  */
 const cardGiven = (request: PermissionRequest, one: PermissionRequest, context: RuleContext): Irreversible | undefined => {
   if (one.mcp === undefined) return undefined
-  const cards = inputsGiven(request, one.mcp).flatMap((rawInput) => cardOf({ ...one, rawInput }, context) ?? [])
-  const same = cards.every((card) => isDeepStrictEqual(card, cards[0]))
+  const cardsOf = (inputs: ReadonlyArray<unknown>) => inputs.map((rawInput) => cardOf({ ...one, rawInput }, context))
+  const cards = cardsOf(inputsGiven(request, one.mcp)).filter((card) => card !== undefined)
+  const same = [...cards, ...cardsOf(inputsPerhaps(request, one.mcp))].every((card) => isDeepStrictEqual(card, cards[0]))
   return cards.length > 0 && same ? cards[0] : cardOf(one, context, false)
 }
 
@@ -108,7 +110,7 @@ const cardOf = (request: PermissionRequest, context: RuleContext, given = true):
         through: { server: act.server, tool: act.tool },
       }
     // Only one its bridge doesn't name is kept for the command it holds, which its card then says.
-    if (request.mcpBy === undefined) return undefined
+    if (request.claimed !== true) return undefined
   }
   // As root on a worker: it changes the machine itself.
   if (lasting.reason === AS_ROOT_REASON)

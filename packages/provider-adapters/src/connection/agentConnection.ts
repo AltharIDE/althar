@@ -98,10 +98,10 @@ export interface PermissionRequest {
   /** The MCP server and tool it calls, where it is or reads as a call to one, by Althar's name too where it is none of Althar's (`althar`). */
   readonly mcp?: McpCall
   /**
-   * What says it is that call where the agent's bridge itself doesn't: a `title` that may as well say what the call
-   * does to a file (`Edit: notes.md`), or `claims` of any other kind. It is held to what it does here as well as to what that tool does.
+   * Whether that is only claimed, by its title or its input, and not said by the agent's bridge itself: it may as well be what it
+   * says it does here (`Edit: notes.md`), and is held to that as well as to what the tool does.
    */
-  readonly mcpBy?: 'title' | 'claims'
+  readonly claimed?: true
   /** Where that server's definition came from, as Claude Code's bridge says it (`user`, `project`): two may share a name. */
   readonly serverFrom?: string
   /**
@@ -430,37 +430,32 @@ const kindOf = (kind: string | null | undefined): ToolKind =>
   kind !== null && kind !== undefined && toolKinds.includes(kind) ? (kind as ToolKind) : 'other'
 
 /**
- * A call its bridge marks as a server's, whose tool nothing it says names: held as a call to a server none knows, whatever its
- * kind and its input, which would pass it as a look at files or as a command run here. One that changed is read by what it
- * said last, and let through by neither.
+ * A call its bridge marks as a server's, or names as one's by a name Althar can't read, whose tool nothing it says names: held
+ * as a call to a server none knows, whatever its kind and its input, which would pass it as a look at files or as a command
+ * run here. One that changed is read by what it said last, and let through by neither.
  */
 const markedOnly = ({ names, title, changed }: CallSaid): McpCall | undefined =>
-  names?.marked === true && changed !== true ? { server: UNKNOWN_SERVER, tool: title ?? '' } : undefined
-
-/**
- * Whether nothing but a title such as `Edit: notes.md` says a call is a server's: no field of any bridge's, no input shaped as
- * such a call, and no title that is an MCP tool's whole name.
- */
-const titledOnly = ({ names, byInput, wholeName, server, tool }: CallSaid): boolean =>
-  byInput !== true &&
-  wholeName !== true &&
-  names?.marked !== true &&
-  [names?.own, names?.envelope, names?.input, names?.server, names?.tool, server, tool].every((one) => one === undefined)
+  (names?.marked === true || names?.tool?.startsWith('mcp__') === true) && changed !== true
+    ? { server: UNKNOWN_SERVER, tool: title ?? '' }
+    : undefined
 
 /** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
 const whoseTool = (
   heard: CallSaid,
   names: ToolNames | undefined,
   offered: (tool: string) => boolean,
-): Pick<PermissionRequest, 'althar' | 'mcp' | 'mcpBy' | 'serverFrom'> => {
+): Pick<PermissionRequest, 'althar' | 'mcp' | 'claimed' | 'serverFrom'> => {
   const own = heard.changed !== true && heard.named === true
   const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
   if (althar !== undefined) return { althar }
   // One that only reads as Althar's own, in any case, is held as a call to anyone's server, never as no call.
   const mcp = heard.call ?? markedOnly(heard)
   if (mcp === undefined) return {}
-  const by = heard.named === true ? {} : { mcpBy: titledOnly(heard) ? ('title' as const) : ('claims' as const) }
-  return { mcp, ...by, ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}) }
+  return {
+    mcp,
+    ...(heard.named === true ? {} : { claimed: true as const }),
+    ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}),
+  }
 }
 
 /**
@@ -630,16 +625,17 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const streamed = !asks && streams(names)
       const whose = whoseTool(heard, names, offered)
       const served = whose.althar !== undefined || whose.mcp !== undefined
-      const replaced = ({ kind, rawInput, paths, althar, mcp, mcpBy, serverFrom }: PermissionRequest) =>
+      const replaced = ({ kind, rawInput, paths, althar, mcp, claimed, serverFrom }: PermissionRequest) =>
         (own.kind != null && kindOf(own.kind) !== kind) ||
         whose.althar !== althar ||
         whose.serverFrom !== serverFrom ||
-        whose.mcpBy !== mcpBy ||
+        whose.claimed !== claimed ||
         whose.mcp?.server !== mcp?.server ||
         whose.mcp?.tool !== mcp?.tool ||
         replacesArguments(rawInput, own.input, streamed) ||
         replacesPaths(paths, own.locations, streamed)
-      for (const { shown, refuse } of [...(undecided.get(key) ?? [])]) if (overtaken || (served && replaced(shown))) refuse()
+      for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
+        if (overtaken || ((served || shown.mcp !== undefined) && replaced(shown))) refuse()
       return heard
     }
 

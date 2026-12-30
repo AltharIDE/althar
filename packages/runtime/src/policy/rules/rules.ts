@@ -1,4 +1,4 @@
-import { CHANGED_CALL, inputsGiven, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
+import { CHANGED_CALL, inputsGiven, inputsPerhaps, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf, operationIn, takesAway, targetsIn, wordsInName } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -1141,7 +1141,7 @@ const CHANGES: ReadonlyArray<PermissionRequest['kind']> = ['edit', 'delete', 'mo
  */
 const asHere = (request: PermissionRequest): PermissionRequest | undefined => {
   const { mcp, ...here } = request
-  if (mcp === undefined || (request.mcpBy === undefined && mcp.server !== UNKNOWN_SERVER)) return undefined
+  if (mcp === undefined || (request.claimed !== true && mcp.server !== UNKNOWN_SERVER)) return undefined
   const runs = request.kind === 'execute' || request.kind === 'other'
   return !runs || commandIn(request.rawInput) !== undefined || mcp.server === UNKNOWN_SERVER ? here : undefined
 }
@@ -1294,7 +1294,7 @@ interface LastingAct {
 /**
  * What a request does that can't be undone, to tell two such apart: a command by its words, and a server's tool by which it is and
  * what it does there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other. `own`
- * is what is known to have been given to that very tool.
+ * is what was given to that very tool, or may have been.
  */
 const lastingAct = (request: PermissionRequest, own: ReadonlyArray<unknown>, context: RuleContext): LastingAct | undefined => {
   const lasting = lastingKept(request, context)
@@ -1317,7 +1317,8 @@ const lastingAct = (request: PermissionRequest, own: ReadonlyArray<unknown>, con
 /** Whether a changed call was said to do more than one thing that can't be undone, of which its card could say only one. */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
   const acts = [request, ...each].flatMap(
-    (one) => lastingAct(one, one.mcp === undefined ? [] : inputsGiven(request, one.mcp), context) ?? [],
+    (one) =>
+      lastingAct(one, one.mcp === undefined ? [] : [...inputsGiven(request, one.mcp), ...inputsPerhaps(request, one.mcp)], context) ?? [],
   )
   // Two operations of one tool may read as one act: a comment and a review through `graphql` are both `Post it`.
   if (new Set(acts.flatMap(({ operation }) => operation ?? [])).size > 1) return true

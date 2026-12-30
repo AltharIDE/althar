@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import type { McpCall, PermissionRequest } from '@althar/provider-adapters'
 
 /*
@@ -55,6 +57,17 @@ export const inputsGiven = (request: PermissionRequest, tool: McpCall): Readonly
     const named = toolNamed(one)
     return named?.server === tool.server && named.tool === tool.tool ? (one.inputs ?? []) : []
   })
+}
+
+/**
+ * The inputs a changed call was given that may be this tool's, though nothing said so: each that no message ties to any one thing
+ * the call was, and what it has now, where it is this tool now.
+ */
+export const inputsPerhaps = (request: PermissionRequest, tool: McpCall): ReadonlyArray<unknown> => {
+  const tied = (request.saidAs ?? []).flatMap(({ inputs }) => inputs ?? [])
+  const { mcp, rawInput } = request
+  const now = rawInput !== undefined && mcp?.server === tool.server && mcp.tool === tool.tool ? [rawInput] : []
+  return [...(request.saidInputs ?? []).filter((input) => !tied.some((one) => isDeepStrictEqual(one, input))), ...now]
 }
 
 /** Whether the rules may read a request as a command: by its kind, or, where it changed, by what it was said to be before. */

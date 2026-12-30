@@ -115,14 +115,14 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
 const isGeneral = (name: ReadonlyArray<string>) => name.length === 1 && (name[0] === 'graphql' || name[0] === 'api')
 
 /**
- * Which of the things its tool can do a call asks for, where its input says: a general tool's whole query, or its method and
+ * Which of the things its tool can do a call asks for, where its input says: a general tool's whole query, to the letter, or its method and
  * path, and any other's `method` or `action`. It tells apart two that the card says in the same words.
  */
 export const operationIn = (call: McpCall, rawInput: unknown): string | undefined => {
   const input = record(mcpArgumentsOf(rawInput))
   const method = stringOf(input, ['method', 'action', 'operation'])?.toLowerCase()
   if (!isGeneral(wordsInName(call.tool))) return method
-  const query = stringOf(input, ['query', 'mutation'])?.replace(/\s+/g, ' ')
+  const query = stringOf(input, ['query', 'mutation'])
   return query ?? JSON.stringify([method, stringOf(input, ['path', 'endpoint', 'url'])])
 }
 

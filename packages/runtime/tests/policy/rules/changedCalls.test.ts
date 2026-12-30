@@ -214,6 +214,19 @@ describe('a call its agent named in more than one way', () => {
     const comment = { title: 'Say it', kind: 'other', meta: claude('mcp__github__add_issue_comment') }
     const posted = cardSaid('meta', [{ ...comment, input: { issue_number: 640, body: 'Ready' } }, elsewhere, {}])
     assert.deepStrictEqual([posted?.verb, posted?.words], ['Post on #640', 'Ready'])
+    // Given another since by a message that names no tool: no telling whose that is, so the card shows neither.
+    const later = { input: { issue_number: 641, body: 'Not yet' } }
+    const first = { ...comment, input: { issue_number: 640, body: 'Ready' } }
+    for (const said of [
+      [notes({}), first, later, {}],
+      [first, notes({}), later, {}],
+      [notes({}), first, later, notes({}), {}],
+      // One the other tool was given before, too.
+      [notes(later.input), first, later, {}],
+    ]) {
+      const card = cardSaid('meta', said)
+      assert.deepStrictEqual([card?.verb, card?.words], ['Post it', undefined], JSON.stringify(said))
+    }
     const unsaid = cardSaid('meta', [comment, elsewhere, {}])
     assert.deepStrictEqual([unsaid?.verb, unsaid?.words], ['Post it', undefined])
     // One message that names two tools says of neither that the input is its, but where the input itself names its tool.
@@ -256,7 +269,8 @@ describe('a call its agent named in more than one way', () => {
     const command = (line: string) => ({ title: line, kind: 'execute', input: { command: line }, meta: claude('Bash') })
     const comment = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/issues/640/comments', body: 'Inert' })
     const merge = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' })
-    const mutates = (name: string) => tool('graphql', { query: `mutation { ${name}(input: {}) { clientMutationId } }` })
+    const mutates = (name: string, body = 'Inert') =>
+      tool('graphql', { query: `mutation { ${name}(input: { body: "${body}" }) { clientMutationId } }` })
     const removes = (refId: string, as: (variables: unknown) => unknown = (variables) => variables) =>
       tool('graphql', {
         query: 'mutation($input: DeleteRefInput!) { deleteRef(input: $input) { clientMutationId } }',
@@ -280,6 +294,8 @@ describe('a call its agent named in more than one way', () => {
       [removes('a', JSON.stringify), removes('b', JSON.stringify)],
       // One tool, and one word for both on the card: what it is asked to do tells them apart.
       [mutates('addComment'), mutates('submitPullRequestReview')],
+      // To the letter: spaces within what it posts are part of it.
+      [mutates('addComment', 'ready  to ship'), mutates('addComment', 'ready to ship')],
       [comment, answer],
       [review('create'), review('submit_pending')],
       [tool('merge_pull_request', { pull_number: 635 }), tool('create_release', {})],
@@ -320,6 +336,10 @@ describe('a call its agent named in more than one way', () => {
     }
     // Written as it streams, before anything is asked, it is one.
     assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
+    // Another thing to delete, in a message that names no tool, may be the deletion's, by whatever name it is given.
+    const slug = (name: string) => tool('delete_branch', { slug: name })
+    const lately = decide(requestSaid('meta', [slug('one'), notes({}), { input: { slug: 'two' } }, {}]), context)
+    assert.include(lately.verdict === 'deny' ? lately.reason : '', 'more than one thing that can’t be undone')
     // The same one said twice, or beside what can be undone, asks.
     for (const said of [
       [merge, notes({}), merge, {}],

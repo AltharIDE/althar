@@ -219,6 +219,51 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       { ...read, title: 'Read: notes.md', meta: { mcp: { server: 'Read', tool: 'notes.md' } } },
     ])
       assert.strictEqual(decideReader(requestSaid(undefined, [said])).verdict, 'deny', JSON.stringify(said))
+    // The same file, said in more than one message: titled otherwise as it asks, in either order, or its path said only then.
+    const [titled, plain] = [
+      { ...read, title: 'Read: notes.md' },
+      { ...read, title: 'Read file' },
+    ]
+    for (const said of [
+      [titled, plain],
+      [titled, plain, {}],
+      [plain, titled],
+      [titled, plain, titled],
+      [{ kind: 'read', title: titled.title }, plain],
+    ])
+      assert.strictEqual(decideReader(requestSaid(undefined, said)).verdict, 'allow', JSON.stringify(said))
+    // Not once anything else says it is a server's tool, before or after, or that it does something else.
+    for (const [names, meta] of [
+      [undefined, { is_mcp_tool_call: true }],
+      [undefined, { claudeCode: { toolName: 'mcp__notes__read' } }],
+      ['own', { althar: { mcp: { server: 'notes', tool: 'read' } } }],
+      ['envelope', { mcp: { server: 'notes', tool: 'read' }, is_mcp_tool_call: true }],
+    ] as const)
+      for (const said of [
+        [titled, { ...plain, meta }],
+        [{ ...titled, meta }, plain],
+        [plain, { ...titled, meta }],
+      ])
+        assert.strictEqual(decideReader(requestSaid(names, said)).verdict, 'deny', JSON.stringify(said))
+    for (const last of [
+      { ...plain, title: 'github: create_issue' },
+      { ...plain, kind: 'edit' },
+    ])
+      assert.strictEqual(decideReader(requestSaid(undefined, [titled, last])).verdict, 'deny', JSON.stringify(last))
+    // A server said of what Claude Code's bridge named a tool of its own: in the same message, or another, whichever is first.
+    const tool = { ...read, title: 'Read', meta: { claudeCode: { toolName: 'Read' } } }
+    const mcpServer = { name: 'notes', source: 'user' }
+    const server = { claudeCode: { mcpServer } }
+    for (const said of [
+      [tool, { kind: 'read', meta: server }],
+      [tool, { ...read, title: 'Read', meta: server }, {}],
+      [{ ...read, title: 'Read', meta: server }, tool],
+      [{ ...tool, meta: { claudeCode: { toolName: 'Read', mcpServer } } }],
+    ]) {
+      const asked = requestSaid('meta', said)
+      assert.isTrue(asked.changed, JSON.stringify(said))
+      for (const { name, options } of READERS) assert.strictEqual(decideReader(asked, options).verdict, 'deny', name)
+    }
     // Nor where any title of the call was the whole name of a server's tool, however it is titled as it asks.
     const file = { ...read, title: 'Read: notes.md' }
     for (const title of ['mcp__Read__notes.md', 'mcp.Read.notes.md'])

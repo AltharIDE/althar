@@ -53,21 +53,6 @@ const OWN_TOOL = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
 const callsOwnTool = (request: PermissionRequest): boolean => request.althar !== undefined && OWN_TOOL.test(request.althar)
 
 /**
- * Whether what reads as a server's tool is only a read titled by its file, as `Read: notes.md`: nothing but the title says it is a
- * server's, the server would be called as agents title a read, and the tool by the very file the request says it reads.
- */
-const readsWhatItsTitleSays = (request: PermissionRequest): boolean => {
-  const { kind, mcp, mcpBy } = request
-  return (
-    mcpBy === 'title' &&
-    kind === 'read' &&
-    mcp !== undefined &&
-    ['Read', 'View', 'Open'].includes(mcp.server) &&
-    pathsOf(request).some((path) => path.split(/[\\/]/).at(-1) === mcp.tool)
-  )
-}
-
-/**
  * The flags a program may take in a reader's command, when some of its flags
  * write or run another program (`rg --pre`, `fd -x`, `sort -o`). A flag not
  * listed refuses the command: a list of what may run stays right as programs
@@ -1659,7 +1644,7 @@ export const decideReader = (request: PermissionRequest, options: ReaderOptions 
   if (callsOwnTool(request)) return ALLOW
   if (request.changed === true) return deny(CHANGED)
   // What another server's tool does is known only to that server: neither its name nor the kind its agent gives it is proof.
-  if (request.mcp !== undefined && !readsWhatItsTitleSays(request)) return deny(THEIRS)
+  if (request.mcp !== undefined) return deny(THEIRS)
   switch (request.kind) {
     case 'read':
     case 'search': {

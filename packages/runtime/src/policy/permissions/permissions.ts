@@ -166,7 +166,7 @@ export const actionDigest = (request: PermissionRequest) =>
         rawInput: request.rawInput ?? null,
         althar: request.althar ?? null,
         mcp: request.mcp === undefined ? null : [request.mcp.server, request.mcp.tool, request.serverFrom ?? null],
-        ...(request.mcpBy === undefined ? {} : { mcpBy: request.mcpBy }),
+        ...(request.claimed === true ? { claimed: true } : {}),
         changed: request.changed === true,
         named: request.named ?? null,
       }),

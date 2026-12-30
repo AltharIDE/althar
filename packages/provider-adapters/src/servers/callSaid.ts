@@ -242,6 +242,11 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   const bridge = stated(own, names)
   const tool = names === 'meta' ? toolNameIn(own.meta) : undefined
   if (tool !== undefined && known.tool !== undefined && tool !== known.tool) return 'call'
+  // A server said to serve what its bridge names as a tool of the agent's own, in one message or two.
+  const claimed = names === 'meta' ? servedIn(own.meta) : undefined
+  const its = tool ?? known.tool
+  if ((tool ?? claimed) !== undefined && its !== undefined && fromTitle(its) === undefined && (claimed ?? known.server) !== undefined)
+    return 'call'
   // Where the bridge has said what tool it is, only the bridge says it is another: a command may be titled as anything.
   const reads = bridge === undefined && known.tool === undefined ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined) : undefined
   const now = bridge === undefined ? reads : bridge.call
@@ -317,8 +322,9 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   const namesOne = anyMcpCallOf({ ...own, title: own.title ?? '' }, names) !== undefined
   const { call, server, tool: name = toolNameIn(own.meta) } = heard
   const pairs = pairsSaid(own.meta)
-  const served = names === 'meta' ? undefined : servedIn(own.meta)
   const read = name === undefined ? undefined : fromTitle(name)
+  // Claude Code's says the server of a tool it names whole, or of one that is none's.
+  const served = names === 'meta' && (read ?? call) !== undefined ? undefined : servedIn(own.meta)
   const shaped = markedNow(known, own) ?? (names === undefined || names === 'input' ? mcpCallInInput(own.input) : undefined)
   const calls = agreed || (shaped !== undefined && call !== undefined && exactly(shaped, call)) ? has : namesOne ? given : {}
   const now: Array<SaidAs> = call === undefined ? [] : [{ ...toolSaid(call, server?.source), ...calls }]
@@ -383,12 +389,57 @@ const withAll = (before: ReadonlyArray<string> | undefined, now: ReadonlyArray<s
   ...new Set([...(before ?? []), ...now]),
 ]
 
+/** The fields of an input that name a file it reads. */
+const READ_PATHS = ['file_path', 'filePath', 'path', 'notebook_path']
+
+/**
+ * Whether nothing but a title such as `Edit: notes.md` says a call is a server's: no field of any bridge's, no input shaped as
+ * such a call, and no title that is an MCP tool's whole name.
+ */
+const onlyTitled = ({ names, byInput, wholeName, server, tool }: CallSaid): boolean =>
+  byInput !== true &&
+  wholeName !== true &&
+  names?.marked !== true &&
+  [names?.own, names?.envelope, names?.input, names?.server, names?.tool, server, tool].every((one) => one === undefined)
+
+/**
+ * A call and a message of it, where they only read a file they title it by, as `Read: notes.md`: titled `Read notes.md`, so it
+ * reads as no server's tool, whatever else it is titled before or after. Only where nothing else says it is one, its kind is a
+ * read, the server would be called as agents title a read, and the tool by the one file all of it says it reads.
+ */
+const asFileRead = (known: CallSaid, own: Said): readonly [CallSaid, Said] => {
+  const alone = heldAlone(own)
+  const reads = (own.kind ?? known.kind) === 'read' && (known.kind ?? 'read') === 'read'
+  if (known.changed === true || !alone || !reads || !onlyTitled(known)) return [known, own]
+  const named = [known.rawInput, own.input].flatMap((input) =>
+    isRecord(input) ? READ_PATHS.map((key) => input[key]).filter((path) => typeof path === 'string') : [],
+  )
+  const files = [...pathsIn(known.locations), ...pathsIn(own.locations), ...named].map((path) => path.split(/[\\/]/).at(-1))
+  const plain = (title: string | null | undefined): string | undefined => {
+    const call = inTitle(title ?? '')
+    const its = call !== undefined && files.length > 0 && files.every((file) => file === call.tool)
+    return its && ['Read', 'View', 'Open'].includes(call.server) ? `${call.server} ${call.tool}` : undefined
+  }
+  const [before, now] = [plain(known.title), plain(own.title)]
+  if (known.call !== undefined && before === undefined) return [known, own]
+  const { call: _, wrote: __, ...rest } = known
+  return [before === undefined ? known : { ...rest, title: before }, now === undefined ? own : { ...own, title: now }]
+}
+
+/** Whether a message says nothing of a call being a server's but by its title, and that not as a tool's whole name. */
+const heldAlone = (own: Said): boolean => {
+  const { own: althar, envelope } = pairsSaid(own.meta)
+  const said = [althar, envelope, toolNameIn(own.meta), servedIn(own.meta), mcpCallInInput(own.input), fromTitle(own.title ?? '')]
+  return !marksInput(own.meta) && said.every((one) => one === undefined)
+}
+
 /**
  * What is known of a call once a message has said its part, an update's or a request's alike: a request that says only the
  * call's id then asks about all that was said. Where the message disagrees, what the call does is read from that message
  * alone, never by what was said before it. `asks` is whether the message is a request.
  */
-export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined, asks = false): CallSaid => {
+export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined, asks = false): CallSaid => {
+  const [known, own] = asFileRead(was, says)
   const disagrees = disagreement(known, own, names)
   const kept: CallSaid = disagrees === 'call' ? (known.title === undefined ? {} : { title: known.title }) : known
   const bridge = stated(own, names)

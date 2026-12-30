@@ -69,8 +69,11 @@ describe('external agent compatibility', () => {
   it.live('says a peer can’t read whose asks to read a file the reading role’s rules refuse, and passes it for the rest', () =>
     Effect.gen(function* () {
       const asks = (allows: typeof readerAllows) => qualifyAcp(named, () => compatibilityPeer('asks-file'), allows)
-      assert.deepStrictEqual(yield* asks(readerAllows), { version: '1.2.3', reader: false })
-      assert.deepStrictEqual(yield* asks((request) => readerAllows(request) || request.kind === 'read'), { version: '1.2.3', reader: true })
+      assert.deepStrictEqual(yield* asks((request) => readerAllows(request) && request.kind !== 'read'), {
+        version: '1.2.3',
+        reader: false,
+      })
+      assert.deepStrictEqual(yield* asks(readerAllows), { version: '1.2.3', reader: true })
     }),
   )
 
