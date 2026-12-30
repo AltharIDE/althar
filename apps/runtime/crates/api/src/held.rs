@@ -7,7 +7,7 @@ use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::state::thread::ThreadContext;
 use serde_json::json;
 
-use crate::live_lane::left;
+use althar_rt_read::standing::line::left_running;
 
 /// What `sessions` holds.
 pub struct HeldHere(pub Sessions);
@@ -37,7 +37,7 @@ impl HeldHere {
 impl HeldSessions for HeldHere {
     fn on(&self, thread_id: &str) -> Option<Held> {
         let held = self.0.summary(thread_id)?;
-        let background = held.background.iter().map(left);
+        let background = held.background.iter().map(left_running);
         Some(Held {
             session_id: held.session_id,
             turn_running: held.turn_started_at.is_some(),

@@ -46,6 +46,7 @@ import {
   withWork,
 } from '../../support/support'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { sleepyComputer } from '../../support/sleepyClock'
 
 /*
  * An agent out of usage (docs/architecture/05): its work moves on to the
@@ -274,6 +275,25 @@ describe('an agent out of usage', () => {
       assert.strictEqual(yield* working, 0)
       assert.include(yield* said(task.threadId), 'implement: Did the task.')
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), onTestClock)
+  })
+
+  it.live('runs a held step again soon after the computer wakes, where its reset came while it slept', () => {
+    const back = Date.now() + HOUR
+    const computer = sleepyComputer()
+    return Effect.gen(function* () {
+      const { projectId, start } = yield* planned([lead('claude-code')])
+      yield* waits(projectId)
+      yield* start
+      yield* until(cardOf(projectId), (cards) => cards[0]?.waits != null)
+      // What is held waits for its reset, a few seconds at a time, or in one wait as long as the hour.
+      yield* until(
+        Effect.sync(() => computer.waits.length),
+        () => computer.waits.some((millis) => millis === 5_000 || millis > HOUR / 2),
+      )
+      yield* computer.suspend(HOUR + 60_000)
+      const [ready] = yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
+      assert.deepStrictEqual([ready?.lead, ready?.waits], ['claude-code', null])
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), computer.on)
   })
 
   it.effect('runs a held step again at once when a fresh reading shows its account has room, before the reset it waited for', () => {

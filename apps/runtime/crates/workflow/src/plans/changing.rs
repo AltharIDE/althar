@@ -114,12 +114,13 @@ impl Plans {
         if plan.says("reads") {
             self.0.can_lead(&change.steps)?;
         }
-        let toward = change.toward.clone();
-        let moved = change.works_in.is_some();
-        let changed = move |before: &Json| change.over(before);
-        (self.0)
-            .reshape(&plan, actor_id, changed, toward, moved)
-            .await
+        let change = Change {
+            toward: change.toward.clone(),
+            moved: change.works_in.is_some(),
+            parameters: Box::new(move |before| Ok(change.over(before))),
+            also: Box::new(|_, _| Ok(())),
+        };
+        self.0.reshape(&plan, actor_id, change).await.map(drop)
     }
 
     /// Picks another preset for a plan before it starts (a task is a conversation plus parts, "How a task starts"): its parts
@@ -151,14 +152,9 @@ impl Plans {
             return Err(change_refused(why, None));
         }
         let models = self.0.models(&plan.project).await?;
-        let known = models.known();
-        // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
-        let reviewer = reviewer_of_preset(&plan.parameters, &preset.parts, Some(&known));
-        if preset.parts.checked != PresetPartsChecked::None && reviewer.is_none() {
-            let why = ChangeRefusedWhy::NoReviewerModel;
-            return Err(change_refused(why, Some(&preset.name)));
-        }
+        has_reviewer(&plan.parameters, &preset, &models)?;
         if reads {
+            let known = models.known();
             let planned = plan_from_preset(&plan.parameters, &preset.parts, Some(&known), None);
             if let Some(Json::List(steps)) = planned.get("steps") {
                 self.0.can_lead(steps)?;
@@ -166,27 +162,59 @@ impl Plans {
         }
         let parts = preset.clone();
         let changed = move |before: &Json| {
+            // Its lead may be another by now.
+            has_reviewer(before, &parts, &models)?;
             let end = project_end.as_ref().map(Option::as_deref);
             let known = models.known();
             let mut plan = plan_from_preset(before, &parts.parts, Some(&known), end);
             plan.set_before("smallChange", parts.id == "builtin:small-change", &[]);
             // Its card names the preset it was planned from, rather than guessing it from the parts.
             plan.set_before("preset", parts.name, &[]);
-            plan
+            Ok(plan)
         };
-        self.0.reshape(&plan, actor_id, changed, None, true).await?;
-        // Where it sits, and a few lines for its lead, as the preset has them.
-        let (actor_id, name) = (actor_id.to_owned(), preset.name.clone());
-        self.0
-            .ledger
-            .write(None, move |writing| {
+        let (by, name) = (actor_id.to_owned(), preset.name.clone());
+        let change = Change {
+            toward: None,
+            moved: true,
+            parameters: Box::new(changed),
+            // Where it sits, and a few lines for its lead, as the preset has them.
+            also: Box::new(move |writing, plan| {
                 let on_scratch = preset.parts.shelf == PresetPartsShelf::Scratch;
-                shelve(writing, &plan.task, on_scratch, &actor_id)?;
-                adds_brief(writing, &plan, &preset, &actor_id)?;
+                shelve(writing, &plan.task, on_scratch, &by)?;
+                adds_brief(writing, plan, &preset, &by)?;
                 touch_card(writing, &plan.task)
-            })
-            .await?;
+            }),
+        };
+        self.0.reshape(&plan, actor_id, change).await?;
         Ok(name)
+    }
+}
+
+/// How a plan's parameters read once changed, from what they are where it is written.
+type Rewrites = Box<dyn FnOnce(&Json) -> Result<Json, ActError> + Send>;
+
+/// What follows a change of a plan, in the transaction that makes it.
+type Follows = Box<dyn FnOnce(&Writing<'_>, &Plan) -> Result<(), ActError> + Send>;
+
+/// A change of a plan that hasn't begun.
+struct Change {
+    parameters: Rewrites,
+    /// The branch it works toward, or its default branch with none.
+    toward: Option<Option<String>>,
+    /// Whether it may work elsewhere now, a worktree or its checkout.
+    moved: bool,
+    also: Follows,
+}
+
+/// Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
+fn has_reviewer(plan: &Json, preset: &Preset, models: &Usable) -> Result<(), ActError> {
+    let reviewer = reviewer_of_preset(plan, &preset.parts, Some(&models.known()));
+    match preset.parts.checked != PresetPartsChecked::None && reviewer.is_none() {
+        true => Err(change_refused(
+            ChangeRefusedWhy::NoReviewerModel,
+            Some(&preset.name),
+        )),
+        false => Ok(()),
     }
 }
 
@@ -263,21 +291,15 @@ impl Inner {
         })
     }
 
-    /// Rewrites a plan's parameters before it starts: proposed, or started with its first step waiting for a place. One that
-    /// has begun stays as it is.
-    async fn reshape(
-        &self,
-        plan: &Plan,
-        actor_id: &str,
-        changed: impl FnOnce(&Json) -> Json + Send + 'static,
-        toward: Option<Option<String>>,
-        moved: bool,
-    ) -> Result<(), ActError> {
+    /// Rewrites a plan's parameters before it starts: proposed, or started with its first step waiting for a place, whose run
+    /// is changed with it. One that has begun stays as it is, and so does the branch it works toward. Whether it changed. How
+    /// it stands is read where it is written: it may start, or be held, while git or the agents are asked.
+    async fn reshape(&self, plan: &Plan, actor_id: &str, change: Change) -> Result<bool, ActError> {
         if !matches!(plan.state, PlanState::Proposed | PlanState::Accepted) {
-            return Ok(());
+            return Ok(false);
         }
         // Asked of git before anything is written: a branch the remote doesn't have changes nothing of the plan.
-        let toward = match &toward {
+        let toward = match &change.toward {
             Some(toward) => {
                 let pointed = self.local.pointed_at(&plan.task, toward.as_deref());
                 Some(pointed.await)
@@ -286,47 +308,44 @@ impl Inner {
         };
         let (id, by) = (plan.id.clone(), actor_id.to_owned());
         let system = self.instance.system_id.clone();
-        if plan.state == PlanState::Proposed {
-            let toward = toward.transpose()?;
-            self.ledger
-                .write(None, move |writing| {
-                    if let Some(toward) = &toward {
-                        set_toward(writing, &system, toward)?;
-                    }
-                    let now = Plan::now(writing, &id)?;
-                    if now.state == PlanState::Proposed {
-                        now.holds(writing, &changed(&now.parameters), &by)?;
-                    }
-                    // Changed so that the place chosen for it can't take it, its countdown stops.
-                    hold_if_unfit(writing, &id, &by)
-                })
-                .await?;
-            self.wake();
-            return Ok(());
-        }
-        // Started, it can still be changed while its first step waits for a place, nothing of it begun: its run with it.
-        let waiting = move |writing: &Writing<'_>| {
+        let (moved, changed, also) = (change.moved, change.parameters, change.also);
+        let written = self.ledger.write(None, move |writing| {
             let now = Plan::now(writing, &id)?;
-            if now.state != PlanState::Accepted {
-                return Ok(false);
-            }
-            let parameters = changed(&now.parameters);
-            if let Some(worker) = now.parameters.text_of("workerId") {
-                placement(writing, &now, &parameters, On::Worker(worker))?;
-            }
-            if !change_waiting(writing, &now.task, &parameters, &by)? {
-                return Ok(false);
+            let waits = match now.state {
+                PlanState::Proposed => false,
+                PlanState::Accepted => true,
+                _ => return Ok(None),
+            };
+            let parameters = changed(&now.parameters)?;
+            // Started, it can still be changed while its first step waits for a place, nothing of it begun: its run with it.
+            if waits {
+                if let Some(worker) = now.parameters.text_of("workerId") {
+                    placement(writing, &now, &parameters, On::Worker(worker))?;
+                }
+                if !change_waiting(writing, &now.task, &parameters, &by)? {
+                    return Ok(None);
+                }
             }
             if let Some(toward) = toward {
                 set_toward(writing, &system, &toward?)?;
             }
             now.holds(writing, &parameters, &by)?;
-            Ok::<_, ActError>(true)
+            if !waits {
+                // Changed so that the place chosen for it can't take it, its countdown stops.
+                hold_if_unfit(writing, &id, &by)?;
+            }
+            also(writing, &now)?;
+            Ok::<_, ActError>(Some(waits))
+        });
+        let Some(waits) = written.await? else {
+            return Ok(false);
         };
-        // Moved between a worktree and its checkout as it waits: placed again now (ADR-091).
-        if self.ledger.write(None, waiting).await? && moved {
+        if !waits {
+            self.wake();
+        } else if moved {
+            // Moved between a worktree and its checkout as it waits: placed again now (ADR-091).
             self.checkouts.moved();
         }
-        Ok(())
+        Ok(true)
     }
 }

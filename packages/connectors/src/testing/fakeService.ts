@@ -827,7 +827,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         repositoryOf.set(number, repository.id)
         upTo.set(number, historyOf(repository.id, change.target).at(-1) ?? '')
         if (change.from !== undefined) forks.set(number, change.from.path.join('/'))
-        return answered('openChange', opened)
+        // Asked again now it is among the changes, by a test that reads a head from its change's branch.
+        const head = options.headOf?.(number)
+        return answered('openChange', head == null ? opened : { ...opened, headSha: head })
       }),
     change: (_repository, number, ask) =>
       Effect.andThen(called('change'), () => {

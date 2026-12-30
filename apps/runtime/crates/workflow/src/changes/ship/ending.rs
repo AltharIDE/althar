@@ -21,6 +21,7 @@ use althar_rt_store::{ActError, Lane, content};
 
 use super::parameters::Ship;
 use super::pressing::reopened_to_ship;
+use super::queue::Before;
 use super::records::{Attempt, PUBLISH, Run, attempt_state};
 use crate::changes::holding::kept_open;
 use crate::changes::open_change::{opened_of, summary_of};
@@ -535,7 +536,12 @@ impl Inner {
         }
         self.wake.offer(Some(run.task.clone()));
         match self.ship_of(run).await {
-            Ok(ship) if !ship.next.is_empty() => self.ships_next(run.task.clone(), ship),
+            Ok(ship) if !ship.next.is_empty() => self.ships_next(Before {
+                run: run.id.clone(),
+                project: run.project.clone(),
+                task: run.task.clone(),
+                ship,
+            }),
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "Could not read what ships next"),
         }

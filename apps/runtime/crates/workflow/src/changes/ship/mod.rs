@@ -8,6 +8,7 @@ mod ending;
 mod marks;
 mod parameters;
 pub mod pressing;
+mod queue;
 mod records;
 pub mod recovery;
 mod rerouting;
@@ -22,13 +23,14 @@ use althar_kit::errors::{ErrorCode, ShipRefusal};
 use althar_record::ledger::Cause;
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::ActError;
+use althar_rt_store::reads::first;
 use tokio::sync::oneshot;
 
-use self::parameters::{Ship, owes_review};
-use self::pressing::{Asked, NEXT_SHIP_EVERY, NEXT_SHIP_TRIES, Pressed};
+use self::parameters::owes_review;
+use self::pressing::{Asked, Pressed};
 use super::merging::StandsStill;
-use super::records::seen_of;
-use super::shipping::Sending;
+use super::records::{Snapshot, seen_of};
+use super::shipping::{Heads, Sending};
 use super::{Changes, Inner, cut_short};
 use crate::failed::Failed;
 
@@ -99,13 +101,18 @@ impl Changes {
         how: MergeHow,
         (head, url): (String, Option<String>),
     ) -> Result<(), Failed> {
-        if how == MergeHow::Review && self.0.has_waiting(&task_id).await? {
+        if how == MergeHow::Review && self.0.waits_with(&task_id, url.as_deref()).await? {
+            let change = match &url {
+                Some(url) => self.0.change_at(&task_id, url).await?,
+                None => None,
+            };
             let route = Route {
                 review: true,
                 far: "merge".to_owned(),
             };
             let asked = Asked {
                 route: Some(route),
+                change,
                 ..Asked::default()
             };
             return self.0.presses(cause, task_id, asked).await;
@@ -121,16 +128,36 @@ impl Changes {
 }
 
 impl Inner {
-    /// Whether commits wait here for a pull request that is open, or for Ship.
-    async fn has_waiting(&self, task_id: &str) -> Result<bool, Failed> {
-        let (task, device) = (
-            task_id.to_owned(),
-            self.listening.instance.device_id.clone(),
-        );
-        let held = self
-            .listening
-            .read(move |connection| super::holding::is_held(connection, &device, &task));
-        Ok(self.listening.waits_on_open(task_id).await? > 0 || held.await?)
+    /// Whether commits wait here for a pull request that is open, or for Ship: those of the one at `url` and of those beneath it
+    /// in its stack, which merge with it, where it is given.
+    async fn waits_with(&self, task_id: &str, url: Option<&str>) -> Result<bool, Failed> {
+        let listening = &self.listening;
+        if let Some(url) = url {
+            let (urls, folders) = listening.stacks_of(task_id, &[url.to_owned()]).await?;
+            return listening.waits_there(task_id, &urls, &folders).await;
+        }
+        let (task, device) = (task_id.to_owned(), listening.instance.device_id.clone());
+        let held =
+            listening.read(move |connection| super::holding::is_held(connection, &device, &task));
+        Ok(listening.waits_on_open(task_id, None).await? > 0 || held.await?)
+    }
+
+    /// The name of the change a pull request of the task's is of, where the task has several: what a Ship of it alone is asked by.
+    async fn change_at(&self, task_id: &str, url: &str) -> Result<Option<String>, Failed> {
+        let Some(folder) = self.listening.worktree_of(task_id, url).await? else {
+            return Ok(None);
+        };
+        let task = task_id.to_owned();
+        let read = self.listening.read(move |connection| {
+            let its = "SELECT w.name, (SELECT count(DISTINCT coalesce(o.name, '')) FROM folders o WHERE o.task_id = w.task_id
+                AND o.access = 'write' AND o.reviewing IS NULL AND o.state = 'ready') > 1 AS several
+                FROM folders w WHERE w.id = ?1 AND w.task_id = ?2";
+            first(connection, its, [&folder.id, &task], |row| {
+                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?))
+            })
+        });
+        let its = read.await?.filter(|(_, several)| *several);
+        Ok(its.and_then(|(name, _)| name))
     }
 
     /// Admits a Ship and begins it. The press has its answer once it is admitted, or refused; what follows shows on the task.
@@ -177,7 +204,7 @@ impl Inner {
         told.await.unwrap_or_else(|_| Err(cut_short()))
     }
 
-    /// What only brought the base branch in went up: its pull requests go as far as the route from there.
+    /// What only brought the base branch in went up: its pull requests go as far as the route from there, ready for review.
     async fn goes_on(self: &Arc<Self>, task_id: &str, far: &str) -> Result<(), Failed> {
         self.wake.offer(Some(task_id.to_owned()));
         if far == "push" {
@@ -192,21 +219,17 @@ impl Inner {
                 continue;
             }
             self.cut()?;
-            if far == "merge" {
-                let head = one.head_sha().unwrap_or_default();
-                self.merges_as_it_stands((task_id, one.url(), head), &|| None)
-                    .await?;
-            } else if one.draft() {
+            if one.draft() {
                 self.listening.mark_ready(task_id, Some(one.url())).await?;
             }
         }
         Ok(())
     }
 
-    /// Merges a pull request at `head`, whatever waits here past it, and has what follows a merge done behind it.
+    /// Merges a pull request at its commit in `heads`, whatever waits here past it, and has what follows a merge done behind it.
     async fn merges_as_it_stands(
         self: &Arc<Self>,
-        on: (&str, &str, &str),
+        on: (&str, &str, &Heads),
         stands: &StandsStill<'_>,
     ) -> Result<(), Failed> {
         let mut after = Vec::new();
@@ -218,7 +241,8 @@ impl Inner {
         merged
     }
 
-    /// Merge now: what waits goes up as it is, past the hold, and each open pull request merges at what it has then.
+    /// Merge now: what waits goes up as it is, past the hold, and each open pull request merges at what it has then: the one
+    /// named, where one is, with those beneath it in its stack, and nothing of the task's others.
     async fn merges_now(
         self: &Arc<Self>,
         task_id: &str,
@@ -229,13 +253,15 @@ impl Inner {
         listening.is_here(task_id).await?;
         listening.take_up_in(task_id).await?;
         listening.on_its_branches(task_id).await?;
-        let waits = self.has_waiting(task_id).await?;
         let task = task_id.to_owned();
         let read = listening.read(move |connection| {
             Ok((seen_of(connection, &task)?, owes_review(connection, &task)?))
         });
         let (mut open, reviewed) = read.await?;
         open.retain(|one| one.is_open() && url.is_none_or(|url| one.url() == url));
+        let urls: Vec<String> = open.iter().map(|one| one.url().to_owned()).collect();
+        let (stacks, folders) = listening.stacks_of(task_id, &urls).await?;
+        let waits = listening.waits_there(task_id, &stacks, &folders).await?;
         // What no review read is owed one after its merge, where the task has a reviewer.
         if waits && reviewed {
             return Err(ActError::owed("the review after Merge now").into());
@@ -247,9 +273,9 @@ impl Inner {
             return Err(ErrorCode::ChangedSinceSeen { what: None }.into());
         }
         if waits {
-            let heads = listening.ship_heads(task_id, None).await?;
+            let heads = listening.ship_heads(task_id, Some(&folders)).await?;
             let sending = Sending {
-                only: None,
+                only: Some(&folders),
                 heads: &heads,
             };
             listening.ship_to_open(task_id, sending).await?;
@@ -259,53 +285,16 @@ impl Inner {
         let seen = listening
             .read(move |connection| seen_of(connection, &task))
             .await?;
+        let at = |one: &Snapshot| {
+            let head = one.head_sha().unwrap_or_default();
+            (one.url().to_owned(), head.to_owned())
+        };
+        let heads: Heads = seen.iter().map(at).collect();
         for one in open {
             self.cut()?;
-            let now = seen.iter().find(|now| now.url() == one.url());
-            let at = now.and_then(|now| now.head_sha()).unwrap_or_default();
-            self.merges_as_it_stands((task_id, one.url(), at), &|| None)
+            self.merges_as_it_stands((task_id, one.url(), &heads), &|| None)
                 .await?;
         }
         Ok(())
-    }
-
-    /// Ships the task's next change, once the Ship before it is over and nothing of the task is at work.
-    fn ships_next(self: &Arc<Self>, task_id: String, ship: Ship) {
-        let (inner, system) = (self.clone(), self.listening.instance.system_id.clone());
-        let listening = &self.listening;
-        let route = ship.route.clone().or_else(|| {
-            ship.merges.then(|| Route {
-                review: true,
-                far: "merge".to_owned(),
-            })
-        });
-        let asked = Asked {
-            route,
-            queued: Some(ship.next),
-            open_draft: ship.open_draft,
-            ..Asked::default()
-        };
-        listening
-            .background
-            .fork("Ship.next", &listening.scope, async move {
-                for tries in 0.. {
-                    let cause = Cause {
-                        actor_id: system.clone(),
-                        command_id: None,
-                    };
-                    match inner.presses(cause, task_id.clone(), asked.clone()).await {
-                        Ok(()) => return,
-                        Err(failed) if is_working(&failed) && tries < NEXT_SHIP_TRIES => {
-                            inner.listening.clock.sleep(NEXT_SHIP_EVERY).await;
-                        }
-                        Err(failed) => {
-                            if inner.cut().is_ok() {
-                                tracing::warn!(error = %failed, "Could not ship the next change");
-                            }
-                            return;
-                        }
-                    }
-                }
-            });
     }
 }

@@ -29,9 +29,10 @@ import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from '../../
 import { shelve } from '../../workspace/tasks/scratch'
 import { change, fact, timestamp } from '../../store/records/records'
 import { movePlanFrom, proposePlan } from '../../store/records/planStates'
-import { setToward } from '../../workspace/projects/towards'
+import { pointedAt, writeToward } from '../../workspace/projects/towards'
 import { Runs } from '../runs/runs'
 import type { PlanStep, TaskEnd, TaskEnding } from '../../store/plans/parameters'
+import { SLEPT_THROUGH, wallWait } from '../../kit/time/wallWait'
 import { blockedIn } from '../../workspace/tasks/waits'
 import { beforeFirstStep } from '../runs/runRecords'
 import { rewritePlacement } from '../../workspace/workers/taskPlaces'
@@ -214,7 +215,7 @@ export class Plans extends Context.Service<
         set: (plan: PlanRow) => Readonly<Record<string, unknown>> & { readonly state?: PlanState },
         type: string,
         actorId: ActorId,
-        before?: (plan: PlanRow) => Effect.Effect<Readonly<Record<string, unknown>>, unknown, SqlClient.SqlClient>,
+        before?: (plan: PlanRow) => Effect.Effect<Readonly<Record<string, unknown>>, unknown, SqlClient.SqlClient | Ledger | Instance>,
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -663,18 +664,33 @@ export class Plans extends Context.Service<
       // The countdown: the next plan due starts when its time comes, or sooner if a plan changes. One that couldn't start
       // is due again once it has waited, and the others start in their time meanwhile. One that waits for a task still open
       // is looked at again when its time comes, and once its time came, whenever the record changes (a merge, a wait taken
-      // off), as nothing else says so.
+      // off), as nothing else says so. One whose time went by while the computer slept waits for the person, as one that came
+      // due while Althar was closed does.
       const grown = Queue.take(yield* ledger.listen)
+      const wait = wallWait()
+      /** Since when the computer slept, until what came due meanwhile is held. */
+      let slept: number | undefined
       const countdown = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         for (;;) {
-          const counting = yield* sql<{ id: string; startsAt: string; blocked: number }>`
+          slept ??= yield* wait.slept
+          const plans = yield* sql<{ id: string; startsAt: string; blocked: number }>`
             SELECT p.id, p.starts_at, ${sql.unsafe(blockedIn('p'))} AS blocked
             FROM task_plans p WHERE p.state = 'proposed' AND p.starts_at IS NOT NULL`
           const now = yield* Clock.currentTimeMillis
-          const blocked = counting.filter((plan) => plan.blocked === 1).map((plan) => Date.parse(plan.startsAt))
+          if (slept !== undefined) {
+            for (const { id, startsAt, blocked } of plans) {
+              const at = Date.parse(startsAt)
+              if (blocked === 1 || at <= slept || now - at <= SLEPT_THROUGH) continue
+              const stands = (plan: PlanRow) => counting(plan) && plan.startsAt === startsAt
+              yield* transition(id, stands, () => ({ startsAt: null }), 'task_plan.held', instance.systemId)
+            }
+            slept = undefined
+            continue
+          }
+          const blocked = plans.filter((plan) => plan.blocked === 1).map((plan) => Date.parse(plan.startsAt))
           const waiting = blocked.some((at) => at <= now)
-          const [next] = counting
+          const [next] = plans
             .filter((plan) => plan.blocked !== 1)
             .map((plan) => ({
               id: plan.id,
@@ -689,7 +705,7 @@ export class Plans extends Context.Service<
           const changed = waiting ? Effect.andThen(grown, Effect.sleep(BLOCKED_GATHER)) : Effect.never
           // The soonest time to look again: the next plan's, or a blocked one's yet to come.
           const at = Math.min(next?.at ?? Infinity, ...blocked.filter((one) => one > now))
-          const timer = Number.isFinite(at) ? [Effect.sleep(Duration.millis(at - now))] : []
+          const timer = Number.isFinite(at) ? [wait.until(at)] : []
           yield* Effect.raceAll([Queue.take(wake), changed, ...timer])
         }
       })
@@ -763,7 +779,7 @@ export class Plans extends Context.Service<
               // Any agent Althar has may lead a review.
               if (parametersOf(yield* load(planId)).reads === true)
                 for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
-              return yield* reshape(planId, changed, actorId, toward, worksIn !== undefined)
+              yield* reshape(planId, changed, actorId, toward, worksIn !== undefined)
             }),
           ),
         applyPreset: (planId, asked, actorId, projectEnd) =>
@@ -792,7 +808,7 @@ export class Plans extends Context.Service<
                 })
               const steps = planFromPreset(before, preset.parts, models).steps
               if (before.reads === true) for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
-              yield* reshape(
+              const reshaped = yield* reshape(
                 planId,
                 (now) =>
                   JSON.stringify({
@@ -805,6 +821,8 @@ export class Plans extends Context.Service<
                 undefined,
                 true,
               )
+              // Begun meanwhile, it stays as it is, all of it.
+              if (!reshaped) return preset.name
               // Where it sits, and a few lines for its lead, as the preset has them.
               yield* shelve(plan.taskId, preset.parts.shelf === 'scratch' ? 'scratch' : null, actorId)
               const brief = preset.parts.brief.trim()
@@ -836,7 +854,10 @@ export class Plans extends Context.Service<
           ),
       })
 
-      /** Rewrites a plan's parameters before it starts: proposed, or started with its first step waiting for a place. */
+      /**
+       * Rewrites a plan's parameters before it starts: proposed, or started with its first step waiting for a place, whose
+       * run is changed with it. One that has begun stays as it is, and so does the branch it works toward. Whether it changed.
+       */
       function reshape(
         planId: string,
         changed: (plan: PlanRow) => string,
@@ -847,22 +868,26 @@ export class Plans extends Context.Service<
         return Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const plan = yield* load(planId)
-          if (plan.state === 'proposed') {
-            // Pointed at another branch first: one the remote doesn't have changes nothing of the plan.
-            if (toward !== undefined) yield* setToward(plan.taskId, toward)
-            yield* transition(
-              planId,
-              (now) => now.state === 'proposed',
-              (now) => ({ parameters: changed(now) }),
-              'task_plan.changed',
-              actorId,
-            )
+          if (plan.state !== 'proposed' && plan.state !== 'accepted') return false
+          // Asked of git before anything is written: a branch the remote doesn't have changes nothing of the plan. It may have
+          // started, or be held, by the time git answers, so how it stands is read where it is written.
+          const pointed = toward === undefined ? undefined : yield* Effect.result(pointedAt(plan.taskId, toward))
+          const points =
+            pointed === undefined ? Effect.void : Effect.flatMap(Effect.fromResult(pointed), (next) => writeToward(plan.taskId, next))
+          const proposed = yield* transition(
+            planId,
+            (now) => now.state === 'proposed',
+            (now) => ({ parameters: changed(now) }),
+            'task_plan.changed',
+            actorId,
+            () => Effect.as(points, {}),
+          )
+          if (proposed) {
             // Changed so that the place chosen for it can't take it (Local, an agent the worker lacks), its countdown stops.
             yield* holdIfUnfit(planId, actorId)
-            return
+            return true
           }
           // Started, it can still be changed while its first step waits for a place, nothing of it begun: its run with it.
-          if (plan.state !== 'accepted') return
           const done = yield* sql.withTransaction(
             Effect.gen(function* () {
               const now = yield* load(planId)
@@ -871,7 +896,7 @@ export class Plans extends Context.Service<
               const { workerId } = parametersOf(now)
               if (workerId !== undefined) yield* placeOn(workerId)({ ...now, parameters })
               if (!(yield* runs.changeWaiting(now.taskId, parameters, actorId))) return false
-              if (toward !== undefined) yield* setToward(now.taskId, toward)
+              yield* points
               const revision = yield* change('task_plans', planId, { parameters })
               yield* fact({
                 projectId: now.projectId,
@@ -889,6 +914,7 @@ export class Plans extends Context.Service<
             // Moved between a worktree and its checkout as it waits: placed again now (ADR-091).
             if (moved) yield* runs.checkoutsMoved
           }
+          return done
         })
       }
     }),

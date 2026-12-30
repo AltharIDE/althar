@@ -39,6 +39,7 @@ import {
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
+import { wallWait } from '../../kit/time/wallWait'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
@@ -1032,7 +1033,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const resumed = yield* sql.withTransaction(
           Effect.gen(function* () {
             const [last] = yield* sql<{ id: string; projectId: ProjectId; state: RunState }>`
-                SELECT id, project_id, state FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC LIMIT 1`
+                SELECT id, project_id, state FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
             if (last === undefined || last.state !== 'suspended') return false
             // Read where it is written: a task abandoned meanwhile stays as it is.
             const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
@@ -1999,9 +2000,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           yield* Queue.take(holdsChanged)
           continue
         }
-        const wait = next.at - (yield* Clock.currentTimeMillis)
-        if (wait > 0) {
-          yield* Effect.raceFirst(Queue.take(holdsChanged), Effect.sleep(Duration.millis(wait)))
+        if (next.at > (yield* Clock.currentTimeMillis)) {
+          // By the wall clock: a reset that came while the computer slept is seen as it wakes.
+          yield* Effect.raceFirst(Queue.take(holdsChanged), wallWait().until(next.at))
           continue
         }
         yield* tries.attempt(next.key, 'Runs.resume', next.run)

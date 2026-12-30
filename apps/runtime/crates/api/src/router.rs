@@ -21,7 +21,7 @@ use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
-    live_lane, marks, models, plans, presets, previews, projects, repositories,
+    live_lane, marks, models, places, plans, presets, previews, projects, repositories,
     rules as project_rules, runs, search, sending, sessions, settings, skills, starting,
     task_folders, tasks, terminals, threads, tools, workspace,
 };
@@ -137,7 +137,7 @@ served! {
     answer MakeRepository => folders::make;
     answer GetSettings => settings::get_settings;
     answer GetSettingChanges => settings::get_setting_changes;
-    answer GetPlaces => plans::get_places;
+    answer GetPlaces => places::get_places;
     answer GetInstructions => projects::get_instructions;
     answer GetAutomations => projects::get_automations;
     answer GetAutomation => projects::get_automation;
@@ -280,7 +280,10 @@ served! {
     command PushHere => changes::push_here;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
-    command LineOldestFirst => plans::line_oldest_first;
+    command LineOldestFirst => places::line_oldest_first;
+    command MoveInLine => places::move_in_line;
+    command StartAnyway => places::start_anyway;
+    command SetAgentsAtOnce => places::set_agents_at_once;
     command SetToolInProject => settings::set_tool_in_project;
     answer GetAgentTools => tools::get_agent_tools;
     answer GetServerDetail => tools::get_server_detail;

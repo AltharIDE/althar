@@ -170,7 +170,7 @@ pub fn watch_cards(
             // Woken by the record growing, a card shown that is to be looked at again, or one's time come.
             let woken = match watcher.due() {
                 None => cards.listen(&grown).await,
-                Some(due) => cards.take_within(&grown, due).await.map(|_| ()),
+                Some(at) => cards.take_until(&grown, at).await.map(drop),
             };
             if let Err(Closed) = woken {
                 return;
@@ -223,12 +223,10 @@ impl Watcher {
         Ok(())
     }
 
-    /// How long until the first card that failed is tried again, or one's time comes.
-    fn due(&self) -> Option<Duration> {
+    /// When the first card that failed is tried again, or one's time comes.
+    fn due(&self) -> Option<i64> {
         let failing = self.failing.values().map(|failing| failing.at);
-        let first = failing.chain(self.until.values().copied()).min()?;
-        let left = first.saturating_sub(self.clock.now_millis());
-        Some(Duration::from_millis(u64::try_from(left).unwrap_or(0)))
+        failing.chain(self.until.values().copied()).min()
     }
 
     /// The cards to work out now, each with why, the strongest reason of several; and whether more are left.

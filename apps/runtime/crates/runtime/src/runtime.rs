@@ -49,7 +49,7 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
-use althar_rt_workflow::busy::{Busy, NoneFree};
+use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
@@ -69,7 +69,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
-use crate::running::NoSteps;
+use crate::running::{LEADS_RUN, NoSteps};
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -181,10 +181,7 @@ impl Runtime {
             app_version: environment.app_version.clone(),
             machine,
         };
-        let reading = Reading {
-            connectivity: connectivity.clone(),
-            ..Reading::new(launch.instance.clone(), config, clock)
-        };
+        let reading = Reading::new(launch.instance.clone(), config, clock);
         finder::index(background, scope, reads.clone(), ledger.clone());
         let commands = ApiCommands::begin(
             ledger.clone(),
@@ -202,6 +199,16 @@ impl Runtime {
         });
         // Had by what is made before the sessions are, and none goes on until they are open.
         let later = Later::default();
+        let busy = Busy::new(busy::Parts {
+            ledger: ledger.clone(),
+            machine,
+            connectivity: connectivity.clone(),
+            minding: reading.minding.clone(),
+            agents: Arc::new(later.clone()),
+            gives: LEADS_RUN,
+            // How hard the computer works isn't read here yet.
+            pressure: None,
+        });
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
         settle_cut_short(&git, &ledger, &launch.instance).await?;
         // Nothing of this runtime's goes on yet, so there is nothing for it to stop.
@@ -333,6 +340,7 @@ impl Runtime {
             grants: folders.grants.clone(),
             tools: served,
             later: later.clone(),
+            busy: busy.clone(),
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
@@ -439,8 +447,7 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
-        // Its places aren't given out yet, so a run it makes waits whole for one, and no review of a pull request is led here.
-        let busy = Busy::new(ledger.clone(), machine, connectivity.clone());
+        // No review of a pull request is led here yet.
         let plans = Plans::new(plans::Parts {
             busy: busy.clone(),
             ledger: ledger.clone(),
@@ -450,13 +457,12 @@ impl Runtime {
             checkouts: checkouts.clone(),
             limits: agents.services.limits.clone(),
             plan_usage: agents.services.plan_usage.clone(),
-            places: Arc::new(NoneFree),
             reviews: Arc::new(NoReviews),
             failures: failures.clone(),
             grown: grows,
         });
         plans.settle_left().await;
-        busy.begin(background, scope);
+        busy.begin(background, scope, &live, &follow_ups);
         plans.begin(background, scope);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {
@@ -518,6 +524,7 @@ impl Runtime {
             queries,
             projects,
             tasks,
+            busy,
             plans,
             checkouts,
             task_folders,

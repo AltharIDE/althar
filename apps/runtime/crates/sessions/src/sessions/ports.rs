@@ -369,6 +369,10 @@ pub trait AroundTurns: Send + Sync {
     /// keeping its turn in the line.
     fn place(&self, asked: PlaceAsked) -> BoxFuture<'_, Option<Place>>;
 
+    /// The session on a thread was looked at and has no turn to give now, as where what waited was taken back: a place kept
+    /// for one is let go of.
+    fn asks_no_more(&self, _thread_id: &str) {}
+
     /// A lead's turn is about to go out: what the person committed by hand since its last is held before it reads anything,
     /// so it can't commit on top of it first.
     fn lead_turn<'a>(&'a self, task_id: &'a str, thread_id: &'a str) -> BoxFuture<'a, ()>;

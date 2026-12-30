@@ -79,9 +79,9 @@ const pushOnHost = (bare: string) => {
 }
 
 /** Where the bare repository has the task's branch, as the host reads its head; null before it is pushed. */
-const tipOf = (bare: string) => () => {
+const tipOf = (bare: string, branch = BRANCH) => {
   try {
-    return git(bare, 'rev-parse', BRANCH)
+    return git(bare, 'rev-parse', branch)
   } catch {
     return null
   }
@@ -90,7 +90,10 @@ const tipOf = (bare: string) => () => {
 /** A repository on the fake GitHub, which reads a pull request's head as the branch on the host has it where `heads` says. */
 const onGitHub = (heads = false) => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare, ...(heads ? { headOf: tipOf(bare) } : {}) })
+  const github: FakeService = makeFakeService({
+    pushUrl: () => bare,
+    ...(heads ? { headOf: (number: number) => tipOf(bare, github.changes.find((one) => one.number === number)?.source) } : {}),
+  })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
@@ -1011,7 +1014,7 @@ const held = (task: { readonly taskId: string; readonly threadId: string }) =>
 
 describe('Merge, with commits not shipped, at its edges', () => {
   it.live('Merge now of the pull request named sends what waits up, merges it, and owes it a review after', () => {
-    const { working, bare, github } = onGitHub()
+    const { working, bare, github } = onGitHub(true)
     return Effect.gen(function* () {
       const task = yield* opened(working, '[review:pass]', false)
       yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
@@ -1021,6 +1024,7 @@ describe('Merge, with commits not shipped, at its edges', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'now', url: task.url }),
         taskId: task.taskId,
         how: 'now',
+        head: git(bare, 'rev-parse', BRANCH),
         url: task.url,
       })
       assert.deepStrictEqual(
@@ -1034,7 +1038,7 @@ describe('Merge, with commits not shipped, at its edges', () => {
   })
 
   it.live('Review and merge after the first merged ships the next pull request, and says so where its host refuses the merge', () => {
-    const { working, bare, github } = onGitHub()
+    const { working, bare, github } = onGitHub(true)
     return Effect.gen(function* () {
       const task = yield* opened(working, '[review:pass]', false)
       yield* mergeIt(bare, github, task.taskId)
@@ -1046,6 +1050,7 @@ describe('Merge, with commits not shipped, at its edges', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'review' }),
         taskId: task.taskId,
         how: 'review',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       // Reviewed, the tweak goes up as the next pull request; the merged one stays as it was, and the host says no to the new one.
       yield* until(noticesOf(task.threadId), (titles) => titles.some((title) => title.startsWith('Shipped, but not merged:')))
@@ -1061,7 +1066,7 @@ describe('Merge, with commits not shipped, at its edges', () => {
   })
 
   it.live('Review and merge leaves the merge to the person where the lead set what its review found aside', () => {
-    const { working, github } = onGitHub()
+    const { working, bare, github } = onGitHub(true)
     return Effect.gen(function* () {
       const task = yield* opened(working, '[review:always] [lead:set-aside]', false)
       yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
@@ -1070,6 +1075,7 @@ describe('Merge, with commits not shipped, at its edges', () => {
         envelope: yield* Runtime.envelope('task.merge', { taskId: task.taskId, how: 'review' }),
         taskId: task.taskId,
         how: 'review',
+        head: git(bare, 'rev-parse', BRANCH),
       })
       const said = 'Not merged: the lead set 2 findings of the review aside. Read why, then merge it yourself.'
       yield* until(noticesOf(task.threadId), (titles) => titles.includes(said))

@@ -130,7 +130,7 @@ export const standingOf = (taskId: string) =>
     const [row] = yield* sql<{ projectId: ProjectId; state: string; planId: string | null; runState: string | null; starting: number }>`
       SELECT k.project_id, k.state,
         (SELECT id FROM task_plans WHERE task_id = k.id AND state = 'proposed' ORDER BY proposed_at DESC LIMIT 1) AS plan_id,
-        (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AS run_state,
+        (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run_state,
         -- An agent on its way: starting, its lead about to be asked about a conflict once it has a place, or a turn of
         -- its lead or reviewer waiting for one (Busy.ts).
         (SELECT count(*) FROM provider_sessions s JOIN threads h ON h.id = s.thread_id
@@ -508,8 +508,10 @@ export class Tasks extends Context.Service<
               // Read again where it is written: reopened meanwhile, the lifecycle refuses it.
               const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
               const now = yield* Schema.decodeUnknownEffect(TaskState)(task?.state)
-              // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person says.
-              const [ran] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${input.taskId} LIMIT 1`
+              // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person
+              // says. A run taken back as its plan was held, off its plan and cancelled, started nothing.
+              const [ran] = yield* sql<{ id: string }>`
+                SELECT id FROM runs WHERE task_id = ${input.taskId} AND (plan_id IS NOT NULL OR state <> 'cancelled') LIMIT 1`
               const [declined] =
                 ran === undefined
                   ? yield* sql<{ parameters: string }>`

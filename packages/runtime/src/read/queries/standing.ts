@@ -476,7 +476,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           SELECT id FROM task_plans
           WHERE task_id = k.id AND (state IN ('proposed', 'accepted') OR (k.state = 'abandoned' AND state = 'declined'))
           ORDER BY state IN ('proposed', 'accepted') DESC, proposed_at DESC LIMIT 1)
-        LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
+        LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
         WHERE k.id = ${taskId}`
       if (task === undefined) return undefined
       // The coordinator's turn that made it, where one covers its making: still open, or over. A draft's plan comes in
@@ -798,7 +798,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                 WHERE thread_id = ${task.threadId} AND (${until} IS NULL OR requested_at <= ${until})
                 ORDER BY requested_at DESC, rowid DESC LIMIT 1`
               const [run] = yield* sql<{ endedAt: string | null }>`
-                SELECT ended_at AS endedAt FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC LIMIT 1`
+                SELECT ended_at AS endedAt FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
               // Null where nothing says when: the card then shows no time.
               const at = until ?? turn?.endedAt ?? run?.endedAt ?? task.runAt ?? task.firstSession ?? task.createdAt
               // The person's own Stop, on its card or in its menu; a reason or a fold said after it, by whoever said it.

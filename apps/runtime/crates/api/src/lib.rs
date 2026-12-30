@@ -22,6 +22,7 @@ mod launches;
 mod live_lane;
 mod marks;
 mod models;
+mod places;
 mod plans;
 mod presets;
 mod previews;
@@ -73,6 +74,7 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
+use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
@@ -133,6 +135,8 @@ pub struct Services {
     pub projects: Projects,
     /// What makes the projects' tasks, each with its worktrees.
     pub tasks: Tasks,
+    /// The places agents take on this computer, and what waits for them.
+    pub busy: Busy,
     /// The tasks' plans, until each begins.
     pub plans: Plans,
     /// Where the tasks work, as it changes, and with it their course as the person steers it.

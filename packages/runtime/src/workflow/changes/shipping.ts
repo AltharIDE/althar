@@ -83,6 +83,7 @@ export interface ChangeShippingDependencies {
   >
   readonly asCredited: (commit: string) => Effect.Effect<string[]>
   readonly attach: (input: AttachInput) => Effect.Effect<Attached, unknown, Store>
+  readonly behindAny: (path: string, commits: ReadonlyArray<string>, tips: ReadonlyArray<string>) => Effect.Effect<boolean>
   readonly bottomUp: (taskId: string, links: ReadonlyArray<LinkRow>) => Effect.Effect<LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
   readonly busyUpTo: Duration.Duration
   readonly connections: Connections['Service']
@@ -173,6 +174,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     aheadOf,
     asCredited,
     attach,
+    behindAny,
     bottomUp,
     connections,
     current,
@@ -1181,11 +1183,14 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * What Ship sends to the task's open pull requests, after its review:
    * each one's branch up to its head here, past the hold, as a person's
    * push. What went where, by pull request; with `send` false, what would,
-   * and nothing goes up.
+   * and nothing goes up. Where one can't take what was shipped, nothing goes
+   * up and it says why.
    */
   const shipToOpen = (taskId: string, send = true, only?: ReadonlyArray<string>, heads?: Readonly<Record<string, string>>) =>
     Effect.gen(function* () {
       const went: Array<{ readonly where: string; readonly count: number; readonly url: string; readonly change: string | null }> = []
+      const goes: Array<{ readonly seen: Snapshot; readonly folderId: string; readonly head: string; readonly count: number }> = []
+      if (send && heads !== undefined) yield* allFollowed(taskId, only ?? Object.keys(heads), heads)
       // The bottom of a stack first: each change goes up before what is stacked on it.
       for (const link of yield* bottomUp(taskId, yield* linksOf(taskId))) {
         if (link.listening !== 1) continue
@@ -1198,20 +1203,60 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (heads !== undefined && heads[folder.id] === undefined) continue
         const sent = yield* sentTo(link.projectId, seen.url)
         const here = yield* aheadOf(folder.path, null, [sent, seen.headSha])
-        if (here.kind !== 'ahead') continue
         const pinned = heads?.[folder.id]
+        if (here.kind !== 'ahead') {
+          if (!send || pinned === undefined) continue
+          // On it already, by an earlier try or from elsewhere, whatever its branch here has become since.
+          const there = [sent, seen.headSha].filter((one) => one != null)
+          if (yield* behindAny(folder.path, yield* asCredited(pinned), there)) continue
+          return yield* new ToolRefused({
+            message:
+              here.kind === 'rewritten'
+                ? `Nothing went up: ${nameOf(seen)} has commits this branch no longer does, as after an amend or a rebase. Replace them from its card, or have the lead bring them in, then ship again.`
+                : `Nothing went up: Althar can’t tell what ${nameOf(seen)} has. Bring its commits in here, then ship again.`,
+          })
+        }
         const head = pinned === undefined ? here.head : yield* acceptedHead(taskId, folder.path, pinned)
         // Already sent by an earlier try, or from elsewhere: a retry never replaces it with a later local head.
         if (yield* isUnder(folder.path, head, here.from)) continue
         if (!(yield* isUnder(folder.path, here.from, head))) return yield* new ChangedSinceSeen({ taskId, what: 'branch' })
         const count = yield* countBetween(folder.path, here.from, head)
-        if (count === 0) continue
+        if (count > 0) goes.push({ seen, folderId: folder.id, head, count })
+      }
+      for (const { seen, folderId, head, count } of goes) {
         if (send) yield* push(taskId, head, seen.url, 'ship')
         const sql = yield* SqlClient.SqlClient
-        const [named] = yield* sql<{ name: string | null }>`SELECT name FROM folders WHERE id = ${folder.id}`
+        const [named] = yield* sql<{ name: string | null }>`SELECT name FROM folders WHERE id = ${folderId}`
         went.push({ where: nameOf(seen), count, url: seen.url, change: named?.name ?? null })
       }
       return went
+    })
+
+  /**
+   * Refuses a Ship of work whose pull request is open but not followed any more: nothing of it would go anywhere. A worktree
+   * moved onto a fresh branch since, as one that works toward another branch is, has left that one: its next opens.
+   */
+  const allFollowed = (taskId: string, folders: ReadonlyArray<string>, heads: Readonly<Record<string, string>>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      for (const id of folders) {
+        const pinned = heads[id]
+        const [its] = yield* sql<{ path: string; projectId: string; snapshot: string; followed: number }>`
+              SELECT w.path, w.project_id, l.snapshot, l.listening = 1 OR EXISTS (
+                SELECT 1 FROM repository_changes o JOIN external_links f ON f.task_id = w.task_id AND f.kind = 'change'
+                  AND f.url = o.pull_request_url WHERE o.folder_id = w.id AND f.listening = 1 AND f.state = 'open') AS followed
+              FROM folders w JOIN repository_changes c ON c.folder_id = w.id
+              JOIN external_links l ON l.task_id = w.task_id AND l.kind = 'change' AND l.url = c.pull_request_url
+              WHERE w.id = ${id} AND w.task_id = ${taskId} AND c.branch = w.branch ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
+        if (pinned === undefined || its === undefined || its.followed === 1 || !existsSync(its.path)) continue
+        const seen = yield* decodeSnapshot(its.snapshot)
+        if (seen.state !== 'open') continue
+        const there = [yield* sentTo(its.projectId, seen.url), seen.headSha].filter((one) => one != null)
+        if (yield* behindAny(its.path, yield* asCredited(pinned), there)) continue
+        return yield* new ToolRefused({
+          message: `Nothing went up: the task doesn’t follow ${nameOf(seen)} any more. Attach it again, then ship again.`,
+        })
+      }
     })
 
   /** `onlyBaseWaits`: each open pull request's waiting commits bring its base in alone, and a hold has nothing else. */
@@ -1248,7 +1293,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const folder = yield* worktreeOf(taskId, seen.url)
         if (folder === undefined || !existsSync(folder.path)) continue
         const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
-        if (here.kind !== 'ahead' || !(yield* onlyBase(folder.path, here.from, here.head, yield* baseRefsOf(folder.id))))
+        // One with nothing waiting is let be, beside one with a merge of its base.
+        if (
+          here.kind !== 'ahead' ||
+          (here.count > 0 && !(yield* onlyBase(folder.path, here.from, here.head, yield* baseRefsOf(folder.id))))
+        )
           return yield* new ShipRefused({ taskId, why: 'working' })
         heads[folder.id] = here.head
       }

@@ -184,7 +184,7 @@ impl Standing {
 /// What `sql/foundTasks.sql` reads of a task `k` beside it.
 pub(crate) const PHASE_JOINS: &str = "LEFT JOIN threads ch ON ch.id = (SELECT h.id FROM threads h WHERE h.project_id = k.project_id AND h.kind = 'coordinator' LIMIT 1)
         LEFT JOIN task_plans p ON p.id = (SELECT id FROM task_plans WHERE task_id = k.id AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1)
-        LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)";
+        LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)";
 
 /// The tasks still in the window: the rest of a search is read only for those shown.
 const LIVE: &str = "JOIN tasks k ON k.id = r.task_id JOIN projects o ON o.id = k.project_id AND o.archived_at IS NULL";

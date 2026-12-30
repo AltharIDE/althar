@@ -8,6 +8,7 @@ use althar_connectors::model::{
 use crate::changes::merging::LANDING_EVERY;
 use crate::changes::pushed::{caught_up, sent_to};
 use crate::changes::reaching::Reached;
+use crate::changes::shipping::{Heads, head_of};
 use crate::changes::turns::Listening;
 use crate::failed::Failed;
 
@@ -93,6 +94,35 @@ fn need_of(checks: &[Check], required: &RequiredChecks) -> Need {
 }
 
 impl Listening {
+    /// Where one stands for a Ship's merge, with those beneath it in its stack, which merge first: the first of them from the
+    /// bottom that can't merge yet, by its own checks at its own commit, else its own; and whose that is, by name.
+    pub(super) async fn stack_standing(
+        &self,
+        on: &Reached,
+        heads: &Heads,
+        refused: bool,
+    ) -> Result<(String, Stood), Failed> {
+        let at = |url: &str| head_of(heads, url).unwrap_or_default().to_owned();
+        let task = &on.link.task_id;
+        let mut green = true;
+        let stack = self.stack_of(task, on.seen.url()).await?;
+        for url in stack[1..].iter().rev() {
+            let below = self.current(task, Some(url)).await?;
+            match self.merge_standing(&below, &at(url), refused).await? {
+                Stood::Gone => {}
+                Stood::Merge { green: its } => green = green && its,
+                stood => return Ok((below.seen.name(), stood)),
+            }
+        }
+        let stood = match self.merge_standing(on, &at(on.seen.url()), refused).await? {
+            Stood::Merge { green: its } => Stood::Merge {
+                green: green && its,
+            },
+            stood => stood,
+        };
+        Ok((on.seen.name(), stood))
+    }
+
     /// A pull request as its host has it now, asked again for a while where it hasn't read Althar's last push yet, so nothing is
     /// read of the head before; and the commit it is at.
     pub(super) async fn caught_up_to(

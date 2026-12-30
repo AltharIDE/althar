@@ -109,6 +109,11 @@ export const PlanParameters = Schema.Struct({
        */
       at: Schema.optional(Schema.Literals(['ready', 'merge'])),
       /**
+       * The commit each of its pull requests merges at, by address: what each had, with what it sent, as the Ship came to its
+       * merge stop. What anyone pushes there while its checks run isn't merged for it.
+       */
+      mergeHeads: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      /**
        * The change this Ship sends, by folder, where its task has several (a task is a conversation plus parts, "Each
        * change ships and is followed on its own"): its review reads it alone, and only it goes up. Absent where the task has
        * one, which ships whole as before.
@@ -119,6 +124,16 @@ export const PlanParameters = Schema.Struct({
        * Each is its folders' ids, joined by commas: a change in several repositories ships as one.
        */
       next: Schema.optional(Schema.Array(Schema.String)),
+      /**
+       * The commit each of those was at as the person pressed Ship, by folder: what came after waits for another Ship. Taken
+       * off where they are given up, so a restart doesn't take them up again.
+       */
+      nextHeads: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      /**
+       * The commit each open pull request of the task's was at as the person pressed Ship, by address: at its merge stop, one
+       * merges at that or at what Althar sent it since, never at what someone else pushed there.
+       */
+      seen: Schema.optional(Schema.Record(Schema.String, Schema.String)),
       /**
        * A review added after the work went up (a skipped review can be added back until merge): the run only reviews what is
        * on the branch now, from the last review or, with none, from where the task started, and sends nothing: the commits

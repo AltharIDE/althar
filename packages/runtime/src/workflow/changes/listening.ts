@@ -1083,7 +1083,12 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * remote's branch is on what was pushed, that is its head; where it
      * isn't, someone moved it back, and the host is right.
      */
-    const caughtUp = (link: LinkRow, read: ChangeRequest, host: CodeHost, repository: Repository) =>
+    const caughtUp = (
+      link: Pick<LinkRow, 'projectId' | 'taskId'>,
+      read: ChangeRequest,
+      host: CodeHost,
+      repository: Repository,
+    ): Effect.Effect<string | null, never, Store> =>
       Effect.gen(function* () {
         const said = read.headSha
         const onto = read.source
@@ -1651,6 +1656,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
 
     return {
       arrive,
+      caughtUp,
       checksSent,
       fixesOf,
       fixingOn,

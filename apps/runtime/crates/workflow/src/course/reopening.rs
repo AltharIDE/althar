@@ -76,12 +76,12 @@ fn reopened(writing: &Writing<'_>, said: &Envelope, task_id: &str) -> Result<(),
         return Ok(());
     }
     // Abandoned before its plan started, its plan comes back held, and it is a draft again, which starts when the person
-    // says.
+    // says. A run taken back as its plan was held, off its plan and cancelled, started nothing.
     let declined = writing.read(|connection| {
         let found: Option<(String, String)> = first(
             connection,
             "SELECT parameters, workflow_version_id FROM task_plans WHERE task_id = ?1 AND state = 'declined'
-              AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1)
+              AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND (plan_id IS NOT NULL OR state <> 'cancelled'))
             ORDER BY proposed_at DESC LIMIT 1",
             [task_id],
             |row| Ok((row.get(0)?, row.get(1)?)),

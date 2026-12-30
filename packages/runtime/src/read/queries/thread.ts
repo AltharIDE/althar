@@ -296,7 +296,7 @@ export const threadReads = (
         reviewed === undefined || draft !== undefined
           ? []
           : yield* sql<{ state: string }>`
-        SELECT state FROM runs WHERE task_id = ${reviewed.taskId} ORDER BY created_at DESC LIMIT 1`
+        SELECT state FROM runs WHERE task_id = ${reviewed.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
       const externalReviewBefore =
         reviewed === undefined
           ? undefined
@@ -785,7 +785,7 @@ export const threadReads = (
       const [onStep] = yield* sql<{ admittedAt: string }>`
         SELECT a.admitted_at FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
         JOIN runs r ON r.id = e.run_id
-        WHERE r.id = (SELECT id FROM runs WHERE task_id = ${head.taskId} ORDER BY created_at DESC LIMIT 1)
+        WHERE r.id = (SELECT id FROM runs WHERE task_id = ${head.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1)
           AND a.state IN ('admitted', 'running', 'held') ORDER BY a.admitted_at DESC LIMIT 1`
       // Where it stands, from its card, which shows its links too: the header reads those with git, below.
       // Its links are read first and given to it: its kind, and where it opens, depend on its pull requests.

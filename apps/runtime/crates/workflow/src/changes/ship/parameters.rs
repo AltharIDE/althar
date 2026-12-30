@@ -40,12 +40,13 @@ const SHIPS: &[&str] = &[
     "merges",
     "route",
     "at",
+    "mergeHeads",
     "only",
     "next",
+    "nextHeads",
+    "seen",
     "reviewOnly",
     "stays",
-    // This runtime's own: the commit each pull request merges at, by address.
-    "mergeHeads",
 ];
 const ROUTE: &[&str] = &["review", "far"];
 
@@ -143,6 +144,11 @@ pub(super) struct Ship {
     pub snapshots: Option<Heads>,
     /// The changes that ship after it, each its folders' ids joined by commas.
     pub next: Vec<String>,
+    /// The commit each of those was at as the person pressed Ship, by folder; none once they are given up.
+    pub next_heads: Option<Heads>,
+    /// The commit each open pull request of the task's was at as the person pressed Ship, by address: at its merge stop, one
+    /// merges at that or at what Althar sent it since, never at what someone else pushed there.
+    pub seen: Option<Heads>,
     pub route: Option<Route>,
     pub merges: bool,
     pub open_draft: bool,
@@ -151,7 +157,8 @@ pub(super) struct Ship {
     pub stays: bool,
     /// The stop past its push it has reached: `ready` or `merge`.
     pub at: Option<String>,
-    /// The commit each pull request at its merge stop merges at, by address: what it had as the Ship came to it.
+    /// The commit each pull request at its merge stop merges at, by address, those beneath them in their stacks too: what it had
+    /// as the Ship came to it.
     pub merge_heads: Option<Heads>,
     /// A branch it was moving as an earlier runtime stopped, which only that one can put back.
     pub rebranching: bool,
@@ -171,6 +178,8 @@ impl Ship {
             heads: by_folder(ships.get("heads")),
             snapshots: by_folder(ships.get("snapshots")),
             next: texts(ships.get("next")).unwrap_or_default(),
+            next_heads: by_folder(ships.get("nextHeads")),
+            seen: by_folder(ships.get("seen")),
             route,
             merges: is(ships, "merges"),
             open_draft: is(ships, "openDraft"),

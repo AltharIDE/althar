@@ -17,6 +17,7 @@ mod placing;
 mod proposing;
 mod record;
 mod starting;
+mod up_next;
 
 use std::sync::Arc;
 
@@ -30,7 +31,7 @@ use althar_rt_store::failures::Failures;
 use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
-use crate::busy::{Busy, Places};
+use crate::busy::Busy;
 use crate::runs::checkouts::Checkouts;
 
 pub use changing::Reshaped;
@@ -83,8 +84,7 @@ pub struct Parts {
     /// Where work can run now, and what the plans it runs on have left: which models a preset can take.
     pub limits: Limits,
     pub plan_usage: PlanUsage,
-    pub places: Arc<dyn Places>,
-    /// What waits for a place, told as a run's first step does.
+    /// The places among the agents at work, which a run's first step asks for one of.
     pub busy: Busy,
     pub reviews: Arc<dyn ReviewLeads>,
     /// Told of one that couldn't start as its time came.
@@ -106,7 +106,6 @@ struct Inner {
     checkouts: Checkouts,
     limits: Limits,
     plan_usage: PlanUsage,
-    places: Arc<dyn Places>,
     busy: Busy,
     reviews: Arc<dyn ReviewLeads>,
     failures: Failures,
@@ -124,7 +123,6 @@ impl Plans {
             checkouts: parts.checkouts,
             limits: parts.limits,
             plan_usage: parts.plan_usage,
-            places: parts.places,
             busy: parts.busy,
             reviews: parts.reviews,
             failures: parts.failures,

@@ -118,14 +118,10 @@ describe('a thread', () => {
       const runtimes = yield* both(store)
       const { last } = rowOf(store.database, 'SELECT max(sequence) AS last FROM thread_items WHERE thread_id = ?', store.coordinator)
       // Whole; cleared at its start, in the middle, near its end and past it; and each again with what came before it open.
-      const views = [null, 2, Math.floor(last / 2), last - 5, last + 1].flatMap((from) =>
-        from === null
-          ? [{ from, open: 0 }]
-          : [
-              { from, open: 0 },
-              { from, open: 1 },
-            ],
-      )
+      const views = [
+        { from: null, open: 0 },
+        ...[2, Math.floor(last / 2), last - 5, last + 1].flatMap((from) => [0, 1].map((open) => ({ from, open }))),
+      ]
       const seen: Array<{ cleared: boolean; clearable: boolean; carried: boolean }> = []
       for (const { from, open } of views) {
         for (const database of [store.database, join(runtimes.profile, 'althar.sqlite')]) {

@@ -231,6 +231,8 @@ export const taskShipRoute = (changes: Changes['Service'], taskId: string) =>
  */
 export type MergeStanding =
   | { readonly kind: 'gone'; readonly name: string }
+  /** At another commit than it was to merge at: someone pushed since. */
+  | { readonly kind: 'moved'; readonly name: string }
   | {
       readonly kind: 'merge'
       readonly name: string
@@ -250,20 +252,21 @@ export type MergeStanding =
 /** What holds a merge apart from its checks, that waiting on them never clears. Being behind isn't: a queue merges it as it is. */
 const BLOCKERS: ReadonlySet<HostNeed['kind']> = new Set(['approvals', 'code_owners', 'changes_requested', 'conversations', 'signatures'])
 
-export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string, refused = false) =>
+export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string, head: string | null, refused = false) =>
   Effect.gen(function* () {
     const { host, repository, change } = yield* changes.pullRequest(taskId, url)
     const name = nameOf(change)
-    const read = yield* host.change(repository, change.number, { queue: true })
+    const read = yield* changes.changeNow(taskId, url)
     if (read.state !== 'open') return { kind: 'gone', name } satisfies MergeStanding
     // In its branch's queue, or merging through one: the queue waits for its checks. Unless the queue refused it, as GitHub's
     // does a pull request whose own checks haven't passed yet.
     if (read.queued === true) return { kind: 'merge', name } satisfies MergeStanding
+    if (head === null || read.headSha !== head) return { kind: 'moved', name } satisfies MergeStanding
     if (!refused) {
       const ways = yield* host.mergeWays(repository, read.target).pipe(Effect.orElseSucceed(() => null))
       if (ways?.queue != null) return { kind: 'merge', name } satisfies MergeStanding
     }
-    const ran: ReadonlyArray<Check> | null = read.headSha === null ? null : yield* host.checks(repository, read.headSha)
+    const ran: ReadonlyArray<Check> = yield* host.checks(repository, head)
     const rules: MergeRules | null =
       host.mergeRules === undefined ? null : yield* host.mergeRules(repository, read).pipe(Effect.orElseSucceed(() => null))
     // Refused while something besides its checks holds it, as its host says (a conflict, an approval short), waiting on its
@@ -271,11 +274,11 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
     if (refused && (read.conflicts === true || (rules?.needs ?? []).some((need) => need.state === 'unmet' && BLOCKERS.has(need.kind))))
       return { kind: 'merge', name } satisfies MergeStanding
     const required = rules?.requiredChecks ?? null
-    const need = checksNeedOf(ran === null || read.headSha === null ? null : checksOf(read.headSha, ran), required)
+    const need = checksNeedOf(checksOf(head, ran), required)
     if (need.state === 'unmet') return { kind: 'failed', name, failed: need.who ?? [] } satisfies MergeStanding
     // Refused, a check it is held to that is queued or running will finish; one only missing may never start.
     const counted = (check: Check) => !Array.isArray(required) || (required as ReadonlyArray<string>).includes(check.name)
-    const unstarted = refused && (ran ?? []).every((check) => !counted(check) || (check.state !== 'queued' && check.state !== 'running'))
+    const unstarted = refused && ran.every((check) => !counted(check) || (check.state !== 'queued' && check.state !== 'running'))
     if (need.state === 'waiting')
       return {
         kind: 'waiting',

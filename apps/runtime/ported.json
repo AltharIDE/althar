@@ -1744,13 +1744,46 @@
       "owed": "Only a card of changes discarded; making, applying and telling them come with trackers and sessions (R3, R4)."
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
-      "rust": ["apps/runtime/crates/kit/src/machine/at_once.rs", "apps/runtime/crates/workflow/src/busy/look.rs"],
+      "rust": [
+        "apps/runtime/crates/kit/src/machine/at_once.rs",
+        "apps/runtime/crates/workflow/tests/busy/giving.rs",
+        "apps/runtime/crates/workflow/tests/busy/turns.rs"
+      ],
       "scenarios": [
         "packages/runtime-conformance/scenarios/settings.ts",
         "packages/runtime-conformance/scenarios/reads.ts",
         "packages/runtime-conformance/scenarios/plans.ts"
       ],
-      "owed": "No place is given out yet: what waits is in its order, and its cards are read again as what they say changes, but nothing starts from the line, no agent holds a place and nothing moves in it. It comes with the run (R4)."
+      "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4); until then no agent of a task starts, and the places are held by the module's own tests."
+    },
+    "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
+      "owed": "A worker's own places (R5)."
+    },
+    "packages/runtime/tests/workflow/busy/busyPressure.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
+      "owed": "Reading how hard the computer works, and what waits placed on a worker (R5)."
+    },
+    "packages/runtime/tests/workflow/busy/quickLane.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/busy/quick_lane.rs"]
+    },
+    "packages/runtime/tests/workflow/busy/waitingTurns.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/turns.rs"],
+      "owed": "The agent the person switches the lead to, and a review skipped while it waits (R4)."
+    },
+    "packages/runtime/tests/workflow/busy/turnsKept.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/turns.rs"]
+    },
+    "packages/runtime/tests/workflow/busy/upNextMoves.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/moving.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/plans.ts"]
+    },
+    "packages/runtime/tests/workflow/busy/sanitySlots.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs", "apps/runtime/crates/workflow/tests/busy/moving.rs"],
+      "owed": "What a usage limit holds, and the models that are off (R4)."
+    },
+    "packages/runtime/tests/kit/machine/resourcePressure.test.ts": {
+      "rust": ["apps/runtime/crates/kit/src/machine/pressure.rs"]
     },
     "packages/runtime/tests/workflow/plans/countdown.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/plans.rs", "apps/runtime/crates/kit/src/background/tries.rs"],

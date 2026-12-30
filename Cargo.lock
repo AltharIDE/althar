@@ -393,6 +393,7 @@ dependencies = [
  "althar-record",
  "althar-rt-place",
  "althar-rt-read",
+ "althar-rt-sessions",
  "althar-rt-store",
  "althar-rules",
  "althar-web",

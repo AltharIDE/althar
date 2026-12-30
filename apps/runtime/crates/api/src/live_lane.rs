@@ -13,14 +13,14 @@ use althar_kit::background::{Listening, Scope};
 use althar_protocol::Caller;
 use althar_rt_place::launches::{terminals, wire_of};
 use althar_rt_read::looked_at;
-use althar_rt_store::live::{LeftShown, LiveEvent, StreamKind, Streaming};
+use althar_rt_read::standing::line::left_running;
+use althar_rt_store::live::{LiveEvent, StreamKind, Streaming};
 use althar_rt_store::presence::{Place, Present};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::generated::{
-    BackgroundCommand, BackgroundCommandEnded, HeardEvent, HeardEventBackground,
-    HeardEventCommands, HeardEventContext, HeardEventLaunches, HeardEventOutput,
-    HeardEventPlanUsage, HeardEventPresence, HeardEventStreaming, HeardEventStreamingKind,
-    HeardEventTerminals, HeardLiveLaneEvent, HeardLiveLaneEventCommands,
+    HeardEvent, HeardEventBackground, HeardEventCommands, HeardEventContext, HeardEventLaunches,
+    HeardEventOutput, HeardEventPlanUsage, HeardEventPresence, HeardEventStreaming,
+    HeardEventStreamingKind, HeardEventTerminals, HeardLiveLaneEvent, HeardLiveLaneEventCommands,
     HeardLiveLaneEventPlanUsage, Launch, PlanUsage, PresencePlace, SayPresencePayload,
     ShownTerminal,
 };
@@ -234,23 +234,6 @@ impl Deltas {
     }
 }
 
-pub(crate) fn left(command: &LeftShown) -> BackgroundCommand {
-    BackgroundCommand {
-        command: command.command.clone(),
-        ended: (command.ended.as_ref()).map(|(at, code)| BackgroundCommandEnded {
-            at: at.clone(),
-            code: code.map(|code| (code as f64).into()),
-            extra: Default::default(),
-        }),
-        id: command.id.clone(),
-        label: Some(command.label.clone()),
-        name: command.name.clone(),
-        started_at: command.started_at.clone(),
-        url: command.url.clone(),
-        extra: Default::default(),
-    }
-}
-
 fn place(at: Place) -> PresencePlace {
     PresencePlace {
         project_id: at.project_id,
@@ -323,7 +306,7 @@ fn on_the_wire(event: LiveEvent, deltas: Option<&mut Deltas>) -> Option<HeardLiv
             background,
         } => HeardLiveLaneEvent::Background(HeardEventBackground {
             tag: Default::default(),
-            background: background.iter().map(left).collect(),
+            background: background.iter().map(left_running).collect(),
             thread_id,
             extra: Default::default(),
         }),

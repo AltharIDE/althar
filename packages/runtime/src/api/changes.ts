@@ -63,7 +63,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
             : how === undefined
               ? pullRequests.merge(taskId, head, url, bypassQueue)
               : Effect.flatMap(envelope('task.merge', { taskId, how }, commandId), (said) =>
-                  runs.mergeWaiting({ envelope: said, taskId, how, ...(url === undefined ? {} : { url }) }),
+                  runs.mergeWaiting({ envelope: said, taskId, how, head, ...(url === undefined ? {} : { url }) }),
                 ),
         ),
       ClosePullRequest: ({ taskId, url, deleteBranch }) =>

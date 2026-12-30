@@ -5,7 +5,8 @@
 
 mod support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::{Value, json};
 use support::{Window, profile, start, store, until};
@@ -231,5 +232,79 @@ fn the_countdown_starts_the_plans_after_one_that_cant_start_which_waits_before_i
         .map(|said| &said["crash"]["where"])
         .collect();
     assert_eq!(crashes, [&json!("Plans.start")]);
+    window.stop();
+}
+
+fn git(folder: &Path, args: &[&str]) {
+    let named = ["-c", "user.name=Test", "-c", "user.email=test@althar.test"];
+    let done = Command::new("git")
+        .args(named.iter().chain(args))
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+#[test]
+fn a_plan_that_starts_while_git_is_asked_for_its_branch_is_changed_whole_its_run_with_it() {
+    let project = Project::new();
+    project.task(1, 1, "draft", "proposed", None);
+    let (repo, remote) = (project.root.join("repo"), project.root.join("remote"));
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    git(&repo, &["branch", "release"]);
+    let to = remote.to_str().unwrap();
+    git(&project.root, &["clone", "-q", "--bare", "repo", "remote"]);
+    git(&repo, &["remote", "add", "origin", to]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    // The remote answers only once it is let.
+    let (asked, answers) = (project.root.join("asked"), project.root.join("answers"));
+    let slow = format!(
+        "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nexec git-upload-pack \"$@\"\n",
+        asked.display(),
+        answers.display()
+    );
+    std::fs::write(project.root.join("slow.sh"), slow).unwrap();
+    let slow = format!("sh '{}'", project.root.join("slow.sh").display());
+    git(&repo, &["config", "remote.origin.uploadpack", &slow]);
+    project.sql(&format!(
+        "INSERT INTO repository_bindings (id, project_id, slug, role, display_name, default_base_ref, created_at)
+           VALUES ('{binding}', '{project}', 'repo', 'primary', 'The repo', 'main', '{AT}');
+         INSERT INTO repository_locations (id, project_id, binding_id, device_id, kind, path, state, created_at)
+           SELECT '{location}', '{project}', '{binding}', id, 'existing', '{path}', 'ready', '{AT}' FROM devices;
+         INSERT INTO folders (id, project_id, task_id, binding_id, device_id, path, branch, base_ref, access, trust, state,
+             branched_at, created_at)
+           SELECT '{folder}', '{project}', '{task}', '{binding}', id, '{path}', 'althar/task-1', 'main', 'write', 'full', 'ready',
+             '{AT}', '{AT}' FROM devices;",
+        binding = id("repo", 1),
+        project = id("proj", 1),
+        location = id("loc", 1),
+        folder = id("ws", 1),
+        task = id("task", 1),
+        path = repo.display(),
+    ));
+    let mut window = project.open();
+    let steps =
+        json!([{ "key": "implement", "agentId": "claude-code", "model": null, "skipped": false }]);
+    let change =
+        json!({ "planId": id("plan", 1), "steps": steps, "end": "ready", "toward": "release" });
+    let changing = window.ask("ChangePlan", change);
+    until("asked the remote", || asked.exists().then_some(()));
+    assert_eq!(starts(&mut window, 1), Ok(Value::Null));
+    assert_eq!(project.waits(1), 1);
+    std::fs::write(&answers, "").unwrap();
+    assert_eq!(window.answer(&changing), Ok(Value::Null));
+    let kept = "SELECT p.parameters, r.parameters, f.toward FROM task_plans p JOIN runs r ON r.plan_id = p.id
+      JOIN folders f ON f.task_id = p.task_id";
+    let (plan, run, toward): (String, String, String) = store(&project.root)
+        .query_row(kept, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap();
+    assert_eq!((toward.as_str(), &plan), ("release", &run));
+    let plan: Value = serde_json::from_str(&plan).unwrap();
+    assert_eq!(
+        (&plan["steps"][0]["agentId"], &plan["end"]),
+        (&json!("claude-code"), &json!("ready"))
+    );
     window.stop();
 }

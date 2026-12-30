@@ -22,7 +22,7 @@ use super::ahead::Standing;
 use super::heard::{line, show, thread_of};
 use super::holding::Holdable;
 use super::pushed::sent_to;
-use super::records::{Link, Snapshot, links_of};
+use super::records::{Link, Snapshot, links_of, seen_of};
 use super::turns::Listening;
 use crate::conflicts::base_only::only_base;
 use crate::failed::{Failed, PushRefused};
@@ -153,6 +153,38 @@ fn beneath<'a>(changes: &'a [Row], of: &'a Row) -> Vec<&'a Row> {
     under
 }
 
+/// A folder whose last change's pull request is open, but not followed any more, nor another it has: where it is, that pull
+/// request as it was last heard, and the commit Althar last pushed there. None where it was moved onto a fresh branch since,
+/// as one that works toward another branch is: it has left that one, and its next opens.
+fn let_go_of(
+    connection: &Connection,
+    task_id: &str,
+    folder_id: &str,
+) -> Result<Option<(PathBuf, Snapshot, Option<String>)>, ReadError> {
+    let its: Option<(String, String, String)> = first(
+        connection,
+        "SELECT w.path, w.project_id, c.pull_request_url, l.listening = 1 OR EXISTS (
+            SELECT 1 FROM repository_changes o JOIN external_links f ON f.task_id = w.task_id AND f.kind = 'change'
+              AND f.url = o.pull_request_url WHERE o.folder_id = w.id AND f.listening = 1 AND f.state = 'open') AS followed
+          FROM folders w JOIN repository_changes c ON c.folder_id = w.id
+          JOIN external_links l ON l.task_id = w.task_id AND l.kind = 'change' AND l.url = c.pull_request_url
+          WHERE w.id = ?1 AND w.task_id = ?2 AND c.branch = w.branch ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1",
+        [folder_id, task_id],
+        |row| {
+            let followed: bool = row.get(3)?;
+            Ok((!followed).then_some((row.get(0)?, row.get(1)?, row.get(2)?)))
+        },
+    )?
+    .flatten();
+    let Some((path, project, url)) = its else {
+        return Ok(None);
+    };
+    let mut seen = seen_of(connection, task_id)?;
+    seen.retain(|seen| seen.is_open() && seen.url() == url);
+    let sent = sent_to(connection, &project, &url)?;
+    Ok(seen.pop().map(|seen| (path.into(), seen, sent)))
+}
+
 /// A folder let go of, or held on.
 struct Hold {
     id: String,
@@ -198,15 +230,46 @@ impl Listening {
         Ok((ahead.head, ahead.standing))
     }
 
-    /// How many commits wait on the branches of the task's open pull requests.
-    pub(super) async fn waits_on_open(&self, task_id: &str) -> Result<u64, Failed> {
+    /// How many commits wait on the branches of the task's open pull requests, of those at `urls` where given.
+    pub(super) async fn waits_on_open(
+        &self,
+        task_id: &str,
+        urls: Option<&[String]>,
+    ) -> Result<u64, Failed> {
         let mut waits = 0;
         for open in self.open_here(task_id).await? {
+            if urls.is_some_and(|urls| !urls.iter().any(|url| url == open.seen.url())) {
+                continue;
+            }
             if let Standing::Ahead { count, .. } = self.standing_of(&open).await?.1 {
                 waits += count;
             }
         }
         Ok(waits)
+    }
+
+    /// Whether commits wait here for the pull requests at `urls`, or for Ship in the folders they come from.
+    pub(super) async fn waits_there(
+        &self,
+        task_id: &str,
+        urls: &[String],
+        folders: &[String],
+    ) -> Result<bool, Failed> {
+        if self.waits_on_open(task_id, Some(urls)).await? > 0 {
+            return Ok(true);
+        }
+        let held = self.held_of(task_id).await?;
+        Ok(held.iter().any(|held| folders.contains(held)))
+    }
+
+    /// The task's folders here held for Ship.
+    async fn held_of(&self, task_id: &str) -> Result<Vec<String>, Failed> {
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let read = self.read(move |connection| {
+            let held = "SELECT id FROM folders WHERE task_id = ?1 AND device_id = ?2 AND held_at IS NOT NULL";
+            rows(connection, held, [task, device], |row| row.get(0))
+        });
+        Ok(read.await?)
     }
 
     /// The commit accepted for a Ship as it is on its branch now: it, or what crediting made of it, and nothing else.
@@ -227,21 +290,39 @@ impl Listening {
     }
 
     /// Sends the task's open pull requests what waits for them, each its branch up to the commit shipped, past the hold: what
-    /// went where.
+    /// went where. Where one can't take what was shipped, nothing goes up and it says why.
     pub(super) async fn ship_to_open(
         &self,
         task_id: &str,
         sending: Sending<'_>,
     ) -> Result<Vec<Went>, Failed> {
-        let (git, mut went) = (&self.git, Vec::new());
+        self.all_followed(task_id, sending).await?;
+        let (git, mut goes, mut went) = (&self.git, Vec::new(), Vec::new());
         for open in self.open_here(task_id).await? {
             let Some(pinned) = sending.head_of(&open.folder.id) else {
                 continue;
             };
-            let Standing::Ahead { from, .. } = self.standing_of(&open).await?.1 else {
-                continue;
-            };
             let path = open.folder.path.as_path();
+            let from = match self.standing_of(&open).await?.1 {
+                Standing::Ahead { from, .. } => from,
+                standing => {
+                    // On it already, by an earlier try or from elsewhere, whatever its branch here has become since.
+                    let there = [open.sent.as_deref(), open.seen.head_sha()];
+                    if self.is_there(path, pinned, &there).await {
+                        continue;
+                    }
+                    let name = open.seen.name();
+                    let why = match standing {
+                        Standing::Rewritten => format!(
+                            "Nothing went up: {name} has commits this branch no longer does, as after an amend or a rebase. Replace them from its card, or have the lead bring them in, then ship again."
+                        ),
+                        _ => format!(
+                            "Nothing went up: Althar can’t tell what {name} has. Bring its commits in here, then ship again."
+                        ),
+                    };
+                    return Err(Failed::Refused(why.into()));
+                }
+            };
             let head = self.accepted(path, &open.folder.branch, pinned).await?;
             // Sent already, by an earlier try or from elsewhere: a retry never replaces it with a later head here.
             if git.is_under(path, &head, &from).await {
@@ -252,9 +333,11 @@ impl Listening {
                 return Err(ErrorCode::ChangedSinceSeen { what }.into());
             }
             let count = git.count_between(path, &from, &head).await?;
-            if count == 0 {
-                continue;
+            if count > 0 {
+                goes.push((open, head, count));
             }
+        }
+        for (open, head, count) in goes {
             self.push_shipped(task_id, &head, open.seen.url()).await?;
             let folder = open.folder.id.clone();
             let name = self.read(move |connection| {
@@ -271,6 +354,42 @@ impl Listening {
             });
         }
         Ok(went)
+    }
+
+    /// Whether a pull request has the commit shipped, or what crediting made of it: `there`, what is known to be on it.
+    async fn is_there(&self, path: &Path, pinned: &str, there: &[Option<&str>]) -> bool {
+        for head in self.memory.as_credited(pinned).await {
+            for on in there.iter().flatten() {
+                if self.git.is_under(path, &head, on).await {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Refuses a Ship of work whose pull request is open but not followed any more: nothing of it would go anywhere.
+    async fn all_followed(&self, task_id: &str, sending: Sending<'_>) -> Result<(), Failed> {
+        for (folder, _) in sending.heads {
+            let Some(pinned) = sending.head_of(folder) else {
+                continue;
+            };
+            let (task, folder) = (task_id.to_owned(), folder.clone());
+            let read = self.read(move |connection| let_go_of(connection, &task, &folder));
+            let Some((path, seen, sent)) = read.await? else {
+                continue;
+            };
+            let there = [sent.as_deref(), seen.head_sha()];
+            if !path.exists() || self.is_there(&path, pinned, &there).await {
+                continue;
+            }
+            let name = seen.name();
+            let why = format!(
+                "Nothing went up: the task doesn’t follow {name} any more. Attach it again, then ship again."
+            );
+            return Err(Failed::Refused(why.into()));
+        }
+        Ok(())
     }
 
     /// Lets go of what held the task's worktrees for Ship, up to what was shipped: what was committed since waits on, held from
@@ -409,13 +528,7 @@ impl Listening {
             waits = true;
         }
         // A hold on a worktree with no open pull request waits for a new one: that is the task's, as it always was.
-        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
-        let held: Vec<String> = self
-            .read(move |connection| {
-                let held = "SELECT id FROM folders WHERE task_id = ?1 AND device_id = ?2 AND held_at IS NOT NULL";
-                rows(connection, held, [task, device], |row| row.get(0))
-            })
-            .await?;
+        let held = self.held_of(task_id).await?;
         Ok(waits && held.iter().all(|held| measured.contains(held)))
     }
 
@@ -439,6 +552,8 @@ impl Listening {
         for open in &open {
             let (head, standing) = self.standing_of(open).await?;
             let brings = match &standing {
+                // One with nothing waiting is let be, beside one with a merge of its base.
+                Standing::Ahead { count: 0, .. } => true,
                 Standing::Ahead { from, .. } => {
                     self.brings_base(&folders, open, (from, &head)).await
                 }
