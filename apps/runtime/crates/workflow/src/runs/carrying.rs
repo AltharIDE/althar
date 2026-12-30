@@ -22,12 +22,6 @@ use super::service::Inner;
 use super::steps::is_open;
 use super::stuck_info::{StepKind, StuckInfo};
 
-/// What stands in the way of carrying a step no lead is on.
-const REVIEWS: &str = "carrying a review on";
-const ENDS: &str = "carrying a run's own publishing on";
-const SETTLES: &str = "settling what a review found";
-const ROUNDS: &str = "giving up a round of work after its plan";
-
 /// What the person says of a step that needs them, or Althar for them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepAnswer {
@@ -156,12 +150,14 @@ pub(super) fn not_carried(
     run: &Run,
     step: StepKind,
     gives_up: bool,
-) -> Result<Option<&'static str>, ReadError> {
+) -> Result<Option<ActError>, ReadError> {
     Ok(match (step, gives_up) {
-        (StepKind::Review, _) => Some(REVIEWS),
-        (StepKind::Publish, _) => Some(ENDS),
-        (StepKind::Implement, true) if is_round(connection, run)? => Some(ROUNDS),
-        (StepKind::Settle, false) => Some(SETTLES),
+        (StepKind::Review, _) => Some(ActError::owed("carrying a review on")),
+        (StepKind::Publish, _) => Some(ActError::owed("carrying a run's own publishing on")),
+        (StepKind::Implement, true) if is_round(connection, run)? => {
+            Some(ActError::owed("giving up a round of work after its plan"))
+        }
+        (StepKind::Settle, false) => Some(ActError::owed("settling what a review found")),
         _ => None,
     })
 }
@@ -301,7 +297,7 @@ impl Inner {
         let gives_up = carrying.answer == StepAnswer::Abandon;
         let owed = self.read(move |connection| not_carried(connection, &of, step, gives_up));
         if let Some(owed) = owed.await? {
-            return Err(ActError::owed(owed).into());
+            return Err(owed.into());
         }
         if gives_up {
             return Ok(self.gives_up(run, attempt_id, &carrying.envelope).await?);

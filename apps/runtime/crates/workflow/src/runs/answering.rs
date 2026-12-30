@@ -129,7 +129,7 @@ fn answers(
         if let Some(run) = &run {
             let gives_up = *said == StuckSaid::Goes(StepAnswer::Abandon);
             if let Some(owed) = not_carried(connection, run, call.info.step(), gives_up)? {
-                return Err(ActError::owed(owed));
+                return Err(owed);
             }
         }
         Ok::<_, ActError>(run)
