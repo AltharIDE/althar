@@ -104,19 +104,29 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
   return { named: (text) => through(text, made), ordered: (text) => through(text, (_, kind) => `${kind}#`) }
 }
 
+/** What `GetLoad` says of the computer and of each piece of work on it that is the moment's: whose work it is stays. */
+const LOAD = new Set(['cpu', 'memory', 'memoryUsed', 'swap', 'althar', 'history'])
+
 /**
  * Whether a field of an answer isn't compared but for being there: its place in that order, how the computer's disk
- * stands, or when a repository a call itself made or worked in was last worked on, which is the disk's own time. One the
- * scenario made is dated on the minute (`workedOn`, process/home.ts), and compared.
+ * stands or how hard it works, or when a repository a call itself made or worked in was last worked on, which is the
+ * disk's own time. One the scenario made is dated on the minute (`workedOn`, process/home.ts), and compared.
  */
-export const isApart = (field: string, value: unknown) =>
-  isOrder(field, value) || field === 'disk' || (field === 'worked' && Number(value) % 60_000 !== 0)
+export const isApart = (field: string, value: unknown, of: object) =>
+  isOrder(field, value) ||
+  field === 'disk' ||
+  (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
+  (field === 'worked' && Number(value) % 60_000 !== 0)
 
 type Fields = (value: object) => ReadonlyArray<[string, unknown]>
 
 const said =
   (fields: Fields) =>
-  (value: unknown, text: (text: string) => string, apart: (field: string, value: unknown) => boolean = () => false): unknown => {
+  (
+    value: unknown,
+    text: (text: string) => string,
+    apart: (field: string, value: unknown, of: object) => boolean = () => false,
+  ): unknown => {
     const each = (one: unknown): unknown => {
       if (typeof one === 'string') return text(one)
       if (one instanceof Uint8Array) return Buffer.from(one).toString('hex')
@@ -124,7 +134,7 @@ const said =
       if (typeof one === 'object' && one !== null)
         return Object.fromEntries(
           fields(one).flatMap(([field, held]) =>
-            held === undefined ? [] : [[text(field), held !== null && apart(field, held) ? `<${field}>` : each(held)]],
+            held === undefined ? [] : [[text(field), held !== null && apart(field, held, one) ? `<${field}>` : each(held)]],
           ),
         )
       return one

@@ -9,6 +9,7 @@ mod done;
 pub(crate) mod letting_go;
 mod reopening;
 mod shelves;
+mod written_to;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -34,6 +35,7 @@ use althar_rt_store::{ActError, Instance, Lane, ReadError};
 
 use crate::tasks::see;
 use letting_go::{LettingGo, Why, release_holds};
+pub(crate) use shelves::shelve;
 
 /// What a task's course is steered with.
 pub struct Parts {

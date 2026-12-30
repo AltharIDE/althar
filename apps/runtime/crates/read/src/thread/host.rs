@@ -2,10 +2,10 @@
 //! `endFor`, packages/runtime/src/workflow/changes/changes.ts), with the route its next Ship takes from it
 //! (`taskShipRoute`, workflow/runs/shipRoute.ts).
 
-use althar_record::rusqlite::Connection;
 use althar_rt_place::host_places::{Host, connections};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::ship::{self, Route, approval_short, planned_of};
@@ -17,7 +17,7 @@ use crate::standing::facts::Facts;
 const SHIP_ROUTE: &str = "ship_route";
 
 /// The hosts of a project's repositories, or of those a task changes, the first first: none for each on none Althar knows.
-fn hosts_for(
+pub fn hosts_for(
     facts: &Facts<'_>,
     project_id: &str,
     task_id: Option<&str>,

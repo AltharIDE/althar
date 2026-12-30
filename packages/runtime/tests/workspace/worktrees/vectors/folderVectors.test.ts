@@ -432,6 +432,16 @@ const CHANGES: Readonly<Record<string, Case>> = {
     ],
     calls: [...[1, 2, 3, 4].map((page) => diff([placed()], { paths: ['client.ts'], page })), diff([placed()], { paths: ['bundle.js'] })],
   },
+  'a change of long lines': {
+    steps: [
+      ...started(REPO, TASK),
+      ['keep', 'start', REPO, 'HEAD'],
+      // As long as is shown; one more; and one whose cut falls within a character, all with the plus before them.
+      ['write', `${TASK}/a.txt`, `${'a'.repeat(1_999)}\n${'b'.repeat(2_000)}\n${'c'.repeat(1_998)}😀 and on\n`],
+      ['write', `${TASK}/b.txt`, `${'ü'.repeat(998)}\n`.repeat(40)],
+    ],
+    calls: [1, 2, 3].map((page) => diff([placed()], { page })),
+  },
   'more files than are listed': {
     steps: [
       ...started(REPO, TASK),

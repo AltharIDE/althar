@@ -11,6 +11,7 @@
 
 mod adopting;
 mod checking;
+pub mod connectivity;
 mod errors;
 pub mod fetches;
 mod guarded;
@@ -24,6 +25,7 @@ mod places;
 mod reaching;
 mod rows;
 mod saving;
+pub mod services;
 mod sign_ins;
 mod unfurling;
 

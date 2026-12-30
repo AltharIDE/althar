@@ -33,7 +33,7 @@ use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
 use althar_rt_sessions::sessions::here::Here;
-use althar_rt_sessions::sessions::ports::{Alone, FoldersReady, Times};
+use althar_rt_sessions::sessions::ports::{FoldersReady, Times};
 use althar_rt_sessions::sessions::{self, Sessions};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
 use althar_rt_sessions::turns::undo::TurnUndo;
@@ -41,13 +41,15 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::reserve::{Reserve, TRY_EVERY};
 use althar_rt_store::{ActError, Artifacts, Failures, Lane, Launch, Live, ReadError, Reads};
+use althar_rt_workflow::busy::Busy;
 use althar_rules::system::Machine;
 use althar_tools::server::ToolServer;
 use futures_util::future::BoxFuture;
 
+use crate::around::Around;
 use crate::environment::Environment;
 use crate::outfit::Own;
-use crate::running::Coordinators;
+use crate::running::Leading;
 
 /// What the sessions share with the rest of the runtime.
 pub struct Shared {
@@ -68,6 +70,8 @@ pub struct Shared {
     pub folders: Arc<Folders>,
     pub grants: Grants,
     pub tools: Arc<ToolServer>,
+    /// The places their turns take.
+    pub busy: Busy,
     /// What the services made before them have them by.
     pub later: Later,
 }
@@ -94,6 +98,22 @@ impl SignIns for Signed {
     }
 }
 
+/// The agents by name, each with the models it offers.
+pub async fn named_models(agents: &AgentServices) -> Result<ModelNames, ActError> {
+    let mut offered = agents.models.catalog().await?;
+    let named = agents.base.agents.all().into_iter().map(|agent| {
+        let its = offered.iter_mut().find(|one| one.agent_id == agent.id);
+        let models = its.map(|its| std::mem::take(&mut its.models));
+        let models = models.unwrap_or_default().into_iter();
+        AgentModels {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+            models: models.map(|model| (model.id, model.name)).collect(),
+        }
+    });
+    Ok(ModelNames(named.collect()))
+}
+
 /// What a brief needs beside the record.
 struct Needs {
     later: Later,
@@ -108,18 +128,8 @@ impl BriefNeeds for Needs {
 
     fn models(&self) -> BoxFuture<'_, Result<ModelNames, String>> {
         Box::pin(async move {
-            let offered = self.agents.models.catalog().await;
-            let offered = offered.map_err(|error| error.to_string())?;
-            let named = offered.into_iter().map(|one| {
-                let agent = self.agents.base.agents.find(&one.agent_id);
-                let models = one.models.into_iter();
-                AgentModels {
-                    name: agent.map_or_else(|| one.agent_id.clone(), |agent| agent.name.clone()),
-                    id: one.agent_id,
-                    models: models.map(|model| (model.id, model.name)).collect(),
-                }
-            });
-            Ok(ModelNames(named.collect()))
+            let named = named_models(&self.agents).await;
+            named.map_err(|error| error.to_string())
         })
     }
 
@@ -213,6 +223,7 @@ pub async fn open(
         grants,
         tools,
         later,
+        busy,
     } = shared;
     let instance = launch.instance.clone();
     let device_id = instance.device_id.clone();
@@ -240,7 +251,7 @@ pub async fn open(
         setups,
         system_id: instance.system_id.clone(),
     };
-    let coordinators = Coordinators(reads.clone());
+    let leading = Leading(reads.clone());
     let own = Own {
         tools: agents.tools.clone(),
         reads: reads.clone(),
@@ -276,8 +287,8 @@ pub async fn open(
         agents: Arc::new(Here::new(agents)),
         outfit: Arc::new(own),
         folders: Arc::new(ready),
-        may_run: Arc::new(coordinators),
-        around: Arc::new(Alone),
+        may_run: Arc::new(leading),
+        around: Arc::new(Around(busy)),
         undo: TurnUndo::over(checkpoints, background.clone(), Arc::new(scope.child())),
         files: SentFiles {
             reads: reads.clone(),

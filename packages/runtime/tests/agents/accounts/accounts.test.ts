@@ -21,6 +21,7 @@ import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { Sessions } from '../../../src/sessions/sessions'
 import { Secrets } from '../../../src/connections/secrets'
 import { anyOf, latestRefusals, SignIns } from '../../../src/agents/accounts/signIns'
 import { usableModels } from '../../../src/agents/models/usableModels'
@@ -718,6 +719,33 @@ describe('accounts', () => {
       assert.isTrue((yield* limits.outAccount(usual?.id ?? ''))._tag === 'Some')
       // Nor is Codex free there to take other work over.
       assert.strictEqual(yield* limits.free({ besides: ['claude-code', 'opencode'], projectId: ran.projectId }), undefined)
+    }).pipe(Effect.provide(withAccounts({ 'codex@usual': { outOfUsage: { until: back } } })))
+  })
+
+  it.live('go on with the agent’s next account at the effort picked for the model', () => {
+    const back = Date.now() + 60 * 60 * 1000
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projects = yield* Projects
+      yield* (yield* Accounts).add({ agentId: 'codex', name: 'work', folder: folder('work') })
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      yield* (yield* Policies).setAccounts(project.projectId, { rotate: true }, (yield* Instance).personId)
+      const envelope = yield* Runtime.envelope('task.create', {})
+      const { threadId } = yield* projects.createTask({ envelope, projectId: project.projectId, title: 'Retry the checkout' })
+      yield* (yield* Sessions).start({ threadId, agentId: 'codex', model: 'large', effort: 'high' })
+      const ran = yield* until(
+        sql<{ accountId: string; model: string; effort: string; state: string }>`
+          SELECT account_id, model, effort, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY rowid`,
+        (rows) => rows.length === 2 && rows[1]?.state === 'active',
+      )
+      assert.notStrictEqual(ran[0]?.accountId, ran[1]?.accountId)
+      assert.deepStrictEqual(
+        ran.map(({ model, effort }) => [model, effort]),
+        [
+          ['large', 'high'],
+          ['large', 'high'],
+        ],
+      )
     }).pipe(Effect.provide(withAccounts({ 'codex@usual': { outOfUsage: { until: back } } })))
   })
 

@@ -78,5 +78,5 @@ LEFT JOIN task_plans p ON p.id = (
   SELECT id FROM task_plans
   WHERE task_id = k.id AND (state IN ('proposed', 'accepted') OR (k.state = 'abandoned' AND state = 'declined'))
   ORDER BY state IN ('proposed', 'accepted') DESC, proposed_at DESC LIMIT 1)
-LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
+LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
 WHERE k.id = ?1

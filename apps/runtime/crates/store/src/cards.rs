@@ -3,6 +3,7 @@
 //! again.
 
 use althar_domain::AggregateType;
+use althar_record::ledger::Table;
 use althar_record::{Change, Fact, Writing, fields, set};
 
 use crate::acts::ActError;
@@ -32,6 +33,25 @@ pub fn touch_card(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> 
         project_id: Some(&project_id),
         aggregate_type: AggregateType::ThreadItem,
         aggregate_id: &id,
+        revision,
+    })?;
+    Ok(())
+}
+
+/// Tells watching clients to read a project again, its coordinator's screen with it, though nothing of its record changed.
+pub fn touch_project(writing: &Writing<'_>, project_id: &str) -> Result<(), ActError> {
+    let before: Option<i64> = writing.read::<_, ActError>(|connection| {
+        let sql = "SELECT revision FROM projects WHERE id = ?1";
+        Ok(first(connection, sql, [project_id], |row| row.get(0))?)
+    })?;
+    let Some(before) = before else {
+        return Ok(());
+    };
+    let revision = writing.bump(Table::Projects, project_id, before)?;
+    writing.notify(&Change {
+        project_id: Some(project_id),
+        aggregate_type: AggregateType::Project,
+        aggregate_id: project_id,
         revision,
     })?;
     Ok(())

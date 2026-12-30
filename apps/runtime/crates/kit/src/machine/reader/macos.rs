@@ -30,7 +30,7 @@ pub(super) fn list() -> Option<Listing> {
                 parent: info.pbi_ppid,
                 cpu: ticks / denom * numer / 1_000_000,
                 memory: usage.ri_phys_footprint,
-                started: Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec),
+                started: Some(started_in(&info)),
             },
         );
     }
@@ -40,6 +40,16 @@ pub(super) fn list() -> Option<Listing> {
     })
 }
 
+/// When the process started, in microseconds since the epoch.
+pub(super) fn start_of(pid: u32) -> Option<u64> {
+    let info = bsd_info(libc::pid_t::try_from(pid).ok()?)?;
+    Some(started_in(&info))
+}
+
+fn started_in(info: &libc::proc_bsdinfo) -> u64 {
+    info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+}
+
 /// When the process started, in whole seconds, as `ps -o lstart=` says it.
 pub(super) fn started_at(pid: u32) -> Option<String> {
     let info = bsd_info(libc::pid_t::try_from(pid).ok()?)?;
@@ -47,6 +57,12 @@ pub(super) fn started_at(pid: u32) -> Option<String> {
         .ok()?
         .checked_mul(1000)?;
     Some(iso_of_millis(millis))
+}
+
+/// Every process there is now, by pid.
+pub(super) fn pids() -> Vec<u32> {
+    let pids = all_pids().unwrap_or_default().into_iter();
+    pids.filter_map(|pid| u32::try_from(pid).ok()).collect()
 }
 
 fn all_pids() -> Option<Vec<libc::pid_t>> {

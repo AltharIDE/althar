@@ -1,13 +1,15 @@
-//! A thread as its screen opens on it (packages/runtime/src/read/queries/thread.ts).
+//! A thread, a task's or a project's coordinator's, as its screen opens on it (packages/runtime/src/read/queries/thread.ts).
 
 mod call;
 mod checks_went;
+pub mod commands;
+mod coordinator;
 mod course;
 pub mod gallery;
 mod graph;
 mod head;
 pub mod held;
-mod host;
+pub(crate) mod host;
 mod lines;
 mod links;
 pub mod page;
@@ -23,5 +25,6 @@ pub mod spending;
 #[cfg(test)]
 mod vectors;
 
+pub use coordinator::coordinator;
 pub use host::{end_of, route_of};
 pub use snapshot::{Beside, Opened, thread};

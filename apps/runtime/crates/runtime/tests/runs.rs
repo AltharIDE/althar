@@ -470,3 +470,70 @@ fn each_screen_hears_of_the_terminals_as_they_open_and_close() {
     });
     window.stop();
 }
+
+/// Someone else's pull request, reviewed by a task whose copy of it the person trusted, with a server of the task's running.
+fn trusts(project: &Project) {
+    let snapshot = json!({
+        "repository": ["kestrel", "api"], "number": 9, "url": "https://github.test/kestrel/api/pull/9", "title": "Round up",
+        "author": "sam", "member": false, "fork": ["sam", "api"], "outside": true, "head": "9".repeat(40), "base": "main",
+        "baseCommit": "8".repeat(40), "additions": 1, "deletions": 0, "changedFiles": 1,
+        "words": { "noun": "pull request", "short": "PR", "prefix": "#" },
+    });
+    let folder = "INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, reviewing, trust, state, created_at)";
+    let rows = format!(
+        "INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at)
+           VALUES ('{task}', '{proj}', 'Review it', 'review-it', 'open', '{act}', '{AT}');
+         INSERT INTO threads (id, project_id, kind, task_id, created_at) VALUES ('thr_{twos}', '{proj}', 'task', '{task}', '{AT}');
+         INSERT INTO connections (id, device_id, product, web_url, api_url, account_id, account_login, auth, credential_ref, state, created_at, updated_at)
+           VALUES ('{conn}', '{dev}', 'github', 'https://github.test', 'https://github.test/api', '5', 'you', 'token', 'gone', 'reauth_required', '{AT}', '{AT}');
+         INSERT INTO external_links (id, project_id, task_id, connection_id, product, kind, external_id, ref, key, url, snapshot, created_at, updated_at)
+           VALUES ('{link}', '{proj}', '{task}', '{conn}', 'github', 'review', '9', 'kestrel/api#9', '#9', 'https://github.test/kestrel/api/pull/9',
+             '{snapshot}', '{AT}', '{AT}');
+         {folder} VALUES ('{copy}', '{proj}', '{task}', '{repo}', '{dev}', 'read', '{at}', 'main', 'round-up', 'the pull request', 'full', 'ready', '{AT}');
+         {folder} VALUES ('ws_{twos}', '{proj}', '{task}', '{repo}', '{dev}', 'write', '{at}', 'main', 'main', NULL, NULL, 'ready', '{AT}');",
+        task = ones("task"),
+        proj = ones("proj"),
+        act = ones("act"),
+        dev = ones("dev"),
+        repo = ones("repo"),
+        conn = ones("conn"),
+        link = ones("xlink"),
+        copy = ones("ws"),
+        twos = "2".repeat(32),
+        at = project.root.join("repo").display(),
+    );
+    store(&project.root).execute_batch(&rows).unwrap();
+}
+
+#[test]
+fn a_reviewed_pull_request_the_person_stops_running_leaves_nothing_of_it_and_is_read_only_again() {
+    let project = Project::running(STUBBORN);
+    trusts(&project);
+    let mut window = project.open();
+    let run = json!({ "projectId": ones("proj"), "taskId": ones("task"), "threadId": null });
+    window.call("RunProject", run).unwrap();
+    let (own, child) = (project.pid("own"), project.pid("child"));
+    let said = window.call("StopRunning", json!({ "taskId": ones("task") }));
+    let words = "Stopped running PR #9: its copy is read only again, and its lead reads it only.";
+    assert_eq!(said, Ok(words.into()));
+    assert!(!runs(own) && !runs(child));
+    let kept = store(&project.root);
+    let one = |sql: &str| kept.query_row(sql, [], |row| row.get::<_, Option<String>>(0));
+    let trust = one("SELECT trust FROM folders WHERE access = 'read'");
+    assert_eq!(trust, Ok(None));
+    let copy = one(&format!(
+        "SELECT aggregate_type FROM change_log WHERE aggregate_id = '{}'",
+        ones("ws")
+    ));
+    assert_eq!(copy, Ok(Some("folder".to_owned())));
+    let told =
+        one("SELECT json_extract(content, '$.title') FROM thread_items WHERE kind = 'notice'");
+    assert_eq!(told, Ok(Some(words.to_owned())));
+    // Pressed again, there is nothing of it to stop.
+    let again = window.call("StopRunning", json!({ "taskId": ones("task") }));
+    assert_eq!(
+        again,
+        Ok("PR #9 doesn’t run: its lead reads it only.".into())
+    );
+    window.stop();
+}

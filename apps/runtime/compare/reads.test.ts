@@ -284,7 +284,7 @@ describe('a call not served yet', () => {
         Effect.map(Effect.flip(asked), (error) => {
           assert.include(error as object, { _tag: 'ApiError', reason: 'NotYetServed', detail: call })
         })
-      assert.includeMembers([...calls], ['GetMachine', 'GetWorkers', 'StartTask', 'WatchAttention'])
+      assert.includeMembers([...calls], ['GetMachine', 'GetWorkers', 'WatchAttention'])
       yield* refused('GetMachine', rs.GetMachine({}))
       yield* refused('GetWorkers', rs.GetWorkers({}))
       yield* refused('WatchAttention', Stream.runDrain(rs.WatchAttention({})))

@@ -59,6 +59,20 @@ impl Running {
     }
 }
 
+impl Running {
+    /// The goal's own turn by its id, for a stop of it, where it is the one running.
+    pub(super) fn goal_turn_to_stop(&self, turn_id: &str) -> Option<Stopping> {
+        let mut now = self.now();
+        let turn = now.turn.as_mut();
+        let turn = turn.filter(|turn| turn.goal_round && turn.id == turn_id)?;
+        turn.stop_asked = true;
+        Some(Stopping {
+            turn_id: turn.id.clone(),
+            prompt_sent: turn.prompt_sent.clone(),
+        })
+    }
+}
+
 impl Core {
     /// Stops the turn running on a thread, if one is. In the background, whoever asks doesn't wait for its agent.
     pub(super) async fn interrupt(
@@ -67,12 +81,19 @@ impl Core {
         by: Option<TurnStopper>,
         background: bool,
     ) -> Result<(), ActError> {
-        let running = self.on(thread_id).ok_or(ErrorCode::NoSession)?;
+        let running = self.on(thread_id);
         // Who stops a turn running, before anything is waited for: a stop asked meanwhile isn't the first.
-        if let Some(turn) = running.now().turn.as_mut() {
+        if let Some(running) = &running
+            && let Some(turn) = running.now().turn.as_mut()
+        {
             turn.stopped_by = turn.stopped_by.or(by);
         }
         let after = Some(self.said_until(thread_id).await);
+        // The person's stop of a turn is one of the goal it works toward too, whose next turn would go on with it.
+        if by == Some(TurnStopper::Person) {
+            self.pauses_goal(thread_id).await;
+        }
+        let running = running.ok_or(ErrorCode::NoSession)?;
         let Some(stopping) = running.turn_to_stop(by, after) else {
             return Ok(());
         };

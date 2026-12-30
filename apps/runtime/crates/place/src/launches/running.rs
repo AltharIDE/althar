@@ -208,10 +208,13 @@ impl Launches {
         let started_at = self.recorded_running(&asked.id, &owned).await;
         let started_at = started_at.map_err(|error| with_id(error.into()))?;
         let Some((stdin, stdout)) = owned.take_stdio() else {
-            return Err(with_id(ActError::owed("a run with no output")));
+            return Err(with_id(
+                ReadError::unreadable("a run", "it was started with no output").into(),
+            ));
         };
         let launch = Arc::new(Launch {
             id: asked.id,
+            pid: owned.pid,
             project_id: asked.project_id,
             task_id: asked.task_id,
             runnable_id: asked.kept.id,

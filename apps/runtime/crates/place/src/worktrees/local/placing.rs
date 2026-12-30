@@ -95,7 +95,8 @@ enum Looked {
 }
 
 impl Local {
-    /// Places a task where its plan says (ADR-091). A worktree: a planned Local folder becomes one now. Local: a worktree
+    /// Places a task where its plan says (ADR-091). A worktree: a planned Local folder becomes one now, and a checkout it took
+    /// already, moved to a worktree while it waited to start, is left for one, or waited for where git won't switch it. Local: a worktree
     /// made with its draft goes, and it takes each of its repositories' checkouts, unless another task holds one (a settled
     /// one only until all of it has stopped), or one has changes not committed or is on a branch of the person's own, which
     /// the person is asked about, one repository at a time, or answered for that checkout as it still is (`consents`).
@@ -119,6 +120,9 @@ impl Local {
     }
 
     async fn in_worktrees(&self, task_id: &str) -> Result<Placed, ActError> {
+        if let Some(waits) = self.leaving(task_id).await? {
+            return Ok(waits);
+        }
         for spot in self.spots(task_id).await? {
             match (spot.kind, spot.state.as_str()) {
                 (Kind::Checkout, "preparing") => self.to_worktree(&spot).await?,

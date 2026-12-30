@@ -14,6 +14,7 @@ mod devices;
 pub mod errors;
 mod folders;
 mod git_words;
+mod goals;
 mod held;
 mod home;
 mod keeps;
@@ -21,6 +22,7 @@ mod launches;
 mod live_lane;
 mod marks;
 mod models;
+mod places;
 mod plans;
 mod presets;
 mod previews;
@@ -36,12 +38,14 @@ mod session_words;
 mod sessions;
 mod settings;
 mod skills;
+mod starting;
 mod task_folders;
 mod tasks;
 mod terminals;
 mod threads;
 mod tool_words;
 mod tools;
+mod work_words;
 mod workspace;
 
 use std::path::PathBuf;
@@ -66,13 +70,16 @@ use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
+use althar_rt_read::load::MachineLoad;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
+use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
+use althar_rt_workflow::plans::Plans;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
 use futures_util::future::BoxFuture;
@@ -129,6 +136,10 @@ pub struct Services {
     pub projects: Projects,
     /// What makes the projects' tasks, each with its worktrees.
     pub tasks: Tasks,
+    /// The places agents take on this computer, and what waits for them.
+    pub busy: Busy,
+    /// The tasks' plans, until each begins.
+    pub plans: Plans,
     /// Where the tasks work, as it changes, and with it their course as the person steers it.
     pub checkouts: Checkouts,
     /// The tasks' folders, as they come back to be opened.
@@ -149,6 +160,8 @@ pub struct Services {
     pub going: Arc<dyn Going>,
     /// What the person runs of their projects, as it goes on.
     pub launches: Launches,
+    /// How hard this computer works, and Althar's part of it.
+    pub load: MachineLoad,
     /// The person's own terminals.
     pub terminals: Terminals,
     /// The connections windows keep open to what runs on workers serve.

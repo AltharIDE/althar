@@ -1,6 +1,7 @@
 //! Another task's change as a lead is told it (packages/runtime/src/workspace/worktrees/otherTasks.ts): the files it
 //! touches in a few words, and `read_task_diff`'s answer.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -14,8 +15,12 @@ use super::new_files::{NewFile, READ_AT_MOST, new_file};
 use super::other_tasks::{FromBranch, Nothing, ReadFrom, RepositoryChange, TaskChange, shown_path};
 use super::{on_disk, split};
 
-/// How many lines of a diff a page holds: a few thousand words, what an agent reads in one go.
-pub const PAGE_LINES: usize = 600;
+/// How many lines of a diff a page holds at most: a few thousand words, what an agent reads in one go.
+const PAGE_LINES: usize = 600;
+/// How many characters a page holds at most, where its lines are long, as `read_thread`'s.
+const PAGE_CHARACTERS: usize = 30_000;
+/// How much of one line is shown: a minified bundle is one line of megabytes.
+const LINE_SHOWN: usize = 2_000;
 /// How many files the list names before it says how many more.
 const FILES_LISTED: usize = 200;
 /// How many files a few words name.
@@ -198,6 +203,7 @@ async fn diff_text(
         let (folder, path, prefix) = (read.to_owned(), file.path.clone(), prefix.to_owned());
         on_disk(move || new_file_diff(&folder, &path, &prefix))
     });
+    let new: Vec<_> = new.collect();
     let added: Vec<Option<String>> = stream::iter(new).buffered(READ_AT_ONCE).collect().await;
     parts.extend(added.into_iter().flatten());
     parts.retain(|part| !part.is_empty());
@@ -211,6 +217,50 @@ pub struct DiffAsked {
     pub paths: Vec<String>,
     /// Which page of a long diff, from 1.
     pub page: Option<f64>,
+}
+
+/// A line of a diff as a page shows it, and how long it is so: one longer than is shown is cut, never through a character,
+/// and says how much is left out.
+fn shown_line(line: &str) -> (Cow<'_, str>, usize) {
+    let mut end = (0, 0);
+    let mut units = 0;
+    for (at, character) in line.char_indices() {
+        if units <= LINE_SHOWN {
+            end = (at, units);
+        }
+        units += character.len_utf16();
+    }
+    if units <= LINE_SHOWN {
+        return (Cow::Borrowed(line), units);
+    }
+    let (at, shown) = end;
+    let left = units - shown;
+    let cut = format!(
+        "{}… (this line is cut: {left} more characters)",
+        &line[..at]
+    );
+    let length = js::length(&cut);
+    (Cow::Owned(cut), length)
+}
+
+/// A diff's lines by page, each as full as its lines and its characters let it be, and no line left out between two.
+fn pages_of(diff: &str) -> Vec<Vec<Cow<'_, str>>> {
+    let mut pages = Vec::new();
+    let mut page = Vec::new();
+    let mut characters = 0;
+    for whole in diff.split('\n') {
+        let (line, length) = shown_line(whole);
+        // Its line break with it.
+        let taken = length + 1;
+        if page.len() == PAGE_LINES || characters + taken > PAGE_CHARACTERS {
+            pages.push(std::mem::take(&mut page));
+            characters = 0;
+        }
+        page.push(line);
+        characters += taken;
+    }
+    pages.push(page);
+    pages
 }
 
 /// The page asked for, among so many.
@@ -312,25 +362,28 @@ pub async fn diff_words(
             git.untouched(read, work).await?
         }
     });
+    let texts: Vec<_> = texts.collect();
     let mut texts = future::try_join_all(texts).await?;
     texts.retain(|text| !text.is_empty());
     let diff = texts.join("\n");
-    let diff: Vec<&str> = diff.split('\n').collect();
-    let pages = diff.len().div_ceil(PAGE_LINES).max(1);
-    let page = page_of(asked.page, pages);
-    let from = (page - 1) * PAGE_LINES;
-    let to = (from + PAGE_LINES).min(diff.len());
-    lines.push(diff[from..to].join("\n"));
-    if pages > 1 {
-        let on = if page < pages {
+    let pages = pages_of(&diff);
+    let page = page_of(asked.page, pages.len());
+    let (before, on) = pages.split_at(page - 1);
+    let shown = on.first().map_or(&[][..], Vec::as_slice);
+    lines.push(shown.join("\n"));
+    if pages.len() > 1 {
+        let from = before.iter().map(Vec::len).sum::<usize>();
+        let all = pages.iter().map(Vec::len).sum::<usize>();
+        let on = if page < pages.len() {
             format!(" read_task_diff with page {} reads on;", page + 1)
         } else {
             String::new()
         };
         lines.push(format!(
-            "(Page {page} of {pages}: lines {}–{to} of {}.{on} pass paths to read only some files.)",
+            "(Page {page} of {}: lines {}–{} of {all}.{on} pass paths to read only some files.)",
+            pages.len(),
             from + 1,
-            diff.len()
+            from + shown.len(),
         ));
     }
     Ok(lines.join("\n\n"))
@@ -338,7 +391,7 @@ pub async fn diff_words(
 
 #[cfg(test)]
 mod tests {
-    use super::{MEBIBYTE, mebibytes, page_of};
+    use super::{MEBIBYTE, mebibytes, page_of, pages_of};
 
     #[test]
     fn a_size_is_said_as_to_fixed_says_it() {
@@ -347,6 +400,22 @@ mod tests {
         assert_eq!(said(9), "2.3 MiB");
         assert_eq!(said(11), "2.8 MiB");
         assert_eq!(mebibytes(3 * MEBIBYTE - 1), "3.0 MiB");
+    }
+
+    #[test]
+    fn a_page_is_as_full_as_its_lines_and_its_characters_let_it_be() {
+        let pages = |lines: &[String]| -> Vec<usize> {
+            let diff = lines.join("\n");
+            pages_of(&diff).iter().map(Vec::len).collect()
+        };
+        assert_eq!(pages(&[String::new()]), [1]);
+        assert_eq!(pages(&vec!["x".to_owned(); 600]), [600]);
+        assert_eq!(pages(&vec!["x".to_owned(); 1201]), [600, 600, 1]);
+        // Exactly 30,000 characters, their line breaks with them, is a page.
+        assert_eq!(pages(&vec!["ü".repeat(999); 31]), [30, 1]);
+        assert_eq!(pages(&vec!["x".repeat(1_000); 30]), [29, 1]);
+        // A line of megabytes takes what is shown of it.
+        assert_eq!(pages(&vec!["x".repeat(3_000_000); 2]), [2]);
     }
 
     #[test]

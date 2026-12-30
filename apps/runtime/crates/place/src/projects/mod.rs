@@ -22,6 +22,7 @@ pub mod repositories;
 pub mod setting;
 pub mod setup;
 pub mod tasks;
+pub mod towards;
 pub mod vocabulary;
 
 use std::collections::HashMap;

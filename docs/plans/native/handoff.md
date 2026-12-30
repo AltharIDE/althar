@@ -13,7 +13,7 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
   none of it, and no release carries it.
 - **How sure we are.** Its tests pass on macOS, Windows and Linux. No one has yet confirmed the last version on a real Mac, on a real Windows
   computer, or with real accounts from start to end. That is the next thing to do.
-- **What's next.** Try it by hand, land it in two pull requests, release one last Electron version (0.14.0), then the first native one (0.15.0).
+- **What's next.** Try it by hand, land it in three pull requests, release one last Electron version (0.14.0), then the first native one (0.15.0).
 
 ## Where it stands
 
@@ -183,7 +183,8 @@ app where only specs changed since.
 | `claude/runtime-r0-*` | The start of the runtime's rewrite, carried onto this branch on 28 December: safe to delete |
 | `claude/fixes-0.13.1` | One mend of the Electron app that main lacks: a graph's markers take the room their words do (`aca69080a`) |
 
-`land/shared` and `land/native` aren't on GitHub. `node apps/native/scripts/landing.ts HEAD` makes them here in a minute.
+`land/shared`, `land/native` and `land/runtime` aren't on GitHub. `node apps/native/scripts/landing.ts HEAD` makes them here
+in a minute.
 
 ## From here to everyone's computer
 
@@ -192,7 +193,7 @@ app where only specs changed since.
 1. **Try it by hand,** as above. Nothing after this is worth doing on an app its owner hasn't used for a day.
 2. **Cut a branch for Electron's patches first,** so a fix to 0.13 can still go out without the native app's code:
    `gh workflow run cascade.yml -f cut=release/0.13 -f at=v0.13.1`. It isn't cut yet.
-3. **Land it in two pull requests,** `land/shared` (some 620 files, what both apps share) and then `land/native` (some 3,900). Releases stay Electron's after it.
+3. **Land it in three pull requests,** `land/shared` (some 1,100 files, what both apps share), then `land/native` (some 3,900), then `land/runtime` (some 1,900, the runtime in Rust). Releases stay Electron's after them.
 4. **Release 0.14.0, the last Electron version.** It is the bridge: it alone knows how to try the native app unseen, and stay where it can't open. From
    there to 0.15.0, main takes no database migration.
 5. **Release 0.15.0,** the first native one: a pull request that sets `firstNative` in `apps/native/release.json`, the four suites whole on that

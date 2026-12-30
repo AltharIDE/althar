@@ -87,6 +87,16 @@ describe('two runs compared', () => {
       assert.isAbove(placesOf(one, seen).length, 0)
       assert.deepStrictEqual(compare(scenario.name, one, seen, [{ observed: 'merge_line.gone', reason: 'Said here.' }]), [])
       assert.isAbove(compare(scenario.name, one, seen, [{ observed: 'merge_line.landed', reason: 'Said here.' }]).length, 0)
+
+      // And that one is done with a kind of follow-up, which is there all the same.
+      const owing = withRows(other, 'work_items', (rows) =>
+        rows.map((row) => (row.kind === 'turn_ended' ? { ...row, state: 'claimed', lease_expires_at: 'later' } : row)),
+      )
+      assert.isAbove(placesOf(one, owing).length, 0)
+      const owed = [{ owed: 'turn_ended', reason: 'Said here.' }]
+      assert.deepStrictEqual(compare(scenario.name, one, owing, owed), [])
+      const without = withRows(other, 'work_items', (rows) => rows.filter((row) => row.kind !== 'turn_ended'))
+      assert.isAbove(compare(scenario.name, one, without, owed).length, 0)
     }),
   )
 

@@ -80,6 +80,7 @@ const functions = (within: Within) => ({
   ) => within(prepareWorktree(repository, base, planned, from, plain, fetch)),
   place: (task: string, worksIn: 'worktree' | 'checkout', consents: ReadonlyArray<local.CheckoutConsent>, over: Over) =>
     within(local.place(task, worksIn, consents, ...settling(over))),
+  leaveCheckouts: (task: string, waits: boolean) => within(Effect.as(local.leaveCheckouts(task, Effect.succeed(waits)), null)),
   settled: (task: string, folder: string, over: Over) =>
     within(Effect.flatMap(folderOf(task, folder), (spot) => local.giveBackSpot(spot, ...settling(over)))),
   reopened: (task: string, folder: string) =>
@@ -107,6 +108,7 @@ const functions = (within: Within) => ({
           holder: other(yield* local.holderOf(repository, task)),
           taken: yield* local.localTakenFor(task),
           held: yield* local.checkoutsHeld,
+          holding: yield* local.tasksHolding,
           settled: ids(yield* local.settledHolding),
           inProject: yield* local.localTasksIn(PROJECT),
           local: yield* local.worksLocal(task),
@@ -391,6 +393,41 @@ const PLACES: Readonly<Record<string, Case>> = {
       ...KEPT,
       ...looked(REPO, TREE, API_TREE),
       placeApart,
+    ],
+  },
+  'taken, and moved to a worktree before it starts: its checkout goes back, what the person made there stays': {
+    steps: HOSTED,
+    calls: [
+      launched(...PAY, planned(1)),
+      place(),
+      step('write', `${REPO}/notes.txt`, 'the person’s\n'),
+      ['leaveCheckouts', TASK, false],
+      ['who', OTHER, REPO],
+      ...looked(REPO),
+      ['leaveCheckouts', TASK, true],
+      ['who', OTHER, REPO],
+      ...KEPT,
+      ...looked(REPO, TREE),
+      placeApart,
+      place(),
+      ...KEPT,
+      ...looked(REPO, TREE),
+    ],
+  },
+  'taken, and moved to a worktree over changes the person made there: it waits, and takes what they commit': {
+    steps: ONE,
+    calls: [
+      launched(...PAY, planned(1)),
+      place(),
+      step('write', `${REPO}/README.md`, '# Mine\n'),
+      placeApart,
+      ['leaveCheckouts', TASK, true],
+      ...KEPT,
+      ...looked(REPO, TREE),
+      ...commit(REPO, 'Mine').map((one) => step(...one)),
+      placeApart,
+      ...KEPT,
+      ...looked(REPO, TREE),
     ],
   },
   'a draft’s worktree goes, unused, as it starts Local': {

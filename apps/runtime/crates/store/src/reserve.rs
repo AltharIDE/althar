@@ -288,10 +288,10 @@ mod tests {
         // Tried at first, once a second on, and once more as it quit.
         assert_eq!(tried.load(std::sync::atomic::Ordering::SeqCst), 3);
         // Any other failure isn't waited out.
-        let other = reserve.kept(|| async { Err::<(), _>(ActError::owed("a part")) });
+        let other = reserve.kept(|| async { Err::<(), _>(ActError::not_found("task", "task_1")) });
         assert!(matches!(
             other.await,
-            Err(ActError::Read(ReadError::Owed(_)))
+            Err(ActError::Read(ReadError::NotFound { .. }))
         ));
     }
 }

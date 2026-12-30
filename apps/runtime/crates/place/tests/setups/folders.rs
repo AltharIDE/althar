@@ -42,7 +42,9 @@ async fn a_worktree_is_set_up_once_whoever_asks_with_its_files_first() {
     assert_eq!(last, "Copied .env\nout\nerrors");
     let shown = yard.shown();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0]["copied"], json!([".env"]));
+    let cloned = kept["last"].as_str().unwrap().starts_with("Cloned");
+    let how = if cloned { "cloned" } else { "copied" };
+    assert_eq!(shown[0][how], json!([".env"]));
     assert_eq!(shown[0]["ended"]["last"], kept["last"]);
     assert_eq!(yard.processes(), r#"[["exited"]]"#);
 }

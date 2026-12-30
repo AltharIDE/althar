@@ -1,4 +1,4 @@
-//! Who leads a thread next, where the person or Althar changes that while a session holds it (`chooseLead`, `setLeadChoice`,
+//! Who leads a thread next, where the person or Althar changes that while a session holds it (`chooseLead`, `changeLead`, `setLeadChoice`,
 //! `applyLead` and `giveBack`, packages/runtime/src/sessions/sessions.ts): kept as a fact of its session's, and
 //! taken up between turns. The same agent on another model or effort is set at once where nothing runs; another agent takes
 //! the thread over as what is said next is delivered (`delivering`).
@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use althar_kit::errors::ErrorCode;
-use althar_record::{Writing, fields, set};
+use althar_record::{Cause, Writing, fields, set};
 use althar_rt_store::cards::touch_task;
 use althar_rt_store::items::add_item;
 use althar_rt_store::reads::first;
@@ -17,6 +17,7 @@ use super::ports::{Route, Routing};
 use super::running::Running;
 use super::service::Sessions;
 use super::{Core, locked};
+use crate::goals::runnable_goal;
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::{StandIn, StandsInWhy, stand_in_of, when_back};
 
@@ -45,6 +46,8 @@ pub(super) struct Changing {
     pub after: Option<LeadChoice>,
     /// Only while none is to.
     pub only_if_none: bool,
+    /// Only while its goal is this one, by its number.
+    pub goal: Option<i64>,
     /// What was chosen, which ends a stand-in's standing in.
     pub choice: Option<LeadChoice>,
     /// The agent took the lead chosen, or refused it. Taken away for a takeover, it is neither yet.
@@ -70,9 +73,35 @@ impl Sessions {
         choosing.join().await.done().unwrap_or_else(closed)
     }
 
+    /// Has this lead a thread from its next turn, instead of any picked before: when it does, or none where no session is on
+    /// the thread, or its session is on its way out. Nothing is set on the agent meanwhile.
+    pub async fn lead_by(
+        &self,
+        thread_id: &str,
+        lead: LeadChoice,
+    ) -> Result<Option<Leads>, ActError> {
+        let Some(running) = self.0.on(thread_id) else {
+            return Ok(None);
+        };
+        let core = self.0.clone();
+        let changing = Cause::carried(async move {
+            let changed = core.changing_lead(&running, move |core, writing, running| {
+                core.led_by(writing, running, lead)
+            });
+            changed.await
+        });
+        let changing = (self.0.background).fork("Sessions.leadBy", &self.0.closing, changing);
+        changing.join().await.done().unwrap_or(Ok(None))
+    }
+
     /// Has the lead a session stands in for take its thread back from its next turn: whether it does.
     pub async fn give_back(&self, thread_id: &str, session_id: &str) -> Result<bool, ActError> {
         self.0.give_back(thread_id, session_id).await
+    }
+
+    /// Who a session stands in for, while it does.
+    pub async fn stands_in(&self, session_id: &str) -> Result<Option<StandIn>, ActError> {
+        self.0.stands_in(session_id).await
     }
 
     /// When the lead a session stands in for can take its thread back, in milliseconds (0: now): none where that can't be
@@ -130,6 +159,14 @@ impl Core {
             }
             if how.choice.is_none() && !how.resolved && stands == next.as_ref() {
                 return Ok(true);
+            }
+        }
+        if let Some(revision) = how.goal {
+            let thread_id = running.thread_id();
+            let goal = writing
+                .read(|connection| runnable_goal(connection, thread_id).map_err(ActError::from))?;
+            if goal.is_none_or(|goal| goal.revision != revision) {
+                return Ok(false);
             }
         }
         let id = running.session_id.as_str();
@@ -229,6 +266,33 @@ impl Core {
         if let Err(error) = self.change_lead(from, Some(picked), how).await {
             tracing::warn!(%error, "Could not say a lead picked while a session takes over");
         }
+    }
+
+    /// Keeps a lead as the one that leads next, whole: what it doesn't name is as the session runs now.
+    fn led_by(
+        &self,
+        writing: &Writing<'_>,
+        running: &Arc<Running>,
+        lead: LeadChoice,
+    ) -> Result<Option<Leads>, ActError> {
+        let (on_model, on_effort) = runs_on_now(writing, &running.session_id)?;
+        let own = running.agent.id == lead.agent_id;
+        let as_it_is = |named: &Option<String>, on: &Option<String>| named.is_none() || named == on;
+        let same = own && as_it_is(&lead.model, &on_model) && as_it_is(&lead.effort, &on_effort);
+        let on = |on: Option<String>| on.filter(|_| own);
+        let choice = LeadChoice {
+            agent_id: lead.agent_id.clone(),
+            model: lead.model.clone().or_else(|| on(on_model)),
+            effort: lead.effort.clone().or_else(|| on(on_effort)),
+        };
+        let how = Changing {
+            choice: Some(choice),
+            ..Changing::default()
+        };
+        let next = (!same).then_some(lead);
+        let leads = if same { Leads::Now } else { Leads::Next };
+        let is_kept = self.lead_changes(writing, running, next, &how)?;
+        Ok(is_kept.then_some(leads))
     }
 
     /// Keeps a pick on the session holding the thread; none where it no longer does.

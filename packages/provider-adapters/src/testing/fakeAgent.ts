@@ -504,7 +504,10 @@ interface SessionState {
   /** Why Althar refused the last call, where its answer said so (`REFUSAL_META`), as Claude Code's adapter hands it the model. */
   told?: string | undefined
   /** What it left running, by its task's id. */
-  background: Map<string, { readonly toolCallId: string; readonly outputPath?: string; readonly process?: ChildProcess }>
+  background: Map<
+    string,
+    { readonly toolCallId: string; readonly outputPath?: string; readonly process?: ChildProcess; readonly keeps?: boolean }
+  >
   /** How many commands it has left running, so each has an id of its own. */
   served: number
   /** Its approve-everything option, where it has one (`allowAll`). */
@@ -561,7 +564,13 @@ const leaveRunning = async (
   session: SessionState,
   client: acp.AgentContext,
   as: 'claude' | 'codex',
-  options: { readonly exits?: boolean; readonly quiet?: boolean; readonly apart?: boolean; readonly omitOutputPath?: boolean } = {},
+  options: {
+    readonly exits?: boolean
+    readonly quiet?: boolean
+    readonly apart?: boolean
+    readonly omitOutputPath?: boolean
+    readonly keeps?: boolean
+  } = {},
 ) => {
   const notify = (update: Record<string, unknown>) =>
     client.notify(acp.methods.client.session.update, { sessionId, update: update as unknown as acp.SessionUpdate })
@@ -622,7 +631,12 @@ const leaveRunning = async (
     server.on('error', (error) => note({ agent: 'spawn failed', message: String(error) }))
     server.on('exit', (code, signal) => note({ agent: 'server exited', code, signal }))
   }
-  session.background.set(id, { toolCallId, outputPath, ...(server === undefined ? {} : { process: server }) })
+  session.background.set(id, {
+    toolCallId,
+    outputPath,
+    keeps: options.keeps === true,
+    ...(server === undefined ? {} : { process: server }),
+  })
   await notify({
     sessionUpdate: 'async_task_spawned',
     asyncTaskId: id,
@@ -1096,7 +1110,7 @@ const playTurn = async (
     /** Sends a session update of its own, such as a tool call. */
     readonly update: (update: Record<string, unknown>) => Promise<void>
     /** Leaves `bun dev` running in the background, as Claude Code does. */
-    readonly serve: () => Promise<void>
+    readonly serve: (as: true | 'quietly' | 'exits' | 'apart' | 'kept' | 'apart-kept') => Promise<void>
     /** Asks permission for a tool call: the option chosen, or `cancelled` or `withdrawn`. */
     readonly ask: (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => Promise<string>
   },
@@ -1194,7 +1208,7 @@ const playTurn = async (
         await script.waits?.(false)
         if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
         for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
-      } else if ('serve' in act) await aloud.serve()
+      } else if ('serve' in act) await aloud.serve(act.serve)
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
       else if ('end' in act) return { stopReason: act.end }
@@ -2224,7 +2238,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         // Stopping what a session left running, as the adapters do: it ends, and says so.
         const session = sessions.get(params.sessionId)
         const left = session?.background.get(params.asyncTaskId)
-        if (session === undefined || left === undefined) return { stopped: false }
+        if (session === undefined || left === undefined || left.keeps === true) return { stopped: false }
         if (options.refusesStop?.() === true) throw new Error('The agent could not stop it.')
         if (options.ignoresStop?.() === true) await new Promise<never>(() => {})
         session.background.delete(params.asyncTaskId)
@@ -2372,7 +2386,14 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
               () => undefined,
               () => undefined,
             ),
-          serve: () => leaveRunning(params.sessionId, session, client, 'claude'),
+          serve: (as) =>
+            leaveRunning(params.sessionId, session, client, 'claude', {
+              quiet: as === 'quietly',
+              exits: as === 'exits',
+              apart: as === 'apart' || as === 'apart-kept',
+              keeps: as === 'kept' || as === 'apart-kept',
+              omitOutputPath: as === 'kept',
+            }),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
       // What Althar answered each call it plays from its markers, kept where the test has a script.

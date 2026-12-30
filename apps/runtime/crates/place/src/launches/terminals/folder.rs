@@ -22,6 +22,17 @@ impl PlacesTerminals for Launches {
         Box::pin(async move { this.terminal_folder(&asked).await })
     }
 
+    fn while_folders_stay<'a>(
+        &'a self,
+        asked: &'a ToOpen,
+        work: BoxFuture<'a, ()>,
+    ) -> BoxFuture<'a, ()> {
+        match &asked.task_id {
+            None => work,
+            Some(task_id) => Box::pin(self.0.parts.folders.with_folder(task_id, work)),
+        }
+    }
+
     fn is_there(&self, project_id: &str) -> BoxFuture<'static, Result<bool, ReadError>> {
         let (this, project_id) = (self.clone(), project_id.to_owned());
         Box::pin(async move { this.has_project(&project_id).await })

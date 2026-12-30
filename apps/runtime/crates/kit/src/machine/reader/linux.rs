@@ -10,10 +10,7 @@ use crate::clock::iso_of_millis;
 pub(super) fn list() -> Option<Listing> {
     let (page, ticks) = (page_size(), ticks_per_second());
     let mut processes = BTreeMap::new();
-    for entry in fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(pid_of) else {
-            continue;
-        };
+    for pid in pids() {
         // One that has ended since the folder was read is left out.
         let Ok(stat) = fs::read(format!("/proc/{pid}/stat")) else {
             continue;
@@ -28,16 +25,25 @@ pub(super) fn list() -> Option<Listing> {
     })
 }
 
+/// Every process there is now, by pid.
+pub(super) fn pids() -> Vec<u32> {
+    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| entry.file_name().to_str().and_then(pid_of))
+        .collect()
+}
+
+/// When the process started, in ticks after boot.
+pub(super) fn start_of(pid: u32) -> Option<u64> {
+    let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let stat = String::from_utf8_lossy(&stat);
+    listed_of_stat(&stat, page_size(), ticks_per_second())?.started
+}
+
 /// When the process started, in whole seconds, as `ps -o lstart=` says it: the boot time /proc/stat gives, in whole
 /// seconds, and the ticks after boot /proc/<pid>/stat gives, cut to whole seconds.
 pub(super) fn started_at(pid: u32) -> Option<String> {
-    let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
-    let started = listed_of_stat(
-        &String::from_utf8_lossy(&stat),
-        page_size(),
-        ticks_per_second(),
-    )?
-    .started?;
+    let started = start_of(pid)?;
     let booted = boot_time()?;
     let seconds = booted.checked_add(i64::try_from(started / ticks_per_second()).ok()?)?;
     Some(iso_of_millis(seconds.checked_mul(1000)?))

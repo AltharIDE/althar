@@ -574,7 +574,7 @@ export const planWaits = (taskId: string) =>
     const rows = yield* sql<{ nodeKey: string; state: string; holdReason: string | null; output: string | null }>`
       SELECT n.node_key, a.state, a.hold_reason, a.output FROM runs r JOIN workflow_executions e ON e.run_id = r.id
       JOIN nodes n ON n.execution_id = e.id JOIN node_attempts a ON a.node_id = n.id
-      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'`
+      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1) AND r.state = 'running'`
     const [only] = rows
     if (rows.length !== 1 || only === undefined) return false
     if (only.nodeKey !== 'implement' || only.state !== 'held') return false
@@ -594,7 +594,7 @@ export const beforeFirstStep = (taskId: string) =>
     const rows = yield* sql<{ nodeKey: string; state: string; holdReason: string | null; output: string | null; session: string | null }>`
       SELECT n.node_key, a.state, a.hold_reason, a.output, a.provider_session_id AS session FROM runs r
       JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id JOIN node_attempts a ON a.node_id = n.id
-      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'`
+      WHERE r.id = (SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1) AND r.state = 'running'`
     const [only] = rows
     if (rows.length !== 1 || only === undefined) return false
     if (only.nodeKey !== 'implement' || only.state !== 'held' || only.session !== null) return false

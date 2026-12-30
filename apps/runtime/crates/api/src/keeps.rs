@@ -2,13 +2,13 @@
 //! (packages/runtime/src/api): how it runs, the artifacts they opened and where those go, and what they show of its chat.
 
 use althar_record::fields;
-use althar_rt_coordinator::canvases;
+use althar_rt_coordinator::{canvases, task_asks};
 use althar_rt_place::runnables::{self, Keep};
 use althar_rt_store::chat_view;
 use althar_wire::generated::{
-    ClearViewPayload, DropRunnablePayload, KeepRunnablePayload, KeepRunnableSuccess,
-    OrderRunnablesPayload, SeeCanvasPayload, SetArtifactsHomePayload, ShowEarlierPayload,
-    UndoClearViewPayload,
+    AnswerTaskAskPayload, ClearViewPayload, DropRunnablePayload, ForgetConversationPayload,
+    KeepRunnablePayload, KeepRunnableSuccess, OrderRunnablesPayload, SeeCanvasPayload,
+    SetArtifactsHomePayload, ShowEarlierPayload, UndoClearViewPayload,
 };
 use althar_wire::server::Answered;
 
@@ -96,6 +96,24 @@ pub async fn show_earlier(asked: Commanded<ShowEarlierPayload>) -> Answered<()> 
         let payload = fields! { "threadId" => thread_id, "open" => given.open };
         let envelope = asked.envelope("thread.show_earlier", payload);
         chat_view::show_earlier(writing, &envelope, thread_id, given.open)
+    })
+    .await
+}
+
+/// `ForgetConversation`: the coordinator's session ends, and its conversation goes.
+pub async fn forget_conversation(asked: Commanded<ForgetConversationPayload>) -> Answered<()> {
+    let thread_id = asked.payload.thread_id.as_str();
+    let payload = fields! { "threadId" => thread_id };
+    let envelope = asked.envelope("thread.forget_conversation", payload);
+    let forgotten = asked.services.sessions.forget(envelope, thread_id);
+    forgotten.await.map_err(asked.failed())
+}
+
+/// `AnswerTaskAsk`: the person's answer to the coordinator's card asking to move a task.
+pub async fn answer_task_ask(asked: Commanded<AnswerTaskAskPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let by = &asked.caller.identity.actor_id;
+        task_asks::answer(writing, &asked.payload.item_id, asked.payload.yes, by)
     })
     .await
 }

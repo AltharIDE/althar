@@ -1,8 +1,10 @@
 import type { Scenario } from '../src/index'
 import { accounts } from './accounts'
+import { asked } from './asked'
 import { attaching } from './attaching'
 import { commands } from './commands'
 import { connections } from './connections'
+import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { keeps } from './keeps'
 import { leads } from './leads'
@@ -11,6 +13,7 @@ import { marks } from './marks'
 import { openings } from './openings'
 import { mergeLine } from './mergeLine'
 import { models } from './models'
+import { plans } from './plans'
 import { presets } from './presets'
 import { projects } from './projects'
 import { pullRequests } from './pullRequests'
@@ -22,6 +25,7 @@ import { setups } from './setups'
 import { settings } from './settings'
 import { shipping } from './shipping'
 import { stacks } from './stacks'
+import { steps } from './steps'
 import { tasks } from './tasks'
 import { terminals } from './terminals'
 import { tools } from './tools'
@@ -52,10 +56,14 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...tools,
   ...commands,
   ...waiting,
+  ...plans,
+  ...steps,
   ...turns,
   ...leads,
   ...runs,
   ...setups,
   ...terminals,
   ...tasks,
+  ...asked,
+  ...coordinatorsTools,
 ]

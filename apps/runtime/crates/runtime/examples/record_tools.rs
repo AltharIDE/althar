@@ -16,19 +16,45 @@ use althar_kit::clock::SystemClock;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::{Options, Store};
-use althar_rt_read::tools::{handlers, session};
+use althar_rt_read::tools::{Named, handlers, session};
 use althar_rt_read::{Queries, Reading};
-use althar_rt_store::{Artifacts, Config, Instance, Lane, ReadError, Reads};
+use althar_rt_sessions::briefs::news::{AgentModels, ModelNames};
+use althar_rt_store::{ActError, Artifacts, Config, Instance, Lane, ReadError, Reads};
+use althar_runtime::tools::SAYS;
 use althar_tools::access::{Access, Turn};
 use althar_tools::catalog::{Catalog, Role};
 use althar_tools::failure::{Failure, Fault};
 use althar_tools::guards::Situation;
-use althar_tools::registry::{Registry, owed};
+use althar_tools::registry::Registry;
 use althar_tools::server::{Called, Host, ToolServer};
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
 
 struct Recorded(Queries);
+
+/// The agents the TypeScript's tests have (`fakeAgents`, packages/runtime/tests/support/support.ts), none of which says
+/// what models it offers.
+struct Fakes;
+
+const FAKES: [&str; 3] = ["claude-code", "codex", "opencode"];
+
+impl Named for Fakes {
+    fn agent(&self, id: &str) -> String {
+        match FAKES.contains(&id) {
+            true => format!("Fake {id}"),
+            false => id.to_owned(),
+        }
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<ModelNames, ActError>> {
+        let named = FAKES.map(|id| AgentModels {
+            id: id.to_owned(),
+            name: self.agent(id),
+            models: Vec::new(),
+        });
+        async { Ok(ModelNames(named.into())) }.boxed()
+    }
+}
 
 fn failed(error: ReadError) -> Failure {
     Failure::Failed(Fault::of("SqlError", &error.to_string()))
@@ -104,9 +130,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         environment: Environment::of_this_process(),
     });
     let queries = Queries::new(reading, reads, git);
-    let owed: BTreeSet<String> = owed()?.into_iter().flat_map(|area| area.tools).collect();
-    let registry = Registry::new(Catalog::althar()?, handlers(&queries), &owed)
-        .map_err(|wrong| format!("{wrong:?}"))?;
+    let named: Arc<dyn Named> = Arc::new(Fakes);
+    let (catalog, read) = (Catalog::althar()?, handlers(&queries, SAYS, &named));
+    // Every other tool, done elsewhere or not yet, isn't here.
+    let mut others: BTreeSet<String> = catalog.tools.iter().map(|tool| tool.key.clone()).collect();
+    for done in read.keys() {
+        others.remove(done);
+    }
+    let registry = Registry::new(catalog, read, &others).map_err(|wrong| format!("{wrong:?}"))?;
     let (background, scope) = (Background::new(SystemClock::shared()), Scope::new());
     let server = ToolServer::start(&background, &scope, registry, Recorded(queries)).await?;
     let mut granted = Vec::new();

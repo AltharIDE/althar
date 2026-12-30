@@ -21,6 +21,7 @@ use super::{Core, Parts};
 use crate::input::batches::InputBatches;
 use crate::lead_choice::LeadChoice;
 use crate::never_started::NeverStarted;
+use crate::stand_in::StandIn;
 use crate::state::thread::ThreadContext;
 use crate::turns::steering::Steering;
 
@@ -100,6 +101,7 @@ impl Sessions {
             }
         });
         core.recover_undos().await?;
+        core.looks_at_rest();
         Ok(Self(core))
     }
 
@@ -189,12 +191,22 @@ impl Sessions {
 
     /// Starts a session on a thread: its id. By work of its own, so a caller that gives up never leaves it half started.
     pub async fn start(&self, asked: Asked) -> Result<String, NotStarted> {
+        self.start_standing_in(asked, None).await
+    }
+
+    /// The same, of one that leads only until the lead it stands in for is back.
+    pub async fn start_standing_in(
+        &self,
+        asked: Asked,
+        stands_in: Option<StandIn>,
+    ) -> Result<String, NotStarted> {
         let agent_id = asked.agent_id.clone();
         // Asked for here: a stop that comes before its work has begun calls it off too.
         let (call, since) = self.0.calls.asked(&asked.thread_id);
         let starts = Starts {
             asked,
             since,
+            stands_in,
             ..Starts::default()
         };
         let (core, recorded) = (self.0.clone(), starts.recorded.clone());
@@ -252,9 +264,19 @@ impl Sessions {
         self.0.say_unstarted(asked, words).await;
     }
 
-    /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
-    /// what it started itself, so this doesn't wait for it.
+    /// The person's stop of a thread: of its agent (`stop_agent`), and of the goal it works toward, which no launch carries on
+    /// until they resume it.
     pub async fn stop(&self, thread_id: &str) -> Result<(), ActError> {
+        self.stops(thread_id, true).await
+    }
+
+    /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
+    /// what it started itself, so this doesn't wait for it. Its goal stands.
+    pub async fn stop_agent(&self, thread_id: &str) -> Result<(), ActError> {
+        self.stops(thread_id, false).await
+    }
+
+    async fn stops(&self, thread_id: &str, with_goal: bool) -> Result<(), ActError> {
         let core = &self.0;
         let stopped = core.calls.stop(thread_id);
         // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
@@ -265,6 +287,9 @@ impl Sessions {
         }
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
         let stop = async move {
+            if with_goal {
+                stopping.pauses_goal(&thread).await;
+            }
             stopping.keep_stopped(&thread).await;
             if stopped.holds {
                 return true;

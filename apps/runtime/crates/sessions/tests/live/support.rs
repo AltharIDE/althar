@@ -186,6 +186,7 @@ pub struct Launched {
     pub agents: Arc<FakeAgents>,
     /// The agents' services, where the sessions have them for their agents (`Here`).
     pub services: Option<AgentServices>,
+    pub live: Live,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
     #[allow(dead_code, reason = "the coordinator's tests use it")]
@@ -203,17 +204,20 @@ pub struct Runtime {
     before: Vec<Home>,
 }
 
-/// How the fake agent is started: from its sources, by Bun.
+/// How the fake agent is started: from its sources, by Bun. Its temporary folder is the test's own, as it names what a
+/// command prints by its session, and each test's first is of the same name.
 fn program(script: &Script) -> Program {
     let main = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../packages/provider-adapters/src/testing/fakeAgentMain.ts");
     let main = main.canonicalize().unwrap();
+    let folder = script.path.parent().unwrap();
     Program {
         command: "bun".to_owned(),
         args: vec![main.to_string_lossy().into_owned()],
         env: [
             ("ALTHAR_FAKE_SCRIPT", script.path.to_string_lossy().as_ref()),
             ("ALTHAR_FAKE_STEERS", "1"),
+            ("TMPDIR", folder.to_string_lossy().as_ref()),
         ]
         .into_iter()
         .collect(),
@@ -343,6 +347,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         sessions: Sessions::open(parts).await.unwrap(),
         agents,
         services,
+        live,
         said,
         launch,
         follow_ups: ends,
@@ -449,6 +454,13 @@ impl Runtime {
         let background = &self.home.background;
         let within = tokio::time::timeout(Duration::from_secs(20), background.settled());
         assert!(within.await.is_ok(), "{:?}", background.running());
+    }
+
+    /// So long goes by. What wakes reads the record between its sleeps, so time goes on until all is settled: it may not
+    /// sleep again until after the clock has moved.
+    pub async fn goes_by(&self, by: Duration) {
+        self.home.clock.advance(by).await;
+        self.as_time_goes(self.settled()).await;
     }
 
     pub fn sessions(&self) -> &Sessions {
@@ -582,6 +594,14 @@ pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < end, "never: {what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// Has a process stand still, or go on.
+pub fn signal(pid: u32, signal: &str) {
+    let said = std::process::Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status();
+    assert!(said.unwrap().success());
 }
 
 /// Whether a process runs.

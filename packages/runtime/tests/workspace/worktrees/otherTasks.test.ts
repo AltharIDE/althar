@@ -172,6 +172,18 @@ describe('a lead reading another task', () => {
         bundle,
         "diff --git a/bundle.js b/bundle.js\nnew file, not added to git yet\nOnly its first 2 MiB are shown, of 2.9 MiB: the rest isn't read.",
       )
+      // Long lines make a page shorter, and the next one goes on from the line after its last.
+      assert.isBelow(bundle.length, 32_000)
+      const until = Number(/\(Page 1 of \d+: lines 1–(\d+) of/.exec(bundle)?.[1])
+      assert.isBelow(until, 600)
+      const next = yield* callTool(lead, 'read_task_diff', { task: theirs.slug, paths: ['bundle.js'], page: 2 })
+      assert.include(next, `(Page 2 of`)
+      assert.include(next, `: lines ${until + 1}–`)
+      // A bundle of one line is its start, saying so, never megabytes in one answer.
+      writeFileSync(join(theirs.path, 'min.js'), `${'x'.repeat(1_000_000)}\nexport {}\n`)
+      const min = yield* callTool(lead, 'read_task_diff', { task: theirs.slug, paths: ['min.js'] })
+      assert.isBelow(min.length, 4_000)
+      assert.include(min, `${'x'.repeat(1_999)}… (this line is cut: 998001 more characters)\n+export {}`)
     }).pipe(Effect.provide(runtime()))
   })
 

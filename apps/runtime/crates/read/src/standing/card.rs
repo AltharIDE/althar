@@ -19,6 +19,7 @@ use super::errands::{Of, kept_steps};
 use super::facts::Facts;
 use super::line::{Places, place_of, queued};
 use super::links::{Links, links, said, state_of};
+use super::on_it::{OnIt, last_turn};
 use super::parts;
 use super::reviews;
 use super::runs::{before_start, reviewer_change};
@@ -35,7 +36,7 @@ use crate::presets;
 /// How long a task drafted with no plan stays off the board when no turn covers it.
 const DRAFTING: i64 = 5 * 60_000;
 /// How long what the person asked of a lead is under way with no turn that takes it.
-const ASKED: i64 = 10 * 60_000;
+pub(super) const ASKED: i64 = 10 * 60_000;
 
 pub(super) fn put(card: &mut Map<String, Value>, key: &str, value: impl Into<Value>) {
     card.insert(key.to_owned(), value.into());
@@ -93,7 +94,7 @@ fn made_in(connection: &Connection, task: &Task) -> Result<(bool, bool), ReadErr
 }
 
 /// Since when the person's Fix it, on a review after a merge, waits for a turn that takes it.
-fn fix_asked(connection: &Connection, task: &Task) -> Result<Option<String>, ReadError> {
+pub(super) fn fix_asked(connection: &Connection, task: &Task) -> Result<Option<String>, ReadError> {
     first(
         connection,
         "SELECT r.updated_at FROM merge_reviews r WHERE r.task_id = ?1 AND r.state = 'fixing'
@@ -111,13 +112,7 @@ fn between(facts: &Facts<'_>, task: &Task, at_work: bool) -> Result<bool, ReadEr
     if at_work || !runs || !facts.is_within(task.last_ended.as_deref(), BETWEEN_AGENTS) {
         return Ok(false);
     }
-    let last: Option<String> = first(
-        facts.connection,
-        "SELECT state FROM turn_deliveries WHERE thread_id = ?1 ORDER BY requested_at DESC, rowid DESC LIMIT 1",
-        [&task.thread_id],
-        |row| row.get(0),
-    )?;
-    Ok(last.as_deref() != Some("interrupted"))
+    Ok(last_turn(facts.connection, task)?.as_deref() != Some("interrupted"))
 }
 
 /// How many changes it holds, and, where they have names of their own, how each stands by its latest pull request.
@@ -266,12 +261,9 @@ pub fn card_with(
     } else {
         None
     };
-    let busy = task.starting > 0;
-    let fix_since = if busy || task.is("abandoned") {
-        None
-    } else {
-        fix_asked(connection, &task)?
-    };
+    let on = OnIt::read(places, &task);
+    let busy = on.is_busy();
+    let usage_waits = on.usage_waits();
     let waits_for_place = task.held_for("machine_busy")
         || task.round_waits > 0
         || task.answers_wait > 0
@@ -297,7 +289,8 @@ pub fn card_with(
         && !busy
         && (task.held_for("usage_limit")
             || task.held_for("agent_unavailable")
-            || waits_for_checkout.is_some());
+            || waits_for_checkout.is_some()
+            || usage_waits.is_some());
     let after_merge = reviews::after_merge(connection, task_id)?;
     let reviewing = reviews::brief(connection, task_id)?;
     let errands = kept_steps(connection, Of::Task(task_id))?;
@@ -310,15 +303,18 @@ pub fn card_with(
         && task.first_session.is_none()
         && facts.is_within(Some(&task.created_at), DRAFTING)
         && (made_in_open_turn || !made_in_turn);
+    // Its lead's next turn waits for it: not while its lead is in a turn, which a setup begun meanwhile doesn't stop.
+    let setting_up = task.setting_up.is_some() && !on.is_lead_in_turn();
     let stands = Stands {
         busy,
         queued: waits_for_place,
-        asked: facts.is_within(fix_since.as_deref(), ASKED),
+        on_it: on.is_on_it(connection, &task, waits_for_place)?,
+        asked: on.is_asked(facts, &task)?,
         drafting,
         made_in_open_turn,
-        setting_up: task.setting_up.is_some(),
+        setting_up,
         unstarted: task.turns == 0 && (task.accepted() || task.run_is("running")),
-        between: between(facts, &task, busy || waits_for_place)?,
+        between: between(facts, &task, busy || waits_for_place || on.lead.is_some())?,
         draft_waits: !reviewing.is_null() && reviews::draft_waits(connection, task_id)?,
         held_waits,
         unshipped: (after.commits > 0).then_some(after),
@@ -370,6 +366,7 @@ pub fn card_with(
     }
     let setting_up = task
         .setting_up
+        .filter(|_| setting_up)
         .map(|kept| if kept == 1 { "kept" } else { "install" });
     put_some(&mut card, "settingUp", setting_up);
     // What it makes: its plan and its pull requests say so, whatever it wrote; for a review, git does too.
@@ -432,6 +429,7 @@ pub fn card_with(
             &task.thread_id,
             implement,
             changed.or(task.proposed_at.as_deref()),
+            on.lead,
         )?),
         None => None,
     };
@@ -551,7 +549,7 @@ pub fn card_with(
     put_some(&mut card, "toward", task.toward.as_deref());
     let waits = match task.held_for("usage_limit") {
         true => parts::waits(task.held.as_deref()),
-        false => Value::Null,
+        false => usage_waits.unwrap_or_default(),
     };
     put(&mut card, "waits", waits);
     if task.held_for("agent_unavailable") {

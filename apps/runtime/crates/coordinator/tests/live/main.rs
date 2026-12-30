@@ -6,7 +6,9 @@
 
 #[path = "../../../sessions/tests/common/mod.rs"]
 mod common;
+mod forgetting;
 mod out_of_usage;
+mod resting;
 #[allow(dead_code, reason = "the sessions' tests use the rest")]
 #[path = "../../../sessions/tests/live/script.rs"]
 mod script;
@@ -26,6 +28,7 @@ use althar_rt_coordinator::saying::{Coordinator, Parts, is_unavailable};
 use althar_rt_place::policy::questions::{Answered, QuestionAnswered, Questions, ToTell};
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
+use althar_rt_sessions::sessions::leading::Pick;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::{Live, Reads};
@@ -259,4 +262,56 @@ async fn what_was_said_to_a_coordinator_no_agent_had_started_on_is_carried_on() 
     coordinators(&runtime).carry_on(&home.background, &home.scope);
     runtime.settled().await;
     assert_eq!(runtime.rows(SESSIONS), "[[1]]");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_picked_in_a_turn_a_quit_or_a_crash_cut_short_leads_from_the_next_launch() {
+    const RUNS_ON: &str =
+        "SELECT agent_id, model, effort FROM provider_sessions ORDER BY rowid DESC LIMIT 1";
+    for (crashes, waits, agent_id) in [
+        (true, false, "codex"),
+        (false, true, "codex"),
+        (true, true, "claude-code"),
+    ] {
+        let runtime = Runtime::with_services().await;
+        let takes = json!([{ "steered": "takes" }]);
+        runtime.script.then("coordinator", takes);
+        let asking = Asked {
+            thread_id: COORDINATOR.to_owned(),
+            ..asked("codex")
+        };
+        runtime.sessions().start(asking).await.unwrap();
+        runtime.sends(hello("What are amounts in?")).await;
+        let given = || runtime.script.played().given.len() == 1;
+        runtime.as_time_goes(until("it is at work", given)).await;
+        let picked = Pick {
+            thread_id: COORDINATOR.to_owned(),
+            agent_id: Some(agent_id.to_owned()),
+            model: Some("large".to_owned()),
+            effort: Some("high".to_owned()),
+        };
+        runtime.sessions().choose_lead(picked).await.unwrap();
+        if waits {
+            runtime.sends(hello("And?")).await;
+        }
+        let runtime = if crashes {
+            runtime.crash().await
+        } else {
+            runtime.restart().await
+        };
+        let cents = json!([{ "say": "Cents." }]);
+        runtime.script.then("coordinator", cents);
+        // What waited is carried on by the launch; else what is said next starts one.
+        if waits {
+            runtime.sessions().recover_queued();
+        } else {
+            coordinators(&runtime).say(hello("And?")).await.unwrap();
+        }
+        runtime.turns(2).await;
+        runtime.settled().await;
+        assert_eq!(
+            runtime.rows(RUNS_ON),
+            format!(r#"[["{agent_id}","large","high"]]"#)
+        );
+    }
 }

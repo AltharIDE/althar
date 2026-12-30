@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use althar_kit::background::Latch;
 use althar_rt_sessions::input::batches::INPUT_QUIET;
+use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_sessions::sessions::leading::{Leads, Pick};
 use althar_rt_sessions::sessions::ports::{Onward, Route};
 use althar_rt_sessions::sessions::sending::Message;
@@ -114,6 +115,42 @@ async fn a_switch_gives_the_thread_to_the_new_agent_with_what_was_said_and_what_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_given_replaces_the_one_picked_and_takes_the_thread_with_the_next_message() {
+    let runtime = led(&Arc::default()).await;
+    let sessions = runtime.sessions().clone();
+    let lead = |agent_id: &str, model: Option<&str>| LeadChoice {
+        agent_id: agent_id.to_owned(),
+        model: model.map(str::to_owned),
+        effort: None,
+    };
+    let given = sessions.lead_by("thr_elsewhere", lead("codex", None)).await;
+    assert_eq!(given.unwrap(), None, "no session is on it");
+    runtime
+        .picks(pick(Some("claude-code"), Some("small")))
+        .await;
+    let given = sessions.lead_by(THREAD, lead("codex", None)).await;
+    assert_eq!(given.unwrap(), Some(Leads::Now), "it leads already");
+    let given = sessions
+        .lead_by(THREAD, lead("claude-code", Some("large")))
+        .await;
+    assert_eq!(given.unwrap(), Some(Leads::Next));
+    assert_eq!(
+        runtime.rows(CHOICES),
+        r#"[["claude-code","small","claude-code",null],[null,null,"codex",null],["claude-code","large","claude-code",null]]"#
+    );
+    runtime.script.then("lead", json!([{ "say": "Mine now." }]));
+    runtime.say("Fix it").await;
+    runtime.turns(2).await;
+    let on: Vec<Vec<serde_json::Value>> = serde_json::from_str(&runtime.rows(RUNS_ON)).unwrap();
+    let on: Vec<_> = on.iter().map(|row| &row[..3]).collect();
+    assert_eq!(on.len(), 2, "{on:?}");
+    assert_eq!(
+        on[1],
+        [json!("claude-code"), json!("active"), json!("large")]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_switch_that_fails_leaves_the_lead_working_with_what_was_picked_of_it() {
     let runtime = led(&Arc::default()).await;
     let held = runtime.holds_starts();
@@ -148,6 +185,34 @@ async fn a_switch_that_fails_leaves_the_lead_working_with_what_was_picked_of_it(
     assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
     assert!(runtime.sessions().handing_over(THREAD).is_none());
     assert_eq!(runtime.sessions().summary(THREAD).unwrap().next_lead, None);
+}
+
+/// Its answer gives the words back to who said them: waiting in the thread too, they would go twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_with_a_switch_that_fails_waits_nowhere_and_goes_once_as_it_is_said_again() {
+    let runtime = led(&Arc::default()).await;
+    let refuses = "CREATE TRIGGER refuses BEFORE UPDATE OF state ON provider_sessions
+        WHEN NEW.state = 'active' AND NEW.agent_id = 'claude-code' BEGIN SELECT RAISE(ABORT, 'It is not to be'); END";
+    runtime.home.beside.execute_batch(refuses).unwrap();
+    let with_words = || Switch {
+        message: Some(message(THREAD, "Take it from here")),
+        ..to("claude-code")
+    };
+    let switched = runtime.sessions().switch_agent(with_words()).await;
+    assert!(switched.is_err());
+    runtime.settled().await;
+    let withdrawn = r#"["Take it from here","withdrawn",0]"#;
+    assert_eq!(runtime.rows(INPUTS), format!("[{withdrawn}]"));
+    let allows = "DROP TRIGGER refuses";
+    runtime.home.beside.execute_batch(allows).unwrap();
+    runtime.script.then("lead", json!([{ "say": "Mine now." }]));
+    let switched = runtime.sessions().switch_agent(with_words()).await;
+    switched.unwrap();
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    runtime.turns(2).await;
+    let delivered = r#"["Take it from here","delivered",0]"#;
+    assert_eq!(runtime.rows(INPUTS), format!("[{withdrawn},{delivered}]"));
+    assert_eq!(runtime.asked_with(1, "Take it from here"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -339,6 +404,11 @@ async fn a_thread_whose_folder_moved_starts_afresh_there() {
     let nowhere = ("/nowhere/agent".to_owned(), Vec::new());
     runtime.now.agents.says(|says| says.instead = Some(nowhere));
     sessions.move_done(THREAD);
+    // The burst the message is in may only now be waited out.
+    let tried = until("it is tried there", || {
+        runtime.rows(SESSIONS).contains("failed")
+    });
+    runtime.as_time_goes(tried).await;
     runtime.settled().await;
     // It couldn't start: what was said waits for the next try there.
     assert_eq!(

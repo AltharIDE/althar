@@ -60,8 +60,10 @@ export type Step =
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store beside the runtime (`putBeside`): what an agent would have left there, their strings references too. */
   | { readonly beside: ReadonlyArray<Put> }
+  /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
+  | { readonly online: boolean; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
-  | { readonly watch: ReadonlyArray<string> }
+  | { readonly watch: ReadonlyArray<string>; readonly during?: true }
   /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
   | { readonly relaunch: 'quit' | 'crash' }
 
@@ -75,6 +77,8 @@ export interface Scenario {
   readonly folders?: Readonly<Record<string, Folder>>
   /** What each role's agents do, turn by turn. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
+  /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
+  readonly leftAtWork?: true
   readonly steps: ReadonlyArray<Step>
   /**
    * Where alone the two are compared, by how a difference's place begins (`database › runs`), where a look at the code host

@@ -13,7 +13,8 @@ import { ways } from './ways'
 
 /*
  * A task's thread as its screen opens on it, held to the TypeScript's of the same store: tasks standing in every way its
- * head says something of, and threads of items every release may have kept, whole or not.
+ * head says something of, and threads of items every release may have kept, whole or not. And a project's coordinator, its
+ * view whole or cleared.
  */
 
 /** What a thread's head may say, by the contract. */
@@ -25,12 +26,26 @@ const plainly = (answer: unknown) =>
     key === 'cursor' || key === 'positions' ? 'here' : key === 'agentName' ? 'its agent' : value,
   ) as unknown
 
+/** The same of a coordinator's, but for whether the agent it suggests can start: the TypeScript here has fakes of them. */
+const opening = (answer: unknown) =>
+  JSON.parse(JSON.stringify(plainly(answer)), (key, value: unknown) =>
+    key === 'suggested' && value !== null ? { ...(value as object), available: 'here' } : value,
+  ) as unknown
+
 /** Where two answers part, each place with what either says there. */
 const parting = (rust: unknown, ts: unknown, at = ''): ReadonlyArray<string> => {
   if (typeof rust !== 'object' || typeof ts !== 'object' || rust === null || ts === null || Array.isArray(rust) !== Array.isArray(ts))
     return Object.is(rust, ts) ? [] : [`${at}: ${JSON.stringify(rust)} where the TypeScript says ${JSON.stringify(ts)}`]
   const [its, of] = [rust as Record<string, unknown>, ts as Record<string, unknown>]
   return [...new Set([...Object.keys(its), ...Object.keys(of)])].flatMap((key) => parting(its[key], of[key], `${at}/${key}`))
+}
+
+/** The one row a query of a store finds. */
+const rowOf = (database: string, query: string, ...params: ReadonlyArray<string>) => {
+  const store = new DatabaseSync(database, { readOnly: true })
+  const row = store.prepare(query).get(...params) as { last: number }
+  store.close()
+  return row
 }
 
 /** The tasks of a store no run has begun: what waits for others among them. */
@@ -99,6 +114,43 @@ describe('a thread', () => {
         if (answered?.earlier !== true || first === undefined) break
         before = first.sequence
       }
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('opens a project’s coordinator the same, however its view stands', () =>
+    Effect.gen(function* () {
+      const store = yield* busy({ items: 0, turns: 0, old: 0 })
+      oddItems(store.database, store.coordinator, 3, 11)
+      const runtimes = yield* both(store)
+      const { last } = rowOf(store.database, 'SELECT max(sequence) AS last FROM thread_items WHERE thread_id = ?', store.coordinator)
+      // Whole; cleared at its start, in the middle, near its end and past it; and each again with what came before it open.
+      const views = [
+        { from: null, open: 0 },
+        ...[2, Math.floor(last / 2), last - 5, last + 1].flatMap((from) => [0, 1].map((open) => ({ from, open }))),
+      ]
+      const seen: Array<{ cleared: boolean; clearable: boolean; carried: boolean }> = []
+      for (const { from, open } of views) {
+        for (const database of [store.database, join(runtimes.profile, 'althar.sqlite')]) {
+          const kept = new DatabaseSync(database)
+          kept.prepare('UPDATE threads SET view_from = ?, earlier_shown = ? WHERE id = ?').run(from, open, store.coordinator)
+          kept.close()
+        }
+        for (const projectId of store.projects)
+          for (const page of [{ limit: 0 }, {}, { limit: 7 }, { limit: 30, before: Math.floor(last / 2) + 10 }]) {
+            const { answered } = yield* same(runtimes, 'GetCoordinator', (client) => client.GetCoordinator({ projectId, ...page }), opening)
+            if (answered === undefined) return assert.fail('refused')
+            const carried = from !== null && open === 0 && answered.items.some((item) => item.sequence < from)
+            seen.push({ cleared: answered.view.cleared, clearable: answered.view.clearable, carried })
+          }
+      }
+      for (const way of ['cleared', 'clearable', 'carried'] as const)
+        for (const is of [true, false])
+          assert.isTrue(
+            seen.some((one) => one[way] === is),
+            `${way}: ${is}`,
+          )
+      const { refused } = yield* same(runtimes, 'GetCoordinator', (client) => client.GetCoordinator({ projectId: 'proj_missing' }))
+      assert.isDefined(refused)
     }).pipe(Effect.scoped),
   )
 })

@@ -13,6 +13,8 @@ use crate::merge_needs::Change;
 pub struct Stands {
     /// One of its agents is on its way.
     pub busy: bool,
+    /// An agent is on it, though between turns, or starting.
+    pub on_it: bool,
     pub queued: bool,
     pub asked: bool,
     pub drafting: bool,
@@ -114,7 +116,11 @@ impl Stands {
             }
             // Held for a reset, it carries on on its own: under way, not stopped.
             None | Some("running")
-                if task.held.is_some() || self.setting_up || self.unstarted || self.between =>
+                if self.on_it
+                    || task.held.is_some()
+                    || self.setting_up
+                    || self.unstarted
+                    || self.between =>
             {
                 "running"
             }

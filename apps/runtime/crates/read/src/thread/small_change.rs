@@ -217,7 +217,7 @@ fn full_review(connection: &Connection, reviewed: &Reviewed) -> Result<Value, Re
     }
     let run: Option<String> = first(
         connection,
-        "SELECT state FROM runs WHERE task_id = ?1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT state FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
         [&reviewed.task_id],
         |row| row.get(0),
     )?;

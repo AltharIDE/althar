@@ -2,7 +2,7 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): by Althar as it starts, where a stop cut it short, or as the person says,
 //! where it needed them. Either way what went up already isn't sent again, and only what was shipped goes.
 
-use althar_domain::{AggregateType, AttentionState, NodeAttemptState, kinds};
+use althar_domain::{AggregateType, AttentionState, NodeAttemptState, RunState, kinds};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::ledger::{Cause, Envelope};
@@ -256,7 +256,7 @@ fn answer(
             writing,
             &content!(Notice; "source" => "runtime", "severity" => "info", "title" => said),
         )?;
-        run.ends(writing, system)?;
+        run.ends(writing, system, RunState::Succeeded)?;
         touch_card(writing, &call.task)?;
         return Ok(Some((run, None)));
     }

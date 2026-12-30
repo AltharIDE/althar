@@ -40,6 +40,7 @@ import {
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
+import { wallWait } from '../../kit/time/wallWait'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
@@ -68,6 +69,7 @@ import {
 } from './runRecords'
 import { moveRun } from '../../store/records/runStates'
 import { mendStrandedShips } from './strandedShips'
+import { stoppedIn } from '../../sessions/input/waiting'
 import type { Sessions } from '../../sessions/sessions'
 import { standInOf, whenBack } from '../../sessions/standIn'
 import { addItem } from '../../store/threads/threads'
@@ -193,6 +195,8 @@ interface RunRecoveryDependencies {
     agentId: string,
     accountId: string | null,
   ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
+  /** Places a step carried on whose task never was (runCheckouts.ts): whether it is, for its lead to start. */
+  readonly placeAgain: (run: RunRow, attemptId: string) => Effect.Effect<boolean, unknown>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly questions: Questions['Service']
   readonly quietly: (
@@ -297,6 +301,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       modelOnStep,
       openToSettle,
       outOfUsage,
+      placeAgain,
       provide,
       questions,
       quietly,
@@ -892,6 +897,18 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is. Not where it reported
         // as it was handed on: the agent that reported stays its lead, and isn't told to carry on with what it finished.
         if (!(yield* stillOpen)) return
+        // Never placed, its lead starts nowhere yet: what it is told waits for it in its thread.
+        if (info.step === 'implement' && attemptId !== null && !(yield* placeAgain(current, attemptId))) {
+          if (answer.kind === 'tell')
+            yield* sessions.send({
+              envelope: envelope,
+              threadId: current.threadId,
+              body: answer.note,
+              sender: sender ?? { kind: 'internal' },
+              ...(answer.quiet === true ? { quiet: true } : {}),
+            })
+          return yield* touchCard(current.taskId)
+        }
         const sessionId = yield* leadOn(
           current,
           answer.kind === 'retry' ? answer.agentId : undefined,
@@ -1036,7 +1053,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const resumed = yield* sql.withTransaction(
           Effect.gen(function* () {
             const [last] = yield* sql<{ id: string; projectId: ProjectId; state: RunState }>`
-                SELECT id, project_id, state FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC LIMIT 1`
+                SELECT id, project_id, state FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
             if (last === undefined || last.state !== 'suspended') return false
             // Read where it is written: a task abandoned meanwhile stays as it is.
             const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
@@ -1635,11 +1652,14 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         })
       })
 
-    /** A message that waited for an agent's reset goes to it then: to its session, or, after a restart, to one started for it. */
+    /**
+     * A message that waited for an agent's reset goes to it then: to its session, or, after a restart, to one started for it as
+     * the last was, on the model and effort the person picked.
+     */
     const deliverWaiting = (waiting: { readonly threadId: string; readonly agentId: string }) =>
       Effect.gen(function* () {
         const live = yield* sessions.running(waiting.threadId)
-        if (Option.isNone(live)) return void (yield* sessions.start({ threadId: waiting.threadId, agentId: waiting.agentId }))
+        if (Option.isNone(live)) return void (yield* sessions.startLast(waiting.threadId))
         // Another agent the person picked since has the message already.
         if (live.value.agentId === waiting.agentId) yield* sessions.wake(waiting.threadId)
       })
@@ -1863,7 +1883,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               AND k.state IN ('draft', 'open') AND p.archived_at IS NULL`
         // Offline, nothing waiting for the connection is due: the computer coming back says so.
         const online = yield* connectivity.online
-        // Any retained input waits where the thread's last turn reached the limit, outside a step, including quiet news.
+        // Any retained input waits where the thread's last turn reached the limit, outside a step, including quiet news. None
+        // where the person stopped it since, or stopped the one that was to take it over as it started.
         const messages = yield* sql<{ threadId: string; turnId: string; agentId: string; accountId: string | null }>`
             SELECT t.id AS thread_id, d.id AS turn_id, s.agent_id, s.account_id FROM threads t
             JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id ORDER BY requested_at DESC LIMIT 1)
@@ -1874,12 +1895,13 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                   AND f.aggregate_id = (SELECT latest.id FROM provider_sessions latest WHERE latest.thread_id = t.id
                   ORDER BY (SELECT max(owner.sequence) FROM record_events owner WHERE owner.aggregate_type = 'provider_session' AND owner.aggregate_id = latest.id) DESC,
                     latest.started_at DESC, latest.rowid DESC LIMIT 1)
-                  AND f.type = 'provider_session.stop_requested' AND json_extract(f.payload, '$.state') = 'completed'
-                  AND json_extract(f.payload, '$.reason') IN ('stopped', 'settled'))
+                  AND ((f.type = 'provider_session.stop_requested'
+                      AND json_extract(f.payload, '$.state', '$.reason') IN ('["completed","stopped"]', '["completed","settled"]'))
+                    OR (f.type = 'provider_session.failed' AND json_extract(f.payload, '$.stopped') = 1)))
               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
               AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.id = t.task_id AND k.state IN ('done', 'abandoned'))
               AND EXISTS (SELECT 1 FROM user_inputs i
-                WHERE i.thread_id = t.id AND i.state IN ('queued', 'noted'))`
+                WHERE i.thread_id = t.id AND i.state IN ('queued', 'noted') AND NOT ${sql.unsafe(stoppedIn('i'))})`
         const due: Array<{ readonly key: string; readonly at: number; readonly run: Effect.Effect<void, unknown, Store> }> = []
         for (const step of held) {
           if (step.holdReason === 'external') {
@@ -2001,9 +2023,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           yield* Queue.take(holdsChanged)
           continue
         }
-        const wait = next.at - (yield* Clock.currentTimeMillis)
-        if (wait > 0) {
-          yield* Effect.raceFirst(Queue.take(holdsChanged), Effect.sleep(Duration.millis(wait)))
+        if (next.at > (yield* Clock.currentTimeMillis)) {
+          // By the wall clock: a reset that came while the computer slept is seen as it wakes.
+          yield* Effect.raceFirst(Queue.take(holdsChanged), wallWait().until(next.at))
           continue
         }
         yield* tries.attempt(next.key, 'Runs.resume', next.run)

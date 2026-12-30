@@ -39,7 +39,7 @@ use crate::worktrees::bring_back::Folders;
 use crate::worktrees::copies::Copies;
 
 pub use going::LaunchesGo;
-pub use launch::{Ref, RefKind, ShownLaunch, wire_of};
+pub use launch::{Ref, RefKind, RunningLaunch, ShownLaunch, wire_of};
 pub use runs::Changes;
 
 use launch::Launch;
@@ -283,6 +283,17 @@ impl Launches {
     /// A project's, in the order they started.
     pub fn of_project(&self, project_id: &str) -> Vec<ShownLaunch> {
         self.0.runs.of_project(project_id)
+    }
+
+    /// Those that go on, of every project, in the order they started.
+    pub fn running(&self) -> Vec<RunningLaunch> {
+        let going = self.0.runs.those(Launch::is_going).into_iter();
+        let running = going.map(|launch| RunningLaunch {
+            pid: launch.pid,
+            project_id: launch.project_id.clone(),
+            task_id: launch.task_id.clone(),
+        });
+        running.collect()
     }
 
     /// The projects' runs as they change, from now on.

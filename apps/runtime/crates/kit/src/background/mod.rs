@@ -10,6 +10,8 @@ mod queue;
 mod registry;
 mod scope;
 mod startup;
+mod tries;
+mod until;
 
 pub use keyed_lock::KeyedLock;
 pub use lag::{
@@ -24,3 +26,5 @@ pub use registry::{
 };
 pub use scope::Scope;
 pub use startup::{AfterOpen, Opener, after_open, startup};
+pub use tries::Tries;
+pub use until::{SLEPT_THROUGH, Waited};

@@ -241,17 +241,21 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
         )
       }
     }
-    const messages = yield* sql<{ content: string }>`
-      SELECT content FROM thread_items WHERE thread_id = ${target.threadId} AND kind = 'user_message'
-        AND sequence >= ${first.sequence} AND undone_at IS NULL ORDER BY sequence`
-    const saved = yield* Schema.decodeUnknownEffect(SavedPrompts)(messages.map((row) => JSON.parse(row.content)))
-    const decoded = saved.map((message) => ({
-      ...message,
-      links: message.links ?? [],
-      pictures: message.pictures ?? [],
-      files: message.files ?? [],
-    }))
+    // What is given back: every message of the suffix, as it is when it is read.
+    const saidSince = Effect.gen(function* () {
+      const messages = yield* sql<{ content: string }>`
+        SELECT content FROM thread_items WHERE thread_id = ${target.threadId} AND kind = 'user_message'
+          AND sequence >= ${first.sequence} AND undone_at IS NULL ORDER BY sequence`
+      const saved = yield* Schema.decodeUnknownEffect(SavedPrompts)(messages.map((row) => JSON.parse(row.content)))
+      return saved.map((message) => ({
+        ...message,
+        links: message.links ?? [],
+        pictures: message.pictures ?? [],
+        files: message.files ?? [],
+      }))
+    })
     // No mutation before every folder and every returned attachment has been checked.
+    yield* saidSince
     yield* sql`INSERT OR REPLACE INTO turn_undo_recoveries ${sql.insert({ commandId: input.envelope.commandId, threadId: target.threadId, plans: JSON.stringify(plans), state: 'prepared' })}`
     return yield* Effect.gen(function* () {
       for (const [n, plan] of plans.entries())
@@ -268,12 +272,16 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
         result: UndoTurnResult,
         handle: Effect.gen(function* () {
           const at = yield* timestamp
+          // Read again with what takes them away: one accepted while the files went back is given back too.
+          const given = yield* saidSince
           yield* sql`UPDATE thread_items SET undone_at = ${at} WHERE thread_id = ${target.threadId} AND sequence >= ${first.sequence} AND undone_at IS NULL`
           // The visual collection is derived from retained reports; rebuild it without the discarded suffix.
           yield* sql`DELETE FROM evidence_galleries WHERE thread_id = ${target.threadId}`
           yield* sql`UPDATE turn_deliveries SET undone_at = ${at} WHERE id IN ${sql.in(deliveries.map((delivery) => delivery.id))}`
+          // One held for the person since before the suffix stays, as its message does.
           yield* sql`UPDATE user_inputs SET state = 'withdrawn' WHERE thread_id = ${target.threadId} AND (
-            state IN ('queued', 'noted') OR (state = 'delivered' AND id IN (SELECT user_input_id FROM thread_items
+            (state IN ('queued', 'noted') AND NOT EXISTS (SELECT 1 FROM thread_items i
+              WHERE i.user_input_id = user_inputs.id AND i.undone_at IS NULL)) OR (state = 'delivered' AND id IN (SELECT user_input_id FROM thread_items
               WHERE thread_id = ${target.threadId} AND undone_at = ${at} AND user_input_id IS NOT NULL)))`
           // Outstanding permission/question cards from the discarded suffix must not reach a new session.
           yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${target.taskId} AND state = 'open'
@@ -299,8 +307,8 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
           yield* indexThread(target.threadId)
           yield* sql`UPDATE turn_undo_recoveries SET state = 'completed' WHERE command_id = ${input.envelope.commandId}`
           return {
-            prompt: decoded.map((message) => message.text).join('\n\n'),
-            messages: decoded,
+            prompt: given.map((message) => message.text).join('\n\n'),
+            messages: given,
             restored: plans.reduce((n, plan) => n + plan.paths.length, 0),
           }
         }),

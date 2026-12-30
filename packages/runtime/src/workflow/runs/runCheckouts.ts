@@ -21,17 +21,20 @@ import {
   checkoutsHeld,
   dropMove,
   giveBackSpot,
+  leaveCheckouts,
   moveToLocal,
   moveToWorktree,
   movesWaiting,
   place,
   settledHolding,
+  spotsOf,
+  tasksHolding,
   waitMove,
 } from '../../workspace/worktrees/local'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
 import { change, fact, timestamp } from '../../store/records/records'
-import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
+import { type CheckoutHold, type Place, planWaits, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from '../../sessions/sessions'
 import { setUpOf, Setups } from '../../workspace/launches/setups'
 import { localRefusal, makeTaskPlaces, placementRefused, placesWaiting } from '../../workspace/workers/taskPlaces'
@@ -208,7 +211,8 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             const [now] = yield* sql<{ state: string; holdReason: string | null; output: string | null }>`
                 SELECT state, hold_reason, output FROM node_attempts WHERE id = ${attemptId}`
             const held = now?.state === 'held' && now.holdReason === 'checkout'
-            if (now === undefined || (now.state !== 'admitted' && !held)) return false
+            // Carried on after it stopped before it was placed, it may wait on the person, or run again already.
+            if (now === undefined || (!['admitted', 'waiting_attention', 'running'].includes(now.state) && !held)) return false
             if (held && now.output === JSON.stringify(next) && where.kind !== 'asks') return false
             yield* holdForCheckout(run, attemptId, next)
             if (where.kind === 'asks') yield* askCheckout(run, attemptId, where.ask, where.seen)
@@ -221,6 +225,27 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
           yield* busy.wake
         }
         return false
+      })
+
+    /**
+     * Places a step carried on (answered, resumed, or let go on) whose task was never placed, as where its folder couldn't be
+     * made, or it was stopped while it waited for its checkout: its lead never starts in the person's checkout as it is. True
+     * where it is placed; else it waits for its checkout, or on the person, as a first step does.
+     */
+    const placeAgain = (run: RunRow, attemptId: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const [turned] = yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM turn_deliveries WHERE thread_id = ${run.threadId} AND delivered_at IS NOT NULL LIMIT 1`
+        const leaves = worksInOf(run) === 'worktree' && turned === undefined
+        const unplaced = (yield* spotsOf(run.taskId)).some(
+          (spot) =>
+            spot.kind === 'checkout' && (spot.state === 'preparing' || (leaves && spot.state === 'ready' && spot.returnedAt === null)),
+        )
+        if (!unplaced) return true
+        const placed = yield* placeFirst(run, attemptId)
+        yield* Queue.offer(checkoutWakes, undefined)
+        return placed
       })
 
     /** A first step held for its checkout, looked at again: placed now, it waits for a place among the agents at work, as any first step. */
@@ -247,9 +272,18 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         }
       })
 
+    /** Whether a task's first step still waits, its plan moved to a worktree: the checkouts it took are the person's again. */
+    const leavesLocal = (taskId: string) =>
+      Effect.gen(function* () {
+        if (!(yield* planWaits(taskId))) return false
+        const run = yield* currentRun(taskId)
+        return run !== undefined && worksInOf(run) === 'worktree'
+      })
+
     /**
      * What waits on a checkout, looked at: each checkout a settled task
-     * still holds, given back where it can be now; then each first step held
+     * still holds, given back where it can be now, and those a task took that
+     * was moved to a worktree while it waited to start; then each first step held
      * for one, with nothing asked of the person, placed again, oldest first.
      * True while any of them is left, or any task holds a checkout here:
      * what is looked at again in a few seconds, as the person commits or a
@@ -263,6 +297,11 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         yield* giveBackSpot(spot, toldOnce, notYetStopped).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not give a checkout back', cause)),
         )
+      for (const taskId of yield* tasksHolding)
+        if (yield* leavesLocal(taskId))
+          yield* leaveCheckouts(taskId, leavesLocal(taskId)).pipe(
+            Effect.catchCause((cause) => Effect.logWarning('Could not move a task that waits to start out of the checkout', cause)),
+          )
       const held = yield* sql<{ taskId: string; attemptId: string; output: string | null }>`
           SELECT r.task_id, a.id AS attempt_id, a.output FROM runs r JOIN workflow_executions e ON e.run_id = r.id
           JOIN nodes n ON n.execution_id = e.id JOIN node_attempts a ON a.node_id = n.id
@@ -655,6 +694,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
       lookAtTowards,
       moving,
       place: places.place,
+      placeAgain,
       placeFirst,
       towardWakes,
       workToward,

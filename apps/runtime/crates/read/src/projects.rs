@@ -6,15 +6,16 @@ use althar_rt_store::reads::rows;
 use althar_wire::generated::{HomeTask, ProjectSummary};
 use rusqlite::Connection;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Reading;
 use crate::attention::waiting_in;
 use crate::calls::CallRow;
 use crate::nulls::said_null;
 
-/// The projects a person made, `tasks` and `calls` being what waits on them. No agent works in this runtime, so none is
-/// in a turn or waits for its account's usage to reset: a project's `working` counts the steps held for a usage limit.
+/// The projects a person made, `tasks` and `calls` being what waits on them. What the store's rows
+/// don't say is read from Althar's own state of the agents: the sessions in a turn, which the store then keeps only while its
+/// turn can go on, and the tasks whose next turn waits for its account's usage to reset.
 pub fn projects(
     connection: &Connection,
     reading: &Reading,
@@ -22,10 +23,20 @@ pub fn projects(
     calls: &[CallRow],
 ) -> Result<Vec<ProjectSummary>, ReadError> {
     let yours = waiting_in(tasks, calls);
+    let sessions = reading.minding.now().sessions();
+    let turning = sessions.iter().filter(|on| on.in_turn);
+    let turning: Vec<&str> = turning.map(|on| &*on.session_id).collect();
+    let resetting = sessions.iter().filter(|on| !on.in_turn && on.out.is_some());
+    let resetting: Vec<&str> = resetting.map(|on| &*on.agent.task_id).collect();
     let found = rows(
         connection,
         include_str!("sql/projects.sql"),
-        (&reading.instance.device_id, &reading.instance.person_id),
+        (
+            &reading.instance.device_id,
+            &reading.instance.person_id,
+            json!(turning).to_string(),
+            json!(resetting).to_string(),
+        ),
         |row| {
             Ok(Found {
                 id: row.get(0)?,

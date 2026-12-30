@@ -17,19 +17,11 @@ use serde_json::json;
 
 use crate::common::support::home::THREAD;
 use crate::going_wrong::{INPUTS, NOTICES, SESSIONS, beginning, led};
-use crate::support::{Runtime, message, until};
+use crate::support::{Runtime, message, signal, until};
 use crate::turns::at_work;
 
 const TURNS: &str = "SELECT state FROM turn_deliveries ORDER BY rowid";
 const YOU: Option<TurnStopper> = Some(TurnStopper::Person);
-
-/// Has a process stand still, or go on.
-fn signal(pid: u32, signal: &str) {
-    let said = std::process::Command::new("kill")
-        .args([signal, &pid.to_string()])
-        .status();
-    assert!(said.unwrap().success());
-}
 
 /// The lead's agent stopped by the person in a turn, its process standing still so the turn can't end yet; `meanwhile` is
 /// what is done then, and the runtime is given back once the stop is over.
@@ -41,6 +33,11 @@ async fn stopping(runtime: Runtime, meanwhile: impl AsyncFnOnce(&Runtime)) -> Ru
     runtime.script.then("lead", json!([{ "steered": "takes" }]));
     runtime.say("Fix it").await;
     at_work(&runtime, 2).await;
+    stopping_at_work(runtime, meanwhile).await
+}
+
+/// As `stopping`, of a lead at work already.
+pub async fn stopping_at_work(runtime: Runtime, meanwhile: impl AsyncFnOnce(&Runtime)) -> Runtime {
     let running = runtime.sessions().on(THREAD).unwrap();
     let pid = running.process.as_ref().unwrap().pid;
     signal(pid, "-STOP");

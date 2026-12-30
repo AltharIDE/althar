@@ -167,18 +167,27 @@ pub struct Window {
     answered: HashMap<String, Value>,
     /// What its streams gave, taken in as it waits for an answer.
     pub heard: Vec<Value>,
+    /// What the runtime told the app beside its answers.
+    pub told: Vec<Value>,
 }
 
 impl Window {
     /// The app's first window, on a runtime that is ready.
-    pub fn open(mut app: App) -> Self {
+    pub fn open(app: App) -> Self {
+        let mut window = Self::drawing(app);
+        window.app.post(0, json!({ "type": "first-screen" }));
+        window
+    }
+
+    /// The same, its first screen not shown yet.
+    pub fn drawing(mut app: App) -> Self {
         app.post(0, json!({ "type": "open-window", "c": 1 }));
-        app.post(0, json!({ "type": "first-screen" }));
         Self {
             app,
             asked: 0,
             answered: HashMap::new(),
             heard: Vec::new(),
+            told: Vec::new(),
         }
     }
 
@@ -207,6 +216,10 @@ impl Window {
                 };
             }
             let (on, said) = self.app.next();
+            if on == 0 {
+                self.told.push(said);
+                continue;
+            }
             if on == 1 && said[1]["_tag"] == "Chunk" {
                 let values = said[1]["values"].as_array().unwrap();
                 self.heard.extend(values.iter().cloned());
@@ -224,6 +237,11 @@ impl Window {
     pub fn call(&mut self, tag: &str, payload: Value) -> Result<Value, Value> {
         let id = self.ask(tag, payload);
         self.answer(&id)
+    }
+
+    /// Tells the runtime what the app does.
+    pub fn post(&mut self, message: Value) {
+        self.app.post(0, message);
     }
 
     /// Tells the runtime to stop, and waits until it has.

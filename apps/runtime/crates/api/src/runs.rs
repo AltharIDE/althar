@@ -1,16 +1,33 @@
 //! What Althar runs of a project for the person, with no agent, of the `launches` area
-//! (packages/runtime/src/api/launches.ts): started, stopped, cleared, read as it goes, and what else there is to run.
+//! (packages/runtime/src/api/launches.ts): started, stopped, cleared, read as it goes, and what else there is to run. And
+//! what an agent left running in the background, stopped, cleared and read the same way.
 
 use althar_rt_place::launches::{self, Ref, RefKind, wire_of};
+use althar_rt_workflow::reviews::stop_running::Stops;
 use althar_wire::generated::{
-    ClearLaunchPayload, GetRunnableRefsPayload, Launch, ListLaunchesPayload, OfferedRefs,
-    OutputText, ReadLaunchOutputPayload, RunProjectPayload, StopLaunchPayload,
+    ClearBackgroundPayload, ClearLaunchPayload, GetRunnableRefsPayload, Launch,
+    ListLaunchesPayload, OfferedRefs, OutputText, ReadBackgroundOutputPayload,
+    ReadLaunchOutputPayload, RunProjectPayload, StopBackgroundPayload, StopLaunchPayload,
+    StopRunningPayload,
 };
 use althar_wire::server::Answered;
 
 use crate::Asked;
 use crate::commanded::Commanded;
 use crate::errors::{act_failed, read_failed};
+
+/// `StopRunning`: a reviewed pull request's code, and the trust it was given.
+pub async fn stop_running(asked: Commanded<StopRunningPayload>) -> Answered<String> {
+    let services = &asked.services;
+    let stops = Stops {
+        ledger: &services.ledger,
+        instance: asked.instance(),
+        launches: &services.launches,
+        sessions: &services.sessions,
+    };
+    let stopped = stops.stop_running(asked.cause(), &asked.payload.task_id);
+    stopped.await.map_err(asked.failed())
+}
 
 /// `RunProject`.
 pub async fn run_project(asked: Commanded<RunProjectPayload>) -> Answered<Launch> {
@@ -66,6 +83,34 @@ pub async fn read_launch_output(
     let text = services.launches.output(&payload.id);
     Ok(OutputText {
         text: text.map_err(act_failed("ReadLaunchOutput"))?,
+        dropped: 0.0.into(),
+        extra: Default::default(),
+    })
+}
+
+/// `StopBackground`: over once nothing of it runs.
+pub async fn stop_background(asked: Commanded<StopBackgroundPayload>) -> Answered<()> {
+    let StopBackgroundPayload { thread_id, id, .. } = &asked.payload;
+    let stopped = asked.services.sessions.stop_background(thread_id, id);
+    stopped.await.map_err(asked.failed())
+}
+
+/// `ClearBackground`: one that ended by itself.
+pub async fn clear_background(asked: Commanded<ClearBackgroundPayload>) -> Answered<()> {
+    let ClearBackgroundPayload { thread_id, id, .. } = &asked.payload;
+    asked.services.sessions.clear_background(thread_id, id);
+    Ok(())
+}
+
+/// `ReadBackgroundOutput`: the end of what it printed, as much as is read.
+pub async fn read_background_output(
+    (services, _, payload): Asked<ReadBackgroundOutputPayload>,
+) -> Answered<OutputText> {
+    let text = services
+        .sessions
+        .background_output(&payload.thread_id, &payload.id);
+    Ok(OutputText {
+        text: text.await.map_err(act_failed("ReadBackgroundOutput"))?,
         dropped: 0.0.into(),
         extra: Default::default(),
     })

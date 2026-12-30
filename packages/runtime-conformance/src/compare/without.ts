@@ -43,3 +43,15 @@ export const withoutObserved = (ran: Ran, kinds: ReadonlySet<string>): Ran => {
   const rows = observations.rows.filter((row) => !kinds.has(`${String(row.subject_type)}.${String(row.kind)}`))
   return { ...ran, tables: { ...ran.tables, observations: { ...observations, rows } } }
 }
+
+/** A run whose follow-ups of `kinds` say nothing of how far they are: each is there, of what it is, owed or done with. */
+export const withoutDone = (ran: Ran, kinds: ReadonlySet<string>): Ran => {
+  const { work_items: items } = ran.tables
+  if (items === undefined || kinds.size === 0) return ran
+  const rows = items.rows.map((row) => {
+    if (!kinds.has(String(row.kind))) return row
+    const { state: _state, claimed_by_instance_id: _by, lease_expires_at: _until, revision: _revision, updated_at: _at, ...rest } = row
+    return rest
+  })
+  return { ...ran, tables: { ...ran.tables, work_items: { ...items, rows } } }
+}

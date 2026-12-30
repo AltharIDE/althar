@@ -46,6 +46,7 @@ import {
   withWork,
 } from '../../support/support'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { sleepyComputer } from '../../support/sleepyClock'
 
 /*
  * An agent out of usage (docs/architecture/05): its work moves on to the
@@ -274,6 +275,25 @@ describe('an agent out of usage', () => {
       assert.strictEqual(yield* working, 0)
       assert.include(yield* said(task.threadId), 'implement: Did the task.')
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), onTestClock)
+  })
+
+  it.live('runs a held step again soon after the computer wakes, where its reset came while it slept', () => {
+    const back = Date.now() + HOUR
+    const computer = sleepyComputer()
+    return Effect.gen(function* () {
+      const { projectId, start } = yield* planned([lead('claude-code')])
+      yield* waits(projectId)
+      yield* start
+      yield* until(cardOf(projectId), (cards) => cards[0]?.waits != null)
+      // What is held waits for its reset, a few seconds at a time, or in one wait as long as the hour.
+      yield* until(
+        Effect.sync(() => computer.waits.length),
+        () => computer.waits.some((millis) => millis === 5_000 || millis > HOUR / 2),
+      )
+      yield* computer.suspend(HOUR + 60_000)
+      const [ready] = yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
+      assert.deepStrictEqual([ready?.lead, ready?.waits], ['claude-code', null])
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), computer.on)
   })
 
   it.effect('runs a held step again at once when a fresh reading shows its account has room, before the reset it waited for', () => {
@@ -685,6 +705,53 @@ describe('an agent out of usage', () => {
         `Small on Fake claude-code ran out of usage, until ${whenWords(new Date(Math.ceil(back / 1000) * 1000).toISOString(), Date.now())}. Small on Fake codex takes over.`,
       )
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })))
+  })
+
+  it.effect('starts nothing at the reset where the person stopped it as another agent was taking over', () => {
+    const back = later()
+    // Held as the one that ran out is on its way out, its successor not there yet: never as its models are read before.
+    let closed: () => void = () => {}
+    let closing: Promise<void> | undefined
+    return Effect.gen(function* () {
+      yield* until((yield* Models).catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      closing = new Promise<void>((resolve) => {
+        closed = resolve
+      })
+      const sessions = yield* Sessions
+      const projects = yield* Projects
+      const coordinator = yield* Coordinator
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const threadId = yield* coordinator.thread(project.projectId)
+      const say = (body: string) =>
+        Effect.flatMap(Runtime.envelope('thread.send', {}), (envelope) =>
+          coordinator.say({ envelope, threadId, body, disposition: 'after_current' }),
+        )
+      yield* say('Is the checkout slow?')
+      yield* until(sessions.handingOver(threadId), Option.isSome)
+      yield* until(sessions.running(threadId), Option.isNone)
+      yield* sessions.stop(threadId)
+      closed()
+      const sql = yield* SqlClient.SqlClient
+      const on = sql<{ agentId: string; state: string }>`
+        SELECT agent_id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY rowid`
+      const stopped = yield* until(on, (rows) => rows.length === 2 && rows.every((row) => ['superseded', 'failed'].includes(row.state)))
+      // What waits is looked at again as a reading of an agent's usage comes, before its reset.
+      yield* (yield* Live).publish({ _tag: 'PlanUsage', usage: { accounts: [] } })
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(250)))
+      yield* atReset(back)
+      yield* TestClock.adjust(Duration.minutes(1))
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(500)))
+      assert.deepStrictEqual(yield* on, stopped)
+      assert.isEmpty(yield* replies(threadId))
+      // What they say next has it, with what they stopped.
+      yield* say('Go on')
+      const [answer] = yield* until(replies(threadId), (all) => all.length > 0)
+      assert.include(answer?.text, 'Is the checkout slow?')
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => closed())),
+      Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back }, beforeClose: () => closing ?? Promise.resolve() } })),
+      onTestClock,
+    )
   })
 
   it.effect('keeps what the person said for the reset where the project waits', () => {

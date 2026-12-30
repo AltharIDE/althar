@@ -9,6 +9,7 @@ use althar_kit::background::{AfterOpen, Background, Opener, Scope};
 use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
+use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_store::failures::Failure;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -38,8 +39,8 @@ pub enum Ending {
 struct Told {
     /// The interface's language (`language`): what the runtime says itself is English until it has the words.
     locale: Option<String>,
-    /// Whether the computer is online (`online`, ADR-060).
-    online: Option<bool>,
+    /// Whether the load meter is on (`load`): only then is the computer read on its own.
+    load: bool,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
@@ -73,6 +74,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         opener,
         sealing,
         told: Told::default(),
+        connectivity: ground.connectivity.clone(),
         runtime: None,
         clients: scope.child(),
         #[cfg(feature = "testing")]
@@ -176,6 +178,8 @@ struct Host {
     /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
     told: Told,
+    /// Whether the computer is online, as the app says (`online`, ADR-060).
+    connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
     /// Where its clients are served, closed before anything else is.
     clients: Scope,
@@ -194,6 +198,8 @@ impl Host {
     ) {
         let runtime = Arc::new(runtime);
         self.runtime = Some(runtime.clone());
+        // As the app said while it started.
+        runtime.load().meter(self.told.load);
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
@@ -263,7 +269,19 @@ impl Host {
                     self.told.locale = Some(locale.to_owned());
                 }
             }
-            Some("online") => self.told.online = on("online").or(self.told.online),
+            Some("online") => {
+                if let Some(online) = on("online") {
+                    self.connectivity.set(online);
+                }
+            }
+            Some("load") => {
+                if let Some(on) = on("on") {
+                    self.told.load = on;
+                    if let Some(runtime) = &self.runtime {
+                        runtime.load().meter(on);
+                    }
+                }
+            }
             Some("sealed") => self.sealing.answer(message),
             Some(kind @ ("facts" | "names" | "work")) => {
                 if let Some(request) = request {

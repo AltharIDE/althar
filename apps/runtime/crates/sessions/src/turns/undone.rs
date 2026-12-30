@@ -9,7 +9,7 @@ use althar_rt_store::ActError;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::search_rows::index_thread;
 
-use super::undo::{Target, Undone};
+use super::undo::{GivenBack, Target, Undone, said_since};
 
 /// An undo whose files are back, to be written.
 pub(super) struct Undoing {
@@ -19,7 +19,8 @@ pub(super) struct Undoing {
     pub from: i64,
     /// The turns undone.
     pub deliveries: Vec<String>,
-    pub gives: Undone,
+    /// How many files went back.
+    pub restored: i64,
     pub target: Target,
 }
 
@@ -28,8 +29,21 @@ impl Undoing {
     pub fn write(self, writing: &Writing<'_>) -> Result<Undone, ActError> {
         let project_id = Some(self.target.project_id.as_str());
         writing.once(&self.envelope, project_id, || {
+            // Read with what takes them away: one accepted while the files went back is given back too.
+            let (thread_id, from) = (&self.target.thread_id, self.from);
+            let messages = writing.read(|connection| {
+                said_since(connection, thread_id, from).map_err(ActError::from)
+            })?;
             self.leave(writing)?;
-            Ok(self.gives.clone())
+            let texts: Vec<&str> = messages
+                .iter()
+                .map(|said: &GivenBack| said.text.as_str())
+                .collect();
+            Ok(Undone {
+                prompt: texts.join("\n\n"),
+                restored: self.restored,
+                messages,
+            })
         })
     }
 
@@ -56,9 +70,11 @@ impl Undoing {
                 [&at, id],
             )?;
         }
+        // One held for the person since before what is undone stays, as its message does.
         writing.run(
             sql!("UPDATE user_inputs SET state = 'withdrawn' WHERE thread_id = ?1 AND (
-                state IN ('queued', 'noted') OR (state = 'delivered' AND id IN (SELECT user_input_id FROM thread_items
+                (state IN ('queued', 'noted') AND NOT EXISTS (SELECT 1 FROM thread_items i
+                  WHERE i.user_input_id = user_inputs.id AND i.undone_at IS NULL)) OR (state = 'delivered' AND id IN (SELECT user_input_id FROM thread_items
                   WHERE thread_id = ?1 AND undone_at = ?2 AND user_input_id IS NOT NULL)))"),
             [thread_id, &at],
         )?;

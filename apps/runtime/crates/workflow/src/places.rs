@@ -1,8 +1,7 @@
-//! The places agents take on this computer, and the line for them (packages/runtime/src/workflow/busy/busy.ts), as far as
-//! they are known with no agent at work and nothing waiting: which is all there is until sessions and runs are ported. Where
-//! the record says otherwise, both are refused rather than said wrong.
+//! How many agents may work at once on this computer, as Settings has it (`atOnce`,
+//! packages/runtime/src/workflow/busy/busy.ts), and the person's own number set.
 
-use althar_kit::machine::at_once::{AtOnce, at_once_for};
+use althar_kit::machine::at_once::{AtOnce, at_once_for, clamp};
 use althar_kit::machine::size::Size;
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, sql};
@@ -33,27 +32,22 @@ pub fn at_once(connection: &Connection, machine: Size) -> Result<Capacity, ReadE
     })
 }
 
-/// Refuses where the record has an agent at work or on its way, or anything that waits for a place.
-pub fn none_at_work(connection: &Connection) -> Result<(), ReadError> {
-    let sql = "SELECT 1 WHERE EXISTS (SELECT 1 FROM runs WHERE state IN ('admitted', 'running', 'suspended'))
-        OR EXISTS (SELECT 1 FROM threads WHERE waits_for_place IS NOT NULL)
-        OR EXISTS (SELECT 1 FROM provider_sessions WHERE state IN ('starting', 'active'))
-        OR EXISTS (SELECT 1 FROM conflict_resolutions WHERE state = 'resolving')
-        OR EXISTS (SELECT 1 FROM merge_reviews WHERE state IN ('owed', 'running'))
-        OR EXISTS (SELECT 1 FROM attention_requests WHERE state = 'answered' AND json_extract(payload, '$.waitsForPlace') IS NOT NULL)";
-    match first(connection, sql, [], |_| Ok(()))? {
-        Some(()) => Err(ReadError::Owed("agents at work and what waits for a place")),
-        None => Ok(()),
-    }
-}
-
-/// Puts a project's tasks in the order they would stand in the line without the person's: those that wait are told, and
-/// none does while nothing waits.
-pub fn oldest_first(writing: &Writing<'_>, project_id: &str) -> Result<(), ActError> {
-    writing.read(|connection| Ok::<_, ActError>(none_at_work(connection)?))?;
+/// Sets the person's own number, or, none, goes back to the machine's. Those told look at what waits again.
+pub fn set_at_once(writing: &Writing<'_>, count: Option<i64>) -> Result<(), ActError> {
+    let Some(count) = count else {
+        writing.run(
+            sql!("DELETE FROM settings WHERE key = 'agents_at_once'"),
+            [],
+        )?;
+        return Ok(());
+    };
+    let (count, at) = (clamp(count).to_string(), writing.timestamp()?);
     writing.run(
-        sql!("UPDATE tasks SET line_at = NULL WHERE project_id = ?1 AND line_at IS NOT NULL"),
-        [project_id],
+        sql!(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('agents_at_once', ?1, ?2)
+              ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+        ),
+        [count, at],
     )?;
     Ok(())
 }

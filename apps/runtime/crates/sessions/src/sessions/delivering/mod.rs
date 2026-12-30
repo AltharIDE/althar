@@ -173,6 +173,36 @@ impl Core {
         // Since when it asks for a place, where it still does: what ends without one, as with what waited taken back, no longer
         // asks, and what comes later waits from its own time.
         let asked = running.now().asked_for_place.take();
+        if let Some(next) = self.before_a_turn(looping, running).await? {
+            self.around.asks_no_more(running.thread_id());
+            return Ok(next);
+        }
+        // A compaction is one call of the agent's own, and loads nothing here: it never waits for a place.
+        if self.compacts_next(running).await? {
+            let _delivering = running.delivering.lock().await;
+            return self.one(looping, running).await;
+        }
+        if let Some(wait) = self.is_out_of_usage(running).await? {
+            self.around.asks_no_more(running.thread_id());
+            return Ok(Next::After(wait));
+        }
+        if !self.has_place(running, asked).await {
+            return Ok(Next::Woken);
+        }
+        let _delivering = running.delivering.lock().await;
+        let next = self.one(looping, running).await;
+        // One that didn't begin lets go of its place.
+        let place = running.now().place.take();
+        drop(place);
+        next
+    }
+
+    /// What it does without giving a turn; none where it has one to give.
+    async fn before_a_turn(
+        self: &Arc<Self>,
+        looping: &Loop,
+        running: &Arc<Running>,
+    ) -> Result<Option<Next>, ActError> {
         // A lead's turn waits for its worktrees to be set up, and so has what was said meanwhile: its first, and one after an
         // aside became work, whose copy was never set up as an aside. It waits before it holds the turn, so the lead can be
         // stopped meanwhile. Its first turn counts the wait as its start.
@@ -186,36 +216,20 @@ impl Core {
             }
         }
         if !self.has_words_since(running).await? || !self.lets_go(running).await? {
-            return Ok(Next::Woken);
+            return Ok(Some(Next::Woken));
         }
         if let Some(wait) = self.waits_for_usage(running).await? {
-            return Ok(Next::After(wait));
+            return Ok(Some(Next::After(wait)));
         }
         if let ThreadContext::Coordinator(_) = &running.thread {
-            return self.coordinator_turns(looping, running).await;
+            return self.coordinator_turns(looping, running).await.map(Some);
         }
         let stopping = running.now().stopping;
         if stopping || !self.has_turn(running).await? {
             let _delivering = running.delivering.lock().await;
-            return self.compact_while_idle(looping, running).await;
+            return self.compact_while_idle(looping, running).await.map(Some);
         }
-        // A compaction is one call of the agent's own, and loads nothing here: it never waits for a place.
-        if self.compacts_next(running).await? {
-            let _delivering = running.delivering.lock().await;
-            return self.one(looping, running).await;
-        }
-        if let Some(wait) = self.is_out_of_usage(running).await? {
-            return Ok(Next::After(wait));
-        }
-        if !self.has_place(running, asked).await {
-            return Ok(Next::Woken);
-        }
-        let _delivering = running.delivering.lock().await;
-        let next = self.one(looping, running).await;
-        // One that didn't begin lets go of its place.
-        let place = running.now().place.take();
-        drop(place);
-        next
+        Ok(None)
     }
 
     async fn one(

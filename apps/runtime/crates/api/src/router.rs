@@ -20,10 +20,10 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, changes, connections, devices, folders, home, keeps, launches, live_lane,
-    marks, models, plans, presets, previews, projects, repositories, rules as project_rules, runs,
-    search, sending, sessions, settings, skills, task_folders, tasks, terminals, threads, tools,
-    workspace,
+    Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
+    live_lane, marks, models, places, plans, presets, previews, projects, repositories,
+    rules as project_rules, runs, search, sending, sessions, settings, skills, starting,
+    task_folders, tasks, terminals, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -106,11 +106,14 @@ macro_rules! served {
 served! {
     answer GetConnectionInfo => devices::connection_info;
     answer Status => workspace::status;
+    answer GetLoad => workspace::get_load;
     answer ListProjects => home::list_projects;
     answer GetHome => home::get_home;
     answer GetBoard => home::get_board;
     answer GetOlderSettled => home::get_older_settled;
     answer GetThread => threads::get_thread;
+    answer GetCoordinator => threads::get_coordinator;
+    answer ListAgentCommands => threads::list_agent_commands;
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;
@@ -135,7 +138,7 @@ served! {
     answer MakeRepository => folders::make;
     answer GetSettings => settings::get_settings;
     answer GetSettingChanges => settings::get_setting_changes;
-    answer GetPlaces => plans::get_places;
+    answer GetPlaces => places::get_places;
     answer GetInstructions => projects::get_instructions;
     answer GetAutomations => projects::get_automations;
     answer GetAutomation => projects::get_automation;
@@ -229,6 +232,8 @@ served! {
     command ClearView => keeps::clear_view;
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
+    command AnswerTaskAsk => keeps::answer_task_ask;
+    command ForgetConversation => keeps::forget_conversation;
     command EditPreset => presets::edit_preset;
     command SavePreset gives("name") => presets::save_preset;
     command TunePreset => presets::tune_preset;
@@ -248,7 +253,14 @@ served! {
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
     command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
     command SetReviewAfterMerge => plans::set_review_after_merge;
+    command StartPlan => plans::start_plan;
     command HoldPlan => plans::hold_plan;
+    command PlacePlan => plans::place_plan;
+    command ChangePlan => plans::change_plan;
+    command ApplyPreset => plans::apply_preset;
+    command StartTask gives(
+        "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
+    ) => starting::start_task;
     command HoldDraft => plans::hold_draft;
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;
@@ -271,7 +283,10 @@ served! {
     command AttachPullRequest gives("kind", "name", "source", "started", "kept", "own") => changes::attach_pull_request;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
-    command LineOldestFirst => plans::line_oldest_first;
+    command LineOldestFirst => places::line_oldest_first;
+    command MoveInLine => places::move_in_line;
+    command StartAnyway => places::start_anyway;
+    command SetAgentsAtOnce => places::set_agents_at_once;
     command SetToolInProject => settings::set_tool_in_project;
     answer GetAgentTools => tools::get_agent_tools;
     answer GetServerDetail => tools::get_server_detail;
@@ -315,6 +330,7 @@ served! {
     command SetEffort => models::set_effort;
     command SetAgent => models::set_agent;
     command SetAgentOff => models::set_agent_off;
+    command KeepTheModel => models::keep_the_model;
     command UndoTheModelMove => models::undo_the_model_move;
     answer GetAgentCatalog => models::get_agent_catalog;
     command InstallAgent => models::install_agent;
@@ -343,8 +359,14 @@ served! {
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;
+    command UndoTurn gives("prompt", "restored", "messages", "text", "links", "pictures", "files") => sessions::undo_turn;
+    command SetThreadGoal gives("revision", "objective", "status", "rounds", "roundLimit", "progress", "detail", "waiting", "setBy") => goals::set_thread_goal;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
+    command StopBackground => runs::stop_background;
+    command StopRunning => runs::stop_running;
+    command ClearBackground => runs::clear_background;
+    answer ReadBackgroundOutput => runs::read_background_output;
     command Answer => sessions::answer;
     command AnswerQuestion => sessions::answer_question;
     stream Watch => workspace::watch;

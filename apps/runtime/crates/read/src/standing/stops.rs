@@ -153,7 +153,7 @@ pub fn stopped(facts: &Facts<'_>, task: &Stopped<'_>) -> Result<Value, ReadError
     )?;
     let run_ended: Option<Option<String>> = first(
         connection,
-        "SELECT ended_at AS endedAt FROM runs WHERE task_id = ?1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT ended_at AS endedAt FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
         [task.task_id],
         |row| row.get(0),
     )?;

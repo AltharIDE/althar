@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
 
-import { stopProcesses } from '../../../src/kit/machine/stopping'
+import { seenIn, stopProcesses } from '../../../src/kit/machine/stopping'
+import { listProcesses } from '../../../src/kit/machine/machine'
 import { until } from '../../support/support'
 
 /*
@@ -45,7 +46,7 @@ describe.skipIf(process.platform === 'win32')('stopping a process', () => {
       const pid = leader.pid ?? 0
       // Wait until it listens for being asked to stop.
       yield* Effect.sleep(Duration.millis(500))
-      const outlived = yield* stopProcesses([pid], Duration.seconds(1))
+      const outlived = yield* stopProcesses([{ pid }], Duration.seconds(1))
       assert.deepStrictEqual(outlived, [])
       const started = Number(readFileSync(pidFile, 'utf8'))
       assert.isAbove(started, 0)
@@ -54,6 +55,24 @@ describe.skipIf(process.platform === 'win32')('stopping a process', () => {
         Effect.sync(() => (alive(started) ? [started] : [])),
         (left) => left.length === 0,
       )
+    }),
+  )
+
+  it.live('leaves a later process given its pid alone, when it is asked to stop and when it would be killed', () =>
+    Effect.gen(function* () {
+      const child = spawn('sleep', ['60'], { stdio: 'ignore' })
+      const [now] = seenIn(yield* listProcesses(), [child.pid ?? 0])
+      // Where the computer doesn't say when a process started, its pid alone tells it.
+      if (now?.started !== undefined) {
+        assert.deepStrictEqual(yield* stopProcesses([{ pid: now.pid, started: now.started - 1 }], Duration.millis(200)), [])
+        assert.isTrue(alive(now.pid))
+        assert.deepStrictEqual(yield* stopProcesses([now], Duration.seconds(5)), [])
+        yield* until(
+          Effect.sync(() => (alive(now.pid) ? [now.pid] : [])),
+          (left) => left.length === 0,
+        )
+      }
+      child.kill()
     }),
   )
 })

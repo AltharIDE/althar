@@ -14,7 +14,7 @@ From `packages/runtime-conformance`:
 | `bun run check` | Format, type-aware lint and type checks |
 | `bun run test:coverage` | Everything, with the coverage gate |
 
-`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists: CI holds it to those. The TypeScript runtime and the fake agent are built from the sources before the tests.
+`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that starts on an empty profile, which it doesn't open: CI holds it to those. The TypeScript runtime and the fake agent are built from the sources before the tests.
 
 ## What a runtime needs
 
@@ -40,12 +40,13 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 - **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first, as a runtime that makes no profile of its own needs. What its projects and tasks have on the disk is copied with it for each run, so no run changes what another starts from.
 - **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one. `$binding.ledger` is the id of the seed's repository of that name.
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
-- **`$last.said` and `$last.asked`** are the item of the message said last and the first thing still asked of the person, read from the store before each step: no answer names them.
+- **`$last.said`, `$last.asked` and `$last.plan`** are the item of the message said last, the first thing still asked of the person and the plan made last, read from the store before each step: no answer names them.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
-- **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work.
+- **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work. A scenario that ends so says `leftAtWork: true`.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.
-- **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time.
+- **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
+- **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time. Of a scenario that leaves an agent at work, what search and the board keep is read before the runtime stops, as either may still be catching up with what the stop changed.
 
 ## What is compared
 
-What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason: where it is, or `receipts`, what one keeps receipts of asking outside Althar and the other doesn't, or `observed`, what one observes for itself and the other doesn't.
+What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason: where it is, or `receipts`, what one keeps receipts of asking outside Althar and the other doesn't, or `observed`, what one observes for itself and the other doesn't, or `owed`, a kind of follow-up one doesn't do all of yet.

@@ -12,6 +12,7 @@
 //! Git is asked first and the record written after, each in its own transaction. A checkout taken as Althar stopped before it
 //! said so is found on the task's branch, and is the task's.
 
+mod leaving;
 mod letting_go;
 mod moving;
 mod placing;
@@ -37,6 +38,7 @@ use rusqlite::Connection;
 use super::bring_back::Folders;
 use super::on_disk;
 use super::room::Room;
+use crate::projects::towards::{self, Pointed};
 use crate::setups::Setups;
 
 pub use moving::{MoveConsent, Moved};
@@ -44,7 +46,7 @@ pub use placing::{Agreed, CheckoutConsent, CheckoutSeen, Placed};
 pub use returning::{Given, Settling};
 pub use spots::{
     Kind, MoveWaiting, Spot, To, checkout_key, checkouts_held, holding, local_tasks_in,
-    moves_waiting, settled_holding, spot_by_id, spots_of,
+    moves_waiting, settled_holding, spot_by_id, spots_of, tasks_holding,
 };
 
 /// What tasks are placed with.
@@ -131,6 +133,15 @@ impl Local {
         read: impl FnOnce(&Connection) -> Result<T, ReadError> + Send + 'static,
     ) -> Result<T, ActError> {
         Ok(self.reads.run(Lane::Interactive, read).await?)
+    }
+
+    /// Where each of a task's folders would work toward a branch, or its default one, asked of git (`pointed_at`).
+    pub async fn pointed_at(
+        &self,
+        task_id: &str,
+        toward: Option<&str>,
+    ) -> Result<Vec<Pointed>, ActError> {
+        towards::pointed_at(&self.git, self.spots(task_id).await?, toward).await
     }
 
     /// A task's folders here that it writes in, as they stand now.

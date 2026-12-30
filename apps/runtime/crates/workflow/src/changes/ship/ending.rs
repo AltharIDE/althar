@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use althar_domain::RunState;
 use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_record::json::Json;
 use althar_record::{Cause, Writing, fields, sql};
@@ -477,7 +478,7 @@ impl Inner {
     /// A run that sends nothing is over.
     pub(super) async fn finish(&self, run: &Run) -> Result<(), Failed> {
         let (its, system) = (run.clone(), self.listening.instance.system_id.clone());
-        let ending = move |writing: &Writing<'_>| its.ends(writing, &system);
+        let ending = move |writing: &Writing<'_>| its.ends(writing, &system, RunState::Succeeded);
         self.listening.ledger.write(None, ending).await?;
         self.listening.rest(&run.task).await;
         let task = run.task.clone();

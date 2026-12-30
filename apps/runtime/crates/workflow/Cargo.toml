@@ -23,6 +23,7 @@ althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
 althar-rules = { path = "../rules" }
 althar-rt-read = { path = "../read" }
+althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 futures-util.workspace = true

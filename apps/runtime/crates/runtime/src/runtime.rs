@@ -21,6 +21,7 @@ use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
+use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
@@ -39,22 +40,26 @@ use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::card_watcher::watch_cards;
+use althar_rt_read::load::{self, MachineLoad, ThisComputer};
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
+use althar_rt_sessions::stalls::{StallOptions, StallParts, Stalls};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
+use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::{follow_person, mend_stranded_ships};
+use althar_rt_workflow::runs::{self, Runs, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -66,6 +71,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
+use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -149,6 +155,8 @@ impl Runtime {
             clock,
             random,
             machine,
+            pressure,
+            connectivity,
             ..
         } = ground;
         let (grown, growing) = watch::channel(0);
@@ -161,9 +169,13 @@ impl Runtime {
         // What moves the cards wakes their watcher too: once, however much came since it last looked.
         let cards = Queue::sliding(1);
         let card_wake = cards.clone();
+        // And the plans' countdown, while one that is due waits for another task.
+        let grows = Grown::default();
+        let plans_wake = grows.clone();
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
+            plans_wake.grew();
         });
         let launch = Launch::begin(&ledger, &environment.app_version).await?;
         let config = Config {
@@ -190,6 +202,15 @@ impl Runtime {
         });
         // Had by what is made before the sessions are, and none goes on until they are open.
         let later = Later::default();
+        let busy = Busy::new(busy::Parts {
+            ledger: ledger.clone(),
+            machine,
+            connectivity: connectivity.clone(),
+            minding: reading.minding.clone(),
+            agents: Arc::new(later.clone()),
+            gives: LEADS_RUN,
+            pressure,
+        });
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
         settle_cut_short(&git, &ledger, &launch.instance).await?;
         // Nothing of this runtime's goes on yet, so there is nothing for it to stop.
@@ -221,7 +242,6 @@ impl Runtime {
             scope.child(),
             launch.id.clone(),
         );
-        follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
         let live = Live::new();
         let presence = Presence::begin(live.clone(), background, scope);
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
@@ -242,6 +262,11 @@ impl Runtime {
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
         let credited = agents.services.base.agents.clone();
+        let agents_answer = AgentsAnswer::new(
+            connectivity,
+            background.clock().clone(),
+            Arc::new(agents.outside.web.clone()),
+        );
         let given = &environment.connections;
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
@@ -298,7 +323,16 @@ impl Runtime {
             room: Room::default(),
         }));
         let folders = GrantedFolders::new(std::env::home_dir().unwrap_or_default());
-        let served = tools::serve(&queries, &ledger, background, scope).await;
+        let doing = althar_rt_coordinator::tools::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            policies: policies.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            says: tools::SAYS,
+        };
+        let served = tools::serve(&queries, &doing, &agents.services, background, scope).await;
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
         let failures = Failures::default();
@@ -321,6 +355,7 @@ impl Runtime {
             grants: folders.grants.clone(),
             tools: served,
             later: later.clone(),
+            busy: busy.clone(),
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
@@ -362,6 +397,18 @@ impl Runtime {
             scope: scope.child(),
         })
         .await;
+        let runs = launches.clone();
+        let load = MachineLoad::begin(load::Parts {
+            reads: reads.clone(),
+            launch_id: launch.id.clone(),
+            agents: credited.clone(),
+            runs: Arc::new(move || runs.running()),
+            computer: Arc::new(ThisComputer),
+            app: app(),
+            clock: background.clock().clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let terminals = Terminals::begin(terminals::Parts {
             places: Arc::new(launches.clone()),
             opens: Arc::new(Computers),
@@ -417,6 +464,7 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        busy.begin(background, scope, &live, &follow_ups);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {
             let models = models.clone();
@@ -439,7 +487,7 @@ impl Runtime {
             launch_id: launch.id.clone(),
             agents: credited,
             models: Arc::new(catalog),
-            local,
+            local: local.clone(),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
@@ -448,6 +496,49 @@ impl Runtime {
         changes.reconcile().await;
         changes.begin();
         changes.sweep();
+        let runs = Runs::new(runs::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            busy: busy.clone(),
+            sessions: sessions.clone(),
+            agents: agents.services.clone(),
+            policies: policies.clone(),
+            services: agents_answer,
+            checkouts: checkouts.clone(),
+            changes: changes.clone(),
+            says: Arc::new(change_said),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        let watched = StallParts {
+            live: live.clone(),
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+            sessions: Arc::new(sessions.clone()),
+            steps: runs.steps(),
+        };
+        runs.watched_by(Stalls::watch(watched, StallOptions::default()));
+        runs.follow(&follow_ups, scope);
+        runs.begin();
+        // No review of a pull request is led here yet.
+        let plans = Plans::new(plans::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            local,
+            checkouts: checkouts.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            busy: busy.clone(),
+            runs,
+            reviews: Arc::new(NoReviews),
+            failures: failures.clone(),
+            grown: grows,
+        });
+        plans.settle_left().await;
+        plans.begin(background, scope);
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -471,11 +562,14 @@ impl Runtime {
         follow_ups.resume().await;
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
+        sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let services = Services {
             queries,
             projects,
             tasks,
+            busy,
+            plans,
             checkouts,
             task_folders,
             setups,
@@ -485,6 +579,7 @@ impl Runtime {
             folders,
             going,
             launches,
+            load,
             terminals,
             previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
@@ -536,6 +631,11 @@ impl Runtime {
         &self.api.0.projects
     }
 
+    /// How hard the computer works, read on its own while the app says the meter is on.
+    pub fn load(&self) -> &MachineLoad {
+        &self.api.0.load
+    }
+
     /// What follows from what ends in it, owed and given by name.
     pub fn follow_ups(&self) -> &FollowUps {
         &self.follow_ups
@@ -554,6 +654,8 @@ impl Runtime {
     /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
     /// scope closes, which would leave them nothing to be recorded by.
     pub async fn quit(&self) {
+        // First, so what they free starts nothing.
+        self.api.0.busy.closes();
         self.sessions.stop_all().await;
     }
 
@@ -606,4 +708,14 @@ impl Runtime {
             served.await
         }
     }
+}
+
+/// The app that started this program, which Althar itself is on the load meter, with what it started; none on Windows, where
+/// no process is read for it.
+fn app() -> Option<u32> {
+    #[cfg(unix)]
+    let app = Some(std::os::unix::process::parent_id());
+    #[cfg(not(unix))]
+    let app = None;
+    app
 }

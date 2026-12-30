@@ -2,8 +2,8 @@
 //! (packages/runtime/src/api/sessions.ts): starting and stopping it, interrupting, trying again and compacting, and its
 //! requests and its questions answered.
 //!
-//! So far only coordinators' sessions run here. What stopping a task's agent does beside (its goal paused, a turn it
-//! waits for let go, a conflict its lead was resolving handed over) comes with its runs, so its call is refused whole.
+//! So far coordinators' and tasks' leads' sessions run here. A turn a lead waits for a place with isn't let go yet as it is
+//! interrupted, nor a conflict it was resolving handed over (apps/runtime/owedParts.json).
 
 use althar_agents::connection::{Decided, FieldAnswer};
 use althar_kit::errors::{ErrorCode as Code, PersonRequiredWhy};
@@ -14,6 +14,7 @@ use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::{Asked, NotStarted};
+use althar_rt_sessions::turns::checkpoints::UndoError;
 use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
@@ -22,7 +23,7 @@ use althar_rules::always::AlwaysScope;
 use althar_wire::generated::{
     AlwaysScope as WireScope, AnswerPayload, AnswerPayloadDecision, AnswerQuestionPayload,
     ApiError, ClientRole, CompactContextPayload, InterruptPayload, StartSessionPayload,
-    StopSessionPayload, TryAgainPayload,
+    StopSessionPayload, TryAgainPayload, UndoTurnPayload, UndoTurnResult, UndoTurnResultMessage,
 };
 use althar_wire::server::{Answered, Failure};
 
@@ -74,8 +75,10 @@ async fn run_here(services: &Services, thread_id: &str) -> Result<(), ActError> 
         first(connection, kind, [&id], |row| row.get::<_, String>(0))
     });
     match read.await?.as_deref() {
-        None | Some("coordinator") => Ok(()),
-        Some(_) => Err(ActError::owed("the sessions of a task's agents")),
+        None | Some("coordinator" | "task") => Ok(()),
+        Some(_) => Err(ActError::owed(
+            "the sessions of a task's reviewers and helpers",
+        )),
     }
 }
 
@@ -129,6 +132,35 @@ pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> 
     (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let stopped = asked.services.sessions.stop(thread_id);
     stopped.await.map_err(asked.failed())
+}
+
+/// `UndoTurn`: a turn of a task's, and the conversation after it. It starts nothing, so it is served wherever its lead runs.
+pub async fn undo_turn(asked: Commanded<UndoTurnPayload>) -> Answered<UndoTurnResult> {
+    let item_id = asked.payload.item_id.as_str();
+    let said = asked.envelope("thread.undo_turn", fields! { "itemId" => item_id });
+    let undone = asked.services.sessions.undo_turn(said, item_id).await;
+    let undone = undone.map_err(|error| {
+        asked.failed()(match error {
+            UndoError::Act(error) => error,
+            UndoError::Git(failed) => ReadError::from(failed).into(),
+        })
+    })?;
+    let given = undone
+        .messages
+        .into_iter()
+        .map(|one| UndoTurnResultMessage {
+            text: one.text,
+            links: one.links,
+            pictures: one.pictures,
+            files: one.files,
+            ..Default::default()
+        });
+    Ok(UndoTurnResult {
+        messages: given.collect(),
+        prompt: undone.prompt,
+        restored: undone.restored,
+        ..Default::default()
+    })
 }
 
 /// `TryAgain`.
@@ -228,8 +260,9 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
         ));
     };
     if !on.coordinators {
-        let runs = "carrying a task's agent on with its answer";
-        return Err(asked.failed()(ActError::owed(runs)));
+        return Err(asked.failed()(ActError::owed(
+            "carrying a task's agent on with its answer",
+        )));
     }
     // Althar asked, not the coordinator: "run it" runs the automation, which takes the question back; any other answer closes
     // it. A call already closed starts nothing.

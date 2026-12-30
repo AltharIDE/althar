@@ -5,13 +5,16 @@ use std::time::Duration;
 
 use althar_record::Writing;
 use althar_rt_coordinator::out_of_usage::{OutOfUsage, Parts};
+use althar_rt_place::agents::accounts::Add;
 use althar_rt_place::policy::revisions::{Policies, Reviser};
+use althar_rt_place::policy::rules::AccountRule;
 use althar_rt_sessions::sessions::Asked;
+use althar_rt_sessions::sessions::leading::Pick;
 use althar_rt_store::{ActError, Reads};
 use althar_wire::generated::UsageLimit;
 use serde_json::json;
 
-use crate::support::{COORDINATOR, PERSON, Runtime, asked};
+use crate::support::{COORDINATOR, PERSON, Runtime, asked, until};
 use crate::{coordinators, hello};
 
 const PROJECT: &str = "proj_00000000000000000000000000000001";
@@ -77,6 +80,12 @@ async fn an_hour_goes(runtime: &Runtime) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
+    // From one still there, which had more to say, and from one let go of as it rested.
+    takes_its_thread_back(false).await;
+    takes_its_thread_back(true).await;
+}
+
+async fn takes_its_thread_back(rested: bool) {
     let runtime = led().await;
     let script = &runtime.script;
     script.then("coordinator", json!([{ "fail": "usage-limit" }]));
@@ -94,16 +103,25 @@ async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() 
     let taken =
         "Small on Codex ran out of usage. Claude Code takes over until Small on Codex is back.";
     assert!(said.contains(taken), "{said}");
-    // It has usage again: it leads from the next turn.
-    an_hour_goes(&runtime).await;
-    runtime.settled().await;
+    // It has usage again an hour later: it leads from the next turn.
+    let mut turns = 3;
+    for minutes in [25, 25, 11] {
+        runtime.goes_by(Duration::from_secs(minutes * 60)).await;
+        if !rested && turns < 5 {
+            script.then("coordinator", json!([{ "say": "Go on." }]));
+            runtime.sends(hello("Then?")).await;
+            turns += 1;
+            runtime.turns(turns).await;
+        }
+    }
     runtime.sends(hello("And rates?")).await;
-    runtime.turns(4).await;
+    runtime.turns(turns + 1).await;
     let said = runtime.rows(NOTICES);
     assert!(said.contains("Small on Codex is back"), "{said}");
+    let ended = if rested { "completed" } else { "superseded" };
     assert_eq!(
         runtime.rows(SESSIONS),
-        r#"[["codex","superseded"],["claude-code","superseded"],["codex","active"]]"#
+        format!(r#"[["codex","superseded"],["claude-code","{ended}"],["codex","active"]]"#)
     );
     // Nothing the turns' ends owed is left.
     runtime.settled().await;
@@ -171,6 +189,80 @@ async fn what_waits_with_no_session_on_its_thread_starts_one_at_the_reset() {
     let inputs = runtime.rows(INPUTS);
     assert!(inputs.contains(r#"["And rates?","queued"]"#), "{inputs}");
     an_hour_goes(&runtime).await;
+    runtime.turns(3).await;
+    assert!(!runtime.rows(INPUTS).contains("queued"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn its_agents_next_account_goes_on_at_the_effort_picked() {
+    let runtime = led().await;
+    let accounts = &runtime.now.services.as_ref().unwrap().accounts;
+    let work = Add {
+        agent_id: "codex".to_owned(),
+        name: "Work".to_owned(),
+        folder: None,
+    };
+    accounts.add(work).await.unwrap();
+    let instance = runtime.now.launch.instance.clone();
+    let rotates = move |writing: &Writing<'_>| {
+        let reviser = Reviser {
+            instance: &instance,
+            actor_id: PERSON,
+        };
+        let rule = AccountRule {
+            rotate: true,
+            strategy: None,
+            only: None,
+        };
+        reviser.set_accounts(writing, PROJECT, rule)
+    };
+    let set: Result<(), ActError> = runtime.home.ledger.write(None, rotates).await;
+    set.unwrap();
+    let picked = Pick {
+        thread_id: COORDINATOR.to_owned(),
+        agent_id: None,
+        model: None,
+        effort: Some("high".to_owned()),
+    };
+    runtime.sessions().choose_lead(picked).await.unwrap();
+    let script = &runtime.script;
+    script.then("coordinator", json!([{ "fail": "usage-limit" }]));
+    script.then("coordinator", json!([{ "say": "Cents." }]));
+    runtime.sends(hello("What are amounts in?")).await;
+    runtime.turns(3).await;
+    let on = "SELECT agent_id, effort, (SELECT count(DISTINCT account_id) FROM provider_sessions) FROM provider_sessions ORDER BY rowid";
+    assert_eq!(
+        runtime.rows(on),
+        r#"[["codex","high",2],["codex","high",2]]"#
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_stopped_as_another_was_to_take_over_starts_nothing_at_the_reset() {
+    // While the one that ran out is still there, and once it has gone, its successor not there yet.
+    stopped_as_another_takes_over(r#"["claude-code","starting"]"#).await;
+    stopped_as_another_takes_over(r#"["codex","superseded"]"#).await;
+}
+
+async fn stopped_as_another_takes_over(once: &str) {
+    let runtime = led().await;
+    let script = &runtime.script;
+    script.then("coordinator", json!([{ "fail": "usage-limit" }]));
+    runtime.sends(hello("What are amounts in?")).await;
+    let taking = || runtime.rows(SESSIONS).contains(once);
+    runtime.as_time_goes(until("another starts", taking)).await;
+    runtime.sessions().stop(COORDINATOR).await.unwrap();
+    runtime.settled().await;
+    let stopped = runtime.rows(SESSIONS);
+    assert!(!stopped.contains("active"), "{stopped}");
+    for _ in 0..3 {
+        an_hour_goes(&runtime).await;
+        runtime.settled().await;
+    }
+    assert_eq!(runtime.rows(SESSIONS), stopped);
+    // What they say next has it, with what they stopped.
+    script.then("coordinator", json!([{ "say": "Cents." }]));
+    coordinators(&runtime).say(hello("Go on")).await.unwrap();
     runtime.turns(3).await;
     assert!(!runtime.rows(INPUTS).contains("queued"));
 }
