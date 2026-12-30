@@ -351,8 +351,7 @@ pub fn default_efforts(
 ) -> Vec<String> {
     let each = |(key, effort): &(String, Json)| {
         let was = before.and_then(|before| before.get(key));
-        let effort = Some(effort);
-        if was.unwrap_or(&Json::Null) == effort.unwrap_or(&Json::Null) {
+        if was.unwrap_or(&Json::Null) == effort {
             return None;
         }
         let model = match key.split_once('/') {
@@ -363,7 +362,7 @@ pub fn default_efforts(
             means: &[(NULL, "the agent’s own")],
             ..Diffed::default()
         };
-        let (was, now) = (own.words(was, room), own.words(effort, room));
+        let (was, now) = (own.words(was, room), own.words(Some(effort), room));
         let model = seen(model, room);
         Some(format!("Default effort for {model}: {was} → {now}"))
     };
