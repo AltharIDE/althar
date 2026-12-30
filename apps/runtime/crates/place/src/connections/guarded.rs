@@ -13,6 +13,7 @@ use althar_connectors::http::Allowance;
 use althar_connectors::json::Num;
 use althar_connectors::model::*;
 use althar_connectors::service_api::{ApiPlan, ApiRequest, ApiResponse, ServiceApi};
+use althar_rt_store::redact::redact_in_prose;
 
 use super::looks::Look;
 use super::{Connections, Shared};
@@ -141,12 +142,47 @@ impl CodeHost for Guarded<dyn CodeHost> {
         self.inner.allowance()
     }
 
+    // Every title and description Althar sets goes to a host through these two, whatever it is made of, a finding's words, a
+    // commit's or a person's: none goes with what looks like a credential.
+
+    fn open_change<'a>(
+        &'a self,
+        repository: &'a Repository,
+        change: &'a NewChange,
+    ) -> Asked<'a, ChangeRequest> {
+        let sent = NewChange {
+            title: redact_in_prose(&change.title),
+            body: redact_in_prose(&change.body),
+            ..change.clone()
+        };
+        Box::pin(async move {
+            let ask = || self.inner.open_change(repository, &sent);
+            self.watch.over(ask(), || Some(ask())).await
+        })
+    }
+
+    fn edit_change<'a>(
+        &'a self,
+        repository: &'a Repository,
+        change: &'a ChangeRequest,
+        edit: &'a ChangeEdit,
+    ) -> Asked<'a, ChangeRequest> {
+        let sent = ChangeEdit {
+            title: edit.title.as_deref().map(redact_in_prose),
+            body: edit.body.as_deref().map(redact_in_prose),
+            ..edit.clone()
+        };
+        Box::pin(async move {
+            let ask = || self.inner.edit_change(repository, change, &sent);
+            self.watch.over(ask(), || Some(ask())).await
+        })
+    }
+
     watched! {
         account() -> Account;
         repository(path: &'a [String]) -> Repository;
         find_change(repository: &'a Repository, source: &'a str, from: Option<&'a Repository>) -> Option<ChangeRequest>;
         find_changes(repository: &'a Repository, source: &'a str, from: Option<&'a Repository>) -> Vec<ChangeRequest>;
-        open_change(repository: &'a Repository, change: &'a NewChange) -> ChangeRequest;
         change(repository: &'a Repository, number: Num, queue: bool) -> ChangeRequest;
         list_changes(repository: &'a Repository, query: &'a ChangeQuery) -> ChangeList;
         mark_ready(repository: &'a Repository, change: &'a ChangeRequest) -> ChangeRequest;
@@ -160,7 +196,6 @@ impl CodeHost for Guarded<dyn CodeHost> {
         close_change(repository: &'a Repository, change: &'a ChangeRequest) -> ChangeRequest;
         delete_branch(repository: &'a Repository, change: &'a ChangeRequest) -> ();
         reopen_change(repository: &'a Repository, change: &'a ChangeRequest) -> ChangeRequest;
-        edit_change(repository: &'a Repository, change: &'a ChangeRequest, edit: &'a ChangeEdit) -> ChangeRequest;
         update_branch(repository: &'a Repository, change: &'a ChangeRequest, expected_head: &'a str) -> BranchUpdate;
         checks(repository: &'a Repository, sha: &'a str, strict: bool) -> Vec<Check>;
         check_log(repository: &'a Repository, check: &'a Check, whole: bool) -> Option<String>;

@@ -108,6 +108,9 @@ fn environment() -> Environment {
     Environment::of(own.chain(ours.map(|(name, value)| (name.to_owned(), value.to_owned()))))
 }
 
+/// When the person commits by hand in these tests, in seconds.
+const HAND: i64 = 1_772_420_400;
+
 /// A repository the person works in as Ada, as agents commit for them, on a task's branch off main.
 struct Work {
     folder: TempDir,
@@ -168,6 +171,15 @@ impl Work {
         self.head("HEAD")
     }
 
+    /// A commit of the person's own on the branch, made outside every turn of the task's agents.
+    fn by_hand(&self, file: &str, message: &str) -> String {
+        std::fs::write(self.path().join(file), message).unwrap();
+        self.run(&["add", "."]);
+        let at = format!("--date={HAND} +0000");
+        self.run(&["commit", "-q", &at, "-m", message]);
+        self.head("HEAD")
+    }
+
     /// A commit of Bob's on the branch.
     fn bobs(&self, message: &str) -> String {
         let bob = ["-c", "user.name=Bob", "-c", "user.email=bob@example.com"];
@@ -189,6 +201,7 @@ impl Work {
             known: known.iter().map(|&commit| commit.to_owned()).collect(),
             co_author,
             agents: agents().into(),
+            in_a_turn: Arc::new(|at| at != HAND * 1000),
             memory: Memory::new(self.home.ledger.clone()),
         }
     }
@@ -349,4 +362,67 @@ async fn what_is_made_again_is_signed_where_the_person_has_git_sign() {
     let second = work.commit("b.txt", &format!("Add b{CLAUDE}"));
     let signed = work.credit(true, &[]).up_to(&second).await.unwrap();
     assert!(commit(&signed.head).contains("gpgsig"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_by_hand_stays_as_it_is_and_an_agents_on_top_of_it_is_credited() {
+    let work = Work::new();
+    let hand = work.by_hand("a.txt", &format!("By hand{CLAUDE}"));
+    let agents = work.commit("b.txt", &format!("An agent's{CLAUDE}"));
+    let made = work.credit(true, &[]).up_to(&agents).await.unwrap();
+    made.settle().await;
+    assert_eq!(work.head("task"), made.head);
+    assert_eq!(work.head("task~1"), hand);
+    let said = format!("An agent's\n\n{CO_AUTHOR_LINE}");
+    assert_eq!(work.message("task"), said);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_commit_under_one_by_hand_stays_too_rather_than_the_persons_made_again() {
+    let work = Work::new();
+    let agents = work.commit("a.txt", &format!("An agent's{CLAUDE}"));
+    // A send made it again before, and never went.
+    work.credit(true, &[]).up_to(&agents).await.unwrap();
+    let hand = work.by_hand("b.txt", "By hand");
+    let seen = work.credit(true, &[]).up_to(&agents).await.unwrap();
+    assert_eq!(seen.head, agents);
+    let later = work.commit("c.txt", "On top");
+    let made = work.credit(true, &[]).up_to(&later).await.unwrap();
+    made.settle().await;
+    assert_eq!(work.head("task"), made.head);
+    assert_eq!(work.head("task~1"), hand);
+    assert_eq!(work.head("task~2"), agents);
+    assert_eq!(work.message("task"), format!("On top\n\n{CO_AUTHOR_LINE}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_by_hand_made_while_the_one_under_it_went_goes_on_that_and_the_branch_never_moves_onto_its_copy()
+ {
+    let work = Work::new();
+    let agents = work.commit("a.txt", &format!("An agent's{CLAUDE}"));
+    let sent = work.credit(true, &[]).up_to(&agents).await.unwrap();
+    let hand = work.by_hand("b.txt", "By hand");
+    sent.settle().await;
+    assert_eq!(work.head("task"), hand);
+
+    let next = work.credit(true, &[&sent.head]).up_to(&hand).await.unwrap();
+    next.settle().await;
+    assert_eq!(work.head("task"), hand);
+    assert_eq!(work.head(&format!("{}~1", next.head)), sent.head);
+    assert_eq!(work.message(&next.head), "By hand");
+
+    // An agent's next one goes on that too, credited, and the person's branch stays theirs.
+    let later = work.commit("c.txt", &format!("Later{CLAUDE}"));
+    let last = work
+        .credit(true, &[&next.head])
+        .up_to(&later)
+        .await
+        .unwrap();
+    last.settle().await;
+    assert_eq!(work.head("task"), later);
+    assert_eq!(work.head(&format!("{}~1", last.head)), next.head);
+    assert_eq!(
+        work.message(&last.head),
+        format!("Later\n\n{CO_AUTHOR_LINE}")
+    );
 }

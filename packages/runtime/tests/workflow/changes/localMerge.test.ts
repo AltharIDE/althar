@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
+import { Ids, newId } from '@althar/domain'
 import { Effect, Layer, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -15,6 +16,7 @@ import { applyMerge, applyMerges, checkedOut, conflictsOf, planMerge, undoMerge 
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { timestamp } from '../../../src/store/records/records'
 import { words } from '../../../src/store/words/words'
 import { notices, repository, runtime } from '../../support/support'
 import { identify } from '@althar/testing'
@@ -59,6 +61,12 @@ const taskIn = (roots: ReadonlyArray<string>, opened: string) =>
     const worktrees = yield* sql<{ slug: string; path: string }>`
       SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+    // A turn of its lead's just over, so what these tests commit now is the lead's: one by hand says when it was written.
+    const at = yield* timestamp
+    const sessionId = yield* newId(Ids.providerSession)
+    const of = { projectId: project.projectId, threadId: task.threadId }
+    yield* sql`INSERT INTO provider_sessions ${sql.insert({ ...of, id: sessionId, agentId: 'codex', state: 'completed', startedAt: at, endedAt: at })}`
+    yield* sql`INSERT INTO turn_deliveries ${sql.insert({ ...of, id: yield* newId(Ids.turnDelivery), providerSessionId: sessionId, controllerGeneration: 1, state: 'completed', requestedAt: at, deliveredAt: at, endedAt: at })}`
     return { task, worktrees }
   })
 
@@ -221,6 +229,22 @@ describe('merging a task here', () => {
       // Settled, it isn't merged again.
       const again = yield* Effect.flip(mergeHere(task.taskId, [{ repository: worktrees[0]?.slug ?? '', head }]))
       assert.deepStrictEqual(cantOf(again).slice(0, 2), ['CantMerge', 'settled'])
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('merges what the person committed by hand as they made it, with no line of Althar’s', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      const { task, worktrees } = yield* taskIn([root], root)
+      const worktree = worktrees[0]?.path ?? ''
+      const agents = commit(worktree, 'retry.ts', 'retry\n')
+      git(worktree, 'commit', '-q', '--allow-empty', '--date', '2026-01-02T03:04:05Z', '-m', 'By hand')
+      const hand = git(worktree, 'rev-parse', 'HEAD')
+      yield* mergeHere(task.taskId, [{ repository: worktrees[0]?.slug ?? '', head: hand }])
+      // The agent's under it stays with it, as crediting that would make the person's again.
+      assert.strictEqual(git(root, 'rev-parse', 'main'), hand)
+      assert.strictEqual(git(root, 'rev-parse', 'main~1'), agents)
+      assert.strictEqual(git(worktree, 'rev-parse', 'HEAD'), hand)
     }).pipe(Effect.provide(runtime())),
   )
 

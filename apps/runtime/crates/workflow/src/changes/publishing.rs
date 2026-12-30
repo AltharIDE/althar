@@ -572,7 +572,7 @@ impl Listening {
         if !self.has_its_own(&row, &going, &into, &end).await? {
             return Ok(Went::Done(Did::Nothing, left));
         }
-        let head = self.send(&row, &going, &end).await?;
+        let head = self.send(of.task_id, &row, &going, &end).await?;
         self.lead.host_moved(of.project_id);
         if of.end == TaskEnd::None {
             return Ok(Went::Done(Did::Pushed(row.branch), left));
@@ -733,7 +733,13 @@ impl Listening {
     }
 
     /// Pushes a branch up to `end`, credited: what went.
-    async fn send(&self, row: &Row, going: &Going, end: &str) -> Result<String, Failed> {
+    async fn send(
+        &self,
+        task_id: &str,
+        row: &Row,
+        going: &Going,
+        end: &str,
+    ) -> Result<String, Failed> {
         let (git, path) = (&self.git, row.path.as_path());
         let folder = row.folder_id.clone();
         let sent = self.read(move |connection| {
@@ -748,7 +754,9 @@ impl Listening {
         let sent = sent.await?;
         let tip = git.remote_tip(path, &going.to, &row.branch).await;
         let known = [row.base_commit.as_deref(), sent.as_deref(), tip.as_deref()];
-        let credited = self.credited(path, &row.branch, end, &known).await?;
+        let credited = self
+            .credited(task_id, path, &row.branch, end, &known)
+            .await?;
         let push = Push {
             commit: Some(&credited.head),
             onto: None,

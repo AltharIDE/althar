@@ -60,6 +60,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { LeftBehind } from '../tasks/leftBehind'
 import type { LiveEvent } from '../../store/instance/live'
 import { conflictsOf } from './localMerge'
+import { turnsOf } from './writtenInTurns'
 import { Models } from '../../agents/models/models'
 import { BETWEEN_AGENTS_MS } from '../../workspace/tasks/needsYou'
 
@@ -669,16 +670,23 @@ export class Changes extends Context.Service<
 
       /**
        * A worktree's branch with the commits not sent yet credited as the
-       * person set it (connections/codeHosts/credit.ts): the agents' lines out, Althar's in. `known`
-       * were sent before and stay. What `head` became, and `settle`, which
+       * person set it (connections/codeHosts/credit.ts): the agents' lines out, Althar's in, and what the person
+       * wrote outside every turn as they made it. `known` were sent before and stay. What `head` became, and `settle`, which
        * moves the branch onto it once it is sent. `head` may be one from
        * before the branch was credited, which the person saw: it becomes the
        * same commit the branch did.
        */
-      const credited = (cwd: string, branch: string, head: string, known: ReadonlyArray<string | null>) =>
+      const credited = (taskId: string, cwd: string, branch: string, head: string, known: ReadonlyArray<string | null>) =>
         Effect.gen(function* () {
           const coAuthor = yield* coAuthorOn
-          const credited = yield* creditBranch(cwd, branch, { head, known, coAuthor, agents: agentNames, memory })
+          const credited = yield* creditBranch(cwd, branch, {
+            head,
+            known,
+            coAuthor,
+            agents: agentNames,
+            inATurn: yield* turnsOf(taskId),
+            memory,
+          })
           return { head: credited.head, settle: credited.settle }
         })
       /** A saved accepted endpoint, allowing only the rewrite Althar itself credited, still on this branch. */

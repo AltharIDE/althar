@@ -78,16 +78,42 @@ export const redact = (text: string) =>
 export const redactCredentials = (text: string) => withoutShaped(text, () => true)
 
 /**
- * The same of words people read as they were written, as a pull request's description: `basic checks`, `?token=…` and a
- * class named `sk-loading` stay. Only what follows them that is long and has a digit, as a credential is, is taken out.
+ * The same of words people read as they were written, as a pull request's title and description: `basic checks`, `?token=…`
+ * and a class named `sk-loading` stay. Only what follows them that is long and has a digit, as a credential is, is taken out;
+ * after `basic` and `bearer`, words that may come before any others, only one a header holds, or that names no file.
  */
-export const redactInProse = (text: string) => withoutShaped(text, (value) => value.length >= 16 && /\d/.test(value))
+export const redactInProse = (text: string) => withoutShaped(text, isSecret, bears)
+
+const isSecret = (value: string) => value.length >= 16 && /\d/.test(value)
+
+/** Whether what follows `Basic` or `Bearer` is a credential, by what stands before them (`HEADED`) and what it looks like. */
+const bears = (value: string, before: string) => {
+  // By a header's name, all but a word that stands for one, as `Authorization: Bearer token` says how it is sent.
+  if (/[:=]/.test(before)) return value.length >= 16 || /[^a-z.-]/.test(value)
+  return isSecret(value) && (before !== '' || !namesFile(value))
+}
+
+/**
+ * Whether a value reads as a file's path or name, or words joined as one is (`tests/e2e/login.spec.ts`): mostly letters, in
+ * parts, which go on as they began. What is encoded or made at random goes from small letters to capitals and digits all along.
+ */
+const namesFile = (value: string) => {
+  const parts = value.split(/[/._-]/).filter((part) => part !== '')
+  const letters = value.replace(/[^A-Za-z]/g, '').length
+  const turns = value.match(/[a-z](?=[A-Z0-9])|[A-Z](?=\d)|\d(?=[A-Za-z])/g)?.length ?? 0
+  return !/[+=]/.test(value) && parts.length > 1 && letters * 2 > value.length && turns * 4 < value.length
+}
+
+/** What a header's value starts after: the header's name, or a quote. */
+const HEADED = /((?:authorization|[-_](?:auth|token))\\?["'`]?\s*[:=]\s*\\?["'`]?|["'`])?\b(Bearer|Basic)\s+([A-Za-z0-9+/_.=-]+)/gi
 
 /** `text` without what has a credential's shape; where that alone doesn't say so, only a value `isOne` takes for one. */
-const withoutShaped = (text: string, isOne: (value: string) => boolean) =>
+const withoutShaped = (text: string, isOne: (value: string) => boolean, isBorne: (value: string, before: string) => boolean = isOne) =>
   text
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, '[REDACTED PRIVATE KEY]')
-    .replace(/\b(Bearer|Basic)\s+([A-Za-z0-9+/_.=-]+)/gi, (all, how: string, value: string) => (isOne(value) ? `${how} [REDACTED]` : all))
+    .replace(HEADED, (all, before: string | undefined, how: string, value: string) =>
+      isBorne(value, before ?? '') ? `${before ?? ''}${how} [REDACTED]` : all,
+    )
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, (key) => (isOne(key) ? '[REDACTED]' : key))
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}\b|AIza[0-9A-Za-z_-]{35})/g, '[REDACTED]')
     .replace(QUERY_SECRET, (all, name: string, value: string) => (isOne(value) ? `${name}[REDACTED]` : all))

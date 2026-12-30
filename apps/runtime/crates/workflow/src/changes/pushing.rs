@@ -7,6 +7,7 @@
 //! find it there already, which sends nothing anew, and keeps it then.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use althar_domain::AggregateType;
 use althar_git::remotes::Push;
@@ -18,6 +19,7 @@ use althar_rt_place::settings;
 use althar_rt_store::ActError;
 use althar_rules::context::RuleId;
 
+use super::hands::Turns;
 use super::heard::{Heard, hear, line, show};
 use super::holding::{is_held, kept_open};
 use super::keeping::{keep_seen, nothing_else};
@@ -63,17 +65,22 @@ enum Sent<'a> {
 }
 
 impl Listening {
-    /// A task's branch credited up to `head` before it is sent: `known` is what was sent already.
+    /// A task's branch credited up to `head` before it is sent, what the person wrote outside every turn as they made it: `known`
+    /// is what was sent already.
     pub(super) async fn credited(
         &self,
+        task_id: &str,
         path: &Path,
         branch: &str,
         head: &str,
         known: &[Option<&str>],
     ) -> Result<Credited, Failed> {
-        let co_author = self
-            .read(|connection| Ok(settings::switches(connection)?.co_author.on))
-            .await?;
+        let (task, now) = (task_id.to_owned(), self.now());
+        let read = self.read(move |connection| {
+            let co_author = settings::switches(connection)?.co_author.on;
+            Ok((co_author, Turns::of(connection, &task, now)?))
+        });
+        let (co_author, turns) = read.await?;
         let agents = self.agents.all();
         let named = agents.iter().map(|agent| agent.entry().name.clone());
         let crediting = Crediting {
@@ -83,6 +90,7 @@ impl Listening {
             known: known.iter().flatten().map(|&one| one.to_owned()).collect(),
             co_author,
             agents: named.collect(),
+            in_a_turn: Arc::new(move |at| turns.has(at)),
             memory: self.memory.clone(),
         };
         Ok(crediting.up_to(head).await?)
@@ -267,7 +275,7 @@ impl Listening {
         let (tip, [sent, last]) = (tip.as_deref(), of.known());
         let moved = self.onto_pull_request(of, seen, &[tip, last, sent]).await?;
         let credited = self
-            .credited(path, &of.folder.branch, &moved, &[last, sent, tip])
+            .credited(task_id, path, &of.folder.branch, &moved, &[last, sent, tip])
             .await?;
         // What Althar last pushed before what it last saw: a pull request read before that push is behind it.
         self.still_on_head(task_id, of, [&moved, &credited.head], tip, &of.known())
@@ -329,7 +337,9 @@ impl Listening {
         }
         let path = of.folder.path.as_path();
         let known = [Some(replaces), of.sent.as_deref()];
-        let credited = self.credited(path, &of.folder.branch, seen, &known).await?;
+        let credited = self
+            .credited(task_id, path, &of.folder.branch, seen, &known)
+            .await?;
         self.still_on_head(task_id, &of, [seen, &credited.head], None, &known)
             .await?;
         let push = Push {
