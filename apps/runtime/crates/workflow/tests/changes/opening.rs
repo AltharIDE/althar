@@ -39,7 +39,9 @@ type Meanwhile = Box<dyn FnOnce() + Send>;
 
 impl Ready {
     pub async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        // By its real path, as git says where a checkout is: a computer's own folder for these may be a link, or shortened.
+        let real = althar_kit::files::real_path(&std::env::temp_dir()).unwrap();
+        let root = tempfile::tempdir_in(real).unwrap();
         let (remote, work) = (root.path().join("remote.git"), root.path().join("work"));
         std::fs::create_dir(&work).unwrap();
         git(

@@ -147,8 +147,7 @@ async fn one_its_host_took_but_has_not_landed_is_asked_about_soon_through_a_read
     step().await;
     assert_eq!(stage.one::<String>(STOOD), "merged 0");
     assert_eq!(stage.one::<String>(STATE), "done");
-    step().await;
-    stage.home.background.settled().await;
+    stage.lands().await;
     assert_eq!(stage.one::<i64>(MERGED), 1);
     assert_eq!(stage.merges(), [(1, MergedHow::Merge)]);
 }

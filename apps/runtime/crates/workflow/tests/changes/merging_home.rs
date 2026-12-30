@@ -166,8 +166,7 @@ async fn one_lost_or_not_landed_is_sent_again_a_while_after() {
     press().await.unwrap();
     assert_eq!(stage.merges(), [ONE, ONE]);
     stage.host.merge_by_hand(1);
-    stage.home.clock.advance(LANDING_EVERY).await;
-    stage.home.background.settled().await;
+    stage.lands().await;
     assert_eq!(stage.one::<String>(STATE), "done");
 }
 

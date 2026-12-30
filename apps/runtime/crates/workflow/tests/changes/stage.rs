@@ -38,6 +38,7 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Lead, Told};
+use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_web::Secret;
@@ -268,6 +269,21 @@ impl Stage {
     pub async fn later(&self, seconds: u64) {
         self.home.clock.advance(Duration::from_secs(seconds)).await;
         self.home.background.settled().await;
+    }
+
+    /// Time goes by a look at a time until nothing is under way: what waits for a merge to land reads the record between its
+    /// looks, so it may not sleep again until after the clock has moved.
+    pub async fn lands(&self) {
+        let settled = self.home.background.settled();
+        tokio::pin!(settled);
+        loop {
+            self.home.clock.advance(LANDING_EVERY).await;
+            let a_moment = tokio::time::sleep(Duration::from_millis(5));
+            tokio::select! {
+                () = &mut settled => return,
+                () = a_moment => {}
+            }
+        }
     }
 
     /// What its lead was told since this was last asked: each in its words, and whether as a note.
