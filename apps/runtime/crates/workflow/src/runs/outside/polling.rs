@@ -298,7 +298,6 @@ impl Inner {
             }
             // Said with what it goes on by, so Althar stopping before its lead is told leaves it said.
             of.say(writing, &said)?;
-            touch_card(writing, &of.task)?;
             let asked = Entering {
                 order: Order::Underway,
                 ..Entering::first(&of.task)
@@ -306,6 +305,7 @@ impl Inner {
             let attempt = waits.attempt_id.as_str();
             let Some(room) = admits.enter(writing, &asked)? else {
                 (admits.admitting()).wait_for_place(writing, &of, attempt, place, None)?;
+                touch_card(writing, &of.task)?;
                 writing.once_kept(move || busy.wake());
                 return Ok(Taken::Waits);
             };
