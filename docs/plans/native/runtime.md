@@ -114,6 +114,9 @@ Where the Rust differs from the TypeScript on purpose:
 
 - **A card a read showed just so is no news** (`read/src/card_watcher.rs`): the TypeScript says once more, as it was, a card first looked at in this run.
 - **An agent's own skills are read where its variable says it keeps them** (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+- **A coordinator's screen doesn't wait for a sign-in check** (`GetCoordinator`): `suggested.available` is answered as it was last known, one never
+  checked taken to be signed in, and the check comes after the first screen; where it says otherwise, the windows are told to read the project
+  again. The TypeScript waits for the first screen and then for the agent's own command. What is about to run on it waits in both.
 - **How hard the computer works is asked of the system itself** (`kit/machine/reading`), with no `vm_stat`, `ps`, PowerShell or reader built with
   Xcode's compiler. Windows' page files are read each time, not kept for half a minute. Windows lists no process, as in the TypeScript.
 
