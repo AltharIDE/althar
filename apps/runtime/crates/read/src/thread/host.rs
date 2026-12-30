@@ -5,9 +5,11 @@
 use althar_rt_place::host_places::{Host, connections};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::ship::{Route, approval_short, planned_of, route_of};
+use crate::Reading;
 use crate::json::{decoded, parse, text_or_none};
 use crate::standing::facts::Facts;
 
@@ -83,6 +85,18 @@ pub fn end_for(
         None => known.any(|host| host.connected).then_some("draft"),
     }
     .map(str::to_owned))
+}
+
+/// The same, for what plans the task: what its remotes' hosts are is asked through [`crate::Queries::read_cards`].
+pub fn ends_as(
+    connection: &Connection,
+    reading: &Reading,
+    project_id: &str,
+    task_id: &str,
+) -> Result<Option<String>, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = Facts::new(connection, &reading.instance, now, &reading.asked, false);
+    end_for(&facts, project_id, task_id)
 }
 
 /// The plan a Ship of the task goes by: its first run's plan, else its latest run's parameters, else the plan proposed or

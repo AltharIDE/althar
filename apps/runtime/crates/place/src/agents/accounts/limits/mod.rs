@@ -100,7 +100,7 @@ impl Limits {
         Self(Arc::new(Shared { base, parts }))
     }
 
-    pub(crate) fn base(&self) -> &Base {
+    pub fn base(&self) -> &Base {
         &self.0.base
     }
 

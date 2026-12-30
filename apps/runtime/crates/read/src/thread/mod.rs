@@ -23,4 +23,5 @@ pub mod spending;
 #[cfg(test)]
 mod vectors;
 
+pub use host::ends_as;
 pub use snapshot::{Beside, Opened, thread};

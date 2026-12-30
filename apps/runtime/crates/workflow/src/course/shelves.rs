@@ -46,7 +46,7 @@ impl Course {
 
 /// Puts a task on Scratch, or on the board (`shelve`). A chat with no project, in this computer's place, is refused the
 /// board: there is none.
-fn shelve(
+pub(crate) fn shelve(
     writing: &Writing<'_>,
     task_id: &str,
     on_scratch: bool,

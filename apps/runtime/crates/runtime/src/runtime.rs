@@ -47,11 +47,13 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workflow::busy::NoneFree;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
+use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::{follow_person, mend_stranded_ships};
 use althar_rules::system::Machine;
@@ -160,9 +162,13 @@ impl Runtime {
         // What moves the cards wakes their watcher too: once, however much came since it last looked.
         let cards = Queue::sliding(1);
         let card_wake = cards.clone();
+        // And the plans' countdown, while one that is due waits for another task.
+        let grows = Grown::default();
+        let plans_wake = grows.clone();
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
+            plans_wake.grew();
         });
         let launch = Launch::begin(&ledger, &environment.app_version).await?;
         let config = Config {
@@ -416,6 +422,21 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        // Its places aren't given out yet, so a run it makes waits whole for one, and no review of a pull request is led here.
+        let plans = Plans::new(plans::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            local: local.clone(),
+            checkouts: checkouts.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            places: Arc::new(NoneFree),
+            reviews: Arc::new(NoReviews),
+            grown: grows,
+        });
+        plans.settle_left().await;
+        plans.begin(background, scope);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {
             let models = models.clone();
@@ -473,6 +494,7 @@ impl Runtime {
             queries,
             projects,
             tasks,
+            plans,
             checkouts,
             task_folders,
             setups,
