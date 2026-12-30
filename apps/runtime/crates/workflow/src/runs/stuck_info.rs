@@ -148,6 +148,15 @@ impl StuckInfo {
         })
     }
 
+    /// Without the account picked before, its agent picked still.
+    pub fn without_account(mut self) -> Self {
+        if let Some(mut picked) = self.0.get("picked").cloned() {
+            picked.remove("accountId");
+            self.0.set_before("picked", picked, &[]);
+        }
+        self
+    }
+
     /// The step alone, without who was on it and what stopped them.
     pub fn without_who(&self) -> Self {
         let of = |name: &str| self.0.get(name).cloned();

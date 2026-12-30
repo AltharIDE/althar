@@ -205,7 +205,7 @@ export const ends: ReadonlyArray<Scenario> = [
     steps: [
       ...under,
       works,
-      { call: 'Interrupt', with: { threadId: '$task.threadId' }, during: true },
+      { call: 'Interrupt', with: { threadId: '$task.threadId' } },
       ...goesOn(30),
       ...looked,
       tells('Go on, then.'),
