@@ -467,6 +467,8 @@ export const runtime = (
     readonly device?: RuntimeOptions['device']
     /** Whether agents' services answer, and how long a step waits to try one again; no service answers any test unless it says. */
     readonly connectivity?: RuntimeOptions['connectivity']
+    /** When finished tasks' folders are first swept: as Althar does, two minutes in, unless a test says. */
+    readonly foldersFirst?: Duration.Duration
     /** When what settled tasks left running is first looked for, and how often after; not within a test unless it says. */
     readonly leftFirst?: Duration.Duration
     readonly leftEvery?: Duration.Duration
@@ -545,6 +547,7 @@ export const runtime = (
     ...(more.device === undefined ? {} : { device: more.device }),
     // No test reaches a real service: one asked about answers, as it would online, unless the test says.
     connectivity: { answers: () => Effect.succeed(true), ...more.connectivity },
+    ...(more.foldersFirst === undefined ? {} : { foldersFirst: more.foldersFirst }),
     leftFirst: more.leftFirst ?? Duration.hours(1),
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },

@@ -29,7 +29,7 @@ pub const SAID: &str =
     "SELECT content ->> '$.summary' FROM thread_items WHERE kind = 'step_result' ORDER BY sequence";
 const HELD: &str = "SELECT count(*) FROM folders WHERE held_at IS NOT NULL";
 /// A Ship at its publishing still, as a stop leaves it, whatever this one said of the write that failed.
-const LEFT: &str = "DELETE FROM attention_requests;
+pub const LEFT: &str = "DELETE FROM attention_requests;
     UPDATE node_attempts SET state = 'running' WHERE state = 'waiting_attention'";
 const CALLS: &str =
     "SELECT payload ->> '$.why' FROM attention_requests WHERE kind = 'stuck' AND state = 'open'";

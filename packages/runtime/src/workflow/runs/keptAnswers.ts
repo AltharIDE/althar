@@ -41,6 +41,26 @@ export const asPicked = (info: StuckInfo, answer: Carried): Carried => {
   }
 }
 
+/**
+ * An answer and the call it answers, without an account picked that is gone: removed since, it leads nothing any more, and its
+ * agent goes on another of its own. `there` has those that aren't.
+ */
+export const onAccountsThere = (
+  info: StuckInfo,
+  answer: Carried,
+  there: ReadonlySet<string>,
+): { readonly info: StuckInfo; readonly answer: Carried } => {
+  const gone = (accountId: string | undefined) => accountId !== undefined && !there.has(accountId)
+  const without = <A extends { readonly accountId?: string | undefined }>(picked: A) => {
+    const { accountId: _account, ...rest } = picked
+    return rest
+  }
+  return {
+    info: info.picked !== undefined && gone(info.picked.accountId) ? { ...info, picked: without(info.picked) } : info,
+    answer: answer.kind === 'retry' && gone(answer.accountId) ? without(answer) : answer,
+  }
+}
+
 /** Who an answer picks for the step, or left picked. */
 export const pickedBy = (info: StuckInfo, answered: Carried): PickedLead | undefined => {
   const answer = asPicked(info, answered)

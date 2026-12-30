@@ -12,8 +12,8 @@ import { ToolServer, type ToolAccess } from '../../../packages/runtime/src/agent
 import { Queries } from '../../../packages/runtime/src/read/queries/queries'
 import { Folders } from '../../../packages/runtime/src/workspace/projects/folders'
 import { exchange } from '../../../packages/runtime/tests/support/toolTestServer'
-import { runtime } from '../../../packages/runtime/tests/support/support'
-import { artifactsOf } from './compare'
+import { runtime, settle } from '../../../packages/runtime/tests/support/support'
+import { artifactsOf, HELD } from './compare'
 import { folder } from './folders'
 import { keepAll } from './kept'
 import { type Busy, busy } from './seeds'
@@ -514,6 +514,8 @@ describe('what agents read of the record through their tools', () => {
         assert.isDefined(place)
         sessions['a chat with no project'] = { ...sessions['a lead with no task'], projectId: place?.id } as ToolAccess
 
+        // Copied once its own work is over: its automations' first look keeps what came of it.
+        yield* settle()
         const profile = folder('profile')
         yield* Effect.promise(async () => {
           const from = new DatabaseSync(store.database, { readOnly: true })
@@ -557,6 +559,7 @@ describe('what agents read of the record through their tools', () => {
                 artifactsRoot: artifactsOf(store.database),
                 computer: () => Effect.succeed({ text: 'Done.' }),
                 ownComputer: { name: 'Studio' },
+                ...HELD,
               },
             ),
           ),

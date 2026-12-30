@@ -63,6 +63,10 @@ export type Act =
    * as they came (`promptRequired`), and goes on. Stopped as it waits, its turn ends so.
    */
   | { readonly steered: 'takes' | 'refuses' }
+  /** Says it waits for the network, as Codex does offline, its turn never ending: over once it is stopped. */
+  | { readonly reconnects: true }
+  /** Ends its turn at once as an agent that never reached its model does, with nothing done and no tokens used. */
+  | { readonly blank: true }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**

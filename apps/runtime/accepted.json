@@ -82,7 +82,11 @@
     },
     {
       "owed": "turn_ended",
-      "reason": "What a task's runs, its helpers and the reviews after its merges do once a turn of its ends isn't in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
+      "reason": "What a task's changes, its helpers and the reviews after its merges do once a turn of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
+    },
+    {
+      "owed": "session_ended",
+      "reason": "What a task's changes and its helpers do once a session of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
     }
   ]
 }

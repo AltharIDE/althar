@@ -130,7 +130,7 @@ impl Inner {
             .iter()
             .flat_map(|group| group.split(',').map(str::to_owned))
             .collect();
-        let mut waiting = listening.waiting_changes(&before.task, None).await?;
+        let (mut waiting, _) = listening.waiting_changes(&before.task, None).await?;
         waiting.retain(|(folder, _)| theirs.contains(folder));
         let before = before.clone();
         let giving_up = move |writing: &Writing<'_>| {

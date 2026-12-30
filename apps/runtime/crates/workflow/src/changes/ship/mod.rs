@@ -28,6 +28,7 @@ use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
 use tokio::sync::oneshot;
 
+pub(super) use self::marks::Worktree;
 use self::parameters::owes_review;
 use self::pressing::{Asked, Pressed};
 use super::merging::StandsStill;

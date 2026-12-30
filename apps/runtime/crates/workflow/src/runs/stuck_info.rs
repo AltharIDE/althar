@@ -128,7 +128,7 @@ impl StuckInfo {
         self.0.get("limit")
     }
 
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
+    #[expect(dead_code, reason = "for a review carried on, with the reviews")]
     pub fn round(&self) -> i64 {
         match self.0.get("round") {
             Some(Json::Number(round)) => *round as i64,
@@ -146,6 +146,15 @@ impl StuckInfo {
             model: text("model"),
             effort: text("effort"),
         })
+    }
+
+    /// Without the account picked before, its agent picked still.
+    pub fn without_account(mut self) -> Self {
+        if let Some(mut picked) = self.0.get("picked").cloned() {
+            picked.remove("accountId");
+            self.0.set_before("picked", picked, &[]);
+        }
+        self
     }
 
     /// The step alone, without who was on it and what stopped them.

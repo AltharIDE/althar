@@ -10,9 +10,9 @@ import {
 import { PushRequestItem } from '@althar/contracts'
 import type { ActorId, ChangeTarget, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Cause, Duration, Effect, Schema } from 'effect'
+import { type Cause, Duration, Effect, Option, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
-import type { SqlClient } from 'effect/sql'
+import { SqlClient } from 'effect/sql'
 import type { Busy } from '../busy/busy'
 import type { Agents, RuntimeConfig } from '../../store/instance/config'
 import { type Connections, NotConnected } from '../../connections/connections'
@@ -114,6 +114,8 @@ export const Snapshot = Schema.Struct({
 })
 
 export type Snapshot = typeof Snapshot.Type
+
+const readSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(Snapshot))
 
 /** Whether two paths on a host are one repository's: GitHub and GitLab don't mind the case. */
 export const samePath = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join('/').toLowerCase() === b.join('/').toLowerCase()
@@ -677,6 +679,21 @@ export const guardedNow = (snapshot: Snapshot, onto: string, own: Repository, ho
     ? Effect.succeed(isGuarded(snapshot, onto, own))
     : othersBuildOn(host, snapshot.repository, own, onto)
 
+/**
+ * Whether only the person pushes to a pull request's branch, whoever's it is: kept as one of a task's (`guarded`), or as its
+ * host says now.
+ */
+export const isOnlyTheirs = (projectId: string, host: CodeHost, repository: Repository, change: ChangeRequest) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const kept = yield* sql<{ snapshot: string }>`
+          SELECT snapshot FROM external_links WHERE project_id = ${projectId} AND kind = 'change' AND url = ${change.url}`
+    for (const { snapshot } of kept) if (Option.exists(readSnapshot(snapshot), (seen) => seen.guarded === true)) return true
+    const from = change.headRepository
+    if (from?.length === 0) return false
+    return yield* othersBuildOn(host, repository.path, from == null ? repository : { ...repository, path: from }, change.source)
+  })
+
 /** One of a task's pull requests, the folder its work is in, and where that goes. */
 export interface PushingTo {
   readonly link: LinkRow
@@ -686,7 +703,7 @@ export interface PushingTo {
 }
 
 /** What Althar says where it would push to one (`isGuarded`). */
-export const onlyTheirs = (snapshot: Snapshot, onto: string) =>
-  new ToolRefused({
-    message: `Nothing went up: ${nameOf(snapshot)} is from ${onto}, a default or protected branch, so its commits are yours to push.`,
-  })
+export const theirsToPush = (snapshot: Snapshot, onto: string) =>
+  `${nameOf(snapshot)} is from ${onto}, a default or protected branch, so its commits are yours to push.`
+
+export const nothingWentUp = (why: ReadonlyArray<string>) => new ToolRefused({ message: `Nothing went up: ${why.join(' ')}` })

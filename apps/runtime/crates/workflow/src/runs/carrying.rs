@@ -15,7 +15,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
-use super::kept_answers::as_picked;
+use super::kept_answers::{accounts_there, as_picked, on_accounts_there};
 use super::leading::Onto;
 use super::placing::Placing;
 use super::record::{Planned, Run};
@@ -84,7 +84,7 @@ impl StepAnswer {
         })
     }
 
-    fn picked(&self) -> Option<&Picked> {
+    pub(super) fn picked(&self) -> Option<&Picked> {
         match self {
             Self::Retry(picked) => Some(picked),
             _ => None,
@@ -299,8 +299,12 @@ impl Inner {
         info: &StuckInfo,
         mut carrying: Carrying,
     ) -> Result<(), SessionError> {
-        // Tried again on an agent that couldn't start, it goes on what was picked for it then.
-        carrying.answer = as_picked(info, carrying.answer);
+        // Tried again on an agent that couldn't start, it goes on what was picked for it then, but for an account removed since.
+        let there = self.read(accounts_there).await?;
+        let answer = as_picked(info, carrying.answer);
+        let (info, answer) = on_accounts_there(info.clone(), answer, &there);
+        carrying.answer = answer;
+        let info = &info;
         let (of, step) = (run.clone(), info.step());
         let gives_up = carrying.answer == StepAnswer::Abandon;
         let owed = self.read(move |connection| not_carried(connection, &of, step, gives_up));

@@ -33,7 +33,7 @@ use super::watching::Called;
 use crate::busy::{Hold, Starts};
 
 /// The agent that leads where a plan names none, as one written before any was chosen.
-const DEFAULT_LEAD: &str = "claude-code";
+pub(super) const DEFAULT_LEAD: &str = "claude-code";
 
 /// Another lead than the plan's, for a step handed on.
 #[derive(Clone, Debug, Default)]

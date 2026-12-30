@@ -1,7 +1,7 @@
-//! What waits for a usage limit to reset, or for a cause on this computer to go, goes on once it does (`holds`, `afterCause`
-//! and `lookAtCause`, packages/runtime/src/workflow/runs/recovery.ts), the soonest first, or sooner where something new waits;
-//! after a restart too. Each is its own: one whose hold can't be read is left out, and one that can't go on waits a while, as
-//! the rest go on. A step held for the connection, or for something outside, isn't looked at here yet.
+//! What waits for a usage limit to reset, for an agent's service to answer, or for a cause on this computer to go, goes on once
+//! it does (`holds`, `backOnline`, `afterCause` and `lookAtCause`, packages/runtime/src/workflow/runs/recovery.ts), the soonest
+//! first, or sooner where something new waits; after a restart too. Each is its own: one whose hold can't be read is left out,
+//! and one that can't go on waits a while, as the rest go on. A step held for something outside isn't looked at here yet.
 
 use std::collections::HashMap;
 
@@ -22,6 +22,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::answering::{Answering, StuckSaid};
 use super::carrying::{Picked, StepAnswer};
+use super::connection::tries_of;
 use super::resuming::{Failing, Resuming};
 use super::service::Runs;
 use super::stuck_info::StepKind;
@@ -31,7 +32,18 @@ const NOT_READ: i64 = 30_000;
 
 const EVERY_MILLIS: i64 = EVERY.as_millis() as i64;
 
-/// A step held for a reset, or for a cause on this computer that another task's card asks about.
+/// What a step is held for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum For {
+    /// Its account's reset.
+    Reset,
+    /// Its agent's service to answer again.
+    Service,
+    /// A cause on this computer that another task's card asks about, by its key, and the path in the way.
+    Cause(String, Option<String>),
+}
+
+/// A step held.
 #[derive(Clone, Debug)]
 struct Held {
     task_id: String,
@@ -40,8 +52,7 @@ struct Held {
     /// What it keeps of its wait, whole, and when it is due by it.
     hold: Json,
     until: i64,
-    /// The cause on this computer, by its key, and the path in the way; none for a usage limit.
-    cause: Option<(String, Option<String>)>,
+    held_for: For,
 }
 
 /// The steps held so, of runs that go on. A review's waits until reviews are led here.
@@ -67,13 +78,14 @@ fn held(connection: &Connection) -> Result<Vec<Held>, ReadError> {
     let read = |(task_id, project_id, attempt_id, key, round, output, reason): Row| {
         let hold = Json::parse(&output?).ok()?;
         let text = |name: &str| hold.text_of(name).map(str::to_owned);
-        let cause = hold.get("local").and_then(|local| {
-            let path = local.text_of("path").map(str::to_owned);
-            Some((local.text_of("key")?.to_owned(), path))
-        });
-        if (reason == "agent_unavailable") != cause.is_some() {
-            return None;
-        }
+        let held_for = match hold.get("local") {
+            _ if reason == "usage_limit" => For::Reset,
+            None => For::Service,
+            Some(local) => {
+                let path = local.text_of("path").map(str::to_owned);
+                For::Cause(local.text_of("key")?.to_owned(), path)
+            }
+        };
         Some(Held {
             task_id,
             project_id,
@@ -86,7 +98,7 @@ fn held(connection: &Connection) -> Result<Vec<Held>, ReadError> {
                 model: text("model"),
             },
             until: date_parse(hold.text_of("until")?)?,
-            cause,
+            held_for,
             hold,
         })
     };
@@ -212,8 +224,13 @@ impl Runs {
         let read = |connection: &Connection| Ok((held(connection)?, cards(connection)?));
         let (held, cards) = self.0.reads.run(Lane::Background, read).await?;
         let mut due = Vec::new();
+        // Offline, nothing waiting for the connection is due: the computer coming back says so.
+        let online = self.0.services.is_online();
         for held in held {
-            let at = match held.cause.is_none() && self.is_back(&held).await {
+            if held.held_for == For::Service && !online {
+                continue;
+            }
+            let at = match held.held_for == For::Reset && self.is_back(&held).await {
                 true => 0,
                 false => held.until,
             };
@@ -255,9 +272,12 @@ impl Runs {
 
     async fn does(&self, due: &Due, known: &mut Known) {
         let done = match due {
-            Due::Step(held) => match &held.cause {
-                None => Box::pin(self.resumes(held, None)).await,
-                Some((key, path)) => Box::pin(self.after_cause(held, (key, path.as_deref()))).await,
+            Due::Step(held) => match &held.held_for {
+                For::Reset => Box::pin(self.resumes(held, None)).await,
+                For::Service => Box::pin(self.back_online(held)).await,
+                For::Cause(key, path) => {
+                    Box::pin(self.after_cause(held, (key, path.as_deref()))).await
+                }
             },
             Due::Card(card) => {
                 (known.looked).insert(card.id.clone(), self.0.now_millis());
@@ -280,6 +300,21 @@ impl Runs {
         };
         let resuming = &held.resuming;
         Ok(self.0.resumes(&run, resuming, (failing, false)).await?)
+    }
+
+    /// A step held for its service: where that answers, it carries on; where it doesn't yet, though the computer says it is
+    /// online, it waits for the connection, and asks again a while later.
+    async fn back_online(&self, held: &Held) -> Result<(), SessionError> {
+        if self.0.service_answers(&held.resuming.agent_id).await {
+            let failing = Failing {
+                tries: tries_of(Some(&held.hold)),
+                local: false,
+            };
+            return self.resumes(held, Some(failing)).await;
+        }
+        let step = (held.task_id.as_str(), held.resuming.attempt_id.as_str());
+        let waits = self.0.waits_for_service(step, held.hold.clone());
+        Ok(waits.await?)
     }
 
     /// A step that waits on the cause another task's card asks about (DEV-285): it goes on once the cause is gone, as the disk

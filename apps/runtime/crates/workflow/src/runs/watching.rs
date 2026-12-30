@@ -3,6 +3,8 @@
 
 use std::sync::Weak;
 
+use althar_agents::connection::{SessionEvent, Severity};
+use althar_agents::failures::Failure;
 use althar_record::rusqlite::Connection;
 use althar_rt_sessions::stalls::Steps;
 use althar_rt_sessions::stalls::watch::GiveUp;
@@ -127,7 +129,20 @@ impl Steps for Called {
         })
     }
 
-    fn heard<'a>(&'a self, _: &'a LiveEvent) -> BoxFuture<'a, ()> {
+    /// An agent that says it is trying its service again, in the middle of its turn, may be waiting on a dead connection, its
+    /// turn never ending. Nothing of it is in the record, and a restart looks at every step again, so nothing is owed for it.
+    fn heard<'a>(&'a self, event: &'a LiveEvent) -> BoxFuture<'a, ()> {
+        if let LiveEvent::Agent { thread_id, event } = event
+            && let SessionEvent::AgentFailure {
+                severity: Severity::Warning,
+                classified,
+                ..
+            } = event.as_ref()
+            && classified.failure == Failure::Transient
+            && let Some(runs) = self.runs()
+        {
+            runs.reconnecting(thread_id, &classified.message);
+        }
         Box::pin(async {})
     }
 }

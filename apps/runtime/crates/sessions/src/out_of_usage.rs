@@ -1,11 +1,16 @@
-//! A coordinator whose account runs out of usage (`outOfUsageElsewhere`, packages/runtime/src/workflow/runs/capacity.ts, and
-//! `holds`, recovery.ts there). Where the project moves its work on, the next free agent takes the thread over, with what the
-//! person said waiting for it, and gives it back once the one it stands in for has usage again; otherwise what they said
-//! waits for the reset, over a restart too. A task's lead is its run's, which isn't here.
+//! An agent the person is talking to, a coordinator or a task's lead outside a step, whose account runs out of usage
+//! (`outOfUsageElsewhere`, packages/runtime/src/workflow/runs/capacity.ts, and `holds`, recovery.ts there). Where the project
+//! moves its work on, the next free agent takes the thread over, with what the person said waiting for it, and gives it back
+//! once the one it stands in for has usage again; otherwise what they said waits for the reset, over a restart too. On a step,
+//! it is its run's to move on.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::input::waiting::stopped;
+use crate::sessions::errors::SessionError;
+use crate::sessions::switching::{HandedOn, Switch};
+use crate::sessions::{Asked, Sessions};
 use althar_kit::background::{Background, Loop, Queue, Scope};
 use althar_kit::js::date_parse;
 use althar_record::Ledger;
@@ -14,10 +19,6 @@ use althar_rt_place::agents::accounts::limits::words::{Now, Taker, Then, Waits, 
 use althar_rt_place::agents::accounts::limits::{Choice, Limits, Out, Pick, Ranking, Takeover};
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::policy::revisions::Policies;
-use althar_rt_sessions::input::waiting::stopped;
-use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
-use althar_rt_sessions::sessions::{Asked, Sessions};
 use althar_rt_store::backoff::Backoff;
 use althar_rt_store::follow_ups::{End, EndKind, FollowUps, TurnEnd};
 use althar_rt_store::items::{At, add_item};
@@ -35,7 +36,7 @@ pub struct Parts {
     pub reads: Reads,
 }
 
-/// What a coordinator's account having nothing left leads to. Cloning it shares it.
+/// What an agent's account having nothing left leads to, outside a step. Cloning it shares it.
 #[derive(Clone)]
 pub struct OutOfUsage {
     parts: Arc<Parts>,
@@ -43,10 +44,11 @@ pub struct OutOfUsage {
     changed: Queue<()>,
 }
 
-/// The session a turn ran in, where its thread is a coordinator's.
+/// The session a turn ran in, where the person talks to its agent.
 #[derive(Clone, Debug)]
 struct RanOut {
     project_id: String,
+    coordinates: bool,
     session_id: String,
     agent_id: String,
     account_id: Option<String>,
@@ -57,26 +59,27 @@ struct RanOut {
 fn ran_out(connection: &Connection, turn_id: &str) -> Result<Option<RanOut>, ReadError> {
     first(
         connection,
-        "SELECT t.project_id, s.id, s.agent_id, s.account_id, s.model, s.effort FROM turn_deliveries d
-        JOIN threads t ON t.id = d.thread_id AND t.kind = 'coordinator'
+        "SELECT t.project_id, t.kind = 'coordinator', s.id, s.agent_id, s.account_id, s.model, s.effort FROM turn_deliveries d
+        JOIN threads t ON t.id = d.thread_id AND t.kind IN ('coordinator', 'task')
         JOIN provider_sessions s ON s.id = d.provider_session_id
         WHERE d.id = ?1",
         [turn_id],
         |row| {
             Ok(RanOut {
                 project_id: row.get(0)?,
-                session_id: row.get(1)?,
-                agent_id: row.get(2)?,
-                account_id: row.get(3)?,
-                model: row.get(4)?,
-                effort: row.get(5)?,
+                coordinates: row.get(1)?,
+                session_id: row.get(2)?,
+                agent_id: row.get(3)?,
+                account_id: row.get(4)?,
+                model: row.get(5)?,
+                effort: row.get(6)?,
             })
         },
     )
 }
 
-/// What a coordinator that ran out still has to read: its thread's last turn reached the limit, and nobody stopped it since, nor
-/// the one that was to take it over as it started.
+/// What an agent that ran out still has to read, outside a step: its thread's last turn reached the limit, and nobody stopped it
+/// since, nor the one that was to take it over as it started.
 #[derive(Clone, Debug)]
 struct Waiting {
     thread_id: String,
@@ -92,7 +95,9 @@ fn waiting(connection: &Connection) -> Result<Vec<Waiting>, ReadError> {
         JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
         JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id ORDER BY requested_at DESC, rowid DESC LIMIT 1)
         JOIN provider_sessions s ON s.id = d.provider_session_id
-        WHERE t.kind = 'coordinator' AND d.error_class = 'usage_limit'
+        WHERE t.kind IN ('coordinator', 'task') AND d.error_class = 'usage_limit'
+          AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
+          AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.id = t.task_id AND k.state IN ('done', 'abandoned'))
           AND NOT EXISTS (SELECT 1 FROM record_events f
             WHERE f.aggregate_type = 'provider_session'
               AND f.aggregate_id = (SELECT latest.id FROM provider_sessions latest WHERE latest.thread_id = t.id
@@ -178,7 +183,8 @@ impl OutOfUsage {
         self.changed.offer(());
     }
 
-    /// Listens for the coordinators' turns that run out, for as long as `scope` lasts.
+    /// Listens for the coordinators' turns that run out, for as long as `scope` lasts. A task's lead's are heard by the runs,
+    /// which say so here ([`Self::ran_out`]) where it was on no step.
     pub fn follow(&self, follow_ups: &FollowUps, scope: &Scope) {
         let on = self.clone();
         follow_ups.after(
@@ -190,7 +196,13 @@ impl OutOfUsage {
                 async move {
                     match end {
                         // After a restart nothing runs that could be moved on: what waits is found by the loop.
-                        End::TurnEnded(turn) if !given.after_restart => on.ended(&turn).await,
+                        End::TurnEnded(turn) if !given.after_restart => {
+                            // One that went through may have ended an account's having nothing left.
+                            if turn.state == "completed" && turn.error_class.is_none() {
+                                on.look_again();
+                            }
+                            on.ended(&turn, true).await
+                        }
                         _ => Ok(()),
                     }
                 }
@@ -211,11 +223,12 @@ impl OutOfUsage {
         background.run::<_, _, ()>("Coordinator.waitsForUsage", scope, carries);
     }
 
-    async fn ended(&self, turn: &TurnEnd) -> Result<(), SessionError> {
-        // One that went through may have ended an account's having nothing left.
-        if turn.state == "completed" && turn.error_class.is_none() {
-            self.look_again();
-        }
+    /// A turn of a task's lead ended, on no step: where its account ran out, it is moved on, or what it was told waits.
+    pub async fn ran_out(&self, turn: &TurnEnd) -> Result<(), SessionError> {
+        self.ended(turn, false).await
+    }
+
+    async fn ended(&self, turn: &TurnEnd, coordinates: bool) -> Result<(), SessionError> {
         if turn.error_class.as_deref() != Some("usage_limit") {
             return Ok(());
         }
@@ -223,7 +236,7 @@ impl OutOfUsage {
         let read = (self.parts.reads).run(Lane::Interactive, move |connection| {
             ran_out(connection, &turn_id)
         });
-        let Some(out) = read.await? else {
+        let Some(out) = read.await?.filter(|out| out.coordinates == coordinates) else {
             return Ok(());
         };
         let ran_out = self.moves_on(&turn.thread_id, &out).await;
@@ -314,7 +327,7 @@ impl OutOfUsage {
                     Ok(_) => return Ok(()),
                     // Its start said why in the thread. What waits is said to wait all the same.
                     Err(error) => {
-                        tracing::warn!(%error, thread = thread_id, "Could not hand on a coordinator out of usage");
+                        tracing::warn!(%error, thread = thread_id, "Could not hand on a thread whose agent is out of usage");
                         if !self.holds(thread_id, ran) {
                             return Ok(());
                         }
