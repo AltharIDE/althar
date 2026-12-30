@@ -1538,6 +1538,18 @@ export class Coordinator extends Context.Service<
           return made
         })
 
+      /** One started before under the same title, which was discarded since: the same call would only find it again. */
+      const discardedBefore = (named: string) =>
+        `${named} was started before and discarded since, so nothing started. Where it should be done after all, give it another title.`
+
+      /** Why a plan the person holds, or changed, isn't replaced, nor started. */
+      const leftTheirs = (named: string, { held }: PlanIsTheirs) =>
+        new ToolRefused({
+          message: held
+            ? `${named} has a plan that is held, so nothing changed: it starts when the person starts it from its card. Tell them if it should start now.`
+            : `The person changed ${named}'s plan, so nothing changed: it starts as they have it when its countdown ends. Tell them if it should be otherwise.`,
+        })
+
       /**
        * A mini task: drafted and started in one go, with no plan for the
        * person to look over. One lead, no review, and nothing outside the
@@ -1577,7 +1589,9 @@ export class Coordinator extends Context.Service<
         Effect.gen(function* () {
           const { lead: pick, ...drafted } = asked
           // Called again, unsure the first worked, it doesn't start the same task twice.
-          if ((yield* taskOf(access, created.taskId)).state !== 'draft') return `${created.slug} has started already.`
+          const { state } = yield* taskOf(access, created.taskId)
+          if (state === 'abandoned') return discardedBefore(created.slug)
+          if (state !== 'draft') return `${created.slug} has started already.`
           // Nor does the same call plan it twice: the plan it made stands, whatever the person did with it since.
           const proposal = createHash('sha256')
             .update(JSON.stringify([created.taskId, 'start_task', asked]))
@@ -1612,17 +1626,7 @@ export class Coordinator extends Context.Service<
             sparesTheirs: true,
           })
           const planId = yield* proposing.pipe(
-            Effect.catch((error) =>
-              Effect.fail(
-                error instanceof PlanIsTheirs
-                  ? new ToolRefused({
-                      message: error.held
-                        ? `${created.slug} has a plan that is held, so nothing changed: it starts when the person starts it from its card. Tell them if it should start now.`
-                        : `The person changed ${created.slug}'s plan, so nothing changed: it starts as they have it when its countdown ends. Tell them if it should be otherwise.`,
-                    })
-                  : error,
-              ),
-            ),
+            Effect.catch((error) => Effect.fail(error instanceof PlanIsTheirs ? leftTheirs(created.slug, error) : error)),
           )
           const runsLine = placing === undefined ? '' : ` It runs on ${placing.name}.`
           if (byLead) {
@@ -1670,6 +1674,10 @@ export class Coordinator extends Context.Service<
        * stand, and the lead takes it up from its first turn. Said in the task's thread, as Althar's line, as one set there is.
        */
       const setGoalTool = (access: ToolAccess, asked: typeof GoalAsked.Type) =>
+        // One at a time in a session, so two calls side by side don't set one message's goal on two tasks.
+        oneAtATime(`goal:${access.sessionId}`, setGoalOnce(access, asked))
+
+      const setGoalOnce = (access: ToolAccess, asked: typeof GoalAsked.Type) =>
         Effect.gen(function* () {
           const setter = yield* goalAskedIn(access, asked.message)
           if (setter === undefined || access.turnId == null)
@@ -1720,7 +1728,7 @@ export class Coordinator extends Context.Service<
           const title = asked.title.trim().slice(0, TITLE_LENGTH)
           if (title === '') return yield* new ToolRefused({ message: 'Give the artifact a title: what it is, in a few words.' })
           const commandId = `cmd_${createHash('sha256').update(`${access.sessionId}\u0000artifact\u0000${title.toLowerCase()}`).digest('hex').slice(0, 32)}`
-          const created = yield* projects.createTask({
+          const making = projects.createTask({
             envelope: yield* envelope('task.create', { title: title.toLowerCase(), artifact: true }, commandId, instance.coordinatorId),
             projectId: access.projectId,
             title,
@@ -1731,17 +1739,51 @@ export class Coordinator extends Context.Service<
             shelf: 'scratch',
             artifact: { canvasId: null },
           })
-          if ((yield* taskOf(access, created.taskId)).state !== 'draft') return `${title} is being drawn already, in its own chat.`
-          const planId = yield* plans.propose({
-            projectId: access.projectId as ProjectId,
-            taskId: created.taskId,
-            steps: [{ key: 'implement', ...lead, skipped: false }],
-            reason: asked.lead.reason ?? null,
-            actorId: instance.coordinatorId,
-            end: null,
-            here: true,
-            aside: true,
-          })
+          const created = yield* oneAtATime(commandId, making)
+          return yield* oneAtATime(created.taskId, drawArtifact(access, asked, { created, lead, title }))
+        })
+
+      const drawArtifact = (
+        access: ToolAccess,
+        asked: typeof ArtifactAsked.Type,
+        {
+          created,
+          lead,
+          title,
+        }: {
+          readonly created: { readonly taskId: string; readonly threadId: string }
+          readonly lead: Effect.Success<ReturnType<typeof stepOf>>
+          readonly title: string
+        },
+      ) =>
+        Effect.gen(function* () {
+          const { state } = yield* taskOf(access, created.taskId)
+          if (state === 'abandoned') return discardedBefore(title)
+          if (state !== 'draft') return `${title} is being drawn already, in its own chat.`
+          // Called again, unsure the first worked, the plan it made stands, whatever the person did with it since; nor is one they
+          // hold or changed replaced, or started.
+          const proposal = createHash('sha256')
+            .update(JSON.stringify([created.taskId, 'start_artifact', asked]))
+            .digest('hex')
+          const made = yield* planOfCall(created.taskId, proposal)
+          if (made !== undefined)
+            return made.held === 1
+              ? `${title} is planned already, so nothing changed: it is held, and starts when the person starts it from its card.`
+              : `${title} is planned already, so nothing changed: its chat starts when its countdown ends, unless the person holds or changes it.`
+          const planId = yield* plans
+            .propose({
+              projectId: access.projectId as ProjectId,
+              taskId: created.taskId,
+              steps: [{ key: 'implement', ...lead, skipped: false }],
+              reason: asked.lead.reason ?? null,
+              actorId: instance.coordinatorId,
+              end: null,
+              here: true,
+              aside: true,
+              proposal,
+              sparesTheirs: true,
+            })
+            .pipe(Effect.catch((error) => Effect.fail(error instanceof PlanIsTheirs ? leftTheirs(title, error) : error)))
           yield* plans.start(planId, instance.coordinatorId)
           // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104).
           // Of the turn that called it, so it stands under what that turn says rather than in one of its own.
@@ -2092,8 +2134,12 @@ export class Coordinator extends Context.Service<
           const made = yield* planOfCall(task.id, proposal)
           if (made !== undefined)
             return made.state === 'proposed'
-              ? `Planned ${task.slug}: this plan is already proposed, so nothing changed. It starts when its countdown ends unless the person holds or changes it; they see it as a card.`
+              ? `Planned ${task.slug}: this plan is already proposed, so nothing changed. ${made.held ? 'It is held, and starts when the person starts it from its card.' : 'It starts when its countdown ends unless the person holds or changes it; they see it as a card.'}`
               : `Planned ${task.slug}: this plan went through and ${task.slug} has started. Nothing changed.`
+          if (task.state === 'abandoned' || task.state === 'done')
+            return yield* new ToolRefused({
+              message: `${task.slug} is ${task.state === 'done' ? 'done' : 'discarded'}, so there is no plan to make for it. Where there is more to do, draft a new task with draft_task.`,
+            })
           if (task.state !== 'draft')
             return yield* new ToolRefused({
               message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (folder, runs_on)'}.`,
@@ -2198,7 +2244,8 @@ export class Coordinator extends Context.Service<
             Effect.tapError(() => Effect.sync(() => heldWhileDrafted && heldTasks.add(task.id))),
           )
           // Held as it was being proposed: held now.
-          if (!heldWhileDrafted && heldTasks.delete(task.id)) yield* plans.hold(planId, instance.personId)
+          const heldSince = !heldWhileDrafted && heldTasks.delete(task.id)
+          if (heldSince) yield* plans.hold(planId, instance.personId)
           if (notAs !== undefined)
             return yield* new ToolRefused({
               message:
@@ -2221,6 +2268,8 @@ export class Coordinator extends Context.Service<
             return `Changed ${task.slug}'s plan.${where} It stays held until the person starts it; they see it as a card, so there's no need to describe the plan again.`
           if (problem !== undefined)
             return `Planned ${task.slug}.${where} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again.`
+          if (heldWhileDrafted || heldSince)
+            return `Planned ${task.slug}.${where} The person held it meanwhile, so it starts when they start it from its card; there's no need to describe the plan again.`
           if (small) {
             // A preset may replace these parts, and a small plan can explicitly have no reviewer.
             const actual = yield* parametersOf(planId)

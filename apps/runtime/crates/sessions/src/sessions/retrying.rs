@@ -14,7 +14,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use futures_util::FutureExt as _;
 
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
-use super::running::Held;
+use super::running::{Held, Running};
 use super::sending::{input_fact, release_held};
 use super::service::Sessions;
 use super::starting::{Starts, held_for_person};
@@ -61,6 +61,20 @@ impl Retry {
 
     fn last_is(&self, states: &[&str]) -> bool {
         (self.last.as_ref()).is_some_and(|last| states.contains(&last.state.as_str()))
+    }
+
+    /// Whether there is anything to try again, with what runs on the thread now.
+    fn is_ready(&self, running: Option<&Running>) -> bool {
+        let session = match &self.session {
+            Err(started) => return started.is_some() && running.is_none(),
+            Ok(session) => session,
+        };
+        let now = running.map(Running::now);
+        session != "starting"
+            && (now.as_ref()).is_none_or(|now| !now.stopping && now.turn.is_none())
+            && !self.last_is(&["pending", "delivered"])
+            && (self.last_is(&["failed"])
+                || (now.as_ref()).is_none_or(|now| now.held == Some(Held::Recovery)))
     }
 }
 
@@ -132,30 +146,23 @@ impl Core {
         (written.await?).ok_or_else(|| SessionFailed::stopped(agent_id, STOPPED_STARTING).into())
     }
 
+    async fn retry_of(&self, thread_id: &str) -> Result<Retry, ReadError> {
+        let thread = thread_id.to_owned();
+        let read = self.reads.run(Lane::Interactive, move |connection| {
+            Retry::read(connection, &thread)
+        });
+        read.await
+    }
+
     async fn try_again(
         self: &Arc<Self>,
         thread_id: &str,
         by_person: bool,
         since: u64,
     ) -> Result<bool, SessionError> {
-        let thread = thread_id.to_owned();
-        let read = self.reads.run(Lane::Interactive, move |connection| {
-            Retry::read(connection, &thread)
-        });
-        let retry = read.await?;
+        let retry = self.retry_of(thread_id).await?;
         let running = self.on(thread_id);
-        let ready = match &retry.session {
-            Err(started) => started.is_some() && running.is_none(),
-            Ok(session) => {
-                let now = running.as_ref().map(|running| running.now());
-                session != "starting"
-                    && (now.as_ref()).is_none_or(|now| !now.stopping && now.turn.is_none())
-                    && !retry.last_is(&["pending", "delivered"])
-                    && (retry.last_is(&["failed"])
-                        || (now.as_ref()).is_none_or(|now| now.held == Some(Held::Recovery)))
-            }
-        };
-        if !ready {
+        if !retry.is_ready(running.as_deref()) {
             return Ok(false);
         }
         let agent_id = retry.agent_id.clone();
@@ -247,6 +254,12 @@ impl Sessions {
         let trying = (self.0.background).fork(name, &self.0.closing, trying);
         let closed = || Err(ActError::from(ErrorCode::NoSession).into());
         trying.join().await.done().unwrap_or_else(closed)
+    }
+
+    /// Whether a thread's last turn, or a start that never made a session, can be tried again.
+    pub async fn retryable(&self, thread_id: &str) -> Result<bool, ReadError> {
+        let retry = self.0.retry_of(thread_id).await?;
+        Ok(retry.is_ready(self.0.on(thread_id).as_deref()))
     }
 
     /// Whether trying a thread again sends nothing the person said: only a failed turn with none of theirs in it, or

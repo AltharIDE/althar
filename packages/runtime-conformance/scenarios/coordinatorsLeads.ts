@@ -1,0 +1,309 @@
+import type { Scenario } from '../src/index'
+import type { Put } from '../src/scenario/tables'
+import { coordinator, goesBy, opened, said, type Step, works } from './turns'
+
+const project = '$listed.projects.1.id'
+
+/** Said, or done, while an agent is at work. */
+const during = (step: Step): Step => ({ ...step, during: true }) as Step
+
+/** A plan's countdown ends, and what it started is under way. */
+const counts: Step = { do: 'advance', ms: 30_000, during: true }
+
+/** A few seconds go by: what was said is a turn, and that turn ends. */
+const soon: Step = { do: 'advance', ms: 5_000, during: true }
+
+/** Said to the coordinator by a client on the socket, which gives none of the person's word. */
+const bySocket = (body: string): Step => ({
+  call: 'Send',
+  with: { threadId: coordinator, body, disposition: 'after_current' },
+  as: 'actor',
+  during: true,
+})
+
+/** A task started at once. */
+const quick = (title: string) => ({ call: 'start_task', input: { title, repositories: ['ledger'], lead: { agent: 'codex' } } }) as const
+
+const drafted = (title: string) => ({ call: 'draft_task', input: { title, repositories: ['ledger'] } }) as const
+
+/** A goal set on a task by a message of the turn, as read_turn named it. */
+const goal = (task: string, objective: string, message: string, more: { readonly refused?: true } = {}) =>
+  ({ call: 'set_goal', input: { task, objective, message }, ...more }) as const
+
+/** A turn that goes on until the scenario ends. */
+const atWork = [{ say: 'Looking.' }, { steered: 'takes' }] as const
+
+const artifact = (title: string, more: Readonly<Record<string, unknown>> = {}) =>
+  ({ call: 'start_artifact', input: { title, request: 'Draw the statuses.', lead: { agent: 'codex', reason: 'A sketch.' }, ...more } }) as const
+
+/** The coordinator started on codex, the one agent there is. */
+const turned = (agentId: 'claude-code' | 'codex', off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId, off } })
+
+/** What a task's lead waits on the person for, in place of what stopped it. */
+const question: Step = {
+  beside: [{ last: 'attention_requests', set: { payload: { step: 'implement', why: 'waiting_on_person', detail: 'Cents, or whole?', round: 0 } } }],
+}
+
+/** The same, asked by a lead that goes on working. */
+const asks: Put = {
+  into: 'attention_requests',
+  row: {
+    id: `attn_${'1'.repeat(32)}`,
+    project_id: project,
+    task_id: { lastOf: 'tasks' },
+    kind: 'stuck',
+    state: 'open',
+    payload: { step: 'implement', why: 'waiting_on_person', detail: 'Cents, or whole?', round: 0 },
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+}
+
+/** What the coordinator, or a lead, does of a task's lead with the window's buttons, and the goals and artifacts they start. */
+export const coordinatorsLeads: ReadonlyArray<Scenario> = [
+  {
+    name: 'a coordinator that sets the goal a message asks for on one task, the person’s or a socket’s, and no other',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          { call: 'read_turn' },
+          drafted('Round the amounts'),
+          drafted('Name the months'),
+          goal('round-the-amounts', 'Every amount is whole', 'input_elsewhere', { refused: true }),
+          goal('no-such-task', 'Every amount is whole', '$read_turn.messages.0', { refused: true }),
+          goal('round-the-amounts', ' ', '$read_turn.messages.0', { refused: true }),
+          goal('round-the-amounts', ' Every amount is whole ', '$read_turn.messages.0'),
+          goal('round-the-amounts', 'Every amount is whole', '$read_turn.messages.0'),
+          goal('name-the-months', 'Every month is named', '$read_turn.messages.0', { refused: true }),
+          { call: 'propose_plan', input: { task: 'round-the-amounts', lead: { agent: 'codex' } } },
+          { say: 'It waits for its plan.' },
+        ],
+        [
+          { call: 'read_turn' },
+          goal('round-the-amounts', 'Every amount is whole, and signed', '$read_turn.socketMessages.0'),
+          { say: 'Replaced.' },
+        ],
+      ],
+      lead: [atWork],
+    },
+    steps: [...opened, said('Set a goal: every amount is whole.'), works, counts, bySocket('Signed, too.'), works],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that passes messages on to a task’s lead, has it compact, and gives the task another title',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [quick('Split the ledger'), drafted('Name the months'), { say: 'On it.' }],
+        [
+          { call: 'message_lead', input: { task: 'no-such-task', message: 'By month.' }, refused: true },
+          { call: 'message_lead', input: { task: 'split-the-ledger', message: 'By month.' } },
+          { call: 'message_lead', input: { task: 'split-the-ledger', message: 'By year.', now: true } },
+          { call: 'message_lead', input: { task: 'name-the-months', message: 'In full.' } },
+          { call: 'rename_task', input: { task_id: 'split-the-ledger', title: '  ' }, refused: true },
+          { call: 'rename_task', input: { task_id: 'split-the-ledger', title: 'é'.repeat(61) }, refused: true },
+          { call: 'rename_task', input: { task_id: 'split-the-ledger', title: ' Split the ledger by year ' } },
+          { call: 'rename_task', input: { task_id: 'split-the-ledger', title: 'Split the ledger by year' } },
+          { call: 'compact_lead', input: { task: 'split-the-ledger', why: ' It is long. ' } },
+          { call: 'compact_lead', input: { task: 'name-the-months' }, refused: true },
+          { call: 'try_again', input: { task: 'split-the-ledger' } },
+          { call: 'try_again', input: { task: 'name-the-months' } },
+          { say: 'Passed on.' },
+        ],
+      ],
+      lead: [[{ say: 'Splitting.' }, { steered: 'takes' }, { say: 'By year, then.' }, { steered: 'takes' }]],
+    },
+    steps: [...opened, said('Split the ledger.'), works, during(said('By month. No, by year.')), works],
+    leftAtWork: true,
+  },
+  {
+    name: 'a lead that passes a message on to another task’s, signed with its own, and has its own context compacted',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [quick('Split the ledger'), { say: 'On it.' }],
+        [quick('Name the months'), { say: 'On it too.' }],
+      ],
+      lead: [
+        atWork,
+        [
+          { call: 'message_lead', input: { task: 'name-the-months', message: 'To myself.' }, refused: true },
+          { call: 'message_lead', input: { task: 'split-the-ledger', message: 'The months are named.' } },
+          { call: 'compact_lead', input: { task: 'name-the-months', why: 'Long.' } },
+          { call: 'compact_lead', input: { task: 'split-the-ledger' } },
+          { say: 'Told.' },
+          { steered: 'takes' },
+        ],
+      ],
+    },
+    steps: [...opened, said('Split the ledger.'), works, during(said('Name the months.')), works],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that passes on what a lead waits on the person for: theirs only in a turn they started, and said to be so',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ say: 'I am here.' }],
+        [
+          { call: 'message_lead', input: { task: 'round-the-amounts', message: 'Whole.', answers_question: true } },
+          { say: 'It is theirs to answer.' },
+        ],
+        [
+          { call: 'message_lead', input: { task: 'round-the-amounts', message: 'Whole.' } },
+          { call: 'message_lead', input: { task: 'round-the-amounts', message: 'Whole, they say.', answers_question: true } },
+          { say: 'Answered.' },
+        ],
+      ],
+      lead: [atWork],
+    },
+    steps: [
+      ...opened,
+      said('Are you there?'),
+      goesBy,
+      { online: false },
+      {
+        call: 'StartTask',
+        with: {
+          projectId: project,
+          title: 'Round the amounts',
+          steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+          repositories: ['ledger'],
+        },
+      },
+      turned('claude-code', true),
+      turned('codex', true),
+      { online: true },
+      question,
+      turned('claude-code', false),
+      turned('codex', false),
+      { ...bySocket('Whole, I say.'), during: undefined } as Step,
+      goesBy,
+      said('Whole.'),
+      works,
+    ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that passes a message on to a lead at work which also waits on the person, told what is still open',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [quick('Round the amounts'), { say: 'On it.' }],
+        [
+          { call: 'message_lead', input: { task: 'round-the-amounts', message: 'Whole.', answers_question: true } },
+          { say: 'It is theirs to answer.' },
+        ],
+        [{ call: 'message_lead', input: { task: 'round-the-amounts', message: 'The books are open.' } }, { say: 'Passed on.' }],
+      ],
+      lead: [atWork],
+    },
+    steps: [
+      ...opened,
+      said('Round the amounts.'),
+      works,
+      { beside: [asks] },
+      bySocket('Whole, I say.'),
+      soon,
+      during(said('The books are open.')),
+      soon,
+    ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that tries a lead’s failed turn again: what the person said in it goes only on their own message',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [quick('Round the amounts'), { say: 'On it.' }],
+        [{ call: 'try_again', input: { task: 'round-the-amounts' }, refused: true }, { say: 'It waits for them.' }],
+        [
+          { call: 'try_again', input: { task: 'round-the-amounts', why: 'the person asked' } },
+          { call: 'try_again', input: { task: 'round-the-amounts' } },
+          { say: 'Again.' },
+        ],
+      ],
+      lead: [[{ fail: 'gone' }], atWork],
+    },
+    steps: [...opened, said('Round the amounts.'), goesBy, { ...bySocket('Again.'), during: undefined } as Step, goesBy, said('Again.'), works],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that starts an artifact, once, which its chat draws',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          { ...artifact('  '), refused: true },
+          { ...artifact('Checkout statuses', { lead: { model: 'Nobody 9' } }), refused: true },
+          artifact(' Checkout statuses '),
+          artifact('Checkout statuses'),
+          artifact('checkout Statuses', { request: 'Draw them again.' }),
+          { say: 'It draws them.' },
+        ],
+        [{ ...artifact('Months'), refused: true }, { say: 'That is a review.' }],
+      ],
+      lead: [atWork],
+    },
+    steps: [
+      ...opened,
+      said('Draw the checkout statuses.'),
+      works,
+      { call: 'GetBoard', with: { projectId: project }, during: true },
+      during(said('Please review #12.')),
+      works,
+    ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that starts an artifact again while the person holds it: it stays theirs to start',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [quick('Round the amounts'), artifact('Checkout statuses'), { say: 'It waits.' }],
+        [
+          artifact('Checkout statuses'),
+          { ...artifact('Checkout statuses', { request: 'Draw them now.' }), refused: true },
+          { say: 'It is held.' },
+        ],
+        [artifact('Checkout statuses'), { say: 'It is gone.' }],
+      ],
+      lead: [atWork],
+    },
+    steps: [
+      ...opened,
+      { call: 'SetAgentsAtOnce', with: { count: 1 } },
+      said('Round the amounts, and draw the checkout statuses.'),
+      works,
+      { call: 'HoldPlan', with: { planId: '$last.plan' }, during: true },
+      during(said('Draw them.')),
+      works,
+      { call: 'GetBoard', with: { projectId: project }, keep: 'board', during: true },
+      { call: 'AbandonTask', with: { taskId: '$board.tasks.0.taskId' }, during: true },
+      during(said('Draw them after all.')),
+      works,
+    ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that tunes the built-in presets as the person’s own, and takes one back',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          { call: 'list_presets' },
+          { call: 'tune_preset', input: { preset: 'no such' }, refused: true },
+          { call: 'tune_preset', input: { preset: 'change', lead: { model: 'Nobody 9' } }, refused: true },
+          { call: 'tune_preset', input: { preset: ' Change ', lead: { agent: 'codex' }, review: { agent: 'claude-code' }, brief: ' Keep it small. ' } },
+          { call: 'tune_preset', input: { preset: 'change', review: null } },
+          { call: 'tune_preset', input: { preset: 'change', brief: null } },
+          { call: 'tune_preset', input: { preset: 'prototype' } },
+          { call: 'list_presets' },
+          { call: 'tune_preset', input: { preset: 'change', reset: true, brief: 'Not this.' } },
+          { say: 'Tuned.' },
+        ],
+      ],
+    },
+    steps: [...opened, said('Tune my presets.'), goesBy, { call: 'ListPresets', with: { projectId: project } }],
+  },
+]

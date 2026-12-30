@@ -346,7 +346,9 @@ export const worktreeFacts = (instance: InstanceInfo) => {
                   { concurrency: 'unbounded' },
                 )
               : [[], '']
-            const merges = wants.here && worktree.opened === 0
+            // A Local task not begun yet has the person's checkout as they have it: nothing there is its own, to merge or merged.
+            const unbegun = worktree.state === 'preparing' && worktree.baseCommit === null
+            const merges = wants.here && worktree.opened === 0 && !unbegun
             // The default branch as its remote has it, as last fetched, where the task started from it (`origin/main`): where a
             // task's work is merged is the remote's to say, not this Mac's copy, which is behind whenever the person hasn't pulled.
             const theirs =

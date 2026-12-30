@@ -67,6 +67,20 @@ impl Sessions {
         cause: Option<Cause>,
         asked: GoalAsked,
     ) -> Result<Option<ThreadGoal>, ActError> {
+        let (control, by) = (asked.control.clone(), asked.by);
+        let line = move |before: Option<&ThreadGoal>, goal: Option<&ThreadGoal>| {
+            goal_line(&control, before, goal, by)
+        };
+        Ok(self.control_goal_saying(cause, asked, line).await?.goal)
+    }
+
+    /// The same, said in the thread in the words `line` has for the goal before and after: what it did.
+    pub async fn control_goal_saying(
+        &self,
+        cause: Option<Cause>,
+        asked: GoalAsked,
+        line: impl FnOnce(Option<&ThreadGoal>, Option<&ThreadGoal>) -> String + Send + 'static,
+    ) -> Result<Controlled, ActError> {
         let core = &self.0;
         let can_run = core.may_run.may_run(&asked.thread_id).await;
         let (thread_id, choice) = (asked.thread_id.clone(), asked.lead.clone());
@@ -87,7 +101,7 @@ impl Sessions {
             let content = content!(Notice;
                 "source" => "runtime",
                 "severity" => "info",
-                "title" => goal_line(control, done.before.as_ref(), done.goal.as_ref(), *by),
+                "title" => line(done.before.as_ref(), done.goal.as_ref()),
             );
             add_item(
                 writing,
@@ -96,22 +110,17 @@ impl Sessions {
             )?;
             Ok::<_, ActError>(done)
         });
-        let Controlled {
-            goal,
-            changed,
-            stopping,
-            ..
-        } = done.await?;
-        if !changed {
-            return Ok(goal);
+        let done = done.await?;
+        if !done.changed {
+            return Ok(done);
         }
-        if let Some(turn_id) = stopping {
-            core.cancel_goal_round(&thread_id, &turn_id);
+        if let Some(turn_id) = &done.stopping {
+            core.cancel_goal_round(&thread_id, turn_id);
         }
-        if let Some(goal) = goal.as_ref().filter(|goal| is_active(Some(*goal))) {
+        if let Some(goal) = done.goal.as_ref().filter(|goal| is_active(Some(*goal))) {
             core.kick_goal(thread_id, goal.revision, choice);
         }
-        Ok(goal)
+        Ok(done)
     }
 
     /// Says in a thread how its goal stands (`/goal`).

@@ -583,6 +583,8 @@ impl Runtime {
             coordinator: coordinator.clone(),
             drafting: drafting.clone(),
             picks,
+            runs: runs.clone(),
+            goals: Default::default(),
             planning: Arc::default(),
         });
         let merge_line = MergeLine::new(line::Parts {

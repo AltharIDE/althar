@@ -27,6 +27,25 @@ pub(super) fn works_in(local: bool) -> Option<String> {
     Some(if local { "checkout" } else { "worktree" }.to_owned())
 }
 
+/// One started before under the same title, which was discarded since: the same call would only find it again.
+pub(super) fn discarded_before(named: &str) -> String {
+    format!(
+        "{named} was started before and discarded since, so nothing started. Where it should be done after all, give it another title."
+    )
+}
+
+/// Why a plan the person holds, or changed, isn't replaced, nor started.
+pub(super) fn left_theirs(named: &str, theirs: Theirs) -> Failure {
+    Failure::Refused(match theirs.held {
+        true => format!(
+            "{named} has a plan that is held, so nothing changed: it starts when the person starts it from its card. Tell them if it should start now."
+        ),
+        false => format!(
+            "The person changed {named}'s plan, so nothing changed: it starts as they have it when its countdown ends. Tell them if it should be otherwise."
+        ),
+    })
+}
+
 /// A task made to start, and what its plan is made of.
 struct Drafted {
     created: CreatedTask,
@@ -109,8 +128,10 @@ impl Planner {
         } = drafted;
         let (project_id, slug) = (access.project_id.as_str(), &created.slug);
         // Called again, unsure the first worked, it doesn't start the same task twice.
-        if self.task_of(access, &created.task_id).await?.state != "draft" {
-            return Ok(format!("{slug} has started already."));
+        match self.task_of(access, &created.task_id).await?.state.as_str() {
+            "draft" => {}
+            "abandoned" => return Ok(discarded_before(slug)),
+            _ => return Ok(format!("{slug} has started already.")),
         }
         // Nor does the same call plan it twice: the plan it made stands, whatever the person did with it since.
         let asked = Json::Array(vec![
@@ -161,16 +182,7 @@ impl Planner {
         let proposed = self.plans.propose_sparing(plan).await;
         let plan_id = match proposed.map_err(|error| self.failed(error))? {
             Ok(plan_id) => plan_id,
-            Err(Theirs { held: true }) => {
-                return Err(Failure::Refused(format!(
-                    "{slug} has a plan that is held, so nothing changed: it starts when the person starts it from its card. Tell them if it should start now."
-                )));
-            }
-            Err(Theirs { held: false }) => {
-                return Err(Failure::Refused(format!(
-                    "The person changed {slug}'s plan, so nothing changed: it starts as they have it when its countdown ends. Tell them if it should be otherwise."
-                )));
-            }
+            Err(theirs) => return Err(left_theirs(slug, theirs)),
         };
         if !by_lead {
             self.puts_aside(&created.task_id).await?;

@@ -107,6 +107,9 @@ impl Planner {
         let made = self.plan_of_call(&task.id, proposal).await?;
         let slug = &task.slug;
         Ok(made.map(|made| match made.waits {
+            true if made.held => format!(
+                "Planned {slug}: this plan is already proposed, so nothing changed. It is held, and starts when the person starts it from its card."
+            ),
             true => format!(
                 "Planned {slug}: this plan is already proposed, so nothing changed. It starts when its countdown ends unless the person holds or changes it; they see it as a card."
             ),
@@ -274,6 +277,16 @@ impl Planner {
             return Ok(already);
         }
         let runs_on = text(given, "runs_on");
+        if let "abandoned" | "done" = task.state.as_str() {
+            let how = if task.state == "done" {
+                "done"
+            } else {
+                "discarded"
+            };
+            return Err(Failure::Refused(format!(
+                "{slug} is {how}, so there is no plan to make for it. Where there is more to do, draft a new task with draft_task."
+            )));
+        }
         if task.state != "draft" {
             let moved = runs_on.map_or("", |_| ", or move it with change_part (folder, runs_on)");
             return Err(Failure::Refused(format!(
@@ -352,7 +365,8 @@ impl Planner {
             self.failed(error)
         })?;
         // Held as it was being proposed: held now.
-        if !held_while_drafted && self.drafting.takes_hold(&task.id) {
+        let held_since = !held_while_drafted && self.drafting.takes_hold(&task.id);
+        if held_since {
             let by = &self.parts.instance.person_id;
             let held = self.plans.hold(&plan_id, by).await;
             held.map_err(|error| self.failed(error))?;
@@ -386,6 +400,11 @@ impl Planner {
         if problem.is_some() {
             return Ok(format!(
                 "Planned {slug}.{place} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again."
+            ));
+        }
+        if held_while_drafted || held_since {
+            return Ok(format!(
+                "Planned {slug}.{place} The person held it meanwhile, so it starts when they start it from its card; there's no need to describe the plan again."
             ));
         }
         if small {

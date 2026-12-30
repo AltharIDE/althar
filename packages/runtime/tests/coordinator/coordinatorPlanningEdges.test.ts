@@ -156,13 +156,32 @@ describe('coordinator planning at the task boundary', () => {
       const [draft] = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE title = 'Look it over'`
       yield* (yield* Coordinator).holdDraft(coordinator.threadId, `task:${draft?.id}`, personId, draft?.id)
       assert.include(yield* start('Look it over'), "The person holds look-it-over, so it isn't started")
-      yield* plan('look-it-over')
+      assert.include(yield* plan('look-it-over'), 'it starts when they start it from its card')
       assert.deepStrictEqual(yield* sql`SELECT state, starts_at FROM task_plans ORDER BY rowid`, [
         { state: 'proposed', startsAt: null },
         { state: 'proposed', startsAt: null },
       ])
       assert.deepStrictEqual(yield* sql`SELECT DISTINCT state FROM tasks`, [{ state: 'draft' }])
     }).pipe(Effect.provide(withQueries(':memory:', {}, { countdown: Duration.minutes(10) }))),
+  )
+
+  it.live('makes no plan for a task that is discarded or done, and says which it is', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, coordinator } = yield* opened(repository())
+      const plan = (task: string) => callTool(coordinator, 'propose_plan', { task, lead: { agent: 'codex' }, review: null })
+      for (const [title, state, how] of [
+        ['Drop it', 'abandoned', 'drop-it is discarded'],
+        ['End it', 'done', 'end-it is done'],
+      ] as const) {
+        const { taskId } = yield* create(projectId, title)
+        yield* sql`UPDATE tasks SET state = ${state} WHERE id = ${taskId}`
+        const said = yield* plan(title.toLowerCase().replaceAll(' ', '-'))
+        assert.include(said, `${how}, so there is no plan to make for it.`)
+        assert.notInclude(said, 'has started already')
+      }
+      assert.deepStrictEqual(yield* sql`SELECT id FROM task_plans`, [])
+    }).pipe(Effect.provide(withQueries())),
   )
 
   it.live('has a small change’s preset in its plan from the moment it is proposed, as it starts at once', () =>

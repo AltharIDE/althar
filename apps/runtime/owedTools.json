@@ -149,16 +149,9 @@
     },
     {
       "area": "Plans, tasks and what they do next",
-      "needs": "The store’s commands on tasks, plans and runs, and the sessions they start and are written to.",
+      "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project.",
       "tools": [
-        "tune_preset",
-        "set_goal",
-        "start_artifact",
-        "rename_task",
-        "message_lead",
         "change_lead",
-        "try_again",
-        "compact_lead",
         "make_it_a_change",
         "stop_task",
         "hold_task",
