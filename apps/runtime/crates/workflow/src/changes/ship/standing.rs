@@ -5,6 +5,7 @@ use althar_connectors::model::{
     ChangeRequest, ChangeState, Check, CheckState, HostNeedKind, NeedState, RequiredChecks,
 };
 
+use crate::changes::checks::red_on;
 use crate::changes::merging::LANDING_EVERY;
 use crate::changes::pushed::{caught_up, sent_to};
 use crate::changes::reaching::Reached;
@@ -43,6 +44,8 @@ pub(super) enum Stood {
     },
     /// A required check failed, and whether Althar runs it again isn't known, its host not answering when it was looked at: which.
     Unseen { target: String, on: Vec<String> },
+    /// Its host didn't answer: it is asked again.
+    Unread,
     /// A required check failed, and Althar runs it again no more: which.
     Failed(Vec<String>),
 }
@@ -227,7 +230,19 @@ impl Listening {
                 unstarted: refused && !ran.iter().any(|check| counts(check) && is_running(check)),
             },
             Need::Met => Stood::Merge { green: true },
-            Need::Unknown => Stood::Merge { green: false },
+            // Its host can't say which are required, or that any ran: not past one seen red.
+            Need::Unknown => {
+                let (link, sha) = (on.link.clone(), at.to_owned());
+                let red = self.read(move |connection| red_on(connection, &link, &sha));
+                let red = red.await?;
+                match red.is_empty() {
+                    true => Stood::Merge { green: false },
+                    false => Stood::Unseen {
+                        target: read.target,
+                        on: red,
+                    },
+                }
+            }
         })
     }
 }

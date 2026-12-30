@@ -348,6 +348,76 @@ async fn one_whose_host_won_t_be_asked_is_left_ready_after_a_while() {
 }
 
 #[tokio::test]
+async fn a_failed_check_is_over_once_another_has_run_for_good_beside_it() {
+    for state in [CheckState::Failed, CheckState::Cancelled] {
+        let (on, checks) = with_two().await;
+        // A manual approval, which its pull request isn't held to and nobody gives.
+        let approval = FakeCheck::new("approve", CheckState::Running);
+        *checks.lock().unwrap() = vec![
+            ended("test", state, FIRST),
+            ended("e2e", CheckState::Passed, FIRST),
+            approval,
+        ];
+        on.looks_at_its_merge().await;
+        for _ in 0..6 {
+            on.stage.later(7 * 60).await;
+            assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+        }
+        on.stage.later(7 * 60).await;
+        assert!(on.lines().contains(&FAILED.to_owned()), "{:?}", on.lines());
+        assert_eq!(on.times(), 0, "{state:?}");
+        assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    }
+}
+
+/// One whose host says no more of what it requires, that ran a failed check again: its host then fails at `call`.
+async fn red_then_unread(call: &'static str, reason: Reason) -> Ready {
+    let on = failed_once(true).await;
+    on.stage
+        .host
+        .fail_next(call, reason, FakeFailure::default());
+    on.looks_at_its_merge().await;
+    on
+}
+
+#[tokio::test]
+async fn it_never_merges_past_a_check_seen_red_that_its_host_can_t_say_more_of() {
+    for call in ["checks", "change", "repository"] {
+        for reason in [Reason::Forbidden, Reason::Unreachable] {
+            let on = red_then_unread(call, reason).await;
+            assert_eq!(on.times(), 0, "{call} {reason:?}");
+            let lines = on.lines();
+            assert_eq!(lines, [WAITS, AGAIN], "{call} {reason:?}");
+            on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+            on.looks_at_its_merge().await;
+            assert_eq!(on.times(), 1, "{call} {reason:?}: {:?}", on.lines());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_host_that_is_down_is_waited_for_and_then_said() {
+    let on = requires().await;
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    let down = || {
+        on.stage
+            .host
+            .fail_next("checks", Reason::Unreachable, FakeFailure::default());
+    };
+    down();
+    on.ship("merge").await.unwrap();
+    let waits = "PR #2 merges once its host answers: Althar couldn’t look at it.";
+    assert_eq!(on.lines(), [waits]);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    down();
+    on.looks_at_its_merge().await;
+    assert_eq!(on.lines(), [waits]);
+    assert_eq!(on.times(), 0);
+    on.looks_at_its_merge().await;
+    assert_eq!(on.times(), 1, "{:?}", on.lines());
+}
+
+#[tokio::test]
 async fn what_someone_pushed_while_it_waited_isn_t_merged_for_it() {
     let on = requires().await;
     on.ship("merge").await.unwrap();

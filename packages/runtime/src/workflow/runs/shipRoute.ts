@@ -250,6 +250,8 @@ export type MergeStanding =
     }
   /** A required check failed, and whether Althar runs it again isn't known, its host not answering when it was looked at. */
   | { readonly kind: 'unseen'; readonly name: string; readonly target: string; readonly on: ReadonlyArray<string> }
+  /** Its host didn't answer: it is asked again. */
+  | { readonly kind: 'unread'; readonly name: string }
   | { readonly kind: 'failed'; readonly name: string; readonly failed: ReadonlyArray<string> }
 
 /** What holds a merge apart from its checks, that waiting on them never clears. Being behind isn't: a queue merges it as it is. */
@@ -297,5 +299,8 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
         on: need.who ?? [],
         ...(unstarted ? { unstarted: true as const } : {}),
       } satisfies MergeStanding
+    // Its host can't say which are required, or that any ran: not past one seen red.
+    const red = need.state === 'met' ? [] : ((yield* changes.seenRed(taskId, url, head))?.red ?? [])
+    if (red.length > 0) return { kind: 'unseen', name, target: read.target, on: red } satisfies MergeStanding
     return { kind: 'merge', name, ...(need.state === 'met' ? { green: true as const } : {}) } satisfies MergeStanding
   })
