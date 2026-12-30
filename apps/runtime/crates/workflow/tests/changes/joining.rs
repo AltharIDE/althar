@@ -105,6 +105,35 @@ async fn one_goes_onto_another_with_all_its_commits_and_its_folder_goes_its_bran
 }
 
 #[tokio::test]
+async fn only_a_changes_own_commits_go_and_none_where_a_merge_was_settled_by_hand() {
+    let on = Ready::new().await;
+    let (docs, sizes) = (
+        on.starts(2, "Docs", "althar/docs"),
+        on.starts(3, "Sizes", "althar/sizes"),
+    );
+    commit(&docs, "docs.md", "how");
+    let main = on.root.path().join("main-on");
+    let main_on = main.to_str().unwrap();
+    git(&on.work, &["worktree", "add", "-q", main_on, "main"]);
+    commit(&main, "main.txt", "main went on");
+    git(&docs, &["merge", "-q", "--no-edit", "main"]);
+    let (merged, before) = (head(&docs, "HEAD"), head(&sizes, "HEAD"));
+    std::fs::write(docs.join("main.txt"), "put another way").unwrap();
+    git(&docs, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+    let by_hand = "A merge in “Docs” was settled by hand in main.txt, which its commits alone don't have: both stay as they were.";
+    let refused = on.joins("Docs", Some("Sizes")).await;
+    assert_eq!(refused.unwrap_err(), by_hand);
+    assert!(docs.exists());
+    assert_eq!(head(&sizes, "HEAD"), before);
+
+    git(&docs, &["reset", "-q", "--hard", &merged]);
+    on.joins("Docs", Some("Sizes")).await.unwrap();
+    let went = format!("{before}..althar/sizes");
+    assert_eq!(git(&on.work, &["rev-list", "--count", &went]), "1");
+    assert!(!sizes.join("main.txt").exists());
+}
+
+#[tokio::test]
 async fn both_stay_as_they_were_where_their_commits_conflict_or_the_folder_wont_go() {
     let on = Ready::new().await;
     let (docs, sizes) = (

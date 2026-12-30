@@ -19,7 +19,7 @@ use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, ReadError, content};
 
-use super::aside::lines;
+use super::aside::{lines, settled_by_hand};
 use super::keeping::stop_listening;
 use super::lead::Told;
 use super::next_branch::files_word;
@@ -41,6 +41,8 @@ struct Row {
     /// It has its branch; else its folder is a copy, detached where its work starts.
     is_branched: bool,
     base_commit: Option<String>,
+    /// The branch it works toward.
+    base: Option<String>,
     /// Its folder is there; else it was left for another change's, whose folder it is now.
     is_ready: bool,
     /// It works Local: its folder is the person's own checkout.
@@ -54,7 +56,8 @@ fn rows_of(connection: &Connection, task_id: &str, device: &str) -> Result<Vec<R
         connection,
         "SELECT w.id, w.project_id, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task'),
               w.binding_id, w.name, w.path, w.branch, w.base_commit, w.state = 'ready', coalesce(w.kind = 'checkout', 0),
-              w.made_by IS NOT NULL, w.branched_at IS NOT NULL
+              w.made_by IS NOT NULL, w.branched_at IS NOT NULL,
+              coalesce(w.toward, (SELECT b.default_base_ref FROM repository_bindings b WHERE b.id = w.binding_id), w.base_ref)
             FROM folders w WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write'
               AND w.reviewing IS NULL AND w.state IN ('ready', 'away')
             ORDER BY w.created_at, w.rowid",
@@ -73,6 +76,7 @@ fn rows_of(connection: &Connection, task_id: &str, device: &str) -> Result<Vec<R
                 is_local: row.get(9)?,
                 made_elsewhere: row.get(10)?,
                 is_branched: row.get(11)?,
+                base: row.get(12)?,
             })
         },
     )
@@ -400,8 +404,8 @@ impl Listening {
             }
         }
         self.submodules_done(from).await?;
-        let own = self.own_of(from, into).await?;
         let before = self.git.commit_of(&into.path, "HEAD").await?;
+        let own = self.own_of(from, into, &before).await?;
         let who = self.as_committer(into, &into.path).await?;
         match self.pick_onto(&into.path, &own, &who).await {
             Ok(None) => {}
@@ -461,16 +465,37 @@ impl Listening {
         Ok(())
     }
 
-    /// The commits a change made of its own, oldest first, from where its work started.
-    async fn own_of(&self, from: &Row, into: &Row) -> Result<Vec<String>, Failed> {
+    /// The commits a change made of its own, oldest first, from where its work started: not what the other has at `before`, nor
+    /// those of the branch it works toward, merged in since. Refuses where a merge among them was settled by hand, which they
+    /// alone don't have.
+    async fn own_of(&self, from: &Row, into: &Row, before: &str) -> Result<Vec<String>, Failed> {
         let (git, path) = (&self.git, from.path.as_path());
         let start = match &from.base_commit {
             Some(base) => base.clone(),
             None => git.git(path, ["merge-base", "HEAD", &into.branch]).await?,
         };
-        let range = format!("{start}..HEAD");
-        let listing = ["rev-list", "--reverse", "--no-merges", &range];
-        Ok(lines(&git.git(path, listing).await?))
+        let mut range = vec![format!("{start}..HEAD"), format!("^{before}")];
+        if let Some(base) = &from.base {
+            let toward = ["heads/", "remotes/", "remotes/*/"].map(|at| format!("refs/{at}{base}"));
+            let mut listing = vec!["for-each-ref", "--format=^%(objectname)"];
+            listing.extend(toward.iter().map(String::as_str));
+            range.extend(lines(&git.git(path, listing).await?));
+        }
+        let range: Vec<&str> = range.iter().map(String::as_str).collect();
+        if let Some(files) = settled_by_hand(git, path, &range).await? {
+            let files = match files.as_slice() {
+                [] => String::new(),
+                files => format!(" in {}", files_word(files)),
+            };
+            return Err(refused(format!(
+                "A merge in {} was settled by hand{files}, which its commits alone don't have: both stay as they were.",
+                from.said()
+            )));
+        }
+        let listing = ["rev-list", "--reverse", "--no-merges"];
+        Ok(lines(
+            &git.git(path, [&listing[..], &range].concat()).await?,
+        ))
     }
 
     async fn back_to(&self, row: &Row, before: &str) {
