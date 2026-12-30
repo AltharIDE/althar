@@ -41,6 +41,21 @@ const reading = [{ say: 'Reading the ledger.' }, { steered: 'takes' }, { say: 'I
 
 const stopped = [{ say: 'I stopped here.' }] as const
 
+/** A task whose plan is over, as written on the record beside while its step waited for the connection, and its lead at rest. */
+const past: ReadonlyArray<Step> = [
+  { online: false },
+  ...under,
+  {
+    beside: [
+      { last: 'node_attempts', set: { state: 'succeeded', hold_reason: null, output: null } },
+      { last: 'runs', set: { state: 'succeeded' } },
+    ],
+  },
+  { online: true },
+  { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' }, during: true },
+  ...goesOn(30),
+]
+
 /** What follows a turn's end, or a session's, of a task's lead whose step is still open. */
 export const ends: ReadonlyArray<Scenario> = [
   {
@@ -291,5 +306,12 @@ export const ends: ReadonlyArray<Scenario> = [
     turns: { lead: [[{ steered: 'refuses' }, { say: 'Done with the first.' }], reading] },
     leftAtWork: true,
     steps: [...under, works, tells('And the tax.'), works, ...looked],
+  },
+  {
+    name: 'a lead past its plan that goes on its own in a turn on the person’s words is started again, and waits for them',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [[{ say: 'Kept.' }], [{ fail: 'gone' }], [{ say: 'The tax holds.' }]] },
+    steps: [...past, ...looked, tells('And the tax?'), ...goesOn(30), ...looked, tells('Go on, then.'), ...goesOn(30), ...looked],
   },
 ]

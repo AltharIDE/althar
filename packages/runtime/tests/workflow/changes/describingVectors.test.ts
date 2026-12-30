@@ -1,13 +1,13 @@
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 
-import { bodyOf, titleWords } from '../../../src/connections/codeHosts/pullRequestWords'
+import { bodyOf, descriptionAsk, framedOf, sameDescription, titleWords, withDescribed } from '../../../src/connections/codeHosts/pullRequestWords'
 import { answersOf, followUpBody, followUpWords } from '../../../src/workflow/changes/followUpWords'
 import { detailsOf, sealOf, type ReviewRecord, SEAL_STYLES, unreviewedNote } from '../../../src/workflow/changes/pullRequestReview'
 
 /*
  * What a pull request Althar opens is called and says, kept for the Rust to say the same (apps/runtime/crates/place/src/
- * code_hosts/pull_request_words.rs; crates/workflow/src/changes/follow_up_words.rs and review_shown.rs).
+ * code_hosts/pull_request_words.rs and descriptions.rs; crates/workflow/src/changes/follow_up_words.rs and review_shown.rs).
  */
 
 const AGENTS = ['Claude Code', 'Codex']
@@ -136,6 +136,50 @@ const reviews: ReadonlyArray<ReviewRecord> = [
   { ...RECORD, tiny: { files: ['src/a.ts'], lines: 4 } },
 ]
 
+const TAIL = 'Opened by [Althar](https://github.com/AltharIDE/althar).'
+const SEAL = '<picture>\n<img src="a">\n</picture>'
+const FOLDED = '<details>\n<summary>Reviewed by Sol</summary>\n\nIt read it.\n</details>'
+const LINKED = 'Issue: [MER-231](https://linear.app/meridian/issue/MER-231)'
+/* A description as a host has it: Althar's, someone's, or some of both. */
+const framings = [
+  '',
+  'Someone’s own words.\n\nAnd more.',
+  `${SEAL}\n\n${unreviewedNote(2)}\n\nWritten.\n\n${FOLDED}\n\n${LINKED}\n\n${TAIL}`,
+  `${SEAL}\n\n${unreviewedNote(null)}\n\n${TAIL}`,
+  `${unreviewedNote(1)}\n\n${SEAL}\n\nWritten.`,
+  SEAL,
+  `${SEAL} and more`,
+  `<picture>\n</picture>\n\nWritten.`,
+  `<picture>\n<b>\n</picture>x\n</picture>\n\nWritten.`,
+  `Written.\n\n${LINKED}\nPart of #12, MER-9\n\n${TAIL}`,
+  `Written.\n\nIssues: #12, #13`,
+  `Written.\n\nIssue: #12\n\nSomething else.\n\n${TAIL}`,
+  `Written.\n\nIssue: #12 and more\n\n${TAIL}`,
+  `Written.\n\nIssue: [a](b)c\n\n${TAIL}`,
+  `Written.\n\n\nIssue: #12\n\n\n${TAIL}`,
+  `Written.\n\n${TAIL}\n\nAdded on the host.`,
+  `Written.\n\n${TAIL} Really.\nNext line.`,
+  `Written ${TAIL}`,
+  `${TAIL}\n\nBetween.\n\n${TAIL}`,
+  `Written.\n\n<details>\n<summary>Reviewed by Sol</summary>\n\nNever closed.`,
+  `Written. ${FOLDED}`,
+  `  Written.\r\n\r\n${FOLDED.replace(/\n/g, '\r\n')}\r\n\r\n${TAIL}\r\n`,
+]
+const template = { path: '.github/pull_request_template.md', text: TEMPLATE }
+const asks = [
+  { undescribed: [{ name: 'api', template: null }], several: false },
+  { undescribed: [{ name: 'api', template }], several: false },
+  { undescribed: [{ name: 'api', template: { ...template, text: LONG.repeat(20) } }], several: true },
+  {
+    undescribed: [
+      { name: 'api', template: null },
+      { name: 'web', template },
+      { name: 'docs', template: { path: 'docs/pull_request_template.md', text: PLACELESS } },
+    ],
+    several: true,
+  },
+]
+
 describe('what a pull request Althar opens says, held for the Rust', () => {
   const kept = vectors(new URL('../../../../../apps/runtime/crates/workflow/tests/vectors/describing.json', import.meta.url))
   afterAll(() => kept.kept())
@@ -160,6 +204,23 @@ describe('what a pull request Althar opens says, held for the Rust', () => {
       })
       kept.vector(`body ${at + 1}`, given, body)
     }
+  })
+
+  it('says it anew, with what Althar put around it as it was', () => {
+    for (const [at, body] of framings.entries()) {
+      const anew = ['Said anew.\n', '  '].map((described) => withDescribed(body, described))
+      const { head, described, tail } = framedOf(body)
+      kept.vector(`framed ${at + 1}`, body, { head, described, tail: tail[0] ?? null, anew })
+    }
+    for (const [a, b] of [
+      ['One\r\ntwo ', 'One\ntwo'],
+      ['One\ntwo', 'One\n\ntwo'],
+    ] as const)
+      kept.vector(`same ${JSON.stringify(a)}`, [a, b], sameDescription(a, b))
+  })
+
+  it('asks for the one a lead left out', () => {
+    for (const [at, given] of asks.entries()) kept.vector(`asked ${at + 1}`, given, descriptionAsk(given.undescribed, given.several))
   })
 
   it('says what one that follows another does', () => {

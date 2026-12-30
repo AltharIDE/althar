@@ -1,0 +1,192 @@
+import type { Scenario } from '../src/index'
+import { folders as hosted, models, reached, started } from './pushes'
+import type { Step } from './turns'
+
+const lead = { key: 'implement', agentId: 'claude-code', model: null, skipped: false } as const
+
+/** One dot, as a GIF, whose every byte is a letter's. */
+const DOT = 'GIF89a\x01\x00\x01\x00\x00\x00\x00;'
+
+/** A project of the scenario's own, whose repositories have no remote: its work ends on its branch. */
+const MADE = {
+  books: {},
+  'books/ledger': { git: 'committed', files: { 'one.ts': 'export {}\n', 'shots/ledger.gif': DOT } },
+  'books/tax': { git: 'committed', files: { 'two.ts': 'export {}\n' } },
+} as const
+
+const during = (step: Step): Step => ({ ...step, during: true }) as Step
+
+/** Some seconds go by, five at a time, as many times as asked. */
+const goesOn = (times: number): ReadonlyArray<Step> => Array.from({ length: times }, () => during({ do: 'advance', ms: 5_000 }))
+
+const starts = (repositories: ReadonlyArray<string>, more: Readonly<Record<string, unknown>> = {}): Step =>
+  ({
+    call: 'StartTask',
+    with: { projectId: '$project.id', title: 'Round the amounts', steps: [lead], repositories, ...more },
+    keep: 'task',
+    during: true,
+  }) as Step
+
+/** A task on its own computer, its lead at work. */
+const under = (repositories: ReadonlyArray<string>): ReadonlyArray<Step> => [
+  { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
+  { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+  starts(repositories),
+]
+
+/** A task whose project is on the harness's GitHub, connected, where its pushes go unless they are to miss. */
+const onHost = (pushes: boolean): ReadonlyArray<Step> => [
+  { call: 'SetCoAuthor', with: { on: false } },
+  { watch: [] },
+  { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
+  { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
+  { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+  { byHand: pushes ? [...started, reached] : started },
+  models,
+  starts(['api']),
+]
+
+const looked: ReadonlyArray<Step> = [
+  { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown', during: true },
+  { call: 'GetBoard', with: { projectId: '$project.id' }, during: true },
+  { call: 'GetHome', during: true },
+]
+
+const tells = (body: string): Step => ({
+  call: 'Send',
+  with: { threadId: '$task.threadId', body, disposition: 'after_current' },
+  during: true,
+})
+
+const summary = 'The amounts are rounded.'
+const built = 'Every amount is rounded to a whole cent, in one.ts. Nothing is left open.'
+const reports = (more: Readonly<Record<string, unknown>> = {}) => ({ call: 'finish_step', input: { summary, built, ...more } }) as const
+const refuses = (more: Readonly<Record<string, unknown>>) => ({ ...reports(more), refused: true }) as const
+
+/** A picture of one of its views. */
+const shot = (caption: string, more: Readonly<Record<string, unknown>> = {}) => ({
+  kind: 'screenshot',
+  caption,
+  path: 'shots/ledger.gif',
+  ...more,
+})
+
+/** A lead that says its step is done, and what becomes of the task: each answer or refusal as its tool gives it. */
+export const finishing: ReadonlyArray<Scenario> = [
+  {
+    name: 'a lead that says its step is done, its task on its branch, and gives a summary in a turn after',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [
+        [
+          { commit: 'one.ts', message: 'Round the amounts' },
+          { call: 'finish_step', input: { summary }, refused: true },
+          { call: 'finish_step', input: { built }, refused: true },
+          reports({
+            title: ' Whole cents ',
+            evidence: [
+              shot('A1 · The ledger'),
+              { kind: 'command', caption: 'The tests', command: 'bun test', exit_code: 0, output: '3 passed\n' },
+              { kind: 'note', caption: 'Screens', text: 'n/a' },
+            ],
+            unverified: [' The old ones ', 'The old ones', ''],
+          }),
+          { say: 'All of it is in.' },
+        ],
+        [
+          { commit: 'one.ts', message: 'Round the tax too' },
+          { call: 'finish_step', input: { summary: 'The tax is rounded.' }, refused: true },
+          { call: 'read_gallery' },
+          { call: 'finish_step', input: { summary: 'The tax is rounded.', built, kept_views: ['A1', ' A1 ', ''] } },
+          { say: 'The tax too.' },
+        ],
+        [{ call: 'finish_step', input: { summary: 'Nothing is new.' }, refused: true }, { say: 'It holds.' }],
+      ],
+    },
+    steps: [
+      ...under(['ledger']),
+      ...goesOn(12),
+      ...looked,
+      tells('And the tax?'),
+      ...goesOn(12),
+      ...looked,
+      tells('Is that all?'),
+      ...goesOn(12),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead whose report can’t be taken as it is, told why each time',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [
+        [
+          { commit: 'one.ts', message: 'Round the amounts' },
+          refuses({ evidence: [shot('')] }),
+          refuses({ evidence: [{ kind: 'screenshot', caption: 'Gone', path: 'shots/gone.gif' }] }),
+          refuses({ evidence: [{ kind: 'screenshot', caption: 'On screen', computer_capture: 'item_missing' }] }),
+          refuses({ evidence: [{ kind: 'command', caption: 'The tests' }] }),
+          refuses({
+            evidence: [shot('A1 · One', { path: 'ledger/shots/ledger.gif' }), shot('A1 · Two', { path: 'ledger/shots/ledger.gif' })],
+          }),
+          refuses({ descriptions: [{ text: 'Rounds.' }] }),
+          refuses({ descriptions: [{ repository: 'books', text: 'Rounds.' }] }),
+          refuses({ gallery: { mode: 'replace' } }),
+          refuses({ gallery: { mode: 'patch' }, expected_gallery_revision: 9_999 }),
+          { say: 'I look again.' },
+          { steered: 'takes' },
+        ],
+      ],
+    },
+    leftAtWork: true,
+    steps: [...under(['ledger', 'tax']), ...goesOn(12), ...looked],
+  },
+  {
+    name: 'a lead that built nothing, whose task is ready with nothing to review',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [[{ call: 'finish_step', input: { summary: 'The amounts are whole already.' } }, { say: 'Nothing to do.' }]] },
+    steps: [...under(['ledger']), ...goesOn(12), ...looked],
+  },
+  {
+    name: 'a lead that says its step is done opens its task’s pull request, and describes it again after',
+    seed: 'fresh',
+    folders: hosted,
+    turns: {
+      lead: [
+        [
+          { commit: 'one.txt', message: 'Round the amounts' },
+          { run: 'echo later > notes.txt' },
+          refuses({}),
+          { run: 'rm notes.txt' },
+          refuses({}),
+          reports({ descriptions: [{ repository: ' API ', text: 'Rounds each amount to a whole cent.' }] }),
+          { say: 'It is up.' },
+        ],
+        [
+          reports({ summary: 'It says how now.', descriptions: [{ text: 'Rounds each amount to a whole cent, half to even.' }] }),
+          reports({ summary: 'As it was.', descriptions: [{ text: 'Rounds each amount to a whole cent, half to even.' }] }),
+          { say: 'Said.' },
+        ],
+      ],
+    },
+    steps: [...onHost(true), ...goesOn(12), ...looked, tells('Say how it rounds.'), ...goesOn(12), ...looked],
+  },
+  {
+    name: 'a lead whose step is done, whose task’s push is refused: the person’s to put right',
+    seed: 'fresh',
+    folders: hosted,
+    turns: {
+      lead: [
+        [
+          { commit: 'one.txt', message: 'Round the amounts' },
+          reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }),
+          { say: 'It is on its way.' },
+        ],
+      ],
+    },
+    steps: [...onHost(false), ...goesOn(20), ...looked],
+  },
+]
