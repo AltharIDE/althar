@@ -19,7 +19,7 @@ const UP: &str = "Pushed 1 commit to PR #1 as the lead's turn ended.";
 pub fn turn(stage: &Stage) {
     stage.run(&format!(
         "INSERT INTO turn_deliveries (id, project_id, thread_id, provider_session_id, controller_generation, state, requested_at, delivered_at, ended_at)
-           VALUES ('{}', '{PROJECT}', '{}', '{}', 1, 'delivered', '2026-11-02T08:00:00.000Z', '2026-11-02T08:00:00.000Z', '2026-11-02T08:01:00.000Z')",
+           VALUES ('{}', '{PROJECT}', '{}', '{}', 1, 'completed', '2026-11-02T08:00:00.000Z', '2026-11-02T08:00:00.000Z', '2026-11-02T08:01:00.000Z')",
         id("turn", 1),
         id("thr", 1),
         id("sess", 1),

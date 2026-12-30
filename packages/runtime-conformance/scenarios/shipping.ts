@@ -1,5 +1,5 @@
 import type { Put, Scenario } from '../src/index'
-import { atWork, commits, folders, models, ran, reached, started } from './pushes'
+import { at, atWork, commits, folders, models, ran, reached, started } from './pushes'
 
 const worktree = '$worktrees/api/retry-checkout/api'
 const task = { taskId: '$task.id' }
@@ -33,16 +33,52 @@ const merged = (number: number): Scenario['steps'] => [
   { host: [{ act: 'merge', number }] },
   { call: 'RefreshTask', with: task },
 ]
-/** How its check stands at the commit kept as `at`: said of the head a pull request opened with, so its head comes after. */
-const checks = (number: number, state: 'running' | 'passed', at: string) =>
+/** How its check stands at the commit kept as `to`: said of the head a pull request opened with, so its head comes after. */
+const checks = (number: number, state: 'running' | 'passed', to: string) =>
   ({
     host: [
       { act: 'checks', number, checks: [{ name: 'build', state }] },
-      { act: 'push', number, head: `$${at}` },
+      { act: 'push', number, head: `$${to}` },
     ],
   }) as const
 const sweep = { do: 'advance', ms: 30_000 } as const
 const soon = { do: 'advance', ms: 1_000 } as const
+
+/** A turn Althar's own words began, over: what was committed in it is its lead's, not the person's by hand. */
+const turned: ReadonlyArray<Put> = [
+  {
+    into: 'provider_sessions',
+    row: {
+      id: `sess_${'1'.repeat(32)}`,
+      project_id: '$project.id',
+      thread_id: '$task.threadId',
+      agent_id: 'codex',
+      state: 'completed',
+      started_at: at,
+      ended_at: at,
+    },
+  },
+  {
+    into: 'turn_deliveries',
+    row: {
+      id: `turn_${'1'.repeat(32)}`,
+      project_id: '$project.id',
+      thread_id: '$task.threadId',
+      provider_session_id: `sess_${'1'.repeat(32)}`,
+      controller_generation: 1,
+      state: 'completed',
+      requested_at: at,
+      delivered_at: at,
+      ended_at: at,
+    },
+  },
+]
+/** The project's rules leave every push to the person, then push what its leads commit on their own again. */
+const pushesAgain: Scenario['steps'] = [
+  { call: 'SetProjectRules', with: { projectId: '$project.id', pushCommits: false } },
+  { call: 'SetProjectRules', with: { projectId: '$project.id', pushCommits: true } },
+  soon,
+]
 
 /** What a Ship does and says, its host asked for what and how often: not when, beside it, what listens to the host looks. */
 const does = [
@@ -143,6 +179,25 @@ export const shipping: ReadonlyArray<Scenario> = [
       { call: 'RefreshTask', with: task },
       { call: 'Merge', with: { ...task, head: '$two', how: 'now' } },
       soon,
+    ],
+  },
+  {
+    name: 'what a lead left goes up once its project’s rules push it, not over what someone else pushed nor with what the person committed by hand',
+    seed: 'fresh',
+    folders,
+    compared,
+    steps: [
+      ...opened,
+      { beside: turned },
+      ...waits('b.txt', 'two', 1),
+      ...pushesAgain,
+      ...pushesAgain,
+      { byHand: [...commits('c.txt', 'three'), { git: ['push', '-q', '$made.kestrel', 'HEAD:althar/retry-checkout'], at: worktree }] },
+      { byHand: commits('d.txt', 'four') },
+      ...pushesAgain,
+      { byHand: commits('e.txt', 'five', '--date', '2026-12-01T12:00:00Z') },
+      ...pushesAgain,
+      { call: 'Merge', with: { ...task, head: '$two' }, refused: true },
     ],
   },
 ]
