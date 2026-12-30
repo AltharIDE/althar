@@ -689,13 +689,14 @@ describe('an agent out of usage', () => {
 
   it.effect('starts nothing at the reset where the person stopped it as another agent was taking over', () => {
     const back = later()
-    // Held as the one that ran out is on its way out, its successor not there yet.
+    // Held as the one that ran out is on its way out, its successor not there yet: never as its models are read before.
     let closed: () => void = () => {}
-    const closing = new Promise<void>((resolve) => {
-      closed = resolve
-    })
+    let closing: Promise<void> | undefined
     return Effect.gen(function* () {
       yield* until((yield* Models).catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      closing = new Promise<void>((resolve) => {
+        closed = resolve
+      })
       const sessions = yield* Sessions
       const projects = yield* Projects
       const coordinator = yield* Coordinator
@@ -728,7 +729,7 @@ describe('an agent out of usage', () => {
       assert.include(answer?.text, 'Is the checkout slow?')
     }).pipe(
       Effect.ensuring(Effect.sync(() => closed())),
-      Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back }, beforeClose: () => closing } })),
+      Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back }, beforeClose: () => closing ?? Promise.resolve() } })),
       onTestClock,
     )
   })
