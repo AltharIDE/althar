@@ -98,7 +98,7 @@ export interface PermissionRequest {
   /** The MCP server and tool it calls, where it is or reads as a call to one, by Althar's name too where it is none of Althar's (`althar`). */
   readonly mcp?: McpCall
   /**
-   * What says it is that call where the agent's bridge itself doesn't: its `title` alone, which may as well say what the call
+   * What says it is that call where the agent's bridge itself doesn't: a `title` that may as well say what the call
    * does to a file (`Edit: notes.md`), or `claims` of any other kind. It is held to what it does here as well as to what that tool does.
    */
   readonly mcpBy?: 'title' | 'claims'
@@ -437,9 +437,13 @@ const kindOf = (kind: string | null | undefined): ToolKind =>
 const markedOnly = ({ names, title, changed }: CallSaid): McpCall | undefined =>
   names?.marked === true && changed !== true ? { server: UNKNOWN_SERVER, tool: title ?? '' } : undefined
 
-/** Whether nothing but its title says a call is a server's: no field of any bridge's, and no input shaped as such a call. */
-const titledOnly = ({ names, byInput, server, tool }: CallSaid): boolean =>
+/**
+ * Whether nothing but a title such as `Edit: notes.md` says a call is a server's: no field of any bridge's, no input shaped as
+ * such a call, and no title that is an MCP tool's whole name.
+ */
+const titledOnly = ({ names, byInput, wholeName, server, tool }: CallSaid): boolean =>
   byInput !== true &&
+  wholeName !== true &&
   names?.marked !== true &&
   [names?.own, names?.envelope, names?.input, names?.server, names?.tool, server, tool].every((one) => one === undefined)
 

@@ -143,26 +143,38 @@ const TARGETS = new Set([
   'ids',
   'iid',
   'number',
-  // A GraphQL call's, where they are given as text rather than each by its field.
-  'variables',
 ])
 
 /** Whether a tool takes something away by its name, whichever kind that is: `delete_tag` is a tag's, so a release's. */
 export const takesAway = (call: McpCall): boolean =>
   wordsInName(call.tool).some((word) => DELETES.has(word) || ['unpublish', 'destroy', 'teardown'].includes(word))
 
+/** A value as text to compare, whatever order its fields came in. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_, held: unknown) =>
+    typeof held !== 'object' || held === null || Array.isArray(held)
+      ? held
+      : Object.fromEntries(Object.entries(held).toSorted(([one], [other]) => (one < other ? -1 : 1))),
+  )
+
 /**
- * What a call that takes something away is given to take, and where: each field that says so, with its value, whatever its input
- * holds it in (a GraphQL call's `variables`). None where its input says nothing of it.
+ * What a call that takes something away is given to take, and where, as text to compare. `own` is whether the input is known to
+ * be that tool's: then it is all of it, as any field may say what goes, by whatever name its server gives it. Another's counts
+ * only for the fields that say so, each whole and by where in the input it is; undefined where it has none.
  */
-export const targetsIn = (rawInput: unknown): ReadonlyArray<string> => {
-  const within = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> =>
-    Object.entries(input).flatMap(([key, value]) => {
-      const held = record(value)
-      if (Object.keys(held).length > 0) return within(held)
-      return wordsInName(key).some((word) => TARGETS.has(word)) ? [JSON.stringify([key, value])] : []
-    })
-  return within(record(mcpArgumentsOf(rawInput)))
+export const targetsIn = (rawInput: unknown, own: boolean): string | undefined => {
+  const input = mcpArgumentsOf(rawInput)
+  if (own) return canonical(input)
+  const within = (value: unknown, at: ReadonlyArray<string>): ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> =>
+    typeof value !== 'object' || value === null
+      ? []
+      : Object.entries(value).flatMap(([key, held]) =>
+          wordsInName(key).some((word) => TARGETS.has(word)) || (key === 'variables' && typeof held === 'string')
+            ? [[[...at, key], held] as const]
+            : within(held, [...at, key]),
+        )
+  const found = within(input, [])
+  return found.length === 0 ? undefined : canonical(found.map((each) => canonical(each)).toSorted())
 }
 
 /**

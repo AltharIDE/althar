@@ -219,9 +219,45 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       { ...read, title: 'Read: notes.md', meta: { mcp: { server: 'Read', tool: 'notes.md' } } },
     ])
       assert.strictEqual(decideReader(requestSaid(undefined, [said])).verdict, 'deny', JSON.stringify(said))
+    // Nor where any title of the call was the whole name of a server's tool, however it is titled as it asks.
+    const file = { ...read, title: 'Read: notes.md' }
+    for (const title of ['mcp__Read__notes.md', 'mcp.Read.notes.md'])
+      for (const said of [[{ ...read, title }], [{ ...read, title }, file], [{ ...read, title }, file, {}], [file, { title }]]) {
+        const asked = requestSaid(undefined, said)
+        assert.deepStrictEqual(asked.mcp, { server: 'Read', tool: 'notes.md' })
+        assert.strictEqual(decideReader(asked).verdict, 'deny', JSON.stringify(said))
+      }
     // And by the rules for what a reader reads.
     const env = requestSaid(undefined, [{ kind: 'read', title: 'Read: .env', input: { file_path: '/work/kestrel/.env' } }])
     assert.strictEqual(decideReader(env, { trusted: true, cwd: '/work/meridian/.coordinator' }).verdict, 'deny')
+  })
+
+  it('is refused whoever asks where its one request says it does two things that can’t be undone', () => {
+    const context = { worktree: '/work/kestrel', defaultBranch: 'main' }
+    const input = { command: 'git push --force origin main' }
+    const merge = { title: 'github: merge_pull_request', kind: 'execute', input }
+    const marked = { is_mcp_tool_call: true }
+    const decided = (said: Parameters<typeof requestSaid>[1][number], mode: 'rules' | 'allow' = 'rules') =>
+      decide(requestSaid(undefined, [said]), { ...context, project: { ...MVP_RULES, mode } })
+    for (const mode of ['rules', 'allow'] as const)
+      for (const said of [
+        merge,
+        { ...merge, kind: 'other' },
+        { ...merge, title: 'mcp__github__merge_pull_request' },
+        // What it does here may be to a file outside the task's folder.
+        { title: merge.title, kind: 'delete', input: {}, locations: [{ path: '/work/elsewhere/notes.md' }] },
+        { ...merge, title: 'Publish it', meta: marked },
+      ]) {
+        const verdict = decided(said, mode)
+        assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone', JSON.stringify(said))
+      }
+    // One of them alone asks, as does a command that is its own title.
+    for (const said of [
+      { ...merge, input: { command: 'git log' } },
+      { ...merge, title: 'github: list_issues' },
+      { title: 'npm publish', kind: 'execute', input: { command: 'npm publish' }, meta: marked },
+    ])
+      assert.strictEqual(decided(said).verdict, 'ask', JSON.stringify(said))
   })
 
   it('is refused, as any call is, once what was said of the call changed', () => {

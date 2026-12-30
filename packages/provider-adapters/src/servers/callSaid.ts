@@ -91,6 +91,8 @@ export interface CallSaid {
   readonly changed?: true
   /** Whether it has been asked about, as Claude Code's bridge does with the whole input, whatever parts of it come after. */
   readonly asked?: true
+  /** Whether any title it was given is an MCP tool's whole name (`mcp__server__tool`, `mcp.server.tool`), which nothing else is titled by. */
+  readonly wholeName?: true
   /** Whether any request has asked about it, whatever it was said to be then: `asked` is only of what it is now. */
   readonly askedOnce?: true
 }
@@ -424,6 +426,7 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     names: namesNow(known, own),
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
+    ...(known.wholeName === true || fromTitle(own.title ?? '') !== undefined ? { wholeName: true } : {}),
     ...(asks || known.askedOnce === true ? { askedOnce: true } : {}),
   }
   // All of it from the call's start, though it is judged only once it changed: what it was before that may be what it does.

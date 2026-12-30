@@ -273,6 +273,9 @@ describe('a call its agent named in more than one way', () => {
       [tool('delete_branch', { repo: 'one', branch: 'a' }), tool('delete_branch', { repo: 'two', branch: 'a' })],
       [tool('delete_tag', { tag_name: 'v1' }), tool('delete_tag', { tag_name: 'v2' })],
       [tool('delete_files', { paths: ['a.ts'] }), tool('delete_files', { paths: ['b.ts'] })],
+      [tool('delete_branch', { branch: 'a', repo: { slug: 'one' } }), tool('delete_branch', { branch: 'a', repo: { slug: 'two' } })],
+      // By whatever name its server gives what it takes.
+      [tool('delete_branch', { slug: 'one' }), tool('delete_branch', { slug: 'two' })],
       [removes('a'), removes('b')],
       [removes('a', JSON.stringify), removes('b', JSON.stringify)],
       // One tool, and one word for both on the card: what it is asked to do tells them apart.
@@ -325,6 +328,12 @@ describe('a call its agent named in more than one way', () => {
       [tool('delete_branch', { branch: 'a' }), notes({ page: 1 }), tool('delete_branch', { branch: 'a' }), {}],
       [tool('delete_branch', {}), tool('delete_branch', { repo: 'one', branch: 'a' }), notes({}), {}],
       [removes('a'), notes({}), removes('a'), {}],
+      [
+        tool('delete_branch', { branch: 'a', repo: { slug: 'one', owner: 'kestrel' } }),
+        notes({}),
+        tool('delete_branch', { repo: { owner: 'kestrel', slug: 'one' }, branch: 'a' }),
+        {},
+      ],
       [tool('pull_request_review_write', {}), review('create'), notes({}), {}],
       [{ ...tool('merge_pull_request', {}), title: 'Merge' }, notes({}), {}],
       [command('npm publish'), notes({}), {}],

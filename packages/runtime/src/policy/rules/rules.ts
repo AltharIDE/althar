@@ -1135,6 +1135,17 @@ const allowedBy = (
 
 const CHANGES: ReadonlyArray<PermissionRequest['kind']> = ['edit', 'delete', 'move']
 
+/**
+ * A call to a server's tool as what it says it does here, where its bridge doesn't say it is that tool, so it may be either: its
+ * command, or its paths. Words alone are no command, being the tool's name, but where nothing names one.
+ */
+const asHere = (request: PermissionRequest): PermissionRequest | undefined => {
+  const { mcp, ...here } = request
+  if (mcp === undefined || (request.mcpBy === undefined && mcp.server !== UNKNOWN_SERVER)) return undefined
+  const runs = request.kind === 'execute' || request.kind === 'other'
+  return !runs || commandIn(request.rawInput) !== undefined || mcp.server === UNKNOWN_SERVER ? here : undefined
+}
+
 const UNNAMED_TOOL = "The agent doesn't say which server's tool this is, so Althar can't tell what it does, and asks."
 
 /** What the rules keep for the person in a request, whatever the project says of it: every kind it is, and why. */
@@ -1142,13 +1153,9 @@ const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray
   // A call to one of the person's MCP servers is read by its tool and arguments, not as a command (ADR-097).
   if (request.mcp !== undefined) {
     const theirs = mcpKept(request.mcp, request.rawInput, request.changed !== true)
-    const unnamed = request.mcp.server === UNKNOWN_SERVER
-    // Its bridge doesn't say it is that tool, so it may be what it says it does here: it is held for its command or its paths
-    // too. Words alone are no command, being the tool's name.
-    const runs = request.kind === 'execute' || request.kind === 'other'
-    const { mcp: _, ...bare } = request
-    const here = (unnamed || request.mcpBy !== undefined) && (!runs || commandIn(request.rawInput) !== undefined || unnamed)
-    return [...theirs, ...(here ? keptOf(bare, context) : []), ...(unnamed ? [kept(UNNAMED_TOOL, 'unclear')] : [])]
+    const here = asHere(request)
+    const unnamed = request.mcp.server === UNKNOWN_SERVER ? [kept(UNNAMED_TOOL, 'unclear')] : []
+    return [...theirs, ...(here === undefined ? [] : keptOf(here, context)), ...unnamed]
   }
   if (request.kind === 'execute' || request.kind === 'other') {
     // A network request names a host: none of the command kinds (a deploy, a push) are what it does.
@@ -1261,7 +1268,19 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  * A call the agent has said two things of is never let through by any of it (`unlessChanged`).
  */
 export const decide = (request: PermissionRequest, context: RuleContext): Verdict =>
-  unlessChanged(request, decided(request, context), context)
+  unlessEither(request, unlessChanged(request, decided(request, context), context), context)
+
+/**
+ * A verdict on a call that may be a server's tool or what it says it does here (`asHere`): refused where each of the two can't be
+ * undone, as its card says one of them and a yes could allow the other. A command that is also its title is one thing.
+ */
+const unlessEither = (request: PermissionRequest, verdict: Verdict, context: RuleContext): Verdict => {
+  const here = asHere(request)
+  if (verdict.verdict === 'deny' || request.mcp === undefined || here === undefined) return verdict
+  if (request.mcp.server === UNKNOWN_SERVER && commandOf(here).trim() === request.mcp.tool.trim()) return verdict
+  const both = mcpKept(request.mcp, request.rawInput, true).length > 0 && lastingKept(here, context) !== undefined
+  return both ? { verdict: 'deny', reason: LASTING_TWICE } : verdict
+}
 
 /** One thing a request does that can't be undone, by a server's tool where it is one's, and which of the tool's operations. */
 interface LastingAct {
@@ -1285,15 +1304,13 @@ const lastingAct = (request: PermissionRequest, own: ReadonlyArray<unknown>, con
     return { act: JSON.stringify([lasting.rule, command ? commandOf(request) : lasting.reason]) }
   }
   const act = mcpActOf(request.mcp, request.rawInput, false)
-  const targets = act.kind === 'history' || takesAway(request.mcp) ? targetsIn(request.rawInput) : undefined
-  // One that names nothing to take counts only as the tool's own input: another tool's says nothing of a deletion.
-  const its = targets?.length !== 0 || own.some((input) => isDeepStrictEqual(input, request.rawInput))
-  const taken = its ? targets : undefined
+  const its = own.some((input) => isDeepStrictEqual(input, request.rawInput))
+  const targets = act.kind === 'history' || takesAway(request.mcp) ? targetsIn(request.rawInput, its) : undefined
   return {
     act: JSON.stringify([act.kind, act.verb]),
     call: request.mcp,
     operation: operationIn(request.mcp, request.rawInput),
-    ...(taken === undefined ? {} : { targets: JSON.stringify(taken.toSorted()) }),
+    ...(targets === undefined ? {} : { targets }),
   }
 }
 
