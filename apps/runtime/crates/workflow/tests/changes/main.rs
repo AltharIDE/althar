@@ -29,6 +29,7 @@ mod shipping;
 mod shipping_far;
 mod shipping_refused;
 mod shipping_several;
+mod shipping_theirs;
 mod stage;
 mod turns;
 mod waiting;

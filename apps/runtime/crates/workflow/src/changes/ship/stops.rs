@@ -13,7 +13,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::Writing;
 use althar_record::json::Json;
 use althar_rt_store::cards::touch_card;
-use althar_rt_store::reads::first;
+use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
 use super::ending::Over;
@@ -23,7 +23,7 @@ use super::unread::is_away;
 use crate::changes::Inner;
 use crate::changes::pushed::sent_to;
 use crate::changes::reaching::Reached;
-use crate::changes::records::{links_of, seen_of};
+use crate::changes::records::{Snapshot, links_of, seen_of};
 use crate::changes::shipping::{Heads, head_of};
 use crate::failed::Failed;
 use crate::outward::Stands;
@@ -201,6 +201,7 @@ impl Inner {
             self.note(run, "warning", said).await?;
             return Ok(Vec::new());
         }
+        let urls = &self.on_theirs(run, urls, told).await?;
         let heads = self.merge_heads(run, urls).await?;
         let mut waiting = Vec::new();
         for url in urls {
@@ -221,6 +222,55 @@ impl Inner {
             self.waits_on(run, &waiting).await?;
         }
         Ok(waiting)
+    }
+
+    /// Of those at `urls`, the ones stacked on nothing that waits for the person's own Push: they would merge it without that.
+    async fn on_theirs(
+        &self,
+        run: &Run,
+        urls: &[String],
+        told: bool,
+    ) -> Result<Vec<String>, Failed> {
+        let listening = &self.listening;
+        if listening.guarded_of(&run.task).await?.is_empty() {
+            return Ok(urls.to_vec());
+        }
+        let (_, theirs) = listening.waiting_changes(&run.task, None).await?;
+        let task = run.task.clone();
+        let read = listening.read(move |connection| {
+            let ours = rows::<(String, String)>(
+                connection,
+                "SELECT c.folder_id, c.pull_request_url AS url FROM repository_changes c JOIN folders w ON w.id = c.folder_id
+            WHERE w.task_id = ?1 AND c.pull_request_url IS NOT NULL",
+                [&task],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            Ok((ours, seen_of(connection, &task)?))
+        });
+        let (ours, seen) = read.await?;
+        let named = |url: &str| {
+            let its = seen.iter().find(|one| one.url() == url);
+            its.map_or_else(|| url.to_owned(), Snapshot::name)
+        };
+        let mut goes = Vec::new();
+        for url in urls {
+            let stack = listening.stack_of(&run.task, url).await?;
+            let waits = |one: &&String| {
+                (ours.iter()).any(|(folder, its)| its == *one && theirs.contains(folder))
+            };
+            match stack.iter().skip(1).find(waits) {
+                None => goes.push(url.clone()),
+                Some(on) if !told => {
+                    let (name, on) = (named(url), named(on));
+                    let said = format!(
+                        "Not merged: {name} is stacked on {on}, whose commits are yours to push."
+                    );
+                    self.note(run, "warning", said).await?;
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(goes)
     }
 
     /// The commit each merges at, by address, those beneath them in their stacks too: what it has as the Ship comes to it, up to

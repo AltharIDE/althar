@@ -348,6 +348,28 @@ describe('the coordinator bringing a pull request’s branch up to date', () => 
     }).pipe(Effect.provide(withQueries(github)))
   })
 
+  it.live('leaves one from a protected branch, or its repository’s default, to the person', () => {
+    const github = makeFakeService()
+    const working = seeded(github)
+    for (const source of ['release', 'main'])
+      github.addPullRequest({ path: ['meridian', 'api'], title: 'Release it', author: 'dana', member: true, source, target: 'live' })
+    github.protect('release')
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      github.fallBehind(1)
+      github.fallBehind(2)
+      for (const [number, source] of [
+        [1, 'release'],
+        [2, 'main'],
+      ] as const)
+        assert.include(
+          yield* callTool(coordinator, 'update_branch', { pull_request: `#${number}` }),
+          `PR #${number} is from ${source}, a default or protected branch`,
+        )
+      assert.lengthOf(github.branchesUpdated, 0)
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('says which files conflict and settles none', () => {
     const github = makeFakeService()
     const working = seeded(github)

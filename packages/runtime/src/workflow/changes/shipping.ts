@@ -21,7 +21,9 @@ import {
   type Unshipped,
   countOf,
   gitSaidOf,
+  nothingWentUp,
   sourceOf,
+  theirsToPush,
 } from './changeRecords'
 import { isOnItsBranch } from './itsBranch'
 import { strayedFrom } from './destinations'
@@ -125,7 +127,7 @@ export interface ChangeShippingDependencies {
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
   readonly publishing: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
-  readonly notTheirs: (taskId: string, url: string) => Effect.Effect<void, unknown, Store>
+  readonly isTheirs: (taskId: string, url: string) => Effect.Effect<boolean, unknown, Store>
   readonly push: (taskId: string, seen: string, url?: string, by?: PushedBy) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
   readonly pushTargetOf: (
     taskId: string,
@@ -186,7 +188,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     leftBehind,
     linksOf,
     locked,
-    notTheirs,
+    isTheirs,
     provide,
     publishing,
     push,
@@ -1048,7 +1050,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const pushFailed = (cause: Cause.Cause<unknown>) => {
     const failed = Option.getOrUndefined(Cause.findErrorOption(cause))
     if (failed instanceof ChangedSinceSeen) return 'The branch moved as Althar pushed'
-    // One only the person pushes to (`onlyTheirs`).
+    // One only the person pushes to (`isTheirs`).
     if (failed instanceof ToolRefused) return failed.message.replace(/^Nothing went up: |\.$/g, '')
     // A push git refused says why in its own sentence; one it can't name, by git's first line, as the card has no Details.
     if (failed instanceof PushRefused)
@@ -1142,6 +1144,38 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (folder !== undefined) folders.add(folder.id)
       }
       return folders
+    })
+
+  /** Its open pull requests a task was attached to, or known to be only the person's to push. */
+  const attachedOf = (taskId: string) =>
+    Effect.gen(function* () {
+      const ones: Array<{ readonly link: LinkRow; readonly seen: Snapshot }> = []
+      for (const link of yield* linksOf(taskId)) {
+        if (link.listening !== 1) continue
+        const seen = yield* decodeSnapshot(link.snapshot)
+        if (seen.state === 'open' && (seen.attached === true || seen.guarded === true)) ones.push({ link, seen })
+      }
+      return ones
+    })
+
+  /**
+   * What waits on the branches only the person pushes to, by folder, with
+   * what they read of it: a Ship sends the rest and leaves these. Its host
+   * is asked of each a task was attached to, not known to be one yet;
+   * `among` those folders, where given.
+   */
+  const theirsOf = (taskId: string, among?: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const theirs: Array<{ readonly folderId: string; readonly url: string; readonly said: string }> = []
+      for (const { link, seen } of yield* attachedOf(taskId)) {
+        const folder = yield* worktreeOf(taskId, seen.url)
+        if (folder === undefined || !existsSync(folder.path) || among?.includes(folder.id) === false) continue
+        const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
+        if (here.kind === 'ahead' && here.count === 0) continue
+        if ((seen.guarded === true && folder.heldAt === null) || (yield* isTheirs(taskId, seen.url)))
+          theirs.push({ folderId: folder.id, url: seen.url, said: theirsToPush(seen, sourceOf(seen, folder.branch)) })
+      }
+      return theirs as ReadonlyArray<(typeof theirs)[number]>
     })
 
   /**
@@ -1275,7 +1309,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const count = yield* countBetween(folder.path, here.from, head)
         if (count > 0) goes.push({ seen, folderId: folder.id, head, count })
       }
-      for (const { seen } of goes) if (send && seen.attached === true) yield* notTheirs(taskId, seen.url)
+      for (const { seen, folderId } of goes) {
+        if (!send || seen.attached !== true || !(yield* isTheirs(taskId, seen.url))) continue
+        const [one] = yield* theirsOf(taskId, [folderId])
+        return yield* nothingWentUp(one === undefined ? [] : [one.said])
+      }
       for (const { seen, folderId, head, count } of goes) {
         if (send) yield* push(taskId, head, seen.url, 'ship')
         const sql = yield* SqlClient.SqlClient
@@ -1344,14 +1382,15 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   /** `onlyBaseWaits`: each open pull request's waiting commits bring its base in alone, and a hold has nothing else. */
   const onlyBaseWaitsOf = (taskId: string) =>
     Effect.gen(function* () {
-      const measured = new Set<string>()
+      // Those only the person pushes to are none of its Ship's.
+      const measured = yield* guardedOf(taskId)
       let waits = false
       for (const link of yield* linksOf(taskId)) {
         if (link.listening !== 1) continue
         const seen = yield* decodeSnapshot(link.snapshot)
         if (seen.state !== 'open') continue
         const folder = yield* worktreeOf(taskId, seen.url)
-        if (folder === undefined || !existsSync(folder.path)) continue
+        if (folder === undefined || !existsSync(folder.path) || measured.has(folder.id)) continue
         const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
         if (here.kind !== 'ahead') return false
         measured.add(folder.id)
@@ -1367,13 +1406,14 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const sendBaseOnly = (taskId: string, wanted?: Effect.Effect<boolean>) =>
     Effect.gen(function* () {
       const heads: Record<string, string> = {}
+      const theirs = yield* theirsOf(taskId)
       const links = yield* linksOf(taskId)
       for (const link of links) {
         if (link.listening !== 1) continue
         const seen = yield* decodeSnapshot(link.snapshot)
         if (seen.state !== 'open') continue
         const folder = yield* worktreeOf(taskId, seen.url)
-        if (folder === undefined || !existsSync(folder.path)) continue
+        if (folder === undefined || !existsSync(folder.path) || theirs.some((one) => one.folderId === folder.id)) continue
         const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
         // One with nothing waiting is let be, beside one with a merge of its base.
         if (
@@ -1387,6 +1427,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (wanted !== undefined && !(yield* wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
       const went = yield* shipToOpen(taskId, true, undefined, heads)
       yield* releaseHolds(taskId, 'shipped', undefined, heads)
+      if (went.length === 0 && theirs.length > 0) return yield* nothingWentUp(theirs.map((one) => one.said))
+      for (const one of theirs)
+        for (const link of links) if ((yield* decodeSnapshot(link.snapshot)).url === one.url) yield* sayOn(link, one.said)
       for (const one of went) {
         for (const link of links) {
           const seen = yield* decodeSnapshot(link.snapshot)
@@ -1401,7 +1444,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       return went.map(({ where, count }) => ({ where, count }))
     })
 
-  const waitingChanges = (taskId: string, asked?: string) =>
+  /** The task's changes that wait, those only the person pushes to (`guarded`) among them. */
+  const allWaiting = (taskId: string, asked?: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const rows = yield* sql<{
@@ -1463,9 +1507,21 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         }
         wanted = ordered.filter((one) => chain.has(one.row.id))
       }
-      const out: Array<{ readonly id: string; readonly name: string | null }> = []
-      for (const one of wanted) if (yield* waits(one.row)) out.push({ id: one.row.id, name: one.row.name })
+      const guarded = yield* guardedOf(taskId)
+      const out: Array<{ readonly id: string; readonly name: string | null; readonly guarded: boolean }> = []
+      for (const one of wanted)
+        if (yield* waits(one.row)) out.push({ id: one.row.id, name: one.row.name, guarded: guarded.has(one.row.id) })
       return out
+    })
+
+  const waitingChanges = (taskId: string, asked?: string) =>
+    Effect.map(allWaiting(taskId, asked), (all) => all.flatMap(({ id, name, guarded }) => (guarded ? [] : [{ id, name }])))
+
+  /** The folders of those that wait for the person's own Push, which no Ship sends. */
+  const waitingTheirs = (taskId: string, asked?: string) =>
+    Effect.gen(function* () {
+      if ((yield* guardedOf(taskId)).size === 0) return []
+      return (yield* allWaiting(taskId, asked)).flatMap((one) => (one.guarded ? [one.id] : []))
     })
 
   /**
@@ -1955,6 +2011,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     unshippedOf,
     unshippedWhole,
     waitingChanges,
+    waitingTheirs,
+    attachedOf,
+    theirsOf,
     waitsForShip,
   }
 }

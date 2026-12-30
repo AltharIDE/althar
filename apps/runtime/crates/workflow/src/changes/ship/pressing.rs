@@ -25,6 +25,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use super::again::ship_waits;
 use super::parameters::{has_review, plan_of, reviews_before, route_json};
 use super::records::{Run, current_run};
+use crate::changes::guarded::nothing_went_up;
 use crate::changes::holding::{is_held, kept_open};
 use crate::changes::open_change::is_coming;
 use crate::changes::records::{Snapshot, seen_of};
@@ -426,7 +427,7 @@ impl Listening {
             self.send_base_only(task_id).await?;
             return Ok(Pressed::Sent(route.far));
         }
-        let groups = self.groups_of(task_id, asked, task.changes > 1).await?;
+        let (groups, left) = self.groups_of(task_id, asked, task.changes > 1).await?;
         let (only, next) = match groups.split_first() {
             None => (None, Vec::new()),
             Some((only, rest)) => {
@@ -494,6 +495,7 @@ impl Listening {
             "only" if only.clone(),
             "next" if only.is_some().then_some(next),
             "nextHeads" if (groups.len() > 1).then(|| texts(&next_heads)),
+            "left" if (!left.is_empty()).then_some(left),
             "seen" => texts(&seen),
         };
         parameters.set_before("ships", ships, &[]);
@@ -534,24 +536,31 @@ impl Listening {
 
     /// What ships now and what after it, each the folders of one change; none for a task of one, which ships whole. A change is
     /// its folders of one name, one in each repository it changes: shipped as one, the bottom of a stack first. One named, with
-    /// what waits beneath it.
+    /// what waits beneath it. Beside them, the folders of those only the person pushes to: left to them, and the rest go.
     async fn groups_of(
         &self,
         task_id: &str,
         asked: &Asked,
         several: bool,
-    ) -> Result<Vec<Vec<String>>, Failed> {
+    ) -> Result<(Vec<Vec<String>>, Vec<String>), Failed> {
         if let Some(queued) = &asked.queued {
             let folders = |group: &String| group.split(',').map(str::to_owned).collect();
-            return Ok(queued.iter().map(folders).collect());
+            return Ok((queued.iter().map(folders).collect(), Vec::new()));
         }
         if !several && asked.change.is_none() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
-        let waiting = self
+        let (waiting, left) = self
             .waiting_changes(task_id, asked.change.as_deref())
             .await?;
         if waiting.is_empty() {
+            if !left.is_empty() {
+                let theirs = self.theirs_of(task_id, Some(&left)).await?;
+                let why: Vec<String> = theirs.into_iter().map(|one| one.said).collect();
+                if !why.is_empty() {
+                    return Err(nothing_went_up(&why));
+                }
+            }
             return Err(refused(ShipRefusal::Nothing).into());
         }
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
@@ -562,6 +571,6 @@ impl Listening {
                 None => groups.push((name, vec![folder])),
             }
         }
-        Ok(groups.into_iter().map(|(_, group)| group).collect())
+        Ok((groups.into_iter().map(|(_, group)| group).collect(), left))
     }
 }

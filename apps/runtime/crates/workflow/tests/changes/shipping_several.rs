@@ -22,17 +22,17 @@ use crate::stage::{DEVICE, TASK, check, person};
 use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
-const LANES: &str = "althar/lanes";
-const DETAIL: &str =
+pub const LANES: &str = "althar/lanes";
+pub const DETAIL: &str =
     "SELECT payload ->> '$.detail' FROM attention_requests WHERE kind = 'stuck' AND state = 'open'";
 /// Each folder, and whether its work waits for Ship.
-const WAITS: &str = "SELECT name || ' ' || (held_at IS NOT NULL) FROM folders ORDER BY id";
+pub const WAITS: &str = "SELECT name || ' ' || (held_at IS NOT NULL) FROM folders ORDER BY id";
 const NEXT: &str =
     "SELECT parameters ->> '$.ships.nextHeads' FROM runs ORDER BY rowid DESC LIMIT 1";
 const LATER: &str = "2026-11-02T08:00:01.000Z";
 
 /// The pull request of the second change, #3, is at its branch on the host.
-fn lanes_third(options: &mut FakeServiceOptions) {
+pub fn lanes_third(options: &mut FakeServiceOptions) {
     let kept = options.push_url.clone().unwrap();
     let remote = kept(&["meridian".to_owned(), "api".to_owned()]);
     let others = options.head_of.clone().unwrap();
@@ -42,14 +42,14 @@ fn lanes_third(options: &mut FakeServiceOptions) {
     }));
 }
 
-fn last_of(folder: &std::path::Path, branch: &str) -> String {
+pub fn last_of(folder: &std::path::Path, branch: &str) -> String {
     git(folder, &["log", "-1", "--format=%s", branch])
 }
 
 impl Ready {
     /// A task of two changes in one repository: its first, whose pull request is open, and lanes, with a commit: stacked on the
     /// first, or cut from main.
-    async fn of_two(on: Ready, stacked: bool) -> (Self, PathBuf) {
+    pub async fn of_two(on: Ready, stacked: bool) -> (Self, PathBuf) {
         let lanes = on.root.path().join("lanes");
         let from = if stacked { BRANCH } else { "main" };
         let path = lanes.to_str().unwrap();
@@ -101,15 +101,15 @@ impl Ready {
     }
 
     /// What the second change's branch on the host ends with, by its words: a commit credited as it is pushed is another.
-    fn lanes_there(&self) -> String {
+    pub fn lanes_there(&self) -> String {
         last_of(&self.remote, LANES)
     }
 
-    fn says(&self, said: &str) -> bool {
+    pub fn says(&self, said: &str) -> bool {
         self.lines().iter().any(|line| line == said)
     }
 
-    fn numbers(&self) -> Vec<u64> {
+    pub fn numbers(&self) -> Vec<u64> {
         let merged = self.stage.merges().into_iter();
         merged.map(|(number, _)| number).collect()
     }
@@ -176,7 +176,7 @@ async fn mended(merges: bool, far: &str) -> (Ready, String, String) {
 const SHIPS: &str = "SELECT state FROM runs WHERE plan_id IS NULL AND json_type(parameters, '$.ships') = 'object' ORDER BY rowid";
 const OPEN: &str = "SELECT state FROM attention_requests WHERE state = 'open'";
 
-fn again() -> StuckAnswer {
+pub fn again() -> StuckAnswer {
     StuckAnswer::Retry(althar_record::fields! { "kind" => "retry", "agentId" => "codex" })
 }
 
@@ -416,7 +416,7 @@ async fn merge_now_of_one_sends_and_merges_that_one_alone() {
 }
 
 /// Two changes, each with its pull request open, its lead's turn over.
-async fn both_open() -> (Ready, PathBuf) {
+pub async fn both_open() -> (Ready, PathBuf) {
     let on = Ready::hosted(lanes_third).await.with_plan("");
     on.open().await.unwrap();
     let (on, lanes) = Ready::of_two(on, false).await;
