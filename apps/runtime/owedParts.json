@@ -44,6 +44,14 @@
       ],
       "waits": "The look out of a Flatpak's sandbox",
       "what": "An agent installed outside a Flatpak's sandbox reads as not here."
+    },
+    {
+      "of": [
+        "StartTask"
+      ],
+      "part": "a setup a task’s lead records",
+      "waits": "`record_setup`",
+      "what": "record_setup keeps shell lines each new worktree runs, and in the TypeScript asks nobody (packages/runtime/src/workspace/launches/setups.ts:868): as it is served here, it waits for the person on the card a change to project/running's setup does."
     }
   ],
   "refused": [

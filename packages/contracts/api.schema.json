@@ -25914,6 +25914,16 @@
         },
         "label": {
           "type": "string"
+        },
+        "widens": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["key", "label", "before", "after"],

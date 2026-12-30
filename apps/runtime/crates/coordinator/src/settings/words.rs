@@ -18,6 +18,8 @@ pub trait Names {
     fn agent(&self, agent_id: &str) -> String;
     /// A model of an agent, by its id: GPT-6 Luna, Kimi K3.1 Pro.
     fn model(&self, agent_id: &str, model: &str) -> String;
+    /// The accounts there are of an agent, by their ids.
+    fn accounts(&self, agent_id: &str) -> &[String];
 }
 
 /// How much of a value a line says.
@@ -239,6 +241,11 @@ pub fn changes_of(
     line()
 }
 
+/// Words an agent wrote, as a card shows them: whole, with what can't be seen in them written out.
+pub fn shown(words: &str) -> String {
+    Room::Whole.of(words.to_owned())
+}
+
 /// Words that aren't cut in any line, as a name or a key: as they are, but where nothing may go unseen.
 fn seen(words: String, room: Room) -> String {
     match room {
@@ -342,6 +349,88 @@ pub fn agents_turned_off(
     off.chain(on).collect()
 }
 
+/// The agents whose accounts a change says something else of, each with its list as it was and as it is.
+fn accounts_moved(
+    before: Option<&Json>,
+    after: Option<&Json>,
+) -> Vec<(String, Vec<String>, Vec<String>)> {
+    let mut found: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    for (agent_id, _) in fields(after).iter().chain(fields(before)) {
+        let of = |side: Option<&Json>| side.and_then(|side| side.get(agent_id)).cloned();
+        let (was, now) = (of(before), of(after));
+        let as_none = |value: &Option<Json>| value.as_ref().unwrap_or(&Json::Null).text();
+        if as_none(&was) == as_none(&now) || found.iter().any(|(met, ..)| met == agent_id) {
+            continue;
+        }
+        let ids = |side: Option<Json>| {
+            let ids = items(side.as_ref()).iter();
+            ids.map(|one| words_of(Some(one))).collect::<Vec<_>>()
+        };
+        found.push((agent_id.clone(), ids(was), ids(now)));
+    }
+    found
+}
+
+/// Whether an agent's work runs on every account it has: a list that names none that is there lets in all of them.
+fn every_account(agent_id: &str, only: &[String], names: &dyn Names) -> bool {
+    let there = names.accounts(agent_id);
+    !only.iter().any(|id| there.contains(id))
+}
+
+/// Whether a change to the accounts work runs on leaves an agent with none that is there, which lets in every one.
+pub fn lets_in_every_account(
+    before: Option<&Json>,
+    after: Option<&Json>,
+    names: &dyn Names,
+) -> bool {
+    let moved = accounts_moved(before, after);
+    let mut each = moved.iter();
+    each.any(|(agent_id, _, now)| every_account(agent_id, now, names))
+}
+
+/// Whether one lets an agent's work run on an account it didn't.
+pub fn lets_in_an_account(before: Option<&Json>, after: Option<&Json>, names: &dyn Names) -> bool {
+    let more = |(agent_id, was, now): &(String, Vec<String>, Vec<String>)| {
+        !every_account(agent_id, was, names) && now.iter().any(|id| !was.contains(id))
+    };
+    lets_in_every_account(before, after, names) || accounts_moved(before, after).iter().any(more)
+}
+
+/// The accounts an agent's work runs on, by agent: what a list lets in, not only what it holds. One that names no account
+/// that is there says every account, as that is what it comes to.
+pub fn only_accounts(
+    label: &str,
+    before: Option<&Json>,
+    after: Option<&Json>,
+    names: &dyn Names,
+    room: Room,
+) -> Vec<String> {
+    let said = |(agent_id, was, now): (String, Vec<String>, Vec<String>)| {
+        let label = format!("{label} › {}", seen(agent_id.clone(), room));
+        let every = |only: &[String]| every_account(&agent_id, only, names);
+        let list = |only: &[String]| Json::from(only.to_vec());
+        let words = |only: &[String]| match (every(only), only.is_empty()) {
+            (false, _) => in_words(Some(&list(only)), room),
+            (true, true) => "every account".to_owned(),
+            (true, false) => {
+                let gone = in_words(Some(&list(only)), room);
+                format!("every account, as {gone} isn’t there")
+            }
+        };
+        let (from, to) = (words(&was), words(&now));
+        if from == to {
+            return vec![format!("{label}: {to}")];
+        }
+        if every(&was) || every(&now) {
+            return vec![format!("{label}: {from} → {to}")];
+        }
+        let (was, now) = (list(&was), list(&now));
+        changes_of(&label, Some(&was), Some(&now), Diffed::default(), room)
+    };
+    let moved = accounts_moved(before, after).into_iter();
+    moved.flat_map(said).collect()
+}
+
 /// Default efforts, by "agent/model": Default effort for Claude Opus 5.5: high → xhigh.
 pub fn default_efforts(
     before: Option<&Json>,
@@ -382,6 +471,8 @@ pub fn said(lines: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use serde_json::Value;
 
     use super::*;
@@ -395,6 +486,12 @@ mod tests {
 
         fn model(&self, agent_id: &str, model: &str) -> String {
             format!("{agent_id} {model}")
+        }
+
+        fn accounts(&self, _: &str) -> &[String] {
+            static THERE: LazyLock<Vec<String>> =
+                LazyLock::new(|| ["a", "b"].map(str::to_owned).to_vec());
+            &THERE
         }
     }
 
@@ -422,6 +519,17 @@ mod tests {
                 "models" => models_turned_off(before, after, &Named, Room::Cut).into(),
                 "agents" => agents_turned_off(before, after, &Named, Room::Cut).into(),
                 "efforts" => default_efforts(before, after, &Named, Room::Cut).into(),
+                "accounts" => {
+                    let every = lets_in_every_account(before, after, &Named);
+                    assert_eq!(case["input"]["every"], every, "{}", case["name"]);
+                    only_accounts("Setting", before, after, &Named, Room::Cut).into()
+                }
+                "seen" => {
+                    let Some(Json::Text(text)) = after else {
+                        panic!("{}", case["name"]);
+                    };
+                    shown(text).into()
+                }
                 _ => said(&listed(after)).into(),
             };
             assert_eq!(said, case["output"], "{}", case["name"]);
@@ -488,11 +596,19 @@ mod tests {
             |before: &str, after: &str| says("project/tasks", "onlyAccounts", before, after);
         assert_eq!(
             accounts(r#"{"codex":["a"]}"#, "null"),
-            ["It: codex: a → every account"]
+            ["Accounts its work runs on › codex: a → every account"]
         );
         assert_eq!(
             accounts(r#"{"codex":["a"],"grok":["b"]}"#, r#"{"grok":["b"]}"#),
-            ["It › codex: a → every account"]
+            ["Accounts its work runs on › codex: a → every account"]
+        );
+        assert_eq!(
+            accounts(r#"{"codex":["a"]}"#, r#"{"codex":["gone"]}"#),
+            ["Accounts its work runs on › codex: a → every account, as gone isn’t there"]
+        );
+        assert_eq!(
+            accounts(r#"{"codex":["a","b"]}"#, r#"{"codex":["b"]}"#),
+            ["Removed a from Accounts its work runs on › codex"]
         );
         assert_eq!(
             says(

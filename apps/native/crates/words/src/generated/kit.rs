@@ -4088,6 +4088,7 @@ pub struct SettingChangeText {
     pub moot: &'static str,
     pub(crate) r#where: fn(&str, Option<&str>) -> String,
     pub(crate) as_asked: fn(&str, &str) -> String,
+    pub(crate) agent_says: fn(&str) -> String,
     pub(crate) cut: fn(&str) -> String,
     pub(crate) moved: fn(&str, &str, &str) -> String,
     pub(crate) changed: fn(&str) -> String,
@@ -4116,6 +4117,11 @@ impl SettingChangeText {
     /// Where it was made, and the person's words it acted on.
     pub fn as_asked(&self, r#where: &str, quote: &str) -> String {
         crate::js::Whole::whole((self.as_asked)(r#where, quote))
+    }
+
+    /// Why the agent asks, on a card: its own words, never Althar's.
+    pub fn agent_says(&self, why: &str) -> String {
+        crate::js::Whole::whole((self.agent_says)(why))
     }
 
     /// The person's words, cut short.

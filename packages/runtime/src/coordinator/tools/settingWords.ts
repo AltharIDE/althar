@@ -13,9 +13,11 @@ export interface Names {
   readonly agent: (agentId: string) => string
   /** A model of an agent, by its id: GPT-6 Luna, Kimi K3.1 Pro. */
   readonly model: (agentId: string, model: string) => string
+  /** The accounts there are of an agent, by their ids. */
+  readonly accounts: (agentId: string) => ReadonlyArray<string>
 }
 
-export const plainNames: Names = { agent: (id) => id, model: (_agent, model) => model }
+export const plainNames: Names = { agent: (id) => id, model: (_agent, model) => model, accounts: () => [] }
 
 type Plain = Readonly<Record<string, unknown>>
 
@@ -25,6 +27,16 @@ const isMap = (value: unknown): value is Plain => value !== null && typeof value
 const LONGEST = 60
 
 const clip = (text: string) => (text.length > LONGEST ? `${text.slice(0, LONGEST - 1)}…` : text)
+
+/*
+ * What a person can't see, or that moves what they see: controls, line breaks, and the format characters that hide or turn
+ * text around. `\s` but for a plain space.
+ */
+const UNSEEN =
+  /[\u180b-\u180f]|[\ufe00-\ufe0f]|[\p{Cc}\u00ad\u061c\u115f\u1160\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0000}-\u{e0fff}]|[^\S ]/gu
+
+/** Words an agent wrote, with what can't be seen in them written out: a card's reader says yes to what they read. */
+export const seen = (words: string): string => words.replace(UNSEEN, (one) => `\\u{${one.codePointAt(0)!.toString(16)}}`)
 
 /** A value as a line says it: on or off, none, a list's items, an object's pairs, or as it is; never as JSON, and cut short. */
 export const inWords = (value: unknown): string => clip(wordsOf(value))
@@ -134,6 +146,47 @@ export const defaultEfforts = (before: unknown, after: unknown, names: Names): R
     return [`Default effort for ${model}: ${inWords(was[key])} → ${inWords(effort)}`]
   })
 }
+
+const listOf = (value: unknown, agentId: string): ReadonlyArray<string> => {
+  const list = isMap(value) ? value[agentId] : undefined
+  return Array.isArray(list) ? list.map(String) : []
+}
+
+/** Whether an agent's work runs on every account it has: a list that names none that is there lets in all of them. */
+const everyAccount = (only: unknown, agentId: string, names: Names) => {
+  const there = names.accounts(agentId)
+  return !listOf(only, agentId).some((id) => there.includes(id))
+}
+
+/** The agents whose accounts a change says something else of. */
+const accountsMoved = (before: unknown, after: unknown) =>
+  [...new Set([...Object.keys(isMap(after) ? after : {}), ...Object.keys(isMap(before) ? before : {})])].filter(
+    (agentId) => !same(isMap(before) ? before[agentId] : null, isMap(after) ? after[agentId] : null),
+  )
+
+/** Whether a change to the accounts work runs on leaves an agent with none that is there, which lets in every one. */
+export const letsInEveryAccount = (before: unknown, after: unknown, names: Names): boolean =>
+  accountsMoved(before, after).some((agentId) => everyAccount(after, agentId, names))
+
+/**
+ * The accounts an agent's work runs on, by agent: what a list lets in, not only what it holds. One that names no account
+ * that is there says every account, as that is what it comes to.
+ */
+export const onlyAccounts =
+  (label: string) =>
+  (before: unknown, after: unknown, names: Names): ReadonlyArray<string> =>
+    accountsMoved(before, after).flatMap((agentId) => {
+      const of = `${label} › ${agentId}`
+      const words = (only: unknown) => {
+        const list = listOf(only, agentId)
+        if (!everyAccount(only, agentId, names)) return inWords(list)
+        return list.length === 0 ? 'every account' : `every account, as ${inWords(list)} isn’t there`
+      }
+      const [was, now] = [words(before), words(after)]
+      if (was === now) return [`${of}: ${now}`]
+      if (everyAccount(before, agentId, names) || everyAccount(after, agentId, names)) return [`${of}: ${was} → ${now}`]
+      return changesOf(of, listOf(before, agentId), listOf(after, agentId))
+    })
 
 /** A change's lines for the agent that made it: the first few, then how many more, so a hundred models never run on. */
 export const said = (lines: ReadonlyArray<string>, most = 8): string =>

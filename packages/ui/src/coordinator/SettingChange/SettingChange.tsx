@@ -16,7 +16,7 @@ import s from './SettingChange.module.css'
  * Undo: never a list or an object's whole self. Several changes fold to a
  * count, with each one a press away. One that loosens what asks, and that no
  * message of the person's asked for, is a card they press first: Change
- * makes it, Not now leaves it. Once undone, declined or overtaken, a line
+ * makes it, Not now leaves it. Such a card never folds away what loosens. Once undone, declined or overtaken, a line
  * saying so.
  */
 
@@ -27,6 +27,8 @@ export interface SettingChangeMove {
   readonly after: string
   /** What moved, a line for each thing, in plain words. */
   readonly changes?: ReadonlyArray<string>
+  /** On a card, that it is what the person is asked for, as it lets agents do more: always shown. */
+  readonly widens?: boolean
 }
 
 export type SettingChangeText = Words['kit']['coordinator']['settingChange']
@@ -44,7 +46,7 @@ export type SettingChangeProps = RootProps<
     state: 'asked' | 'done' | 'undone' | 'declined' | 'moot'
     /** The person's words it acted on, where it did. */
     words?: string
-    /** Why the agent asks, on a card. */
+    /** Why the agent asks, on a card, in its own words. */
     why?: string
     /** Why there was nothing to do, where it was overtaken. */
     said?: string
@@ -94,6 +96,16 @@ const FEW = 2
 /** A card's lines, which it shows whole up to this many. */
 const CARD_FEW = 5
 
+/**
+ * How many of a card's lines, from the first, it always shows: all that let agents do more, whatever else is asked with
+ * them, and up to a few where those are fewer. Every one where none is said to, as on a card kept from before it was said.
+ */
+const alwaysShown = (moves: ReadonlyArray<SettingChangeMove>, linesOf: (move: SettingChangeMove) => ReadonlyArray<string>) => {
+  const last = moves.findLastIndex((move) => move.widens === true)
+  const count = moves.slice(0, last === -1 ? moves.length : last + 1).flatMap(linesOf).length
+  return Math.max(count, CARD_FEW)
+}
+
 export function SettingChange({
   section,
   project,
@@ -125,11 +137,12 @@ export function SettingChange({
       setAnswered(true)
       onAnswer?.(yes)
     }
+    const few = alwaysShown(moves, (move) => changeLinesOf(move, t))
     return (
       <AskCard icon="gear" kicker={t.kicker} what={t.ask(lines.length, where)} className={className} data-rhythm={Rhythm.Card} {...rest}>
-        <Lines lines={all ? lines : lines.slice(0, CARD_FEW)} />
-        {lines.length > CARD_FEW && <p className={s.more}>{toggle(CARD_FEW)}</p>}
-        {why !== undefined && <p className={s.why}>{why}</p>}
+        <Lines lines={all ? lines : lines.slice(0, few)} />
+        {lines.length > few && <p className={s.more}>{toggle(few)}</p>}
+        {why !== undefined && <p className={s.why}>{t.agentSays(why)}</p>}
         {onAnswer !== undefined && (
           <AskFoot>
             <Button variant="quiet" disabled={busy} onClick={() => answer(false)}>

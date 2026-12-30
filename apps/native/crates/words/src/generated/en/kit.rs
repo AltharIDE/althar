@@ -1548,6 +1548,7 @@ pub(crate) const KIT: Kit = Kit {
             moot: "Nothing to do.",
             r#where: crate::generated::en::kit::coordinator::setting_change_where,
             as_asked: crate::generated::en::kit::coordinator::setting_change_as_asked,
+            agent_says: crate::generated::en::kit::coordinator::setting_change_agent_says,
             cut: crate::generated::en::kit::coordinator::setting_change_cut,
             moved: crate::generated::en::kit::coordinator::setting_change_moved,
             changed: crate::generated::en::kit::coordinator::setting_change_changed,
@@ -5820,6 +5821,11 @@ pub(crate) mod coordinator {
     /// `kit.coordinator.presetOffer.presets`
     pub(crate) fn preset_offer_presets(term: &dyn Fn(&str) -> Slot) -> Vec<Part<Slot>> {
         vec![Part::Item(term("A preset")), Part::Words(Cow::Borrowed(" is a named set of parts a new task starts from, like Change or Prototype. Changing a task’s parts later never changes its preset. Yours are in Settings › Presets."))]
+    }
+
+    /// `kit.coordinator.settingChange.agentSays`
+    pub(crate) fn setting_change_agent_says(why: &str) -> String {
+        format!("The agent says: “{}”", why)
     }
 
     /// `kit.coordinator.settingChange.asAsked`
