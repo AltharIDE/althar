@@ -26,6 +26,7 @@ use super::service::{Inner, Runs};
 use super::steps::Started;
 use super::stuck_info::StepKind;
 use super::waiting::{Waiting, waited_since};
+use super::watching::Called;
 use crate::busy::{Hold, Starts};
 
 /// The agent that leads where a plan names none, as one written before any was chosen.
@@ -468,14 +469,14 @@ fn still_waits(
     }))
 }
 
-/// What starts a run's steps once they have their place.
-struct StepStarts(Arc<Inner>);
-
-impl Starts for StepStarts {
+impl Starts for Called {
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {
-        let inner = self.0.clone();
+        let runs = self.runs();
         Box::pin(async move {
-            let started = inner.starts_placed(&waiter).await;
+            let started = match runs {
+                Some(runs) => runs.0.starts_placed(&waiter).await,
+                None => Ok(()),
+            };
             drop(place);
             started
         })
@@ -485,7 +486,7 @@ impl Starts for StepStarts {
 impl Runs {
     /// Starts the steps that wait for a place as each gets one, from here on.
     pub(super) fn starts_steps(&self) {
-        let steps = Arc::new(StepStarts(self.0.clone()));
+        let steps = Arc::new(self.called());
         self.0.busy.starts(Waits::Step, steps);
     }
 }

@@ -49,7 +49,7 @@ use futures_util::future::BoxFuture;
 use crate::around::Around;
 use crate::environment::Environment;
 use crate::outfit::Own;
-use crate::running::Coordinators;
+use crate::running::Leading;
 
 /// What the sessions share with the rest of the runtime.
 pub struct Shared {
@@ -245,7 +245,7 @@ pub async fn open(
         setups,
         system_id: instance.system_id.clone(),
     };
-    let coordinators = Coordinators(reads.clone());
+    let leading = Leading(reads.clone());
     let own = Own {
         tools: agents.tools.clone(),
         reads: reads.clone(),
@@ -281,7 +281,7 @@ pub async fn open(
         agents: Arc::new(Here::new(agents)),
         outfit: Arc::new(own),
         folders: Arc::new(ready),
-        may_run: Arc::new(coordinators),
+        may_run: Arc::new(leading),
         around: Arc::new(Around(busy)),
         undo: TurnUndo::over(checkpoints, background.clone(), Arc::new(scope.child())),
         files: SentFiles {

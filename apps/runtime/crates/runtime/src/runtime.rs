@@ -21,6 +21,7 @@ use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
+use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
@@ -57,7 +58,7 @@ use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::{follow_person, mend_stranded_ships};
+use althar_rt_workflow::runs::{self, Runs, follow_person, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -69,7 +70,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
-use crate::running::{LEADS_RUN, NoSteps};
+use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -261,6 +262,11 @@ impl Runtime {
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
         let credited = agents.services.base.agents.clone();
+        let agents_answer = AgentsAnswer::new(
+            connectivity,
+            background.clock().clone(),
+            Arc::new(agents.outside.web.clone()),
+        );
         let given = &environment.connections;
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
@@ -351,16 +357,6 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
-        let watched = StallParts {
-            live: live.clone(),
-            reads: reads.clone(),
-            ledger: ledger.clone(),
-            background: background.clone(),
-            scope: Arc::new(scope.child()),
-            sessions: Arc::new(sessions.clone()),
-            steps: Arc::new(NoSteps),
-        };
-        Stalls::watch(watched, StallOptions::default());
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),
@@ -495,6 +491,32 @@ impl Runtime {
         changes.reconcile().await;
         changes.begin();
         changes.sweep();
+        let runs = Runs::new(runs::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            busy: busy.clone(),
+            sessions: sessions.clone(),
+            agents: agents.services.clone(),
+            policies: policies.clone(),
+            services: agents_answer,
+            checkouts: checkouts.clone(),
+            changes: changes.clone(),
+            says: Arc::new(change_said),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        let watched = StallParts {
+            live: live.clone(),
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+            sessions: Arc::new(sessions.clone()),
+            steps: runs.steps(),
+        };
+        runs.watched_by(Stalls::watch(watched, StallOptions::default()));
+        runs.begin();
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),

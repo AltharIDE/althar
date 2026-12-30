@@ -25,6 +25,7 @@ use super::checkouts::LooksAtHeld;
 use super::record::{Run, current_run};
 use super::service::{Inner, Runs};
 use super::waiting::Waiting;
+use super::watching::Called;
 
 /// A first step held for its checkout.
 struct HeldFirst {
@@ -286,12 +287,15 @@ impl Inner {
     }
 }
 
-impl LooksAtHeld for Runs {
+impl LooksAtHeld for Called {
     fn look(&self) -> BoxFuture<'_, Result<bool, ActError>> {
         Box::pin(async move {
-            let held = self.0.read(held_first).await?;
+            let Some(runs) = self.runs() else {
+                return Ok(false);
+            };
+            let held = runs.0.read(held_first).await?;
             for one in &held {
-                if let Err(error) = self.0.looks_again(one).await {
+                if let Err(error) = runs.0.looks_again(one).await {
                     tracing::warn!(%error, "Could not place a task waiting for its checkout");
                 }
             }
@@ -303,6 +307,6 @@ impl LooksAtHeld for Runs {
 impl Runs {
     /// Has the first steps held for a checkout looked at with the checkouts, from here on.
     pub(super) fn looks_at_held(&self) {
-        self.0.checkouts.looks_at_held(Arc::new(self.clone()));
+        self.0.checkouts.looks_at_held(Arc::new(self.called()));
     }
 }

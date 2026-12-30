@@ -15,7 +15,7 @@ use althar_rt_place::connections::services::Services;
 use althar_rt_place::policy::revisions::{Policies, rules_of};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_sessions::stalls::Stalls;
+use althar_rt_sessions::stalls::{Stalls, Steps};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use althar_wire::generated::UsageLimit;
@@ -23,6 +23,7 @@ use althar_wire::generated::UsageLimit;
 use super::admission::Admitting;
 use super::checkouts::Checkouts;
 use super::record::{Run, current_run};
+use super::watching::Called;
 use crate::busy::Busy;
 use crate::changes::{Changes, Says};
 
@@ -118,6 +119,16 @@ impl Runs {
     pub fn begin(&self) {
         self.starts_steps();
         self.looks_at_held();
+    }
+
+    /// What the runs stand on calls them back by.
+    pub(super) fn called(&self) -> Called {
+        Called(Arc::downgrade(&self.0))
+    }
+
+    /// The steps the runs have, for what watches their agents.
+    pub fn steps(&self) -> Arc<dyn Steps> {
+        Arc::new(self.called())
     }
 
     /// What watches the steps' agents, told as one starts afresh.
