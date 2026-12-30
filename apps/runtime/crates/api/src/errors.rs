@@ -8,8 +8,8 @@ use althar_git::GitFailed;
 use althar_git::redact::redacted;
 use althar_kit::errors::{
     ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
-    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, HostRefusal,
-    InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
+    DraftChangedWhat, DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
+    HostRefusal, InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
     PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
     RuleOnAnotherListList, TaskRefusal, gone, last_line,
 };
@@ -337,6 +337,15 @@ fn code_words(code: &Code) -> Option<String> {
                 Some(ReviewDraftClosedState::Discarded) => table.discarded,
                 Some(ReviewDraftClosedState::Posting) => table.posting,
                 Some(ReviewDraftClosedState::Unknown) => return None,
+            }
+        }
+        Code::DraftChanged { what } => {
+            let table = &general.draft_changed;
+            match what {
+                DraftChangedWhat::Review => table.review,
+                DraftChangedWhat::Issue => table.issue,
+                DraftChangedWhat::Automation => table.automation,
+                DraftChangedWhat::Unknown => return None,
             }
         }
         Code::MergeReviewRefused { why } => {

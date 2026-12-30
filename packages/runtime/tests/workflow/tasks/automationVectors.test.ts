@@ -1,0 +1,117 @@
+import { AutomationDefinition, scheduleInLine } from '@althar/contracts'
+import { vectors } from '@althar/testing/vectors'
+import { afterAll, describe, it } from '@effect/vitest'
+import { Option, Schema } from 'effect'
+
+import { widens } from '../../../src/workflow/tasks/automations'
+import { partsOf } from '../../../src/workspace/tasks/automated'
+
+/*
+ * What an automation is, for the Rust to read, keep and compare as the TypeScript does
+ * (apps/runtime/crates/workflow/tests/automations.rs): which definitions its schema takes, how each is kept and when it
+ * says it runs, and which change of one waits for the person to turn it on again.
+ */
+
+const FILE = new URL('../../../../../apps/runtime/crates/workflow/tests/vectors/automations.json', import.meta.url)
+
+const decoded = Schema.decodeUnknownOption(AutomationDefinition)
+
+const NIGHTLY = {
+  late: 'once',
+  name: 'Nightly dependency bump',
+  prompt: 'Bump the dependencies.',
+  schedule: { every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at: '02:00' },
+  zone: 'Europe/London',
+  lead: { effort: 'high', agentId: 'claude-code', model: null },
+  work: { kind: 'task', review: { agentId: 'codex', model: null, effort: null }, end: 'draft' },
+  allowEverything: true,
+  minutes: 45,
+}
+const only = (every: string, field: string, match: string, value: string) => ({ every, only: [{ value, match, field }] })
+const many = (count: number) => Array.from({ length: count }, () => ({ field: 'title', match: 'is', value: 'x' }))
+
+const SCHEDULES: Readonly<Record<string, unknown>> = {
+  'every day in the morning': { every: 'week', days: [7, 1, 2, 3, 4, 5, 6], at: '06:00' },
+  'every weekday': { at: '09:30', days: [1, 2, 3, 4, 5], every: 'week' },
+  'every weekend': { every: 'week', days: [6, 7], at: '10:00' },
+  'two days, one said twice': { every: 'week', days: [4, 1, 4], at: '17:05' },
+  'no day': { every: 'week', days: [], at: '09:00' },
+  'an eighth day': { every: 'week', days: [8], at: '09:00' },
+  'a time of one digit': { every: 'week', days: [1], at: '9:00' },
+  'midnight said as the day’s end': { every: 'week', days: [1], at: '24:00' },
+  'a time with a space': { every: 'week', days: [1], at: '09:00 ' },
+  'each hour': { every: 'hour', minute: 0 },
+  'each hour, a little past': { every: 'hour', minute: 5, at: '09:00' },
+  'each hour, past its end': { every: 'hour', minute: 60 },
+  'half a minute': { every: 'hour', minute: 1.5 },
+  'one this workspace doesn’t know': { every: 'fortnight' },
+  none: null,
+  'an event': { every: 'pullRequestOpened', label: 'not kept' },
+  'an event narrowed by nothing': { every: 'branchPushed', only: [] },
+  'an event narrowed': only('checksFailed', 'check', 'contains', ' e2e '),
+  'an event narrowed twice': {
+    every: 'pullRequestCommented',
+    only: [
+      { field: 'commenter', match: 'isNot', value: 'bot' },
+      { field: 'comment', match: 'excludes', value: 'draft' },
+    ],
+  },
+  'an event narrowed by a pattern': only('issueOpened', 'title', 'matches', '^(fix|bug)'),
+  'a pattern that isn’t one': only('issueOpened', 'title', 'matches', '(fix'),
+  'the same words, not as a pattern': only('issueOpened', 'title', 'is', '(fix'),
+  'a filter on what the event hasn’t': only('branchPushed', 'title', 'is', 'x'),
+  'a filter on nothing': only('issueOpened', 'title', 'is', ' \u00a0'),
+  'ten filters': { every: 'mentioned', only: many(10) },
+  'eleven filters': { every: 'mentioned', only: many(11) },
+  'a label': { every: 'issueLabeled', label: ' needs triage ' },
+  'part of a label': { every: 'issueLabeled', match: 'contains', label: 'bug', only: [] },
+  'a label’s pattern': { every: 'issueLabeled', label: '^p[01]$', match: 'matches' },
+  'a label’s pattern that isn’t one': { every: 'issueLabeled', label: '[', match: 'matches' },
+  'a label compared as none is': { every: 'issueLabeled', label: 'bug', match: 'excludes' },
+  'a label of spaces': { every: 'issueLabeled', label: '  ' },
+  'no label': { every: 'issueLabeled' },
+  'a label as long as may be': { every: 'issueLabeled', label: 'x'.repeat(100) },
+  'a longer label': { every: 'issueLabeled', label: 'x'.repeat(101) },
+}
+
+const CHANGES: Readonly<Record<string, unknown>> = {
+  'a night’s': {},
+  'one with more than its schema names': { colour: 'olive', lead: { agentId: 'codex', model: 'one', colour: 'olive' } },
+  'a shorter time': { minutes: 30 },
+  'a longer time': { minutes: 46 },
+  'a time too short': { minutes: 4 },
+  'a time too long': { minutes: 241 },
+  'a name': { name: 'Bump' },
+  'no name': { name: '' },
+  'a name too long': { name: 'x'.repeat(61) },
+  'a shorter time and another prompt': { minutes: 30, prompt: 'Bump everything, and merge it.' },
+  'another lead': { lead: { agentId: 'codex', model: null } },
+  'no word of the lead’s effort': { lead: { agentId: 'claude-code', model: null } },
+  'no reviewer': { work: { kind: 'task', review: null, end: 'draft' } },
+  'its reviewer’s effort unsaid': { work: { kind: 'task', review: { agentId: 'codex', model: null }, end: 'draft' } },
+  'a pull request ready for review': { work: { ...NIGHTLY.work, end: 'ready' } },
+  reviews: { work: { newPushes: true, kind: 'review', reviewRequested: true, end: 'draft' } },
+  'reviews that say no': { work: { kind: 'review', newPushes: false } },
+  'asking first': { allowEverything: false },
+  'a late one skipped': { late: 'skip' },
+  'another zone': { zone: 'UTC' },
+}
+
+describe('the vectors the Rust reads', () => {
+  const { vector, kept } = vectors(FILE)
+  afterAll(kept)
+
+  const nightly = Option.getOrThrow(decoded(NIGHTLY))
+  const held = (name: string, to: unknown) =>
+    it(name, () => {
+      const given = { ...NIGHTLY, ...(to as object) }
+      const read = Option.getOrNull(decoded(given))
+      vector(
+        name,
+        { was: NIGHTLY, given },
+        read === null ? null : { name: read.name, parts: partsOf(read), says: scheduleInLine(read.schedule), waits: widens(nightly, read) },
+      )
+    })
+  for (const [name, schedule] of Object.entries(SCHEDULES)) held(name, { schedule })
+  for (const [name, change] of Object.entries(CHANGES)) held(name, change)
+})

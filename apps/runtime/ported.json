@@ -660,9 +660,12 @@
       "owed": "What sets a worktree up, once, how it ends and what its lead is told are held; a setup on a worker, with its words, comes with workers, and a lead stopped as it waits for one isn’t held by a case of its own."
     },
     "packages/runtime/tests/workspace/tasks/automationWords.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
-      "vectors": ["apps/runtime/crates/rules/tests/vectors/automationWords.json"],
-      "owed": "Only what the rules decide is held: an automation's own words come with automations (R2)."
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs", "apps/runtime/crates/workflow/tests/automations.rs"],
+      "vectors": [
+        "apps/runtime/crates/rules/tests/vectors/automationWords.json",
+        "apps/runtime/crates/workflow/tests/vectors/automations.json"
+      ],
+      "owed": "What the rules decide, which change waits for the person and how a definition is kept are held: a run's title, its brief and its signature come with automations' runs (R4)."
     },
     "packages/persistence-sqlite/tests/writes/canonicalJson.test.ts": {
       "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
@@ -1862,7 +1865,7 @@
         "packages/runtime-conformance/scenarios/rules.ts",
         "packages/runtime-conformance/scenarios/coordinatorsSettings.ts"
       ],
-      "owed": "Workers and automations paused, as an agent reads and changes them, come with workers (R5) and the automations' tools."
+      "owed": "Workers, as an agent reads and changes them, come with workers (R5)."
     },
     "packages/runtime/tests/coordinator/tools/settingWords.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/settings/words.rs"],
@@ -2311,6 +2314,15 @@
       "rust": ["apps/runtime/crates/workflow/tests/changes/merging_here.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
       "owed": "A lead asked to resolve what conflicts comes with sessions' part in pull requests."
+    },
+    "packages/runtime/tests/workflow/tasks/automationVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/automations.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/automations.json"]
+    },
+    "packages/runtime/tests/workflow/tasks/automations.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/automations.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/automations.ts"],
+      "owed": "Automations made, proposed, changed, undone, turned on as the person saw them, paused and deleted are held, and their cards: what starts one, and its runs, come next (R4)."
     },
     "packages/runtime/tests/workflow/runs/strandedVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/stranded.rs"],

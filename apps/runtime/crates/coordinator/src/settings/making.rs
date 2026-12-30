@@ -19,6 +19,7 @@ use althar_rt_place::projects::setting::{SetRepository, SettingStep, SetupChange
 use althar_rt_place::projects::{By, Projects};
 use althar_rt_place::settings as kept;
 use althar_rt_store::{ActError, Instance, ReadError};
+use althar_rt_workflow::automations;
 use althar_rt_workflow::changes::rules_change::{SetGoing, change_rules};
 use althar_rt_workflow::folders::keep_wait;
 use althar_rt_workflow::places;
@@ -438,8 +439,8 @@ fn this_mac(writing: &Writing<'_>, change: &Json, after: &mut After) -> Result<(
         keep_wait(writing, as_wire(wait)?)?;
         after.folders = true;
     }
-    if change.get("automationsPaused").is_some() {
-        return Err(ActError::owed("pausing every automation"));
+    if let Some(paused) = change.get("automationsPaused") {
+        automations::set_all_paused(writing, as_wire(paused)?)?;
     }
     Ok(())
 }

@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_words;
+mod automations;
 mod change_words;
 mod changes;
 mod commanded;

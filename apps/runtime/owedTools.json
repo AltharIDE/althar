@@ -164,14 +164,8 @@
     },
     {
       "area": "Automations",
-      "needs": "The store’s writes of automations, and their runs.",
-      "tools": [
-        "propose_automation",
-        "change_automation",
-        "pause_automation",
-        "resume_automation",
-        "run_automation_now"
-      ]
+      "needs": "Automations’ runs.",
+      "tools": ["run_automation_now"]
     },
     {
       "area": "Canvases",

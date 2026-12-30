@@ -98,15 +98,6 @@
     },
     {
       "of": [
-        "AnswerSettingChange",
-        "UndoSettingChange"
-      ],
-      "part": "pausing every automation",
-      "waits": "The automations",
-      "what": "An agent's change to whether automations are paused, which nothing here starts yet."
-    },
-    {
-      "of": [
         "AnswerQuestion"
       ],
       "part": "running an automation",
