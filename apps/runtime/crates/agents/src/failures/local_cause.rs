@@ -55,10 +55,10 @@ patterns! {
     /// HTML error page read as JSON is the provider's trouble, and backs off as one.
     SETTINGS_PARSE = any_case(r"(?:json|jsonc) parse error|unexpected token .{0,40} in json|is not valid json");
     SETTINGS_FILE = any_case(r"\.(?:jsonc?|toml)\b");
-    /// Node's `<syscall> '<path>'`, or a quoted path.
-    QUOTED = new(r#"['"`]((?:\/|~\/|[A-Za-z]:\\)[^'"`\n]+)['"`]"#);
+    /// Node's `<syscall> '<path>'`, or a quoted path; git names one on Windows with `/`.
+    QUOTED = new(r#"['"`]((?:\/|~[\\/]|[A-Za-z]:[\\/])[^'"`\n]+)['"`]"#);
     /// A bare absolute path.
-    UNQUOTED = new(r#"(?:^|[\s=(])((?:\/|~\/)[^\s:'"`),]+|[A-Za-z]:\\[^\s:'"`),]+)"#);
+    UNQUOTED = new(r#"(?:^|[\s=(])((?:\/|~[\\/])[^\s:'"`),]+|[A-Za-z]:[\\/][^\s:'"`),]+)"#);
     SAMPLING = new(r"\bsampling_error=(.+)$");
     TURN = new(r"\bTurn error: (.+)$");
 }

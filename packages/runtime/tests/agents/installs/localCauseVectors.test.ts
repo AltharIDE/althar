@@ -53,6 +53,7 @@ const SAID = [
   'failed to load workspace requirements: Not a directory (os error 20)',
   "ENOTDIR: not a directory, open '$FOLDER/home/shop/.codex/config.toml'",
   "ENOTDIR: not a directory, open '/elsewhere/.claude/settings.json'",
+  "fatal: could not create leading directories of 'C:/elsewhere/worktrees/one/.git': Not a directory",
   'Error loading config.toml: invalid type: string, expected a table',
   'Failed to parse $FOLDER/home/shop/.claude/settings.json: Unexpected end of JSON input',
 ]
@@ -61,6 +62,8 @@ const FOLDERS = [null, '$FOLDER/home/shop', '$FOLDER/home/shop/web', '$FOLDER/ho
 const GONE: ReadonlyArray<readonly [string, string | null]> = [
   ['not_a_folder:.codex', '$FOLDER/home/shop/.codex'],
   ['not_a_folder:.codex', '~/shop/.codex'],
+  // As a card on Windows keeps it.
+  ['not_a_folder:.codex', '~\\shop/.codex'],
   ['not_a_folder:.codex', '$FOLDER/home/tidy/.codex'],
   ['not_a_folder:.codex', '$FOLDER/home/gone/.codex'],
   ['not_a_folder:.codex', null],

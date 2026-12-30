@@ -14,7 +14,7 @@ const task: Step = {
 
 const turned = (agentId: 'claude-code' | 'codex', off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId, off } })
 
-const ASKED = '$last.asked'
+const ASKED = '$shown.attention.0.id'
 
 /** A task whose lead has no agent to start on, which the person is asked about. */
 const unstarted: ReadonlyArray<Step> = [
@@ -24,7 +24,7 @@ const unstarted: ReadonlyArray<Step> = [
   turned('claude-code', true),
   turned('codex', true),
   { online: true },
-  { call: 'GetThread', with: { threadId: '$task.threadId' } },
+  { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown' },
 ]
 
 const looked: ReadonlyArray<Step> = [
@@ -52,7 +52,7 @@ const overTheirs: ReadonlyArray<Step> = [
   },
   { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } },
   { online: true },
-  { call: 'GetThread', with: { threadId: '$task.threadId' } },
+  { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown' },
 ]
 
 const inBooks: ReadonlyArray<Step> = [
@@ -72,8 +72,18 @@ export const answers: ReadonlyArray<Scenario> = [
       { call: 'AnswerStuck', with: { attentionId: 'attn_missing', answer: { kind: 'abandon' } }, refused: true },
       { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'wait' } }, refused: true },
       { call: 'AnswerCheckout', with: { attentionId: ASKED, answer: 'worktree' }, refused: true },
-      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } }, command: 'again' },
-      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } }, command: 'again' },
+      {
+        call: 'AnswerStuck',
+        with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } },
+        command: 'again',
+        refused: true,
+      },
+      {
+        call: 'AnswerStuck',
+        with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } },
+        command: 'again',
+        refused: true,
+      },
       ...looked,
       turned('codex', false),
       {

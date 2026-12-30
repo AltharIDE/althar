@@ -41,11 +41,16 @@ fn resolve(path: &Path) -> PathBuf {
     whole
 }
 
-/// A path a person or an agent wrote, its `~/` this person's home.
+/// A path as an agent or a card says it, in full: its `~` this person's home, and written as this computer writes one.
 fn whole(path: &str, home: &Path) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(within) => resolve(&home.join(within)),
-        None => PathBuf::from(path),
+    if let Some(within) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        return resolve(&home.join(within));
+    }
+    let path = Path::new(path);
+    if path.is_absolute() {
+        resolve(path)
+    } else {
+        path.to_owned()
     }
 }
 

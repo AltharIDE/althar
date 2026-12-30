@@ -122,3 +122,30 @@ fn a_time_no_calendar_has_is_no_reset() {
         assert_eq!(classify(&json!(text), &now).resets_at, None, "{text}");
     }
 }
+
+/// As git names one on Windows, with `/`, and as a card there keeps one, from its `~` with a `\`.
+#[test]
+fn a_file_in_the_way_is_found_however_its_path_is_written() {
+    use althar_agents::failures::{local_cause_of, still_there, stray_in};
+
+    let home = tempfile::tempdir().expect("a folder");
+    let stray = home.path().join("worktrees");
+    std::fs::write(&stray, "left here by something else\n").expect("written");
+    let within = stray.join("one").join(".git");
+    let within = within.to_str().expect("text").replace('\\', "/");
+    let said =
+        format!("fatal: could not create leading directories of '{within}': Not a directory");
+    let cause = local_cause_of(&said).expect("a cause on this computer");
+    assert_eq!(cause.path.as_deref(), Some(within.as_str()));
+    let found = stray_in(&[], None, cause.path.as_deref(), home.path());
+    assert_eq!(found.as_deref(), Some(stray.as_path()));
+    for path in ["~/worktrees", "~\\worktrees"] {
+        let kept = althar_agents::failures::LocalCause {
+            path: Some(path.to_owned()),
+            ..cause.clone()
+        };
+        assert_eq!(still_there(&kept, home.path()), Some(true), "{path}");
+        let found = stray_in(&[], None, Some(&format!("{path}/one")), home.path());
+        assert_eq!(found.as_deref(), Some(stray.as_path()), "{path}");
+    }
+}
