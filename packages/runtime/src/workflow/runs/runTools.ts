@@ -1,9 +1,9 @@
 import { goalReportOf, reportGoal } from '../../sessions/threadGoals'
 import { join } from 'node:path'
-import { pictureViewKey, viewOfKey } from '@althar/contracts'
+import { viewOfKey } from '@althar/contracts'
 import { Ids, type InvalidTransition, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Effect, Queue, type Schema } from 'effect'
+import { Deferred, Effect, Exit, Queue, type Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from '../../store/artifacts/artifacts'
@@ -22,9 +22,9 @@ import {
   builtAsk,
   builtIn,
   evidenceFiles,
-  evidenceOf,
   evidencePaths,
   keepEvidence,
+  viewsHanded,
   keepShown,
   keptViewsIn,
   readEvidence,
@@ -238,6 +238,8 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * one long left, the lead is asked again.
      */
     const givenBefore = new Map<string, Readonly<Record<string, string>>>()
+    /* The last report of each lead's turn, and what it was told where it ended its step: none where it didn't. The latest threads last. */
+    const reported = new Map<string, { readonly report: string; readonly answer: Deferred.Deferred<string | undefined> }>()
 
     const GIVEN_KEPT = 64
 
@@ -439,7 +441,33 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * description it gives reaches the task's pull requests open already,
      * which opened with an earlier one; what became of each is said after.
      */
-    const finishStep = (access: ToolAccess, finished: typeof Finished.Type) => {
+    const finishStep = (access: ToolAccess, finished: typeof Finished.Type) =>
+      Effect.gen(function* () {
+        if (access.turnId == null) return yield* finishes(access, finished, () => {})
+        const report = JSON.stringify([access.turnId, finished])
+        // It answers only once what it built has gone up, so a client that gave up waiting says it again: told what the first
+        // was, once that ended its step, with nothing kept twice.
+        for (let first = reported.get(access.threadId); first?.report === report; first = reported.get(access.threadId)) {
+          const answer = yield* Deferred.await(first.answer)
+          if (answer !== undefined) return answer
+          if (reported.get(access.threadId) === first) break
+        }
+        const mine = { report, answer: yield* Deferred.make<string | undefined>() }
+        reported.delete(access.threadId)
+        reported.set(access.threadId, mine)
+        for (const oldest of reported.keys()) if (reported.size > GIVEN_KEPT) reported.delete(oldest)
+        let took = false
+        return yield* finishes(access, finished, () => {
+          took = true
+        }).pipe(
+          Effect.onExit((exit) =>
+            Deferred.succeed(mine.answer, took ? (Exit.isSuccess(exit) ? exit.value : 'Althar has your summary.') : undefined),
+          ),
+        )
+      })
+
+    /** What `finishStep` does with a report it wasn't given before; `took`, once its step ended with it. */
+    const finishes = (access: ToolAccess, finished: typeof Finished.Type, took: () => void) => {
       let described: ReadonlyArray<string> = []
       /** Sets the descriptions given on the task's open pull requests, once the step is taken; what came of it is said at the end. */
       const describe = (given: Readonly<Record<string, string>> | undefined, built: string | null) =>
@@ -501,16 +529,14 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
             ? said
             : `${said} You changed the repository, so Althar put the task's work on a branch of its own, ${branched.join(', ')}, which stays on ${thisDevice()}: commit there.`
         const itemId = yield* newId(Ids.threadItem)
-        const shows = Effect.gen(function* () {
-          // A note that only says there was nothing to show shows nothing: it isn't kept, and a step with nothing else draws no
-          // "What it checked". Every other piece is kept, a note of what an answer found included.
-          const shown = evidence.filter((piece) => !saysNothing(piece.given))
-          const kept = yield* keepEvidence({ projectId: access.projectId as ProjectId, itemId, folders: [] }, shown)
+        // A note that only says there was nothing to show shows nothing: it isn't kept, and a step with nothing else draws no
+        // "What it checked". Every other piece is kept, a note of what an answer found included.
+        const shown = evidence.filter((piece) => !saysNothing(piece.given))
+        /** Refuses what the report does to the collection that it can't: looked at before any picture is kept, so one refused leaves none. */
+        const canShow = Effect.gen(function* () {
+          yield* validateCollection()
           const views = new Set<string>()
-          for (const piece of evidenceOf(kept)) {
-            if (piece.picture === null) continue
-            const view = pictureViewKey(piece)
-            if (view === null) continue
+          for (const view of viewsHanded(shown)) {
             if (views.has(view))
               return yield* new ToolRefused({
                 message: `Two images name the same view “${view}”. Give each state a distinct view ID, or submit one image for it.`,
@@ -521,6 +547,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
                 message: `View “${view}” cannot be updated and removed or invalidated in the same handoff.`,
               })
           }
+        })
+        const shows = Effect.gen(function* () {
+          const kept = yield* keepEvidence({ projectId: access.projectId as ProjectId, itemId, folders: [] }, shown)
           // A list given is kept even empty: what an earlier step couldn't show, this one may have.
           return {
             ...(kept.length === 0 ? {} : { evidence: kept }),
@@ -552,6 +581,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           // are never older than its work.
           const made = planned !== undefined && access.taskId !== null && (yield* madeSince(access.taskId, yield* restedOf(access.taskId)))
           if ((planned === undefined || made) && built === null && !plain) return yield* new ToolRefused({ message: builtAsk(false) })
+          yield* canShow
           yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* validateCollection()
@@ -641,7 +671,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
             return yield* new ToolRefused({ message: descriptionAsk(undescribed, worktrees.length > 1) })
           }
         }
-        givenBefore.delete(access.threadId)
+        // Stopped while all this was looked at, or doing to the collection what it can't, nothing it shows is kept.
+        if (!(yield* sql.withTransaction(keeps(current, attempt.id, { step, summary })))) return yield* dropped
+        yield* canShow
         const showing = yield* shows
         const taken = yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -671,6 +703,8 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           }),
         )
         if (!taken) return yield* dropped
+        took()
+        givenBefore.delete(access.threadId)
         yield* describe(Object.keys(kept).length === 0 ? undefined : kept, built)
         if (quiet) {
           yield* rest(current.taskId)
