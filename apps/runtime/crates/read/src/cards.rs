@@ -133,7 +133,7 @@ impl<'a> Cards<'a> {
                 let read = places(
                     self.connection,
                     self.reading.config.machine,
-                    &self.reading.connectivity,
+                    &self.reading.minding,
                 )?;
                 self.places.get_or_init(|| read)
             }

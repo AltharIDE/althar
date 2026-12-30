@@ -4,14 +4,14 @@
 -- thread that waits.
 SELECT 'step' AS kind, r.task_id, n.node_key = 'review' AS whose, NULL AS asked, a.output AS waits,
   a.id AS subject, k.project_id,
-  1 AS source, a.rowid AS nth
+  3 AS source, a.rowid AS nth
 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
 JOIN node_attempts a ON a.node_id = n.id
 JOIN tasks k ON k.id = r.task_id JOIN projects p ON p.id = r.project_id
 WHERE k.project_id = ?1 AND r.state = 'running' AND a.state = 'held' AND a.hold_reason = 'machine_busy'
   AND k.state IN ('draft', 'open') AND p.archived_at IS NULL
 UNION ALL
-SELECT 'answer', q.task_id, t.kind = 'step', 'person', json_extract(q.payload, '$.waitsForPlace'), q.id, k.project_id, 2, q.rowid
+SELECT 'answer', q.task_id, t.kind = 'step', 'person', json_extract(q.payload, '$.waitsForPlace'), q.id, k.project_id, 4, q.rowid
 FROM attention_requests q JOIN threads t ON t.id = q.thread_id
 JOIN tasks k ON k.id = q.task_id JOIN projects p ON p.id = q.project_id
 WHERE k.project_id = ?1 AND q.kind = 'question' AND q.state = 'answered' AND json_extract(q.payload, '$.waitsForPlace') IS NOT NULL
@@ -19,7 +19,7 @@ WHERE k.project_id = ?1 AND q.kind = 'question' AND q.state = 'answered' AND jso
   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = q.task_id AND r.state = 'suspended'
     AND r.created_at = (SELECT max(created_at) FROM runs WHERE task_id = q.task_id))
 UNION ALL
-SELECT 'round', c.task_id, 0, NULL, c.waiting, c.id, k.project_id, 3, c.rowid
+SELECT 'round', c.task_id, 0, NULL, c.waiting, c.id, k.project_id, 2, c.rowid
 FROM conflict_resolutions c JOIN tasks k ON k.id = c.task_id JOIN projects p ON p.id = c.project_id
 WHERE k.project_id = ?1 AND c.state = 'resolving' AND c.waiting IS NOT NULL AND k.state = 'open' AND p.archived_at IS NULL
 UNION ALL
@@ -32,7 +32,7 @@ SELECT 'turn', h.task_id,
       WHERE o.task_id = h.task_id AND d.delivered_at IS NOT NULL) THEN 'underway'
     ELSE 'new'
   END,
-  h.waits_for_place, h.id, k.project_id, 4, h.rowid
+  h.waits_for_place, h.id, k.project_id, 1, h.rowid
 FROM threads h JOIN tasks k ON k.id = h.task_id JOIN projects p ON p.id = h.project_id
 WHERE k.project_id = ?1 AND h.waits_for_place IS NOT NULL AND k.state IN ('draft', 'open', 'done') AND p.archived_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = h.task_id AND r.state = 'suspended'

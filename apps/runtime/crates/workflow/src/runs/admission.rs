@@ -14,7 +14,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, ReadError};
 
 use super::record::{Run, current_run, implement_of, is_skipped, steps_of};
-use crate::busy::Places;
+use crate::busy::{Busy, Entering, Hold};
 
 /// Who admits a run, and what it asks for a place.
 #[derive(Clone, Copy)]
@@ -22,7 +22,7 @@ pub struct Admitting<'a> {
     pub instance: &'a Instance,
     /// This launch of the runtime, which moves the run on until another does.
     pub launch_id: &'a str,
-    pub places: &'a dyn Places,
+    pub busy: &'a Busy,
 }
 
 /// How a plan's first step stands as its run is made.
@@ -32,6 +32,13 @@ pub enum Begun {
     Running,
     /// It waits for one.
     Waiting,
+}
+
+/// A run as it is made: how its first step stands, and the place that has, held until its agent is started.
+#[derive(Debug)]
+pub struct Made {
+    pub begun: Begun,
+    pub place: Option<Hold>,
 }
 
 /// An accepted plan as its run is made from it.
@@ -88,7 +95,7 @@ impl Admitting<'_> {
 
     /// Makes an accepted plan's run and admits its first step, which takes a place among the agents at work on this computer
     /// or waits for one. None where no run was made: the plan has one, isn't accepted any more, or its task is over.
-    pub fn run(&self, writing: &Writing<'_>, plan_id: &str) -> Result<Option<Begun>, ActError> {
+    pub fn run(&self, writing: &Writing<'_>, plan_id: &str) -> Result<Option<Made>, ActError> {
         let Some(plan) = plan(writing, plan_id)? else {
             return Ok(None);
         };
@@ -183,17 +190,16 @@ impl Admitting<'_> {
         let made = ("run.admitted", fields! { "planId" => plan_id });
         let of = (AggregateType::Run, run_id.as_str(), 1);
         self.fact(writing, &plan.project, of, made)?;
-        let (run, room) = writing.read(|connection| {
-            let run = current_run(connection, &plan.task)?;
-            Ok::<_, ActError>((run, self.places.has_room(connection, &plan.task)?))
-        })?;
+        let run = writing
+            .read(|connection| current_run(connection, &plan.task).map_err(ActError::from))?;
         let Some(run) = run else {
             return Ok(None);
         };
+        let place = self.busy.enter(writing, &Entering::first(&plan.task))?;
         let Some(attempt) = self.admit(writing, &run, ("implement", 0), implement)? else {
             return Ok(None);
         };
-        if !room {
+        if place.is_none() {
             self.wait_for_place(
                 writing,
                 &run,
@@ -202,7 +208,11 @@ impl Admitting<'_> {
                 None,
             )?;
         }
-        Ok(Some(if room { Begun::Running } else { Begun::Waiting }))
+        let begun = match place {
+            Some(_) => Begun::Running,
+            None => Begun::Waiting,
+        };
+        Ok(Some(Made { begun, place }))
     }
 
     /// Adds a node for a step, for a round of the review loop, and admits an attempt at it; none where its run isn't going any

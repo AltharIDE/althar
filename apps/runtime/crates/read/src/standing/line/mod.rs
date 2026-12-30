@@ -1,25 +1,31 @@
 //! What waits for a place among the agents at work, as a card says it (packages/runtime/src/workflow/busy/busy.ts, and
 //! `queuedNow` and `placeOf`, packages/runtime/src/read/queries/{standing,kit}.ts): who holds the places now, and where a
-//! task stands among its project's work that waits. No session runs here, so what holds a place is what the store says is
-//! on its way.
+//! task stands among its project's work that waits. Who is at work is
+//! read in [`at_work`], with what only memory knows ([`minding`]), and what waits in [`queue`].
 
+pub mod at_work;
+pub mod minding;
 pub mod queue;
 
 use std::collections::HashSet;
 
 use althar_kit::machine::at_once::{MOST, at_once_for};
 use althar_kit::machine::size::Size;
-use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_store::ReadError;
-use althar_rt_store::reads::{first, rows};
+use althar_rt_store::live::LeftShown;
+use althar_rt_store::reads::first;
+use althar_wire::generated::{BackgroundCommand, BackgroundCommandEnded};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+
+use self::at_work::Holder;
+use self::minding::{Capacity, Minding};
 
 /// The setting that says how many, where the person did.
 const KEY: &str = "agents_at_once";
 
 /// Which of a task's agents.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Agent {
     pub task_id: String,
     /// Its reviewer, not its lead.
@@ -28,25 +34,49 @@ pub struct Agent {
     pub helper: Option<String>,
 }
 
-/// An agent on its way, as the store has it.
-pub struct Holder {
-    pub agent: Agent,
-    /// The thread its agent is on.
-    pub thread_id: Option<String>,
+impl Agent {
+    /// Its task's lead: neither its reviewer nor a helper.
+    pub fn is_lead(&self) -> bool {
+        !self.review && self.helper.is_none()
+    }
 }
 
 /// Who holds the places, and how many there are: read once for a read's cards.
 pub struct Places {
     pub holders: Vec<Holder>,
-    pub count: i64,
+    /// The person's number, else what this machine is good for.
+    pub configured: i64,
+    /// How many may work for now, and why fewer.
+    pub capacity: Capacity,
     pub online: bool,
     pub asides: HashSet<String>,
+    minding: Minding,
 }
 
 impl Places {
+    /// Read with `on_their_way` as it was before anything of the store was read.
+    pub fn read(
+        connection: &Connection,
+        machine: Size,
+        minding: &Minding,
+        on_their_way: Vec<Agent>,
+    ) -> Result<Self, ReadError> {
+        let minds = minding.now();
+        let asides = at_work::asides(connection)?;
+        let configured = configured(connection, machine)?;
+        Ok(Self {
+            holders: at_work::holders(connection, minds, &on_their_way, &asides)?,
+            capacity: minds.capacity(configured),
+            configured,
+            online: minds.is_online(),
+            asides,
+            minding: minding.clone(),
+        })
+    }
+
     /// The tasks with an agent of their own at work.
-    fn working(&self) -> HashSet<&str> {
-        let holders = self.holders.iter();
+    pub fn working(&self) -> HashSet<&str> {
+        let holders = self.holders.iter().filter(|holder| !holder.is_kept());
         holders.map(|holder| &*holder.agent.task_id).collect()
     }
 }
@@ -58,77 +88,36 @@ pub fn own(kept: &str) -> Option<i64> {
     digits.then(|| kept.parse::<i64>().unwrap_or(MOST).clamp(1, MOST))
 }
 
-/// Read on `machine`.
+/// How many agents may work at once on `machine`, as the person has it: their own number, else the machine's.
+pub fn configured(connection: &Connection, machine: Size) -> Result<i64, ReadError> {
+    let kept = "SELECT value FROM settings WHERE key = ?1";
+    let kept: Option<String> = first(connection, kept, [KEY], |row| row.get(0))?;
+    let own = kept.as_deref().and_then(own);
+    Ok(own.unwrap_or_else(|| at_once_for(machine).count))
+}
+
+/// Read on `machine`, with what `minding` knows.
 pub fn places(
     connection: &Connection,
     machine: Size,
-    connectivity: &Connectivity,
+    minding: &Minding,
 ) -> Result<Places, ReadError> {
-    let asides: HashSet<String> = rows(
-        connection,
-        "SELECT id FROM tasks WHERE shelf = 'scratch'",
-        [],
-        |row| row.get(0),
-    )?
-    .into_iter()
-    .collect();
-    let own: Option<String> = first(
-        connection,
-        "SELECT value FROM settings WHERE key = ?1",
-        [KEY],
-        |row| row.get(0),
-    )?;
-    let own = own.as_deref().and_then(self::own);
-    let under = rows(
-        connection,
-        include_str!("../../sql/onItsWay.sql"),
-        [],
-        |row| {
-            Ok(Holder {
-                agent: Agent {
-                    task_id: row.get(0)?,
-                    review: row.get::<_, i64>(2)? == 1,
-                    helper: row.get(3)?,
-                },
-                thread_id: row.get(1)?,
-            })
-        },
-    )?;
-    let mut holders: Vec<Holder> = Vec::new();
-    for one in under {
-        let agent = &one.agent;
-        if !agent.review && agent.helper.is_none() && asides.contains(&agent.task_id) {
-            continue;
-        }
-        match holders.iter_mut().find(|held| held.agent == *agent) {
-            None => holders.push(one),
-            Some(held) if held.thread_id.is_none() => *held = one,
-            Some(_) => {}
-        }
-    }
-    Ok(Places {
-        holders,
-        count: own.unwrap_or_else(|| at_once_for(machine).count),
-        online: connectivity.is_online(),
-        asides,
-    })
+    Places::read(connection, machine, minding, minding.now().on_their_way())
 }
 
-/// What a task with work waiting says it waits for; none while one of its own agents is on its way.
+/// What a task with work waiting says it waits for; none while one of its own agents is on its way or in a turn.
 pub fn queued(
     connection: &Connection,
     places: &Places,
     task_id: &str,
 ) -> Result<Option<Value>, ReadError> {
-    if places
-        .holders
-        .iter()
-        .any(|holder| holder.agent.task_id == task_id)
-    {
+    if places.working().contains(task_id) {
         return Ok(None);
     }
+    let sessions = places.minding.now().sessions();
     let mut holders = Vec::with_capacity(places.holders.len());
-    for Holder { agent, thread_id } in &places.holders {
+    for holder in &places.holders {
+        let agent = &holder.agent;
         let title: Option<String> = first(
             connection,
             "SELECT title FROM tasks WHERE id = ?1",
@@ -140,23 +129,57 @@ pub fn queued(
             (None, true) => "reviewer",
             (None, false) => "lead",
         };
-        holders.push(json!({
+        let on = (holder.thread_id.as_deref())
+            .and_then(|thread| sessions.iter().find(|session| session.thread_id == thread));
+        let running: Vec<BackgroundCommand> = match on.filter(|_| holder.is_kept()) {
+            Some(on) => (on.left.iter().filter(|left| left.ended.is_none()))
+                .map(left_running)
+                .collect(),
+            None => Vec::new(),
+        };
+        let mut said = json!({
             "taskId": agent.task_id,
             "title": title.unwrap_or_default(),
-            "threadId": thread_id,
-            "kept": false,
+            "threadId": holder.thread_id,
+            "kept": holder.is_kept(),
             "role": role,
-            "reason": "starting",
-            "running": [],
-        }));
+            "reason": holder.reason.as_str(),
+            "running": running,
+        });
+        if let Some(on) = on {
+            said["agentId"] = on.of.as_str().into();
+        }
+        holders.push(said);
     }
-    Ok(Some(json!({
+    let mut queued = json!({
         "busy": holders.len(),
-        "atOnce": places.count,
-        "configured": places.count,
+        "atOnce": places.capacity.count,
+        "configured": places.configured,
         "offline": !places.online,
         "holders": holders,
-    })))
+    });
+    if let Some(why) = places.minding.now().held_back(task_id) {
+        queued["held"] = why.as_str().into();
+    }
+    Ok(Some(queued))
+}
+
+/// A command an agent left running, as a client is told of it.
+pub fn left_running(left: &LeftShown) -> BackgroundCommand {
+    BackgroundCommand {
+        command: left.command.clone(),
+        ended: (left.ended.as_ref()).map(|(at, code)| BackgroundCommandEnded {
+            at: at.clone(),
+            code: code.map(|code| (code as f64).into()),
+            extra: Default::default(),
+        }),
+        id: left.id.clone(),
+        label: Some(left.label.clone()),
+        name: left.name.clone(),
+        started_at: left.started_at.clone(),
+        url: left.url.clone(),
+        extra: Default::default(),
+    }
 }
 
 /// Where a task stands among its project's work that waits.
@@ -177,8 +200,13 @@ pub fn place_of(
     project_id: &str,
     task_id: &str,
 ) -> Result<Option<Place>, ReadError> {
-    let all = queue::waiters(connection, Some(project_id))?;
-    let ranked = queue::rank(connection, &places.asides, all)?;
+    let all = queue::waiters(connection, places.minding.now(), Some(project_id))?;
+    let ranked = queue::rank(
+        connection,
+        &places.asides,
+        &places.minding.now().standings(),
+        all,
+    )?;
     let band = queue::band(&ranked, project_id, &places.working());
     let Some(at) = band.iter().position(|one| one.task_id == task_id) else {
         return Ok(None);

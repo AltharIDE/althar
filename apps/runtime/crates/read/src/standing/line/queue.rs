@@ -9,11 +9,16 @@ use althar_rt_store::reads::{first, rows};
 use rusqlite::Connection;
 
 use super::Agent;
+use super::at_work::is_chatting;
+use super::minding::{Minds, Standings};
 use crate::json::{parse, text_or_none};
 use crate::standing::runs::waiting;
 
 /// After every time there is, as they are written.
 const LAST: &str = "\u{ffff}";
+
+/// The rank of work whose task's place freed while it waited: between what the person did and all else.
+const OWED: u8 = 1;
 
 /// Where work that waits stands: what the person did, which starts at once; the work of a task already under way; new work;
 /// and last, an automation's run, every step of it (ADR-061).
@@ -27,10 +32,10 @@ pub enum Order {
 
 impl Order {
     /// Work under way and new work stand in one band, Up next's (ADR-065).
-    fn rank(self) -> u8 {
+    pub fn rank(self) -> u8 {
         match self {
             Self::Person => 0,
-            Self::Underway | Self::New => 1,
+            Self::Underway | Self::New => 2,
             Self::Automation => 3,
         }
     }
@@ -66,7 +71,7 @@ pub struct Waiter {
 pub struct Standing {
     rank: u8,
     tier: u8,
-    at: String,
+    pub at: String,
 }
 
 /// Something waiting, where it stands.
@@ -89,11 +94,30 @@ pub struct InBand<'a> {
     pub task_id: &'a str,
     /// No agent has worked on it yet.
     pub line: bool,
-    natural: &'a Standing,
+    pub standing: &'a Standing,
+    /// Where it would stand had nobody moved anything.
+    pub natural: &'a Standing,
 }
 
-/// Everything that waits, a project's or, without one, all there is, in the order its sources give it.
-pub fn waiters(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, ReadError> {
+/// Everything that waits, a project's or, without one, all there is, in the order its sources give it. A turn a running
+/// session waits to give is known here, and one on a thread with a session waits for nothing else.
+pub fn waiters(
+    connection: &Connection,
+    minds: &dyn Minds,
+    project: Option<&str>,
+) -> Result<Vec<Waiter>, ReadError> {
+    let sessions = minds.sessions();
+    let mut all = kept(connection, project)?;
+    all.retain(|one| {
+        one.waits != Waits::Turn || sessions.iter().all(|session| session.thread_id != one.id)
+    });
+    let turns = minds.turns().into_iter();
+    all.extend(turns.filter(|one| project.is_none_or(|project| one.project_id == project)));
+    Ok(all)
+}
+
+/// What waits as the store has it.
+fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, ReadError> {
     const OF_PROJECT: &str = include_str!("../../sql/waiters.sql");
     let sql = match project {
         Some(_) => OF_PROJECT.to_owned(),
@@ -189,6 +213,7 @@ fn tasks_of(connection: &Connection, all: &[Waiter]) -> Result<HashMap<String, T
 pub fn rank(
     connection: &Connection,
     asides: &HashSet<String>,
+    standings: &Standings,
     all: Vec<Waiter>,
 ) -> Result<Vec<Ranked>, ReadError> {
     let tasks = tasks_of(connection, &all)?;
@@ -202,12 +227,10 @@ pub fn rank(
     let each = |waiter: Waiter| {
         let agent = &waiter.agent;
         let task = tasks.get(&agent.task_id).cloned().unwrap_or_default();
-        // An aside's lead starts at once, outside the task line.
-        let is_lead = !agent.review && agent.helper.is_none();
-        let asked = match waiter.order {
-            _ if is_lead && asides.contains(&agent.task_id) => Order::Person,
-            order => order,
-        };
+        // An aside's lead starts at once, outside the task line, as does what of a task the person started anyway.
+        let at_once = is_chatting(agent, asides) || standings.anyway.contains(&agent.task_id);
+        let asked = if at_once { Order::Person } else { waiter.order };
+        let owes = asked != Order::Person && standings.owed.contains(&agent.task_id);
         let theirs = asked != Order::Person && agent.helper.is_none();
         let line = theirs && !agent.review && task.untouched;
         let order = match asked {
@@ -216,7 +239,8 @@ pub fn rank(
             order => order,
         };
         let natural = Standing {
-            rank: order.rank(),
+            // Owed its task's place, it stands before all but what the person did.
+            rank: if owes { OWED } else { order.rank() },
             tier: u8::from(line || asked == Order::New),
             at: waiter.since.clone(),
         };
@@ -231,7 +255,7 @@ pub fn rank(
                 waiter,
             },
             put,
-            theirs,
+            theirs: theirs && !owes,
             nth: 0,
         }
     };
@@ -292,6 +316,7 @@ pub fn band<'a>(
         .map(|(task_id, one)| InBand {
             task_id,
             line: lined.contains(task_id),
+            standing: &one.standing,
             natural: &one.natural,
         })
         .collect()

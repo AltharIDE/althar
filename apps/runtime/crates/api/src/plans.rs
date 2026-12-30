@@ -8,19 +8,17 @@ use althar_rt_read::thread::ends_as;
 use althar_rt_store::Lane;
 use althar_rt_store::reads::first;
 use althar_rt_workflow::plans::{Choice, On, Reshaped};
-use althar_rt_workflow::{choices, drafts, places};
+use althar_rt_workflow::{choices, drafts};
 use althar_wire::generated::{
     ApplyPresetPayload, ChangePlanPayload, DiscardIssueChangesPayload, DiscardIssueDraftPayload,
-    DiscardReviewDraftPayload, HoldDraftPayload, HoldPlanPayload, LineOldestFirstPayload,
-    PlacePlanPayload, Places, PlanStep, SetReviewAfterMergePayload, SetTaskResolveConflictsPayload,
-    StartPlanPayload, TaskEnd, WorkerSelection,
+    DiscardReviewDraftPayload, HoldDraftPayload, HoldPlanPayload, PlacePlanPayload, PlanStep,
+    SetReviewAfterMergePayload, SetTaskResolveConflictsPayload, StartPlanPayload, TaskEnd,
+    WorkerSelection,
 };
-use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
 
 use crate::commanded::{Commanded, act};
 use crate::errors::read_failed;
-use crate::{Asked, lane};
 
 /// `HoldPlan`: whether it was held.
 pub async fn hold_plan(asked: Commanded<HoldPlanPayload>) -> Answered<bool> {
@@ -177,30 +175,4 @@ pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>
         choices::review_after_merge(writing, by, &given.task_id, review)
     })
     .await
-}
-
-/// `LineOldestFirst`.
-pub async fn line_oldest_first(asked: Commanded<LineOldestFirstPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        places::oldest_first(writing, &asked.payload.project_id)
-    })
-    .await
-}
-
-/// `GetPlaces`: none taken, with no agent at work.
-pub async fn get_places((services, caller, _): Asked<NoPayload>) -> Answered<Places> {
-    let read = services.queries.read(lane(&caller), |connection, reading| {
-        places::none_at_work(connection)?;
-        let at_once = places::at_once(connection, reading.config.machine)?;
-        Ok(Places {
-            busy: 0,
-            configured: at_once.count,
-            at_once: at_once.count,
-            why: None,
-            waiting: 0,
-            on_workers: Some(0),
-            extra: Default::default(),
-        })
-    });
-    read.await.map_err(read_failed("GetPlaces"))
 }

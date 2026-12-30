@@ -38,10 +38,10 @@ it, but for the wire's types the native app stands on, and the merge queue doesn
 | A task's pull requests, heard | `crates/workflow/src/changes` is under way: a pull request a task follows is listened to as the TypeScript listens (its checks, run again once and seen through; what people and bots say; its queue; its merge, with what is stacked on it pointed on and its task settled), and what is done on a code host goes through `outward.rs`, once by its key. A look that a stop cuts short is taken up whole by the next: how it stands, what was heard and its lines are kept in one transaction, and it is over only once its lead was told and what follows a merge is done. An action a stop cut short is uncertain, where the TypeScript may take it as failed and do it again. `RefreshTask` and `StopListening` are served. So are the person's own acts on one: `Push`, `ReplacePullRequest`, `MergeNote`, `PushBranch`, `MarkReady` and `ClosePullRequest`. A push sends the commit they saw by its id, never forced but by `ReplacePullRequest` and then only over the commit they saw there; what the person's turns committed is held for Ship first; and one a stop cut short is kept by the same press again, which finds it there. `OpenChange` opens a pull request of what a task committed, one for each repository, or its next one after the last merged or closed, on a branch with only what came after: never what isn't committed, what the person left out, or a repository in the middle of a rebase. A stop between its push, its opening and its record ends in the one pull request. The next branch is made off to the side, in a worktree of Althar's own with nothing written out in it, and the folder goes to it in one step of git's once all its commits are there: a conflict, a key that can't sign or a stop leaves the folder and its branch as they were. A stop after that step and before the record is taken up as Althar next starts, or at the next press, which records it. What a merge settled by hand is never left out unsaid. A change's folder on another branch than its own sends nothing, and the refusal names the branch; `followBranches`, which gives a branch its lead switched to a change of its own as its turn ends, comes with sessions. `Merge` merges one at the head the person saw, a draft marked ready first, with those beneath it in its stack from the bottom, each at the head Althar showed; through its target's queue, or past it where they say and may; and never past commits of its own that wait for Ship or that Althar would have sent. Its host is asked once for a head: a stop before its answer is kept leaves it uncertain, and the next look hears whether it merged. With `how`, it is a Ship's, still owed. `MergeHere` merges what has no pull request into each repository's default branch on this computer, all of them or none, at the heads the person saw and never over their own work there: it is marked in git before a branch moves, so a stop on the way is put back, or kept where it was made in all. `PushHere` sends those branches where they go. `MergeWhenGreen` keeps a merge until its checks pass and its turn in its branch's line comes (`line/`), at the head the person saw: brought up to date by a push Althar can tell for its own, put in its host's queue or auto-merge where it has one, sent back to the person with why where it can't go on, and asked of its host once for a press; `LeaveMergeLine` takes it out, of its host's queue too. A press or a Don't merge a stop cut short is said or finished as Althar next starts, where the TypeScript forgets it. An agent's own merges in the line come with its tools, and what its thread is told waits on a port (`Hears`). A Ship left with nothing to carry it on ends as Althar starts, and nothing of it goes up; one that would go on is left as it is until Ship is here to carry it on. Its lead is behind a port (`changes/lead.rs`) that this runtime’s sessions answer (`crates/runtime/src/leads.rs`), and hears nothing until a task’s lead runs here: what was said waits on its host until one does. Owed: Ship and a run's own publishing, attaching a pull request opened elsewhere, what goes up as a turn ends, pushing from a worker, the order of the line (`MoveInLine`), conflicts, the review after a merge, and a linked issue moved with its pull request. |
 | The person's own servers and skills | `crates/place/src/agents/tools` and `crates/skills` are done, and their calls served: servers and skills read from each agent's own files, added, removed, given to roles, kept the same in every agent and undone, checked through the agents' own commands, and a skill from GitHub reviewed, installed, updated and rolled back. What a session is given is worked out for it (`AgentTools`: its role's servers, the skills laid out for its run, those held back in its agent), for `crates/sessions` to ask through its `Outfit`. The Rust takes more care than the TypeScript of a few things (`crates/place/tests/agents/tool_faults.rs`, `crates/skills/tests/store.rs`): a server removed says each agent whose file can't be read, and stays out of it; a skill's link to a disk that is away is left; adding a damaged skill again puts it right, and it costs a run no other; OpenCode's file is looked at once more just before it is written; Althar stopping begins no other write; a name that begins with a hyphen is passed to no command; and the skills laid out for runs that are over go as Althar starts. An agent's own command takes a server's variables and headers as arguments, a token written out among them, so another program of the person's could read them while it runs, in both runtimes. Owed: `ListAgentCommands` (a running session), and what a worker's session reaches the person's servers and skills through (workers). |
 
-**R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 217 of the contract's 361
-calls. 80 are reads: the home, the board, a thread's items and its code, the collections a window keeps, what a project's screens show, its
+**R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 231 of the contract's 361
+calls. 83 are reads: the home, the board, a thread's items and its code, the collections a window keeps, what a project's screens show, its
 rules, repositories and folders, finished tasks' folders, the settings, the agents' accounts and models, search, and the change feed, each
-held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, run by CI) or by a scenario. 131 are commands: most only write
+held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, run by CI) or by a scenario. 143 are commands: most only write
 rows, a project's rules, a plan held and a draft discarded among them; a project's open, make and change folders and repositories, and a task
 is made with its worktrees, settled, opened again, moved to the person's checkout and back, and its folders cleaned up
 (`apps/runtime/crates/workflow`). A command that would set a task's agent to work now is refused whole, by name, rather than kept half done.
@@ -69,19 +69,21 @@ What is left of R4 before the reviews of other people's pull requests, the coord
 | `runs/{record,admission,untouched}.rs` | A run's rows, a step admitted or waiting, and a run taken back or changed while nothing of it has begun. |
 | `api/{plans,starting}.rs` | `StartPlan`, `HoldPlan`, `PlacePlan`, `ChangePlan`, `ApplyPreset`, `StartTask`. |
 
-What waits stands in one order (`read/standing/line/queue.rs`), and `busy/look.rs` looks at it, and has its cards read again as what they
-say of it changes, though it gives nothing a place yet. A run and its first step are one write here, where the TypeScript makes two.
+What waits stands in one order (`read/standing/line/queue.rs`). A run and its first step are one write here, where the TypeScript makes three.
+A launch says again only the cards of plans that changed in it, where the TypeScript says every one that counts down once more, so the
+harness lets that one difference be (`accepted.json`): a client that comes back reads them all anew either way.
 
-Ports: `Places` (`busy/mod.rs`), what a first step asks for a place, whose one implementation finds none free until (b), so an admitted run
-waits in Up next, whole, for whichever runtime runs leads; `ReviewLeads`, which starts the lead of a review of someone's pull request, and
+Ports: `ReviewLeads`, which starts the lead of a review of someone's pull request, and
 says it isn't there yet, before its plan is accepted. The workspace has no workers until R5: a place on one is refused as the TypeScript
 refuses it with none added. A task started from an issue is refused until trackers' own parts of it come. `Connectivity` (`crates/place`)
 says whether the computer is online; the harness sets it, and what the computer itself says comes with (b).
 
 **(b) The run**, each a commit or more of its own, in this order:
 
-1. The rest of `busy/`: who is at work, `enter` and `turn`, and what the line starts and moves (`busy.ts`). No one else has it, and nothing can start without it. It takes the
-   place of the `Places` of (a), and of what `places.rs` refuses.
+1. Done: the rest of `busy/` (`busy.ts`), who is at work, a turn's and a step's place, what the line starts and what moves in it. Which of what
+   waits has a place is decided on a reader, or in the transaction a step is taken in, one at a time under one lock, and a place is held until what it
+   is for is under way. Until `LEADS_RUN` it gives nothing out, so an admitted run waits in Up next, whole, for whichever runtime runs leads.
+   Owed: how hard the computer works is acted on (`kit/machine/pressure.rs`) but not read yet, so the number is never lowered.
 2. `runs/{leading,steps,capacity}.rs`: the lead on its step, a step's start and end, its checkout taken first (`runCheckouts.ts`), and what a
    usage limit or a lost connection does to it. From here `LEADS_RUN` is on, and `MayRun` lets a task's lead run.
 3. `runs/{ends,stuck,reminding}.rs`: what follows a turn or a session that ended without a report, and what the person is asked.
@@ -91,12 +93,20 @@ says whether the computer is online; the harness sets it, and what the computer 
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
    `AnswerStuck` but a Ship's, which `changes/ship` has; then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
 
-Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here; `AroundTurns` too, for a turn's place.
+Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.
 
 **(c) After a restart** (`recovery.ts`): `runs/recovery/`, a module for each state a step is left in: at work, starting, waiting for a place,
 held for a limit, the connection, a cause on this computer or something outside, needing the person, and an answer given that Althar
 stopped before carrying on. Each is held by a scenario that crashes there (`relaunch: 'crash'`) and by the store alone.
+
+Owed before R6, beside what the parts below say:
+
+- **A new person's first start.** The Rust runtime opens only a profile a released Althar opened first and refuses an empty one, so nothing
+  that starts on one is held here: the served scenarios leave those out.
+- **How hard the computer works, read on all three systems** (`packages/runtime/src/kit/machine/machine.ts`), so fewer agents start while it is short.
+- The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
+  passes over them.
 
 Owed after (c): the reviews of other people's pull requests and those after a merge, helpers, the coordinator's tools, automations, and a
 task on a worker (R5).
