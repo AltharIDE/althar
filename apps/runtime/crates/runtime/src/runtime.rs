@@ -47,7 +47,7 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
-use althar_rt_workflow::busy::NoneFree;
+use althar_rt_workflow::busy::{Busy, NoneFree};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
@@ -150,6 +150,7 @@ impl Runtime {
             clock,
             random,
             machine,
+            connectivity,
             ..
         } = ground;
         let (grown, growing) = watch::channel(0);
@@ -177,7 +178,10 @@ impl Runtime {
             app_version: environment.app_version.clone(),
             machine,
         };
-        let reading = Reading::new(launch.instance.clone(), config, clock);
+        let reading = Reading {
+            connectivity: connectivity.clone(),
+            ..Reading::new(launch.instance.clone(), config, clock)
+        };
         finder::index(background, scope, reads.clone(), ledger.clone());
         let commands = ApiCommands::begin(
             ledger.clone(),
@@ -423,7 +427,9 @@ impl Runtime {
         });
         cleanup.begin();
         // Its places aren't given out yet, so a run it makes waits whole for one, and no review of a pull request is led here.
+        let busy = Busy::new(ledger.clone(), machine, connectivity.clone());
         let plans = Plans::new(plans::Parts {
+            busy: busy.clone(),
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
             launch_id: launch.id.clone(),
@@ -436,6 +442,7 @@ impl Runtime {
             grown: grows,
         });
         plans.settle_left().await;
+        busy.begin(background, scope);
         plans.begin(background, scope);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {

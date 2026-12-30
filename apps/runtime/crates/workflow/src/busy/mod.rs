@@ -2,8 +2,12 @@
 //! run asks for one as it is admitted. The line itself is the runs' next part: until it is here none is free, so an admitted
 //! run waits whole in Up next, and nothing of it begins.
 
+mod look;
+
 use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
+
+pub use look::Busy;
 
 /// Whether there is room for an agent. Asked inside the transaction that writes what it said, so of two that ask at once
 /// only one has the last place.

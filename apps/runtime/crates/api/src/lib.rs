@@ -43,6 +43,7 @@ mod terminals;
 mod threads;
 mod tool_words;
 mod tools;
+mod work_words;
 mod workspace;
 
 use std::path::PathBuf;

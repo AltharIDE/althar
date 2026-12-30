@@ -49,6 +49,7 @@ use std::sync::Arc;
 
 use althar_git::Git;
 use althar_kit::clock::SharedClock;
+use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::worktrees::file_bytes::HeldFiles;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, ReadError, Reads};
 
@@ -69,6 +70,8 @@ pub struct Reading {
     pub instance: Arc<Instance>,
     pub config: Arc<Config>,
     pub clock: SharedClock,
+    /// Whether the computer is online: what waits for a place says so where it isn't.
+    pub connectivity: Connectivity,
     /// How far each card was worked out here.
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
@@ -83,6 +86,7 @@ impl Reading {
             instance: Arc::new(instance),
             config: Arc::new(config),
             clock,
+            connectivity: Connectivity::default(),
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
             keeping: Arc::default(),

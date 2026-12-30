@@ -29,7 +29,9 @@ use althar_words::args::{Folder, Launch};
 use althar_words::words;
 use serde_json::Value;
 
-use crate::{agent_words, change_words, connection_words, git_words, session_words, tool_words};
+use crate::{
+    agent_words, change_words, connection_words, git_words, session_words, tool_words, work_words,
+};
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -358,7 +360,8 @@ fn code_words(code: &Code) -> Option<String> {
                 .or_else(|| connection_words::code_words(code))
                 .or_else(|| change_words::code_words(code))
                 .or_else(|| session_words::code_words(code))
-                .or_else(|| tool_words::code_words(code));
+                .or_else(|| tool_words::code_words(code))
+                .or_else(|| work_words::code_words(code));
         }
     };
     Some(said.to_owned())

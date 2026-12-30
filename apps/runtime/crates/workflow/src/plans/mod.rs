@@ -29,7 +29,7 @@ use althar_rt_place::worktrees::local::Local;
 use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
-use crate::busy::Places;
+use crate::busy::{Busy, Places};
 use crate::runs::checkouts::Checkouts;
 
 pub use changing::Reshaped;
@@ -83,6 +83,8 @@ pub struct Parts {
     pub limits: Limits,
     pub plan_usage: PlanUsage,
     pub places: Arc<dyn Places>,
+    /// What waits for a place, told as a run's first step does.
+    pub busy: Busy,
     pub reviews: Arc<dyn ReviewLeads>,
     /// Woken as the record grows while a plan waits for another task.
     pub grown: Grown,
@@ -102,6 +104,7 @@ struct Inner {
     limits: Limits,
     plan_usage: PlanUsage,
     places: Arc<dyn Places>,
+    busy: Busy,
     reviews: Arc<dyn ReviewLeads>,
     grown: Grown,
 }
@@ -118,6 +121,7 @@ impl Plans {
             limits: parts.limits,
             plan_usage: parts.plan_usage,
             places: parts.places,
+            busy: parts.busy,
             reviews: parts.reviews,
             grown: parts.grown,
         }))

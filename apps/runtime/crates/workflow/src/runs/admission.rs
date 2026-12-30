@@ -10,7 +10,6 @@ use althar_record::states::tasks::move_task;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_place::settings::plans_and_reviews;
-use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, ReadError};
 
@@ -202,7 +201,6 @@ impl Admitting<'_> {
                 fields! { "how" => "start" },
                 None,
             )?;
-            touch_card(writing, &plan.task)?;
         }
         Ok(Some(if room { Begun::Running } else { Begun::Waiting }))
     }

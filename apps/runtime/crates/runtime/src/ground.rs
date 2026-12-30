@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use althar_domain::{OsRandom, Random};
 use althar_kit::clock::{SharedClock, SystemClock};
 use althar_kit::machine::size::Size;
+use althar_rt_place::connections::connectivity::Connectivity;
 
 #[cfg(feature = "testing")]
 use crate::testing::{
@@ -30,6 +31,8 @@ pub struct Ground {
     pub random: Box<dyn Random + Send>,
     /// The computer it is on, as how many agents work at once is worked out from it.
     pub machine: Size,
+    /// Whether it is online, as the app says.
+    pub connectivity: Connectivity,
     /// What moves both, where a harness holds the runtime.
     #[cfg(feature = "testing")]
     pub stand: Option<Stand>,
@@ -42,6 +45,7 @@ impl Ground {
             clock: SystemClock::shared(),
             random: Box::new(OsRandom),
             machine: Size::here(),
+            connectivity: Connectivity::default(),
             #[cfg(feature = "testing")]
             stand: None,
         }

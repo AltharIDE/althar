@@ -253,7 +253,9 @@ served! {
     command PlacePlan => plans::place_plan;
     command ChangePlan => plans::change_plan;
     command ApplyPreset => plans::apply_preset;
-    command StartTask => starting::start_task;
+    command StartTask gives(
+        "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
+    ) => starting::start_task;
     command HoldDraft => plans::hold_draft;
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;

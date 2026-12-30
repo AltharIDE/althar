@@ -166,7 +166,7 @@ impl Inner {
         if !accepted && (due || plan.state != PlanState::Accepted) {
             return Ok(None);
         }
-        let started = self.run(plan_id).await;
+        let started = self.run(plan_id, &plan.task).await;
         // A failure before the run was recorded leaves a visible, startable plan, without masking the failure.
         if !matches!(started, Ok(Some(_))) {
             let held = self.hold_unstarted(Some(plan_id)).await;
@@ -181,10 +181,10 @@ impl Inner {
         started
     }
 
-    async fn run(&self, plan_id: &str) -> Result<Option<Begun>, ActError> {
+    async fn run(&self, plan_id: &str, task_id: &str) -> Result<Option<Begun>, ActError> {
         let (instance, launch_id) = (self.instance.clone(), self.launch_id.clone());
         let (places, id) = (self.places.clone(), plan_id.to_owned());
-        self.ledger
+        let begun = (self.ledger)
             .write(None, move |writing| {
                 let admitting = Admitting {
                     instance: &instance,
@@ -193,7 +193,15 @@ impl Inner {
                 };
                 admitting.run(writing, &id)
             })
-            .await
+            .await?;
+        if begun == Some(Begun::Waiting) {
+            self.busy.wake();
+            // Its card says so, after what it says is written.
+            let task = task_id.to_owned();
+            let touched = (self.ledger).write(None, move |writing| touch_card(writing, &task));
+            touched.await?;
+        }
+        Ok(begun)
     }
 
     pub(super) async fn hold_unstarted(&self, plan_id: Option<&str>) -> Result<(), ActError> {
