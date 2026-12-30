@@ -17,7 +17,7 @@ where one of two or three held up the frame wanted next and wasn't seen. It is a
  4 files changed, 74 insertions(+), 3 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index ac3e242..b9dc185 100644
+index 3ff12a9..dd8772d 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1976,6 +1976,12 @@ const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
@@ -45,7 +45,7 @@ index ac3e242..b9dc185 100644
          self.presses_took();
          #[cfg(feature = "profiler")]
          self.window_profiler.record_present(
-@@ -13607,6 +13616,15 @@ mod tests {
+@@ -13622,6 +13631,15 @@ mod tests {
          );
      }
  

@@ -13485,10 +13485,18 @@ mod tests {
         });
         let platform_window = cx.test_window(window.into());
         platform_window.simulate_active_status_change(true);
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        window
+            .update(cx, |_, window, _| {
+                let shown = shown.clone();
+                window.on_shown(move |showed| shown.borrow_mut().push(showed));
+            })
+            .unwrap();
         let every = Duration::from_millis(12);
         let started = Instant::now();
         platform_window.simulate_frame_request(RequestFrameOptions::default());
         drawn.borrow_mut().clear();
+        shown.borrow_mut().clear();
         for frame in 1..=6_u32 {
             // Each tick comes later than it should, by another amount.
             let tick = started + every * frame;
@@ -13504,7 +13512,14 @@ mod tests {
         }
         let drawn = drawn.borrow();
         assert_eq!(drawn.len(), 6);
-        for [first, last] in drawn.iter() {
+        let shown = shown.borrow();
+        assert_eq!(shown.len(), 6);
+        for ([first, last], showed) in drawn.iter().zip(shown.iter()) {
+            assert_eq!(Some(*first), showed.display.map(|display| display.at));
+            assert!(
+                *first > showed.began,
+                "it is still to be seen as it is drawn"
+            );
             assert_eq!(first, last, "all of a frame is drawn for one moment");
             let since = *first - started;
             assert_eq!(

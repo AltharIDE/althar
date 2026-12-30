@@ -493,7 +493,7 @@ index 0000000..527bfae
 +    }
 +}
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 8fee3dc..ac3e242 100644
+index d99bdb6..3ff12a9 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -14,12 +14,12 @@ use crate::{
@@ -652,7 +652,7 @@ index 8fee3dc..ac3e242 100644
      /// Dispatch a mouse, keyboard, or touch event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-@@ -13442,6 +13507,50 @@ mod tests {
+@@ -13457,6 +13522,50 @@ mod tests {
          assert!(drawn.windows(2).all(|two| two[1][0] >= two[0][0]));
      }
  
