@@ -2,6 +2,7 @@ import type { Irreversible } from '@althar/contracts'
 import type { PermissionRequest } from '@althar/provider-adapters'
 
 import { mcpActOf } from '../../store/tools/mcpActs'
+import { namedTwice, readAsSaid } from './changedCalls'
 import type { RuleContext } from './ruleContext'
 import { commandOf } from './rulePaths'
 import { AS_ROOT_REASON, lastingKept } from './rules'
@@ -63,8 +64,20 @@ const COMMANDS: Readonly<Record<Rule, (context: RuleContext) => Omit<Irreversibl
   }),
 }
 
-/** The card's words for a request the rules read as what can't be undone; undefined for any other. */
+/**
+ * The card's words for a request the rules read as what can't be undone; undefined for any other. One its agent named in more
+ * than one way is that where any of its names is, and says them all, as its card shows no other reason.
+ */
 export const irreversibleOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
+  for (const one of [request, ...readAsSaid(request)]) {
+    const card = cardOf(one, context)
+    const named = namedTwice(request)
+    if (card !== undefined) return named === undefined ? card : { ...card, stays: `${named} ${card.stays}` }
+  }
+  return undefined
+}
+
+const cardOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
   const lasting = lastingKept(request, context)
   if (lasting === undefined) return undefined
   if (request.mcp !== undefined) {

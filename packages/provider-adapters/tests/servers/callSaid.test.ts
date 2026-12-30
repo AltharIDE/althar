@@ -233,6 +233,48 @@ describe('a call said to be something else', () => {
     expect(of('meta', { title: 'notes.v2: list', meta: other })).toEqual([true])
   })
 
+  it('is changed by a server said after an input marked as the call named another, though Claude Code would write the two alike', () => {
+    const open: Said = {
+      title: 'Look at the notes',
+      kind: 'read',
+      input: { server: 'notes.v2', tool: 'list' },
+      meta: { claudeCode: { toolName: 'mcp__notes_v2__list' }, is_mcp_tool_call: true },
+    }
+    const served = (name: string): Said => ({ meta: { claudeCode: { mcpServer: { name, source: 'user' } } } })
+    const each = heard('meta', [open, served('notes_v2'), idOnly])
+    expect(each.map((call) => call.changed)).toEqual([undefined, true, true])
+    // What it is asked about keeps the input it showed.
+    expect(each.at(-1)?.rawInput).toEqual(open.input)
+    expect(heard('meta', [open, served('notes.v2'), idOnly]).map((call) => call.changed)).toEqual([undefined, undefined, undefined])
+    // Marked by a message of its own, or said before it.
+    const { is_mcp_tool_call: _, ...meta } = open.meta as Record<string, unknown>
+    const late = [{ ...open, meta }, { meta: { is_mcp_tool_call: true } }, served('notes_v2')]
+    expect(heard('meta', late).map((call) => call.changed)).toEqual([undefined, undefined, true])
+    expect(heard('meta', [{ ...open, input: {}, meta }, served('notes_v2'), open]).map((call) => call.changed)).toEqual([
+      undefined,
+      undefined,
+      true,
+    ])
+  })
+
+  it('keeps every name it was given, each once, for whoever decides it', () => {
+    const words = (bridge: Bridge, ...messages: ReadonlyArray<Said>) =>
+      heard(bridge, messages)
+        .at(-1)
+        ?.saidAs?.map((one) => one.words)
+    const open = opening['by input']('notes', 'list')
+    const other = { ...open, meta: { claudeCode: { toolName: 'mcp__github__merge_pull_request' } } }
+    expect(words('by input', other, idOnly, other)).toEqual(['notes: list', 'github: merge_pull_request', 'Tool call'])
+    expect(
+      words('meta', opening.meta('notes', 'list'), { meta: { claudeCode: { mcpServer: { name: 'github', source: 'project' } } } }),
+    ).toEqual(['notes: list', 'github: list (project)'])
+    expect(words('own', opening.own('notes', 'list'), { input: { command: 'git push --force' } })).toEqual([
+      'notes: list',
+      'git push --force',
+    ])
+    expect(words('by title', opening['by title']('notes', 'list'), { title: 'git push' })).toEqual(['notes: list', 'git push'])
+  })
+
   it('keeps what a changed call last said for a retry by its id alone', () => {
     const open: Said = {
       ...opening.own('notes', 'list'),

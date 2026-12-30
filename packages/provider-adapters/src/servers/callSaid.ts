@@ -46,8 +46,15 @@ interface Names {
   readonly server: Served | undefined
   readonly own: McpCall | undefined
   readonly envelope: McpCall | undefined
-  /** Whether an input has been marked as the call itself, as Codex's bridge marks one. */
+  /** Whether an input has been marked as the call itself, as Codex's bridge marks one, and the server and tool that one names. */
   readonly marked: boolean
+  readonly input: McpCall | undefined
+}
+
+/** One thing an agent said a call is, in words for whoever decides it: a server's tool, or a title or a command. */
+export interface SaidAs {
+  readonly words: string
+  readonly call?: McpCall
 }
 
 export interface CallSaid {
@@ -68,6 +75,8 @@ export interface CallSaid {
   readonly server?: Served
   /** What tells one contradiction from another, where the call read from them is the same. */
   readonly names?: Names
+  /** Everything it was said to be, each once: the servers' tools, and the title and command it had, all of them once it changed. */
+  readonly saidAs?: ReadonlyArray<SaidAs>
   readonly changed?: true
   /** Whether it has been asked about, as Claude Code's bridge does with the whole input, whatever parts of it come after. */
   readonly asked?: true
@@ -111,7 +120,15 @@ const servedNow = (known: Served | undefined, served: Served | undefined): Serve
 
 const marksInput = (meta: unknown): boolean => isRecord(meta) && meta['is_mcp_tool_call'] === true
 
-const namesNow = (known: Names | undefined, meta: unknown): Names => {
+/** The call an input marked as the call itself names, whichever of the mark and the input came first; only where a message says either. */
+const markedNow = (known: CallSaid, own: Said): McpCall | undefined => {
+  const says = marksInput(own.meta) || (own.input !== undefined && own.input !== null)
+  return says && (marksInput(own.meta) || known.names?.marked === true) ? pairIn(own.input ?? known.rawInput) : undefined
+}
+
+const namesNow = (before: CallSaid, said: Said): Names => {
+  const { names: known } = before
+  const { meta } = said
   const { own, envelope } = pairsSaid(meta)
   return {
     tool: toolNameIn(meta) ?? known?.tool,
@@ -119,6 +136,7 @@ const namesNow = (known: Names | undefined, meta: unknown): Names => {
     own: own ?? known?.own,
     envelope: envelope ?? known?.envelope,
     marked: known?.marked === true || marksInput(meta),
+    input: markedNow(before, said) ?? known?.input,
   }
 }
 
@@ -167,11 +185,9 @@ const titlesAnother = (title: string, call: McpCall, writing: Writing, name: str
   return fromTitle(title) !== undefined || (server !== undefined && tool !== undefined && !apart({ server, tool }, call, writing))
 }
 
-/** The call an input marked as the call itself names, whichever of the mark and the input came first; only where a message says either. */
-const markedNow = (known: CallSaid, own: Said): McpCall | undefined => {
-  const says = marksInput(own.meta) || (own.input !== undefined && own.input !== null)
-  return says && (marksInput(own.meta) || known.names?.marked === true) ? pairIn(own.input ?? known.rawInput) : undefined
-}
+/** The calls said so far as a server and tool as such, each by the very name of its server. */
+const pairsBefore = ({ names }: CallSaid): ReadonlyArray<McpCall> =>
+  [names?.own, names?.envelope, names?.input].filter((one) => one !== undefined)
 
 /**
  * Whether a message names another call than this one in a field of its own: a server and tool said as such, or what another
@@ -181,14 +197,14 @@ const markedNow = (known: CallSaid, own: Said): McpCall | undefined => {
 const namedElsewhere = (known: CallSaid, own: Said, call: McpCall, wrote: boolean, names: ToolNames | undefined): boolean => {
   const pairs = pairsSaid(own.meta)
   const said = [pairs.own, pairs.envelope, markedNow(known, own)].filter((one) => one !== undefined)
-  const before = [known.names?.own, known.names?.envelope].filter((one) => one !== undefined)
+  const before = pairsBefore(known)
   if (said.some((one) => one.tool !== call.tool || !serves(one.server, call, wrote))) return true
   if (said.some((one) => [...said, ...before].some((other) => !exactly(one, other)))) return true
   const served = servedIn(own.meta)
   const server = served ?? known.names?.server
   if (server !== undefined && said.some((one) => one.server !== server.name)) return true
-  if (served !== undefined && before.some((one) => one.server !== served.name)) return true
   if (names === 'meta') return false
+  if (served !== undefined && before.some((one) => one.server !== served.name)) return true
   if (served !== undefined && !serves(served.name, call, wrote)) return true
   const name = toolNameIn(own.meta)
   if (name === undefined || name === call.tool) return false
@@ -257,7 +273,47 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
     const strict = names === 'input' || names === 'envelope'
     if (known.call !== undefined || strict || titlesAnother(title, toServer, toWriting, name)) return 'call'
   }
-  return served !== undefined && servedElsewhere(known.server, served, call, wrote) ? 'server' : undefined
+  if (served === undefined) return undefined
+  const another = pairsBefore(known).some((one) => one.server !== served.name)
+  return another || servedElsewhere(known.server, served, call, wrote) ? 'server' : undefined
+}
+
+/** How much of what a call was said to be is kept. */
+const SAID_KEPT = 100
+
+const toolSaid = (call: McpCall, source?: unknown): SaidAs => ({
+  words: `${call.server}: ${call.tool}${typeof source === 'string' && source !== '' ? ` (${source})` : ''}`,
+  call,
+})
+
+/** Everything a call was said to be, once a message left it as `heard`: every server's tool named, and every title and command since it changed. */
+const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard: CallSaid): ReadonlyArray<SaidAs> => {
+  const { call, server, tool: name = toolNameIn(own.meta) } = heard
+  const pairs = pairsSaid(own.meta)
+  const served = names === 'meta' ? undefined : servedIn(own.meta)
+  const read = name === undefined ? undefined : fromTitle(name)
+  const shaped = markedNow(known, own) ?? (names === undefined || names === 'input' ? mcpCallInInput(own.input) : undefined)
+  const now: Array<SaidAs> = call === undefined ? [] : [toolSaid(call, server?.source)]
+  for (const one of [shaped, pairs.own, pairs.envelope])
+    if (one !== undefined && (call === undefined || !exactly(one, call))) now.push(toolSaid(one))
+  if (read !== undefined && (call === undefined || !like(read, call))) now.push(toolSaid(read))
+  if (name !== undefined && read === undefined) now.push({ words: name })
+  if (served !== undefined) now.push(toolSaid({ server: served.name, tool: read?.tool ?? call?.tool ?? name ?? '' }, served.source))
+  const title = heard.title?.trim() ?? ''
+  const writing = { wrote: heard.wrote === true, titled: names === 'meta' }
+  // Until it changes, a title or a command said anew, as either is while it streams in, takes the place of the one before.
+  const before = known.saidAs?.filter((one) => heard.changed === true || one.call !== undefined) ?? []
+  // A title that is only the name of a tool listed already says nothing more.
+  const listed = [...before, ...now].flatMap((one) => one.call ?? [])
+  if (title !== '' && !listed.some((one) => title === one.tool || titles(title, one, writing, one === call ? name : undefined))) {
+    const titled = fromTitle(title)
+    now.push(titled === undefined ? { words: title } : toolSaid(titled))
+  }
+  const input = heard.rawInput
+  const command = isRecord(input) ? (input['command'] ?? input['cmd']) : undefined
+  if (typeof command === 'string' || Array.isArray(command)) now.push({ words: Array.isArray(command) ? command.join(' ') : command })
+  const each = new Map([...before, ...now].map((one) => [one.words, one]))
+  return [...each.values()].slice(0, SAID_KEPT)
 }
 
 /**
@@ -288,7 +344,7 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
   const streamed = !asks && kept.asked === true && streams(names)
   const late = streamed && rawInput !== undefined && !replacesArguments(rawInput, own.input, true)
   const latePaths = streamed && locations !== undefined && !replacesPaths(pathsIn(locations), own.locations, true)
-  return {
+  const heard: CallSaid = {
     ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
     ...(own.kind != null ? { kind: own.kind } : kind === undefined ? {} : { kind }),
     ...(own.input != null && !late ? { rawInput: own.input } : rawInput === undefined ? {} : { rawInput }),
@@ -299,10 +355,11 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     ...(byInput ? { byInput: true } : {}),
     ...(tool === undefined ? {} : { tool }),
     ...(server === undefined ? {} : { server }),
-    names: namesNow(known.names, own.meta),
+    names: namesNow(known, own),
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
   }
+  return { ...heard, saidAs: saidOf(known, own, names, heard) }
 }
 
 /**

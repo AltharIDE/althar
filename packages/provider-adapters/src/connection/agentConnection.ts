@@ -24,7 +24,17 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, replacesPaths, type Said, streams } from '../servers/callSaid'
+import {
+  type CallSaid,
+  heardOf,
+  overtakes,
+  personsCallOf,
+  replacesArguments,
+  replacesPaths,
+  type Said,
+  type SaidAs,
+  streams,
+} from '../servers/callSaid'
 import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -96,6 +106,8 @@ export interface PermissionRequest {
   readonly changed?: true
   /** Where it changed, every name it was given, as one string to compare: an answer to one contradiction is none to another. */
   readonly named?: string
+  /** Where it changed, everything the agent said it is, for the person to see before they decide it. */
+  readonly saidAs?: ReadonlyArray<SaidAs>
   /**
    * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
    * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
@@ -439,7 +451,9 @@ const permissionRequest = (
     ...(params.toolCall.rawInput === undefined ? {} : { rawInput: params.toolCall.rawInput }),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
-    ...(heard.changed === true ? { changed: true as const, named: JSON.stringify(heard.names) } : {}),
+    ...(heard.changed === true
+      ? { changed: true as const, named: JSON.stringify([heard.names, heard.saidAs]), saidAs: heard.saidAs ?? [] }
+      : {}),
     ...whoseTool(heard, names, offered),
   }
 }

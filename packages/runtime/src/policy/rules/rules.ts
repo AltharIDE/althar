@@ -1,3 +1,4 @@
+import { namedTwice } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -1247,10 +1248,12 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
 export const decide = (request: PermissionRequest, context: RuleContext): Verdict => unlessChanged(request, decided(request, context))
 
 /** A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands, or a question. */
-const unlessChanged = (request: PermissionRequest, verdict: Verdict): Verdict =>
-  request.changed === true && (verdict.verdict === 'allow' || verdict.verdict === 'judge')
-    ? ask("The agent changed what it says this call does, so Althar can't tell, and asks.", false)
-    : verdict
+const unlessChanged = (request: PermissionRequest, verdict: Verdict): Verdict => {
+  if (request.changed !== true || verdict.verdict === 'deny') return verdict
+  const named = namedTwice(request)
+  if (verdict.verdict === 'ask') return named === undefined ? verdict : ask(`${named} ${verdict.reason}`, verdict.held)
+  return ask(named ?? "The agent changed what it says this call does, so Althar can't tell, and asks.", false)
+}
 
 const decided = (request: PermissionRequest, context: RuleContext): Verdict => {
   const project = context.project ?? MVP_RULES
@@ -1616,6 +1619,8 @@ export const alwaysOf = (request: PermissionRequest, context: RuleContext): Alwa
       const rule = alwaysRuleOf(always, decision, scope)
       return rule !== undefined && holds(request, context, rule)
     })
+  // A rule kept by a name Althar can't tell is the call's would be about another call.
+  if (request.changed === true) return { ...always, allow: [], deny: [] }
   return { ...always, allow: scopes('allow'), deny: scopes('never') }
 }
 

@@ -786,6 +786,7 @@ describe('AgentConnection', () => {
                     inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
                     paths: (yield* Ref.get(permissions)).map((one) => one.paths),
                     named: (yield* Ref.get(permissions)).map((one) => one.named),
+                    saidAs: (yield* Ref.get(permissions)).map((one) => one.saidAs?.map(({ words }) => words)),
                     servers: (yield* Ref.get(permissions)).map(({ mcp, serverFrom }) => [mcp?.server, mcp?.tool, serverFrom]),
                   }
                 }),
@@ -823,7 +824,10 @@ describe('AgentConnection', () => {
           assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)
           assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
           // What it was named by is part of the request, where that changed, so an answer to one is none to the other.
-          if (prompt === scenarios.heldThenThirdName) assert.strictEqual(new Set(met.named).size, 2)
+          if (prompt === scenarios.heldThenThirdName) {
+            assert.strictEqual(new Set(met.named).size, 2)
+            assert.includeMembers([...(met.saidAs[1] ?? [])], ['notes: list', 'notes: update', 'notes: remove'])
+          }
           assert.deepStrictEqual(
             met.named.map((one) => one !== undefined),
             changed.map((one) => one === true),

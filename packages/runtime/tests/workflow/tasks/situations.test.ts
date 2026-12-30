@@ -68,7 +68,7 @@ const lead = Effect.gen(function* () {
     projectId,
     created,
     sessionId,
-    ask: (command: string, says: Pick<PermissionRequest, 'mcp' | 'serverFrom' | 'changed'> = {}) =>
+    ask: (command: string, says: Pick<PermissionRequest, 'mcp' | 'serverFrom' | 'changed' | 'saidAs'> = {}) =>
       permissions.decide(
         {
           projectId,
@@ -237,6 +237,19 @@ describe('An ask that waits while the person is away', () => {
       }
       // None of them used it up.
       assert.strictEqual((yield* met.ask('list', notes)).decision, 'allow')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('shows every name its agent gave a call it named in more than one way', () =>
+    Effect.gen(function* () {
+      const met = yield* lead
+      const saidAs = [{ words: 'notes: list', call: { server: 'notes', tool: 'list' } }, { words: 'notes: update' }]
+      const asked = yield* Effect.forkChild(met.ask('list', { mcp: saidAs[0]!.call!, changed: true, saidAs }))
+      const call = yield* waiting(met.created.threadId)
+      assert.include(call.reason, '“notes: list”, “notes: update”')
+      assert.deepStrictEqual([call.always?.allow ?? [], call.always?.deny ?? []], [[], []])
+      yield* answer(call.id, 'reject')
+      yield* Fiber.join(asked)
     }).pipe(Effect.provide(withQueries())),
   )
 
