@@ -173,6 +173,26 @@ describe('a goal given to the coordinator', () => {
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
 
+  it.live('waits on a draft for the plan still to come, which its lead then works toward', () =>
+    Effect.gen(function* () {
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const coordinator = yield* coordinatorOf(project.projectId)
+      const [asked] = yield* turn(coordinator, ['/goal Staging runs on the new database', 'window'])
+      const [task, objective] = ['migrate-staging', 'Staging runs on the new database']
+      yield* callTool(coordinator, 'draft_task', { title: 'Migrate staging', description: 'Move staging. [lead:wait]' })
+      assert.include(yield* callTool(coordinator, 'set_goal', { task, objective, message: asked }), 'waits for its plan')
+      const threadId = yield* threadOf(task)
+      // Nothing starts a lead for it, nor asks for one.
+      yield* (yield* Sessions).recoverGoals
+      yield* callTool(coordinator, 'propose_plan', { task, lead: { agent: 'codex' }, review: null })
+      assert.deepInclude(yield* readGoal(threadId), { status: 'active', detail: null, waiting: true })
+      const [plan] = yield* (yield* SqlClient.SqlClient)<{ id: string }>`SELECT id FROM task_plans WHERE state = 'proposed'`
+      yield* (yield* Plans).start(plan?.id ?? '', (yield* Instance).personId)
+      const taken = yield* until(readGoal(threadId), (now) => now?.waiting === false)
+      assert.deepStrictEqual([taken?.status, taken?.detail], ['active', null])
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
   it.live('is set on one task alone where two calls name one message side by side', () =>
     Effect.gen(function* () {
       const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })

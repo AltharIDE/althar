@@ -7,8 +7,8 @@ const project = '$listed.projects.1.id'
 /** Said, or done, while an agent is at work. */
 const during = (step: Step): Step => ({ ...step, during: true }) as Step
 
-/** A plan's countdown ends, and what it started is under way. */
-const counts: Step = { do: 'advance', ms: 30_000, during: true }
+/** A plan's countdown ends, before Althar gives the coordinator the news of a draft with no plan, which comes a little later. */
+const counts: Step = { do: 'advance', ms: 26_000, during: true }
 
 /** A few seconds go by: what was said is a turn, and that turn ends. */
 const soon: Step = { do: 'advance', ms: 5_000, during: true }
@@ -81,26 +81,28 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
         [
           { call: 'read_turn' },
           drafted('Round the amounts'),
-          drafted('Name the months'),
           goal('round-the-amounts', 'Every amount is whole', 'input_elsewhere', { refused: true }),
           goal('no-such-task', 'Every amount is whole', '$read_turn.messages.0', { refused: true }),
           goal('round-the-amounts', ' ', '$read_turn.messages.0', { refused: true }),
           goal('round-the-amounts', ' Every amount is whole ', '$read_turn.messages.0'),
           goal('round-the-amounts', 'Every amount is whole', '$read_turn.messages.0'),
           goal('round-the-amounts', 'Every amount is whole, and signed', '$read_turn.messages.0'),
-          goal('name-the-months', 'Every month is named', '$read_turn.messages.0', { refused: true }),
+          goal('page-on-failure', 'Every failure pages', '$read_turn.messages.0', { refused: true }),
           { call: 'propose_plan', input: { task: 'round-the-amounts', lead: { agent: 'codex' } } },
           { say: 'It waits for its plan.' },
         ],
         [
+          drafted('Name the months'),
+          goal('name-the-months', 'Every month is named', '$read_turn.messages.0', { refused: true }),
           { call: 'read_turn' },
           goal('name-the-months', 'Every month is named', '$read_turn.socketMessages.0'),
-          { say: 'Set.' },
+          { call: 'propose_plan', input: { task: 'name-the-months', lead: { agent: 'codex' } } },
+          { say: 'It waits for its plan too.' },
         ],
       ],
       lead: [atWork],
     },
-    steps: [...opened, said('Set a goal: every amount is whole.'), works, counts, bySocket('Every month is to be named.'), works],
+    steps: [...opened, said('Set a goal: every amount is whole.'), works, counts, bySocket('Every month is to be named.'), soon],
     leftAtWork: true,
   },
   {
@@ -216,7 +218,7 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       ...opened,
       said('Round the amounts.'),
       works,
-      { beside: [asks] },
+      { beside: [asks], during: true },
       bySocket('Whole, I say.'),
       soon,
       during(said('The books are open.')),

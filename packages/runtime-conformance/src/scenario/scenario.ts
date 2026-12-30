@@ -59,7 +59,7 @@ export type Step =
   /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too; or writes it turns down from here. */
-  | { readonly beside: ReadonlyArray<Put | Changed | Refusing> }
+  | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */

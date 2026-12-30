@@ -1,4 +1,4 @@
-import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, runnableGoal } from './threadGoals'
+import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, planStillToCome, runnableGoal } from './threadGoals'
 import type { MessageSender, SentCanvasComment, UndoTurnResult } from '@althar/contracts'
 import { type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { Commands, bumpRevision } from '@althar/persistence-sqlite'
@@ -3290,10 +3290,9 @@ export class Sessions extends Context.Service<
           JOIN threads t ON t.id = g.thread_id
           WHERE g.status = 'active'
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state = 'running')`
-        yield* Effect.forkIn(
-          run(Effect.forEach(active, (goal) => kickGoal(goal.threadId, goal.revision), { discard: true })),
-          sessionsScope,
-        )
+        // One the coordinator set on a draft waits for the draft's plan still, as it did when it was set.
+        const ready = yield* Effect.filter(active, (goal) => Effect.map(planStillToCome(goal.threadId), (waits) => !waits))
+        yield* Effect.forkIn(run(Effect.forEach(ready, (goal) => kickGoal(goal.threadId, goal.revision), { discard: true })), sessionsScope)
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not recover goals', cause)))
 
       let recovering = false

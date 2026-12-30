@@ -106,7 +106,7 @@ import { TITLE_LENGTH } from '../store/threads/taskTitle'
 import { Tasks } from '../workflow/tasks/tasks'
 import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
-import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
+import { controlGoal, goalAskedIn, planStillToCome } from '../sessions/threadGoals'
 import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, threadsSaying } from './taskActions'
 import { automationTools } from './tools/automationTools'
@@ -1725,10 +1725,12 @@ export class Coordinator extends Context.Service<
             title: `${by} ${result.before === null ? 'set' : 'replaced'} the goal, ${as}: ${result.goal?.objective ?? asked.objective.trim()}`,
           })
           if (result.stopping !== undefined) yield* sessions.cancelGoalRound(task.threadId, result.stopping)
-          // One waiting for its plan is the plan's lead's to take up, from its first turn: nothing starts a lead for it here.
-          if (result.goal?.status === 'active' && !result.goal.waiting) yield* sessions.kickGoal(task.threadId, result.goal.revision)
-          return result.goal?.waiting === true
-            ? `Set the goal on ${task.slug}: it waits for its plan to start, and its lead works toward it from then, up to ${result.goal.roundLimit} turns. Say so in a sentence.`
+          // One waiting for its plan, or set on a draft before its plan is made, is the plan's lead's to take up, from its first
+          // turn: nothing starts a lead for it here.
+          const waits = result.goal?.waiting === true || (yield* planStillToCome(task.threadId))
+          if (result.goal?.status === 'active' && !waits) yield* sessions.kickGoal(task.threadId, result.goal.revision)
+          return waits
+            ? `Set the goal on ${task.slug}: it waits for its plan to start, and its lead works toward it from then, up to ${result.goal?.roundLimit ?? GOAL_ROUNDS} turns. Say so in a sentence.`
             : `Set the goal on ${task.slug}: its lead works toward it now, up to ${result.goal?.roundLimit ?? GOAL_ROUNDS} turns. Say so in a sentence.`
         })
 

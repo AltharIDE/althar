@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use althar_kit::js;
 use althar_rt_sessions::goals::rounds::{AskingTurn, goal_asked_in};
-use althar_rt_sessions::goals::{Controlled, GOAL_ROUNDS, GoalSetter};
+use althar_rt_sessions::goals::{GOAL_ROUNDS, GoalSetter, plan_still_to_come};
 use althar_rt_sessions::sessions::pursuing::GoalAsked;
 use althar_rt_store::ActError;
 use althar_rules::json::Json;
@@ -119,18 +119,28 @@ impl Planner {
             format!("{by} {did} the goal, {asked_as}: {toward}")
         };
         let set = self.sessions.control_goal_saying(None, asked, line).await;
-        let Controlled { goal, changed, .. } = set.map_err(|error| match &error {
+        let set = set.map_err(|error| match &error {
             ActError::Called { .. } => Failure::Refused(self.words_of(error)),
             _ => self.failed(error),
         })?;
         self.goals.asked(live, message, &task.thread_id);
         let slug = &task.slug;
-        if !changed {
+        if !set.changed {
             return Ok(format!("{slug} already works toward that goal."));
         }
-        let turns = goal.as_ref().map_or(GOAL_ROUNDS, |goal| goal.round_limit);
-        // One waiting for its plan is the plan's lead's to take up, from its first turn: nothing starts a lead for it here.
-        Ok(match goal.is_some_and(|goal| goal.waiting) {
+        let turns = set
+            .goal
+            .as_ref()
+            .map_or(GOAL_ROUNDS, |goal| goal.round_limit);
+        // One waiting for its plan, or set on a draft before its plan is made, is the plan's lead's to take up, from its first
+        // turn: nothing starts a lead for it here.
+        let thread = task.thread_id.clone();
+        let drafted = self.read(move |connection| plan_still_to_come(connection, &thread));
+        let waits = set.goal.as_ref().is_some_and(|goal| goal.waiting) || drafted.await?;
+        if !waits {
+            self.sessions.takes_up_goal(&task.thread_id, &set, None);
+        }
+        Ok(match waits {
             true => format!(
                 "Set the goal on {slug}: it waits for its plan to start, and its lead works toward it from then, up to {turns} turns. Say so in a sentence."
             ),

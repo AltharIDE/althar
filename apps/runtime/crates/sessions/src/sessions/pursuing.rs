@@ -20,8 +20,8 @@ use super::{Core, Sessions};
 use crate::goals::rounds::{end_goal_round, pause_goal};
 use crate::goals::words::goal_line;
 use crate::goals::{
-    Controlled, GoalLead, GoalSetter, control_goal, goal_launch_choice, goal_thread, read_goal,
-    runnable_goal,
+    Controlled, GoalLead, GoalSetter, control_goal, goal_launch_choice, goal_thread,
+    plan_still_to_come, read_goal, runnable_goal,
 };
 use crate::lead_choice::LeadChoice;
 
@@ -71,10 +71,14 @@ impl Sessions {
         let line = move |before: Option<&ThreadGoal>, goal: Option<&ThreadGoal>| {
             goal_line(&control, before, goal, by)
         };
-        Ok(self.control_goal_saying(cause, asked, line).await?.goal)
+        let (thread_id, choice) = (asked.thread_id.clone(), asked.lead.clone());
+        let done = self.control_goal_saying(cause, asked, line).await?;
+        self.takes_up_goal(&thread_id, &done, choice);
+        Ok(done.goal)
     }
 
-    /// The same, said in the thread in the words `line` has for the goal before and after: what it did.
+    /// The same, said in the thread in the words `line` has for the goal before and after: what it did. Its lead isn't told to
+    /// work toward it yet (`takes_up_goal`).
     pub async fn control_goal_saying(
         &self,
         cause: Option<Cause>,
@@ -83,7 +87,7 @@ impl Sessions {
     ) -> Result<Controlled, ActError> {
         let core = &self.0;
         let can_run = core.may_run.may_run(&asked.thread_id).await;
-        let (thread_id, choice) = (asked.thread_id.clone(), asked.lead.clone());
+        let thread_id = asked.thread_id.clone();
         let done = core.ledger.write(cause, move |writing| {
             let GoalAsked {
                 thread_id,
@@ -111,16 +115,18 @@ impl Sessions {
             Ok::<_, ActError>(done)
         });
         let done = done.await?;
-        if !done.changed {
-            return Ok(done);
-        }
-        if let Some(turn_id) = &done.stopping {
+        if let Some(turn_id) = done.stopping.as_ref().filter(|_| done.changed) {
             core.cancel_goal_round(&thread_id, turn_id);
         }
-        if let Some(goal) = done.goal.as_ref().filter(|goal| is_active(Some(*goal))) {
-            core.kick_goal(thread_id, goal.revision, choice);
-        }
         Ok(done)
+    }
+
+    /// Has the thread's lead, or `choice`, work toward a goal just set or changed, where it is under way.
+    pub fn takes_up_goal(&self, thread_id: &str, done: &Controlled, choice: Option<GoalLead>) {
+        let goal = done.goal.as_ref().filter(|_| done.changed);
+        if let Some(goal) = goal.filter(|goal| is_active(Some(*goal))) {
+            (self.0).kick_goal(thread_id.to_owned(), goal.revision, choice);
+        }
     }
 
     /// Says in a thread how its goal stands (`/goal`).
@@ -159,9 +165,17 @@ impl Sessions {
                 let active = "SELECT g.thread_id, g.generation FROM thread_goals g JOIN threads t ON t.id = g.thread_id
                     WHERE g.status = 'active'
                       AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state = 'running')";
-                rows(connection, active, [], |row| {
+                let active = rows(connection, active, [], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                })
+                })?;
+                // One the coordinator set on a draft waits for the draft's plan still, as it did when it was set.
+                let mut ready = Vec::with_capacity(active.len());
+                for goal in active {
+                    if !plan_still_to_come(connection, &goal.0)? {
+                        ready.push(goal);
+                    }
+                }
+                Ok(ready)
             });
             let active = active.await.unwrap_or_else(|error: ReadError| {
                 tracing::warn!(%error, "Could not recover goals");
