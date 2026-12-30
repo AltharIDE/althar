@@ -136,7 +136,7 @@ fn planned_at(
     Ok(found.flatten())
 }
 
-fn as_step(lead: LeadChoice) -> PlanStep {
+pub(crate) fn as_step(lead: LeadChoice) -> PlanStep {
     PlanStep {
         key: StepKey::Implement,
         agent_id: lead.agent_id,

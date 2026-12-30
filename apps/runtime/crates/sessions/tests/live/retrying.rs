@@ -1,12 +1,13 @@
 //! Try again: what a failed turn said goes again, once, and what the person said in it only at their own word; and a thread
 //! whose agent went, or never started, gets one.
 
+use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::live::TurnStopper;
 use futures_util::future::join;
 use serde_json::json;
 
 use crate::common::support::home::THREAD;
-use crate::support::{Runtime, asked, until};
+use crate::support::{Runtime, asked, message, until};
 
 const INPUTS: &str = "SELECT body, state, held_for_person FROM user_inputs ORDER BY sequence";
 const SESSIONS: &str = "SELECT state FROM provider_sessions ORDER BY rowid";
@@ -43,6 +44,30 @@ async fn a_failed_turn_goes_again_once_at_the_persons_word() {
     let told = runtime.script.played().prompts.clone();
     let told = told.iter().filter(|prompt| prompt.contains("Fix it"));
     assert_eq!(told.count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn news_that_failed_goes_again_too() {
+    let runtime = Runtime::start().await;
+    runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    runtime
+        .script
+        .then("lead", json!([{ "fail": "signed-out" }]));
+    runtime.lead().await;
+    runtime.turns(1).await;
+    let news = Message {
+        quiet: true,
+        news: true,
+        ..Message::of(message(THREAD, "").envelope, THREAD, "The checks failed")
+    };
+    runtime.sends(news).await;
+    runtime.turns(2).await;
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    assert!(runtime.sessions().try_again(THREAD, true).await.unwrap());
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "failed:auth_required", "completed"]);
+    let told = runtime.script.played().prompts[2].clone();
+    assert!(told.contains("The checks failed"), "{told}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

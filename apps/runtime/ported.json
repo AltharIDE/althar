@@ -852,16 +852,16 @@
     "packages/runtime/tests/sessions/briefs/handover.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "owed": "Its briefs and when a compaction is due are held; compacting a session at rest, and the project's notes kept by its tools, come with sessions (R3) and the coordinator (R4)."
+      "owed": "Its briefs and when a compaction is due are held; one compacted at rest is too (tests/live/at_rest.rs); the project's notes kept by its tools come with the coordinator (R4)."
     },
     "packages/runtime/tests/sessions/briefs/handoverEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/briefs/leadHandover.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs", "apps/runtime/crates/sessions/tests/live/at_rest.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "owed": "When a compaction is due is held; the rest is sessions' and turns' (R3)."
+      "owed": "When a compaction is due, and one at rest, are held; one that fails, one beside a command left running, and a message that comes during one are held by no test of their own; a thread that goes to another agent is held in hand_overs.rs."
     },
     "packages/runtime/tests/sessions/briefs/reviewBriefSince.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
@@ -1058,9 +1058,12 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
     },
     "packages/runtime/tests/sessions/turns/turnUndo.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
-      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
-      "owed": "What is put back once is held; a session that waits for it before it starts, and a running turn refused, come with sessions and turns (R3)."
+      "rust": [
+        "apps/runtime/crates/sessions/tests/undo.rs",
+        "apps/runtime/crates/sessions/tests/live/undoing.rs",
+        "apps/runtime/crates/sessions/tests/live/life.rs"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
     },
     "packages/runtime/tests/sessions/turns/turnUndoSafety.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
@@ -1075,9 +1078,9 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"]
     },
     "packages/runtime/tests/sessions/goals.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/goals.rs"],
+      "rust": ["apps/runtime/crates/sessions/tests/goals.rs", "apps/runtime/crates/sessions/tests/live/goals.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"],
-      "owed": "Its moves, rounds and words are held; the rounds a session runs, its lead started or lost, and the command that sets one come with sessions and turns (R3)."
+      "owed": "What a session, a restart and the command make of one are held; report_goal as a lead calls it comes with a task's leads (R3)."
     },
     "packages/runtime/tests/sessions/stateVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/state.rs"],
@@ -1109,12 +1112,12 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
     },
     "packages/runtime/tests/sessions/stalls/stalls.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
-      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns, and a step's call for the person with the runs (R3)."
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"],
+      "owed": "A step's call for the person, and its budget, come with the runs (R3)."
     },
     "packages/runtime/tests/sessions/stalls/stallEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
-      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns (R3)."
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"],
+      "owed": "What a step's stall needs of the person comes with the runs (R3)."
     },
     "packages/connectors/tests/checks/access.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
@@ -1875,8 +1878,16 @@
       "owed": "A lead’s own temporary folder, read in its commands, is held by its launch alone."
     },
     "packages/runtime/tests/sessions/idleConnectionLost.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/going_wrong.rs", "apps/runtime/crates/sessions/tests/live/retrying.rs"],
-      "owed": "An idle session let go of quietly, and news tried again with the person’s messages, come with letting idle sessions go (R3)."
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
+        "apps/runtime/crates/sessions/tests/live/meanwhile.rs",
+        "apps/runtime/crates/sessions/tests/live/retrying.rs"
+      ]
+    },
+    "packages/runtime/tests/coordinator/coordinatorIdle.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/tests/live/resting.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
+      "owed": "The account a coordinator starts again on, and one whose tool is still open between turns, are held by no test of their own."
     },
     "packages/runtime/tests/sessions/turns/turnRecovery.test.ts": {
       "rust": [

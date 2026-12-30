@@ -1,4 +1,4 @@
-import type { GoalControl, ThreadGoal } from '@althar/contracts'
+import { goalCommand, type GoalControl, type ThreadGoal } from '@althar/contracts'
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 import { Effect, Result } from 'effect'
@@ -259,6 +259,28 @@ const ASKED: Readonly<Record<string, object>> = {
   'a turn of no messages': { role: 'coordinator', turnId: idOf('turn', 1), byPerson: true },
 }
 
+/** Messages, and whether each is a goal's command. */
+const COMMANDS: ReadonlyArray<string> = [
+  '   /GOAL ',
+  '/goal',
+  '/goal\nrun the checkout tests\nunder Chromium.',
+  '/goal\u00a0Ship “it”',
+  '/goal EDIT\tImprove the error message.',
+  '/goal edit',
+  '/goal edit  ',
+  '/goal editor starts',
+  '/goal PAUSE',
+  '/goal resume',
+  '/goal clear',
+  '/goal clear the test backlog',
+  '/goals',
+  '/goal—now',
+  '/goa',
+  '/go💡l it',
+  'please explain /goal',
+  '',
+]
+
 describe('goals, for the Rust', () => {
   const { vector, kept } = vectors(FILE)
   afterAll(kept)
@@ -308,6 +330,14 @@ describe('goals, for the Rust', () => {
       .flatMap((goal) => [true, false].flatMap((automatic) => [true, false].map((persons) => ({ goal, automatic, persons }))))
       .map((one) => ({ ...one, brief: goalBrief(one.goal, one.automatic, idOf('turn', 1), one.persons) }))
     vector('what is said of one', {}, { lines, briefs })
+  })
+
+  it('what a message asks of one', () => {
+    vector(
+      'what a message asks of one',
+      {},
+      COMMANDS.map((body) => ({ body, command: goalCommand(body) ?? null })),
+    )
   })
 
   it.effect('who asks for one', () =>

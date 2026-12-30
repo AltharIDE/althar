@@ -20,10 +20,10 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, changes, connections, devices, folders, home, keeps, launches, live_lane,
-    marks, models, plans, presets, previews, projects, repositories, rules as project_rules, runs,
-    search, sending, sessions, settings, skills, task_folders, tasks, terminals, threads, tools,
-    workspace,
+    Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
+    live_lane, marks, models, plans, presets, previews, projects, repositories,
+    rules as project_rules, runs, search, sending, sessions, settings, skills, task_folders, tasks,
+    terminals, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -342,6 +342,8 @@ served! {
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;
+    command UndoTurn gives("prompt", "restored", "messages", "text", "links", "pictures", "files") => sessions::undo_turn;
+    command SetThreadGoal gives("revision", "objective", "status", "rounds", "roundLimit", "progress", "detail", "waiting", "setBy") => goals::set_thread_goal;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command Answer => sessions::answer;

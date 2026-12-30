@@ -15,7 +15,7 @@ use super::errors::SessionError;
 use super::starting::{Asked, Starts};
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::{StandIn, StandsInWhy, is_back, stand_in_of};
-use crate::team_lead::{HeldLead, team_leads_of};
+use crate::team_lead::{HeldLead, as_step, team_leads_of};
 
 /// The session last on a thread, as it ran.
 #[derive(Clone, Debug)]
@@ -101,21 +101,39 @@ impl Core {
             let Some(last) = last_of(connection, &thread)? else {
                 return Ok(None);
             };
-            let on = match planned_of(connection, &thread)? {
-                None => last.lead.clone(),
+            let planned = planned_of(connection, &thread)?;
+            let has_plan = planned.is_some();
+            let leads = match planned {
                 Some((step, at)) => {
-                    let leads =
-                        team_leads_of(connection, &thread, step, at.as_deref(), held.as_ref())?;
-                    LeadChoice {
-                        agent_id: leads.next.agent_id,
-                        model: leads.next.model,
-                        effort: leads.next.effort,
-                    }
+                    team_leads_of(connection, &thread, step, at.as_deref(), held.as_ref())?
+                }
+                // With no plan to name one, the last on the thread, on what was picked of it that it never took: a session that
+                // ended in the middle of a turn, as Althar quit or crashed, ended before its pick.
+                None => {
+                    let next_lead = held
+                        .filter(|held| held.session_id == last.session_id)
+                        .and_then(|held| held.next_lead);
+                    let held = HeldLead {
+                        session_id: last.session_id.clone(),
+                        next_lead,
+                    };
+                    team_leads_of(
+                        connection,
+                        &thread,
+                        as_step(last.lead.clone()),
+                        None,
+                        Some(&held),
+                    )?
                 }
             };
-            Ok::<_, ReadError>(Some((last, on)))
+            let on = LeadChoice {
+                agent_id: leads.next.agent_id,
+                model: leads.next.model,
+                effort: leads.next.effort,
+            };
+            Ok::<_, ReadError>(Some((last, on, has_plan)))
         });
-        let Some((last, on)) = read.await? else {
+        let Some((last, on, has_plan)) = read.await? else {
             return Ok(false);
         };
         let starts = |lead: LeadChoice, stands_in| Starts {
@@ -136,11 +154,16 @@ impl Core {
         // The last lead stood in for the one a usage limit stopped: that one leads again where it has usage again, after a stop
         // or a restart too; else the stand-in carries on standing in.
         let same = on.agent_id == last.lead.agent_id && on.model == last.lead.model;
-        let standing = if same {
+        let mut on = on;
+        let standing = if same || !has_plan {
             self.stands_in(&last.session_id).await?
         } else {
             None
         };
+        // Queued back to the lead it stood in for as it stopped, it stands in still: nobody picked another since.
+        if standing.is_some() && !has_plan {
+            on = last.lead.clone();
+        }
         match standing {
             Some(given) if self.back_from(&given, &last.project_id).await? => {
                 let lead = LeadChoice {

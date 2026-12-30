@@ -181,6 +181,29 @@ const CASES: Readonly<Record<string, Case>> = {
     ],
     asks: [{ item: 2, command: 1 }],
   },
+  'a message accepted as the files go back': {
+    ...ONE,
+    turns: [TOTAL],
+    rows: [
+      `CREATE TRIGGER meanwhile AFTER INSERT ON turn_undo_recoveries BEGIN
+        ${[inputRow(2, { state: 'queued' }), itemRow(2, 'user_message', { text: 'And this' }, { user_input_id: idOf('input', 2) })].join(';\n        ')};
+        END`,
+    ],
+  },
+  'one held for the person since before it': {
+    seed: [
+      FOLDER,
+      ...said(1),
+      inputRow(2, { state: 'queued', held_for_person: 1 }),
+      itemRow(2, 'user_message', { text: 'Held' }, { user_input_id: idOf('input', 2) }),
+      ...said(3),
+    ],
+    turns: [
+      { n: 1, takes: [1] },
+      { ...TOTAL, n: 2, takes: [3] },
+    ],
+    asks: [{ item: 3, command: 1 }],
+  },
   'a message that doesn’t read': { ...ONE, seed: [FOLDER, ...said(1, { said: 'Words' })], turns: [TOTAL] },
   'an interrupted one put back first': {
     ...ONE,

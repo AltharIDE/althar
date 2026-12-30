@@ -2144,24 +2144,26 @@ export class Sessions extends Context.Service<
             projectId: item.projectId,
             result: Schema.Void,
             handle: Effect.gen(function* () {
-              const [waiting] = yield* sql<{ id: string }>`
-                SELECT u.id FROM user_inputs u
-                WHERE u.id = ${item.inputId} AND u.state = 'queued'
-                  AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-                    WHERE di.user_input_id = u.id AND d.state = 'pending')`
-              if (waiting === undefined) return yield* new AlreadyDelivered({ itemId: input.itemId })
-              const revision = yield* change('user_inputs', item.inputId, { state: 'withdrawn' })
-              yield* fact({
-                projectId: item.projectId,
-                aggregateType: 'user_input',
-                aggregateId: item.inputId,
-                revision,
-                type: 'user_input.withdrawn',
-                actorId: input.envelope.actorId,
-                commandId: input.envelope.commandId,
-              })
+              const { actorId, commandId } = input.envelope
+              if (!(yield* withdrawInput(item.inputId, item.projectId, { actorId, commandId })))
+                return yield* new AlreadyDelivered({ itemId: input.itemId })
             }),
           })
+        })
+
+      /** Withdraws an input that waits still, and that no turn has: whether it did. */
+      const withdrawInput = (inputId: string, projectId: ProjectId, by: Pick<Parameters<typeof fact>[0], 'actorId' | 'commandId'>) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [waiting] = yield* sql<{ id: string }>`
+            SELECT u.id FROM user_inputs u
+            WHERE u.id = ${inputId} AND u.state = 'queued'
+              AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
+                WHERE di.user_input_id = u.id AND d.state = 'pending')`
+          if (waiting === undefined) return false
+          const revision = yield* change('user_inputs', inputId, { state: 'withdrawn' })
+          yield* fact({ projectId, aggregateType: 'user_input', aggregateId: inputId, revision, type: 'user_input.withdrawn', ...by })
+          return true
         })
 
       // Always inserts `queued`. Whether the window draws that as the composer
@@ -2549,6 +2551,8 @@ export class Sessions extends Context.Service<
             if (previous !== undefined) previous.handover = 'under_way'
             // Under way from here, as a start is: its stop calls it off and answers without this lock (`startCall`).
             const call = yield* startCall(input.threadId, () => stoppedSince(input.threadId, since), true)
+            // What the person said with it, once that waits in the thread.
+            let saidInput: string | undefined
             return yield* Effect.gen(function* () {
               const sessionId = yield* createSession(thread, entry.definition.id, account, input.model, standsIn)
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
@@ -2576,8 +2580,8 @@ export class Sessions extends Context.Service<
                   // Another model takes the thread: always shown, whatever made the switch (never a silent one).
                   ...(input.about === undefined ? {} : { about: input.about, ...(moved ? { handover: true } : {}) }),
                 })
-                if (input.message !== undefined)
-                  yield* send({
+                if (input.message !== undefined) {
+                  const accepted = yield* send({
                     envelope: input.message.envelope,
                     threadId: input.threadId,
                     body: input.message.body,
@@ -2588,6 +2592,8 @@ export class Sessions extends Context.Service<
                     ...(input.message.sender === undefined ? {} : { sender: input.message.sender }),
                     ...(input.message.origin === undefined ? {} : { origin: input.message.origin }),
                   })
+                  saidInput = accepted.inputId
+                }
                 // The one before gone by now, only Althar's own switch (`about`) carries on what it left: the person's is a start.
                 const carries = previous !== undefined || input.about !== undefined
                 const goesOn = carries && (yield* leftUndone(input.threadId, previous, cut))
@@ -2614,6 +2620,19 @@ export class Sessions extends Context.Service<
               yield* adopted(input.threadId, holder)
               return started
             }).pipe(
+              // Its answer gives the words back to who said them, to say again: waiting here too, they would go twice. One cut
+              // short as Althar quits has no answer, and they wait for the next launch.
+              Effect.tapCause((cause) =>
+                saidInput === undefined || Cause.hasInterruptsOnly(cause)
+                  ? Effect.void
+                  : Effect.flatMap(SqlClient.SqlClient, (sql) =>
+                      sql.withTransaction(withdrawInput(saidInput!, thread.projectId, { actorId: instance.systemId })),
+                    ).pipe(
+                      Effect.catchCause((failed) =>
+                        Effect.logWarning('Could not take back what was said with a switch that failed', failed),
+                      ),
+                    ),
+              ),
               Effect.onError(() =>
                 Effect.suspend(() => {
                   handed(input.threadId, holder)
@@ -3136,9 +3155,24 @@ export class Sessions extends Context.Service<
               return PICK_CHANGED
             return true
           }
-          const on =
+          const live = threads.get(threadId)
+          const planned = changed?.agentId != null
+          // With no plan to name one, the last on the thread, on what was picked of it that it never took: a session that ended
+          // in the middle of a turn, as Althar quit or crashed, ended before its pick.
+          const team =
             changed?.agentId == null
-              ? last
+              ? yield* teamLeadOf(
+                  threadId,
+                  {
+                    key: 'implement',
+                    agentId: last.agentId,
+                    model: last.model,
+                    ...(last.effort === null ? {} : { effort: last.effort }),
+                    skipped: false,
+                  },
+                  null,
+                  { sessionId: last.id, nextLead: live?.sessionId === last.id ? live.nextLead : undefined },
+                )
               : yield* teamLeadOf(
                   threadId,
                   {
@@ -3154,9 +3188,11 @@ export class Sessions extends Context.Service<
           // The last lead stood in for the one a usage limit stopped (standIn.ts): that one leads again where it has usage again,
           // after a stop or a restart too; else the stand-in carries on standing in.
           const standing =
-            on.agentId === last.agentId && on.model === last.model
+            !planned || (team.agentId === last.agentId && team.model === last.model)
               ? Option.getOrUndefined(yield* standInOf(last.id, limits.sameModel))
               : undefined
+          // Queued back to the lead it stood in for as it stopped, it stands in still: nobody picked another since.
+          const on = standing !== undefined && !planned ? last : team
           // Queued back by `giveBack` before the stop, it is still standing in: the given lead starts, as it would have.
           if (standing !== undefined && (yield* backFrom(standing, last.projectId))) {
             const standingStarted = yield* start({

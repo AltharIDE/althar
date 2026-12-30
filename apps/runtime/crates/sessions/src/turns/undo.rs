@@ -157,6 +157,23 @@ fn suffix(connection: &Connection, target: &Target) -> Result<Option<Suffix>, Re
     Ok(Some(Suffix { from, deliveries }))
 }
 
+/// What the person said on a thread from there on, to give back.
+pub(super) fn said_since(
+    connection: &Connection,
+    thread_id: &str,
+    from: i64,
+) -> Result<Vec<GivenBack>, ReadError> {
+    let said = rows(
+        connection,
+        "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'user_message'
+          AND sequence >= ?2 AND undone_at IS NULL ORDER BY sequence",
+        (thread_id, from),
+        |row| row.get::<_, String>(0),
+    )?;
+    let given = said.iter().map(|said| kept("a message to give back", said));
+    given.collect()
+}
+
 /// Undoes turns, one at a time on a thread.
 #[derive(Clone)]
 pub struct TurnUndo {
@@ -296,7 +313,7 @@ impl TurnUndo {
     }
 
     /// What the command gave, where it was run before.
-    async fn answered(&self, envelope: &Envelope) -> Result<Option<Undone>, UndoError> {
+    pub(crate) async fn answered(&self, envelope: &Envelope) -> Result<Option<Undone>, UndoError> {
         let (actor_id, command_id) = (envelope.actor_id.clone(), envelope.command_id.clone());
         let run = self.reads().run(Lane::Interactive, move |connection| {
             let mut receipt = connection.prepare_cached(
@@ -333,13 +350,8 @@ impl TurnUndo {
             let Some(suffix) = suffix(connection, &of)? else {
                 return Ok(None);
             };
-            let said = rows(
-                connection,
-                "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'user_message'
-                  AND sequence >= ?2 AND undone_at IS NULL ORDER BY sequence",
-                (&of.thread_id, suffix.from),
-                |row| row.get::<_, String>(0),
-            )?;
+            // Checked with the folders: one that can't be read moves no file.
+            let read = said_since(connection, &of.thread_id, suffix.from).map(drop);
             let folders = rows(
                 connection,
                 "SELECT id, path FROM folders
@@ -347,7 +359,7 @@ impl TurnUndo {
                 [&of.task_id, &device_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )?;
-            Ok(Some((suffix, said, folders)))
+            Ok(Some((suffix, read, folders)))
         });
         let Some((suffix, said, standing)) = read.await? else {
             return Err(refused(UndoRefusedWhy::Unread));
@@ -360,20 +372,14 @@ impl TurnUndo {
             return Err(refused(UndoRefusedWhy::Changed));
         }
         let plans = self.plans(&envelope.command_id, folders).await?;
-        let message = |said: &String| kept::<GivenBack>("a message to give back", said);
-        let messages: Vec<GivenBack> = said.iter().map(message).collect::<Result<_, _>>()?;
-        let texts: Vec<&str> = messages.iter().map(|said| said.text.as_str()).collect();
+        said?;
         let files: usize = plans.iter().map(|plan| plan.paths.len()).sum();
         let undoing = Undoing {
             envelope: envelope.clone(),
             item_id: item_id.to_owned(),
             from: suffix.from,
             deliveries: suffix.deliveries.into_iter().map(|(id, _)| id).collect(),
-            gives: Undone {
-                prompt: texts.join("\n\n"),
-                restored: i64::try_from(files).unwrap_or(i64::MAX),
-                messages,
-            },
+            restored: i64::try_from(files).unwrap_or(i64::MAX),
             target,
         };
         self.prepare(&undoing, to_keep("an undo's plans", &plans)?)

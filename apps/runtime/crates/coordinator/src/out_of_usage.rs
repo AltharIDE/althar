@@ -15,6 +15,7 @@ use althar_rt_place::agents::accounts::limits::words::{Now, Taker, Then, Waits, 
 use althar_rt_place::agents::accounts::limits::{Choice, Limits, Out, Pick, Ranking, Takeover};
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_sessions::input::waiting::stopped;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
 use althar_rt_sessions::sessions::{Asked, Sessions};
@@ -50,12 +51,13 @@ struct RanOut {
     agent_id: String,
     account_id: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
 }
 
 fn ran_out(connection: &Connection, turn_id: &str) -> Result<Option<RanOut>, ReadError> {
     first(
         connection,
-        "SELECT t.project_id, s.id, s.agent_id, s.account_id, s.model FROM turn_deliveries d
+        "SELECT t.project_id, s.id, s.agent_id, s.account_id, s.model, s.effort FROM turn_deliveries d
         JOIN threads t ON t.id = d.thread_id AND t.kind = 'coordinator'
         JOIN provider_sessions s ON s.id = d.provider_session_id
         WHERE d.id = ?1",
@@ -67,12 +69,14 @@ fn ran_out(connection: &Connection, turn_id: &str) -> Result<Option<RanOut>, Rea
                 agent_id: row.get(2)?,
                 account_id: row.get(3)?,
                 model: row.get(4)?,
+                effort: row.get(5)?,
             })
         },
     )
 }
 
-/// What a coordinator that ran out still has to read: its thread's last turn reached the limit, and nobody stopped it since.
+/// What a coordinator that ran out still has to read: its thread's last turn reached the limit, and nobody stopped it since, nor
+/// the one that was to take it over as it started.
 #[derive(Clone, Debug)]
 struct Waiting {
     thread_id: String,
@@ -82,8 +86,8 @@ struct Waiting {
 }
 
 fn waiting(connection: &Connection) -> Result<Vec<Waiting>, ReadError> {
-    rows(
-        connection,
+    let stopped = stopped("0");
+    let waits = format!(
         "SELECT t.id, d.id, s.agent_id, s.account_id FROM threads t
         JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
         JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id ORDER BY requested_at DESC, rowid DESC LIMIT 1)
@@ -94,20 +98,20 @@ fn waiting(connection: &Connection) -> Result<Vec<Waiting>, ReadError> {
               AND f.aggregate_id = (SELECT latest.id FROM provider_sessions latest WHERE latest.thread_id = t.id
                 ORDER BY (SELECT max(owner.sequence) FROM record_events owner WHERE owner.aggregate_type = 'provider_session' AND owner.aggregate_id = latest.id) DESC,
                   latest.started_at DESC, latest.rowid DESC LIMIT 1)
-              AND f.type = 'provider_session.stop_requested' AND json_extract(f.payload, '$.state') = 'completed'
-              AND json_extract(f.payload, '$.reason') IN ('stopped', 'settled'))
-          AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state IN ('queued', 'noted'))
-        ORDER BY t.rowid",
-        [],
-        |row| {
-            Ok(Waiting {
-                thread_id: row.get(0)?,
-                turn_id: row.get(1)?,
-                agent_id: row.get(2)?,
-                account_id: row.get(3)?,
-            })
-        },
-    )
+              AND ((f.type = 'provider_session.stop_requested' AND json_extract(f.payload, '$.state') = 'completed'
+                  AND json_extract(f.payload, '$.reason') IN ('stopped', 'settled'))
+                OR (f.type = 'provider_session.failed' AND json_extract(f.payload, '$.stopped') = 1)))
+          AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state IN ('queued', 'noted') AND NOT {stopped})
+        ORDER BY t.rowid"
+    );
+    rows(connection, &waits, [], |row| {
+        Ok(Waiting {
+            thread_id: row.get(0)?,
+            turn_id: row.get(1)?,
+            agent_id: row.get(2)?,
+            account_id: row.get(3)?,
+        })
+    })
 }
 
 /// The coordinators' sessions that were started standing in for another lead, with their threads.
@@ -304,12 +308,15 @@ impl OutOfUsage {
                     resets_at.as_deref(),
                     Then::Takes(taker),
                 );
+                // The same model on another account goes on at the effort picked for it, which another agent's may not have.
+                let same = next.agent_id == agent_id && next.model == model;
+                let effort = ran.effort.clone().filter(|_| same);
                 let switched = self.parts.sessions.switch_agent(Switch {
                     asked: Asked {
                         thread_id: thread_id.to_owned(),
                         agent_id: next.agent_id,
                         model: next.model,
-                        effort: None,
+                        effort,
                         account_id: Some(next.account_id),
                     },
                     only_from: Some(ran.session_id.clone()),

@@ -132,12 +132,18 @@ impl Chosen {
 }
 
 impl Core {
-    /// Whether an idle compaction is due: its context is full, nothing else is under way, and it has rested long enough.
-    pub(in crate::sessions) fn idle_due(&self, running: &Running) -> bool {
+    /// Whether its agent is to compact its context as it rests: it is full, and nothing else is under way.
+    pub(in crate::sessions) fn is_to_compact(&self, running: &Running) -> bool {
         let now = running.now();
         let compacts = running.agent.strategy.compacts;
         can_compact_while_idle(&running.thread, &now.context, compacts, now.occupied())
-            && idle_long_enough(now.last, self.now(), self.times.compaction_idle)
+    }
+
+    /// Whether an idle compaction is due: it is to compact, and has rested long enough.
+    pub(in crate::sessions) fn idle_due(&self, running: &Running) -> bool {
+        let last = running.now().last;
+        self.is_to_compact(running)
+            && idle_long_enough(last, self.now(), self.times.compaction_idle)
     }
 
     /// Whether an idle compaction can start: due, with nothing said and no goal to go on with.

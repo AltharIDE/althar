@@ -158,6 +158,10 @@ impl Core {
     pub(super) async fn burst_over(self: &Arc<Self>, thread_id: &str) {
         let running = self.on(thread_id);
         let Some(running) = running.filter(|running| !running.now().stopping) else {
+            // Let go of as it rested, it starts again on what was said.
+            if self.is_retired(thread_id) {
+                self.wakes_again(thread_id);
+            }
             return;
         };
         let thread = thread_id.to_owned();

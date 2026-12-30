@@ -78,6 +78,8 @@ struct Before {
     on: Option<Arc<Running>>,
     /// Whether it was being handed over already, and what of it is, once it is being replaced.
     handing: Option<(bool, Arc<Handing>)>,
+    /// What the person said with the switch, once it waits in the thread: its project's id, and its own.
+    said: Option<(String, String)>,
 }
 
 /// What a session is told it takes over from, and the thread says of it.
@@ -154,6 +156,13 @@ impl Core {
                     && !error.is_quit()
                 {
                     self.never_started.record(unstarted, error);
+                }
+                // Its answer gives the words back to who said them, to say again: waiting here too, they would go twice. One
+                // Althar's own quitting cut short has no answer, and they wait for the next launch.
+                if let Some((project_id, input_id)) = before.said.take()
+                    && !error.is_quit()
+                {
+                    self.unsay(&project_id, &input_id).await;
                 }
                 self.carries_on(&starts, before).await;
             }
@@ -282,7 +291,7 @@ impl Core {
         };
         *made = Some(connecting.unstarted());
         let connected = self.connect(&connecting, &call).await?;
-        let taking = self.replaces(&connected, from.as_ref(), switch, &call);
+        let taking = self.replaces(&connected, from.as_ref(), switch, &call, &mut before.said);
         let taking = match taking.await {
             Ok(taking) => Taking {
                 handing: Some(handing),
@@ -308,6 +317,7 @@ impl Core {
         from: Option<&From>,
         switch: &Switch,
         call: &StartCall,
+        said: &mut Option<(String, String)>,
     ) -> Result<Taking, SessionError> {
         let connecting = &connected.connecting;
         let agent_id = connecting.agent.id.as_str();
@@ -320,7 +330,9 @@ impl Core {
         }
         self.say_switched(connected, from, switch).await?;
         if let Some(message) = &switch.message {
-            self.send(message.clone()).await?;
+            let project_id = connecting.thread().project_id().to_owned();
+            let accepted = self.send(message.clone()).await?;
+            *said = Some((project_id, accepted.input_id));
         }
         let why = Why::Takeover {
             from: from.map(|from| from.on.agent.name.clone()),

@@ -272,6 +272,38 @@ describe('a lead stopped as its brief is written', () => {
     }).pipe(Effect.scoped, Effect.provide(runtime()))
   })
 
+  // Its answer gives the words back to who said them: waiting in the thread too, they would go twice.
+  it.live('takes back what was said with a switch that fails, which goes once as it is said again', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const {
+        task: { threadId },
+      } = yield* task('Hold its takeover brief')
+      yield* sessions.start({ threadId, agentId: 'codex' })
+      yield* answered(threadId, 1)
+      const body = 'Take it from here.'
+      const switched = Effect.flatMap(Runtime.envelope('thread.send', { threadId, body }), (envelope) =>
+        sessions.switchAgent({ threadId, agentId: 'claude-code', message: { envelope, body } }),
+      )
+      yield* Effect.gen(function* () {
+        const reached = yield* holdBrief
+        const switching = yield* Effect.forkChild(switched)
+        yield* reached
+        yield* sessions.stop(threadId)
+        assertStopped(yield* Fiber.await(switching))
+      }).pipe(Effect.scoped)
+      const waits = Effect.map(sql<{ state: string }>`SELECT state FROM user_inputs WHERE body = ${body} ORDER BY sequence`, (rows) =>
+        rows.map(({ state }) => state),
+      )
+      assert.deepStrictEqual(yield* waits, ['withdrawn'])
+      yield* switched
+      yield* answered(threadId, 2)
+      assert.deepStrictEqual(yield* waits, ['withdrawn', 'delivered'])
+      assert.lengthOf((yield* prompts(threadId))[1]?.prompt.split(body) ?? [], 2)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('stops the old lead while its handover brief is pending, without starting a replacement', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions

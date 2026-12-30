@@ -14,6 +14,7 @@ mod devices;
 pub mod errors;
 mod folders;
 mod git_words;
+mod goals;
 mod held;
 mod home;
 mod keeps;
