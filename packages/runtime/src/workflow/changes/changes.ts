@@ -1968,6 +1968,7 @@ export class Changes extends Context.Service<
         overtaken,
         publish,
         takeUpIn,
+        wakeNow,
       })
 
       return Changes.of({

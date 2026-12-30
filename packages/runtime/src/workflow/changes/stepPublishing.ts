@@ -51,6 +51,7 @@ export interface StepPublishingDependencies {
   readonly overtaken: Shipping['overtaken']
   readonly publish: (input: PublishInput) => Effect.Effect<Published, unknown, Store>
   readonly takeUpIn: (taskId: string) => Effect.Effect<unknown, unknown, Store>
+  readonly wakeNow: (taskId: string | null) => void
 }
 
 interface Row {
@@ -61,7 +62,7 @@ interface Row {
 }
 
 export const makeStepPublishing = (dependencies: StepPublishingDependencies) => {
-  const { aheadOf, asCredited, behindAny, holdAfterTurn, instance, openFrom, overtaken, publish, takeUpIn } = dependencies
+  const { aheadOf, asCredited, behindAny, holdAfterTurn, instance, openFrom, overtaken, publish, takeUpIn, wakeNow } = dependencies
 
   const rowsOf = (taskId: string) =>
     Effect.gen(function* () {
@@ -144,18 +145,26 @@ export const makeStepPublishing = (dependencies: StepPublishingDependencies) => 
       yield* holdAfterTurn(taskId, from)
     })
 
-  /** Publishes it, at the step's attempt. What it is given is locked for its task. */
-  const publishStep = (input: PublishInput, attemptId: string) =>
-    Effect.gen(function* () {
+  /**
+   * Publishes it, at the step's attempt. What it is given is locked for its task. What it opened is asked about once its run
+   * says so (`publishes`, workflow/runs/runs.ts), or at once where the rest failed, as one of several repositories.
+   */
+  const publishStep = (input: PublishInput, attemptId: string) => {
+    let one = false
+    const opened = () => {
+      one = true
+    }
+    return Effect.gen(function* () {
       yield* takeUpIn(input.taskId)
       const before = yield* sentBefore(input.runId)
       const heads = yield* headsOf(input.taskId, before?.heads)
       yield* change('node_attempts', attemptId, { input: JSON.stringify({ heads }) })
-      const published = yield* publish({ ...input, upTo: { attemptId, heads } })
+      const published = yield* publish({ ...input, upTo: { attemptId, heads, opened } })
       // Committed since an earlier try, it is held for Ship before anything else can send it.
       if (before !== undefined) yield* holdPastStep(input.taskId, input.runId)
       return published
-    })
+    }).pipe(Effect.tapCause(() => Effect.sync(() => one && wakeNow(input.taskId))))
+  }
 
   return { holdPastStep, keepSends, publishStep }
 }
