@@ -50,6 +50,19 @@ const held: ReadonlyArray<Step> = [
   { call: 'RenameTask', with: { taskId: '$task.id', title: 'Round every amount' } },
 ]
 
+/** Held as while another agent takes it over: its hold says no why. */
+const handedOver: ReadonlyArray<Step> = [
+  {
+    beside: [
+      {
+        last: 'node_attempts',
+        set: { hold_reason: 'usage_limit', output: { heldFor: 'claude-code', until: RESETS, account: null, model: 'small' } },
+      },
+    ],
+  },
+  { call: 'RenameTask', with: { taskId: '$task.id', title: 'Round every amount' } },
+]
+
 /** The lead has no agent to start on, and its call says a limit stopped it, which is over at a time. */
 const stoppedByLimit: ReadonlyArray<Step> = [
   ...waiting,
@@ -120,6 +133,25 @@ export const holds: ReadonlyArray<Scenario> = [
         with: { attentionId: '$shown.attention.0.id', answer: { kind: 'retry', agentId: 'claude-code' } },
         during: true,
       },
+      works,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step held as another agent takes it over waits for its time, though the agent it was on is turned off',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...waiting,
+      ...handedOver,
+      turned('claude-code', true),
+      { online: true },
+      ...looked,
+      minutes(10),
+      ...looked,
+      minutes(15),
       works,
       ...looked,
     ],
