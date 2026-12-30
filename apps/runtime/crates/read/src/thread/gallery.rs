@@ -150,12 +150,12 @@ impl Edit {
         }
     }
 
-    /// Why the evidence a report keeps can't go with it: two pictures of one view, or a view it takes away too.
-    pub fn clashes(&self, evidence: &Json) -> Option<String> {
-        let evidence = evidence_of(Some(&parse(&evidence.text())));
-        let pictured = evidence.iter().filter(|piece| !piece["picture"].is_null());
+    /// Why the pictures handed with a report, by what names their views, can't go with it: two of one view, or of a view it
+    /// takes away too.
+    pub fn clashes(&self, pictures: &[Json]) -> Option<String> {
         let mut views: Vec<String> = Vec::new();
-        for view in pictured.filter_map(view_key) {
+        let named = pictures.iter().map(|piece| parse(&piece.text()));
+        for view in named.filter_map(|piece| view_key(&piece)) {
             if views.contains(&view) {
                 return Some(format!(
                     "Two images name the same view “{view}”. Give each state a distinct view ID, or submit one image for it."

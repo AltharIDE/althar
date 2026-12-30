@@ -18,6 +18,7 @@ use super::quiet::{Back, Why, back_where_it_was, round_of};
 use super::record::Run;
 use super::service::{Inner, Runs};
 use super::steps::is_open;
+use super::stuck_info::StepKind;
 
 /// What a tool is told of a task whose lead is still at work.
 const AT_WORK: &str = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
@@ -135,16 +136,19 @@ impl Inner {
         }
     }
 
-    /// The step given up as `actor` said. A round of work after the plan leaves the task where it was before it (ADR-034), what
+    /// The step given up as `actor` said. A round of work after the plan, given up while it is worked on, leaves the task where it was before it (ADR-034), what
     /// it committed staying; else its run is given up with it, and its task waits on the person.
     pub(super) async fn gives_up(
         &self,
         run: &Run,
         attempt: Option<&str>,
-        actor: &str,
+        (step, actor): (StepKind, &str),
     ) -> Result<(), ActError> {
         let of = run.clone();
-        let round = self.read(move |connection| round_start(connection, &of));
+        let round = self.read(move |connection| match step {
+            StepKind::Implement => round_start(connection, &of),
+            _ => Ok(None),
+        });
         let round = match round.await? {
             None => None,
             Some((back, start)) => {

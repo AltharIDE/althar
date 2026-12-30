@@ -289,7 +289,7 @@ impl Inner {
         }
         if gives_up {
             let actor = &carrying.envelope.actor_id;
-            return Ok(self.gives_up(run, attempt_id, actor).await?);
+            return Ok(self.gives_up(run, attempt_id, (step, actor)).await?);
         }
         // Not where it reported as it was handed on: the agent that reported stays its lead, and isn't told to carry on with
         // what it finished.
