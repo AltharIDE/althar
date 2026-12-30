@@ -300,8 +300,40 @@ pub(crate) fn worker_path() -> OsString {
         .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
+/// The variables whoever runs the worker opts its agents out of telemetry by: `DO_NOT_TRACK`, and each agent's own, as
+/// their registry names them (`TELEMETRY_VARIABLES`, which `apps/host`'s tests hold this to). Set for the worker, they
+/// reach all it runs. A launch turns telemetry off over them, so one set to no turns nothing on.
+pub(crate) const OPT_OUTS: &[&str] = &[
+    "DO_NOT_TRACK",
+    "DISABLE_TELEMETRY",
+    "DISABLE_ERROR_REPORTING",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "DISABLE_FEEDBACK_COMMAND",
+    "DISABLE_BUG_COMMAND",
+    "COPILOT_TELEMETRY_DISABLED",
+    "JUNIE_SHARE_ANONYMOUS_STATISTICS",
+    "GROK_TELEMETRY_ENABLED",
+    "GROK_TELEMETRY_TRACE_UPLOAD",
+    "GROK_ERROR_REPORTING",
+    "KIMI_DISABLE_TELEMETRY",
+    "VIBE_ENABLE_TELEMETRY",
+    "QWEN_USAGE_STATISTICS_ENABLED",
+    "QWEN_TELEMETRY_ENABLED",
+];
+
+/// Those of them set here, for a unit, which systemd starts with none of its starter's environment.
+pub(crate) fn opt_outs() -> impl Iterator<Item = (&'static str, String)> {
+    OPT_OUTS
+        .iter()
+        .filter_map(|name| Some((*name, env::var(name).ok()?)))
+}
+
 pub(crate) fn worker_environment(command: &mut Command) -> &mut Command {
-    command.env_clear().env("PATH", worker_path());
+    command
+        .env_clear()
+        .env("PATH", worker_path())
+        .envs(opt_outs());
     // A unit in a task's folder is given the folder's Compose stack (`AgentUnit::open_with`), for all it runs.
     for name in [
         "HOME",
@@ -690,6 +722,43 @@ pub(crate) fn passed(result: &AgentWorkspaceSetupResult) -> bool {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[tokio::test]
+    async fn what_opts_the_worker_out_of_telemetry_reaches_all_it_runs() -> io::Result<()> {
+        // The variables are a process's own, so this runs in one that has them.
+        const ALONE: &str = "ALTHAR_TEST_OPT_OUTS_ALONE";
+        if env::var_os(ALONE).is_none() {
+            let name =
+                "agent_setup::tests::what_opts_the_worker_out_of_telemetry_reaches_all_it_runs";
+            let run = Command::new(env::current_exe()?)
+                .args([name, "--exact"])
+                .env(ALONE, "1")
+                .env("DO_NOT_TRACK", "1")
+                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+                .output()
+                .await?;
+            let output = String::from_utf8_lossy(&run.stdout);
+            assert!(
+                run.status.success() && output.contains("1 passed"),
+                "{output}{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            return Ok(());
+        }
+        // Said to a unit it starts, which has none of its environment, and to all that unit runs.
+        let set: Vec<_> = opt_outs().map(|(name, _)| name).collect();
+        assert!(set.contains(&"DO_NOT_TRACK"));
+        assert!(set.contains(&"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"));
+        let run = worker_environment(&mut Command::new("/usr/bin/env"))
+            .output()
+            .await?;
+        let given = String::from_utf8_lossy(&run.stdout);
+        assert!(given.contains("DO_NOT_TRACK=1\n"));
+        assert!(given.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n"));
+        // Nothing else of its own goes along.
+        assert!(!given.contains(ALONE));
+        Ok(())
+    }
 
     #[test]
     fn a_task_s_folder_is_set_up_only_by_a_setup_that_ran_there_to_its_end_and_passed()

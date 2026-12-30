@@ -42,7 +42,7 @@ test('keeps the agents’ telemetry off until the person turns it on, and names 
     await expect(sends).toHaveAttribute('aria-checked', 'false')
     await expect(settings.getByText(/Althar can’t turn it off/)).toHaveCount(0)
 
-    // An agent of the person's own, by its command: once it is checked it may work, and it is named.
+    // An agent of the person's own, by its command: named once it is saved, before its check first starts it.
     await settings.getByRole('button', { name: 'Add command' }).click()
     const form = page.getByRole('dialog')
     await form.getByLabel('Name', { exact: true }).fill('Kestrel Agent')
@@ -52,7 +52,11 @@ test('keeps the agents’ telemetry off until the person turns it on, and names 
     await form.getByLabel('Mode for reading').fill('read')
     await form.getByRole('button', { name: 'Save connection' }).click()
     await expect(form).toHaveCount(0)
-    await settings.getByRole('button', { name: 'Check compatibility' }).click()
+    const check = settings.getByRole('button', { name: 'Check compatibility' })
+    await expect(check).toBeVisible()
+    await expect(settings.getByText('Althar can’t turn it off for Kestrel Agent.')).toBeVisible()
+    await shoot('unchecked')
+    await check.click()
     await expect(settings.getByText(/^Available for work/)).toBeVisible()
     await expect(settings.getByText('Althar can’t turn it off for Kestrel Agent.')).toBeVisible()
     await shoot('off')

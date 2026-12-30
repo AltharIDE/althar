@@ -54,7 +54,7 @@ export const agents = {
   agentTelemetry: {
     title: 'Telemetry',
     send: 'Let agents send usage data to their makers',
-    note: 'Error reports and surveys too. Counts from each agent’s next start.',
+    note: 'Error reports and surveys too. Counts from each agent’s next start. Agents on workers and in Althar’s own checks never send it.',
     /** Why it is off, whatever was chosen. */
     doNotTrack: 'Off while DO_NOT_TRACK is set.',
     /** The agents here Althar knows no way to turn it off for. */

@@ -1750,6 +1750,25 @@ describe('settings, through the API', () => {
         const { client } = yield* connected({ agents })
         const read = Effect.map(client.GetSettings({}), (settings) => settings.agentTelemetry)
         assert.deepStrictEqual(yield* read, { on: false, held: false, noKnownWay: ['Unstopped'] })
+        // One the person connected is named as soon as it is saved: checking its compatibility starts it, passed or not.
+        const connection = {
+          id: 'acp-example',
+          name: 'Example',
+          command: 'althar-no-such-agent',
+          args: [],
+          mode: null,
+          readerMode: null,
+          modeOption: 'mode',
+          modelOption: 'model',
+          effortOption: null,
+          held: {},
+          registryId: null,
+          registryVersion: null,
+        }
+        yield* client.SaveAcpConnection({ commandId: commandId(), connection })
+        assert.deepStrictEqual((yield* read)?.noKnownWay, ['Unstopped', 'Example'])
+        yield* client.SaveAcpConnection({ commandId: commandId(), connection: { ...connection, registryId: 'goose' } })
+        assert.deepStrictEqual((yield* read)?.noKnownWay, ['Unstopped'])
         yield* client.SetAgentTelemetry({ commandId: commandId(), on: true })
         assert.isTrue((yield* read)?.on)
         yield* client.SetAgentTelemetry({ commandId: commandId(), on: false })

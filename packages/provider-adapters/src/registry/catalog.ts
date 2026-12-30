@@ -220,13 +220,19 @@ export const ACP_PROFILES = [
  */
 const CONNECTED_TELEMETRY: Readonly<Record<string, Telemetry>> = {
   goose: offByEnvironment({ GOOSE_TELEMETRY_OFF: '1' }),
-  'pi-acp': offByEnvironment({ PI_TELEMETRY: '0' }, { since: 'before 1.7.0, which took its reporting out' }),
+  // Since 1.7.0 it has no reporting to turn off.
+  'pi-acp': offByEnvironment({ PI_TELEMETRY: '0' }),
   cline: offByEnvironment({ CLINE_TELEMETRY_DISABLED: '1' }),
   kilo: offByEnvironment({ KILO_TELEMETRY_LEVEL: 'off' }),
   mastracode: offByEnvironment({ MASTRA_TELEMETRY_DISABLED: '1' }),
   letta: offByEnvironment({ LETTA_CODE_TELEM: '0' }),
-  hermes: { kind: 'none_sent', how: 'its sending is off until its own config turns it on' },
+  // `telemetry.shared_metrics` in its config.yaml, off as it comes: nothing in a launch overrides one the person turned on.
+  hermes: { kind: 'no_known_way', how: 'its shared metrics go where its own config turns them on, and only that turns them off' },
 }
+
+/** How the telemetry of an agent the person connected is turned off, by the registry it came from; one of their own has no known way. */
+export const connectedTelemetry = (registryId: string | null): Telemetry =>
+  CONNECTED_TELEMETRY[registryId ?? ''] ?? { kind: 'no_known_way', how: 'an agent the person connected' }
 
 /** External agents get no implicit permission grants, extra accounts, or permission-judge role. */
 export const externalDefinition = (connection: AcpConnection, sends?: () => boolean): AgentDefinition => {
@@ -263,7 +269,7 @@ export const externalDefinition = (connection: AcpConnection, sends?: () => bool
     ],
     strategy: {
       ...PLAIN_STRATEGY,
-      telemetry: CONNECTED_TELEMETRY[connection.registryId ?? ''] ?? { kind: 'no_known_way', how: 'an agent the person connected' },
+      telemetry: connectedTelemetry(connection.registryId),
     },
   }
   return quietly(definition, sends)

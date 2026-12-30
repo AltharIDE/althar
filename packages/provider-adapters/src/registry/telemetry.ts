@@ -18,8 +18,10 @@ import type { AgentDefinition, LaunchSpec } from './registry'
 export type Telemetry =
   | {
       readonly kind: 'switched'
-      /** What turns it off, and since which of its versions where not always, for a person who reads the registry. */
+      /** What turns it off, for a person who reads the registry. */
       readonly how: string
+      /** The first of its versions that heeds that, where an older one the person may still have doesn't: that one is named as `no_known_way` is. */
+      readonly since?: string
       /** One of its launches, with it turned off. */
       readonly off: (spec: LaunchSpec) => LaunchSpec
       /** Its own variables a person opts out by: passed on where Althar was started with one, as an agent's environment is a list. */
@@ -35,9 +37,11 @@ export type Telemetry =
 /** The variable any program may read as the person asking not to be tracked (consoledonottrack.com). */
 export const DO_NOT_TRACK = 'DO_NOT_TRACK'
 
+/** Whether a variable that opts out says so, rather than being set to no. */
+const saysYes = (value: string | undefined): boolean => !['', '0', 'false', 'no', 'off'].includes((value ?? '').trim().toLowerCase())
+
 /** Whether the person asked, where Althar was started, not to be tracked: nothing in Settings turns telemetry on over it. */
-export const asksNotToBeTracked = (env: Readonly<Record<string, string | undefined>> = process.env): boolean =>
-  !['', '0', 'false', 'no', 'off'].includes((env[DO_NOT_TRACK] ?? '').trim().toLowerCase())
+export const asksNotToBeTracked = (env: Readonly<Record<string, string | undefined>> = process.env): boolean => saysYes(env[DO_NOT_TRACK])
 
 /** Telemetry turned off by variables of the agent's own, over whatever its launch or the person's shell says; `also`, other opt-outs it reads. */
 export const offByEnvironment = (
@@ -51,7 +55,8 @@ export const offByEnvironment = (
   kind: 'switched',
   how: `${Object.entries(env)
     .map(([name, value]) => `${name}=${value}`)
-    .join(', ')}${more.since === undefined ? '' : ` (${more.since})`}`,
+    .join(', ')}`,
+  ...(more.since === undefined ? {} : { since: more.since }),
   off: (spec) => ({ ...spec, env: { ...spec.env, ...env } }),
   optOuts: [...Object.keys(env), ...(more.also ?? [])],
   ...(more.kept === undefined ? {} : { kept: more.kept }),
@@ -92,7 +97,8 @@ const CLAUDE_OFF = { DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', CLAUD
  * its variable. Not `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which stops
  * more than those. The coordinator and a review's lead load no settings
  * file, so an opt-out in the person's own (`env` in `settings.json`) is read
- * for them here, and nothing else of that file.
+ * for them here, and nothing else of that file: one set to no is left out, so
+ * it never undoes the opt-out of the shell Althar was started from.
  */
 export const claudeTelemetry: Telemetry = offByEnvironment(CLAUDE_OFF, {
   also: CLAUDE_WIDER,
@@ -104,7 +110,7 @@ export const claudeTelemetry: Telemetry = offByEnvironment(CLAUDE_OFF, {
       return Object.fromEntries(
         [DO_NOT_TRACK, ...Object.keys(CLAUDE_OFF), ...CLAUDE_WIDER].flatMap((name) => {
           const value = settings?.env?.[name]
-          return typeof value === 'string' && value !== '' ? [[name, value] as const] : []
+          return typeof value === 'string' && saysYes(value) ? [[name, value] as const] : []
         }),
       )
     } catch {
@@ -112,6 +118,19 @@ export const claudeTelemetry: Telemetry = offByEnvironment(CLAUDE_OFF, {
     }
   },
 })
+
+/**
+ * Whether Althar can turn it off in the version here: not where it knows no way, nor in one from before the agent heeded
+ * it, nor where that agent didn't say its version (null). Settings names those it can't.
+ */
+export const canTurnOff = (telemetry: Telemetry, version: string | null): boolean => {
+  if (telemetry.kind !== 'switched') return telemetry.kind === 'none_sent'
+  if (telemetry.since === undefined) return true
+  if (version === null) return false
+  const [here, first] = [version, telemetry.since].map((one) => one.split('.').map(Number)) as [Array<number>, Array<number>]
+  const at = first.findIndex((part, index) => (here[index] ?? 0) !== part)
+  return at < 0 || (here[at] ?? 0) > (first[at] ?? 0)
+}
 
 /** Turned off, by its strategy; for an agent with no known way, asked not to track, which it may not heed. */
 export const withoutTelemetry = (telemetry: Telemetry, spec: LaunchSpec): LaunchSpec =>

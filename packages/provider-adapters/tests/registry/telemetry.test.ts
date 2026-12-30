@@ -15,7 +15,7 @@ import {
   type LaunchSpec,
   TELEMETRY_VARIABLES,
 } from '../../src/registry/registry'
-import { asksNotToBeTracked, DO_NOT_TRACK } from '../../src/registry/telemetry'
+import { asksNotToBeTracked, canTurnOff, DO_NOT_TRACK } from '../../src/registry/telemetry'
 
 /*
  * Every agent's telemetry, at every way its entry starts it (docs/decisions/agents.md, "Agents' telemetry"): off unless
@@ -148,8 +148,21 @@ describe('the telemetry of each agent', () => {
     assert.strictEqual(how['goose'], 'switched')
     assert.strictEqual(how['cline'], 'switched')
     assert.strictEqual(how['an-agent-of-tomorrow'], 'no_known_way')
+    // It sends where its own config says so, which nothing in its launch overrides.
+    assert.strictEqual(how['hermes'], 'no_known_way')
     assert.deepInclude(connected('goose').launch('node').env, { GOOSE_TELEMETRY_OFF: '1' })
     assert.deepInclude(connected(null).launch('node').env, { [DO_NOT_TRACK]: '1' })
+  })
+})
+
+describe('an agent from before it heeded what turns its telemetry off', () => {
+  it('is one Althar can’t turn it off for, as one that doesn’t say its version is', () => {
+    const { telemetry } = agents.copilot.strategy
+    for (const version of ['1.0.115', '1.0.129', '1.1.0', '1.1', '2.0.0']) assert.isTrue(canTurnOff(telemetry, version), version)
+    for (const version of [null, '1.0.114', '1.0.99', '1.0', '0.9.200']) assert.isFalse(canTurnOff(telemetry, version), String(version))
+    assert.isTrue(canTurnOff(agents.codex.strategy.telemetry, null))
+    assert.isTrue(canTurnOff(agents.opencode.strategy.telemetry, null))
+    assert.isFalse(canTurnOff(agents.antigravity.strategy.telemetry, '9.0.0'))
   })
 })
 
@@ -188,6 +201,10 @@ describe('Claude Code’s opt-outs in the person’s settings file', () => {
       DISABLE_TELEMETRY: '1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     })
+    // One set to no there is no opt-out, and is never handed on over the shell's.
+    const no = { DISABLE_TELEMETRY: '0', DISABLE_ERROR_REPORTING: 'false', [DO_NOT_TRACK]: '' }
+    writeFileSync(join(homeDir, '.claude', 'settings.json'), JSON.stringify({ env: no }))
+    assert.deepStrictEqual(telemetry.kept?.({ env: {}, homeDir }), {})
     // Another home's file is its own.
     assert.deepStrictEqual(telemetry.kept?.({ env: { CLAUDE_CONFIG_DIR: join(homeDir, 'other') }, homeDir }), {})
   })

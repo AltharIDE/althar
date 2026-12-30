@@ -1865,8 +1865,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     // tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
     strategy: {
       compacts: false,
-      // Its own help (1.0.129): the variable is read since 1.0.115. Not COPILOT_OFFLINE, which signs it out of GitHub too.
-      telemetry: offByEnvironment({ COPILOT_TELEMETRY_DISABLED: 'true' }, { since: 'since 1.0.115' }),
+      // Its own help (1.0.129): the variable is read since 1.0.115. Its flag for it, --disable-client-telemetry, came in
+      // 1.0.100, and a copy from before that has neither. Not COPILOT_OFFLINE, which signs it out of GitHub too.
+      telemetry: offByEnvironment({ COPILOT_TELEMETRY_DISABLED: 'true' }, { since: '1.0.115' }),
       usage: 'channel',
       usageWhileWorking: true,
       signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' },

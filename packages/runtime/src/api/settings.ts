@@ -1,12 +1,14 @@
 import { type ApiHandlers, codedError, INSTRUCTIONS_LENGTH } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { Effect } from 'effect'
+import { canTurnOff, connectedTelemetry } from '@althar/provider-adapters'
+import { Effect, Option } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../workflow/tasks/automations'
 import { Installs, isInstalled } from '../agents/installs/installs'
+import { AgentCatalog } from '../agents/installs/agentCatalog'
 import { AgentTelemetry } from '../store/instance/agentTelemetry'
 import { Agents } from '../store/instance/config'
 import { Changes } from '../workflow/changes/changes'
@@ -66,6 +68,32 @@ export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiK
     const telemetry = yield* AgentTelemetry
     const agents = yield* Agents
     const installs = yield* Installs
+    const catalog = yield* AgentCatalog
+    /**
+     * The agents here Althar can't turn telemetry off for, by name: a copy too old to heed it among them, or one that
+     * doesn't say its version in time, and each connection the person saved, before its check first starts it.
+     */
+    const unstopped = Effect.gen(function* () {
+      const { connections } = yield* catalog.read()
+      const saved = new Set<string>(connections.map(({ connection }) => connection.id))
+      const here = agents.list.map(({ definition }) => definition).filter((one) => !saved.has(one.id) && isInstalled(installs, one))
+      const named = yield* Effect.forEach(
+        here,
+        (one) => {
+          const { telemetry } = one.strategy
+          const version =
+            telemetry.kind === 'switched' && telemetry.since !== undefined
+              ? Effect.map(Effect.timeoutOption(installs.version(one), '2 seconds'), Option.getOrNull)
+              : Effect.succeed(null)
+          return Effect.map(version, (said) => (canTurnOff(telemetry, said) ? [] : [one.name]))
+        },
+        { concurrency: 'unbounded' },
+      )
+      return [
+        ...named.flat(),
+        ...connections.flatMap(({ connection }) => (canTurnOff(connectedTelemetry(connection.registryId), null) ? [] : [connection.name])),
+      ]
+    })
     return {
       GetSettings: () =>
         api(
@@ -87,9 +115,7 @@ export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiK
               agentTelemetry: {
                 on: telemetry.on(),
                 held: telemetry.held,
-                noKnownWay: agents.list.flatMap(({ definition }) =>
-                  definition.strategy.telemetry.kind === 'no_known_way' && isInstalled(installs, definition) ? [definition.name] : [],
-                ),
+                noKnownWay: yield* unstopped,
               },
               agentsAtOnce: {
                 count: atOnce.count,

@@ -213,15 +213,15 @@ Althar turns off the telemetry, error reports and surveys of every agent it runs
 - **Each agent's entry says how its own is turned off** (`strategy.telemetry`, `registry/telemetry.ts` in `@althar/provider-adapters`): by variables, by its config, that it sends none, or that Althar knows no way. The field is required, so an agent added later says which it is. The runtime never asks by an agent's name.
 - **It holds at every start:** sessions in every role, the permission judge, model listings, usage reads, sign-in, sign-out, status and version, and Althar's own setup checks and sync, which keep it off whatever the switch says. The registry's `agents` are the quiet ones; only `agentsSending`, given the person's switch, can start one that sends. The switch is read at each start, so a change counts from each agent's next one.
 - **One switch, not one per agent.** It is one decision, whether the use of these tools is reported to their makers, and a dozen switches would ask it a dozen times. Someone who wants one agent alone to stay quiet has that agent's own opt-out, which always holds.
-- **The person's stricter choice always holds.** `DO_NOT_TRACK` set where Althar starts keeps it off, and the switch says so. Each agent's own opt-out variables are passed on, and those in Claude Code's `settings.json` are read for the sessions that load no settings file. While the switch is off, nothing inherited turns telemetry on.
+- **The person's stricter choice always holds.** `DO_NOT_TRACK` set where Althar starts keeps it off, and the switch says so. Each agent's own opt-out variables are passed on, and those in Claude Code's `settings.json` are read for the sessions that load no settings file. Where the shell and that file disagree, the one that opts out holds. While the switch is off, nothing inherited turns telemetry on.
 - **Turning it on is the person's.** An agent asking for it through `change_settings` loosens a rule: it needs the person's own words in that turn, or waits on a card. A window on another computer can't change it.
-- **On a worker it is always off,** whatever the switch says: the launches a worker keeps are written with it off. A worker set up before this gets them with its next update.
+- **On a worker it is always off,** whatever the switch says: the launches a worker keeps are written with it off, as a worker may be another person's computer and the switch is this one's. What whoever runs the worker sets there, `DO_NOT_TRACK` or an agent's own opt-out, wider ones too, reaches every agent it runs. A worker set up before this gets both with its next update. The switch says that agents on workers and in Althar's own checks never send.
 
 | Agent | How it is turned off |
 | --- | --- |
 | Claude Code | `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` |
 | Codex | `analytics.enabled = false`, as `-c` or in `CODEX_CONFIG` beside what that carries. Codex reads it from its process's config, never a session's, so Althar's patch to `codex-acp` passes it to the app-server as it starts |
-| Copilot CLI | `COPILOT_TELEMETRY_DISABLED`, which it reads since 1.0.115 |
+| Copilot CLI | `COPILOT_TELEMETRY_DISABLED`, which it reads since 1.0.115. An older copy, or one that doesn't say its version, is named in Settings as one Althar can't turn it off for |
 | Junie | `JUNIE_SHARE_ANONYMOUS_STATISTICS=false` |
 | Grok Build | `GROK_TELEMETRY_ENABLED`, `GROK_TELEMETRY_TRACE_UPLOAD`, `GROK_ERROR_REPORTING`, each `false` |
 | Kimi Code | `KIMI_DISABLE_TELEMETRY` |
@@ -230,7 +230,7 @@ Althar turns off the telemetry, error reports and surveys of every agent it runs
 | OpenCode, Copilot in Althar | They send none |
 | Antigravity | No known way |
 
-Of the agents a person connects, Goose, Pi, Cline, Kilo, Mastra Code and Letta have a variable of their own, and Hermes sends none unless its config says. Any other has no known way. Those are given `DO_NOT_TRACK=1`, which they may not heed, and Settings names each that is here rather than imply it is quiet.
+Of the agents a person connects, Goose, Pi, Cline, Kilo, Mastra Code and Letta have a variable of their own. Any other has no known way, Hermes among them: it sends its shared metrics only where its own config says so, and nothing in a launch overrides that. Those are given `DO_NOT_TRACK=1`, which they may not heed, and Settings names each that is here rather than imply it is quiet: one the person connects from when it is saved, before the check that first starts it.
 
 **The narrowest set that does it.** `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `COPILOT_OFFLINE` would stop more than telemetry (updates, feedback the person sends, the sign-in itself), so neither is used for a session. What goes with it all the same: Claude Code also stops fetching its feature flags, so features its maker turns on by flag stay off; Vibe leaves its experiments; Qwen Code stops refreshing its model catalog from models.dev.
 
