@@ -111,6 +111,7 @@ served! {
     answer GetBoard => home::get_board;
     answer GetOlderSettled => home::get_older_settled;
     answer GetThread => threads::get_thread;
+    answer GetCoordinator => threads::get_coordinator;
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;

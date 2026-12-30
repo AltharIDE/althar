@@ -1997,7 +1997,7 @@
       "owed": "Items of every kind, whole or not, are held as a thread's pages show them (apps/runtime/compare/threads.test.ts, over apps/runtime/compare/odd.ts), not case by case."
     },
     "packages/runtime/tests/read/queries/threadPlans.test.ts": {
-      "owed": "A task's thread is held, by apps/runtime/compare/threadPlans.test.ts, over the statements the runtime says it ran: the coordinator's isn't read here yet (R4)."
+      "owed": "A task's thread and the coordinator's are held, by apps/runtime/compare/threadPlans.test.ts, over the statements the runtime says it ran, not by its own case."
     },
     "packages/runtime/tests/read/usage/spending.test.ts": {
       "rust": ["apps/runtime/crates/read/src/thread/spending/vectors.rs"],

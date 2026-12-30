@@ -14,9 +14,13 @@ import { busy } from './seeds'
  */
 
 describe('opening a thread', () => {
-  it.live('finds every row it reads by an index, in a task with a run and a long thread', () =>
+  it.live('finds every row it reads by an index, in a task with a run and a long thread, and in the coordinator', () =>
     Effect.gen(function* () {
-      const { database, worktreeRoot, tasks } = yield* busy({ items: 150, turns: 4, old: 2 })
+      const { database, worktreeRoot, tasks, projects, coordinator } = yield* busy({ items: 150, turns: 4, old: 2 })
+      // Cleared at its second item: what is open before it is looked for too.
+      const cleared = new DatabaseSync(database)
+      cleared.prepare('UPDATE threads SET view_from = 2 WHERE id = ?').run(coordinator)
+      cleared.close()
       const profile = profileOf(database)
       const control = { ALTHAR_TEST_CONTROL: JSON.stringify({ clock: new Date().toISOString(), ids: 'plans' }) }
       const built = cargoBuilt('althar-runtime', '-p', 'althar-runtime', '--features', 'althar-runtime/testing')
@@ -46,19 +50,20 @@ describe('opening a thread', () => {
       })
       yield* statements
       const reads = new Map<string, number>()
-      const [long] = tasks
-      if (long === undefined) return assert.fail('no task')
+      const [[long], [projectId]] = [tasks, projects]
+      if (long === undefined || projectId === undefined) return assert.fail('no task')
       const threads = [
         client.GetThread({ threadId: long.threadId, limit: 0 }),
         client.GetThread({ threadId: long.threadId }),
         client.GetThread({ threadId: long.threadId, limit: 40, before: 100 }),
+        client.GetCoordinator({ projectId }),
       ]
       for (const read of threads) {
         yield* read
         const times = new Map<string, number>()
         for (const text of yield* statements) if (/^\s*(SELECT|WITH)\b/i.test(text)) times.set(text, (times.get(text) ?? 0) + 1)
         // The store is read again with what git answered of it, whole: how often a statement ran is of one such reading.
-        const readings = [...times].find(([text]) => text.includes('conversation_version'))?.[1] ?? assert.fail('no reading')
+        const readings = [...times].find(([text]) => text.includes('conversation_version') || text.includes('SELECT project_id, view_from'))?.[1] ?? assert.fail('no reading')
         for (const [text, count] of times) reads.set(text, Math.max(reads.get(text) ?? 0, Math.ceil(count / readings)))
       }
       // The parts of the read that only a task with a run, and a page with earlier items, reach.
@@ -66,6 +71,7 @@ describe('opening a thread', () => {
       assert.include(texts, 'turn_deliveries')
       assert.include(texts, 'execution_graph_revisions')
       assert.match(texts, /i\.sequence <= \?/)
+      assert.match(texts, /i\.sequence < \?\d+\s[^;]*AND \(\s*\(i\.kind = 'task'/)
 
       const store = new DatabaseSync(database, { readOnly: true })
       const scans = []

@@ -126,11 +126,13 @@ export const keeps: ReadonlyArray<Scenario> = [
       { call: 'ShowEarlier', with: { threadId: '$listed.projects.1.coordinatorThreadId', open: true } },
       { call: 'ClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' }, command: 'cleared' },
       { call: 'ClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' }, command: 'cleared' },
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
       // Another act under the same id.
       { call: 'UndoClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' }, command: 'cleared', refused: true },
       { call: 'ClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' }, as: 'device', refused: true },
       { call: 'ShowEarlier', with: { threadId: '$listed.projects.1.coordinatorThreadId', open: true }, as: 'device' },
       { call: 'ShowEarlier', with: { threadId: '$listed.projects.1.coordinatorThreadId', open: true } },
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
       { call: 'ShowEarlier', with: { threadId: '$listed.projects.1.coordinatorThreadId', open: false }, as: 'actor' },
       { call: 'UndoClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' } },
       { call: 'UndoClearView', with: { threadId: '$listed.projects.1.coordinatorThreadId' } },

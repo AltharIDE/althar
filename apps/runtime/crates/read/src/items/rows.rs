@@ -1,5 +1,6 @@
 //! A thread's items as the store has them, a page at a time (`itemRows`, packages/runtime/src/read/queries/kit.ts).
 
+use althar_rt_store::chat_view::OPEN_ITEM;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{Instance, ReadError};
 use rusqlite::{Connection, Row, ToSql};
@@ -54,6 +55,8 @@ pub struct Where<'a> {
     pub item_id: Option<&'a str>,
     /// Only steps' reports.
     pub reports: bool,
+    /// Only what is still open, which stays in a cleared view.
+    pub open: bool,
     pub limit: i64,
 }
 
@@ -95,6 +98,9 @@ pub fn item_rows(
     }
     if which.reports {
         sql.push_str("          AND i.kind = 'step_result'\n");
+    }
+    if which.open {
+        sql.push_str(&format!("          AND {OPEN_ITEM}\n"));
     }
     sql.push_str("        ORDER BY i.sequence DESC LIMIT ?4");
     let mut items = rows(connection, &sql, params.as_slice(), read)?;
