@@ -134,7 +134,7 @@ fn read_of(
     task: Task,
 ) -> Result<Read, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = Facts::new(connection, reading, now, &reading.asked, true);
     let (task_id, coordinator) = (task.id.as_str(), access.role == Role::Coordinator);
     let (state, description): (String, String) = first(
         connection,

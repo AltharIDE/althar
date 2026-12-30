@@ -2235,6 +2235,11 @@
     "packages/runtime/tests/workflow/conflicts/baseOnly.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/base_only.rs"]
     },
+    "packages/runtime/tests/workflow/conflicts/conflictsUnsent.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/conflicting.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/conflicts.ts"],
+      "owed": "Why a lead isn't asked is held; the lead asked, and what it resolves, come with the round that resolves conflicts (R4)."
+    },
     "packages/runtime/tests/workflow/changes/changeWordVectors.test.ts": {
       "rust": ["apps/runtime/crates/api/src/change_words.rs"],
       "vectors": ["apps/runtime/crates/api/tests/vectors/changeWords.json"]

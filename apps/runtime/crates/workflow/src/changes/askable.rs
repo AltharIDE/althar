@@ -34,8 +34,12 @@ pub(super) enum Askable {
     Checking,
     /// Its lead couldn't resolve it, and nothing moved since.
     Handed,
-    /// The person's, for this; `shown` where its card says so.
-    Why { why: &'static str, shown: bool },
+    /// The person's, for this; `shown` where its card says so, `off` where they turned it off.
+    Why {
+        why: &'static str,
+        shown: bool,
+        off: bool,
+    },
 }
 
 /// How it is asked: as the person's Resolve now, past the rules, a stop and a round handed back; and where what it conflicts with
@@ -149,7 +153,13 @@ impl Listening {
         if task.state != TaskState::Open.as_str() {
             return Ok(Askable::Off);
         }
-        let waits = |why, shown| Ok(Askable::Why { why, shown });
+        let waits = |why, shown| {
+            Ok(Askable::Why {
+                why,
+                shown,
+                off: false,
+            })
+        };
         // Turned off, it is the person's, and its card says why, with Resolve now beside it.
         if !how.force {
             let rules = self.policies.current(&task.project_id).await?.rules;
@@ -158,7 +168,11 @@ impl Listening {
                     Some(false) => OFF_FOR_TASK,
                     _ => OFF_FOR_PROJECT,
                 };
-                return waits(off, true);
+                return Ok(Askable::Why {
+                    why: off,
+                    shown: true,
+                    off: true,
+                });
             }
         }
         let moved = |latest: &Latest, targets: &[String]| {

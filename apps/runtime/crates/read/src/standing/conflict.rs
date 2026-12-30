@@ -2,8 +2,7 @@
 //! changeConflicts.ts): its lead at it, its merge's checks awaited, handed back to the person, about to go to its lead, or
 //! not sent and why.
 //!
-//! What the TypeScript keeps in memory alone of a look at a pull request (that it merged cleanly here, that a lead's work
-//! hasn't come back from its worker, that the person pressed Look again) is of looks nothing here makes yet.
+//! That a lead's work hasn't come back from its worker, which the TypeScript says too, comes with the round it is of.
 
 use std::path::PathBuf;
 
@@ -12,6 +11,7 @@ use althar_rt_store::reads::{first, rows};
 use serde_json::Value;
 
 use super::facts::{Facts, unless_off};
+use super::looked_for::Unsent;
 use crate::json::{parse, text, text_or_none};
 
 /// How a round ended that was under way as Althar stopped, which wasn't its lead's to fail.
@@ -30,6 +30,8 @@ pub enum Conflict {
     Due,
     /// Not asked of its lead, and why.
     Unsent(String),
+    /// Not looked at here for whether it conflicts, and why.
+    Unchecked(String),
 }
 
 struct Round {
@@ -41,7 +43,20 @@ struct Round {
     pushed: bool,
 }
 
+/// While a look the person asked for is under way, what kept the last one from looking, asking or resolving isn't said: it shows
+/// as pressed until that look says.
 pub fn standing(facts: &Facts<'_>, task_id: &str) -> Result<Option<Conflict>, ReadError> {
+    let stands = round_standing(facts, task_id)?;
+    let said_again = |stands: &Conflict| {
+        !matches!(
+            stands,
+            Conflict::Unchecked(_) | Conflict::Unsent(_) | Conflict::HandedBack(_)
+        ) || !facts.looked_for.is_asked(task_id)
+    };
+    Ok(stands.filter(said_again))
+}
+
+fn round_standing(facts: &Facts<'_>, task_id: &str) -> Result<Option<Conflict>, ReadError> {
     let list = |kept: &str| parse(kept).as_array().cloned();
     let round = first(
         facts.connection,
@@ -59,17 +74,24 @@ pub fn standing(facts: &Facts<'_>, task_id: &str) -> Result<Option<Conflict>, Re
             })
         },
     )?;
+    if let Some(round) = round.as_ref().filter(|round| round.state == "resolving") {
+        return Ok(Some(Conflict::Resolving {
+            checks: round.pushed,
+        }));
+    }
+    if let Some(Unsent { why, checked }) = facts.looked_for.unsent(task_id) {
+        let says = if checked {
+            Conflict::Unsent
+        } else {
+            Conflict::Unchecked
+        };
+        return Ok(Some(says(why)));
+    }
     let Some(round) = round else {
         return due(facts, task_id, None, false);
     };
-    match round.state.as_str() {
-        "resolving" => {
-            return Ok(Some(Conflict::Resolving {
-                checks: round.pushed,
-            }));
-        }
-        "checking" => return Ok(Some(Conflict::Checking)),
-        _ => {}
+    if round.state == "checking" {
+        return Ok(Some(Conflict::Checking));
     }
     // One its lead couldn't see through is still the person's while the branches are as the lead left them.
     let still = round.state == "failed" && is_as_left(facts, task_id, &round)?;
@@ -118,26 +140,30 @@ fn is_as_left(facts: &Facts<'_>, task_id: &str, round: &Round) -> Result<bool, R
 }
 
 /// Its open pull request conflicts, as its host last said, and no round is under way or handed back: whether its lead is
-/// about to be asked, or why not, so its card never offers the person a button for it without saying why. Not on a pull
-/// request Althar no longer listens to.
+/// about to be asked, or why not, so its card never offers the person a button for it without saying why. Not where its
+/// branch merged cleanly here as Althar last looked at its head, its host saying it conflicts all the same: nothing goes to
+/// the lead then. Nor on a pull request Althar no longer listens to.
 fn due(
     facts: &Facts<'_>,
     task_id: &str,
     latest: Option<&Round>,
     still: bool,
 ) -> Result<Option<Conflict>, ReadError> {
-    let open: Option<String> = first(
+    let open: Option<(String, String, Option<String>)> = first(
         facts.connection,
-        "SELECT url FROM external_links WHERE task_id = ?1 AND kind = 'change'
+        "SELECT id, url, json_extract(snapshot, '$.headSha') AS head FROM external_links WHERE task_id = ?1 AND kind = 'change'
               AND listening = 1 AND connection_id IS NOT NULL
               AND state = 'open' AND json_extract(snapshot, '$.conflicts') = 1
             ORDER BY created_at DESC LIMIT 1",
         [task_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let Some(url) = open else {
+    let Some((link_id, url, head)) = open else {
         return Ok(None);
     };
+    if facts.looked_for.is_clean(&link_id, head.as_deref()) {
+        return Ok(None);
+    }
     let task: Option<(String, String, Option<i64>, Option<String>)> = first(
         facts.connection,
         "SELECT k.project_id, k.state, k.resolve_conflicts,

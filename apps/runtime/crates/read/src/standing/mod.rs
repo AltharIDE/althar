@@ -13,6 +13,7 @@ pub mod keeping;
 pub mod line;
 pub(crate) mod links;
 mod local;
+pub mod looked_for;
 pub mod on_board;
 pub(crate) mod on_git;
 mod on_it;
@@ -52,7 +53,7 @@ pub fn built_nothing(
     task_id: &str,
 ) -> Result<bool, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = facts::Facts::new(connection, reading, now, &reading.asked, true);
     branches::nothing_built(&facts, task_id)
 }
 
@@ -64,7 +65,7 @@ pub fn shipping(
     task_id: &str,
 ) -> Result<Vec<Shipping>, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = facts::Facts::new(connection, reading, now, &reading.asked, true);
     branches::shipping(&facts, task_id)
 }
 
@@ -82,7 +83,7 @@ pub fn worktree_of(
     left: bool,
 ) -> Result<Option<Folder>, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = facts::Facts::new(connection, reading, now, &reading.asked, true);
     branches::worktree_of(&facts, task_id, url, left)
 }
 
@@ -95,7 +96,7 @@ pub fn is_held_below(
     (folder_id, path): (&str, &std::path::Path),
 ) -> Result<bool, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = facts::Facts::new(connection, reading, now, &reading.asked, true);
     Ok(branches::held_below(&facts, task_id, folder_id, path, 0)?.is_some())
 }
 
@@ -107,7 +108,7 @@ pub fn shipped(
     task_id: &str,
 ) -> Result<Vec<Shipping>, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = facts::Facts::new(connection, reading, now, &reading.asked, true);
     branches::shipped(&facts, task_id)
 }
 
@@ -119,7 +120,7 @@ pub fn checks_on(
     task_id: &str,
 ) -> Result<(Hands, Vec<FixingOn>), ReadError> {
     let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, false);
+    let facts = facts::Facts::new(connection, reading, now, &reading.asked, false);
     Ok((
         checks::hands_of(&facts, task_id)?,
         checks::fixing_each(&facts, task_id)?,

@@ -125,8 +125,7 @@ impl<'a> Cards<'a> {
         } else {
             &self.nothing
         };
-        let instance = &self.reading.instance;
-        let facts = Facts::new(self.connection, instance, self.now, asked, details);
+        let facts = Facts::new(self.connection, self.reading, self.now, asked, details);
         let places = match self.places.get() {
             Some(places) => places,
             None => {
