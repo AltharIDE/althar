@@ -2,8 +2,8 @@
 //! (packages/runtime/src/api/sessions.ts): starting and stopping it, interrupting, trying again and compacting, and its
 //! requests and its questions answered.
 //!
-//! So far only coordinators' sessions run here. What stopping a task's agent does beside (its goal paused, a turn it
-//! waits for let go, a conflict its lead was resolving handed over) comes with its runs, so its call is refused whole.
+//! So far coordinators' and tasks' leads' sessions run here. A turn a lead waits for a place with isn't let go yet as it is
+//! interrupted, nor a conflict it was resolving handed over (apps/runtime/owedParts.json).
 
 use althar_agents::connection::{Decided, FieldAnswer};
 use althar_kit::errors::{ErrorCode as Code, PersonRequiredWhy};
@@ -75,8 +75,10 @@ async fn run_here(services: &Services, thread_id: &str) -> Result<(), ActError> 
         first(connection, kind, [&id], |row| row.get::<_, String>(0))
     });
     match read.await?.as_deref() {
-        None | Some("coordinator") => Ok(()),
-        Some(_) => Err(ActError::owed("the sessions of a task's agents")),
+        None | Some("coordinator" | "task") => Ok(()),
+        Some(_) => Err(ActError::owed(
+            "the sessions of a task's reviewers and helpers",
+        )),
     }
 }
 
