@@ -391,6 +391,7 @@ impl Line {
             LeftOut::Nothing => {}
             LeftOut::ForShip => return Err(refused(HELD)),
             LeftOut::Unsent => return Err(refused(UNSENT)),
+            LeftOut::SentNow => return Err(refused(PUSHED)),
         }
         if let Some(into) = self.changes.strays((task_id, url), &change.target).await? {
             return Err(refused(astray(&into, &change.target)));

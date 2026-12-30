@@ -18,7 +18,7 @@ use super::entries::Entry;
 use super::look::{Look, Next, or_null};
 use super::notes::note;
 use super::press::stands;
-use super::words::{HELD, UNSENT, astray, queue_words, short, unstopped};
+use super::words::{HELD, PUSHED, UNSENT, astray, queue_words, short, unstopped};
 use crate::changes::merging::LeftOut;
 use crate::errands::seen_in;
 use crate::errands::taking::{Answer, Fresh, NotTaken, Sending, Takes};
@@ -69,6 +69,7 @@ impl Takes for Merging<'_> {
                 *back = match line.changes.left_out_now(task_id, &entry.target).await? {
                     LeftOut::ForShip => Some(HELD.to_owned()),
                     LeftOut::Unsent => Some(UNSENT.to_owned()),
+                    LeftOut::SentNow => Some(PUSHED.to_owned()),
                     LeftOut::Nothing => {
                         let of = (task_id.as_str(), entry.target.as_str());
                         let into = line.changes.strays(of, &entry.branch).await?;

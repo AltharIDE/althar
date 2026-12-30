@@ -6,7 +6,7 @@
 //! Until they have, the task counts as stopping, so the checkout of one that worked Local stays its own ([`Course::stopping`]).
 
 mod done;
-mod letting_go;
+pub(crate) mod letting_go;
 mod reopening;
 mod shelves;
 

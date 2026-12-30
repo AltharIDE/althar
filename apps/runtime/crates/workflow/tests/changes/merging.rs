@@ -14,6 +14,7 @@ use althar_rt_workflow::failed::Failed;
 
 use crate::merged::stacked;
 use crate::opening::Ready;
+use crate::push_left::{by_lead, turn};
 use crate::stage::{Stage, TASK, person};
 
 const STATE: &str = "SELECT state FROM tasks";
@@ -275,21 +276,48 @@ async fn one_above_waits_while_the_one_below_is_in_its_queue_and_neither_merges_
 }
 
 #[tokio::test]
+async fn once_its_card_said_why_what_its_lead_left_waits_a_merge_leaves_it_out() {
+    let on = Ready::new().await;
+    on.open().await.unwrap();
+    let went = on.there(crate::opening::BRANCH);
+    turn(&on.stage);
+    by_lead(&on.work, "c.txt", "three");
+    let elsewhere = "b".repeat(40);
+    on.stage.run(&format!(
+        "UPDATE repository_changes SET head_commit = '{elsewhere}'"
+    ));
+    code(on.stage.merge_at(&went, 2, false).await.unwrap_err());
+    on.stage.merge_at(&went, 2, false).await.unwrap();
+    assert_eq!(on.stage.merges(), [(2, MergedHow::Merge)]);
+}
+
+#[tokio::test]
 async fn commits_the_pull_request_has_not_are_never_left_out_unseen() {
     let on = Ready::new().await;
     on.open().await.unwrap();
     let went = on.there(crate::opening::BRANCH);
     let merge = async || on.stage.merge_at(&went, 2, false).await;
-    // Althar would send what its lead left: the person pushes it, and looks again.
-    on.commits("c.txt", "three");
-    let left = code(merge().await.unwrap_err());
-    let ErrorCode::ChangedSinceSeen { what } = left else {
-        panic!("another refusal: {left:?}");
+    let changed = async || match code(merge().await.unwrap_err()) {
+        ErrorCode::ChangedSinceSeen { what } => what,
+        other => panic!("another refusal: {other:?}"),
     };
-    assert_eq!(what, Some(ChangedSinceSeenWhat::Branch));
-    // What waits for Ship goes with Ship alone.
-    on.stage
-        .run("UPDATE folders SET held_at = '2026-11-02T08:00:00.000Z'");
+    // Someone else's on the pull request: what its lead left waits, and the person reads why before it merges without it.
+    turn(&on.stage);
+    let left = by_lead(&on.work, "c.txt", "three");
+    let sent = "UPDATE repository_changes SET head_commit = ";
+    on.stage.run(&format!("{sent}'{}'", "b".repeat(40)));
+    assert_eq!(changed().await, Some(ChangedSinceSeenWhat::Branch));
+    assert_eq!(on.there(crate::opening::BRANCH), went);
+    // Althar's own again, what its lead left goes up: what they saw isn't what would merge.
+    on.stage.run(&format!(
+        "{sent}'{went}'; DELETE FROM observations WHERE kind = 'push_held'"
+    ));
+    assert_eq!(changed().await, None);
+    assert_eq!(on.there(crate::opening::BRANCH), left);
+    let went = left;
+    let merge = async || on.stage.merge_at(&went, 2, false).await;
+    // What the person committed by hand goes with Ship alone.
+    on.commits("d.txt", "four");
     let held = code(merge().await.unwrap_err());
     let why = ShipRefusal::Held;
     assert!(matches!(held, ErrorCode::ShipRefused { why: said } if said == why));

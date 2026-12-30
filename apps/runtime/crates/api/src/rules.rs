@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_git::Git;
 use althar_record::rusqlite::Connection;
@@ -363,7 +365,7 @@ fn change_of(given: &SetProjectRulesPayload) -> RulesChange {
     }
 }
 
-/// Refuses a switch newly on that has something to act on now: a conflict to look for in an open task's folder, commits or
+/// Refuses a switch newly on that has something to act on now: a conflict to look for in an open task's folder, or
 /// screenshots to send to an open task's pull request. None of that is done here yet, and rules that said it was would lie.
 fn acts_on_nothing(
     writing: &Writing<'_>,
@@ -386,9 +388,8 @@ fn acts_on_nothing(
     {
         return Err(ActError::owed("looking for conflicts to resolve"));
     }
-    let sends = (!was.pushes_commits() && now.pushes_commits())
-        || (!was.posts_screenshots() && now.posts_screenshots());
-    if sends
+    let posts = !was.posts_screenshots() && now.posts_screenshots();
+    if posts
         && is_any(
             "SELECT 1 FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.kind = 'change' AND l.state = 'open'
           WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1",
@@ -406,7 +407,9 @@ pub async fn set_project_rules(
 ) -> Answered<ProjectRulesView> {
     let (services, caller) = (asked.services.clone(), asked.caller.clone());
     let project_id = asked.payload.project_id.clone();
-    let kept = act(asked, |writing, asked| {
+    let pushes = Arc::new(AtomicBool::new(false));
+    let pushing = pushes.clone();
+    let kept = act(asked, move |writing, asked| {
         let given = &asked.payload;
         let project_id = given.project_id.as_str();
         let reviser = by(asked);
@@ -425,12 +428,20 @@ pub async fn set_project_rules(
             });
         let now = reviser.set(writing, project_id, change, expected)?;
         acts_on_nothing(writing, project_id, &was, &now)?;
+        pushing.store(
+            !was.pushes_commits() && now.pushes_commits(),
+            Ordering::Relaxed,
+        );
         writing
             .read(|connection| Ok::<_, ActError>(latest(connection, project_id)?))?
             .ok_or_else(|| ActError::not_found("project", project_id))
     });
     let kept = kept.await?;
     services.permissions.reconsider(&project_id, None).await;
+    // What their leads left while every push was the person's goes up now.
+    if pushes.load(Ordering::Relaxed) {
+        services.changes.push_now(&project_id);
+    }
     let view = rules_view(&services, &caller, project_id, kept);
     view.await.map_err(read_failed("SetProjectRules"))
 }

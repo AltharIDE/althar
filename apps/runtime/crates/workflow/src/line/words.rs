@@ -22,7 +22,7 @@ pub fn still_set(why: &str, host: &str) -> String {
 const QUEUE: &str = "Not merged: the merge queue sent it back.";
 pub const PUSHED: &str = "Not merged: new commits were pushed after you pressed.";
 pub const HELD: &str = "Not merged: commits wait for Ship.";
-/// Its lead's turn left commits Althar was to send, which it can't yet from here.
+/// Its lead's turn left commits Althar was to send, which wait for the person's push instead.
 pub const UNSENT: &str = "Not merged: commits here aren’t on it yet. Push them, then press Merge when checks pass again.";
 pub const STACKED: &str = "It’s stacked on another open pull request: merge that one first, or press Merge once its checks pass.";
 

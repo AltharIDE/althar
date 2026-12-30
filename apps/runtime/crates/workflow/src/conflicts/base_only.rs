@@ -53,17 +53,23 @@ async fn carried_over(git: &Git, path: &Path, from: &str, head: &str, tip: &str)
         && is_clean_merge(git, path, head, [from, &fork.stdout]).await
 }
 
-/// Whether any commit from `from` to `head` is the task's own: one the base branch doesn't have, by hash or by patch (one
-/// cherry-picked there counts as its), or a merge that isn't git's clean merge of its parents, as one that settled a conflict.
-/// `tips` are the base branch's; a commit counts only where none has it.
-async fn has_own(git: &Git, path: &Path, from: &str, head: &str, tips: &[String]) -> bool {
+/// Of the commits from `from` to `head`, the task's own: those the base branch doesn't have, by hash or by patch (one
+/// cherry-picked there counts as its), and merges that aren't git's clean merge of their parents, as one that settled a
+/// conflict. `tips` are the base branch's; a commit counts only where none has it. None where git can't list them.
+async fn own_of(
+    git: &Git,
+    path: &Path,
+    from: &str,
+    head: &str,
+    tips: &[String],
+) -> Option<Vec<String>> {
     let range = format!("{from}..{head}");
     let listed = git.outcome(path, ["rev-list", "--no-merges", &range]).await;
     let merges = git
         .outcome(path, ["rev-list", "--merges", "--parents", &range])
         .await;
     if !listed.is_ok() || !merges.is_ok() {
-        return true;
+        return None;
     }
     let mut own: Vec<&str> = lines(&listed.stdout).collect();
     for tip in tips {
@@ -82,19 +88,29 @@ async fn has_own(git: &Git, path: &Path, from: &str, head: &str, tips: &[String]
             own.retain(|commit| missing.contains(commit));
         }
     }
-    if !own.is_empty() {
-        return true;
-    }
+    let mut own: Vec<String> = own.into_iter().map(str::to_owned).collect();
     for merge in lines(&merges.stdout) {
         let commits: Vec<&str> = merge.split(' ').collect();
-        let [merge, one, other] = commits[..] else {
-            return true;
+        let settled = match commits[..] {
+            [merge, one, other] => !is_clean_merge(git, path, merge, [one, other]).await,
+            _ => true,
         };
-        if !is_clean_merge(git, path, merge, [one, other]).await {
-            return true;
+        if settled {
+            own.extend(commits.first().map(|&merge| merge.to_owned()));
         }
     }
-    false
+    Some(own)
+}
+
+/// As `own_of`, by the base branch's refs: with none git knows, every commit is the task's own.
+pub async fn own_commits(
+    git: &Git,
+    path: &Path,
+    from: &str,
+    head: &str,
+    refs: &[String],
+) -> Option<Vec<String>> {
+    own_of(git, path, from, head, &tips_of(git, path, refs).await).await
 }
 
 /// Whether the commits from `from` to `head` only bring the base branch in (`refs`), with nothing of the task's own: `head` is
@@ -110,5 +126,8 @@ pub async fn only_base(git: &Git, path: &Path, from: &str, head: &str, refs: &[S
             return true;
         }
     }
-    !tips.is_empty() && !has_own(git, path, from, head, &tips).await
+    !tips.is_empty()
+        && own_of(git, path, from, head, &tips)
+            .await
+            .is_some_and(|own| own.is_empty())
 }
