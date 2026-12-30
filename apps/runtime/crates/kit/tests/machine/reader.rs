@@ -3,12 +3,17 @@
 //! process record one runtime wrote is recognised by the other.
 
 use std::process::Command;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Duration;
 
 use althar_kit::machine::reader::{list_processes, runs, started_at};
 use althar_kit::machine::reading::{read_machine, read_pressure};
 use althar_kit::machine::tree::{tree_cpu_of, tree_members_of};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use althar_kit::machine::{reading::marks_of, work::WORK};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::support::until;
 
 /// A child that runs for a few seconds.
 fn sleeping() -> std::process::Child {
@@ -173,12 +178,15 @@ fn writes_a_start_as_dotnet_says_it() {
 /// Whose work a process is, as this computer gives its environment (`reads whose work a process is from its environment`,
 /// machine.test.ts).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn reads_whose_work_a_process_is_from_its_environment() {
+#[tokio::test]
+async fn reads_whose_work_a_process_is_from_its_environment() {
     let mut child = Command::new("sleep");
     let child = child.arg("10").env(WORK, "task:t1").spawn();
     let child = child.expect("a child started");
-    let marks = marks_of(&[child.id(), std::process::id(), u32::MAX], WORK);
+    let marks = || marks_of(&[child.id(), std::process::id(), u32::MAX], WORK);
+    // Linux goes on with whoever started it a moment before it has put the new program's environment in its place.
+    until(Duration::from_secs(10), || !marks().is_empty()).await;
+    let marks = marks();
     assert_eq!(
         marks.into_iter().collect::<Vec<_>>(),
         [(child.id(), "task:t1".to_owned())]

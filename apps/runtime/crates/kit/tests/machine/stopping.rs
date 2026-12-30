@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use althar_kit::machine::reader::runs;
-use althar_kit::machine::stopping::stop_processes;
+use althar_kit::machine::stopping::{Seen, stop_processes};
 
 use crate::support::until;
 
@@ -38,7 +38,7 @@ async fn kills_the_group_it_led_though_it_ended_as_it_was_asked_to_stop_and_left
     });
     // Wait until it listens for being asked to stop.
     assert!(until(Duration::from_secs(20), || ready.exists()).await);
-    let outlived = stop_processes(&[pid], Duration::from_secs(1)).await;
+    let outlived = stop_processes(&[Seen::now(pid)], Duration::from_secs(1)).await;
     assert_eq!(outlived, Vec::<u32>::new());
     waiting.join().expect("reaped");
     let started: u32 = std::fs::read_to_string(&replacement)
@@ -49,6 +49,35 @@ async fn kills_the_group_it_led_though_it_ended_as_it_was_asked_to_stop_and_left
     assert!(started > 0);
     assert!(!runs(pid));
     assert!(until(Duration::from_secs(20), || !runs(started)).await);
+}
+
+/// Its pid given to a later process, one that went by itself is left alone.
+#[tokio::test]
+async fn leaves_a_later_process_given_its_pid_alone() {
+    let mut child = if cfg!(windows) {
+        let args = [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep 60",
+        ];
+        (std::process::Command::new("powershell.exe").args(args)).spawn()
+    } else {
+        std::process::Command::new("sleep").arg("60").spawn()
+    }
+    .expect("started");
+    let pid = child.id();
+    let now = Seen::now(pid);
+    let earlier = Seen {
+        started: now.started.map(|started| started - 1),
+        ..now
+    };
+    assert!(now.started.is_some());
+    let outlived = stop_processes(&[earlier], Duration::ZERO).await;
+    assert_eq!(outlived, Vec::<u32>::new());
+    assert!(runs(pid), "it was signalled");
+    child.kill().expect("it stopped");
+    child.wait().expect("its end");
 }
 
 /// On Windows, which can't ask, each is killed.
@@ -66,7 +95,7 @@ async fn kills_each_on_windows() {
         .expect("started");
     let pid = child.id();
     assert!(until(Duration::from_secs(20), || runs(pid)).await);
-    let outlived = stop_processes(&[pid], Duration::from_millis(200)).await;
+    let outlived = stop_processes(&[Seen::now(pid)], Duration::from_millis(200)).await;
     assert_eq!(outlived, Vec::<u32>::new());
     child.wait().expect("its end");
 }

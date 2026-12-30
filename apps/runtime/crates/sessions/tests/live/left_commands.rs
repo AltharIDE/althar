@@ -155,6 +155,36 @@ async fn stopping_one_stops_the_server_its_shell_started() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_its_agent_did_not_stop_stays_and_the_person_is_told() {
+    let runtime = led(&Arc::default()).await;
+    // With no file its output goes to, nothing but its agent can say that it has gone.
+    (runtime.script).then(
+        "lead",
+        json!([{ "serve": "kept" }, { "say": "It serves." }]),
+    );
+    runtime.say("Serve it").await;
+    runtime.turns(2).await;
+    let there = |all: &[LeftShown]| all.len() == 1;
+    let left = runtime.left_once("it is left running", there).await;
+    let stopping = runtime.sessions().stop_background(THREAD, &left[0].id);
+    let refused = stopping.await.unwrap_err().to_string();
+    assert_eq!(
+        refused,
+        "The agent didn’t stop it. It may still be running."
+    );
+    assert_eq!(runtime.left().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_its_agent_did_not_stop_goes_once_its_processes_are_stopped() {
+    let runtime = led(&Arc::default()).await;
+    let (left, server) = served_apart(&runtime, "apart-kept").await;
+    runtime.stops_command(&left).await;
+    assert!(!runs(server));
+    assert_eq!(runtime.left(), []);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_whose_agent_does_not_answer_is_stopped_all_the_same_and_the_person_told() {
     let runtime = led(&Arc::default()).await;
     let (left, server) = apart(&runtime).await;
@@ -183,8 +213,12 @@ async fn one_whose_agent_does_not_answer_is_stopped_all_the_same_and_the_person_
 
 /// One left running apart from its agent, and its server.
 async fn apart(runtime: &Runtime) -> (LeftShown, u32) {
+    served_apart(runtime, "apart").await
+}
+
+async fn served_apart(runtime: &Runtime, how: &str) -> (LeftShown, u32) {
     // Its output says where such a server answers, though it listens on a port of its own: that is found by its process.
-    let left = runtime.serves(json!("apart")).await;
+    let left = runtime.serves(json!(how)).await;
     let agent = runtime.sessions().on(THREAD).unwrap();
     let agent = agent.process.as_ref().unwrap().pid;
     let server = || {

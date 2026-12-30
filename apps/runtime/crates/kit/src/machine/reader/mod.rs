@@ -88,6 +88,12 @@ pub fn started_at(pid: u32) -> Option<String> {
     platform::started_at(pid)
 }
 
+/// When process `pid` started, in the units a listing says it in (`Listed::started`); none where it can't be read, as of one
+/// that has gone.
+pub fn start_of(pid: u32) -> Option<u64> {
+    platform::start_of(pid)
+}
+
 /// Whether process `pid` runs. One that has exited but isn't reaped yet (a zombie) doesn't, where the system says
 /// (Linux, and this user's processes on a Mac), though a signal still finds it.
 pub fn runs(pid: u32) -> bool {
@@ -118,6 +124,10 @@ mod platform {
     }
 
     pub(super) fn started_at(_pid: u32) -> Option<String> {
+        None
+    }
+
+    pub(super) fn start_of(_pid: u32) -> Option<u64> {
         None
     }
 }

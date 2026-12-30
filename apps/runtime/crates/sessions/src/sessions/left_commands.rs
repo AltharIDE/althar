@@ -25,6 +25,8 @@ use crate::state::limits::{BASELINE_WITHIN, PORTS_EVERY, SERVING_EVERY, SERVING_
 
 /// What the person is told where the agent says nothing to being asked to stop one.
 const UNANSWERED: &str = "The agent didn’t answer.";
+/// And where it says it stopped nothing, and what it left may run still.
+const NOT_STOPPED: &str = "The agent didn’t stop it. It may still be running.";
 
 /// What one has printed: its file, where the agent says, else what came on its tool call.
 pub(super) async fn printed_by(left: &LeftRunning) -> String {
@@ -92,7 +94,9 @@ impl Core {
         known: &BTreeSet<u16>,
     ) -> Option<u16> {
         let held = match &left.output_path {
-            Some(path) => holding(self.spawner.as_ref(), path).await,
+            Some(path) => holding(self.spawner.as_ref(), path)
+                .await
+                .unwrap_or_default(),
             None => Vec::new(),
         };
         let own = !held.is_empty();
@@ -163,7 +167,7 @@ impl Core {
     }
 
     /// Stops one. The agent ends its shell only: what the shell started is stopped after it, whatever the agent answers, and
-    /// where it doesn't answer in time.
+    /// where it doesn't answer in time. One the agent says it didn't stop stays in the list, unless it is known to have gone.
     async fn stop_command(&self, running: &Running, id: &str) -> Result<(), ActError> {
         let Some(left) = running.left_command(id) else {
             return Ok(());
@@ -172,17 +176,28 @@ impl Core {
         if left.ended.is_none() {
             let (path, agent) = (left.output_path.as_deref(), running.agent_pid());
             let tree = tree_of_command(self.spawner.as_ref(), path, agent).await;
-            let refused = tokio::select! {
-                stopped = running.session.stop_background(id) => stopped.err().map(|error| {
-                    tracing::warn!(%error, "An agent did not stop what it left running");
-                    agent_said(&error, running.agent.source == Source::Bundled)
-                }),
+            let stopped = tokio::select! {
+                stopped = running.session.stop_background(id) => match stopped {
+                    Ok(stopped) => Ok(stopped),
+                    Err(error) => {
+                        tracing::warn!(%error, "An agent did not stop what it left running");
+                        Err(agent_said(&error, running.agent.source == Source::Bundled))
+                    }
+                },
                 () = self.background.clock().sleep(self.times.stop_grace) => {
                     tracing::warn!(session = running.session_id, "An agent did not answer a stop of what it left running");
-                    Some(UNANSWERED.to_owned())
+                    Err(UNANSWERED.to_owned())
                 }
             };
-            stop_left(&tree).await;
+            let gone = match &tree {
+                Some(tree) => stop_left(tree).await,
+                None => false,
+            };
+            let refused = match stopped {
+                Ok(stopped) if stopped || gone => None,
+                Ok(_) => Some(NOT_STOPPED.to_owned()),
+                Err(words) => Some(words),
+            };
             if let Some(words) = refused {
                 let by = "AgentRequestFailed";
                 return Err(ReadError::Refused { by, words }.into());

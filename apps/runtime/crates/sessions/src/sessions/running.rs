@@ -9,7 +9,7 @@ use althar_agents::registry::Agent;
 use althar_kit::background::{Latch, Queue, Scope};
 use althar_kit::machine::groups::StopReport;
 use althar_kit::machine::reader::list_processes;
-use althar_kit::machine::stopping::{GRACE, stop_processes};
+use althar_kit::machine::stopping::{GRACE, Seen, stop_processes};
 use althar_kit::machine::tree::{parents_of, tree_of};
 use althar_record::fields;
 use althar_record::json::Json;
@@ -438,20 +438,23 @@ impl Now {
 /// never reported an output file.
 async fn stop_descendants(pid: u32) {
     let below = on_disk(move || {
-        let parents = parents_of(&list_processes()?);
-        let mut tree = tree_of(&parents, &[pid]);
+        let listing = list_processes()?;
+        let mut tree = tree_of(&parents_of(&listing), &[pid]);
         tree.remove(&pid);
-        Some(tree.into_iter().collect::<Vec<u32>>())
+        let tree = tree.into_iter();
+        let seen = tree.map(|pid| Seen::in_listing(&listing, pid));
+        Some(seen.collect::<Vec<Seen>>())
     });
     stop_left(&below.await.flatten().unwrap_or_default()).await;
 }
 
-/// Stops the processes of what an agent left running, and says which wouldn't stop.
-pub(super) async fn stop_left(pids: &[u32]) {
-    let outlived = stop_processes(pids, GRACE).await;
+/// Stops the processes of what an agent left running, and says which wouldn't stop; whether all did.
+pub(super) async fn stop_left(seen: &[Seen]) -> bool {
+    let outlived = stop_processes(seen, GRACE).await;
     if !outlived.is_empty() {
         tracing::warn!(pids = ?outlived, "What an agent left running would not stop");
     }
+    outlived.is_empty()
 }
 
 impl Core {
