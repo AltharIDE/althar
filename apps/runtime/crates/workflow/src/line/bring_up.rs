@@ -13,6 +13,7 @@ use super::Line;
 use super::entries::Entry;
 use super::look::{CHECKS_APPEAR, Look, or_null};
 use super::words::{unstopped, update_refused};
+use crate::changes::guarded::{is_kept_theirs, is_shared};
 use crate::changes::heard::{Heard, hear};
 use crate::changes::records::Link;
 use crate::errands::seen_in;
@@ -66,15 +67,26 @@ impl Line {
             let noted = self.note(project_id, entry.step(), "cannot", id, said);
             noted.await.map(drop)
         };
-        // One from its repository's default branch, as develop into main: a merge there is the person's to push.
-        let source = seen.change.source.as_str();
-        if matches!(&seen.change.head_repository, None | Some(None))
-            && source == repository.default_branch
-        {
-            let why = format!(
-                "it is from {source}, its repository’s default branch, which only the person pushes to"
-            );
-            return cannot(&why, false).await;
+        // One from a branch others build on, as develop into main: a merge there is the person's to push.
+        let of = (project_id.to_owned(), seen.change.url.clone());
+        let kept = self.read(move |connection| is_kept_theirs(connection, &of.0, &of.1));
+        let theirs = match kept.await? {
+            true => Ok(true),
+            false => is_shared(host.as_ref(), repository, &seen.change).await,
+        };
+        match theirs {
+            Ok(false) => {}
+            Ok(true) => {
+                let source = &seen.change.source;
+                let why = format!(
+                    "it is from {source}, a default or protected branch, which only the person pushes to"
+                );
+                return cannot(&why, false).await;
+            }
+            Err(failed) => {
+                let (why, passing) = update_refused(host.as_ref(), &failed);
+                return cannot(&why, passing).await;
+            }
         }
         // At the head read: a push meanwhile is never merged unseen.
         let updated = match host.update_branch(repository, &seen.change, from).await {

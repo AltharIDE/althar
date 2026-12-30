@@ -1755,13 +1755,17 @@ describe('the coordinator merging through the host’s own queue', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
-  it.live('one from its repository’s default branch is never brought up to date there: it steps out of line, said once', () => {
+  it.live.each([
+    { from: 'its repository’s default branch', source: 'develop' },
+    { from: 'a protected one', source: 'release' },
+  ])('one from $from is never brought up to date there: it steps out of line, said once', ({ source }) => {
     const { service } = host()
-    service.addRepository(['meridian', 'api'], 'develop')
+    if (source === 'develop') service.addRepository(['meridian', 'api'], source)
+    else service.protect(source)
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
       const access = yield* opened(working)
-      const release = { path: ['meridian', 'api'], title: 'Release it', author: 'you', source: 'develop', target: 'main' }
+      const release = { path: ['meridian', 'api'], title: 'Release it', author: 'you', source, target: 'main' }
       const number = service.addPullRequest(release).number
       service.writeTo('main')
       const message = yield* turn(access, 'person')
@@ -1769,7 +1773,7 @@ describe('the coordinator merging through the host’s own queue', () => {
       yield* sweep(access)
       yield* sweep(access)
       assert.deepStrictEqual(service.updated, [])
-      const said = (yield* news(access)).filter((body) => body.includes('from develop, its repository’s default branch'))
+      const said = (yield* news(access)).filter((body) => body.includes(`from ${source}, a default or protected branch`))
       assert.strictEqual(said.length, 1)
     }).pipe(Effect.provide(layer(service)))
   })

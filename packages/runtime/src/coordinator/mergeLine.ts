@@ -27,6 +27,7 @@ import { hostName } from '../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../store/instance/config'
 import type { Connections } from '../connections/connections'
 import { Coordinator } from './coordinator'
+import { isOnlyTheirs } from '../workflow/changes/changeRecords'
 import { hostedOf, hostSays, placeOf } from '../workflow/pullRequests/coordinatorPullRequests'
 import { envelope } from '../store/records/envelope'
 import {
@@ -2035,9 +2036,12 @@ export class MergeLine extends Context.Service<
             return
           const from = seen.change.headSha
           if (from === null) return
-          // One from its repository's default branch, as develop into main: a merge there is the person's to push.
-          if (seen.change.headRepository == null && seen.change.source === seen.repository.defaultBranch)
-            return yield* ask(`it is from ${seen.change.source}, its repository’s default branch, which only the person pushes to`)
+          // One from a branch others build on, as develop into main: a merge there is the person's to push.
+          const theirs = yield* isOnlyTheirs(projectId, seen.host, seen.repository, seen.change).pipe(
+            Effect.catchTag('ConnectorFailed', (failed) => Effect.as(ask(...updateRefused(seen.host, failed)), null)),
+          )
+          if (theirs === null) return
+          if (theirs) return yield* ask(`it is from ${seen.change.source}, a default or protected branch, which only the person pushes to`)
           // A merge of the target in, never a rebase, at the head read (ADR-081's update_branch): GitHub's own call, elsewhere a copy of Althar's pushed plainly.
           const done = yield* seen.host
             .updateBranch(seen.repository, seen.change, { expectedHead: from })

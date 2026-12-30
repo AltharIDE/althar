@@ -24,6 +24,7 @@ use super::parameters::Ship;
 use super::pressing::reopened_to_ship;
 use super::queue::Before;
 use super::records::{Attempt, PUBLISH, Run, attempt_state};
+use crate::changes::guarded::{Theirs, nothing_went_up};
 use crate::changes::holding::kept_open;
 use crate::changes::open_change::{opened_of, summary_of};
 use crate::changes::plan_ending::published_json;
@@ -44,6 +45,8 @@ pub(super) struct Over {
 /// What a Ship sent.
 #[derive(Default)]
 struct Sent {
+    /// What it leaves to the person, as they read it.
+    left: Vec<String>,
     went: Vec<Went>,
     published: Option<Vec<Published>>,
 }
@@ -234,12 +237,17 @@ impl Inner {
             true => self.sends(run, attempt, ship.clone(), opens).await?,
             false => Sent::default(),
         };
-        if sends {
-            let now = self.ship_of(run).await?;
-            self.listening
-                .release_holds(&run.task, now.sending())
-                .await?;
-        }
+        let ship = match sends {
+            true => {
+                let mut now = self.ship_of(run).await?;
+                now.leaves_out();
+                self.listening
+                    .release_holds(&run.task, now.sending())
+                    .await?;
+                now
+            }
+            false => ship,
+        };
         self.say_shipped(run, &ship, &sent.went).await?;
         let said = said_of(&ship, &kept, &sent);
         let output = fields! {
@@ -343,8 +351,13 @@ impl Inner {
         }
         self.accepted_heads(run, &mut ship).await?;
         self.cut()?;
+        let known = ship.left.clone();
+        let theirs = self.leaves_theirs(run, &mut ship).await?;
         let went = listening.ship_to_open(task, ship.sending()).await?;
-        let is_its = |folder: &String| ship.only.as_ref().is_none_or(|only| only.contains(folder));
+        let is_left = |folder: &String| theirs.iter().any(|one| one.folder == *folder);
+        let is_its = |folder: &String| {
+            ship.only.as_ref().is_none_or(|only| only.contains(folder)) && !is_left(folder)
+        };
         let after = listening.unshipped_of(task).await?;
         let after = after.iter().any(|one| is_its(&one.folder_id));
         // A change of several with no pull request yet opens its first; one whose last merged or closed, its next.
@@ -361,8 +374,16 @@ impl Inner {
         });
         let (fresh, opened) = read.await?;
         let fresh = ship.only.is_some() && fresh.iter().any(is_its);
+        let unknown = theirs.iter().any(|one| !known.contains(&one.folder));
+        let left: Vec<String> = theirs.iter().map(|one| one.said.clone()).collect();
         let Some(end) = opens.filter(|_| after || fresh) else {
+            // Refused whole only where nothing else is left to go, nor went by an earlier try.
+            if went.is_empty() && ship.next.is_empty() && unknown {
+                self.keeps_left(run, &known, None).await?;
+                return Err(nothing_went_up(&left));
+            }
             return Ok(Sent {
+                left,
                 went,
                 published: None,
             });
@@ -397,13 +418,81 @@ impl Inner {
             shipping: Some(ship.sending()),
         });
         let published = Some(publishing.await?);
-        Ok(Sent { went, published })
+        Ok(Sent {
+            left,
+            went,
+            published,
+        })
+    }
+
+    /// Takes out of a Ship what of it is the person's to push, as its hosts say now, and says which: kept on its run before
+    /// anything goes up, so what it leaves is none of its later stops', nor of the Ships after it.
+    async fn leaves_theirs(&self, run: &Run, ship: &mut Ship) -> Result<Vec<Theirs>, Failed> {
+        let (listening, task) = (&self.listening, run.task.as_str());
+        let its = ship.heads.iter().flatten().map(|(folder, _)| folder);
+        let its = its.filter(|folder| ship.sending().head_of(folder).is_some());
+        let its: Vec<String> = its.chain(&ship.left).cloned().collect();
+        let mut theirs = listening.theirs_of(task, Some(&its)).await?;
+        // Of what ships after it only what its host answers for: the rest is asked about as it ships.
+        let after: Vec<String> = (ship.next.iter())
+            .flat_map(|group| group.split(',').map(str::to_owned))
+            .collect();
+        if !after.is_empty() {
+            theirs.extend(
+                listening
+                    .theirs_of(task, Some(&after))
+                    .await
+                    .unwrap_or_default(),
+            );
+        }
+        if theirs.is_empty() {
+            return Ok(theirs);
+        }
+        for one in &theirs {
+            if !ship.left.contains(&one.folder) {
+                ship.left.push(one.folder.clone());
+            }
+        }
+        let goes = |folder: &&str| theirs.iter().all(|one| one.folder != **folder);
+        let had_next = !ship.next.is_empty();
+        let rest = ship.next.iter().map(|group| {
+            let rest: Vec<&str> = group.split(',').filter(goes).collect();
+            rest.join(",")
+        });
+        ship.next = rest.filter(|group| !group.is_empty()).collect();
+        self.keeps_left(run, &ship.left, had_next.then_some(&ship.next))
+            .await?;
+        let gone: Vec<String> = theirs.iter().map(|one| one.folder.clone()).collect();
+        ship.without(&gone);
+        Ok(theirs)
+    }
+
+    async fn keeps_left(
+        &self,
+        run: &Run,
+        left: &[String],
+        next: Option<&Vec<String>>,
+    ) -> Result<(), Failed> {
+        let kept =
+            fields! { "ships" => fields! { "left" => left.to_vec(), "next" if next.cloned() } };
+        let (id, kept) = (run.id.clone(), kept.text());
+        let keeping = move |writing: &Writing<'_>| {
+            writing.run(
+                sql!(
+                    "UPDATE runs SET parameters = json_patch(parameters, ?1), revision = revision + 1 WHERE id = ?2"
+                ),
+                (kept, id),
+            )?;
+            Ok::<_, ActError>(())
+        };
+        Ok(self.listening.ledger.write(None, keeping).await?)
     }
 
     /// Each change of several that shipped, a stamped row of the thread's: its name, and the pull request it went to. With one
     /// change, the thread's line on its pull request says it.
     async fn say_shipped(&self, run: &Run, ship: &Ship, went: &[Went]) -> Result<(), Failed> {
-        for id in ship.only.iter().flatten() {
+        let ones = ship.only.iter().flatten();
+        for id in ones.filter(|id| !ship.left.contains(id)) {
             let id = id.clone();
             let read = self.listening.read(move |connection| {
                 first::<(Option<String>, String, Option<i64>, Option<String>, Option<String>)>(
@@ -451,11 +540,12 @@ impl Inner {
         Ok(())
     }
 
-    /// The task's open pull requests a Ship sends to, by address: those of the change it ships, or all of them.
+    /// The task's open pull requests a Ship sends to, by address: those of the change it ships, or all of them, but those it
+    /// leaves to the person.
     async fn scope_of(&self, run: &Run, ship: &Ship) -> Result<Vec<String>, Failed> {
         let open = self.open_of(run).await?;
         let mut open: Vec<String> = open.iter().map(|one| one.url().to_owned()).collect();
-        if let Some(only) = ship.only.clone() {
+        if ship.only.is_some() || !ship.left.is_empty() {
             let task = run.task.clone();
             let ours = self.listening.read(move |connection| {
                 rows::<(String, String)>(
@@ -467,9 +557,11 @@ impl Inner {
                 )
             });
             let ours = ours.await?;
+            let any = |url: &String, among: &[String]| {
+                (ours.iter()).any(|(folder, its)| its == url && among.contains(folder))
+            };
             open.retain(|url| {
-                ours.iter()
-                    .any(|(folder, its)| its == url && only.contains(folder))
+                ship.only.as_ref().is_none_or(|only| any(url, only)) && !any(url, &ship.left)
             });
         }
         Ok(open)
@@ -533,12 +625,12 @@ fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
         true => String::new(),
         false => format!("Shipped {}.", went.join(", ")),
     };
-    if let Some(published) = &sent.published {
-        let opened = summary_of(published);
-        summary = match summary.is_empty() {
-            true => opened,
-            false => format!("{summary} {opened}"),
-        };
+    let opened = sent.published.as_deref().map(summary_of);
+    for said in opened.iter().chain(&sent.left) {
+        if !summary.is_empty() {
+            summary.push(' ');
+        }
+        summary.push_str(said);
     }
     if summary.is_empty() {
         summary = if !kept.is_empty() {
