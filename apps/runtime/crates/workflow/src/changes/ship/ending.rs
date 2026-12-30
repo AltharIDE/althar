@@ -62,6 +62,7 @@ fn published_json(published: &[Published]) -> Json {
             Did::Pushed(_) => "pushed",
             Did::Nothing => "nothing",
             Did::Branch => "branch",
+            Did::Kept(_) => "kept",
         };
         let change = match &one.did {
             Did::Opened(opened) => Some(opened.shown()),
@@ -71,10 +72,20 @@ fn published_json(published: &[Published]) -> Json {
             Did::Pushed(branch) => Some(branch.clone()),
             _ => None,
         };
+        let attached = match &one.did {
+            Did::Opened(opened) => opened.attached.then_some(true),
+            _ => None,
+        };
+        let kept = match &one.did {
+            Did::Kept(name) => Some(name.clone()),
+            _ => None,
+        };
         fields! {
             "kind" => kind,
             "change" if change,
+            "attached" if attached,
             "branch" if branch,
+            "pullRequest" if kept,
             "left" => one.left.clone(),
             "repository" => one.repository.as_str(),
         }

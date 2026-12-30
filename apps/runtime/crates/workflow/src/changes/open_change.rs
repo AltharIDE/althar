@@ -118,6 +118,10 @@ fn asked(
 pub(super) fn summary_of(published: &[Published]) -> String {
     let lines = published.iter().map(|one| {
         let mut said = match &one.did {
+            Did::Opened(opened) if opened.attached => {
+                let (noun, number) = opened.seen.called();
+                format!("Pushed to {noun} {number}, which the task follows.")
+            }
             Did::Opened(opened) => {
                 let (noun, number) = opened.seen.called();
                 match opened.seen.draft() {
@@ -130,6 +134,9 @@ pub(super) fn summary_of(published: &[Published]) -> String {
             Did::Branch => {
                 "It isn't on a code host Althar knows, so it ends on its branch.".to_owned()
             }
+            Did::Kept(name) => format!(
+                "It ends on its branch here: {name} stays as it is, and nothing more goes to it until it ends in a pull request again."
+            ),
         };
         if !one.left.is_empty() {
             let left = files_line(&one.left, NAMED);
@@ -147,7 +154,7 @@ pub(super) fn summary_of(published: &[Published]) -> String {
 pub(super) fn opened_of(published: &[Published]) -> Option<Json> {
     published.iter().find_map(|one| match &one.did {
         Did::Opened(opened) => Some(opened.shown()),
-        Did::Pushed(_) | Did::Nothing | Did::Branch => None,
+        Did::Pushed(_) | Did::Nothing | Did::Branch | Did::Kept(_) => None,
     })
 }
 

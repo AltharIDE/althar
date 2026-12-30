@@ -6,6 +6,7 @@
 mod ahead;
 mod aside;
 mod askable;
+mod attached;
 mod branch_moves;
 mod branches;
 pub mod checks;

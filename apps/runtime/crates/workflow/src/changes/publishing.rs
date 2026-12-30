@@ -24,14 +24,14 @@ use althar_rt_place::code_hosts::recorded_remotes::refresh_remotes;
 use althar_rt_place::connections::{HostOf, PushCause, Resolved, State};
 use althar_rt_read::standing::{IN_TARGET, LEFT_OUT, after_last, is_held_below, shipping};
 use althar_rt_store::cards::off_scratch;
-use althar_rt_store::evidence::{handed_as, handed_pictures};
 use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
+use super::holding::kept_open;
 use super::next_branch::{Onto, no_change};
 use super::opening::{Opened, Opening};
-use super::pushed::git_target;
+use super::pushed::{Pull, branch_repository_of, git_target};
 use super::records::{Snapshot, same_path};
 use super::shipping::Sending;
 use super::turns::Listening;
@@ -107,6 +107,8 @@ pub(super) enum Did {
     Nothing,
     /// It is on no host Althar knows: its work stays on its branch.
     Branch,
+    /// It ends on its branch while its pull request, by its name, stands open: nothing goes there.
+    Kept(String),
 }
 
 pub(super) struct Published {
@@ -210,7 +212,7 @@ fn several_failed(repository: &str, failed: ConnectorFailed, done: &[Published])
                 let (_, number) = opened.seen.called();
                 Some(format!("{} {number}", opened.seen.repository().join("/")))
             }
-            Did::Pushed(_) | Did::Nothing | Did::Branch => None,
+            Did::Pushed(_) | Did::Nothing | Did::Branch | Did::Kept(_) => None,
         })
         .collect();
     let others = match open.len() {
@@ -485,7 +487,25 @@ impl Listening {
         }
         let fork = git.forks().fork_of(&named);
         let names: Vec<_> = named.iter().map(|remote| remote.name.as_str()).collect();
-        let going = self.going_to(&row, found, forked, (fork.as_ref(), &names));
+        // A pull request already open from the branch stays where it is, its commits going where its branch is, whatever the
+        // project says now: switching where a fork's work goes moves only its next ones (ADR-085).
+        let standing = match next {
+            None => self.open_from(of.task_id, &row).await?,
+            Some(_) => None,
+        };
+        // Ending with its branch while its pull request stands open (a change stepped back to prototyping): pushing the branch
+        // would send its work to that pull request, so nothing goes up; the work waits on its branch here until it ends in one
+        // again.
+        if of.end == TaskEnd::None
+            && let Some(standing) = standing.as_ref().filter(|standing| standing.is_open())
+        {
+            let task = of.task_id.to_owned();
+            let kept = self.read(move |connection| kept_open(connection, &task));
+            if kept.await? {
+                return Ok(Went::Done(Did::Kept(standing.name()), Vec::new()));
+            }
+        }
+        let going = self.going_to(&row, (found, forked), (fork.as_ref(), &names), standing);
         let going = going.await?;
         // Never onto a default branch, wherever the branch goes (ADR-071): a task's branch is its own.
         if row.branch == going.own.default_branch
@@ -493,6 +513,14 @@ impl Listening {
         {
             let remote = format!("{}/{}", going.own.path.join("/"), row.branch);
             return Err(PushRefused::unsent(PushRefusal::Protected, remote).into());
+        }
+        // Attached to an open pull request it didn't open, its branch goes there, and nothing else opens (ADR-052).
+        if next.is_none()
+            && let Some(attached) = self.attached_of(of.task_id, &row.folder_id).await?
+        {
+            let left = self.left_by_lead(of.task_id, &row).await?;
+            let opened = self.publish_attached(of, &row, attached, going).await?;
+            return Ok(Went::Done(Did::Opened(Box::new(opened)), left));
         }
         // Where the pull request opens, which for one from a fork into the repository it came from isn't the fork's.
         let into = match going.from() {
@@ -520,13 +548,8 @@ impl Listening {
             };
             self.rebranch(&of, &mut row, next, onto).await?;
         }
-        // Althar pushes what the lead committed, never what it left lying in the worktree; a screenshot it handed as evidence isn't
-        // left.
-        let task = of.task_id.to_owned();
-        let pictures = self.read(move |connection| handed_pictures(connection, &task));
-        let pictures = pictures.await?;
-        let mut left = self.local.left_in(&row.folder_id, &row.path).await?;
-        left.retain(|file| !handed_as(&pictures, &row.path, file));
+        // Althar pushes what the lead committed, never what it left lying in the worktree.
+        let left = self.left_by_lead(of.task_id, &row).await?;
         let end = row.end().to_owned();
         if !self.has_its_own(&row, &going, &into, &end).await? {
             return Ok(Went::Done(Did::Nothing, left));
@@ -581,13 +604,14 @@ impl Listening {
     }
 
     /// Where a repository's work goes: its branch to its own, or, where the project sends its branches there and its host says
-    /// the person can push there, to the one it was forked from; its pull request into either, as the project says.
+    /// the person can push there, to the one it was forked from; its pull request into either, as the project says. One
+    /// `standing` open from the branch has both as they are.
     async fn going_to(
         &self,
         row: &Row,
-        found: Resolved,
-        forked: Repository,
+        (found, forked): (Resolved, Repository),
         (fork, remotes): (Option<&Fork>, &[&str]),
+        standing: Option<Snapshot>,
     ) -> Result<Going, Failed> {
         let upwards = |target| {
             matches!(
@@ -600,12 +624,24 @@ impl Listening {
             Some(fork) => Some(found.host.repository(&fork.upstream.path).await?),
         };
         let branches_there = row.target == Some(ChangeTarget::UpstreamBranch);
-        let own = upstream
+        let mut own = upstream
             .clone()
             .filter(|upstream| branches_there && upstream.can_push)
             .unwrap_or_else(|| forked.clone());
         // The repository as its host names it, not as the remote spells it: Bitbucket Data Center's has `scm/` in front.
-        let repository = upstream.unwrap_or(forked);
+        let mut repository = upstream.unwrap_or(forked);
+        if let Some(standing) = standing {
+            let (host, at) = (found.host.as_ref(), standing.repository());
+            if !same_path(&at, &repository.path) {
+                repository = host.repository(&at).await?;
+            }
+            let pull = Pull {
+                number: standing.number(),
+                source: standing.source_or(&row.branch).to_owned(),
+                head: standing.head(),
+            };
+            own = branch_repository_of(&self.git, host, &repository, &row.path, &pull).await?;
+        }
         let to = git_target(found.host.push_target(&own).await?);
         // The branch it works toward (ADR-093), else the branch it started from, on the repository it opens on; into the one a
         // fork came from, from a task made before it was chosen, that repository's default.

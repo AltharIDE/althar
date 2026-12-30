@@ -262,25 +262,29 @@ impl Listening {
         // What Althar last pushed before what it last saw: a pull request read before that push is behind it.
         self.still_on_head(task_id, of, [&moved, &credited.head], tip, &of.known())
             .await?;
-        // Refused, it says why in a sentence, not git's hint: the pull request has commits the branch doesn't.
-        let push = Push {
-            commit: Some(&credited.head),
-            onto: Some(of.onto()),
-            lease: None,
-        };
-        let mut pushed = self
-            .git
-            .push_to(path, &of.to, &of.folder.branch, push)
-            .await;
-        if let Err(failed) = &pushed
-            && let Some(own) = own_sign_in(of.is_contributors(), &of.to, failed)
-        {
-            pushed = self.git.push_to(path, &own, &of.folder.branch, push).await;
-        }
-        pushed.map_err(|failed| PushRefused::of(of.on.seen.name(), &failed, None))?;
+        self.push_plain(of, &credited.head).await?;
         credited.settle().await;
         self.pushed_to(task_id, of, [seen, &credited.head], by)
             .await
+    }
+
+    /// Pushes a commit onto a pull request's own branch, where it adds to what is there. Refused, it says why in a sentence, not
+    /// git's hint: the pull request has commits the branch doesn't.
+    pub(super) async fn push_plain(&self, of: &Pushing, head: &str) -> Result<(), Failed> {
+        let (path, branch) = (of.folder.path.as_path(), of.folder.branch.as_str());
+        let push = Push {
+            commit: Some(head),
+            onto: Some(of.onto()),
+            lease: None,
+        };
+        let mut pushed = self.git.push_to(path, &of.to, branch, push).await;
+        if let Err(failed) = &pushed
+            && let Some(own) = own_sign_in(of.is_contributors(), &of.to, failed)
+        {
+            pushed = self.git.push_to(path, &own, branch, push).await;
+        }
+        pushed.map_err(|failed| PushRefused::of(of.on.seen.name(), &failed, None))?;
+        Ok(())
     }
 
     /// Replaces the commits on the task's pull request with its branch here, up to the commit the person saw, once its published
