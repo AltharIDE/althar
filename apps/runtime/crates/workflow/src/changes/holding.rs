@@ -26,7 +26,7 @@ use crate::failed::Failed;
 /// Each of the task's worktrees' head, by folder, as the first turn the person's words began after its last run ended found it,
 /// or since its last hold was let go, whichever is later; one under way counts only with `under_way`. None while a run is under way, whose
 /// steps push as they did, or where no such turn is.
-fn turn_heads_of(
+pub(super) fn turn_heads_of(
     connection: &Connection,
     task_id: &str,
     thread_id: &str,

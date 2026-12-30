@@ -3,6 +3,7 @@
 //! publishes, pushes or merges comes with those commands, as do a merge's issue, the review owed after it, and the conflicts
 //! looked for with what a pull request goes into.
 
+mod after_end;
 mod ahead;
 mod aside;
 mod askable;
@@ -16,6 +17,7 @@ mod cut_short;
 mod describing;
 mod destinations;
 pub mod follow_up_words;
+mod following;
 pub(crate) mod guarded;
 mod hands;
 pub(crate) mod heard;
@@ -71,10 +73,11 @@ use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
-use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::follow_ups::{EndKind, FollowUps};
 use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
+use self::after_end::Ends;
 pub use self::attach::Attached;
 use self::lead::Lead;
 use self::merging::After;
@@ -175,6 +178,7 @@ impl Changes {
             locks: KeyedLock::default(),
             branches: KeyedLock::default(),
             attaching: KeyedLock::default(),
+            ends: Ends::default(),
             pace: PaceKept::default(),
         };
         Self(Arc::new(Inner {
@@ -229,6 +233,24 @@ impl Changes {
             inner.listening.push_now(None).await;
         };
         (listening.background).after_open("Changes.sweep", &listening.scope, gate, sweeping);
+    }
+
+    /// What a lead's turn ending, or its session going, is looked at for, as what follows from them, in the order they came.
+    pub fn follow_ends(&self) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let of = [EndKind::TurnEnded, EndKind::SessionEnded];
+        (listening.follow_ups).after(
+            "Changes.afterEnd",
+            &of,
+            &listening.scope,
+            move |end, given| {
+                let inner = inner.clone();
+                async move {
+                    inner.look_after(&end, &given).await;
+                    Ok::<_, Failed>(())
+                }
+            },
+        );
     }
 
     /// At launch: what an earlier one was doing outside Althar when it stopped is uncertain.

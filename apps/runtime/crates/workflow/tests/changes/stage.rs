@@ -37,7 +37,7 @@ use althar_rt_read::{Queries, Reading};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
-use althar_rt_workflow::changes::lead::{Lead, Told};
+use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::failed::Failed;
@@ -80,6 +80,8 @@ pub struct Recorder {
     pub fails: Mutex<bool>,
     /// Althar stops once it was told, before it hears so.
     pub stops: Mutex<bool>,
+    /// How waiting for it to be done ends.
+    pub idle: Mutex<Idle>,
     /// Asking whether it can be told panics, once.
     pub panics: Mutex<bool>,
 }
@@ -94,6 +96,7 @@ impl Recorder {
             starts: Mutex::new(true),
             fails: Mutex::new(false),
             stops: Mutex::new(false),
+            idle: Mutex::new(Idle::Idle),
             panics: Mutex::new(false),
         }
     }
@@ -129,6 +132,10 @@ impl Lead for Recorder {
 
     fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
         Box::pin(async { Ok(*self.starts.lock().unwrap()) })
+    }
+
+    fn until_idle(&self, _: String, _: Duration) -> BoxFuture<'_, Idle> {
+        Box::pin(async { *self.idle.lock().unwrap() })
     }
 }
 
@@ -199,12 +206,15 @@ pub struct Stage {
     pub home: Home,
     /// What closes as Althar stops.
     open: Arc<Scope>,
+    /// How often it has started.
+    launches: u32,
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
     pub changes: Changes,
     /// The merge line, which a test of it begins.
     pub line: MergeLine,
     pub queries: Queries,
+    pub follow_ups: FollowUps,
 }
 
 /// A check called `test`, ended as `state` says.
@@ -233,15 +243,17 @@ impl Stage {
         seed(&home, &change);
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
-        let (changes, line, queries) = begin(&home, &open, &host, &lead).await;
+        let (changes, line, queries, follow_ups) = begin((&home, 1), &open, &host, &lead).await;
         Self {
             home,
             open,
+            launches: 1,
             host,
             lead,
             changes,
             line,
             queries,
+            follow_ups,
         }
     }
 
@@ -249,8 +261,14 @@ impl Stage {
     pub async fn starts_again(&mut self) {
         self.open.close().await;
         self.open = Arc::new(self.home.scope.child());
-        let begun = begin(&self.home, &self.open, &self.host, &self.lead);
-        (self.changes, self.line, self.queries) = begun.await;
+        self.launches += 1;
+        let begun = begin(
+            (&self.home, self.launches),
+            &self.open,
+            &self.host,
+            &self.lead,
+        );
+        (self.changes, self.line, self.queries, self.follow_ups) = begun.await;
         self.home.background.settled().await;
     }
 
@@ -339,11 +357,11 @@ pub fn quiet_git(clock: SharedClock) -> Git {
 }
 
 async fn begin(
-    home: &Home,
+    (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
     lead: &Arc<Recorder>,
-) -> (Changes, MergeLine, Queries) {
+) -> (Changes, MergeLine, Queries, FollowUps) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
         workspace_id: id("ws", 1),
@@ -421,8 +439,16 @@ async fn begin(
         after_open: AfterOpen::immediate(),
     })
     .await;
-    let launch_id = id("rt", 1);
+    let launch_id = id("rt", launch);
     let queries = Queries::new(reading, reads.clone(), git.clone());
+    // Nothing else of the runtime's follows here.
+    let follow_ups = FollowUps::followed(
+        home.ledger.clone(),
+        home.background.clone(),
+        open.child(),
+        launch_id.clone(),
+        |_, _| &["Changes.afterEnd"],
+    );
     let changes = Changes::new(changes::Parts {
         ledger: home.ledger.clone(),
         connections: connections.clone(),
@@ -430,12 +456,7 @@ async fn begin(
         clock: home.clock.shared(),
         queries: queries.clone(),
         policies: Policies::new(home.ledger.clone(), reads, instance.clone()),
-        follow_ups: FollowUps::new(
-            home.ledger.clone(),
-            home.background.clone(),
-            open.child(),
-            launch_id.clone(),
-        ),
+        follow_ups: follow_ups.clone(),
         instance: instance.clone(),
         going: Arc::new(NothingGoes),
         lead: lead.clone(),
@@ -450,6 +471,7 @@ async fn begin(
     });
     changes.reconcile().await;
     changes.begin();
+    changes.follow_ends();
     changes.sweep();
     let line = MergeLine::new(line::Parts {
         ledger: home.ledger.clone(),
@@ -465,7 +487,7 @@ async fn begin(
         after_open: AfterOpen::immediate(),
     });
     home.background.settled().await;
-    (changes, line, queries)
+    (changes, line, queries, follow_ups)
 }
 
 /// A task at work with a pull request opened for it, listened to.

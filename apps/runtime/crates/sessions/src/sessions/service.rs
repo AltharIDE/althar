@@ -110,6 +110,12 @@ impl Sessions {
         self.0.recover_queued();
     }
 
+    /// Whether the agent on a thread is still at work, though its turn may have ended; none where no session runs on it.
+    pub fn is_busy(&self, thread_id: &str) -> Option<bool> {
+        let running = self.0.on(thread_id)?;
+        Some(running.is_busy(self.0.now(), &self.0.times))
+    }
+
     /// The session running on a thread.
     pub fn on(&self, thread_id: &str) -> Option<Arc<Running>> {
         self.0.on(thread_id)

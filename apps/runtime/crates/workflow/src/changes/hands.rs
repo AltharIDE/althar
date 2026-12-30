@@ -13,6 +13,7 @@ use althar_rt_place::task_kinds::quick_in;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 
+use super::Changes;
 use super::ahead::Standing;
 use super::holding::Holdable;
 use super::pushed::sent_to;
@@ -96,6 +97,15 @@ fn turns_of(
         [task_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
+}
+
+impl Changes {
+    /// Holds what the person committed by hand in a task's folders since its lead's last turn, whatever becomes of it.
+    pub(crate) async fn hold_hands(&self, task_id: &str) {
+        if let Err(error) = self.0.listening.hold_hands(task_id).await {
+            tracing::debug!(%error, "Could not look at commits made by hand");
+        }
+    }
 }
 
 impl Listening {

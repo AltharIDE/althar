@@ -4,6 +4,7 @@
 pub mod admission;
 pub mod answering;
 mod answering_checkout;
+mod beginning;
 mod capacity;
 pub mod carrying;
 pub mod checkouts;
@@ -33,6 +34,7 @@ mod waiting;
 mod watching;
 mod worktrees;
 
+pub use beginning::TurnsBegin;
 pub(crate) use retiring::retire_run;
 pub use service::{Parts, Runs};
 pub use stranded::mend_stranded_ships;

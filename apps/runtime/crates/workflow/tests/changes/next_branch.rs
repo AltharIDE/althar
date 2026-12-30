@@ -53,7 +53,7 @@ impl Ready {
     }
 
     /// Its next branch, made with its commits as a move makes it, and marked: a stop came before its record.
-    fn cut_short(&self) -> String {
+    pub fn cut_short(&self) -> String {
         self.fetches_main();
         let [base, source] = ["FETCH_HEAD", BRANCH].map(|name| head(&self.work, name));
         git(&self.work, &["checkout", "-q", "-b", NEXT, &base]);
@@ -80,7 +80,7 @@ impl Ready {
         made
     }
 
-    fn is_on(&self, branch: &str) {
+    pub fn is_on(&self, branch: &str) {
         assert_eq!(self.on(), branch);
         assert_eq!(self.stage.one::<String>(ON), branch);
         assert_eq!(self.left_marked(), "");

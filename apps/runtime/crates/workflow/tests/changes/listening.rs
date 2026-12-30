@@ -21,7 +21,7 @@ fn says(told: &[(String, bool)], of: &str) -> usize {
 }
 
 /// Its checks failed, and failed again when Althar ran them once more.
-async fn failing(stage: &Stage) {
+pub async fn failing(stage: &Stage) {
     stage.host.set_checks(1, &[check(CheckState::Failed)]);
     stage.look().await;
     assert_eq!(stage.host.reruns().len(), 1);
