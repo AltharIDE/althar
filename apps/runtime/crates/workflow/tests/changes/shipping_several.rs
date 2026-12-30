@@ -178,6 +178,46 @@ async fn one_whose_pull_request_isn_t_followed_any_more_stops_and_says_so() {
 }
 
 #[tokio::test]
+async fn one_moved_onto_a_fresh_branch_ships_its_next_and_leaves_the_old_one_as_it_was() {
+    let on = Ready::held().await;
+    let was = on.there(BRANCH);
+    // As its lead has it work toward another branch: its commits picked onto a fresh one, and its pull request let go of.
+    let fresh = format!("{BRANCH}-2");
+    let release = "release/0.8.0";
+    git(
+        &on.work,
+        &["push", "-q", "origin", &format!("main:{release}")],
+    );
+    let base = head(&on.work, "main");
+    let range = format!("{base}..{BRANCH}");
+    git(&on.work, &["checkout", "-q", "-b", &fresh, &base]);
+    git(
+        &on.work,
+        &["commit", "-q", "--allow-empty", "-m", "the release"],
+    );
+    let base = head(&on.work, "HEAD");
+    git(
+        &on.work,
+        &["push", "-q", "origin", &format!("HEAD:{release}")],
+    );
+    git(&on.work, &["cherry-pick", &range]);
+    on.stage.run(&format!(
+        "UPDATE external_links SET listening = 0;
+         UPDATE folders SET branch = '{fresh}', toward = '{release}', base_commit = '{base}' WHERE access = 'write'"
+    ));
+
+    on.ship("push").await.unwrap();
+    assert_eq!(on.stage.column::<String>(DETAIL), [""; 0]);
+    let opened = on.opened();
+    let opened = opened.iter().map(|one| (&*one.source, &*one.target));
+    let both = [(BRANCH, "main"), (&*fresh, release)];
+    assert_eq!(opened.collect::<Vec<_>>(), both);
+    assert_eq!(on.there(BRANCH), was);
+    assert!(last_of(&on.remote, &fresh).starts_with("three "));
+    assert_eq!(on.stage.column::<String>(HELD), ["0"]);
+}
+
+#[tokio::test]
 async fn a_stack_merges_once_each_of_it_passes_its_own_checks_and_none_of_it_past_what_was_shipped()
 {
     let stacked = async || {

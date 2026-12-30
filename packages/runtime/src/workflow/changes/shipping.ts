@@ -1232,7 +1232,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       return went
     })
 
-  /** Refuses a Ship of work whose pull request is open but not followed any more: nothing of it would go anywhere. */
+  /**
+   * Refuses a Ship of work whose pull request is open but not followed any more: nothing of it would go anywhere. A worktree
+   * moved onto a fresh branch since, as one that works toward another branch is, has left that one: its next opens.
+   */
   const allFollowed = (taskId: string, folders: ReadonlyArray<string>, heads: Readonly<Record<string, string>>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -1244,7 +1247,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
                   AND f.url = o.pull_request_url WHERE o.folder_id = w.id AND f.listening = 1 AND f.state = 'open') AS followed
               FROM folders w JOIN repository_changes c ON c.folder_id = w.id
               JOIN external_links l ON l.task_id = w.task_id AND l.kind = 'change' AND l.url = c.pull_request_url
-              WHERE w.id = ${id} AND w.task_id = ${taskId} ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
+              WHERE w.id = ${id} AND w.task_id = ${taskId} AND c.branch = w.branch ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
         if (pinned === undefined || its === undefined || its.followed === 1 || !existsSync(its.path)) continue
         const seen = yield* decodeSnapshot(its.snapshot)
         if (seen.state !== 'open') continue
