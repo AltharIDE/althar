@@ -162,7 +162,7 @@ async fn stop(sessions: &Sessions, thread_id: &str) {
     if sessions.on(thread_id).is_none() {
         return;
     }
-    if let Err(error) = sessions.stop(thread_id).await {
+    if let Err(error) = sessions.stop_agent(thread_id).await {
         tracing::debug!(%error, thread = thread_id, "An agent wasn't stopped, as it was gone");
     }
 }

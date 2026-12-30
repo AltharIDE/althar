@@ -41,6 +41,11 @@ async fn stopping(runtime: Runtime, meanwhile: impl AsyncFnOnce(&Runtime)) -> Ru
     runtime.script.then("lead", json!([{ "steered": "takes" }]));
     runtime.say("Fix it").await;
     at_work(&runtime, 2).await;
+    stopping_at_work(runtime, meanwhile).await
+}
+
+/// As `stopping`, of a lead at work already.
+pub async fn stopping_at_work(runtime: Runtime, meanwhile: impl AsyncFnOnce(&Runtime)) -> Runtime {
     let running = runtime.sessions().on(THREAD).unwrap();
     let pid = running.process.as_ref().unwrap().pid;
     signal(pid, "-STOP");
