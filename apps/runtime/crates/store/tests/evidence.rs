@@ -1,6 +1,5 @@
 //! What a lead shows of its work, held to the TypeScript's (packages/runtime/tests/store/artifacts/evidenceVectors.test.ts):
-//! what each piece is kept as, and what it is told of one that can't be. Its paths are as macOS and Linux write them.
-#![cfg(not(windows))]
+//! what each piece is kept as, and what it is told of one that can't be.
 
 mod support;
 
@@ -12,7 +11,7 @@ use althar_rt_store::evidence::handing::{
     keep_evidence, keep_shown, read_evidence, read_shown, unverified_of,
 };
 
-use support::home::{Home, PROJECT, THREAD, list};
+use support::home::{Home, PROJECT, THREAD, list, text};
 use support::{Vector, vectors};
 
 /// A case's store, its two folders, and where what it keeps goes.
@@ -21,7 +20,9 @@ fn case(store: &Json) -> (Home, Vec<String>, Keeper, Place) {
     let large = home.folder.join(store.text_of("large").unwrap());
     let large = std::fs::OpenOptions::new().write(true).open(large);
     large.unwrap().set_len(PICTURE_KEPT as u64 + 1).unwrap();
-    let folders = ["one", "two"].map(|one| home.folder.join(one).to_string_lossy().into_owned());
+    // Spelled as a vector's paths are, so each is said back so on Windows too.
+    let folders = home.placed(&vec!["$FOLDER/one", "$FOLDER/two"].into());
+    let folders = list(Some(&folders)).iter().map(|one| text(one).to_owned());
     let keeper = Keeper {
         artifacts: home.artifacts.clone(),
         ledger: home.ledger.clone(),
@@ -31,7 +32,8 @@ fn case(store: &Json) -> (Home, Vec<String>, Keeper, Place) {
         item_id: format!("item_{:032x}", 9),
         folders: Vec::new(),
     };
-    (home, folders.to_vec(), keeper, place)
+    let folders = folders.collect();
+    (home, folders, keeper, place)
 }
 
 fn refused(Refusal(words): Refusal) -> Json {
