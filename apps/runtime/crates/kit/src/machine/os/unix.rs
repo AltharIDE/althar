@@ -163,6 +163,15 @@ pub(crate) fn process_alive(pid: u32) -> bool {
     zombies::runs(pid).unwrap_or(true)
 }
 
+/// Whether process `pid` is of the group and the session these pids lead, or led.
+pub(crate) fn is_of(pid: u32, group: u32, session: u32) -> bool {
+    signallable(pid).is_some_and(|pid| {
+        // SAFETY: getpgid and getsid only ask of a process, -1 for one that isn't there; they touch no memory of ours.
+        let of = unsafe { (libc::getpgid(pid), libc::getsid(pid)) };
+        (u32::try_from(of.0), u32::try_from(of.1)) == (Ok(group), Ok(session))
+    })
+}
+
 /// Whether nothing is process `pid` any more. One Althar may not signal is something, another user's that took the number:
 /// not the same as not running ([`process_alive`]), so what stops a group by its leader's number asks this.
 pub(crate) fn process_gone(pid: u32) -> bool {

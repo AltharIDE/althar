@@ -90,6 +90,12 @@ pub struct Opens {
 pub trait PlacesTerminals: Send + Sync {
     /// Where the one asked for does.
     fn place(&self, asked: &ToOpen) -> BoxFuture<'static, Result<Opens, ActError>>;
+    /// Runs `work` while nothing removes, moves or brings back the folders of the task the one asked for opens in.
+    fn while_folders_stay<'a>(
+        &'a self,
+        asked: &'a ToOpen,
+        work: BoxFuture<'a, ()>,
+    ) -> BoxFuture<'a, ()>;
     /// Whether its project is there still.
     fn is_there(&self, project_id: &str) -> BoxFuture<'static, Result<bool, ReadError>>;
 }
@@ -205,6 +211,34 @@ impl Terminals {
             return Ok(there.shown());
         }
         let parts = &self.0.parts;
+        // Its folder can't go between being found and the shell being among those that close with it.
+        let (mut begun, whose) = (None, asked.clone());
+        let begins = async { begun = Some(self.begun(asked).await) };
+        parts
+            .places
+            .while_folders_stay(&whose, Box::pin(begins))
+            .await;
+        let Some(terminal) = begun.transpose()? else {
+            return Err(ReadError::unreadable("a terminal", "nothing began it").into());
+        };
+        // Removing a project also closes its terminals. If that happened while this one was opening and wasn't among them
+        // yet, it is closed here.
+        let there = parts.places.is_there(&terminal.facts.project_id).await;
+        if !matches!(there, Ok(true)) {
+            self.forget(&terminal);
+            terminal.close();
+            terminal.gone.wait().await;
+            return Err(there.map_or_else(ActError::from, |_| {
+                refused(LaunchRefusedWhy::ProjectRemoved)
+            }));
+        }
+        self.0.told.tell(&terminal.facts.project_id);
+        Ok(terminal.shown())
+    }
+
+    /// Finds where one opens and starts its shell there: from then it is among those open.
+    async fn begun(&self, asked: ToOpen) -> Result<Arc<Terminal>, ActError> {
+        let parts = &self.0.parts;
         let place = parts.places.place(&asked).await?;
         let platform = Platform::here();
         let shell = shell_of(platform, &parts.env, |path| Path::new(path).exists());
@@ -241,19 +275,7 @@ impl Terminals {
         let (terminal, held) = Terminal::new(facts, opened);
         locked(&self.0.open).push(terminal.clone());
         self.hold(terminal.clone(), held);
-        // Removing a project also closes its terminals. If that happened while this one was opening and wasn't among them
-        // yet, it is closed here.
-        let there = parts.places.is_there(&terminal.facts.project_id).await;
-        if !matches!(there, Ok(true)) {
-            self.forget(&terminal);
-            terminal.close();
-            terminal.gone.wait().await;
-            return Err(there.map_or_else(ActError::from, |_| {
-                refused(LaunchRefusedWhy::ProjectRemoved)
-            }));
-        }
-        self.0.told.tell(&terminal.facts.project_id);
-        Ok(terminal.shown())
+        Ok(terminal)
     }
 
     fn hold(&self, terminal: Arc<Terminal>, held: Held) {

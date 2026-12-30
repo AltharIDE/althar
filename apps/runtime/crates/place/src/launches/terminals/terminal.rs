@@ -207,6 +207,12 @@ impl Owned {
         self.is_over = true;
         exit
     }
+
+    /// Waits for it to go, asked to, and for what ran in front of it to.
+    async fn goes(&mut self) {
+        self.shell.gone().await;
+        self.is_over = true;
+    }
 }
 
 impl Drop for Owned {
@@ -337,7 +343,6 @@ impl Terminal {
             return;
         }
         now.exited = Some(code);
-        now.screen = None;
         for window in now.windows.drain(..) {
             window.end(code);
         }
@@ -411,15 +416,19 @@ impl Terminal {
         };
         if ended.is_some() {
             printing.rest().await;
+            self.now().screen = None;
             return ended;
         }
         shell.shell.hang_up();
-        // Its terminal closed, the system tells what runs in front too.
+        // Its terminal closed, the system tells what runs in front too, which may mind it as little as its shell.
         drop(printing);
         self.end(0);
-        if timeout(GOES_WITHIN, shell.ended()).await.is_err() {
+        self.now().screen = None;
+        if timeout(GOES_WITHIN, shell.goes()).await.is_err() {
             shell.shell.kill();
             shell.ended().await;
+            // Killed, it is gone in a moment: only one the system can't end holds what waits for this no longer.
+            let _ = timeout(GOES_WITHIN, shell.goes()).await;
         }
         None
     }

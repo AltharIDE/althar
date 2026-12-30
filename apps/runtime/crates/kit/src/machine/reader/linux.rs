@@ -10,10 +10,7 @@ use crate::clock::iso_of_millis;
 pub(super) fn list() -> Option<Listing> {
     let (page, ticks) = (page_size(), ticks_per_second());
     let mut processes = BTreeMap::new();
-    for entry in fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(pid_of) else {
-            continue;
-        };
+    for pid in pids() {
         // One that has ended since the folder was read is left out.
         let Ok(stat) = fs::read(format!("/proc/{pid}/stat")) else {
             continue;
@@ -26,6 +23,14 @@ pub(super) fn list() -> Option<Listing> {
         processes,
         reaped: true,
     })
+}
+
+/// Every process there is now, by pid.
+pub(super) fn pids() -> Vec<u32> {
+    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| entry.file_name().to_str().and_then(pid_of))
+        .collect()
 }
 
 /// When the process started, in whole seconds, as `ps -o lstart=` says it: the boot time /proc/stat gives, in whole

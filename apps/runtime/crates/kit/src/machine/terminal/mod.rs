@@ -59,9 +59,16 @@ pub struct Exit {
 pub trait Shell: Send {
     /// How it ended, once it has.
     fn ended(&mut self) -> BoxFuture<'_, Exit>;
-    /// Asks it to go, as a terminal's closing does.
+    /// Asks it to go, as a terminal's closing does. Called while the terminal is still held, as it says what runs in front.
     fn hang_up(&mut self);
-    /// Has it go.
+    /// Once it has ended, and what ran in front as it was asked to go has too: a program may mind no hang-up (`nohup`, a
+    /// server that reads its settings again on one), and would go on with no terminal, in a folder that goes.
+    fn gone(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            self.ended().await;
+        })
+    }
+    /// Has it go, and what ran in front as it was asked to.
     fn kill(&mut self);
 }
 
