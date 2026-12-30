@@ -1548,7 +1548,8 @@ export class Changes extends Context.Service<
         for (const one of yield* stillMoving)
           yield* locked(one.taskId)(takeUpAtStart(one)).pipe(contained('Changes.sweep', () => undefined))
       }).pipe(contained('Changes.sweep', () => undefined))
-      yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(takeAllUp, Effect.andThen(holdAfterRestart, pushNow({}))))))
+      const takingUp = provide(Effect.andThen(takeAllUp, Effect.andThen(holdAfterRestart, pushNow({}))))
+      yield* Effect.forkScoped(afterOpen(background.fork('Changes.takeUp', takingUp, scope)))
 
       /*
        * A settled task's pull request that Althar stopped listening to while
@@ -2186,7 +2187,7 @@ export class Changes extends Context.Service<
         hostsFor: (projectId, taskId) => provide(hostsFor(projectId, taskId)).pipe(Effect.orElseSucceed(() => [])),
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
-        pushNow: (where) => Effect.asVoid(Effect.forkIn(provide(pushNow(where)), scope)),
+        pushNow: (where) => Effect.asVoid(background.fork('Changes.pushNow', provide(pushNow(where)), scope)),
         publishLeft: (taskId) => provide(pushLeft(taskId)).pipe(Effect.ignore),
       })
     }),
