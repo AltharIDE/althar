@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Coordinator } from '../../../src/coordinator/coordinator'
+import { homeShortened } from '../../../src/kit/git/gitSaid'
 import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -99,9 +100,10 @@ const planned = (path: string, title: string, draftedLocal = false) =>
     return { projectId: project.projectId, ...task }
   })
 
-/** A task's step once it stands so: `what` it is waited for as, which the wait says where it gives up. */
+/** A task's step once it stands so: whose `step` it is, and `what` it is to have done, which the wait says where it gives up. */
 const implementOf = (
   taskId: string,
+  step: string,
   what: string,
   stands: (attempt: { state: string; holdReason: string | null; output: string | null }) => boolean,
 ) =>
@@ -113,7 +115,7 @@ const implementOf = (
         JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
         WHERE r.task_id = ${taskId} AND n.node_key = 'implement' ORDER BY a.admitted_at DESC LIMIT 1`,
       (rows) => rows[0] !== undefined && stands(rows[0]),
-      what,
+      `${step} ${what}`,
     )
     return attempt ?? { state: '', holdReason: null, output: null }
   })
@@ -159,7 +161,7 @@ describe('a step whose agent fails for a reason on this computer', () => {
       assert.match(info.detail, /^`[^`]*\.codex` is a file, not a folder\.$/)
       assert.match(info.cause.path, /\.codex$/)
       // Never held to back off for the provider: one turn, and the step needs the person.
-      const attempt = yield* implementOf(task.taskId, 'the step to stop', (one) => one.state !== 'running')
+      const attempt = yield* implementOf(task.taskId, 'the step', 'to stop', (one) => one.state !== 'running')
       assert.notStrictEqual(attempt.holdReason, 'agent_unavailable')
       assert.lengthOf(yield* turnsOf(task.threadId), 1)
       // The window's call says it in those words, with the path.
@@ -181,7 +183,7 @@ describe('a step whose agent fails for a reason on this computer', () => {
       const first = yield* planned(path, 'Retry the checkout')
       yield* until(openCalls(first.taskId), (calls) => calls.length > 0)
       const second = yield* planned(path, 'Tidy the header')
-      const held = yield* implementOf(second.taskId, 'the second task’s step to wait on the other’s card', (one) => one.state === 'held')
+      const held = yield* implementOf(second.taskId, 'the second task’s step', 'to wait on the other’s card', (one) => one.state === 'held')
       assert.strictEqual(held.holdReason, 'agent_unavailable')
       assert.match((JSON.parse(held.output ?? '{}') as { local: { words: string } }).local.words, /\.codex` is a file, not a folder\./)
       assert.lengthOf(yield* openCalls(second.taskId), 0)
@@ -195,8 +197,8 @@ describe('a step whose agent fails for a reason on this computer', () => {
       state.local = false
       rmSync(join(path, '.codex'))
       mkdirSync(join(path, '.codex'))
-      yield* implementOf(first.taskId, 'the first task’s step to be done', (one) => one.state === 'succeeded')
-      yield* implementOf(second.taskId, 'the second task’s step to be done', (one) => one.state === 'succeeded')
+      yield* implementOf(first.taskId, 'the first task’s step', 'to be done', (one) => one.state === 'succeeded')
+      yield* implementOf(second.taskId, 'the second task’s step', 'to be done', (one) => one.state === 'succeeded')
       assert.lengthOf(yield* openCalls(first.taskId), 0)
     }).pipe(Effect.provide(layer))
   })
@@ -215,22 +217,29 @@ describe('a step whose agent fails for a reason on this computer', () => {
       assert.deepInclude(JSON.parse(call?.payload ?? '{}'), {
         step: 'implement',
         why: 'local_cause',
-        cause: { key: `not_a_folder:${root}`, path: root },
+        // As a card says it: in the person's home, as a temporary folder is on some computers, from its `~`.
+        cause: { key: `not_a_folder:${homeShortened(root)}`, path: homeShortened(root) },
       })
-      assert.strictEqual((yield* implementOf(first.taskId, 'the first task’s step to be there', () => true)).state, 'waiting_attention')
+      assert.strictEqual((yield* implementOf(first.taskId, 'the first task’s step', 'to be there', () => true)).state, 'waiting_attention')
       // Another task stopped by the same file waits on that card, and keeps no place among the agents at work.
       const second = yield* planned(path, 'Tidy the header', true)
-      const held = yield* implementOf(second.taskId, 'the second task’s step to wait on the other’s card', (one) => one.state === 'held')
+      const held = yield* implementOf(second.taskId, 'the second task’s step', 'to wait on the other’s card', (one) => one.state === 'held')
       assert.strictEqual(held.holdReason, 'agent_unavailable')
       assert.lengthOf(yield* openCalls(second.taskId), 0)
-      // Looked at with the file still there, more than once, neither goes on, and the card stays.
-      yield* Effect.sleep('300 millis')
-      assert.deepStrictEqual(yield* openCalls(first.taskId), [call])
-      assert.strictEqual((yield* implementOf(second.taskId, 'the second task’s step to be there', () => true)).state, 'held')
+      // Looked at again with the file still there, the first's card as well, which is due before, neither goes on.
+      const dueAt = (one: { readonly output: string | null }) => (JSON.parse(one.output ?? '{}') as { until?: string }).until ?? ''
+      const again = yield* implementOf(
+        second.taskId,
+        'the second task’s step',
+        'to be looked at again',
+        (one) => dueAt(one) !== dueAt(held),
+      )
+      assert.strictEqual(again.state, 'held')
+      assert.strictEqual((yield* openCalls(first.taskId))[0]?.id, call?.id)
       // The file goes: each is placed in a worktree of its own before its lead starts, which works there, not in the checkout.
       rmSync(root)
       for (const { taskId, slug } of [first, second]) {
-        yield* implementOf(taskId, `the step of ${slug} to be done`, (one) => one.state === 'succeeded')
+        yield* implementOf(taskId, slug, 'to be done', (one) => one.state === 'succeeded')
         const [folder] = yield* sql<{ kind: string | null; state: string; path: string }>`
           SELECT kind, state, path FROM folders WHERE task_id = ${taskId}`
         assert.deepInclude(folder, { kind: null, state: 'ready' })
@@ -258,9 +267,9 @@ describe('a step whose agent fails for a reason on this computer', () => {
         })
         const [again] = yield* openCalls(task.taskId)
         assert.deepInclude(JSON.parse(again?.payload ?? '{}'), { step: 'implement', why: 'local_cause' })
-        assert.strictEqual((yield* implementOf(task.taskId, 'the step to be there', () => true)).state, 'waiting_attention')
+        assert.strictEqual((yield* implementOf(task.taskId, 'the step', 'to be there', () => true)).state, 'waiting_attention')
         rmSync(root)
-        yield* implementOf(task.taskId, 'the step to be done', (one) => one.state === 'succeeded')
+        yield* implementOf(task.taskId, 'the step', 'to be done', (one) => one.state === 'succeeded')
         assert.lengthOf(yield* openCalls(task.taskId), 0)
       }).pipe(Effect.provide(layer))
     },
@@ -314,7 +323,7 @@ describe('a step whose agent fails for a reason on this computer', () => {
       const cause = (JSON.parse(call?.payload ?? '{}') as { cause: { key: string; path: string } }).cause
       assert.strictEqual(cause.key, 'not_a_folder:.codex')
       const second = yield* planned(path, 'Tidy the header')
-      const held = yield* implementOf(second.taskId, 'the second task’s step to wait on the other’s card', (one) => one.state === 'held')
+      const held = yield* implementOf(second.taskId, 'the second task’s step', 'to wait on the other’s card', (one) => one.state === 'held')
       assert.strictEqual((JSON.parse(held.output ?? '{}') as { local: { key: string } }).local.key, 'not_a_folder:.codex')
       assert.lengthOf(yield* openCalls(second.taskId), 0)
       // The coordinator is told to fix it on an agent the file doesn't stop, and to bring main into the tasks after.
@@ -334,7 +343,7 @@ describe('a step whose agent fails for a reason on this computer', () => {
         yield* until(openCalls(first.taskId), (calls) => calls.length > 0)
         // The second waits on the first's card, in its own session, whose log now holds the local error.
         const second = yield* planned(path, 'Tidy the header')
-        yield* implementOf(second.taskId, 'the second task’s step to wait on the other’s card', (one) => one.state === 'held')
+        yield* implementOf(second.taskId, 'the second task’s step', 'to wait on the other’s card', (one) => one.state === 'held')
         const sessions = yield* sessionsOf(second.threadId)
         // The file is put right, and OpenAI fails the next turn: the second carries on in the same session, and backs off.
         state.local = false
@@ -345,7 +354,8 @@ describe('a step whose agent fails for a reason on this computer', () => {
         // Backing off for OpenAI, or, its tries spent on a slow machine, stopped for OpenAI: never for the old local cause.
         yield* implementOf(
           second.taskId,
-          'the second task’s step to have tried again',
+          'the second task’s step',
+          'to have tried again',
           (one) => (one.state === 'held' && turnsSettled(one)) || one.state === 'waiting_attention',
         )
         assert.isTrue((yield* notices(second.threadId)).some((title) => title.startsWith('OpenAI failed. Trying again')))
