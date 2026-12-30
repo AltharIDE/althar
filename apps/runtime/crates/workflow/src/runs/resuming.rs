@@ -2,12 +2,12 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): on the agent, account and model it was held for, once it has a place among
 //! the agents at work here; until then it waits for one.
 
-use althar_domain::{AggregateType, NodeAttemptState, kinds};
+use althar_domain::{AggregateType, NodeAttemptState};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
-use althar_record::{Envelope, Writing, fields, set};
+use althar_record::{Envelope, fields, set};
 use althar_rt_read::standing::line::queue::Order;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::cards::touch_card;
@@ -15,6 +15,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::carrying::{Carrying, Picked, StepAnswer};
+use super::connection::tries_of;
 use super::kept_answers::asked_again;
 use super::record::Run;
 use super::service::Inner;
@@ -53,10 +54,7 @@ impl Failing {
 
     pub fn read(kept: &Json) -> Self {
         Self {
-            tries: match kept.get("tries") {
-                Some(Json::Number(tries)) => *tries as i64,
-                _ => 0,
-            },
+            tries: tries_of(Some(kept)),
             local: kept.get("local") == Some(&Json::Bool(true)),
         }
     }
@@ -141,7 +139,8 @@ impl Inner {
         let Some(_place) = resumed.await? else {
             return Ok(());
         };
-        let envelope = self.resumes_by(run, &held.attempt_id).await?;
+        let resumed = fields! { "threadId" => &run.thread, "resumed" => &held.attempt_id };
+        let envelope = self.sends_by(resumed).await?;
         if let Some(failing) = failing
             && self.goes_on_there(run, held, (failing, &envelope)).await?
         {
@@ -176,26 +175,6 @@ impl Inner {
         let asks = asked_again(&info, &again, failed);
         self.stuck(run, Some(&held.attempt_id), asks).await?;
         Ok(())
-    }
-
-    async fn resumes_by(&self, run: &Run, attempt_id: &str) -> Result<Envelope, ActError> {
-        let (person, device) = (
-            self.instance.person_id.clone(),
-            self.instance.device_id.clone(),
-        );
-        let payload = fields! { "threadId" => &run.thread, "resumed" => attempt_id };
-        self.write(move |writing: &Writing<'_>| {
-            Ok(Envelope {
-                command_id: writing.id::<kinds::Command>()?,
-                command_type: "thread.send",
-                actor_id: person,
-                on_behalf_of: None,
-                device_id: device,
-                aggregate_id: None,
-                payload,
-            })
-        })
-        .await
     }
 
     /// Its turn again, in the session it was in, where that is still there on the agent it was on: whether it is.

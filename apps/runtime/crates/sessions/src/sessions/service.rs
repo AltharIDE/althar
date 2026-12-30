@@ -14,7 +14,7 @@ use super::calls::Calls;
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed, panicked_starting};
 use super::keeping::Keeper;
 use super::recovering::Recovery;
-use super::running::{Running, StopReason, StopRequest, Summary};
+use super::running::{Held, Running, StopReason, StopRequest, Summary};
 use super::sending::{Accepted, Message};
 use super::starting::{Asked, Starts};
 use super::{Core, Parts};
@@ -158,9 +158,14 @@ impl Sessions {
         self.0.interrupt(thread_id, by, background).await
     }
 
-    /// Has a thread's deliveries look at what waits again, as when a place may be free.
+    /// Has a thread's deliveries look at what waits again, as when a place may be free, or its service answers: one held for
+    /// that goes on.
     pub fn wake(&self, thread_id: &str) {
         if let Some(running) = self.0.on(thread_id) {
+            {
+                let mut now = running.now();
+                now.held = now.held.filter(|held| *held != Held::Transient);
+            }
             running.wake.offer(());
         }
     }

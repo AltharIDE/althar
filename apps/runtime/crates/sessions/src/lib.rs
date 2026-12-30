@@ -6,6 +6,7 @@ pub mod goals;
 pub mod input;
 pub mod lead_choice;
 pub mod never_started;
+pub mod out_of_usage;
 pub mod reading;
 pub mod retries;
 pub mod sessions;

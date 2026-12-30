@@ -5,14 +5,17 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use althar_domain::kinds;
 use althar_kit::background::{Background, Queue, Scope};
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::{Ledger, Writing};
+use althar_record::{Envelope, Ledger, Writing};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::limits::words::Now;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::services::Services;
 use althar_rt_place::policy::revisions::{Policies, rules_of};
+use althar_rt_sessions::out_of_usage::OutOfUsage;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::stalls::{Stalls, Steps};
@@ -40,6 +43,8 @@ pub struct Parts {
     pub policies: Policies,
     /// Whether the computer is online, and whether an agent's service answers.
     pub services: Services,
+    /// What becomes of a lead on no step whose account ran out.
+    pub out_of_usage: OutOfUsage,
     pub checkouts: Checkouts,
     pub changes: Changes,
     /// What went wrong, in words for the person.
@@ -63,6 +68,7 @@ pub(super) struct Inner {
     pub agents: AgentServices,
     pub policies: Policies,
     pub services: Services,
+    pub out_of_usage_elsewhere: OutOfUsage,
     pub checkouts: Checkouts,
     pub changes: Changes,
     pub says: Says,
@@ -73,7 +79,6 @@ pub(super) struct Inner {
     /// The steps given a place in one look are placed in its order.
     pub placing: Turnstile,
     /// The threads whose agent's warning is being looked into: each once at a time.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub looking: Mutex<HashSet<String>>,
     /// What watches the steps' agents, which is made after.
     pub stalls: OnceLock<Stalls>,
@@ -113,6 +118,7 @@ impl Runs {
             agents: parts.agents,
             policies: parts.policies,
             services: parts.services,
+            out_of_usage_elsewhere: parts.out_of_usage,
             checkouts: parts.checkouts,
             changes: parts.changes,
             says: parts.says,
@@ -205,6 +211,24 @@ impl Inner {
         self.ledger.write(None, write).await
     }
 
+    /// The command a thread is told something by, as Althar tells it for the person.
+    pub async fn sends_by(&self, payload: Json) -> Result<Envelope, ActError> {
+        let instance = &self.instance;
+        let (person, device) = (instance.person_id.clone(), instance.device_id.clone());
+        self.write(move |writing| {
+            Ok(Envelope {
+                command_id: writing.id::<kinds::Command>()?,
+                command_type: "thread.send",
+                actor_id: person,
+                on_behalf_of: None,
+                device_id: device,
+                aggregate_id: None,
+                payload,
+            })
+        })
+        .await
+    }
+
     /// The run a task is on now.
     pub async fn current(&self, task_id: &str) -> Result<Option<Run>, ActError> {
         let task = task_id.to_owned();
@@ -213,7 +237,6 @@ impl Inner {
     }
 
     /// Whether a run is still the one it was read as.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub async fn is_going(&self, run: &Run) -> Result<bool, ActError> {
         let run = run.clone();
         self.read(move |connection| run.is_going(connection)).await

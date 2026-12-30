@@ -1211,6 +1211,11 @@ const playTurn = async (
       } else if ('serve' in act) await aloud.serve(act.serve)
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
+      else if ('reconnects' in act) {
+        await aloud.update(recorded.codex.waiting)
+        while (!session.cancelled && !session.closed) await pause(10)
+        return { stopReason: 'cancelled' }
+      } else if ('blank' in act) return { stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
         aloud.gone()

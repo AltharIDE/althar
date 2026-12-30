@@ -1774,6 +1774,21 @@
       ],
       "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4)."
     },
+    "packages/runtime/tests/workflow/runs/noReport.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts"],
+      "owed": "A review's, an automation's, and a lead's that reports after all: they need finish_step, reviews and automations."
+    },
+    "packages/runtime/tests/workflow/runs/stepEnds.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts"],
+      "owed": "A lead that asks the person something, and a quick task's end: they come with the run's tools. A task stopped meanwhile comes with StopTask."
+    },
+    "packages/runtime/tests/connections/connectionLost.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/turns.ts"
+      ],
+      "owed": "A review's, and a step that finishes once its service is back."
+    },
     "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
       "rust": [
         "apps/runtime/crates/workflow/src/runs/kept_answers.rs"
@@ -1961,8 +1976,8 @@
         "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs",
         "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
-      "owed": "A coordinator's are held; a task's lead, a review's and an automation's out of usage, and a hold for a reset, come with the runs (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/ends.ts"],
+      "owed": "A review's and an automation's out of usage come with them (R4)."
     },
     "packages/runtime/tests/sessions/sessionsAlone.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/retrying.rs"],

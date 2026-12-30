@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { ActorId, ProjectId } from '@althar/domain'
 import { holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -296,6 +300,36 @@ describe('a step an earlier Althar kept waiting for a place as the person resume
         (rows) => rows.length === 1,
       )
       assert.deepStrictEqual({ ...session }, { agentId: 'codex', model: 'small', effort: 'high' })
+    }).pipe(Effect.provide(oneAtOnce({ each: { codex: { beforeNewSession: () => refusing(fails) } } })))
+  })
+
+  it.live('tries it again on another of the agent’s accounts, where the one picked is removed since', () => {
+    let fails = true
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const accounts = yield* Accounts
+      const projectId = yield* opened
+      const work = yield* accounts.add({ agentId: 'codex', name: 'Work', folder: mkdtempSync(join(tmpdir(), 'althar-removed-')) })
+      const [usual] = (yield* accounts.of('codex')).filter((account) => account.id !== work.id)
+      yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
+      const answered = yield* started(projectId, 'Answered', 'Do it. [lead:wait]', [{ key: 'implement', agentId: 'claude-code' }])
+      const waiting = yield* waitingStep(answered.taskId)
+      yield* keptAs(waiting.id, waiting.output, {
+        how: 'answered',
+        info: { step: 'implement', why: 'usage_limit', detail: null, agentId: 'claude-code', round: 0, open: 0 },
+        answer: { kind: 'retry', agentId: 'codex', accountId: work.id, model: 'small', effort: 'high' },
+      })
+      const call = yield* askedOf(answered.taskId)
+      assert.deepInclude(call.payload, { picked: { agentId: 'codex', accountId: work.id, model: 'small', effort: 'high' } })
+      yield* accounts.remove(work.id)
+      fails = false
+      yield* tryAgain(call.id, 'codex')
+      const [session] = yield* until(
+        sql<{ agentId: string; accountId: string; model: string | null; effort: string | null }>`
+          SELECT agent_id, account_id, model, effort FROM provider_sessions WHERE thread_id = ${answered.threadId} AND state <> 'failed'`,
+        (rows) => rows.length === 1,
+      )
+      assert.deepStrictEqual({ ...session }, { agentId: 'codex', accountId: usual?.id ?? '', model: 'small', effort: 'high' })
     }).pipe(Effect.provide(oneAtOnce({ each: { codex: { beforeNewSession: () => refusing(fails) } } })))
   })
 

@@ -46,6 +46,7 @@ pub mod records;
 mod reruns;
 mod review_record;
 pub mod review_shown;
+mod rounds;
 mod said;
 mod settling;
 pub mod ship;

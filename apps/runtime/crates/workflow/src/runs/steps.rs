@@ -117,7 +117,6 @@ impl Run {
     /// Whether a step's report can still be kept: its run goes on, on the attempt it was read from, and the step's attempt still
     /// waits for it. One that can't is kept out of the run and said in the record, as from an agent that worked on while its task
     /// was stopped and resumed.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub(super) fn keeps(
         &self,
         writing: &Writing<'_>,
@@ -181,7 +180,6 @@ impl Run {
     }
 
     /// Ends an attempt and its node, with what it reported.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub(super) fn ended(
         &self,
         writing: &Writing<'_>,
