@@ -1029,6 +1029,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_apple`, `gpui_platform_macos`). The display link says it wants all that a display of more than 60 Hz can
     show (`preferredFrameRateRange`), which one whose rate varies may otherwise not give to what moves with no hand on it;
     it still stops where nothing moves. Patch 233's wait of four ms, half a frame at 120 Hz, is a quarter of one at any rate.
+240. **A frame's phases say which parts were drawn anew, and why** (`gpui`). With `GPUI_MEASUREMENTS=1` a frame said how many of its
+    parts were. Each is named by its id and the one it is in, with why it wasn't taken from the last frame: another key, what is
+    around it, what it reads or asks of the window, that it was notified, or that it moved. Written nowhere else.
 
 ### What the patches don't do yet
 
