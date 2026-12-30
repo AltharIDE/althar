@@ -1,21 +1,23 @@
 //! Althar's tools that only read the record ([`althar_tools`]), each by its key: what an agent is told of its turn, the
-//! project's notes, its canvases and its automations. What a session is at, which says which tools it may call, is [`session`].
+//! project's notes, its canvases and its automations, a thread and a task's change. What a session is at, which says which tools it may call, is [`session`].
 
 mod automations;
 mod canvases;
+mod others;
 pub mod session;
 
 use althar_rt_store::{Lane, ReadError};
 use althar_tools::access::{Origin, Turn};
-use althar_tools::failure::{Failure, Fault};
+use althar_tools::failure::{Failure, Fault, Says};
 use althar_tools::json::quoted;
 use althar_tools::registry::{Answer, Call, Handlers};
 
 use crate::{Connection, Queries, Reading, project};
 
-/// The tools read here, with what each answers.
-pub fn handlers<A>(queries: &Queries) -> Handlers<A> {
-    let [listed, read, noted, automated] = std::array::from_fn(|_| queries.clone());
+/// The tools read here, with what each answers; `says` words what fails under one.
+pub fn handlers<A>(queries: &Queries, says: Says) -> Handlers<A> {
+    let [listed, read, noted, automated, threads, changes] =
+        std::array::from_fn(|_| queries.clone());
     Handlers::default()
         .with("read_turn", |call: Call| async move {
             let turn = call.access.turn.unwrap_or_default();
@@ -30,6 +32,12 @@ pub fn handlers<A>(queries: &Queries) -> Handlers<A> {
         })
         .with("canvas_read", move |call| {
             canvases::read(read.clone(), call)
+        })
+        .with("read_thread", move |call| {
+            others::read_thread(threads.clone(), says, call)
+        })
+        .with("read_task_diff", move |call| {
+            others::read_task_diff(changes.clone(), says, call)
         })
 }
 

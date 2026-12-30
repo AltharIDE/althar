@@ -258,8 +258,9 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
         ));
     };
     if !on.coordinators {
-        let runs = "carrying a task's agent on with its answer";
-        return Err(asked.failed()(ActError::owed(runs)));
+        return Err(asked.failed()(ActError::owed(
+            "carrying a task's agent on with its answer",
+        )));
     }
     // Althar asked, not the coordinator: "run it" runs the automation, which takes the question back; any other answer closes
     // it. A call already closed starts nothing.

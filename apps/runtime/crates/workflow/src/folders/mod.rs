@@ -508,11 +508,14 @@ impl Inner {
                 return Ok(Went::Not);
             }
             if now.on_worker {
-                let beyond = "removing the folder of a task on a worker";
                 return match chosen.why {
-                    Why::Hand => Ok(Went::Refused(ActError::owed(beyond))),
+                    Why::Hand => Ok(Went::Refused(ActError::owed(
+                        "removing the folder of a task on a worker",
+                    ))),
                     // Counted as one that couldn't go, where the person is told; the sweep leaves it until it can.
-                    Why::Clean => Err(ActError::owed(beyond).into()),
+                    Why::Clean => {
+                        Err(ActError::owed("removing the folder of a task on a worker").into())
+                    }
                     Why::Wait | Why::Low => Ok(Went::Not),
                 };
             }
