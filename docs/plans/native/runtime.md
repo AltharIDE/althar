@@ -47,12 +47,54 @@ is made with its worktrees, settled, opened again, moved to the person's checkou
 (`apps/runtime/crates/workflow`). A command that would set a task's agent to work now is refused whole, by name, rather than kept half done.
 Each is held by a scenario of the harness: answers, refusals, commands sent again, the feed, every table and
 what is on the disk after. What isn't served is
-refused by name, and listed in [`owed.json`](../../../apps/runtime/owed.json), which only shrinks. The other reads that need git, sessions
+refused by name, and listed in [`owed.json`](../../../apps/runtime/owed.json), which only shrinks; what is served but for a part is
+listed in [Served in part](#served-in-part). The other reads that need git, sessions
 or the agents' settings come with those. A task's card is worked out whole, git asked, and no read is refused for one, however far behind the
 cards are written.
 
 Measured on a copy of the start-up profile, in medians of five, the Rust serving only these reads and the TypeScript everything, so it is this
 slice's cost and not yet the rewrite's saving: ready in 27 ms against 701 ms, and 15 MB at rest against 173 MB.
+
+### Served in part
+
+`owed.json` names only the calls the router doesn't serve at all, and its test refuses one that is served, so it isn't enough to say when
+we may switch: **it must be empty, and so must this list.** Each part here is of a call that is served. The first table's are refused as
+`NotYetServed` with nothing kept, unless it says otherwise; the second's are answered as done, with something left out. Whoever serves a
+part takes its line out, and whoever leaves one (`ActError::owed`, `ReadError::Owed`) writes it here. No test holds it.
+
+| Call | What of it is refused | Waits for |
+|---|---|---|
+| `StartSession`, `Send`, `SwitchAgent`, `SetAgent`, `SetModel`, `SetEffort`, `TryAgain`, `Interrupt`, `StopSession`, `CompactContext` | On any thread but a coordinator's | A task's lead (the runs) |
+| `SetThreadGoal` | A goal to be worked toward: only a task has one | A task's lead |
+| `AnswerQuestion` | A task's question | A task's lead |
+| `AnswerQuestion` | "Run it" of an automation's question | Automations |
+| `AnswerStuck` | Any step but a Ship's | A step carried on with its answer (the runs) |
+| `Send` | Comments on lines of a task's diff | A task's lead |
+| `StartPlan` | A plan that reviews someone's pull request | The reviews of other people's pull requests |
+| `StartTask`, `CreateTask` | With an issue | Reading an issue from its tracker |
+| `AnswerTaskAsk` | The person's yes, while its task is there | The coordinator's tools that move a task |
+| `ShelveTask` | An aside whose lead asked for it to be a task, and is to be told | A task's lead |
+| `MarkTaskDone` | An aside that still waits for its checkout | A held step taken back (the runs) |
+| `RenameTask` | One with an open pull request, which takes its title | Writing a pull request's title on its host |
+| `ReopenTask` | A review whose copy of the pull request was removed | The reviews of other people's pull requests |
+| `DiscardIssueDraft`, `DiscardIssueChanges` | One whose lead is to be told | A task's lead |
+| `SetTaskResolveConflicts`, `SetProjectRules` | Turned on where a task has work now | The round that resolves conflicts |
+| `SetProjectRules` | Screenshots turned on where a pull request is open | Posting to a pull request |
+| `SetReviewAfterMerge` | After a merge already heard, or for a plan reviewed before it | The review after a merge |
+| `Ship`, `RouteShip`, `Merge` with `how` | With a review to read it first, one stopped as it reads, and Merge now where a review is owed after | A Ship's review |
+| `MergeHere` | Into conflicts its lead is to resolve | The round that resolves conflicts |
+| `SetRepository` | Branches sent upstream | Asking a code host who can push there |
+| `GetSettingChanges` | Where an agent changed a setting | The settings tools |
+| `RunProject`, `OpenTerminal`, `ReadFilePiece`, `RemoveTaskFolder`, `MoveTask` to the checkout, and what pushes or merges a task's work | For a task on a worker | Workers (R5) |
+
+| Call | What is left out, though it is answered | Waits for |
+|---|---|---|
+| `StartTask`, `StartPlan` | The task is made, its plan accepted and its run begun, and its first step waits for a place that is never given (`LEADS_RUN`) | A task's lead |
+| `KeepTheModel` | On a task, the model is marked as kept, and there is no session to lead by it | A task's lead |
+| `StopRunning` | The review's lead isn't told; the log says so | A task's lead |
+| `CleanUpFolders` | A folder of a task on a worker is counted as one that couldn't go | Workers (R5) |
+| What a pull request's checks, people and merge say | Kept on the host, and told to no lead (`changes/lead.rs`) | A task's lead |
+| `GetAgentCatalog` | `workerPrograms`; and an agent outside a Flatpak's sandbox reads as not here | Workers (R5); the Flatpak's look |
 
 ### Plans and runs, in order
 
