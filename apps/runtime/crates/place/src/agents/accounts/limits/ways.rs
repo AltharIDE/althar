@@ -117,7 +117,7 @@ impl Limits {
         }
     }
 
-    pub(super) async fn agent_off(&self, agent_id: &str) -> Result<bool, ActError> {
+    pub async fn agent_off(&self, agent_id: &str) -> Result<bool, ActError> {
         let id = agent_id.to_owned();
         let reads = &self.0.base.reads;
         let off = move |connection: &rusqlite::Connection| is_agent_off(connection, &id);

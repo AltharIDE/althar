@@ -2585,6 +2585,8 @@ export class Sessions extends Context.Service<
                     ...(input.message.files === undefined ? {} : { files: input.message.files }),
                     ...(input.message.dictated === true ? { dictated: true } : {}),
                     ...(input.message.comments === undefined ? {} : { comments: input.message.comments }),
+                    ...(input.message.sender === undefined ? {} : { sender: input.message.sender }),
+                    ...(input.message.origin === undefined ? {} : { origin: input.message.origin }),
                   })
                 // The one before gone by now, only Althar's own switch (`about`) carries on what it left: the person's is a start.
                 const carries = previous !== undefined || input.about !== undefined

@@ -1,24 +1,26 @@
 //! What the person says to a thread, of the `threads` area (`Send` and `TakeBack`, packages/runtime/src/api/threads.ts): a
 //! message with its images, its files and its comments on a canvas, accepted in its place in the thread's line, and one
-//! taken back while it waits.
+//! taken back while it waits; and what they say to the agent they hand a thread to (`SwitchAgent`, api/models.ts).
 //!
 //! So far to a project's coordinator, which it starts where none runs. What is said to a task's agents is refused before
 //! anything of it is kept, as nothing here follows what comes of their turns yet.
 
-use althar_record::fields;
-use althar_record::json::Json;
+use althar_record::json::{Json, sha256_hex};
+use althar_record::{Envelope, fields};
 use althar_rt_sessions::input::files::{InputFile, SentFile as File};
 use althar_rt_sessions::input::images::{
     ImageSource, InputImage, SentImage as Picture, keep_images,
 };
+use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
+use althar_rt_sessions::sessions::switching::Switch;
 use althar_rt_sessions::state::prompt::Disposition;
 use althar_rt_store::canvas_comments::SentComment;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::{
     ClientIdentity, ClientRole, Disposition as WireDisposition, SendPayload, SentCanvasComment,
-    SentFile, SentImage, TakeBackPayload,
+    SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
 };
 use althar_wire::server::Answered;
 use serde::Serialize;
@@ -114,54 +116,132 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
     let thread_id = given.thread_id.as_str();
-    let failed = asked.failed();
     // Asked before anything of it is kept.
-    (services.sessions.may_run(thread_id).await).map_err(&failed)?;
-    if given.comments.as_ref().is_some_and(|all| !all.is_empty()) {
-        return Err(failed(ActError::owed("comments on a task's diff")));
-    }
-    // Its images and files are read, checked and kept first, outside the command's transaction: one that can't be sent
-    // refuses the message.
-    let images = images_kept(services, thread_id, given.images.as_deref()).await;
-    let images = images.map_err(&failed)?;
-    let files = files_copied(services, thread_id, given.files.as_deref()).await;
-    let files = files.map_err(&failed)?;
-    let canvas_comments = given.canvas_comments.as_deref().unwrap_or_default();
-    let dictated = given.dictated == Some(true);
-    let digests: Vec<Json> = (images.iter())
-        .map(|image| Json::from(image.sha256.as_str()))
-        .collect();
-    // The command says its images by their digests, never their bytes, and how many files, never their paths.
-    let payload = fields! {
-        "threadId" => thread_id,
-        "body" => given.body.as_str(),
-        "disposition" => given.disposition.as_str(),
-        "images" if (!digests.is_empty()).then_some(digests),
-        "files" if (!files.is_empty()).then_some(files.len() as i64),
-        "dictated" if dictated.then_some(true),
-        "canvasComments" if (!canvas_comments.is_empty()).then(|| as_sent(&canvas_comments)),
-    };
-    let message = Message {
+    (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
+    let words = Words {
+        thread_id,
+        body: &given.body,
         disposition: match given.disposition {
             WireDisposition::InterruptAndContinue => Disposition::InterruptAndContinue,
             WireDisposition::AfterCurrent => Disposition::AfterCurrent,
         },
-        images,
-        files,
-        dictated,
-        canvas_comments: canvas_comments.iter().map(canvas_comment).collect(),
-        sender: sender(&asked.caller.identity),
-        ..Message::of(
-            asked.envelope("thread.send", payload),
-            thread_id,
-            &given.body,
-        )
+        images: given.images.as_deref(),
+        files: given.files.as_deref(),
+        dictated: given.dictated == Some(true),
+        comments: given.comments.as_ref().map_or(0, Vec::len),
+        canvas_comments: given.canvas_comments.as_deref().unwrap_or_default(),
     };
-    let said = services.coordinator.say(message).await;
+    let message = words.said(&asked, asked.command_id.clone()).await;
+    let said = (services.coordinator).say(message.map_err(asked.failed())?);
+    let said = said.await;
     said.map_err(session_failed(services, asked.caller.rules.tag))?;
     // Links in what the person said unfurl on their message, without holding up the reply.
     services.connections.unfurl_input(&asked.command_id);
     Ok(())
+}
+
+/// What the person says to a thread, as a call has it.
+struct Words<'a> {
+    thread_id: &'a str,
+    body: &'a str,
+    disposition: Disposition,
+    images: Option<&'a [SentImage]>,
+    files: Option<&'a [SentFile]>,
+    dictated: bool,
+    /// How many comments on a task's diff go with it.
+    comments: usize,
+    canvas_comments: &'a [SentCanvasComment],
+}
+
+impl Words<'_> {
+    /// The message it is, under a command of its own. Its images and files are read, checked and kept first, outside the
+    /// command's transaction: one that can't be sent refuses the message.
+    async fn said<P>(&self, asked: &Commanded<P>, command_id: String) -> Result<Message, ActError> {
+        let (services, thread_id) = (&asked.services, self.thread_id);
+        if self.comments > 0 {
+            return Err(ActError::owed("comments on a task's diff"));
+        }
+        let images = images_kept(services, thread_id, self.images).await?;
+        let files = files_copied(services, thread_id, self.files).await?;
+        let digests: Vec<Json> = (images.iter())
+            .map(|image| Json::from(image.sha256.as_str()))
+            .collect();
+        // The command says its images by their digests, never their bytes, and how many files, never their paths.
+        let payload = fields! {
+            "threadId" => thread_id,
+            "body" => self.body,
+            "disposition" => match self.disposition {
+                Disposition::InterruptAndContinue => WireDisposition::InterruptAndContinue.as_str(),
+                Disposition::AfterCurrent => WireDisposition::AfterCurrent.as_str(),
+            },
+            "images" if (!digests.is_empty()).then_some(digests),
+            "files" if (!files.is_empty()).then_some(files.len() as i64),
+            "dictated" if self.dictated.then_some(true),
+            "canvasComments" if (!self.canvas_comments.is_empty()).then(|| as_sent(&self.canvas_comments)),
+        };
+        let envelope = Envelope {
+            command_id,
+            ..asked.envelope("thread.send", payload)
+        };
+        Ok(Message {
+            disposition: self.disposition,
+            images,
+            files,
+            dictated: self.dictated,
+            canvas_comments: self.canvas_comments.iter().map(canvas_comment).collect(),
+            sender: sender(&asked.caller.identity),
+            ..Message::of(envelope, thread_id, self.body)
+        })
+    }
+}
+
+/// `SwitchAgent`: the thread handed to another agent, with what the person says to it.
+pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<String> {
+    let services = &asked.services;
+    let given = &asked.payload;
+    let thread_id = given.thread_id.as_str();
+    // Asked before anything of it is kept.
+    (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
+    let message = match &given.body {
+        None => None,
+        Some(body) => {
+            let words = Words {
+                thread_id,
+                body,
+                disposition: Disposition::AfterCurrent,
+                images: given.images.as_deref(),
+                files: given.files.as_deref(),
+                dictated: given.dictated == Some(true),
+                comments: given.comments.as_ref().map_or(0, Vec::len),
+                canvas_comments: &[],
+            };
+            // Under a command of its own, made of the switch's: a retry of the switch is a retry of it too.
+            let once = sha256_hex(&format!("{}\0said", asked.command_id));
+            let said = words.said(&asked, format!("cmd_{}", &once[..32])).await;
+            Some(said.map_err(asked.failed())?)
+        }
+    };
+    let said_by = message
+        .as_ref()
+        .map(|said| said.envelope.command_id.clone());
+    let switched = services.sessions.switch_agent(Switch {
+        asked: Asked {
+            thread_id: thread_id.to_owned(),
+            agent_id: given.agent_id.clone(),
+            model: given.model.clone(),
+            effort: given.effort.clone(),
+            account_id: None,
+        },
+        message,
+        by_person: sender(&asked.caller.identity).is_the_person(),
+        ..Switch::default()
+    });
+    let session = switched.await;
+    let session = session.map_err(session_failed(services, asked.caller.rules.tag))?;
+    if let Some(command_id) = said_by {
+        services.connections.unfurl_input(&command_id);
+    }
+    Ok(session)
 }
 
 /// `TakeBack`.

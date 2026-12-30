@@ -496,6 +496,7 @@ pub fn change_failed(tag: &'static str) -> impl Fn(Failed) -> Failure {
         }
         Failed::Push(refused) => Failure::Fail(push_refused(&refused)),
         Failed::Refused(words) => ApiError::new("ToolRefused", words).into(),
+        Failed::Unstarted(words) => ApiError::new("SessionFailed", &words).into(),
         Failed::Act(error) => act_failed(tag)(error),
     }
 }

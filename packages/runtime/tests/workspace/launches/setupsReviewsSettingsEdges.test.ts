@@ -202,7 +202,7 @@ describe('how a setup’s line runs', () => {
       verbatim: true,
     })
     assert.strictEqual(shellFor('x', 'linux', '/usr/bin/bash').command, '/usr/bin/bash')
-    assert.deepStrictEqual(shellFor('x', 'darwin', '/bin/zsh').args, ['-i', '-l', '-c', 'exec 2>&1\n(\nx\n)'])
+    assert.deepStrictEqual(shellFor('x', 'darwin', '/bin/zsh').args, ['-i', '-l', '-c', 'exec 2>&1\nset +m\n(\nx\n)'])
   })
 
   it('gives way to zsh on a Mac and sh elsewhere where the shell isn’t a POSIX one, or isn’t a path', () => {

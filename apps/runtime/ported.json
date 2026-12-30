@@ -799,11 +799,12 @@
       "rust": [
         "apps/runtime/crates/sessions/tests/openings.rs",
         "apps/runtime/crates/sessions/tests/live/chats.rs",
+        "apps/runtime/crates/sessions/tests/live/chats_switched.rs",
         "apps/runtime/crates/sessions/tests/live/meanwhile.rs",
         "apps/runtime/crates/sessions/tests/briefs.rs"
       ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/openings.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
-      "owed": "What a chat's session starts with, however it came to, and what is left to go on with are held; a chat switched to another agent, by the person or as its account runs out, comes with hand-overs; one let go when idle with idle retirement; a request undone with undo; a goal left to be resumed with goals; and what its sandbox lets through said as its first turn is made, with artifacts' own chats running here (R3)."
+      "owed": "What a chat's session starts with, however it came to, and what is left to go on with are held, and a chat switched to another agent, by the person or as its account runs out; one whose crashed agent Althar starts again by itself comes with the runs; one let go when idle with idle retirement; a request undone with undo; a goal left to be resumed with goals; and what its sandbox lets through said as its first turn is made, with artifacts' own chats running here (R3)."
     },
     "packages/runtime/tests/policy/permissions/answersOwed.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/main.rs"],
@@ -817,9 +818,8 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/briefs/briefEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
-      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
-      "owed": "The words are held; a person's switch heard in a first turn comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/briefs/briefsCapacityGitEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
@@ -852,7 +852,7 @@
     "packages/runtime/tests/sessions/briefs/handover.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "owed": "Its briefs and when a compaction is due are held; compacting a session, and the project's notes kept by its tools, come with sessions (R3) and the coordinator (R4)."
+      "owed": "Its briefs and when a compaction is due are held; compacting a session at rest, and the project's notes kept by its tools, come with sessions (R3) and the coordinator (R4)."
     },
     "packages/runtime/tests/sessions/briefs/handoverEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
@@ -870,7 +870,7 @@
     "packages/runtime/tests/sessions/briefs/takeoverEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
-      "owed": "What it is told is held; images sent with a switch and a full window answered come with sessions (R3)."
+      "owed": "What it is told is held; images sent with a switch go as any message's do, held by no test of their own; a full window answered comes with compacting at rest (R3)."
     },
     "packages/runtime/tests/sessions/wordVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
@@ -893,14 +893,16 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/standIn.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
-      "owed": "Who stands in, until when and what is said are held; standing in and leading again come with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
+      "owed": "Standing in for a step that stalled, and a planned lead out of usage as its step starts, come with the runs (R3)."
     },
     "packages/runtime/tests/sessions/teamLead.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
-      "owed": "Who leads as the record says is held; choosing a lead and a session acknowledging it come with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
+      "owed": "A lead changed by its task's plan comes with the plans (R3)."
     },
     "packages/runtime/tests/sessions/input/inputVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
@@ -1840,14 +1842,24 @@
         "apps/runtime/crates/sessions/tests/live/life.rs",
         "apps/runtime/crates/sessions/tests/live/turns.rs",
         "apps/runtime/crates/sessions/tests/live/ways_out.rs",
-        "apps/runtime/crates/sessions/tests/live/going_wrong.rs"
+        "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "A turn, what waits for the next, a stop, a permission and a question are held, on a project’s coordinator as a process too. Changing the lead, its model or its mode, handing its thread over, the servers a lead leaves running, found by their port, and the limits of several accounts come with changing leads and the runs (R3, R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/leads.ts"],
+      "owed": "A turn, what waits for the next, a stop, a permission, a question, and a lead changed or handed on are held, on a project’s coordinator as a process too. The servers a lead leaves running, found by their port, and the limits of several accounts come with the runs (R3, R4)."
     },
     "packages/runtime/tests/sessions/sessionEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/life.rs"],
-      "owed": "A stop as a lead starts is held; a lead handed to a fresh session, one whose folder moved, and a stop as its brief is written for another come with changing leads (R3)."
+      "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/sessions/tests/live/ways_out.rs"]
+    },
+    "packages/runtime/tests/sessions/leadChoices.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
+      "owed": "What a choice says to another client as a turn runs is held as the feed of the scenarios; its cases of a task's own views come with a task's lead (R3)."
+    },
+    "packages/runtime/tests/sessions/usageTakeover.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
+      "owed": "A coordinator's are held; a task's lead, a review's and an automation's out of usage, and a hold for a reset, come with the runs (R3)."
     },
     "packages/runtime/tests/sessions/sessionsAlone.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/retrying.rs"],
@@ -1887,15 +1899,16 @@
       "rust": [
         "apps/runtime/crates/sessions/tests/live/retrying.rs",
         "apps/runtime/crates/sessions/tests/live/turns.rs",
-        "apps/runtime/crates/sessions/tests/live/may_run.rs"
+        "apps/runtime/crates/sessions/tests/live/may_run.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
       ],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "Tries by a socket are held as the coordinator’s calls; a socket’s switch of the lead, and the outgoing lead given its thread back, come with changing leads (R3)."
+      "owed": "Tries by a socket are held as the coordinator’s calls (R3)."
     },
     "packages/runtime/tests/sessions/turns/sanityTurns.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/turns.rs", "apps/runtime/crates/sessions/tests/live/going_wrong.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "Its places among the agents at work, a lead handed to another agent, and a coordinator’s news told again come with the runs and changing leads (R3, R4)."
+      "owed": "Its places among the agents at work, and a coordinator’s news told again, come with the runs (R3, R4)."
     },
     "packages/runtime/tests/sessions/turns/fullDisk.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/ways_out.rs", "apps/runtime/crates/sessions/tests/live/going_wrong.rs"],

@@ -10,6 +10,7 @@ pub mod environment;
 pub mod going;
 pub mod ground;
 pub mod host;
+pub mod leads;
 pub mod log;
 pub mod outfit;
 pub mod parent;

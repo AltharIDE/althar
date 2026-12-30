@@ -194,14 +194,16 @@ const POSIX = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
  * puts their tools on their PATH (Homebrew's, Bun's, nvm's) as a terminal
  * would, with nothing to read from the person, and what it writes to stderr
  * in the same stream as the rest. The line runs in a subshell of its own, so
- * an `exit` in it ends only that, and a login shell doesn't say "logout". A
- * shell that isn't a POSIX one, such as fish, gives way to zsh on a Mac, else
- * sh. On Windows, cmd.
+ * an `exit` in it ends only that, and a login shell doesn't say "logout". Its
+ * jobs aren't controlled: a bash as old as a Mac's own does so of an
+ * interactive one even with no terminal, and puts the line in a process group
+ * of its own, which stopping the shell's wouldn't reach. A shell that isn't a
+ * POSIX one, such as fish, gives way to zsh on a Mac, else sh. On Windows, cmd.
  */
 export const shellFor = (line: string, platform: NodeJS.Platform, shell: string | undefined): LaunchSpec => {
   if (platform === 'win32') return { command: 'cmd.exe', args: ['/d', '/s', '/c', `"(${line}) 2>&1"`], verbatim: true }
   const own = shell !== undefined && isAbsolute(shell) && POSIX.has(basename(shell)) ? shell : undefined
-  return { command: own ?? (platform === 'darwin' ? '/bin/zsh' : '/bin/sh'), args: ['-i', '-l', '-c', `exec 2>&1\n(\n${line}\n)`] }
+  return { command: own ?? (platform === 'darwin' ? '/bin/zsh' : '/bin/sh'), args: ['-i', '-l', '-c', `exec 2>&1\nset +m\n(\n${line}\n)`] }
 }
 
 /** The last lines of what a command printed, without its colours or the lines a progress bar rewrote, nor what looks like a credential. */

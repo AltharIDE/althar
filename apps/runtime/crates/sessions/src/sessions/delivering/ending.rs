@@ -13,6 +13,7 @@ use althar_rt_store::reserve::OutOfRoom as _;
 use althar_rt_store::{ActError, Lane};
 
 use super::super::Core;
+use super::super::handing_over::Afresh;
 use super::super::running::{Given, Held, Running, Spent, TurnNow};
 use super::super::sending::{input_fact, input_waiting};
 use super::choosing::is_persons_word;
@@ -161,7 +162,8 @@ impl Core {
         self.settles(running, &unended.ready, unended.spent, ending, recorded)
             .await;
         if ending.outcome.is_lost() {
-            self.hand_over_lost(running, ending.outcome.said.clone().unwrap_or_default());
+            let said = ending.outcome.said.clone().unwrap_or_default();
+            self.hand_over(running, Afresh::Lost(said));
         }
         Ok(())
     }

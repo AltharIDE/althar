@@ -40,6 +40,7 @@ use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Lead, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
+use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
@@ -109,10 +110,10 @@ impl Lead for Recorder {
         *self.running.lock().unwrap()
     }
 
-    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, ActError>> {
+    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, Failed>> {
         Box::pin(async move {
             if std::mem::take(&mut *self.fails.lock().unwrap()) {
-                return Err(ActError::owed("a lead that can’t be told"));
+                return Err(ActError::owed("a lead that can’t be told").into());
             }
             let waiting = keep(told.clone());
             let (input, anew) = self.ledger.write(None, waiting).await?;
@@ -120,13 +121,13 @@ impl Lead for Recorder {
                 self.told.lock().unwrap().push(told);
             }
             if std::mem::take(&mut *self.stops.lock().unwrap()) {
-                return Err(ActError::owed("what comes after a stop"));
+                return Err(ActError::owed("what comes after a stop").into());
             }
             Ok(input)
         })
     }
 
-    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, ActError>> {
+    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
         Box::pin(async { Ok(*self.starts.lock().unwrap()) })
     }
 }
