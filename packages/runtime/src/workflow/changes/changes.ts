@@ -39,6 +39,7 @@ import {
   listenDue,
 } from './changeRecords'
 import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
+import { makeStepPublishing } from './stepPublishing'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
 import { Connections, NotConnected } from '../../connections/connections'
@@ -119,6 +120,8 @@ export class Changes extends Context.Service<
      * Call within exclusive(taskId): git checkout and its folder update must stay together before branch discovery reads them.
      */
     publish(input: PublishInput): Effect.Effect<Published, unknown>
+    /** The same for a run's step, at its attempt: what it first was to send, whatever was committed since (stepPublishing.ts). */
+    publishStep(input: PublishInput, attemptId: string): Effect.Effect<Published, unknown>
     /**
      * Brings the task's open pull requests in line with the issues it comes
      * from now, as one added or switched to only part of: each description
@@ -1184,6 +1187,7 @@ export class Changes extends Context.Service<
         followTurns,
         heldOf,
         holdAfterRestart,
+        holdAfterTurn,
         holdBeforePush,
         holdHands,
         holdPush,
@@ -1193,6 +1197,7 @@ export class Changes extends Context.Service<
         mergeOf,
         nothingBuiltOf,
         onlyBaseWaitsOf,
+        openFrom,
         pushFailed,
         pushLeft,
         pushNow,
@@ -1941,8 +1946,21 @@ export class Changes extends Context.Service<
         worktreeOf,
       })
 
+      const { publishStep } = makeStepPublishing({
+        aheadOf,
+        asCredited,
+        behindAny,
+        holdAfterTurn,
+        instance,
+        openFrom,
+        overtaken,
+        publish,
+        takeUpIn,
+      })
+
       return Changes.of({
         publish: (input) => provide(publish(input)),
+        publishStep: (input, attemptId) => provide(publishStep(input, attemptId)),
         issuesChanged: (taskId) =>
           Effect.asVoid(
             Effect.forkIn(

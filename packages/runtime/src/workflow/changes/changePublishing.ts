@@ -406,7 +406,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   const headOf = (task: PublishRow) =>
     task.head === undefined ? commitOf(task.path, `refs/heads/${task.branch}`) : Effect.succeed(task.head)
 
-  /** The commit a repository goes up to: Ship's accepted one, else its branch's. */
+  /** The commit a repository goes up to: Ship's accepted one, or its step's, else its branch's. */
   const endOf = (task: PublishRow) => (task.acceptedHead === undefined ? headOf(task) : Effect.succeed(task.acceptedHead))
 
   /** The name a repository's next pull request's branch takes: the task's first branch's, with `-2` (`-3` and on), the first free here and on the host. */
@@ -472,6 +472,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     baseTarget: { readonly url: string; readonly header: string | null },
     target: string,
     runId: string,
+    /** The attempt whose step's commits go, not a Ship's: what became of them is kept with it. */
+    stepAttempt?: string,
   ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -520,7 +522,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (settled !== null) return yield* new NoChangeToOpen({ taskId, why: 'conflicts', detail: filesWord(settled), files: settled })
       const prefix = start === null ? [] : yield* commits(accepted ?? source, next.head)
       const tail = start === null || accepted === undefined ? [] : yield* commits(source, accepted)
-      if (task.acceptedHead !== undefined)
+      if (task.acceptedHead !== undefined && stepAttempt === undefined)
         yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.rebranching."${task.folderId}"`}, json(${JSON.stringify({ fromBranch: task.branch, fromHead: source, branch: fresh, recoveryBranch: recovery?.recoveryBranch, onto: start ?? source, copies: [...prefix, ...tail, ...carry], carry })})), revision = revision + 1 WHERE id = ${runId}`
       const picks = [...prefix, ...tail, ...carry]
       let made = source
@@ -546,9 +548,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const remapped =
         accepted === undefined
           ? Effect.void
-          : Effect.asVoid(
-              sql`UPDATE runs SET parameters = json_remove(json_set(parameters, ${`$.ships.heads."${task.folderId}"`}, ${accepted}), ${`$.ships.rebranching."${task.folderId}"`}), revision = revision + 1 WHERE id = ${runId}`,
-            )
+          : stepAttempt !== undefined
+            ? Effect.asVoid(
+                sql`UPDATE node_attempts SET input = json_set(input, ${`$.heads."${task.folderId}"`}, ${accepted}), revision = revision + 1 WHERE id = ${stepAttempt}`,
+              )
+            : Effect.asVoid(
+                sql`UPDATE runs SET parameters = json_remove(json_set(parameters, ${`$.ships.heads."${task.folderId}"`}, ${accepted}), ${`$.ships.rebranching."${task.folderId}"`}), revision = revision + 1 WHERE id = ${runId}`,
+              )
       const moving = { projectId, taskId, folderId: task.folderId, path: task.path, branch: task.branch }
       const move = { source, made, base, follows: next.change?.url ?? null, commits: next.commits.length }
       yield* moveOnto(moving, fresh, move, remapped)
@@ -690,13 +696,15 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (given.branched === 0) return { kind: 'nothing', left: [] } as const
       if (input.heads !== undefined && input.heads[given.folderId] === undefined) return { kind: 'nothing', left: [] } as const
       const pinned = input.heads?.[given.folderId]
+      const upTo = pinned ?? input.upTo?.heads[given.folderId]
+      if (input.upTo !== undefined && upTo === undefined) return { kind: 'nothing', left: [] } as const
       // In the middle of a rebase, a merge or a cherry-pick, its head is neither what it was nor what it is to be.
       if (pinned === undefined && (yield* there(given.path)) && (yield* midwayOf(given.path)) !== null)
         return yield* new NoChangeToOpen({ taskId: input.taskId, why: 'working' })
       if (pinned === undefined) yield* onItsBranch(input.taskId, given)
       // One commit for all of it, read by the branch's name: its folder switched to another, or committed in, as it goes sends nothing of that.
       const read = (yield* there(given.path)) ? { ...given, head: yield* headOf(given) } : given
-      let task = pinned === undefined ? read : { ...read, acceptedHead: yield* acceptedHead(input.taskId, given.path, pinned) }
+      let task = upTo === undefined ? read : { ...read, acceptedHead: yield* acceptedHead(input.taskId, given.path, upTo) }
       // A fork's branch goes to the fork, whatever else its clone's remotes name, unless the project sends it to the repository
       // it was forked from; its pull request, where the project says.
       const named = yield* namedRemotes(task.path).pipe(Effect.orElseSucceed(() => []))
@@ -794,6 +802,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           from === undefined ? pushTarget : yield* host.pushTarget(repository),
           target,
           input.runId,
+          input.upTo?.attemptId,
         )
       // Althar pushes what the lead committed, never what it left lying in the worktree; a screenshot it handed as evidence isn't left.
       // Local, the files the person has in their checkout that git doesn't track were never the lead's to commit (DEV-322).

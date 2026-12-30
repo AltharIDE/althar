@@ -935,7 +935,8 @@ export class Runs extends Context.Service<
             )
             // What its lead did on its worker comes back first, as for the person's Ship: what goes up is all of it.
             yield* provide(backFirst(run.taskId))
-            return yield* changes.publish(input)
+            // A Ship has what it sends in its run; any other step's is kept with its attempt.
+            return yield* input.heads === undefined ? changes.publishStep(input, attemptId) : changes.publish(input)
           }),
         )
 
