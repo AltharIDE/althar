@@ -1,6 +1,7 @@
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 
+import { forHost } from '../../../src/connections/codeHosts/credit'
 import {
   bodyOf,
   descriptionAsk,
@@ -39,6 +40,14 @@ const TITLES = [
   ['AxB: up', 'A.B'],
   ['É-1: up', 'é-1'],
 ] as const
+
+/* What a lead writes, as its host gets it: a made-up value as long as a credential, with a digit, goes; words stay. */
+const VALUE = 'words-4-'.repeat(3)
+const WRITTEN = [
+  'Adds basic validation for the bearer token, reads `?token=` and `?key=name`, and drops sk-loading-dots.',
+  `Sent \`Bearer ${VALUE}\`, sk-${VALUE} and /x?token=${VALUE}&a=1 to https://me:${VALUE}@host.test/x.`,
+  `Rounds up, tried with sk-${VALUE}.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`,
+]
 
 const HERE = { key: '#12', url: 'https://github.com/meridian/api/issues/12', sameHost: true }
 const AWAY = { key: 'MER-231', url: 'https://linear.app/meridian/issue/MER-231', sameHost: false }
@@ -193,6 +202,10 @@ describe('what a pull request Althar opens says, held for the Rust', () => {
 
   it('says its title', () => {
     for (const [text, key] of TITLES) kept.vector(`title ${JSON.stringify(text)}`, { text, key }, titleWords(text, AGENTS, key))
+  })
+
+  it('says what its lead wrote without a credit or a credential', () => {
+    for (const [at, text] of WRITTEN.entries()) kept.vector(`written ${at}`, { text }, forHost(text, AGENTS))
   })
 
   it('says its description', () => {

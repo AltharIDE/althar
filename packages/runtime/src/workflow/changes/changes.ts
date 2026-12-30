@@ -42,7 +42,7 @@ import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
 import { Connections, NotConnected } from '../../connections/connections'
-import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from '../../connections/codeHosts/credit'
+import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, forHost } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
 import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors'
 import { awayTasks, fromWorker, backFirst } from '../../workspace/workers/workerPush'
@@ -828,13 +828,13 @@ export class Changes extends Context.Service<
             WHERE h.id = ${threadId} LIMIT 1`
           // An agent may sign what it writes as it signs a commit; that stays here too.
           return bodyOf({
-            built: built === null ? null : withoutAgentCredit(built, agentNames),
-            lead: lead === undefined ? null : withoutAgentCredit(lead.summary, agentNames),
+            built: built === null ? null : forHost(built, agentNames),
+            lead: lead === undefined ? null : forHost(lead.summary, agentNames),
             // Its finding and commits come first where it answers one: the lead's summary of the task doesn't say why this exists.
             ...(fallback === null ? {} : fallback.answers ? { ahead: fallback.text } : { fallback: fallback.text }),
             issue,
             template: repository.template,
-            written: written === undefined || written.text === null ? null : withoutAgentCredit(written.text, agentNames),
+            written: written === undefined || written.text === null ? null : forHost(written.text, agentNames),
             credit: yield* coAuthorOn,
             automation: automated?.name ?? null,
             review,

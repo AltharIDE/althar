@@ -38,7 +38,7 @@ import {
 import { type Connections, NotConnected } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
 import { committerIdentity } from '../../kit/git/commitIdentity'
-import { withoutAgentCredit } from '../../connections/codeHosts/credit'
+import { forHost } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import { type Carried, saidOf } from '../../kit/errors/errorCodes'
 import { type ChangeClosed, FollowUps, type Owed } from '../../store/records/followUps'
@@ -595,7 +595,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       return {
         words: followUpWords(
           {
-            written: titled?.text === undefined ? null : withoutAgentCredit(titled.text ?? '', agentNames),
+            written: titled?.text === undefined ? null : forHost(titled.text ?? '', agentNames),
             // A fix of what a review found is named for its commit or its finding; other work after a merge keeps the task's own title.
             commits: findings.length === 0 ? [] : commits,
             findings,

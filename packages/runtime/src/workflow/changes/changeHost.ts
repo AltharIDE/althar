@@ -48,7 +48,7 @@ import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
 import type { Connections } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
-import { type Memory, withoutAgentCredit } from '../../connections/codeHosts/credit'
+import { type Memory, forHost } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import {
   CantMerge,
@@ -2200,7 +2200,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (asked.body !== undefined) {
         const where = yield* worktreeOf(taskId, snapshot.url)
         const template = where === undefined ? null : ((yield* conventionsAt(where.path, 'HEAD')).template?.text ?? null)
-        const described = describedAs(withoutAgentCredit(asked.body, agentNames), template)
+        const described = describedAs(forHost(asked.body, agentNames), template)
         if (described === '') return yield* new ToolRefused({ message: 'Say what the description should say.' })
         body = withDescribed(now.body, described)
       }
@@ -2336,10 +2336,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             return `${name}'s description was changed on ${hostName(host)} since Althar set it, so it stays as it is: edit_pull_request sets yours over it, if it should.`
           const { template } = yield* conventionsAt(where.path, 'HEAD')
           const described = describedOf({
-            built: built === null ? null : withoutAgentCredit(built, agentNames),
+            built: built === null ? null : forHost(built, agentNames),
             lead: null,
             template: template?.text ?? null,
-            written: withoutAgentCredit(text, agentNames),
+            written: forHost(text, agentNames),
           })
           const body = withDescribed(now.body, described)
           if (described === '' || sameDescription(body, now.body)) return null

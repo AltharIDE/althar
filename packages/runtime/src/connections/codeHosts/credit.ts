@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql'
 
 import type { GitFailed } from '../../kit/errors/errors'
 import { commitRecord, commitsOf, git, gitOutcome, recommit, signsCommits } from '../../kit/git/git'
+import { redactInProse } from '../../store/artifacts/diagnostics'
 import { timestamp } from '../../store/records/records'
 
 /*
@@ -218,6 +219,9 @@ export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>) 
   const { kept, any } = withoutCredit(text.split('\n'), agents)
   return !any || kept.length === 0 ? text : kept.join('\n')
 }
+
+/** What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential. */
+export const forHost = (text: string, agents: ReadonlyArray<string>) => redactInProse(withoutAgentCredit(text, agents))
 
 /* ---- a branch ---------------------------------------------------------------------- */
 
