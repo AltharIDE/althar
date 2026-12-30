@@ -2,33 +2,57 @@
 //! (packages/runtime/src/workflow/runs/externalWaits.ts). It is here, below the workflow and the reads, which both read it.
 
 use althar_domain::Timestamp;
+use althar_record::fields;
+use althar_record::json::Json;
 use serde::{Deserialize, Deserializer};
 
-#[derive(Deserialize)]
+/// What a pull request is waited for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Until {
+pub enum Until {
     Merged,
     ChecksComplete,
     ChecksPassed,
     Changed,
 }
 
-#[derive(Deserialize)]
+impl Until {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Merged => "merged",
+            Self::ChecksComplete => "checks_complete",
+            Self::ChecksPassed => "checks_passed",
+            Self::Changed => "changed",
+        }
+    }
+}
+
+/// What a commit's checks are waited for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum ChecksUntil {
+pub enum ChecksUntil {
     ChecksComplete,
     ChecksPassed,
 }
 
-/// What a condition is of. None of it is read here but for being of its shape: a wait that isn't reads as none.
-#[derive(Deserialize)]
+impl ChecksUntil {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChecksComplete => "checks_complete",
+            Self::ChecksPassed => "checks_passed",
+        }
+    }
+}
+
+/// What a condition is of: something on a code host, in a repository as its lead named it, on the connection that reaches it
+/// and by its path there; or a time.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[expect(dead_code, reason = "read for its shape, as the TypeScript reads it")]
-enum Target {
+pub enum Target {
     PullRequest {
         repository: String,
         number: i64,
@@ -50,45 +74,116 @@ enum Target {
     },
 }
 
-#[derive(Deserialize)]
-#[expect(dead_code, reason = "read for its shape, as the TypeScript reads it")]
-struct Condition {
-    target: Target,
-    #[serde(deserialize_with = "Option::deserialize")]
-    seen: Option<String>,
-    #[serde(default, deserialize_with = "said")]
-    met: Option<bool>,
+impl Target {
+    pub fn json(&self) -> Json {
+        let texts = |path: &[String]| Json::List(path.iter().map(Json::from).collect());
+        match self {
+            Self::PullRequest {
+                repository,
+                number,
+                until,
+                connection_id,
+                path,
+            } => fields! {
+                "kind" => "pull_request",
+                "repository" => repository,
+                "number" => *number,
+                "until" => until.as_str(),
+                "connectionId" => connection_id,
+                "path" => texts(path),
+            },
+            Self::Checks {
+                repository,
+                reference,
+                until,
+                connection_id,
+                path,
+            } => fields! {
+                "kind" => "checks",
+                "repository" => repository,
+                "ref" => reference,
+                "until" => until.as_str(),
+                "connectionId" => connection_id,
+                "path" => texts(path),
+            },
+            Self::Time { at } => fields! { "kind" => "time", "at" => at.as_str() },
+        }
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Condition {
+    pub target: Target,
+    /// What was seen of it last, to say when it changes.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub seen: Option<String>,
+    #[serde(default, deserialize_with = "said")]
+    pub met: Option<bool>,
+}
+
+impl Condition {
+    fn json(&self) -> Json {
+        fields! { "target" => self.target.json(), "seen" => self.seen.clone(), "met" if self.met }
+    }
+}
+
+/// Whether one of its conditions ends a wait, or all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Mode {
+pub enum Mode {
     Any,
     All,
 }
 
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::All => "all",
+        }
+    }
+}
+
 /// A wait, kept on the held attempt.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[expect(dead_code, reason = "read for its shape, as the TypeScript reads it")]
 pub struct ExternalWait {
     pub reason: String,
-    conditions: Vec<Condition>,
-    mode: Mode,
+    pub conditions: Vec<Condition>,
+    pub mode: Mode,
     /// How many of the person's words the lead had read as it began to wait: words since then take the wait back.
     #[serde(default, deserialize_with = "said")]
     pub instruction_count: Option<i64>,
     #[serde(deserialize_with = "time")]
-    since: Timestamp,
+    pub since: Timestamp,
     #[serde(deserialize_with = "time")]
     pub deadline: Timestamp,
     #[serde(deserialize_with = "time")]
     pub next_check: Timestamp,
     #[serde(deserialize_with = "time_or_null")]
     pub last_check: Option<Timestamp>,
-    failures: i64,
+    pub failures: i64,
     #[serde(deserialize_with = "Option::deserialize")]
     pub error: Option<String>,
+}
+
+impl ExternalWait {
+    /// It as the record keeps it.
+    pub fn json(&self) -> Json {
+        let conditions = self.conditions.iter().map(Condition::json);
+        fields! {
+            "reason" => &self.reason,
+            "conditions" => Json::List(conditions.collect()),
+            "mode" => self.mode.as_str(),
+            "instructionCount" if self.instruction_count,
+            "since" => self.since.as_str(),
+            "deadline" => self.deadline.as_str(),
+            "nextCheck" => self.next_check.as_str(),
+            "lastCheck" => self.last_check.map(|at| at.to_string()),
+            "failures" => self.failures,
+            "error" => self.error.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,5 +247,18 @@ mod tests {
         );
         assert_eq!(count("{}"), None);
         assert!(external_wait_of(None).is_none());
+    }
+
+    #[test]
+    fn a_wait_is_kept_as_it_was_read() {
+        let kept = concat!(
+            r#"{"reason":"the release","conditions":[{"target":{"kind":"pull_request","repository":"api","number":4,"until":"merged","#,
+            r#""connectionId":"c","path":["a","b"]},"seen":"x","met":true},{"target":{"kind":"checks","repository":"api","ref":"main","#,
+            r#""until":"checks_passed","connectionId":"c","path":["a","b"]},"seen":null},{"target":{"kind":"time","at":"2026-12-02T09:00:00.000Z"},"#,
+            r#""seen":null}],"mode":"all","instructionCount":3,"since":"2026-12-01T09:00:00.000Z","deadline":"2026-12-02T09:00:00.000Z","#,
+            r#""nextCheck":"2026-12-01T09:05:00.000Z","lastCheck":null,"failures":2,"error":"Away."}"#
+        );
+        let read = external_wait_of(Some(&format!(r#"{{"externalWait":{kept}}}"#))).unwrap();
+        assert_eq!(read.json().text(), kept);
     }
 }

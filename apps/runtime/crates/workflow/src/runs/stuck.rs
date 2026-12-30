@@ -82,6 +82,9 @@ fn asked_already(
     )
 }
 
+/// Whether what a step is asked about is still so.
+pub(super) type Still = Box<dyn FnOnce(&Connection) -> Result<bool, ReadError> + Send>;
+
 /// What came of asking the person about a step.
 enum Asked {
     Now,
@@ -99,7 +102,7 @@ impl Inner {
         attempt_id: Option<&str>,
         asked: StuckInfo,
     ) -> Result<bool, ActError> {
-        self.asks_about(run, attempt_id, (asked, false)).await
+        self.asks_about(run, attempt_id, (asked, false, None)).await
     }
 
     /// As [`Self::stuck`], of a step that needed the person and was let go on: it still waits on them as it stands, its call
@@ -110,14 +113,27 @@ impl Inner {
         attempt_id: &str,
         asked: StuckInfo,
     ) -> Result<bool, ActError> {
-        self.asks_about(run, Some(attempt_id), (asked, true)).await
+        self.asks_about(run, Some(attempt_id), (asked, true, None))
+            .await
+    }
+
+    /// As [`Self::stuck`], where `still` says so as the call is kept.
+    pub async fn stuck_while(
+        &self,
+        run: &Run,
+        attempt_id: &str,
+        asked: StuckInfo,
+        still: Still,
+    ) -> Result<bool, ActError> {
+        self.asks_about(run, Some(attempt_id), (asked, false, Some(still)))
+            .await
     }
 
     async fn asks_about(
         &self,
         run: &Run,
         attempt_id: Option<&str>,
-        (asked, carried_on): (StuckInfo, bool),
+        (asked, carried_on, still): (StuckInfo, bool, Option<Still>),
     ) -> Result<bool, ActError> {
         let mut told = asked;
         if told.why() == "failed_to_start"
@@ -183,6 +199,11 @@ impl Inner {
         let (about, key) = (told.clone(), cause.as_ref().map(|(_, key)| key.clone()));
         let opened = self.write(move |writing| {
             let (run, told) = (of, about);
+            if let Some(still) = still
+                && !writing.read(|connection| still(connection).map_err(ActError::from))?
+            {
+                return Ok(Asked::Not);
+            }
             // Asked by another's step meanwhile, as of two placed at once.
             if let Some(key) = key
                 && let Some(title) =

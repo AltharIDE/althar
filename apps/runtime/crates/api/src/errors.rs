@@ -2,20 +2,20 @@
 //! facts its words need and those words for clients already released (`words`, packages/runtime/src/store/words/words.ts;
 //! `codeOf`, packages/runtime/src/kit/errors/errorCodes.ts), and where a call not served yet is refused.
 
-use althar_connectors::errors::{ConnectorFailed, Reason};
-use althar_connectors::products::{info_of, product_info};
+use althar_connectors::errors::ConnectorFailed;
+use althar_connectors::products::product_info;
 use althar_git::GitFailed;
 use althar_git::redact::redacted;
 use althar_kit::errors::{
     ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
-    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, HostRefusal,
-    InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
-    PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
-    RuleOnAnotherListList, TaskRefusal, gone, last_line,
+    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, InstructionsRefusedWhy,
+    LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
+    PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState, RuleOnAnotherListList, TaskRefusal,
+    gone,
 };
 use althar_record::WriteError;
 use althar_rt_place::agents::tools::SkillActError;
-use althar_rt_place::connections::ConnectionError;
+use althar_rt_place::connections::{ConnectionError, service_failed};
 use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::failed::{Failed, PushRefused};
@@ -545,25 +545,9 @@ pub fn skill_act_failed(tag: &'static str) -> impl Fn(SkillActError) -> Failure 
     }
 }
 
-/// What a service's refusal says: which it was, for the window to say it where it happened, a token it didn't take as
-/// against one it took and limits. What the service said is in it only for a refusal its words quote: elsewhere that is a
-/// request's own error, or a page's body.
+/// What a service's refusal says, for the window to say it where it happened.
 fn connector_failed(failed: &ConnectorFailed) -> Box<ApiError> {
-    let said = || Some(last_line(&failed.message).to_owned()).filter(|said| !said.is_empty());
-    let (why, said) = match failed.reason {
-        Reason::Unauthorized => (HostRefusal::Unauthorized, None),
-        Reason::Forbidden => (HostRefusal::Forbidden, said()),
-        Reason::NotFound => (HostRefusal::NotFound, None),
-        Reason::RateLimited => (HostRefusal::RateLimited, None),
-        Reason::Unreachable => (HostRefusal::Unreachable, None),
-        Reason::Rejected => (HostRefusal::Rejected, said()),
-        Reason::InvalidResponse => (HostRefusal::InvalidResponse, None),
-    };
-    let mut error = coded(&Code::ConnectorFailed {
-        why,
-        service: info_of(failed.product).name.to_owned(),
-        said,
-    });
+    let mut error = coded(&service_failed(failed));
     error.why = Some(failed.reason.as_str().to_owned());
     error
 }

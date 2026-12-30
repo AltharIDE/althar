@@ -127,13 +127,6 @@
       ]
     },
     {
-      "area": "A step’s own tools",
-      "needs": "The runs of a task’s steps and their reports (workflow/runs/runTools.ts), and the artifacts’ writes.",
-      "tools": [
-        "wait_for"
-      ]
-    },
-    {
       "area": "Helpers",
       "needs": "The agents a lead starts beside it, and their threads.",
       "tools": [
