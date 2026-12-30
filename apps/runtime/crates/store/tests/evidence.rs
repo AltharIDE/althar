@@ -1,5 +1,6 @@
 //! What a lead shows of its work, held to the TypeScript's (packages/runtime/tests/store/artifacts/evidenceVectors.test.ts):
-//! what each piece is kept as, and what it is told of one that can't be.
+//! what each piece is kept as, and what it is told of one that can't be. Its paths are as macOS and Linux write them.
+#![cfg(not(windows))]
 
 mod support;
 
@@ -73,7 +74,6 @@ async fn shown(store: &Json, input: &Json) -> Json {
     home.said(&done)
 }
 
-#[cfg(not(windows))]
 #[tokio::test]
 async fn keeps_and_refuses_what_a_lead_shows_as_the_typescript_does() {
     let mut all = vectors("evidence.json").into_iter();
