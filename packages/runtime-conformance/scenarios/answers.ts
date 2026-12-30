@@ -60,6 +60,34 @@ const inBooks: ReadonlyArray<Step> = [
   { call: 'GetBoard', with: { projectId: '$books.id' }, during: true },
 ]
 
+/** A file where the project's worktrees go, so none is made, and gone again. */
+const inTheWay: Step = { byHand: [{ erase: '$worktrees/books' }, { write: '$worktrees/books', text: 'in the way\n' }] }
+const outOfTheWay: Step = { byHand: [{ erase: '$worktrees/books' }] }
+
+/** A task that took its checkout, and has no agent to start on there; a file is where its worktree would go. */
+const stuckInLocal: ReadonlyArray<Step> = [
+  { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
+  { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
+  { online: false },
+  {
+    call: 'StartTask',
+    with: { projectId: '$books.id', title: 'Round the amounts', steps: [lead], repositories: ['ledger'] },
+    keep: 'task',
+  },
+  { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } },
+  turned('claude-code', true),
+  turned('codex', true),
+  { online: true },
+  { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown' },
+  turned('claude-code', false),
+  inTheWay,
+]
+const goesOn: Step = {
+  call: 'AnswerStuck',
+  with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } },
+  during: true,
+}
+
 /** What the person answers where a task needs them: a step that stopped, and the checkout it waits for. */
 export const answers: ReadonlyArray<Scenario> = [
   {
@@ -148,6 +176,51 @@ export const answers: ReadonlyArray<Scenario> = [
     steps: [
       ...overTheirs,
       { call: 'AnswerCheckout', with: { attentionId: ASKED, answer: 'worktree' }, as: 'device', during: true },
+      works,
+      ...inBooks,
+    ],
+  },
+  {
+    name: 'a step whose worktree can’t be made, tried again with the file still in the way: it is asked about again, and starts once the file is gone',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
+      { online: false },
+      {
+        call: 'StartTask',
+        with: { projectId: '$books.id', title: 'Round the amounts', steps: [lead], repositories: ['ledger'] },
+        keep: 'task',
+      },
+      { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'checkout' } },
+      { call: 'ChangePlan', with: { planId: '$last.plan', steps: [lead], worksIn: 'worktree' } },
+      inTheWay,
+      { online: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown' },
+      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'retry', agentId: 'claude-code' } }, refused: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown' },
+      { call: 'GetBoard', with: { projectId: '$books.id' } },
+      outOfTheWay,
+      goesOn,
+      works,
+      ...inBooks,
+    ],
+  },
+  {
+    name: 'a checkout given back for a worktree that can’t be made: its lead takes the checkout again, and never starts on the person’s own branch',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      ...stuckInLocal,
+      { call: 'MoveTask', with: { taskId: '$task.id', to: 'worktree' }, refused: true },
+      ...inBooks,
+      { call: 'MoveTask', with: { taskId: '$task.id', to: 'checkout' }, refused: true },
+      goesOn,
       works,
       ...inBooks,
     ],

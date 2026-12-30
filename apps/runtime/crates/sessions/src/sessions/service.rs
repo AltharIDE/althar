@@ -210,10 +210,10 @@ impl Sessions {
             ..Starts::default()
         };
         let (core, recorded) = (self.0.clone(), starts.recorded.clone());
-        let starting = async move {
+        let starting = Cause::carried(async move {
             let _call = call;
             core.start(starts).await
-        };
+        });
         let starting = self
             .0
             .background
@@ -243,10 +243,10 @@ impl Sessions {
     pub async fn start_last(&self, thread_id: &str) -> Result<bool, SessionError> {
         let (core, thread) = (self.0.clone(), thread_id.to_owned());
         let (call, since) = self.0.calls.asked(thread_id);
-        let starting = async move {
+        let starting = Cause::carried(async move {
             let _call = call;
             core.start_last(&thread, None, None, false, since).await
-        };
+        });
         let starting = self
             .0
             .background

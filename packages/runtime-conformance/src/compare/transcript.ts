@@ -30,8 +30,15 @@ interface Heard {
  * (`isApart`), and the objects they came with, each as it was last sent. How many changes a batch held, and so which of
  * them an object came with, is a matter of time. A change that comes with none has its client read again what it moved,
  * so a project sent before one that moves it is left out: how much of that change it says already is a matter of time too.
+ * So is whether a card that changed and changed back was said in between: one sent as it was `shown` at a step before is
+ * left out.
  */
-const feedOf = (events: ReadonlyArray<Heard>, { named, ordered }: Naming, told: ReturnType<typeof causesTold>) => {
+const feedOf = (
+  events: ReadonlyArray<Heard>,
+  { named, ordered }: Naming,
+  told: ReturnType<typeof causesTold>,
+  shown: Map<string, string>,
+) => {
   const changed = ({ log, aggregateType, aggregateId, command }: Heard) => ({ log, kind: aggregateType, id: aggregateId, command })
   const others = events.filter((event) => event.aggregateType !== 'card')
   const compared = told(others.map(changed))
@@ -54,7 +61,15 @@ const feedOf = (events: ReadonlyArray<Heard>, { named, ordered }: Naming, told: 
   const objects = [...last]
     .map(([key, object]) => ({ key, object, by: `${ordered(key)} ${placed(alike(object, ordered, isApart))}` }))
     .toSorted((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
-    .map(({ key, object }) => [named(key), alike(object, named, isApart)])
+    .map(({ key, object }) => [named(key), alike(object, named, isApart)] as const)
+    .filter(([key, object]) => {
+      if (!key.startsWith('card ')) return true
+      const said = JSON.stringify(object)
+      const back = shown.get(key) === said
+      shown.set(key, said)
+      if (back) cards.delete(key.slice('card '.length))
+      return !back
+    })
   return { logs, cards: [...cards].toSorted(), objects: Object.fromEntries(objects) as Record<string, unknown> }
 }
 
@@ -77,9 +92,10 @@ export const transcriptOf = (ran: Ran, names: Naming): Transcript => {
   const answers: Record<string, unknown> = {}
   const feed: Record<string, unknown> = {}
   const told = causesTold()
+  const shown = new Map<string, string>()
   for (const { step, given, feed: heard } of ran.steps) {
     answers[step] = alike(byName(given), named, isApart)
-    feed[step] = feedOf(heard as ReadonlyArray<Heard>, names, told)
+    feed[step] = feedOf(heard as ReadonlyArray<Heard>, names, told, shown)
   }
   const { sessions, tools, prompts, given, answered } = ran.agents
   return {
