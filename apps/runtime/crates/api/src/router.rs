@@ -106,6 +106,7 @@ macro_rules! served {
 served! {
     answer GetConnectionInfo => devices::connection_info;
     answer Status => workspace::status;
+    answer GetLoad => workspace::get_load;
     answer ListProjects => home::list_projects;
     answer GetHome => home::get_home;
     answer GetBoard => home::get_board;

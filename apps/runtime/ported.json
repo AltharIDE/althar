@@ -62,6 +62,19 @@
     "packages/runtime/tests/kit/machine/ports.test.ts": {
       "rust": ["apps/runtime/crates/kit/tests/machine/ports.rs"]
     },
+    "packages/runtime/tests/kit/machine/machine.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/src/machine/reading/mod.rs",
+        "apps/runtime/crates/kit/src/machine/owners.rs",
+        "apps/runtime/crates/kit/src/machine/work.rs",
+        "apps/runtime/crates/kit/tests/machine/reader.rs"
+      ],
+      "none": "What it holds of the words of vm_stat, sysctl, ps and PowerShell, and of the built reader, is gone: the Rust asks each system itself."
+    },
+    "packages/runtime/tests/read/usage/machineLoad.test.ts": {
+      "rust": ["apps/runtime/crates/read/tests/load.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
+    },
     "packages/runtime/tests/kit/machine/processReader.test.ts": {
       "rust": ["apps/runtime/crates/kit/tests/machine/reader.rs"],
       "none": "Building the C reader with Xcode's compiler at first use is gone: the Rust reads libproc itself."

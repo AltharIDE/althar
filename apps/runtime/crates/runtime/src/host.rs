@@ -39,6 +39,8 @@ pub enum Ending {
 struct Told {
     /// The interface's language (`language`): what the runtime says itself is English until it has the words.
     locale: Option<String>,
+    /// Whether the load meter is on (`load`): only then is the computer read on its own.
+    load: bool,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
@@ -196,6 +198,8 @@ impl Host {
     ) {
         let runtime = Arc::new(runtime);
         self.runtime = Some(runtime.clone());
+        // As the app said while it started.
+        runtime.load().meter(self.told.load);
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
@@ -268,6 +272,14 @@ impl Host {
             Some("online") => {
                 if let Some(online) = on("online") {
                     self.connectivity.set(online);
+                }
+            }
+            Some("load") => {
+                if let Some(on) = on("on") {
+                    self.told.load = on;
+                    if let Some(runtime) = &self.runtime {
+                        runtime.load().meter(on);
+                    }
                 }
             }
             Some("sealed") => self.sealing.answer(message),

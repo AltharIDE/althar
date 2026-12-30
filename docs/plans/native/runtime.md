@@ -83,7 +83,7 @@ says whether the computer is online; the harness sets it, and what the computer 
 1. Done: the rest of `busy/` (`busy.ts`), who is at work, a turn's and a step's place, what the line starts and what moves in it. Which of what
    waits has a place is decided on a reader, or in the transaction a step is taken in, one at a time under one lock, and a place is held until what it
    is for is under way. Until `LEADS_RUN` it gives nothing out, so an admitted run waits in Up next, whole, for whichever runtime runs leads.
-   Owed: how hard the computer works is acted on (`kit/machine/pressure.rs`) but not read yet, so the number is never lowered.
+   How hard the computer works is read as the system says it (`kit/machine/reading`), and the number lowered by it (`kit/machine/pressure.rs`).
 2. `runs/{leading,steps,capacity}.rs`: the lead on its step, a step's start and end, its checkout taken first (`runCheckouts.ts`), and what a
    usage limit or a lost connection does to it. From here `LEADS_RUN` is on, and `MayRun` lets a task's lead run.
 3. `runs/{ends,stuck,reminding}.rs`: what follows a turn or a session that ended without a report, and what the person is asked.
@@ -104,12 +104,18 @@ Owed before R6, beside what the parts below say:
 
 - **A new person's first start.** The Rust runtime opens only a profile a released Althar opened first and refuses an empty one, so nothing
   that starts on one is held here: the served scenarios leave those out.
-- **How hard the computer works, read on all three systems** (`packages/runtime/src/kit/machine/machine.ts`), so fewer agents start while it is short.
 - The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
   passes over them.
 
 Owed after (c): the reviews of other people's pull requests and those after a merge, helpers, the coordinator's tools, automations, and a
 task on a worker (R5).
+
+Where the Rust differs from the TypeScript on purpose:
+
+- **A card a read showed just so is no news** (`read/src/card_watcher.rs`): the TypeScript says once more, as it was, a card first looked at in this run.
+- **An agent's own skills are read where its variable says it keeps them** (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+- **How hard the computer works is asked of the system itself** (`kit/machine/reading`), with no `vm_stat`, `ps`, PowerShell or reader built with
+  Xcode's compiler. Windows' page files are read each time, not kept for half a minute. Windows lists no process, as in the TypeScript.
 
 What the TypeScript gained since the plan, which the Rust owes:
 

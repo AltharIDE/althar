@@ -67,6 +67,20 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'how hard this computer works, and whose work an agent on it is',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }]] },
+    steps: [
+      { call: 'GetLoad' },
+      ...opened,
+      said('Look at the ledger'),
+      works,
+      { call: 'GetLoad', during: true },
+      { call: 'Interrupt', with: { threadId: coordinator } },
+      goesBy,
+    ],
+  },
+  {
     name: 'what is said while an agent works, queued, taken back and said now',
     seed: 'opened',
     turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }, { say: 'And the tests.' }], [{ say: 'Rounded.' }]] },

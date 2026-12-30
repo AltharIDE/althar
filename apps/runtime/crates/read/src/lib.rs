@@ -27,6 +27,7 @@ pub mod home;
 pub mod items;
 mod json;
 pub mod links;
+pub mod load;
 pub mod looked;
 pub mod looked_at;
 mod merge_needs;

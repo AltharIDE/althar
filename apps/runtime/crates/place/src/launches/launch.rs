@@ -62,9 +62,20 @@ pub struct ShownLaunch {
     pub ended: Option<(String, Option<i64>)>,
 }
 
+/// A run that goes on, as the process it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningLaunch {
+    pub pid: u32,
+    pub project_id: String,
+    /// The task whose folder it runs in; none for a copy of the default branch, or of a branch or pull request.
+    pub task_id: Option<String>,
+}
+
 /// A run.
 pub(super) struct Launch {
     pub id: String,
+    /// The process it is, which leads its group.
+    pub pid: u32,
     pub project_id: String,
     pub task_id: Option<String>,
     pub runnable_id: String,

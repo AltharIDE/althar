@@ -5,7 +5,10 @@
 use std::process::Command;
 
 use althar_kit::machine::reader::{list_processes, runs, started_at};
+use althar_kit::machine::reading::{read_machine, read_pressure};
 use althar_kit::machine::tree::{tree_cpu_of, tree_members_of};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use althar_kit::machine::{reading::marks_of, work::WORK};
 
 /// A child that runs for a few seconds.
 fn sleeping() -> std::process::Child {
@@ -165,4 +168,54 @@ fn writes_a_start_as_dotnet_says_it() {
         assert_eq!(started_at(pid), Some(theirs), "the start of {pid}");
     }
     done(child);
+}
+
+/// Whose work a process is, as this computer gives its environment (`reads whose work a process is from its environment`,
+/// machine.test.ts).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn reads_whose_work_a_process_is_from_its_environment() {
+    let mut child = Command::new("sleep");
+    let child = child.arg("10").env(WORK, "task:t1").spawn();
+    let child = child.expect("a child started");
+    let marks = marks_of(&[child.id(), std::process::id(), u32::MAX], WORK);
+    assert_eq!(
+        marks.into_iter().collect::<Vec<_>>(),
+        [(child.id(), "task:t1".to_owned())]
+    );
+    done(child);
+}
+
+/// How hard this computer works, every part in bounds, and its counters going on (machine.test.ts).
+#[test]
+fn reads_this_computer_as_it_is() {
+    let reading = read_machine(7, false);
+    assert_eq!(reading.at, 7);
+    assert!(reading.cores.count > 0);
+    assert!(reading.cores.total > 0.0);
+    assert!((0.0..=reading.cores.total).contains(&reading.cores.busy));
+    assert!(reading.memory.used > 0.0);
+    assert!(reading.memory.used <= reading.memory.total);
+    // Whether it has swap is the computer's own: where it does, what is in use is part of it.
+    if let Some(swap) = reading.swap {
+        assert!(swap.total > 0 && swap.used <= swap.total);
+    }
+    let own = std::process::id();
+    let listed = (reading.listing).is_some_and(|listing| listing.processes.contains_key(&own));
+    assert_eq!(listed, cfg!(unix));
+    assert_eq!(reading.level.is_some(), cfg!(target_os = "macos"));
+
+    let lean = read_machine(8, true);
+    assert_eq!(
+        (lean.memory.total, lean.swap, lean.level),
+        (0.0, None, None)
+    );
+    assert!(lean.cores.total >= reading.cores.total);
+
+    let pressure = read_pressure(9);
+    assert_eq!(
+        pressure.memory.map(|memory| memory.total),
+        Some(reading.memory.total)
+    );
+    assert_eq!(pressure.contention.is_some(), cfg!(unix));
 }

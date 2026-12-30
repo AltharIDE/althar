@@ -39,7 +39,6 @@
     "GetCloudPlaces",
     "GetCloudSignIn",
     "GetCloudSignInWays",
-    "GetLoad",
     "GetMachine",
     "GetOwnApprover",
     "GetOwnApproverEnrollment",
