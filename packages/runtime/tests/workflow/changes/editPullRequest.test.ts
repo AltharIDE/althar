@@ -165,6 +165,12 @@ describe('a lead’s edit_pull_request', () => {
       })
       assert.strictEqual(said, 'PR #1 has the new description.')
       assert.strictEqual(github.changes[0]?.body, `The homepage opens on the orrery.\n\n${CREDIT}`)
+      // What a person added after it goes back as they wrote it, whatever it looks like; the lead's part doesn't.
+      const made = 'words-4-'.repeat(3)
+      const theirs = `Dana: try it with \`Bearer ${made}\`.\n\nThanks!`
+      github.editByHand(1, { body: `${github.changes[0]?.body}\n\n${theirs}` })
+      yield* callTool(lead, 'edit_pull_request', { description: `It opens.\n\nTried with sk-${made}.` })
+      assert.strictEqual(github.changes[0]?.body, `It opens.\n\nTried with [REDACTED].\n\n${CREDIT}\n\n${theirs}`)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

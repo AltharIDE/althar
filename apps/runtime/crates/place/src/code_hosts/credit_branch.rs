@@ -3,14 +3,15 @@
 //!
 //! What was sent is never made again: Althar remembers each commit it makes again and what from, so it comes out the same
 //! every time, and asks the remote where its branch is before pushing. Only the branch's own line of commits is made again;
-//! what a merge brought in from elsewhere stays as it was. What was written outside every turn of the task's agents is the
-//! person's own: it goes as they made it, with no line of Althar's, and so do the commits it stands on, which couldn't be made
-//! again without it.
+//! what a merge brought in from elsewhere stays as it was. What was written and committed outside every turn of the task's
+//! agents is the person's own, but for what Althar made itself and what has an agent's credit in it: it goes as they made it,
+//! with no line of Althar's, and so do the commits it stands on, which couldn't be made again without it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use althar_git::commits::{ALTHAR_EMAIL, OWN};
 use althar_git::{Git, GitFailed};
 use althar_kit::js::patterns;
 use althar_record::rusqlite::Connection;
@@ -18,7 +19,7 @@ use althar_record::{Ledger, WriteError, sql};
 use althar_rt_store::reads::rows;
 use althar_rt_store::{Lane, ReadError, Reads};
 
-use super::credit::credited_message;
+use super::credit::{credited_message, is_credited};
 use crate::worktrees::checkouts::midway_in;
 
 patterns! {
@@ -118,7 +119,8 @@ impl Memory {
     }
 }
 
-/// Whether the task's agents were at work at a time, in milliseconds: a commit written at any other is the person's own.
+/// Whether the task's agents were at work at a time, in milliseconds. A commit both written and committed at any other is the
+/// person's own, but for one Althar made itself and one with an agent's credit in it.
 pub type InATurn = Arc<dyn Fn(i64) -> bool + Send + Sync>;
 
 /// How a branch is credited.
@@ -136,11 +138,11 @@ pub struct Crediting {
     pub memory: Memory,
 }
 
-/// A commit of the branch's own line: what it stands on, and whether the person wrote it, by when it was written, as crediting
-/// keeps it.
+/// A commit of the branch's own line: what it stands on, and whether the person made it by hand.
 struct InLine {
     commit: String,
     parent: Option<String>,
+    /// Written and committed outside every turn, as crediting keeps both, until what else it may be was asked.
     by_hand: bool,
 }
 
@@ -204,7 +206,7 @@ impl Crediting {
     /// Adds the commits of the branch's own line up to `from` that are nowhere else.
     async fn add_line(&self, line: &mut Line, from: &str, not: &[String]) -> Result<(), GitFailed> {
         let mut args = vec!["rev-list", "--reverse", "--topo-order", "--first-parent"];
-        args.extend(["--format=%H %at %P", from]);
+        args.extend(["--format=%H %at %ct %P", from]);
         args.extend(not.iter().map(String::as_str));
         for said in self.git.git(&self.path, args).await?.lines() {
             let mut said = said.split(' ');
@@ -213,12 +215,33 @@ impl Crediting {
             if commit.is_empty() || commit == "commit" {
                 continue;
             }
-            let at = said.next().and_then(|at| at.parse::<i64>().ok());
+            let mut in_a_turn = || {
+                let at = said.next().and_then(|at| at.parse::<i64>().ok());
+                at.is_some_and(|at| (self.in_a_turn)(at * 1000))
+            };
+            let by_hand = !(in_a_turn() | in_a_turn());
             line.add(InLine {
                 commit: commit.to_owned(),
                 parent: said.next().map(str::to_owned),
-                by_hand: !at.is_some_and(|at| (self.in_a_turn)(at * 1000)),
+                by_hand,
             });
+        }
+        Ok(())
+    }
+
+    /// Takes from the person what isn't theirs, though it was made outside every turn: what Althar made itself, and what has
+    /// an agent's credit in it.
+    async fn only_theirs(&self, line: &mut Line) -> Result<(), GitFailed> {
+        let outside = line.listed.iter_mut().filter(|one| one.by_hand);
+        let outside: Vec<&mut InLine> = outside.collect();
+        let own = outside.iter().map(|one| format!("{OWN}{}", one.commit));
+        let own: Vec<String> = own.collect();
+        let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        let own = self.git.commits_of(&self.path, &own).await;
+        for (one, own) in outside.into_iter().zip(own) {
+            let record = self.git.commit_record(&self.path, &one.commit).await?;
+            let is_althars = own.is_some() || record.author.email == ALTHAR_EMAIL;
+            one.by_hand = !is_althars && !is_credited(&record.message, &self.agents);
         }
         Ok(())
     }
@@ -245,8 +268,9 @@ impl Crediting {
     /// people, dates and message alone, so it comes out the same again. A commit that making again would spoil (another
     /// encoding, a signed tag merged) leaves the whole branch as it is. So does a branch that isn't there.
     ///
-    /// One the person wrote outside every turn stays as it is, with those it stands on; an agent's on top of it is still made
-    /// again. Only where a copy of one of those went before must they go on it, as copies the branch itself never moves onto.
+    /// One the person made by hand stays as it is, with those it stands on; an agent's on top of it is still made again. Only
+    /// where a copy of one of those went before must they go on it, as copies: the same files, people, dates and words. The
+    /// branch moves onto those once they went, or it and the remote's would stay apart for good.
     pub async fn up_to(&self, head: &str) -> Result<Credited, GitFailed> {
         let (git, path) = (&self.git, self.path.as_path());
         let named = format!("refs/heads/{}", self.branch);
@@ -264,10 +288,12 @@ impl Crediting {
         if line.listed.is_empty() {
             return Ok(self.as_it_is(head));
         }
+        self.only_theirs(&mut line).await?;
         let listed: Vec<String> = line.listed.iter().map(|one| one.commit.clone()).collect();
         let remembered = self.memory.recall(&listed).await;
         let mut kept = line.kept();
         let by_hand = !kept.is_empty();
+        let mut apart = false;
         for commit in &kept {
             if let Some(was) = remembered.get(commit)
                 && was != commit
@@ -275,6 +301,7 @@ impl Crediting {
                 && self.went(was, &not).await
             {
                 kept = HashSet::new();
+                apart = true;
                 break;
             }
         }
@@ -314,29 +341,27 @@ impl Crediting {
                     continue;
                 }
             }
-            let stays = record.parents.iter().eq(parents.iter());
-            let message = if one.by_hand {
+            let mine = [&record.author, &record.committer];
+            let mine = mine.iter().any(|by| by.email.to_lowercase() == person);
+            let theirs = person.is_empty() || !mine;
+            let message = if one.by_hand || theirs {
                 record.message.clone()
             } else {
                 credited_message(&record.message, self.co_author, &self.agents)
             };
-            if message == record.message && stays {
-                became.insert(commit.clone(), commit.clone());
-                continue;
-            }
-            let mine = [&record.author, &record.committer];
-            let mine = mine.iter().any(|by| by.email.to_lowercase() == person);
-            let theirs = person.is_empty() || !mine;
-            if theirs && stays {
+            if message == record.message && record.parents.iter().eq(parents.iter()) {
                 became.insert(commit.clone(), commit.clone());
                 continue;
             }
             // Someone else's commit that would have to move, or one that making again would spoil: the branch goes as it is.
-            if theirs || record.keeps {
+            // One Althar made itself, as a merge, moves, and so does any where the branch is apart from what went, or it would
+            // stay so.
+            let may_move = !theirs || record.author.email == ALTHAR_EMAIL || apart;
+            if !may_move || record.keeps {
                 return Ok(self.as_it_is(head));
             }
-            // Signed again where git signs commits here, or where it was signed.
-            let signed = sign || record.signed;
+            // Signed again where git signs commits here, or where it was signed; never someone else's.
+            let signed = !theirs && (sign || record.signed);
             let again = git.recommit(path, &record, &parents, &message, signed);
             let again = again.await?;
             became.insert(commit.clone(), again);
@@ -353,14 +378,10 @@ impl Crediting {
         let made: Vec<Made> = made.collect();
         self.memory.remember(made.clone()).await;
         let to = of(&tip);
-        // The person's branch is never moved onto copies of their own commits.
-        let copied = line
-            .under(&tip)
-            .any(|one| one.by_hand && of(&one.commit) != one.commit);
         Ok(Credited {
             head: of(&head),
             made,
-            moves: (to != tip && !copied).then_some((tip, to)),
+            moves: (to != tip).then_some((tip, to)),
             by: self.clone(),
         })
     }

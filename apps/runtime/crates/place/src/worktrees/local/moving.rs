@@ -187,6 +187,7 @@ impl Local {
             let committed = git.git_with(althar(), at, args).await;
             committed.map_err(git_failed)?;
         }
+        git.made_by_althar(at).await;
         Ok(())
     }
 

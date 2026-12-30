@@ -224,6 +224,7 @@ impl Listening {
         let by = sha256_hex(&format!("told pushed\0{}\0{}", link.id, ids.join("\0")));
         let told = Told {
             command_id: format!("cmd_{}", &by[..32]),
+            actor_id: None,
             thread_id,
             link_id: link.id.clone(),
             body: told.collect::<Vec<_>>().join("\n\n"),

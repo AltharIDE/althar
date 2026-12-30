@@ -142,6 +142,29 @@ export const started: ReadonlyArray<ByHand> = [
   { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: '$made.kestrel' },
   { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
 ]
+/** A worktree beside the task's first, on a branch of its own from main, and its row, as its lead's tool starts a change. */
+const beside = (folder: string) => `$worktrees/api/retry-checkout/${folder}`
+const change = (folder: string): ReadonlyArray<ByHand> => [
+  { git: ['worktree', 'add', '-q', '-b', `althar/${folder}`, beside(folder), 'main'], at: '$made.api' },
+]
+const changeRow = (id: string, name: string): Put => ({
+  into: 'folders',
+  row: {
+    id: `ws_${id.repeat(32)}`,
+    project_id: '$project.id',
+    task_id: '$task.id',
+    binding_id: { lastOf: 'repository_bindings' },
+    device_id: { lastOf: 'devices' },
+    access: 'write',
+    path: beside(name.toLowerCase()),
+    base_ref: 'main',
+    branch: `althar/${name.toLowerCase()}`,
+    state: 'ready',
+    created_at: at,
+    branched_at: at,
+    name,
+  },
+})
 /** The harness's GitHub has the task's branch on main, and Althar has seen it merge. */
 const merged = (number: number): Scenario['steps'] => [
   { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:main'], at: worktree }] },
@@ -224,6 +247,32 @@ export const pushes: ReadonlyArray<Scenario> = [
       { byHand: commits('d.txt', 'four') },
       { call: 'LeaveOutCommits', with: { taskId: 'task_missing' }, refused: true },
       { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a change of a task’s kept together with its first, and another dropped, what it hadn’t committed committed first',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...commits('a.txt', 'one'), ...change('docs'), ...change('sizes')] },
+      { beside: [changeRow('2', 'Docs'), changeRow('3', 'Sizes')] },
+      { call: 'JoinChanges', with: { ...task, change: 'Nowhere' }, refused: true },
+      { call: 'JoinChanges', with: { ...task, change: 'Docs', into: 'Nowhere' }, refused: true },
+      { byHand: [{ write: `${beside('docs')}/docs.md`, text: 'how\n' }] },
+      { call: 'JoinChanges', with: { ...task, change: 'Docs' }, refused: true },
+      {
+        byHand: [
+          { git: ['add', '-A'], at: beside('docs') },
+          { git: ['commit', '-q', '-m', 'docs'], at: beside('docs') },
+        ],
+      },
+      { call: 'JoinChanges', with: { ...task, change: 'docs' } },
+      { byHand: [{ write: `${beside('sizes')}/sizes.txt`, text: 'tall\n' }] },
+      { call: 'DropChange', with: { ...task, change: 'Nowhere' }, refused: true },
+      { call: 'DropChange', with: { ...task, change: 'althar/sizes' } },
+      { call: 'DropChange', with: { ...task, change: 'althar/retry-checkout' }, refused: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
   {

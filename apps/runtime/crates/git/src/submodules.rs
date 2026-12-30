@@ -106,6 +106,12 @@ async fn on_disk<T: Send + 'static>(
     }
 }
 
+fn sorted(files: Vec<String>) -> Vec<String> {
+    let mut all = once_each(files);
+    all.sort_by(|a, b| js::by_units(a, b));
+    all
+}
+
 impl Git {
     async fn links(&self, cwd: &Path) -> Result<Vec<Link>, GitFailed> {
         let listed = self.exactly(cwd, ["ls-files", "-s", "-z"]).await?;
@@ -125,11 +131,9 @@ impl Git {
         Err(GitFailed::telling(&args, cwd, not))
     }
 
-    /// The files a checkout and its submodules haven't committed, changed, new or deleted, ignored files aside, whatever its
-    /// config leaves out: by path from its root, sorted. A submodule at another commit than the one recorded is one of them.
-    /// So is every file where one isn't checked out, ignored or not.
-    pub async fn uncommitted_whole(&self, cwd: &Path) -> Result<Vec<String>, GitFailed> {
-        let mut all = Vec::new();
+    /// The files a checkout hasn't committed, and those its submodules haven't, each by its path from the checkout's root.
+    async fn uncommitted_in(&self, cwd: &Path) -> Result<(Vec<String>, Vec<String>), GitFailed> {
+        let (mut own, mut in_submodules) = (Vec::new(), Vec::new());
         let mut left = vec![(cwd.to_owned(), String::new())];
         while let Some((at, inside)) = left.pop() {
             self.at_a_top(&at).await?;
@@ -144,6 +148,11 @@ impl Git {
             let changed = paths_of(&self.exactly(&at, changed).await?);
             let new = self.untracked_files(&at).await?;
             let named = changed.iter().chain(&new);
+            let all = if inside.is_empty() {
+                &mut own
+            } else {
+                &mut in_submodules
+            };
             all.extend(named.map(|file| format!("{inside}{file}")));
             for link in self.links(&at).await? {
                 let (there, within) = (at.join(&link.path), format!("{inside}{}/", link.path));
@@ -151,14 +160,26 @@ impl Git {
                 match on_disk(&at, move || there_at(&look)).await? {
                     There::CheckedOut => left.push((there, within)),
                     There::Files(files) => {
-                        all.extend(files.iter().map(|file| format!("{within}{file}")));
+                        in_submodules.extend(files.iter().map(|file| format!("{within}{file}")));
                     }
                 }
             }
         }
-        let mut all = once_each(all);
-        all.sort_by(|a, b| js::by_units(a, b));
-        Ok(all)
+        Ok((own, in_submodules))
+    }
+
+    /// The files a checkout and its submodules haven't committed, changed, new or deleted, ignored files aside, whatever its
+    /// config leaves out: by path from its root, sorted. A submodule at another commit than the one recorded is one of them.
+    /// So is every file where one isn't checked out, ignored or not.
+    pub async fn uncommitted_whole(&self, cwd: &Path) -> Result<Vec<String>, GitFailed> {
+        let (mut all, in_submodules) = self.uncommitted_in(cwd).await?;
+        all.extend(in_submodules);
+        Ok(sorted(all))
+    }
+
+    /// Those of them in its submodules, which a commit in it doesn't take.
+    pub async fn uncommitted_in_submodules(&self, cwd: &Path) -> Result<Vec<String>, GitFailed> {
+        Ok(sorted(self.uncommitted_in(cwd).await?.1))
     }
 
     /// How many commits in a checkout's submodules, those inside them too, no remote is known to have: a worktree keeps their

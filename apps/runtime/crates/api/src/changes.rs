@@ -2,11 +2,11 @@
 
 use althar_wire::generated::{
     AttachPullRequestPayload, Attachment, AttachmentKind, ClosePullRequestPayload,
-    ClosePullRequestSuccess, LeaveMergeLinePayload, LeaveOutCommitsPayload, MarkReadyPayload,
-    MergeHerePayload, MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow,
-    MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload,
-    RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload, ShipPayload, ShipRoute,
-    StopListeningPayload,
+    ClosePullRequestSuccess, DropChangePayload, JoinChangesPayload, LeaveMergeLinePayload,
+    LeaveOutCommitsPayload, MarkReadyPayload, MergeHerePayload, MergeNotePayload, MergeNoteSuccess,
+    MergePayload, MergePayloadHow, MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload,
+    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload,
+    ShipPayload, ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -38,6 +38,29 @@ pub async fn leave_out_commits(asked: Commanded<LeaveOutCommitsPayload>) -> Answ
     let cause = asked.cause();
     let left = (asked.services.changes).leave_out(cause, asked.payload.task_id);
     left.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `JoinChanges`.
+pub async fn join_changes(asked: Commanded<JoinChangesPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let JoinChangesPayload {
+        task_id,
+        change,
+        into,
+        ..
+    } = asked.payload;
+    let joined = (asked.services.changes).join(cause, task_id, change, into);
+    joined.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `DropChange`.
+pub async fn drop_change(asked: Commanded<DropChangePayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let DropChangePayload {
+        task_id, change, ..
+    } = asked.payload;
+    let dropped = (asked.services.changes).drop_change(cause, task_id, change);
+    dropped.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `OpenChange`.

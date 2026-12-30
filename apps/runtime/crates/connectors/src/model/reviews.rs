@@ -116,6 +116,10 @@ pub struct NewReview {
     pub commit: Option<String>,
     /// Comments on lines of the change.
     pub comments: Vec<LineComment>,
+    /// A person had it before them and may have written of it, so it goes as it is; else nothing in it that looks like a
+    /// credential does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
 }
 
 /// A review the host took: its id, and its link where the host gives one.

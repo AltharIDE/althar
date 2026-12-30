@@ -36,6 +36,7 @@ import {
   gitOutcome,
   gitWith,
   gitWithInput,
+  madeByAlthar,
   uncommittedFiles,
   untrackedFiles,
 } from '../../kit/git/git'
@@ -935,6 +936,7 @@ const commitLeft = (spot: Spot) =>
     yield* gitWith(as, spot.path, 'commit', '-q', '-m', message).pipe(
       Effect.catch(() => gitWith(ALTHAR, spot.path, 'commit', '-q', '-m', message)),
     )
+    yield* madeByAlthar(spot.path)
   })
 
 /** Commits the files a task made in its checkout on its branch, there, before it moves to a worktree: nothing of its is left behind. */
@@ -955,6 +957,7 @@ const commitMade = (spot: Spot, made: ReadonlyArray<string>) =>
     yield* gitWith(as, spot.repository, 'commit', '-q', '-m', message).pipe(
       Effect.catch(() => gitWith(ALTHAR, spot.repository, 'commit', '-q', '-m', message)),
     )
+    yield* madeByAlthar(spot.repository)
   })
 
 /** Switches a checkout back to what it was on: its branch, or the commit it was detached at. */

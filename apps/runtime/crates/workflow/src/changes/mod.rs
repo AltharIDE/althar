@@ -24,6 +24,7 @@ pub(crate) mod heard;
 mod holding;
 mod in_line;
 mod its_branch;
+mod joining;
 pub mod keeping;
 mod kept;
 pub mod lead;

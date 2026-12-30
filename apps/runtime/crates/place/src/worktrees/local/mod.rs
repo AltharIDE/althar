@@ -39,7 +39,7 @@ use super::bring_back::Folders;
 use super::on_disk;
 use super::room::Room;
 use crate::projects::towards::{self, Pointed};
-use crate::setups::Setups;
+use crate::setups::{Setups, Torn};
 
 pub use moving::{MoveConsent, Moved};
 pub use placing::{Agreed, CheckoutConsent, CheckoutSeen, Placed};
@@ -126,6 +126,23 @@ impl Local {
             setups: parts.setups,
             checkouts: KeyedLock::new(),
         }
+    }
+
+    /// Runs `work`, which takes a task's folder away, once its setup is stopped, with nothing setting it up, bringing it back or
+    /// removing another of the task's meanwhile.
+    pub async fn while_it_goes<'a, T: Send + 'a>(
+        &'a self,
+        task_id: &str,
+        folder_id: &'a str,
+        work: impl Future<Output = T> + Send + 'a,
+    ) -> T {
+        let going = self.setups.while_they_go([folder_id], work);
+        self.folders.with_folder(task_id, going).await
+    }
+
+    /// Undoes what a worktree's setup started outside it, before it goes.
+    pub async fn undo_setup(&self, folder_id: &str) -> Torn {
+        self.setups.tear_down(folder_id).await
     }
 
     async fn read<T: Send + 'static>(
