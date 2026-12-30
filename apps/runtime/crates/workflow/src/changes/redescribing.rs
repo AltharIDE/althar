@@ -13,7 +13,7 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::links::{Seen, keep_snapshot};
 use althar_record::{Writing, fields, set};
 use althar_rt_place::code_hosts::check_logs::host_name;
-use althar_rt_place::code_hosts::credit::without_agent_credit;
+use althar_rt_place::code_hosts::credit::for_host;
 use althar_rt_place::code_hosts::descriptions::{same_description, with_described};
 use althar_rt_place::code_hosts::pull_request_words::{Saying, described_of};
 use althar_rt_place::policy::conventions::conventions_at;
@@ -206,11 +206,11 @@ impl Listening {
         let template = conventions_at(&self.git, &its.path, "HEAD").await.template;
         // An agent may sign what it writes as it signs a commit; that stays here too.
         let agents = self.agent_names();
-        let built = built.map(|built| without_agent_credit(built, &agents));
+        let built = built.map(|built| for_host(built, &agents));
         let described = described_of(&Saying {
             built: built.as_deref(),
             template: template.as_ref().map(|template| template.text.as_str()),
-            written: Some(&without_agent_credit(&its.text, &agents)),
+            written: Some(&for_host(&its.text, &agents)),
             ..Saying::default()
         });
         let body = with_described(&now.body, &described);

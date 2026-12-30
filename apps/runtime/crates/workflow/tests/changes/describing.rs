@@ -1,6 +1,7 @@
 //! What a pull request Althar opens is called and says, as the TypeScript says it (packages/runtime/tests/workflow/changes/
 //! describingVectors.test.ts).
 
+use althar_rt_place::code_hosts::credit::for_host;
 use althar_rt_place::code_hosts::descriptions::{
     Undescribed, description_ask, framed_of, same_description, with_described,
 };
@@ -46,6 +47,14 @@ fn its_title_is_without_a_credit_and_what_goes_in_front_of_it() {
             &agents(),
             given["key"].as_str(),
         );
+        assert_eq!(json!(said), expected, "{name}");
+    }
+}
+
+#[test]
+fn what_its_lead_wrote_goes_without_a_credit_or_a_credential() {
+    for (name, given, expected) in vectors("written ") {
+        let said = for_host(given["text"].as_str().unwrap(), &agents());
         assert_eq!(json!(said), expected, "{name}");
     }
 }

@@ -8,7 +8,7 @@ use althar_connectors::model::ChangeState;
 use althar_kit::js::{length, trim};
 use althar_record::json::Json;
 use althar_record::rusqlite::{Connection, Params};
-use althar_rt_place::code_hosts::credit::without_agent_credit;
+use althar_rt_place::code_hosts::credit::for_host;
 use althar_rt_place::code_hosts::pull_request_words::{
     FollowUp, Issue, ReviewShown, Saying, body_of,
 };
@@ -144,7 +144,7 @@ impl Listening {
         let said = read.await?;
         // An agent may sign what it writes as it signs a commit; that stays here too.
         let agents = self.agent_names();
-        let plain = |text: Option<String>| text.map(|text| without_agent_credit(&text, &agents));
+        let plain = |text: Option<String>| text.map(|text| for_host(&text, &agents));
         let (written, built, lead) = (plain(said.written), plain(said.built), plain(said.lead));
         Ok(body_of(&Saying {
             written: written.as_deref(),
@@ -195,7 +195,7 @@ impl Listening {
         let findings = answers_of(findings.as_deref());
         let commits = self.commits_said(&row.path, &after.commits).await;
         let agents = self.agent_names();
-        let written = titled.map(|titled| without_agent_credit(&titled, &agents));
+        let written = titled.map(|titled| for_host(&titled, &agents));
         let (_, number) = last.called();
         // A fix of what a review found is named for its commit or its finding; other work after a merge keeps the task's own title.
         let fixes = if findings.is_empty() {
