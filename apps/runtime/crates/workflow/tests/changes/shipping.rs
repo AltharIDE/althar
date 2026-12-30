@@ -76,6 +76,8 @@ impl Ready {
     pub async fn held() -> Self {
         let on = Self::new().await.with_plan("");
         on.open().await.unwrap();
+        // The look it woke is over, so nothing but what a test does next asks the host.
+        on.stage.home.background.settled().await;
         on.commits("c.txt", "three");
         on.holds();
         on

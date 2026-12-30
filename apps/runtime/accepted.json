@@ -63,11 +63,6 @@
       "reason": "What a merge its host was asked for came to once Don't merge took it out again: the Rust settles it then, and the TypeScript as it is next asked for."
     },
     {
-      "at": "database › runs › * › parameters.ships.mergeHeads",
-      "one": "(nothing)",
-      "reason": "The commit a Ship merges at, kept as it comes to its merge stop, so what is pushed while it waits isn't merged for it: the TypeScript merges what is there."
-    },
-    {
       "at": "database › runs › * › parameters.ships.rebranching",
       "one": "{}",
       "other": "(nothing)",

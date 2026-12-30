@@ -248,6 +248,8 @@ export class Runs extends Context.Service<
       readonly envelope: CommandEnvelope
       readonly taskId: string
       readonly how: 'review' | 'now'
+      /** The head the person saw it at: moved since, they look again. */
+      readonly head: string
       readonly url?: string
     }): Effect.Effect<void, unknown>
     /** Whether the task's plan waits for a place before its first step, nothing of it started yet: the person can still change it. */
@@ -2379,6 +2381,7 @@ export class Runs extends Context.Service<
         ship,
         shipEnding,
         shipHeads,
+        shipLeft,
         shipToReview,
         startOf,
         tinyFixOf,
@@ -3486,6 +3489,9 @@ export class Runs extends Context.Service<
         }))
       })
       yield* busy.queue(provide(answersWaiting))
+
+      // The changes that were to ship after one whose Ship ended just before Althar stopped.
+      yield* provide(shipLeft).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not ship what was still to', cause)))
 
       // The steps a restart stopped carry on now the launch is up, a few at a time so their agents don't all start at once.
       yield* Effect.forkScoped(

@@ -118,6 +118,10 @@ export interface ShipOptions {
   readonly onlyChange?: string | undefined
   /** The changes still to ship after the Ship before it, each its folders' ids joined by commas: the next is shipped now. */
   readonly queued?: ReadonlyArray<string> | undefined
+  /** The commit each of those was at as the person pressed Ship, by folder. */
+  readonly queuedHeads?: Readonly<Record<string, string>> | undefined
+  /** The commit each open pull request was at as the person pressed Ship, by address, for those queued. */
+  readonly seen?: Readonly<Record<string, string>> | undefined
   /** A review added after the work went up: it reviews what is on the branch now, and sends nothing. */
   readonly reviewOnly?: boolean | undefined
   /** Said as soon as its run is admitted, for the person's press. */

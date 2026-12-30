@@ -670,7 +670,9 @@ describe('a stack of changes', () => {
       yield* until(changeOf(task.taskId, 'Lane heights'), (one) => one.toward === null)
       assert.isFalse((yield* notices(task.threadId)).some((title) => title.includes('goes into main now')))
       // Merged already, Merge as it stands does nothing more.
-      yield* (yield* Changes).mergeAsItStands(task.taskId, github.changes[0]?.url ?? '')
+      yield* (yield* Changes).mergeAsItStands(task.taskId, github.changes[0]?.url ?? '', {
+        [github.changes[0]?.url ?? '']: github.changes[0]?.headSha ?? '',
+      })
       assert.lengthOf(github.merged, 0)
     }).pipe(Effect.provide(runtimeWith(github)))
   })

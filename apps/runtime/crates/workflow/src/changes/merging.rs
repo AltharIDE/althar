@@ -21,6 +21,7 @@ use super::lead::led;
 use super::pushed::sent_to;
 use super::reaching::Reached;
 use super::records::{Link, links_of};
+use super::shipping::{Heads, head_of};
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
@@ -87,6 +88,12 @@ impl Listening {
         }
         self.is_here(task_id).await?;
         let stack = self.stack_of(task_id, on.seen.url()).await?;
+        let mut heads = vec![(on.seen.url().to_owned(), head.to_owned())];
+        for url in &stack[1..] {
+            let below = self.current(task_id, Some(url)).await?;
+            let seen = below.seen.head_sha().ok_or_else(moved)?;
+            heads.push((url.clone(), seen.to_owned()));
+        }
         // Merged as it stands, any of them would leave out what waits for Ship, unreviewed.
         self.hold_before_push(task_id).await?;
         for url in &stack {
@@ -94,15 +101,15 @@ impl Listening {
                 .await?;
         }
         let stands = || None;
-        self.merge_stack((task_id, head), stack, without_queue, (&stands, after))
+        self.merge_stack((task_id, &heads), stack, without_queue, (&stands, after))
             .await
     }
 
-    /// Merges the task's pull request at `head`, whatever waits here past it: what the person's Ship, or Merge now, sent, or saw.
-    /// `stands` is asked as each merge's intent is kept.
+    /// Merges the task's pull request at its commit in `heads`, by address, whatever waits here past it: what the person's Ship,
+    /// or Merge now, sent, or saw. Those beneath it in its stack merge first, each at its own there. `stands` is asked as each merge's intent is kept.
     pub(super) async fn merge_as_it_stands(
         &self,
-        (task_id, url, head): (&str, &str, &str),
+        (task_id, url, heads): (&str, &str, &Heads),
         (stands, after): (&StandsStill<'_>, &mut Vec<After>),
     ) -> Result<(), Failed> {
         let on = self.current(task_id, Some(url)).await?;
@@ -111,12 +118,36 @@ impl Listening {
         }
         self.is_here(task_id).await?;
         let stack = self.stack_of(task_id, on.seen.url()).await?;
-        self.merge_stack((task_id, head), stack, false, (stands, after))
+        self.merge_stack((task_id, heads), stack, false, (stands, after))
             .await
     }
 
+    /// The pull requests of the task's at `urls` and those open beneath each in its stack, from each down, once each; and the
+    /// folders their commits come from.
+    pub(super) async fn stacks_of(
+        &self,
+        task_id: &str,
+        urls: &[String],
+    ) -> Result<(Vec<String>, Vec<String>), Failed> {
+        let (mut all, mut folders) = (Vec::new(), Vec::new());
+        for url in urls {
+            for url in self.stack_of(task_id, url).await? {
+                if all.contains(&url) {
+                    continue;
+                }
+                if let Some(folder) = self.worktree_of(task_id, &url).await?
+                    && !folders.contains(&folder.id)
+                {
+                    folders.push(folder.id);
+                }
+                all.push(url);
+            }
+        }
+        Ok((all, folders))
+    }
+
     /// One and those beneath it in its stack that are open, from it down: two that go into each other are read once.
-    async fn stack_of(&self, task_id: &str, url: &str) -> Result<Vec<String>, Failed> {
+    pub(super) async fn stack_of(&self, task_id: &str, url: &str) -> Result<Vec<String>, Failed> {
         let mut stack = vec![url.to_owned()];
         loop {
             let (task, above) = (task_id.to_owned(), stack[stack.len() - 1].clone());
@@ -128,10 +159,10 @@ impl Listening {
         }
     }
 
-    /// Merges a stack from the bottom, each at the head Althar showed last, the one asked for at `head`.
+    /// Merges a stack from the bottom, each at its commit in `heads`: the one Althar showed the person, or that its Ship kept.
     async fn merge_stack(
         &self,
-        (task_id, head): (&str, &str),
+        (task_id, heads): (&str, &Heads),
         mut stack: Vec<String>,
         without_queue: bool,
         (stands, after): (&StandsStill<'_>, &mut Vec<After>),
@@ -139,10 +170,8 @@ impl Listening {
         while stack.len() > 1 {
             let Some(url) = stack.pop() else { break };
             let below = self.current(task_id, Some(&url)).await?;
-            let Some(seen) = below.seen.head_sha().map(str::to_owned) else {
-                return Err(moved());
-            };
-            self.merge_one(&below, &seen, false, (stands(), after))
+            let head = head_of(heads, &url).ok_or_else(moved)?;
+            self.merge_one(&below, head, false, (stands(), after))
                 .await?;
             let below = self.current(task_id, Some(&url)).await?;
             if below.seen.state() != ChangeState::Merged {
@@ -155,6 +184,7 @@ impl Listening {
         if !on.seen.is_open() {
             return Ok(());
         }
+        let head = head_of(heads, on.seen.url()).unwrap_or_default();
         self.merge_one(&on, head, without_queue, (stands(), after))
             .await
     }

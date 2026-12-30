@@ -12,15 +12,16 @@ use althar_kit::background::Queue;
 use althar_kit::errors::ErrorCode;
 use althar_record::Writing;
 use althar_record::json::Json;
-use althar_rt_store::ActError;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
 
 use super::ending::Over;
 use super::records::{Attempt, Run, attempt_state};
 use super::standing::Stood;
 use crate::changes::Inner;
-use crate::changes::records::seen_of;
+use crate::changes::pushed::sent_to;
+use crate::changes::records::{links_of, seen_of};
 use crate::changes::shipping::{Heads, head_of};
 use crate::failed::Failed;
 use crate::outward::Stands;
@@ -214,22 +215,40 @@ impl Inner {
         Ok(waiting)
     }
 
-    /// The commit each merges at, by address: what it has as the Ship comes to it, up to what was shipped; kept, so what is
-    /// pushed there while its checks run isn't merged for it.
+    /// The commit each merges at, by address, those beneath them in their stacks too: what it has as the Ship comes to it, up to
+    /// what was shipped; kept, so what is pushed there while its checks run isn't merged for it. Where that is neither what the
+    /// person saw as they pressed nor what Althar sent since, someone else's push is on it: it stays at what they saw, and isn't
+    /// merged.
     async fn merge_heads(&self, run: &Run, urls: &[String]) -> Result<Heads, Failed> {
-        if let Some(kept) = self.ship_of(run).await?.merge_heads {
+        let ship = self.ship_of(run).await?;
+        if let Some(kept) = ship.merge_heads {
             return Ok(kept);
         }
         let task = run.task.clone();
-        let seen = self
-            .listening
-            .read(move |connection| seen_of(connection, &task))
-            .await?;
-        let its = seen
-            .iter()
-            .filter(|one| urls.iter().any(|url| url == one.url()));
-        let heads = its.filter_map(|one| Some((one.url().to_owned(), one.head_sha()?.to_owned())));
-        let heads: Heads = heads.collect();
+        let (stacks, _) = self.listening.stacks_of(&task, urls).await?;
+        let read = self.listening.read(move |connection| {
+            let links = links_of(connection, &task)?.into_iter().map(|link| {
+                let seen = link.seen()?;
+                let sent = sent_to(connection, &link.project_id, seen.url())?;
+                Ok((seen, sent))
+            });
+            links.collect::<Result<Vec<_>, ReadError>>()
+        });
+        let read = read.await?;
+        let mut heads = Heads::new();
+        for url in &stacks {
+            let Some((now, sent)) = read.iter().find(|(now, _)| now.url() == url) else {
+                continue;
+            };
+            let (now, sent) = (now.head_sha(), sent.as_deref());
+            let head = match &ship.seen {
+                Some(seen) if now != sent && now != head_of(seen, url) => {
+                    head_of(seen, url).or(sent).or(now)
+                }
+                _ => now,
+            };
+            heads.extend(head.map(|head| (url.clone(), head.to_owned())));
+        }
         let kept = heads
             .iter()
             .map(|(url, head)| (url.clone(), head.as_str().into()));
@@ -253,12 +272,12 @@ impl Inner {
         told: bool,
     ) -> Result<Going, Failed> {
         let key = format!("{} {url}", run.id);
-        let Some(head) = head_of(heads, url) else {
+        if head_of(heads, url).is_none() {
             let said = "Shipped, but not merged: Althar doesn’t know which commit it is at. Merge it yourself.";
             self.note(run, "warning", said.to_owned()).await?;
             return Ok(Going::Done);
-        };
-        let going = self.merging(run, (url, head, &key), told).await;
+        }
+        let going = self.merging(run, (url, heads, &key), told).await;
         if !matches!(going, Ok(Going::Waits)) {
             self.ships.refused().remove(&key);
         }
@@ -268,7 +287,7 @@ impl Inner {
     async fn merging(
         self: &Arc<Self>,
         run: &Run,
-        (url, head, key): (&str, &str, &str),
+        (url, heads, key): (&str, &Heads, &str),
         told: bool,
     ) -> Result<Going, Failed> {
         let listening = &self.listening;
@@ -276,7 +295,6 @@ impl Inner {
             Ok(on) => on,
             Err(failed) => return self.not_merged(run, failed).await,
         };
-        let name = on.seen.name();
         let at = listening.now();
         // Its checks not started a while after its host first refused it, none will: it is sent again, and a refusal said.
         let holds = |unstarted: bool| {
@@ -285,12 +303,12 @@ impl Inner {
         };
         let refused = self.ships.refused().contains_key(key);
         self.cut()?;
-        let standing = listening.merge_standing(&on, head, refused).await;
+        let standing = listening.stack_standing(&on, heads, refused).await;
         // Seen green as it was sent, a refusal isn't of its checks: it is said, never sent again for them.
-        let green_when_sent = matches!(standing, Ok(Stood::Merge { green: true }));
+        let green_when_sent = matches!(standing, Ok((_, Stood::Merge { green: true })));
         match standing {
-            Ok(Stood::Gone) => return Ok(Going::Done),
-            Ok(Stood::Failed(which)) => {
+            Ok((_, Stood::Gone)) => return Ok(Going::Done),
+            Ok((name, Stood::Failed(which))) => {
                 let which = match which.is_empty() {
                     true => "A check it requires".to_owned(),
                     false => which.join(", "),
@@ -300,26 +318,29 @@ impl Inner {
                 self.note(run, "warning", said).await?;
                 return Ok(Going::Done);
             }
-            Ok(Stood::Waiting {
-                target,
-                on,
-                unstarted,
-            }) if holds(unstarted) => {
+            Ok((
+                name,
+                Stood::Waiting {
+                    target,
+                    on,
+                    unstarted,
+                },
+            )) if holds(unstarted) => {
                 return self.waits(run, (&name, &target, &on), told).await;
             }
-            Ok(Stood::Moved) => {
+            Ok((_, Stood::Moved)) => {
                 let moved = ErrorCode::ChangedSinceSeen { what: None };
                 return self.not_merged(run, moved.into()).await;
             }
             // To merge, or its host couldn't say: merged as it stands, where its route still goes that far as it is sent.
-            Ok(Stood::Merge { .. } | Stood::Waiting { .. }) | Err(_) => {}
+            Ok((_, Stood::Merge { .. } | Stood::Waiting { .. })) | Err(_) => {}
         }
         let mut sent = 0;
         loop {
             sent += 1;
             self.cut()?;
             let failed = match self
-                .merges_as_it_stands((&run.task, url, head), &|| Some(run.stands()))
+                .merges_as_it_stands((&run.task, url, heads), &|| Some(run.stands()))
                 .await
             {
                 Ok(()) => return Ok(Going::Done),
@@ -334,17 +355,20 @@ impl Inner {
             if is_plain_no(&failed)
                 && let Ok(on) = listening.current(&run.task, Some(url)).await
             {
-                match listening.merge_standing(&on, head, true).await {
-                    Ok(Stood::Waiting {
-                        target,
-                        on,
-                        unstarted,
-                    }) if holds(unstarted) => {
+                match listening.stack_standing(&on, heads, true).await {
+                    Ok((
+                        name,
+                        Stood::Waiting {
+                            target,
+                            on,
+                            unstarted,
+                        },
+                    )) if holds(unstarted) => {
                         self.ships.refused().entry(key.to_owned()).or_insert(at);
                         tracing::info!(error = %failed, "A Ship’s merge was refused while its checks ran: it waits on them");
                         return self.waits(run, (&name, &target, &on), told).await;
                     }
-                    Ok(Stood::Merge { green: true }) if !green_when_sent && sent == 1 => {
+                    Ok((_, Stood::Merge { green: true })) if !green_when_sent && sent == 1 => {
                         tracing::info!(error = %failed, "A Ship’s merge was refused as its checks turned green: it is sent again");
                         continue;
                     }
