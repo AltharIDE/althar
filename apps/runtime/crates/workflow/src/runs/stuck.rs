@@ -81,6 +81,14 @@ fn asked_already(
     )
 }
 
+/// What came of asking the person about a step.
+enum Asked {
+    Now,
+    /// Another task's call, by its title, asks about the same cause already.
+    By(String),
+    Not,
+}
+
 impl Inner {
     /// Asks the person about a step, or holds it on another task's call that says the same: whether it did. It doesn't where the
     /// step was asked about, or moved on, already.
@@ -112,14 +120,19 @@ impl Inner {
             }
         }
         // The same cause on another task of the project, whose card says it already: this one waits on it, said once.
-        if told.why() == "local_cause"
-            && told.agent_id().is_some()
-            && let (Some(attempt_id), Some((key, _))) = (attempt_id, told.cause())
-        {
-            let (project, task, key) = (run.project.clone(), run.task.clone(), key.to_owned());
-            let other =
-                self.read(move |connection| asked_already(connection, (&project, &task), &key));
-            if let Some(title) = other.await? {
+        let cause = match (told.why(), told.agent_id(), attempt_id, told.cause()) {
+            ("local_cause", Some(_), Some(attempt_id), Some((key, _))) => {
+                Some((attempt_id, key.to_owned()))
+            }
+            _ => None,
+        };
+        let (project, task) = (run.project.clone(), run.task.clone());
+        let other = move |connection: &Connection, key: &str| {
+            asked_already(connection, (&project, &task), key)
+        };
+        if let Some((attempt_id, key)) = cause.clone() {
+            let other = other.clone();
+            if let Some(title) = self.read(move |connection| other(connection, &key)).await? {
                 return self.waits_on_cause(run, attempt_id, &told, &title).await;
             }
         }
@@ -140,22 +153,36 @@ impl Inner {
             None => None,
             Some(agent_id) => Some(self.limits().named(agent_id, None, None).await?.agent),
         };
-        let (run, attempt) = (run.clone(), attempt_id.map(str::to_owned));
+        let (of, attempt) = (run.clone(), attempt_id.map(str::to_owned));
         let (system, person) = (
             self.instance.system_id.clone(),
             self.instance.person_id.clone(),
         );
+        let (about, key) = (told.clone(), cause.as_ref().map(|(_, key)| key.clone()));
         let opened = self.write(move |writing| {
+            let (run, told) = (of, about);
+            // Asked by another's step meanwhile, as of two placed at once.
+            if let Some(key) = key
+                && let Some(title) =
+                    writing.read(|connection| other(connection, &key).map_err(ActError::from))?
+            {
+                return Ok(Asked::By(title));
+            }
             if !asks(writing, &run, attempt.as_deref(), &told, (&system, &person))? {
-                return Ok(false);
+                return Ok(Asked::Not);
             }
             touch_card(writing, &run.task)?;
             if let Some(agent) = named {
                 said_once(writing, &run, &told, &agent, &person)?;
             }
-            Ok(true)
+            Ok(Asked::Now)
         });
-        opened.await
+        match (opened.await?, cause) {
+            (Asked::By(title), Some((attempt_id, _))) => {
+                self.waits_on_cause(run, attempt_id, &told, &title).await
+            }
+            (asked, _) => Ok(matches!(asked, Asked::Now)),
+        }
     }
 
     /// A step whose agent can't start for the local cause another task of the project already asks the person about (DEV-285):
