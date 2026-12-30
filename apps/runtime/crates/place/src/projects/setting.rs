@@ -6,14 +6,13 @@ use std::path::Path;
 use althar_domain::{ChangeTarget, RepositoryRole};
 use althar_kit::errors::{ErrorCode, ProjectRefusal};
 use althar_record::json::Json;
-use althar_record::ledger::Statement;
 use althar_record::{Cause, Writing, fields, sql};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, ReadError};
 use rusqlite::Connection;
 
 use super::repositories::{Binding, binding_of, is_fork};
-use super::setup::{recorded_of, setup_of};
+use super::setup::{Tidy, recorded_of, setup_of};
 use super::{By, Projects, refused};
 use crate::starts_from::start_of;
 use crate::worktrees::making::{Binding as Towards, has_branch, toward_in};
@@ -47,6 +46,84 @@ struct Bound {
     work_toward: Option<String>,
 }
 
+/// A part of a change to a repository, looked at and ready to be written: what git was asked is answered.
+#[derive(Clone, Debug)]
+pub struct SettingStep {
+    binding_id: String,
+    write: StepWrite,
+    said: Json,
+}
+
+#[derive(Clone, Debug)]
+enum StepWrite {
+    WorkToward(Option<String>),
+    /// None to clear it.
+    Setup(Option<Tidy>),
+    /// Its role, where a fork's work goes, and whether that answers the offer to push upstream.
+    Bound {
+        role: Option<String>,
+        target: Option<String>,
+        answered: bool,
+    },
+}
+
+impl By<'_> {
+    /// Writes a part of a change to a repository, said as a change to its project.
+    pub fn set_repository(
+        &self,
+        writing: &Writing<'_>,
+        project_id: &str,
+        step: SettingStep,
+    ) -> Result<(), ActError> {
+        let SettingStep {
+            binding_id,
+            write,
+            mut said,
+        } = step;
+        let kind = match write {
+            StepWrite::WorkToward(toward) => {
+                writing.run(
+                    sql!("UPDATE repository_bindings SET work_toward = ?2 WHERE id = ?1"),
+                    (&binding_id, toward),
+                )?;
+                "project.work_toward_set"
+            }
+            StepWrite::Setup(setup) => {
+                let at = writing.timestamp()?;
+                let recorded = setup.as_ref().map(|setup| setup.recorded_by_person(&at));
+                writing.run(
+                    sql!("UPDATE repository_bindings SET recorded_setup = ?2 WHERE id = ?1"),
+                    (&binding_id, &recorded),
+                )?;
+                match recorded {
+                    None => "project.setup_cleared",
+                    Some(_) => "project.setup_changed",
+                }
+            }
+            StepWrite::Bound {
+                role,
+                target,
+                answered,
+            } => {
+                let at = answered.then(|| writing.timestamp()).transpose()?;
+                writing.run(
+                    sql!(
+                        "UPDATE repository_bindings SET role = coalesce(?2, role),
+                          change_target = coalesce(?3, change_target), upstream_offer_at = coalesce(?4, upstream_offer_at)
+                        WHERE id = ?1"
+                    ),
+                    (&binding_id, &role, &target, &at),
+                )?;
+                if let (Json::Fields(said), Some(at)) = (&mut said, at) {
+                    said.push(("upstreamOfferAt".to_owned(), Json::Text(at)));
+                }
+                "project.repository_changed"
+            }
+        };
+        self.changed(writing, project_id, kind, said)
+    }
+}
+
 impl Projects {
     /// Sets what is said of a repository, each part on its own, in the order the TypeScript has them: one refused leaves
     /// those before it set.
@@ -57,33 +134,69 @@ impl Projects {
         repository_id: &str,
         change: SetRepository,
     ) -> Result<(), ActError> {
+        let SetRepository {
+            role,
+            change_target,
+            not_now,
+            setup,
+            work_toward,
+        } = change;
+        let parts = [
+            SetRepository {
+                work_toward,
+                ..SetRepository::default()
+            },
+            SetRepository {
+                setup,
+                ..SetRepository::default()
+            },
+            SetRepository {
+                role,
+                change_target,
+                not_now,
+                ..SetRepository::default()
+            },
+        ];
+        for part in parts {
+            for step in self.setting(project_id, repository_id, part).await? {
+                let (project_id, command_id) = (project_id.to_owned(), cause.command_id.clone());
+                let write = move |writing: &Writing<'_>, instance: &Instance| {
+                    let by = By {
+                        instance,
+                        command_id: command_id.as_deref(),
+                    };
+                    by.set_repository(writing, &project_id, step)
+                };
+                self.write(cause, write).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A change to a repository, each part of it looked at and none written: refused as it would be made.
+    pub async fn setting(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        change: SetRepository,
+    ) -> Result<Vec<SettingStep>, ActError> {
         let (project, repository) = (project_id.to_owned(), repository_id.to_owned());
         let binding = move |connection: &Connection, instance: &Instance| {
             binding_of(connection, instance, &project, &repository)
         };
         let binding = self.read(binding).await?;
+        let mut steps = Vec::new();
         if let Some(toward) = &change.work_toward {
-            self.work_toward(cause, project_id, &binding, toward.as_deref())
-                .await?;
+            steps.extend(self.work_toward(&binding, toward.as_deref()).await?);
         }
         match change.setup {
             None => {}
-            Some(None) => {
-                let said = fields! { "repository" => binding.name.as_str() };
-                self.bind_again(
-                    cause,
-                    project_id,
-                    &binding,
-                    (
-                        sql!("UPDATE repository_bindings SET recorded_setup = ?2 WHERE id = ?1"),
-                        None,
-                    ),
-                    "project.setup_cleared",
-                    said,
-                )
-                .await?;
-            }
-            Some(Some(setup)) => self.set_up(cause, project_id, &binding, setup).await?,
+            Some(None) => steps.push(SettingStep {
+                binding_id: binding.id.clone(),
+                write: StepWrite::Setup(None),
+                said: fields! { "repository" => binding.name.as_str() },
+            }),
+            Some(Some(setup)) => steps.push(self.set_up(&binding, setup).await?),
         }
         let target = change.change_target;
         if (target.is_some() || change.not_now)
@@ -91,70 +204,35 @@ impl Projects {
         {
             return Err(refused(ProjectRefusal::NotAFork));
         }
-        if change.role.is_none() && target.is_none() && !change.not_now {
-            return Ok(());
+        if change.role.is_some() || target.is_some() || change.not_now {
+            let role = change.role.map(|role| role.as_str().to_owned());
+            // Pushing upstream, chosen here or from the offer, answers the offer, as not now does: it isn't made again,
+            // switched back or not.
+            let answered = target == Some(ChangeTarget::UpstreamBranch) || change.not_now;
+            let target = target.map(|target| target.as_str().to_owned());
+            steps.push(SettingStep {
+                binding_id: binding.id,
+                said: fields! {
+                    "repository" => binding.name,
+                    "role" if role.clone(),
+                    "changeTarget" if target.clone(),
+                },
+                write: StepWrite::Bound {
+                    role,
+                    target,
+                    answered,
+                },
+            });
         }
-        // Pushing upstream, chosen here or from the offer, answers the offer, as not now does: it isn't made again,
-        // switched back or not.
-        let answered = target == Some(ChangeTarget::UpstreamBranch) || change.not_now;
-        let role = change.role.map(|role| role.as_str().to_owned());
-        let target = target.map(|target| target.as_str().to_owned());
-        let (project_id, command_id) = (project_id.to_owned(), cause.command_id.clone());
-        let write = move |writing: &Writing<'_>, instance: &Instance| {
-            let at = answered.then(|| writing.timestamp()).transpose()?;
-            writing.run(
-                sql!(
-                    "UPDATE repository_bindings SET role = coalesce(?2, role),
-                      change_target = coalesce(?3, change_target), upstream_offer_at = coalesce(?4, upstream_offer_at)
-                    WHERE id = ?1"
-                ),
-                (&binding.id, &role, &target, &at),
-            )?;
-            let said = fields! {
-                "repository" => binding.name.as_str(),
-                "role" if role,
-                "changeTarget" if target,
-                "upstreamOfferAt" if at,
-            };
-            let by = By {
-                instance,
-                command_id: command_id.as_deref(),
-            };
-            by.changed(writing, &project_id, "project.repository_changed", said)
-        };
-        self.write(cause, write).await
+        Ok(steps)
     }
 
-    /// Sets a column of the repository's (`update`, of its id and what it is now), said as a change to its project.
-    async fn bind_again(
-        &self,
-        cause: &Cause,
-        project_id: &str,
-        binding: &Binding,
-        (update, value): (Statement, Option<String>),
-        kind: &'static str,
-        said: Json,
-    ) -> Result<(), ActError> {
-        let (project_id, binding_id) = (project_id.to_owned(), binding.id.clone());
-        let command_id = cause.command_id.clone();
-        let write = move |writing: &Writing<'_>, instance: &Instance| {
-            writing.run(update, (&binding_id, &value))?;
-            let by = By {
-                instance,
-                command_id: command_id.as_deref(),
-            };
-            by.changed(writing, &project_id, kind, said)
-        };
-        self.write(cause, write).await
-    }
-
+    /// The branch its tasks work toward; nothing where it is that already.
     async fn work_toward(
         &self,
-        cause: &Cause,
-        project_id: &str,
         binding: &Binding,
         asked: Option<&str>,
-    ) -> Result<(), ActError> {
+    ) -> Result<Option<SettingStep>, ActError> {
         let id = binding.id.clone();
         let bound = self
             .read(move |connection, _| {
@@ -182,7 +260,7 @@ impl Projects {
         };
         let toward = toward_in(&self.git, &towards, asked).await;
         if toward == bound.work_toward {
-            return Ok(());
+            return Ok(None);
         }
         // A branch its remote has, where new tasks start: else nothing changes.
         if let Some(branch) = &toward {
@@ -204,27 +282,14 @@ impl Projects {
                 .into());
             }
         }
-        let update = sql!("UPDATE repository_bindings SET work_toward = ?2 WHERE id = ?1");
-        let kept = toward.clone();
-        let said = fields! { "repository" => binding.name.as_str(), "workToward" => toward };
-        self.bind_again(
-            cause,
-            project_id,
-            binding,
-            (update, kept),
-            "project.work_toward_set",
-            said,
-        )
-        .await
+        Ok(Some(SettingStep {
+            binding_id: binding.id.clone(),
+            said: fields! { "repository" => binding.name.as_str(), "workToward" => toward.clone() },
+            write: StepWrite::WorkToward(toward),
+        }))
     }
 
-    async fn set_up(
-        &self,
-        cause: &Cause,
-        project_id: &str,
-        binding: &Binding,
-        setup: SetupChange,
-    ) -> Result<(), ActError> {
+    async fn set_up(&self, binding: &Binding, setup: SetupChange) -> Result<SettingStep, ActError> {
         // A window too old to show the teardown sends none: the one kept stays as it is.
         let teardown = match setup.teardown {
             Some(teardown) => teardown,
@@ -254,20 +319,10 @@ impl Projects {
             "commands" => tidy.commands.clone(),
             "teardown" => tidy.teardown.clone(),
         };
-        let (project_id, binding_id) = (project_id.to_owned(), binding.id.clone());
-        let command_id = cause.command_id.clone();
-        let write = move |writing: &Writing<'_>, instance: &Instance| {
-            let recorded = tidy.recorded_by_person(&writing.timestamp()?);
-            writing.run(
-                sql!("UPDATE repository_bindings SET recorded_setup = ?2 WHERE id = ?1"),
-                (&binding_id, &recorded),
-            )?;
-            let by = By {
-                instance,
-                command_id: command_id.as_deref(),
-            };
-            by.changed(writing, &project_id, "project.setup_changed", said)
-        };
-        self.write(cause, write).await
+        Ok(SettingStep {
+            binding_id: binding.id.clone(),
+            write: StepWrite::Setup(Some(tidy)),
+            said,
+        })
     }
 }

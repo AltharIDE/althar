@@ -2,32 +2,29 @@
 //! as the rules screen shows them and changes them, and as the person changes one: what a usage limit does, which accounts
 //! its agents use, and a task allowed everything.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_git::Git;
+use althar_record::fields;
 use althar_record::rusqlite::Connection;
-use althar_record::{Writing, fields};
-use althar_rt_place::policy::bots::{bot_login, bot_name, kept_bots};
+use althar_rt_place::policy::bots::{bot_login, bot_name};
 use althar_rt_place::policy::conventions::conventions_on_base;
-use althar_rt_place::policy::revisions::{Reviser, Revision, RulesChange, Said, latest};
+use althar_rt_place::policy::revisions::{Reviser, Revision};
 use althar_rt_place::policy::rules::{
-    AccountRule, Edits, NamedCommand, OnlyAccounts, Permissions, ProjectRules, RepositoryFiles,
-    SandboxEdits,
+    AccountRule, Edits, NamedCommand, OnlyAccounts, SandboxEdits,
 };
 use althar_rt_place::policy::tally::tally_of;
 use althar_rt_place::policy::worked_out::{Places, places};
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, ReadError};
+use althar_rt_workflow::changes::rules_change::{RulesChanged, change_rules};
 use althar_rules::context::{Decision, Match, Mode, RuleId};
 use althar_rules::reach::with_edits;
 use althar_rules::system::Machine;
 use althar_wire::generated::{
-    self as wire, AccountStrategy, AllowedByPatternMatch, CommandRule, CommandRuleDecision,
-    FoundPattern, GetProjectRulesPayload, KindTally, ProjectRulesView, ProjectRulesViewPermissions,
+    self as wire, AllowedByPatternMatch, CommandRule, CommandRuleDecision, FoundPattern,
+    GetProjectRulesPayload, KindTally, ProjectRulesView, ProjectRulesViewPermissions,
     RepositoryConventions, RepositoryFilesSetting, RuleKind, SandboxReachView,
     SandboxReachViewEdits, SetProjectAccountsPayload, SetProjectRulesPayload,
     SetTaskAllowEverythingPayload, SetUsageLimitPayload, TrustedBot,
@@ -267,139 +264,6 @@ pub async fn get_project_rules(
     view.await.map_err(read_failed("GetProjectRules"))
 }
 
-/// What can be taken back with null, as the payload says it.
-fn said<T>(given: Option<Option<T>>) -> Said<T> {
-    match given {
-        None => Said::Not,
-        Some(None) => Said::Back,
-        Some(Some(given)) => Said::As(given),
-    }
-}
-
-/// The kinds a payload names, as the rules keep them.
-fn words(kinds: Option<Vec<RuleKind>>) -> Option<Vec<String>> {
-    let word = |kind: RuleKind| kind.as_str().to_owned();
-    kinds.map(|kinds| kinds.into_iter().map(word).collect())
-}
-
-fn command_kept(command: CommandRule) -> NamedCommand {
-    NamedCommand {
-        pattern: command.pattern,
-        decision: match command.decision {
-            CommandRuleDecision::Ask => Decision::Ask,
-            CommandRuleDecision::Never => Decision::Never,
-            CommandRuleDecision::Allow => Decision::Allow,
-        },
-        matches: command.r#match.map(|matches| match matches {
-            AllowedByPatternMatch::Prefix => Match::Prefix,
-            AllowedByPatternMatch::Exact => Match::Exact,
-        }),
-    }
-}
-
-/// What the rules say of accounts once the change's own say is put over it: nothing where it says none.
-fn accounts_said(
-    rotate: Option<bool>,
-    strategy: Option<AccountStrategy>,
-    only: Option<Option<BTreeMap<String, Vec<String>>>>,
-    was: &ProjectRules,
-) -> Option<AccountRule> {
-    if rotate.is_none() && strategy.is_none() && only.is_none() {
-        return None;
-    }
-    let now = was.accounts();
-    Some(AccountRule {
-        rotate: match strategy {
-            None => rotate.unwrap_or(now.rotate),
-            Some(strategy) => strategy != AccountStrategy::First,
-        },
-        strategy: strategy.or(now.strategy),
-        only: match only {
-            None => now.only,
-            Some(only) => only.map(|only| OnlyAccounts(only.into_iter().collect())),
-        },
-    })
-}
-
-/// The change to its rules a payload makes, but for its accounts, which go by what the rules are.
-fn change_of(given: &SetProjectRulesPayload) -> RulesChange {
-    let given = given.clone();
-    let edits = |edits: wire::SandboxEdits| Edits {
-        added: edits.added,
-        removed: edits.removed,
-    };
-    RulesChange {
-        permissions: given.permissions.map(|permissions| match permissions {
-            ProjectRulesViewPermissions::Rules => Permissions::Rules,
-            ProjectRulesViewPermissions::Coordinator => Permissions::Coordinator,
-            ProjectRulesViewPermissions::Ask => Permissions::Ask,
-        }),
-        allow_everything: given.allow_everything,
-        always_ask: words(given.always_ask),
-        never: words(given.never),
-        always_allow: words(given.always_allow),
-        commands: (given.commands).map(|commands| commands.into_iter().map(command_kept).collect()),
-        end: said(given.end),
-        resolve_conflicts: given.resolve_conflicts,
-        push_commits: given.push_commits,
-        post_screenshots: given.post_screenshots,
-        trusted_bots: given.trusted_bots.map(|bots| kept_bots(&bots)),
-        leads_reach_web: given.leads_reach_web,
-        branch_pattern: said(given.branch_pattern),
-        title_pattern: said(given.title_pattern),
-        repository_files: given.repository_files.map(|files| RepositoryFiles {
-            write_skills: files.write_skills,
-            write_open_spec: files.write_open_spec,
-            push_protected: files.push_protected,
-        }),
-        move_issues: given.move_issues,
-        link_issues: given.link_issues,
-        after_merge_review: given.after_merge_review,
-        works_in: given.works_in,
-        usage_limit: given.usage_limit,
-        accounts: None,
-        sandbox: given.sandbox.map(|sandbox| SandboxEdits {
-            commands: sandbox.commands.map(edits),
-            hosts: sandbox.hosts.map(edits),
-        }),
-    }
-}
-
-/// Refuses a switch newly on that has something to act on now: a conflict to look for in an open task's folder, or
-/// screenshots to send to an open task's pull request. None of that is done here yet, and rules that said it was would lie.
-fn acts_on_nothing(
-    writing: &Writing<'_>,
-    project_id: &str,
-    was: &ProjectRules,
-    now: &ProjectRules,
-) -> Result<(), ActError> {
-    let is_any = |sql: &str| {
-        writing.read(|connection| {
-            let found = first(connection, sql, [project_id], |_| Ok(()))?;
-            Ok::<_, ActError>(found.is_some())
-        })
-    };
-    let resolves = !was.resolves_conflicts() && now.resolves_conflicts();
-    if resolves
-        && is_any(
-            "SELECT 1 FROM tasks k JOIN folders f ON f.task_id = k.id AND f.access = 'write'
-          WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1",
-        )?
-    {
-        return Err(ActError::owed("looking for conflicts to resolve"));
-    }
-    let posts = !was.posts_screenshots() && now.posts_screenshots();
-    if posts
-        && is_any(
-            "SELECT 1 FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.kind = 'change' AND l.state = 'open'
-          WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1",
-        )?
-    {
-        return Err(ActError::owed("sending to a pull request"));
-    }
-    Ok(())
-}
-
 /// `SetProjectRules`: a new revision of them, then every request still waiting decided again by them, and them as their
 /// screen shows them.
 pub async fn set_project_rules(
@@ -407,41 +271,13 @@ pub async fn set_project_rules(
 ) -> Answered<ProjectRulesView> {
     let (services, caller) = (asked.services.clone(), asked.caller.clone());
     let project_id = asked.payload.project_id.clone();
-    let pushes = Arc::new(AtomicBool::new(false));
-    let pushing = pushes.clone();
-    let kept = act(asked, move |writing, asked| {
-        let given = &asked.payload;
-        let project_id = given.project_id.as_str();
-        let reviser = by(asked);
-        let was = reviser.current(writing, project_id)?.rules;
-        let only = given.only_accounts.clone();
-        let change = RulesChange {
-            accounts: accounts_said(given.rotate_accounts, given.account_strategy, only, &was),
-            ..change_of(given)
-        };
-        // One that is no whole number is no revision's.
-        let expected = given
-            .expected_revision
-            .map(|Float(expected)| match expected {
-                whole if whole.fract() == 0.0 => whole as i64,
-                _ => -1,
-            });
-        let now = reviser.set(writing, project_id, change, expected)?;
-        acts_on_nothing(writing, project_id, &was, &now)?;
-        pushing.store(
-            !was.pushes_commits() && now.pushes_commits(),
-            Ordering::Relaxed,
-        );
-        writing
-            .read(|connection| Ok::<_, ActError>(latest(connection, project_id)?))?
-            .ok_or_else(|| ActError::not_found("project", project_id))
+    let changed = act(asked, move |writing, asked| {
+        change_rules(writing, &by(asked), &asked.payload)
     });
-    let kept = kept.await?;
-    services.permissions.reconsider(&project_id, None).await;
-    // What their leads left while every push was the person's goes up now.
-    if pushes.load(Ordering::Relaxed) {
-        services.changes.push_now(&project_id);
-    }
+    let RulesChanged { kept, set_going } = changed.await?;
+    set_going
+        .goes(&services.permissions, &services.changes, &project_id)
+        .await;
     let view = rules_view(&services, &caller, project_id, kept);
     view.await.map_err(read_failed("SetProjectRules"))
 }

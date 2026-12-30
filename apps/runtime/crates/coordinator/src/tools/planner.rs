@@ -35,6 +35,7 @@ pub(super) use crate::moving::Named;
 use crate::moving::{Moves, task_of};
 use crate::picks::Picks;
 use crate::saying::Coordinator;
+use crate::settings::Settings;
 
 /// How many tasks a lead may start: in one turn, and from its task in all.
 const IN_A_TURN: i64 = 3;
@@ -61,6 +62,8 @@ pub struct Planner {
     pub planning: Arc<KeyedLock>,
     /// What is done to a task as a whole, and the runtime's words for what of a change didn't go.
     pub moves: Moves,
+    /// The settings, as an agent reads and changes them.
+    pub settings: Settings,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,

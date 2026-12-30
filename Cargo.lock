@@ -251,6 +251,7 @@ dependencies = [
  "althar-rt-store",
  "althar-rt-workflow",
  "althar-rules",
+ "althar-skills",
  "althar-tools",
  "althar-web",
  "althar-wire",

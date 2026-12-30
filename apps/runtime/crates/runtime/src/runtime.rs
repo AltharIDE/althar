@@ -22,6 +22,7 @@ use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
+use althar_rt_coordinator::settings::{self, Settings};
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
@@ -603,6 +604,20 @@ impl Runtime {
             changes: changes.clone(),
             answering: Arc::default(),
         };
+        let settings = Settings::new(settings::Parts {
+            ledger: ledger.clone(),
+            queries: queries.clone(),
+            instance: launch.instance.clone(),
+            projects: projects.clone(),
+            policies: policies.clone(),
+            permissions: permissions.clone(),
+            changes: changes.clone(),
+            agents: agents.services.clone(),
+            connections: connections.clone(),
+            sessions: sessions.clone(),
+            busy: busy.clone(),
+            cleanup: cleanup.clone(),
+        });
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -618,6 +633,7 @@ impl Runtime {
             goals: Default::default(),
             planning: Arc::default(),
             moves: moves.clone(),
+            settings: settings.clone(),
             says_change: tools::change_worded,
             background: background.clone(),
             scope: Arc::new(scope.child()),
@@ -655,6 +671,7 @@ impl Runtime {
             plans,
             runs,
             moves,
+            settings,
             checkouts,
             task_folders,
             setups,

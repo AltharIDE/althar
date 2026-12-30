@@ -34,10 +34,12 @@ althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
+althar-skills = { path = "../skills" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 futures-util = { workspace = true, features = ["std"] }
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -46,6 +48,5 @@ tracing.workspace = true
 althar-git = { path = "../git" }
 althar-web = { path = "../web" }
 base64.workspace = true
-serde.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread", "test-util"] }

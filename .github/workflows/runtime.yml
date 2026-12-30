@@ -40,6 +40,7 @@ on:
       - 'packages/runtime/src/connections/**'
       - 'packages/runtime/src/coordinator/checkoutWaits.ts'
       - 'packages/runtime/src/coordinator/coordinator.ts'
+      - 'packages/runtime/src/coordinator/tools/settingWords.ts'
       - 'packages/runtime/src/coordinator/upNextWords.ts'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
@@ -60,6 +61,7 @@ on:
       - 'packages/runtime/src/workspace/tasks/search.ts'
       - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/coordinator/*Vectors.test.ts'
+      - 'packages/runtime/tests/coordinator/tools/*Vectors.test.ts'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
       - 'packages/runtime/tests/sessions/**/*Vectors.test.ts'
@@ -162,6 +164,7 @@ jobs:
           tests/sessions/startVectors.test.ts
           tests/sessions/stalls/stallVectors.test.ts
           tests/connections/errands/errandVectors.test.ts tests/coordinator/askedReviewVectors.test.ts
+          tests/coordinator/tools/settingWordsVectors.test.ts
           tests/kit/files/fileVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # The agents' accounts, models, installs, servers and skills, and the connections to code hosts and trackers, over homes
