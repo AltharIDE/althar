@@ -47,6 +47,7 @@ Proposals waiting now:
 - [ADR-103](proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md):
   projects on a host, and work placed across pools. Its accepted transport
   and worker-language choices are in [Foundations](foundations.md#remote-connections-and-native-workers); the wider design remains proposed.
+  A remote task's use of a person's own computer was decided on 30 December and isn't built.
 - [ADR-104](proposed/104-a-project-keeps-canvases-its-agents-draw-and-the-person-comments-on.md):
   canvases the project's agents draw, version and hear comments on; the first slice is built.
 - [ADR-119](proposed/119-a-phone-answers-and-approves-by-signing-one-use-challenges.md):
