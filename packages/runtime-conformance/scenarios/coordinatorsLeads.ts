@@ -42,6 +42,9 @@ const artifact = (title: string, more: Readonly<Record<string, unknown>> = {}) =
 /** The coordinator started on codex, the one agent there is. */
 const turned = (agentId: 'claude-code' | 'codex', off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId, off } })
 
+/** The agent of the session made last, so one that isn't there can't start it again. */
+const leadsAgent = (agentId: string): Step => ({ beside: [{ last: 'provider_sessions', set: { agent_id: agentId } }] })
+
 /** What a task's lead waits on the person for, in place of what stopped it. */
 const question: Step = {
   beside: [
@@ -68,6 +71,8 @@ const noRun: Step = { beside: [{ refuses: 'INSERT', of: 'runs' }] }
 const runsAgain: Step = { beside: [{ takes: 'runs' }] }
 const noStart: Step = { beside: [{ refuses: 'UPDATE', of: 'task_plans' }] }
 const startsAgain: Step = { beside: [{ takes: 'task_plans' }] }
+const noPicture: Step = { beside: [{ refuses: 'INSERT', of: 'thread_items', when: "NEW.kind = 'artifact'" }] }
+const pictureAgain: Step = { beside: [{ takes: 'thread_items' }], during: true }
 
 const failed = { refused: true } as const
 
@@ -259,9 +264,42 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       goesBy,
       goesBy,
     ],
-    // The Rust runtime doesn't keep yet where a task's folders stood as a turn of the person's began (`Around::persons_turn`),
-    // which its card reads too; and the lead's words and the coordinator's come in either order: the messages alone are compared.
+    // The lead's words and the coordinator's come in either order, side by side: the messages alone are compared.
     compared: ['database › user_inputs'],
+  },
+  {
+    name: 'a coordinator that tries again only what failed, and tells a lead that can’t start: its message waits, said once',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ say: 'I am here.' }],
+        [{ call: 'try_again', input: { task: 'round-to-the-cent' } }, { say: 'You stopped it.' }],
+        [{ call: 'message_lead', input: { task: 'round-to-the-cent', message: 'In whole cents.' } }, { say: 'It waits.' }],
+        [{ call: 'try_again', input: { task: 'round-to-the-cent' } }, { say: 'It goes on.' }],
+      ],
+      lead: [[{ say: 'Rounding.' }], [{ say: 'In whole cents, then.' }]],
+    },
+    steps: [
+      ...opened,
+      ...cardSaid,
+      said('Are you there?'),
+      goesBy,
+      { call: 'StartSession', with: { threadId: '$board.tasks.0.threadId', agentId: 'claude-code' } },
+      goesBy,
+      { call: 'StopSession', with: { threadId: '$board.tasks.0.threadId' } },
+      said('Try it again.'),
+      goesBy,
+      leadsAgent('no-such-agent'),
+      said('Tell it: in whole cents.'),
+      goesBy,
+      { call: 'StartSession', with: { threadId: '$board.tasks.0.threadId', agentId: 'no-such-agent' }, refused: true },
+      leadsAgent('claude-code'),
+      said('Now try.'),
+      goesBy,
+      goesBy,
+    ],
+    // The lead's card is worked out at its turn's end on one side and at its stop on the other: what is kept and told is compared.
+    compared: ['agents', 'database'],
   },
   {
     name: 'a coordinator that starts an artifact, once, which its chat draws',
@@ -427,6 +465,19 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
       said('Again.'),
       works,
     ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator cut off once its artifact had started, before its thread showed it: the same call shows it, once',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ ...artifact('Checkout statuses'), ...failed }, { say: 'It failed.' }],
+        [artifact('Checkout statuses'), artifact('Checkout statuses'), { say: 'It is being drawn.' }],
+      ],
+      lead: [atWork],
+    },
+    steps: [...opened, noPicture, said('Draw the checkout statuses.'), works, pictureAgain, during(said('Again.')), works],
     leftAtWork: true,
   },
 ]

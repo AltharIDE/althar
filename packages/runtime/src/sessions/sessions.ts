@@ -51,7 +51,7 @@ import { Permissions } from '../policy/permissions/permissions'
 import { PlanUsage } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { answerQueued, Questions } from '../policy/permissions/questions'
-import { retriesNothingOfTheirs, retryOf } from './retries'
+import { failedOf, retriesNothingOfTheirs, retryOf } from './retries'
 import { makeBackgroundCommands } from './backgroundCommands'
 import { makeNeverStarted, type Unstarted } from './neverStarted'
 import { Reserve } from '../store/instance/reserve'
@@ -165,14 +165,18 @@ export class Sessions extends Context.Service<
      * since, to the agent on the thread, started again where it went. False,
      * and nothing done, where neither a failed turn nor an ended session can be retried. `byPerson` where the person's
      * own client asked: only theirs lets go what was held for them (`held_for_person`); anyone else's, as the
-     * coordinator's tool's, sends again what isn't theirs, and holds what is for them.
+     * coordinator's tool's, sends again what isn't theirs, and holds what is for them. `onlyFailed` where it is for a tool:
+     * a session that is only over, as one the person stopped, stays so (`hasFailed`).
      */
     tryAgain(
       threadId: string,
       byPerson?: boolean,
+      onlyFailed?: boolean,
     ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
     /** Whether Try again can act now: the same rule the window uses for its error's action. */
     retryable(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
+    /** Whether there is something that failed to try again: its last turn, its last start, or a connection lost before a turn. */
+    hasFailed(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /**
      * Whether Try again would send none of the person's words: the thread's latest turn failed, nothing it took is theirs,
      * and nothing of theirs waits, held or queued. All a socket may try again: what goes again at its press would count
@@ -3320,18 +3324,24 @@ export class Sessions extends Context.Service<
        * Tries again what failed on a thread, unless it is stopped after: the stop calls it off from here, whatever is read
        * first, and nothing said is let go or put back in line.
        */
-      const tryAgain = (threadId: string, byPerson = false) =>
+      const tryAgain = (threadId: string, byPerson = false, onlyFailed = false) =>
         Effect.suspend(() => {
           const since = stopsOf(threadId)
           return Effect.acquireUseRelease(
             startCall(threadId, () => stoppedSince(threadId, since)),
-            ({ stopped }) => tryAgainSince(threadId, byPerson, since, stopped),
+            ({ stopped }) => tryAgainSince(threadId, { byPerson, onlyFailed }, since, stopped),
             ({ done }) => Effect.sync(done),
           )
         })
 
-      const tryAgainSince = (threadId: string, byPerson: boolean, since: number, stopped: () => boolean) =>
+      const tryAgainSince = (
+        threadId: string,
+        { byPerson, onlyFailed }: { readonly byPerson: boolean; readonly onlyFailed: boolean },
+        since: number,
+        stopped: () => boolean,
+      ) =>
         Effect.gen(function* () {
+          if (onlyFailed && !(yield* failedOf(threads, threadId))) return false
           const retry = yield* retryOf(threads, threadId)
           const { last, retryable } = retry
           if (!retryable) return false
@@ -3343,7 +3353,8 @@ export class Sessions extends Context.Service<
             ? undefined
             : yield* Effect.map(heldForPerson(threadId), (ids) => (ids.length === 0 ? undefined : new Set(ids)))
           if ('started' in retry && retry.started !== undefined) {
-            yield* start({ threadId, ...retry.started, stopsSince: since })
+            const { stands: _, ...on } = retry.started
+            yield* start({ threadId, ...on, stopsSince: since })
             return true
           }
           const previous = threads.get(threadId)
@@ -3437,7 +3448,8 @@ export class Sessions extends Context.Service<
         recoverQueued,
         start: ({ waitsAside, ...input }) => run(waitsAside === true ? startAside(input) : start(input)),
         startLast: (threadId) => run(startLast(threadId)),
-        tryAgain: (threadId, byPerson) => run(tryAgain(threadId, byPerson)),
+        tryAgain: (threadId, byPerson, onlyFailed) => run(tryAgain(threadId, byPerson, onlyFailed)),
+        hasFailed: (threadId) => run(failedOf(threads, threadId)),
         retryable: (threadId) => run(Effect.map(retryOf(threads, threadId), (retry) => retry.retryable)),
         retriesNothingOfTheirs: (threadId) => run(retriesNothingOfTheirs(threadId)),
         accepting: inputBatches.accepting,

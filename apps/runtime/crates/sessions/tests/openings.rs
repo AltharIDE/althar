@@ -108,14 +108,18 @@ async fn holds(home: &Home, shared: &Json, input: &Json, output: &Json, name: &s
         .unwrap();
     if sessions == 0 {
         let started = failed_start_of(&home.beside, THREAD).unwrap();
-        let started = started.map(|on| (Some(on.agent_id), on.model, on.effort));
+        let started = started.map(|on| (Some(on.agent_id), on.model, on.effort, Some(on.stands)));
         let theirs = output.get("started").filter(|on| **on != Json::Null);
         let theirs = theirs.map(|on| {
             let field = |name: &str| on.text_of(name).map(str::to_owned);
-            (field("agentId"), field("model"), field("effort"))
+            let stands = on.get("stands").map(|stands| *stands == Json::Bool(true));
+            (field("agentId"), field("model"), field("effort"), stands)
         });
         assert_eq!(started, theirs, "{name}");
     }
+    let failed = failed_start_of(&home.beside, THREAD).unwrap();
+    let failed = failed.map_or(Json::Null, |on| Json::Bool(on.stands));
+    assert_eq!(output.get("startFailed"), Some(&failed), "{name}");
     let nothing = retries_nothing_of_theirs(&home.beside, THREAD).unwrap();
     let theirs = output.get("nothingOfTheirs");
     assert_eq!(Some(&Json::Bool(nothing)), theirs, "{name}");

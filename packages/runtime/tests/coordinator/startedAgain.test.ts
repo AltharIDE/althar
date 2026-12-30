@@ -133,4 +133,22 @@ describe('a tool that starts at once, cut off before it did', () => {
       assert.lengthOf(counting, 1)
     }).pipe(Effect.provide(withQueries())),
   )
+
+  it.live('shows an artifact that started in the thread that started it, called again as its item was cut off, once', () =>
+    Effect.gen(function* () {
+      const coordinator = yield* opened
+      const { tool, asked } = TOOLS[1]
+      const sql = yield* SqlClient.SqlClient
+      const shown = Effect.map(sql`SELECT id FROM thread_items WHERE kind = 'artifact'`, (items) => items.length)
+      yield* sql.unsafe(`CREATE TRIGGER cut BEFORE INSERT ON thread_items WHEN NEW.kind = 'artifact'
+        BEGIN SELECT RAISE(ABORT, 'cut off'); END`)
+      assert.include(yield* callTool(coordinator, tool, asked), 'Althar could not do that')
+      yield* sql`DROP TRIGGER cut`
+      assert.deepStrictEqual([yield* standing, yield* shown], [[['accepted', 1]], 0])
+      assert.include(yield* callTool(coordinator, tool, asked), 'is being drawn already')
+      assert.strictEqual(yield* shown, 1)
+      yield* callTool(coordinator, tool, asked)
+      assert.strictEqual(yield* shown, 1)
+    }).pipe(Effect.provide(withQueries())),
+  )
 })

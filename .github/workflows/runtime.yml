@@ -277,7 +277,7 @@ jobs:
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -294,11 +294,15 @@ jobs:
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
 
-  # Every scenario twice more, for what differs only now and then.
+  # Every scenario twice more, for what differs only now and then, a third of them on each machine.
   again:
-    name: Runtimes compared again
+    name: Runtimes compared again (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -314,13 +318,18 @@ jobs:
         working-directory: packages/runtime-conformance
         env:
           ALTHAR_SCENARIO_TIMES: '2'
+          ALTHAR_SCENARIOS_PART: ${{ matrix.part }}
 
   # The Rust runtime on the protocol's cases, and against the TypeScript one on every scenario: those whose calls it serves
   # (apps/runtime/owed.json).
   rust:
-    name: Runtime in Rust, compared
+    name: Runtime in Rust, compared (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -339,3 +348,4 @@ jobs:
         env:
           ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime
           ALTHAR_SCENARIOS_SERVED: '1'
+          ALTHAR_SCENARIOS_PART: ${{ matrix.part }}

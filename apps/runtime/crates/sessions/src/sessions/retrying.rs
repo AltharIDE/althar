@@ -154,12 +154,34 @@ impl Core {
         read.await
     }
 
+    /// Whether what Try again would go on from failed: its last turn, its last start, or a connection lost before a turn. A
+    /// session that is only over, as where the person stopped it or its work was done, is theirs alone to try again.
+    async fn has_failed(&self, thread_id: &str) -> Result<bool, ReadError> {
+        let retry = self.retry_of(thread_id).await?;
+        let running = self.on(thread_id);
+        if !retry.is_ready(running.as_deref()) {
+            return Ok(false);
+        }
+        let recovers = running.is_some_and(|on| on.now().held == Some(Held::Recovery));
+        if recovers || retry.last_is(&["failed"]) {
+            return Ok(true);
+        }
+        let thread = thread_id.to_owned();
+        let started = self.reads.run(Lane::Interactive, move |connection| {
+            failed_start_of(connection, &thread)
+        });
+        Ok(started.await?.is_some_and(|started| started.stands))
+    }
+
     async fn try_again(
         self: &Arc<Self>,
         thread_id: &str,
-        by_person: bool,
+        (by_person, only_failed): (bool, bool),
         since: u64,
     ) -> Result<bool, SessionError> {
+        if only_failed && !self.has_failed(thread_id).await? {
+            return Ok(false);
+        }
         let retry = self.retry_of(thread_id).await?;
         let running = self.on(thread_id);
         if !retry.is_ready(running.as_deref()) {
@@ -243,12 +265,26 @@ impl Core {
 impl Sessions {
     /// Tries again what failed on a thread; false where there is nothing to. By work of its own, as a start is.
     pub async fn try_again(&self, thread_id: &str, by_person: bool) -> Result<bool, SessionError> {
+        self.tried(thread_id, (by_person, false)).await
+    }
+
+    /// The same for a tool, only where something failed (`has_failed`): a session that is only over, as one the person
+    /// stopped, stays so.
+    pub async fn try_failed_again(
+        &self,
+        thread_id: &str,
+        by_person: bool,
+    ) -> Result<bool, SessionError> {
+        self.tried(thread_id, (by_person, true)).await
+    }
+
+    async fn tried(&self, thread_id: &str, how: (bool, bool)) -> Result<bool, SessionError> {
         let (core, thread) = (self.0.clone(), thread_id.to_owned());
         // Asked for here, as a start is: a stop that comes before it starts anything calls it off.
         let (call, since) = self.0.calls.asked(thread_id);
         let trying = Cause::carried(async move {
             let _call = call;
-            core.try_again(&thread, by_person, since).await
+            core.try_again(&thread, how, since).await
         });
         let name = "Sessions.tryAgain";
         let trying = (self.0.background).fork(name, &self.0.closing, trying);
@@ -260,6 +296,11 @@ impl Sessions {
     pub async fn retryable(&self, thread_id: &str) -> Result<bool, ReadError> {
         let retry = self.0.retry_of(thread_id).await?;
         Ok(retry.is_ready(self.0.on(thread_id).as_deref()))
+    }
+
+    /// Whether there is something that failed to try again: its last turn, its last start, or a connection lost before a turn.
+    pub async fn has_failed(&self, thread_id: &str) -> Result<bool, ReadError> {
+        self.0.has_failed(thread_id).await
     }
 
     /// Whether trying a thread again sends nothing the person said: only a failed turn with none of theirs in it, or

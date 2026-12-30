@@ -12,6 +12,7 @@ use althar_rt_sessions::state::words::passed_on;
 use althar_rt_store::decided_from::DecidedFrom;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
+use althar_rt_store::redact::redact_credentials;
 use althar_rt_store::task_title::TITLE_LENGTH;
 use althar_rt_store::{ActError, content};
 use althar_rt_workflow::runs::answering::{Answering, StuckSaid, waits_on_person};
@@ -20,7 +21,7 @@ use althar_rt_workflow::tasks;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
-use althar_tools::failure::{Failure, Fault};
+use althar_tools::failure::{Failure, Fault, sentence};
 use althar_tools::registry::{Answer, Call};
 
 use super::planner::{Named, Planner, Planning, parent_of, text, turn_of};
@@ -183,6 +184,21 @@ impl Planner {
         }
     }
 
+    /// Why a lead couldn't start, in a sentence for an agent; nothing where nothing says so.
+    fn unstarted_words(&self, error: SessionError) -> String {
+        let why = match error {
+            SessionError::Failed(failed) => failed.summary.clone(),
+            SessionError::Act(error) => {
+                let Fault { words, message, .. } = (self.parts.says.0)(error);
+                words.or(message).unwrap_or_default()
+            }
+        };
+        match js::trim(&redact_credentials(&why)) {
+            "" => String::new(),
+            why => sentence(why),
+        }
+    }
+
     async fn passes(self, call: Call) -> Result<Answer, Failure> {
         let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
         let named = text(&given, "task").unwrap_or_default();
@@ -218,9 +234,24 @@ impl Planner {
         };
         let sent = self.sessions.send(message).await;
         sent.map_err(|error| self.failed(error))?;
-        let leads = leads || {
-            let started = self.sessions.start_last(thread).await;
-            started.map_err(|error| self.session_failed(error))?
+        let started = match leads {
+            true => Ok(true),
+            false => self.sessions.start_last(thread).await,
+        };
+        let leads = match started {
+            Ok(leads) => leads,
+            // The message waits in its thread whether or not its lead starts: told it failed, whoever passes it on would say it
+            // again.
+            Err(error) if self.sessions.summary(thread).is_none() => {
+                let why = match self.unstarted_words(error) {
+                    why if why.is_empty() => ".".to_owned(),
+                    why => format!(": {why}"),
+                };
+                return Ok(Answer::Text(format!(
+                    "Your message waits for {slug}'s lead, which reads it as it starts: don't pass it on again. It couldn't start now{why} Tell the person.{open}"
+                )));
+            }
+            Err(_) => true,
         };
         Ok(Answer::Text(match leads {
             true => format!("Passed on to {slug}'s lead.{open}"),
@@ -247,7 +278,8 @@ impl Planner {
         // own Try again.
         let by_person = (access.turn.as_ref()).is_some_and(|turn| turn.by_person);
         let theirs = access.role != Role::Reviewer && by_person && turn_of(&access).is_some();
-        if !(self.sessions.retryable(thread).await).unwrap_or(false) {
+        // Never a lead the person stopped, or whose work is done: only what failed is tried again here.
+        if !(self.sessions.has_failed(thread).await).unwrap_or(false) {
             return Ok(nothing());
         }
         if !theirs {
@@ -258,7 +290,7 @@ impl Planner {
                 )));
             }
         }
-        let again = self.sessions.try_again(thread, theirs).await;
+        let again = self.sessions.try_failed_again(thread, theirs).await;
         let again = again.map_err(|error| {
             let tag = tag_of(&error);
             Failure::Refused(format!("Althar couldn't try {slug} again: {tag}."))
