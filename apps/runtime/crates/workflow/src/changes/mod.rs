@@ -315,7 +315,14 @@ impl Changes {
             cause,
             "Changes.publishEnding",
             task_id,
-            move |of, task_id| async move { of.listening.publish_ending(&task_id, ending).await },
+            move |of, task_id| async move {
+                let ended = of.listening.publish_ending(&task_id, ending).await?;
+                // What it opened is asked about at once.
+                if ended.change.is_some() {
+                    of.wake.offer(Some(task_id));
+                }
+                Ok(ended)
+            },
         )
         .await
     }

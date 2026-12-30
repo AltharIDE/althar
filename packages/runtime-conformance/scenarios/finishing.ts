@@ -28,20 +28,23 @@ const starts = (repositories: ReadonlyArray<string>, more: Readonly<Record<strin
   }) as Step
 
 /** A task on its own computer, its lead at work. */
-const under = (repositories: ReadonlyArray<string>): ReadonlyArray<Step> => [
+const under = (repositories: ReadonlyArray<string>, more: Readonly<Record<string, unknown>> = {}): ReadonlyArray<Step> => [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
-  starts(repositories),
+  starts(repositories, more),
 ]
 
-/** A task whose project is on the harness's GitHub, connected, where its pushes go unless they are to miss. */
-const onHost = (pushes: boolean): ReadonlyArray<Step> => [
+/** The harness's GitHub takes no branch of Althar's. */
+const takesNone = { git: ['config', 'receive.hideRefs', 'refs/heads/althar'], at: '$made.kestrel' } as const
+
+/** A task whose project is on the harness's GitHub, connected, which takes its pushes or doesn't. */
+const onHost = (takes: boolean): ReadonlyArray<Step> => [
   { call: 'SetCoAuthor', with: { on: false } },
   { watch: [] },
   { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
   { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
-  { byHand: pushes ? [...started, reached] : started },
+  { byHand: takes ? [...started, reached] : [...started, reached, takesNone] },
   models,
   starts(['api']),
 ]
@@ -144,11 +147,38 @@ export const finishing: ReadonlyArray<Scenario> = [
     steps: [...under(['ledger', 'tax']), ...goesOn(12), ...looked],
   },
   {
-    name: 'a lead that built nothing, whose task is ready with nothing to review',
+    name: 'a lead that built nothing on its branch, whose task is ready with nothing to review',
     seed: 'opened',
     folders: MADE,
-    turns: { lead: [[{ call: 'finish_step', input: { summary: 'The amounts are whole already.' } }, { say: 'Nothing to do.' }]] },
+    turns: {
+      lead: [
+        [
+          { call: 'finish_step', input: { summary: 'The amounts are whole already.' }, refused: true },
+          reports({ summary: 'The amounts are whole already.' }),
+          { say: 'Nothing to do.' },
+        ],
+      ],
+    },
     steps: [...under(['ledger']), ...goesOn(12), ...looked],
+  },
+  {
+    name: 'a lead of an aside that says it is done with nothing changed, and then changes the repository, which gets it a branch',
+    seed: 'opened',
+    folders: MADE,
+    turns: {
+      lead: [
+        [{ call: 'finish_step', input: { summary: 'The amounts are whole already.' } }, { say: 'They are.' }],
+        [{ commit: 'one.ts', message: 'Round them' }, reports(), { say: 'Done.' }],
+      ],
+    },
+    steps: [
+      ...under([], { chat: true, description: 'Are the amounts whole?' }),
+      ...goesOn(12),
+      ...looked,
+      tells('Round them, then.'),
+      ...goesOn(12),
+      ...looked,
+    ],
   },
   {
     name: 'a lead that says its step is done opens its task’s pull request, and describes it again after',
