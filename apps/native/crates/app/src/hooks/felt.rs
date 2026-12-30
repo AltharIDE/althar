@@ -6,7 +6,7 @@
 //! - `felt keys ["cmd-k", …]`: keys, one straight after another, or `felt send …`, left to do what they do; `felt type <every> <letters>`: a letter each so many ms;
 //! - `felt click <x> <y>`, `felt wheel <times> <every> <x> <y> <px>`, `felt drag <x> <y> <to x> <to y> <ms>`, whose Escape
 //!   puts back what it moved, `felt pinch <times> <every> <x> <y> <share>`, `felt size <w> <h> <to w> <to h> <ms>`;
-//! - `felt flick <x> <y> [[felt, heard, by], …]`: a trackpad's wheel events (conformance/budget/judder.ts): when the pad felt
+//! - `felt flick <x> <y> [across] [[felt, heard, by], …]`: a trackpad's wheel events (conformance/budget/judder.ts): when the pad felt
 //!   each and when it is heard, in ms, and how far it goes, in px;
 //! - `felt wait <ms>`: until nothing is drawn, from then; `felt watch <ms>`: that long.
 //!
@@ -255,7 +255,8 @@ pub(super) async fn answer(
             }
         }
         ("flick", &[x, y, ..]) => {
-            let deltas = rest.split_once('[').ok_or("which deltas")?.1;
+            let (way, deltas) = rest.split_once('[').ok_or("which deltas")?;
+            let across = way.contains("across");
             let deltas: Vec<[f64; 3]> =
                 serde_json::from_str(&format!("[{deltas}")).map_err(|why| why.to_string())?;
             hand.points("move", (x, y), false)?;
@@ -267,7 +268,10 @@ pub(super) async fn answer(
                 late.push(due.elapsed().as_secs_f64() * 1000.);
                 let event = PlatformInput::Scroll(ScrollEvent {
                     position: point(px(x), px(y)),
-                    delta: ScrollDelta::Pixels(point(px(0.), px(-by as f32))),
+                    delta: ScrollDelta::Pixels(match across {
+                        true => point(px(-by as f32), px(0.)),
+                        false => point(px(0.), px(-by as f32)),
+                    }),
                     felt: Some(began + Duration::from_secs_f64(felt / 1000.)),
                     ..ScrollEvent::default()
                 });
@@ -363,7 +367,7 @@ pub(super) async fn answer(
                 "every": one.display.map(|display| display.every.as_secs_f64() * 1000.),
                 "timed": ms(one.timed),
                 "drawn": one.drawn,
-                "scrolled": -f64::from(one.scrolled.y.as_f32()),
+                "scrolled": -f64::from((one.scrolled.x + one.scrolled.y).as_f32()),
             }))
         })
         .collect();

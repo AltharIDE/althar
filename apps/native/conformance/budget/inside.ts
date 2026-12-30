@@ -137,7 +137,7 @@ export interface Traced {
   readonly ts: number
   readonly args: {
     readonly event_latency?: { readonly event_type?: string }
-    readonly scroll_deltas?: { readonly provided_to_compositor_delta_y?: number }
+    readonly scroll_deltas?: { readonly provided_to_compositor_delta_x?: number; readonly provided_to_compositor_delta_y?: number }
   }
 }
 
@@ -155,7 +155,7 @@ export const showedIn = (heard: ReadonlyArray<Traced>, since: number, every: num
   const scrolls = ours.flatMap(({ name, ts, args }) => {
     const by = name === 'InputHandlerProxy::HandleGestureScrollUpdate_Result' && args.scroll_deltas?.provided_to_compositor_delta_y
     if (typeof by !== 'number' || ts < since) return []
-    to += by
+    to += by + (args.scroll_deltas?.provided_to_compositor_delta_x ?? 0)
     return [{ ts, to }]
   })
   const begun = new Map<string, { timed: number; submitted?: number }>()
@@ -272,7 +272,7 @@ export const insideElectron = async (driver: ElectronDriver) => {
       const began = performance.now()
       for (const [, at, by] of deltas) {
         await until(began + at)
-        mouse('mouseWheel', a, b, { deltaX: 0, deltaY: by })
+        mouse('mouseWheel', a, b, rest.includes('across') ? { deltaX: by, deltaY: 0 } : { deltaX: 0, deltaY: by })
       }
       return { input: undefined }
     }

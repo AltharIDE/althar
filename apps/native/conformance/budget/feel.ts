@@ -30,7 +30,7 @@ import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
-const ROWS = ['evenness', 'typing', 'flick', 'opening', 'finder', 'dragging', 'board', 'resizing', 'streaming'] as const
+const ROWS = ['evenness', 'screens', 'typing', 'flick', 'opening', 'finder', 'dragging', 'board', 'resizing', 'streaming'] as const
 
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
@@ -111,6 +111,8 @@ interface Hand {
   /** The middle of a button or a field on show, by its name, or of the one field of a list, as the finder's is. */
   readonly at: (name: RegExp | 'combobox') => Promise<{ readonly x: number; readonly y: number; readonly box: string }>
   readonly open: (place: { readonly project: string } | { readonly thread: string }) => Promise<void>
+  /** Goes to an address of the window's, the same in both. */
+  readonly go: (address: string) => Promise<void>
   readonly act: (what: string) => Promise<Seen>
   /** Watches the window's first pixels alone, so many across and down. */
   readonly watch: (width: number, height: number) => void
@@ -257,25 +259,53 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     if (app === 'native') work(log)
   }
 
-  if (only.includes('evenness') && inside) {
-    const every = (seen: Seen) => seen.showed?.[0]?.every ?? FRAME
-    /** A flick back and forward over (x, y): each frame against where the fingers had it. */
-    const flicked = async (what: string, x: number, y: number) => {
-      const seen: Seen[] = []
-      const all: Judder[] = []
-      begins()
-      for (let n = 0; n < rounds * 2; n++) {
-        const hand = flick({ seed: n + 1 })
-        const way = n % 2 === 0 ? -1 : 1
-        const deltas = hand.deltas.map(({ felt, heard, by }) => [round(felt), round(heard), by * way])
-        const one = await act(`flick ${Math.round(x)} ${Math.round(y)} ${JSON.stringify(deltas)}`)
-        const frames = (one.showed ?? []).map(({ at, scrolled }) => ({ at, stands: Math.abs(scrolled) }))
-        seen.push(one)
-        all.push(scrolledUnevenly(frames, hand, every(one)))
-      }
-      keep(what, seen)
-      row(`${what}, a trackpad's flick`, evenly(all, 'px', seen))
+  const every = (seen: Seen) => seen.showed?.[0]?.every ?? FRAME
+  /** A flick back and forward over (x, y): each frame against where the fingers had it. */
+  const flicked = async (what: string, x: number, y: number, way: '' | ' across' = '') => {
+    const seen: Seen[] = []
+    const all: Judder[] = []
+    begins()
+    for (let n = 0; n < rounds * 2; n++) {
+      const hand = flick({ seed: n + 1 })
+      const way = n % 2 === 0 ? -1 : 1
+      const deltas = hand.deltas.map(({ felt, heard, by }) => [round(felt), round(heard), by * way])
+      const one = await act(`flick ${Math.round(x)} ${Math.round(y)}${way} ${JSON.stringify(deltas)}`)
+      const frames = (one.showed ?? []).map(({ at, scrolled }) => ({ at, stands: Math.abs(scrolled) }))
+      seen.push(one)
+      all.push(scrolledUnevenly(frames, hand, every(one)))
     }
+    keep(what, seen)
+    row(`${what}, a trackpad's flick`, evenly(all, 'px', seen))
+  }
+
+  // The other screens a person scrolls: what a frame costs there is what to read of them.
+  if (only.includes('screens') && inside) {
+    const places = [
+      ['Home', '#/'],
+      ['the automations page', `#/projects/${project}?room=automations`],
+      ['settings', '#/settings/general'],
+      ['a board alone', `#/projects/${project}?room=board`],
+    ] as const
+    for (const [what, address] of places) {
+      await hand.go(address)
+      await rest()
+      await shot(what.replaceAll(' ', '-'))
+      await flicked(what, width * 0.6, height * 0.6)
+    }
+    await flicked('a board alone, sideways', width * 0.6, height * 0.6, ' across')
+    await open({ thread: thread(long) })
+    await rest()
+    await click(/^Outputs/)
+    await rest()
+    await act('key ctrl+d')
+    await rest()
+    await shot('a-diff')
+    await flicked('a long diff', width * 0.65, height / 2)
+    await flicked('its tree of files', width * 0.12, height / 2)
+    await act('key Escape')
+  }
+
+  if (only.includes('evenness') && inside) {
     /** What moves by itself after an act: each frame's own time against when it was seen. */
     const moved = async (what: string, acts: ReadonlyArray<string>) => {
       const seen: Seen[] = []
@@ -547,6 +577,11 @@ const on = async (app: string) => {
       act,
       watch: (w, h) => {
         if (watches !== undefined) told = watches(w, h)
+      },
+      go: async (address) => {
+        if (electron === undefined) await driven.ask(`go ${address}`)
+        else await go(electron.page(), address)
+        await act('wait 1000')
       },
       open: async (place) => {
         if (electron === undefined) await driven.ask('project' in place ? `open project ${place.project}` : `open thread ${place.thread}`)
