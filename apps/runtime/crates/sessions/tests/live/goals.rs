@@ -3,16 +3,19 @@
 
 use std::sync::Arc;
 
+use althar_kit::background::Latch;
 use althar_rt_sessions::goals::rounds::{GoalReport, Reported, Reporter, report_goal};
 use althar_rt_sessions::goals::{GoalLead, GoalSetter};
 use althar_rt_sessions::sessions::pursuing::GoalAsked;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::{ActError, ReadError};
 use althar_wire::generated::{GoalControl, ThreadGoal, ThreadGoalStatus};
 use serde_json::{Value, json};
 
 use crate::chats::prompts;
 use crate::common::support::home::THREAD;
-use crate::going_wrong::{SESSIONS, led};
+use crate::going_wrong::{INPUTS, SESSIONS, led};
+use crate::meanwhile::stopping_at_work;
 use crate::support::{Runtime, runs, until};
 use crate::turns::at_work;
 
@@ -297,4 +300,103 @@ async fn a_goal_no_lead_can_work_toward_here_changes_nothing() {
     );
     assert_eq!(runtime.rows(GOAL), "[]");
     assert_eq!(runtime.rows(SAID), "[]");
+}
+
+/// The next launch carries on what waits and the goals under way: here, nothing.
+async fn starts_nothing(runtime: &Runtime) {
+    let (sessions, turns) = (runtime.rows(SESSIONS), prompts(runtime).len());
+    runtime.sessions().recover_queued();
+    runtime.sessions().recover_goals();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), sessions);
+    assert_eq!(prompts(runtime).len(), turns);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goal_the_person_stopped_is_not_carried_on_by_the_next_launch() {
+    for crashes in [false, true] {
+        let runtime = led(&Arc::default()).await;
+        stays_open(&runtime);
+        runtime.sets(None).await;
+        at_work(&runtime, 2).await;
+        let stop = runtime.sessions().stop(THREAD);
+        runtime.as_time_goes(stop).await.unwrap();
+        assert_eq!(runtime.rows(GOAL), r#"[["paused",1,null]]"#);
+        let runtime = match crashes {
+            true => runtime.crash().await,
+            false => runtime.restart().await,
+        };
+        starts_nothing(&runtime).await;
+        stays_open(&runtime);
+        runtime.does("resume").await;
+        at_work(&runtime, 3).await;
+        assert_eq!(runtime.rows(GOAL), r#"[["active",2,null]]"#);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goals_turn_the_person_interrupts_is_its_last_until_they_resume_it() {
+    let runtime = led(&Arc::default()).await;
+    stays_open(&runtime);
+    runtime.sets(None).await;
+    at_work(&runtime, 2).await;
+    // What they said meanwhile goes, and the goal isn't gone on with after it.
+    runtime.say("What have you found?").await;
+    runtime
+        .script
+        .then("lead", json!([{ "say": "Two of three." }]));
+    let you = Some(TurnStopper::Person);
+    let interrupted = runtime.sessions().interrupt(THREAD, you, true);
+    interrupted.await.unwrap();
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "interrupted", "completed"]);
+    runtime.settled().await;
+    assert!(!runtime.rows(INPUTS).contains("queued"));
+    assert_eq!(runtime.rows(GOAL), r#"[["paused",1,null]]"#);
+    assert_eq!(prompts(&runtime).len(), 3);
+    // Althar's own stop of a turn leaves the goal as it was.
+    stays_open(&runtime);
+    runtime.does("resume").await;
+    at_work(&runtime, 4).await;
+    let stop = runtime.sessions().stop_agent(THREAD);
+    runtime.as_time_goes(stop).await.unwrap();
+    assert_eq!(runtime.rows(GOAL), r#"[["active",2,null]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goal_stopped_as_its_lead_starts_is_paused_and_no_failure() {
+    let runtime = Runtime::start().await;
+    let held = Arc::new(Latch::default());
+    let holds = Some(held.clone());
+    runtime.now.agents.says(|says| says.held = holds);
+    runtime.sets(Some("codex")).await;
+    until("its lead starts", || {
+        runtime.rows(SESSIONS).contains("starting")
+    })
+    .await;
+    runtime.sessions().stop(THREAD).await.unwrap();
+    held.open();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(GOAL), r#"[["paused",0,null]]"#);
+    starts_nothing(&runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goal_resumed_as_its_lead_stops_is_gone_on_with_once_that_has_gone() {
+    let runtime = led(&Arc::default()).await;
+    stays_open(&runtime);
+    runtime.sets(None).await;
+    at_work(&runtime, 2).await;
+    let runtime = stopping_at_work(runtime, async |runtime| {
+        until("it is paused", || runtime.rows(GOAL).contains("paused")).await;
+        stays_open(runtime);
+        runtime.does("resume").await;
+    })
+    .await;
+    at_work(&runtime, 3).await;
+    assert_eq!(
+        runtime.rows(SESSIONS),
+        r#"[["codex","completed"],["codex","active"]]"#
+    );
+    assert_eq!(runtime.rows(GOAL), r#"[["active",2,null]]"#);
 }

@@ -367,6 +367,11 @@ async fn a_thread_whose_folder_moved_starts_afresh_there() {
     let nowhere = ("/nowhere/agent".to_owned(), Vec::new());
     runtime.now.agents.says(|says| says.instead = Some(nowhere));
     sessions.move_done(THREAD);
+    // The burst the message is in may only now be waited out.
+    let tried = until("it is tried there", || {
+        runtime.rows(SESSIONS).contains("failed")
+    });
+    runtime.as_time_goes(tried).await;
     runtime.settled().await;
     // It couldn't start: what was said waits for the next try there.
     assert_eq!(

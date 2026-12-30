@@ -253,9 +253,19 @@ impl Sessions {
         self.0.say_unstarted(asked, words).await;
     }
 
-    /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
-    /// what it started itself, so this doesn't wait for it.
+    /// The person's stop of a thread: of its agent (`stop_agent`), and of the goal it works toward, which no launch carries on
+    /// until they resume it.
     pub async fn stop(&self, thread_id: &str) -> Result<(), ActError> {
+        self.stops(thread_id, true).await
+    }
+
+    /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
+    /// what it started itself, so this doesn't wait for it. Its goal stands.
+    pub async fn stop_agent(&self, thread_id: &str) -> Result<(), ActError> {
+        self.stops(thread_id, false).await
+    }
+
+    async fn stops(&self, thread_id: &str, with_goal: bool) -> Result<(), ActError> {
         let core = &self.0;
         let stopped = core.calls.stop(thread_id);
         // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
@@ -266,6 +276,9 @@ impl Sessions {
         }
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
         let stop = async move {
+            if with_goal {
+                stopping.pauses_goal(&thread).await;
+            }
             stopping.keep_stopped(&thread).await;
             if stopped.holds {
                 return true;

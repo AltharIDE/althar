@@ -4,13 +4,13 @@ import { join } from 'node:path'
 
 import { holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Projects } from '../../src/workspace/projects/projects'
 import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
-import { controlGoal, goalLine, readGoal } from '../../src/sessions/threadGoals'
+import { controlGoal, goalLine, pauseGoal, readGoal } from '../../src/sessions/threadGoals'
 import { callTool, repository, runtime, turns, until } from '../support/support'
 
 const newTask = (scratch = false) =>
@@ -272,6 +272,40 @@ describe('thread goals', () => {
       assert.include(yield* readGoal(task.threadId), { status: 'active', rounds: 2 })
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate, sessionControls: (controls) => connections.push(controls) })), Effect.scoped)
+  })
+
+  it.live('goes on with a goal resumed as its lead stops, once that has gone', () => {
+    const gate = holds()
+    return Effect.gen(function* () {
+      const task = yield* newTask()
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      // Its turn is claimed and yet to go out, so the stop waits on it.
+      const [ready, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+      yield* sessions.gateTurns((_lead, work) =>
+        Effect.as(work(Effect.andThen(Deferred.succeed(ready, undefined), Deferred.await(go))), true),
+      )
+      const { goal } = yield* setGoal(task.threadId)
+      yield* sessions.kickGoal(task.threadId, goal?.revision ?? 0, lead)
+      yield* Deferred.await(ready)
+      // As Stop in the window does (api/sessions.ts).
+      yield* pauseGoal(task.threadId)
+      const stop = yield* Effect.forkChild(sessions.stop(task.threadId))
+      const [asked] = yield* until(
+        sql<{ sessionId: string }>`SELECT aggregate_id AS session_id FROM record_events WHERE type = 'provider_session.stop_requested'`,
+        (rows) => rows.length === 1,
+      )
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window')
+      yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0)
+      // Read behind what the lead's waking reads, so it has looked at the goal and at who is there by then.
+      for (let read = 0; read < 5; read++) yield* readGoal(task.threadId)
+      assert.isTrue(Option.isSome(yield* sessions.running(task.threadId)), 'it still stops')
+      yield* Deferred.succeed(go, undefined)
+      yield* Fiber.join(stop)
+      yield* liveGoal(task.threadId, asked?.sessionId)
+      assert.include(yield* readGoal(task.threadId), { status: 'active' })
+      gate.open('[lead:slowly]')
+    }).pipe(Effect.provide(runtime(':memory:', { holds: gate }, { stopGrace: Duration.seconds(30) })), Effect.scoped)
   })
 
   it.live('resumes after a transient provider failure on an automatic turn', () => {

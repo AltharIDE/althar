@@ -1078,7 +1078,11 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"]
     },
     "packages/runtime/tests/sessions/goals.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/goals.rs", "apps/runtime/crates/sessions/tests/live/goals.rs"],
+      "rust": [
+        "apps/runtime/crates/runtime/tests/goals.rs",
+        "apps/runtime/crates/sessions/tests/goals.rs",
+        "apps/runtime/crates/sessions/tests/live/goals.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"],
       "owed": "What a session, a restart and the command make of one are held; report_goal as a lead calls it comes with a task's leads (R3)."
     },

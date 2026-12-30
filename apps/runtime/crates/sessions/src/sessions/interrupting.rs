@@ -81,12 +81,19 @@ impl Core {
         by: Option<TurnStopper>,
         background: bool,
     ) -> Result<(), ActError> {
-        let running = self.on(thread_id).ok_or(ErrorCode::NoSession)?;
+        let running = self.on(thread_id);
         // Who stops a turn running, before anything is waited for: a stop asked meanwhile isn't the first.
-        if let Some(turn) = running.now().turn.as_mut() {
+        if let Some(running) = &running
+            && let Some(turn) = running.now().turn.as_mut()
+        {
             turn.stopped_by = turn.stopped_by.or(by);
         }
         let after = Some(self.said_until(thread_id).await);
+        // The person's stop of a turn is one of the goal it works toward too, whose next turn would go on with it.
+        if by == Some(TurnStopper::Person) {
+            self.pauses_goal(thread_id).await;
+        }
+        let running = running.ok_or(ErrorCode::NoSession)?;
         let Some(stopping) = running.turn_to_stop(by, after) else {
             return Ok(());
         };

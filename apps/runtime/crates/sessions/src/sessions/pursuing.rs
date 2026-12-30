@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use althar_kit::errors::ErrorCode;
-use althar_record::Cause;
 use althar_record::rusqlite::Connection;
+use althar_record::{Cause, Writing};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError, content};
@@ -17,7 +17,7 @@ use super::leading::Changing;
 use super::running::{Held, Running};
 use super::starting::{Asked, Starts};
 use super::{Core, Sessions};
-use crate::goals::rounds::end_goal_round;
+use crate::goals::rounds::{end_goal_round, pause_goal};
 use crate::goals::words::goal_line;
 use crate::goals::{
     Controlled, GoalLead, GoalSetter, control_goal, goal_launch_choice, goal_thread, read_goal,
@@ -184,10 +184,22 @@ impl Core {
     }
 
     /// Has a goal worked toward as it stands at `revision`: by the lead on its thread, or one started for it. One whose lead
-    /// can't start is blocked, saying so.
+    /// can't start is blocked, saying so. A lead on its way out takes nothing up: once it has gone, another does.
     async fn pursue(self: &Arc<Self>, thread_id: &str, revision: i64, lead: Option<GoalLead>) {
+        while let Some(going) = self.pursued(thread_id, revision, lead.clone()).await {
+            going.ended.wait().await;
+        }
+    }
+
+    /// The session on its way out that couldn't take the goal up, where one was.
+    async fn pursued(
+        self: &Arc<Self>,
+        thread_id: &str,
+        revision: i64,
+        lead: Option<GoalLead>,
+    ) -> Option<Arc<Running>> {
         let error = match self.pursues(thread_id, revision, lead.clone()).await {
-            Ok(()) => return,
+            Ok(going) => return going,
             Err(error) => error,
         };
         let started = matches!(&error, SessionError::Act(ActError::Refused(code)) if **code == ErrorCode::SessionRunning);
@@ -195,18 +207,35 @@ impl Core {
             if let Some(running) = self.on(thread_id) {
                 return match started {
                     true => self.wakes_for_goal(&running, revision, lead).await,
-                    false => Ok(()),
+                    false => Ok(None),
                 };
             }
             // Althar closing is no failure: the next launch carries it on.
             if error.is_quit() || self.goal_now(thread_id).await? != Some(revision) {
-                return Ok(());
+                return Ok(None);
+            }
+            // Nor is a stop, which called the start off: it stands paused.
+            if error.is_stopped() {
+                self.pauses_goal(thread_id).await;
+                return Ok(None);
             }
             tracing::warn!(%error, thread = thread_id, "Could not start the goal's lead");
-            self.ends_goal(thread_id, revision, Some(NOT_STARTED)).await
+            let ended = self.ends_goal(thread_id, revision, Some(NOT_STARTED));
+            ended.await.map(|()| None)
         };
-        if let Err(error) = pursued.await {
+        pursued.await.unwrap_or_else(|error: ActError| {
             tracing::warn!(%error, thread = thread_id, "Could not go on with a goal");
+            None
+        })
+    }
+
+    /// Pauses the goal a thread works toward, as the person stops it. A stop goes on all the same where that can't be kept.
+    pub(super) async fn pauses_goal(&self, thread_id: &str) {
+        let thread = thread_id.to_owned();
+        let paused = move |writing: &Writing<'_>| pause_goal(writing, &thread, None);
+        let paused: Result<(), ActError> = self.ledger.write(None, paused).await;
+        if let Err(error) = paused {
+            tracing::error!(%error, thread = thread_id, "Could not pause the goal of a thread that was stopped");
         }
     }
 
@@ -215,17 +244,18 @@ impl Core {
         thread_id: &str,
         revision: i64,
         lead: Option<GoalLead>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<Option<Arc<Running>>, SessionError> {
         // A stop from here calls its lead's start off.
         let (_call, since) = self.calls.asked(thread_id);
         let thread = thread_id.to_owned();
         let read = move |connection: &Connection| runnable_goal(connection, &thread);
         let goal = self.reads.run(Lane::Interactive, read).await?;
         let Some(goal) = goal.filter(|goal| goal.revision == revision) else {
-            return Ok(());
+            return Ok(None);
         };
         if goal.rounds >= goal.round_limit {
-            return Ok(self.ends_goal(thread_id, revision, None).await?);
+            self.ends_goal(thread_id, revision, None).await?;
+            return Ok(None);
         }
         if let Some(running) = self.on(thread_id) {
             return Ok(self.wakes_for_goal(&running, revision, lead).await?);
@@ -243,18 +273,19 @@ impl Core {
             ..Starts::default()
         };
         if let Some(lead) = lead {
-            return self.start(starts(lead)).await.map(drop);
+            return self.start(starts(lead)).await.map(|_| None);
         }
         if (self.start_last(thread_id, None, Some(revision), false, since)).await? {
-            return Ok(());
+            return Ok(None);
         }
         // One accepted just before Althar stopped may have no session yet.
         let thread = thread_id.to_owned();
         let read = move |connection: &Connection| goal_launch_choice(connection, &thread);
         match self.reads.run(Lane::Interactive, read).await? {
-            Some(lead) => self.start(starts(lead)).await.map(drop),
-            None => Ok((self.ends_goal(thread_id, revision, Some(NO_LEAD))).await?),
+            Some(lead) => drop(self.start(starts(lead)).await?),
+            None => self.ends_goal(thread_id, revision, Some(NO_LEAD)).await?,
         }
+        Ok(None)
     }
 
     /// The number of the goal a thread's lead works toward now.
@@ -278,16 +309,24 @@ impl Core {
         ended.await
     }
 
-    /// Has the lead on a thread look at its goal, led from its next turn as the goal was set to be.
+    /// Has the lead on a thread look at its goal, led from its next turn as the goal was set to be. One on its way out is
+    /// given back: it takes nothing up.
     async fn wakes_for_goal(
         self: &Arc<Self>,
         running: &Arc<Running>,
         revision: i64,
         lead: Option<GoalLead>,
-    ) -> Result<(), ActError> {
+    ) -> Result<Option<Arc<Running>>, ActError> {
         let thread_id = running.thread_id();
-        if running.now().stopping || self.goal_now(thread_id).await? != Some(revision) {
-            return Ok(());
+        if self.goal_now(thread_id).await? != Some(revision) {
+            return Ok(None);
+        }
+        let leaves = {
+            let now = running.now();
+            now.stopping || now.leaving
+        };
+        if leaves {
+            return Ok(Some(running.clone()));
         }
         // A turn of the goal's own that waits for a service out of reach is tried again: the person asked for it.
         let held = {
@@ -325,7 +364,7 @@ impl Core {
             self.change_lead(running, Some(lead), how).await?;
         }
         running.wake.offer(());
-        Ok(())
+        Ok(None)
     }
 
     /// Stops the goal's own turn on a thread, once its agent has it: a goal changed, paused or cleared asks for it no more.
