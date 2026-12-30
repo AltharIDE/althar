@@ -78,6 +78,11 @@ impl Sessions {
         self.0.give_back(thread_id, session_id).await
     }
 
+    /// Who a session stands in for, while it does.
+    pub async fn stands_in(&self, session_id: &str) -> Result<Option<StandIn>, ActError> {
+        self.0.stands_in(session_id).await
+    }
+
     /// When the lead a session stands in for can take its thread back, in milliseconds (0: now): none where that can't be
     /// told yet, or it stands in for no one, or is to hand its thread on already.
     pub async fn back_at(

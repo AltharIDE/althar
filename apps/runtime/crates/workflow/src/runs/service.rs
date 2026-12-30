@@ -1,0 +1,234 @@
+//! The runs of tasks' plans as they go on (`Runs`, packages/runtime/src/workflow/runs/runs.ts): the lead on its step, what its
+//! end leads to, and what holds a step. Each part of it is a module of its own over [`Inner`]; what a run is in the store, and
+//! what one transaction does to it, is in `record`, `admission` and `steps`.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use althar_kit::background::{Background, Queue, Scope};
+use althar_record::rusqlite::Connection;
+use althar_record::{Ledger, Writing};
+use althar_rt_place::agents::accounts::limits::Limits;
+use althar_rt_place::agents::accounts::limits::words::Now;
+use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::connections::services::Services;
+use althar_rt_place::policy::revisions::{Policies, rules_of};
+use althar_rt_sessions::sessions::Sessions;
+use althar_rt_sessions::sessions::errors::SessionError;
+use althar_rt_sessions::stalls::Stalls;
+use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+use althar_wire::generated::UsageLimit;
+
+use super::admission::Admitting;
+use super::checkouts::Checkouts;
+use super::record::{Run, current_run};
+use crate::busy::Busy;
+use crate::changes::{Changes, Says};
+
+/// What tasks' runs stand on.
+pub struct Parts {
+    pub ledger: Ledger,
+    pub instance: Instance,
+    /// This launch of the runtime, which moves a run on until another does.
+    pub launch_id: String,
+    pub busy: Busy,
+    pub sessions: Sessions,
+    pub agents: AgentServices,
+    pub policies: Policies,
+    /// Whether the computer is online, and whether an agent's service answers.
+    pub services: Services,
+    pub checkouts: Checkouts,
+    pub changes: Changes,
+    /// What went wrong, in words for the person.
+    pub says: Says,
+    pub background: Background,
+    /// What looks into a step beside its turn runs in.
+    pub scope: Scope,
+}
+
+/// Tasks' runs. Cloning it shares it.
+#[derive(Clone)]
+pub struct Runs(pub(super) Arc<Inner>);
+
+pub(super) struct Inner {
+    pub ledger: Ledger,
+    pub reads: Reads,
+    pub instance: Instance,
+    pub launch_id: String,
+    pub busy: Busy,
+    pub sessions: Sessions,
+    pub agents: AgentServices,
+    pub policies: Policies,
+    pub services: Services,
+    pub checkouts: Checkouts,
+    pub changes: Changes,
+    pub says: Says,
+    pub background: Background,
+    pub scope: Scope,
+    /// What waits for a reset or a connection is to be looked at again.
+    pub holds_changed: Queue<()>,
+    /// The threads whose agent's warning is being looked into: each once at a time.
+    pub looking: Mutex<HashSet<String>>,
+    /// What watches the steps' agents, which is made after.
+    pub stalls: OnceLock<Stalls>,
+}
+
+/// What admits a run's steps, owned.
+pub(super) struct Admits {
+    instance: Instance,
+    launch_id: String,
+    busy: Busy,
+}
+
+impl Admits {
+    pub fn admitting(&self) -> Admitting<'_> {
+        Admitting {
+            instance: &self.instance,
+            launch_id: &self.launch_id,
+            busy: &self.busy,
+        }
+    }
+}
+
+impl Runs {
+    pub fn new(parts: Parts) -> Self {
+        Self(Arc::new(Inner {
+            reads: Reads::new(parts.ledger.store().clone()),
+            ledger: parts.ledger,
+            instance: parts.instance,
+            launch_id: parts.launch_id,
+            busy: parts.busy,
+            sessions: parts.sessions,
+            agents: parts.agents,
+            policies: parts.policies,
+            services: parts.services,
+            checkouts: parts.checkouts,
+            changes: parts.changes,
+            says: parts.says,
+            background: parts.background,
+            scope: parts.scope,
+            holds_changed: Queue::sliding(1),
+            looking: Mutex::default(),
+            stalls: OnceLock::new(),
+        }))
+    }
+
+    /// Starts the steps that wait for a place as each gets one, and looks at those held for a checkout, from here on.
+    pub fn begin(&self) {
+        self.starts_steps();
+        self.looks_at_held();
+    }
+
+    /// What watches the steps' agents, told as one starts afresh.
+    pub fn watched_by(&self, stalls: Stalls) {
+        let _ = self.0.stalls.set(stalls);
+    }
+}
+
+impl Inner {
+    pub fn limits(&self) -> &Limits {
+        &self.agents.limits
+    }
+
+    pub fn now_millis(&self) -> i64 {
+        self.background.clock().now_millis()
+    }
+
+    /// What admits a run's steps, to take into a transaction.
+    pub fn own(&self) -> Admits {
+        Admits {
+            instance: self.instance.clone(),
+            launch_id: self.launch_id.clone(),
+            busy: self.busy.clone(),
+        }
+    }
+
+    /// A step just started, or carried on: what its agent did before counts for no stall of it.
+    pub fn freshen(&self, thread_id: &str) {
+        if let Some(stalls) = self.stalls.get() {
+            stalls.fresh(thread_id);
+        }
+    }
+
+    /// Stops the agent on a thread, whatever becomes of it.
+    pub async fn stops(&self, thread_id: &str) {
+        if let Err(error) = self.sessions.stop(thread_id).await {
+            tracing::warn!(%error, thread = thread_id, "Could not stop a step’s agent");
+        }
+    }
+
+    /// Says something with the time it is, as the person's language tells it.
+    pub fn at_this_time<T>(&self, says: impl FnOnce(Now<'_>) -> T) -> T {
+        says(Now {
+            at: self.now_millis(),
+            face: &self.agents.base.face(),
+        })
+    }
+
+    /// Reads for someone who waits for it.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ActError> {
+        Ok(self.reads.run(Lane::Interactive, read).await?)
+    }
+
+    /// Writes as Althar does itself.
+    pub async fn write<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&Writing<'_>) -> Result<T, ActError> + Send + 'static,
+    ) -> Result<T, ActError> {
+        self.ledger.write(None, write).await
+    }
+
+    /// The run a task is on now.
+    pub async fn current(&self, task_id: &str) -> Result<Option<Run>, ActError> {
+        let task = task_id.to_owned();
+        self.read(move |connection| current_run(connection, &task))
+            .await
+    }
+
+    /// Whether a run is still the one it was read as.
+    pub async fn is_going(&self, run: &Run) -> Result<bool, ActError> {
+        let run = run.clone();
+        self.read(move |connection| run.is_going(connection)).await
+    }
+
+    /// Has a task's card read again, whatever becomes of it.
+    pub async fn touch(&self, task_id: &str) {
+        let task = task_id.to_owned();
+        let touch = move |writing: &Writing<'_>| althar_rt_store::cards::touch_card(writing, &task);
+        if let Err(error) = self.write(touch).await {
+            tracing::warn!(%error, "Could not bring a task’s card up to date");
+        }
+    }
+
+    /// What a usage limit does to a run's steps: as the rules it ran under say.
+    pub async fn usage_limit_of(&self, run: &Run) -> Result<UsageLimit, ActError> {
+        let id = run.id.clone();
+        let cited = self.read(move |connection| {
+            let policy = "SELECT policy_id FROM runs WHERE id = ?1";
+            let policy: Option<Option<String>> =
+                first(connection, policy, [&id], |row| row.get(0))?;
+            match policy.flatten() {
+                None => Ok(None),
+                Some(policy) => rules_of(connection, &policy).map(Some),
+            }
+        });
+        let rules = match cited.await? {
+            Some(rules) => rules,
+            None => self.policies.current(&run.project).await?.rules,
+        };
+        Ok(rules.usage_limit())
+    }
+
+    /// Why something didn't go, in a sentence for the person; none where there is nothing to say.
+    pub fn summarized(&self, error: SessionError) -> Option<String> {
+        let said = match error {
+            SessionError::Failed(failed) => failed.summary,
+            SessionError::Act(error) => (self.says)(error.into()),
+        };
+        Some(said).filter(|said| !said.is_empty())
+    }
+}

@@ -196,7 +196,8 @@ impl Admitting<'_> {
             return Ok(None);
         };
         let place = self.busy.enter(writing, &Entering::first(&plan.task))?;
-        let Some(attempt) = self.admit(writing, &run, ("implement", 0), implement)? else {
+        let Some(attempt) = self.admit(writing, &run, ("implement", 0), implement, &fields! {})?
+        else {
             return Ok(None);
         };
         if place.is_none() {
@@ -216,13 +217,14 @@ impl Admitting<'_> {
     }
 
     /// Adds a node for a step, for a round of the review loop, and admits an attempt at it; none where its run isn't going any
-    /// more: nothing new starts on one its task's stop suspended.
+    /// more: nothing new starts on one its task's stop suspended. `input`: what the attempt is given.
     pub fn admit(
         &self,
         writing: &Writing<'_>,
         run: &Run,
         (step, iteration): (&str, i64),
         config: &Json,
+        input: &Json,
     ) -> Result<Option<Attempt>, ActError> {
         let (going, existing): (bool, Option<String>) = writing.read(|connection| {
             let node =
@@ -278,7 +280,7 @@ impl Admitting<'_> {
                 node_id: &node,
                 attempt_number: before.unwrap_or_default() + 1,
                 run_attempt_id: &run.attempt,
-                input: "{}",
+                input: &input.text(),
                 admitted_at: &at,
             },
         )?;

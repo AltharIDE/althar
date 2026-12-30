@@ -2,12 +2,20 @@
 //! anything of it begins, what follows the person's words, and the checkouts its tasks work in.
 
 pub mod admission;
+mod capacity;
 pub mod checkouts;
+mod leading;
 mod person;
+mod placing;
 pub mod record;
 mod retiring;
+pub mod service;
+pub(crate) mod steps;
 mod stranded;
+mod stuck;
+pub(crate) mod stuck_info;
 pub mod untouched;
+mod waiting;
 
 pub use person::follow_person;
 pub(crate) use retiring::retire_run;
