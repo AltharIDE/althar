@@ -13,6 +13,7 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
+import { Runs } from '../../../src/workflow/runs/runs'
 import { stuckOf } from '../../../src/read/queries/calls'
 import * as Runtime from '../../../src/runtime'
 import { askToFix, diagnose, sessionLogs } from '../../../src/agents/installs/startCause'
@@ -205,12 +206,13 @@ describe('a step whose agent fails for a reason on this computer', () => {
       writeFileSync(root, 'left here by something else\n')
       const first = yield* planned(path, 'Retry the checkout', true)
       const [call] = yield* until(openCalls(first.taskId), (calls) => calls.length > 0)
-      assert.deepInclude(JSON.parse(call?.payload ?? '{}'), { step: 'implement', why: 'local_cause' })
+      assert.deepInclude(JSON.parse(call?.payload ?? '{}'), {
+        step: 'implement',
+        why: 'local_cause',
+        cause: { key: `not_a_folder:${root}`, path: root },
+      })
       assert.strictEqual((yield* implementOf(first.taskId, () => true)).state, 'waiting_attention')
-      // Another task stopped by the same (its own worktree's path here, so the first's is made to name it) waits on that card,
-      // and keeps no place among the agents at work.
-      yield* sql`UPDATE attention_requests SET payload = json_set(payload, '$.cause.key',
-        replace(json_extract(payload, '$.cause.key'), 'retry-the-checkout', 'tidy-the-header')) WHERE id = ${call?.id ?? ''}`
+      // Another task stopped by the same file waits on that card, and keeps no place among the agents at work.
       const second = yield* planned(path, 'Tidy the header', true)
       const held = yield* implementOf(second.taskId, (one) => one.state === 'held')
       assert.strictEqual(held.holdReason, 'agent_unavailable')
@@ -226,6 +228,33 @@ describe('a step whose agent fails for a reason on this computer', () => {
       }
     }).pipe(Effect.provide(layer))
   })
+
+  it.live(
+    'asks again of a step that couldn’t be placed and is tried again with the file still there, and places it once it is gone',
+    () => {
+      const root = join(mkdtempSync(join(tmpdir(), 'althar-in-the-way-')), 'worktrees')
+      const { state, layer } = setUp(root)
+      state.local = false
+      const path = repository()
+      return Effect.gen(function* () {
+        rmSync(root, { recursive: true, force: true })
+        writeFileSync(root, 'left here by something else\n')
+        const task = yield* planned(path, 'Retry the checkout', true)
+        const [call] = yield* until(openCalls(task.taskId), (calls) => calls.length > 0)
+        yield* (yield* Runs).answerStuck({
+          envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+          attentionId: call?.id ?? '',
+          answer: { kind: 'retry', agentId: 'codex' },
+        })
+        const [again] = yield* openCalls(task.taskId)
+        assert.deepInclude(JSON.parse(again?.payload ?? '{}'), { step: 'implement', why: 'local_cause' })
+        assert.strictEqual((yield* implementOf(task.taskId, () => true)).state, 'waiting_attention')
+        rmSync(root)
+        yield* implementOf(task.taskId, (one) => one.state === 'succeeded')
+        assert.lengthOf(yield* openCalls(task.taskId), 0)
+      }).pipe(Effect.provide(layer))
+    },
+  )
 
   it.live('asks the coordinator from the card, with the cause, the checkout and how to go on in its news', () => {
     const { layer } = setUp()

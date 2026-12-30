@@ -160,10 +160,10 @@ const rootsOf = async (folder: string): Promise<ReadonlyArray<string>> => {
 /**
  * Where a file stands where an agent reads a folder: its own folder (`.codex` for Codex) in the checkout it starts in,
  * the folders up to the repository's root, or the repository's own checkout every worktree shares. A path the agent
- * named is looked at first, and the first of its folders that is a file is the one in the way. Undefined where nothing
- * is out of place, or it is somewhere Althar can't see.
+ * named is looked at first, and the first of its folders that is a file is the one in the way: all there is to look at for a
+ * task that has no folder yet. Undefined where nothing is out of place, or it is somewhere Althar can't see.
  */
-export const strayIn = async (agentId: string, folder: string, named?: string): Promise<string | undefined> => {
+export const strayIn = async (agentId: string, folder: string | null, named?: string): Promise<string | undefined> => {
   if (named !== undefined) {
     const full = named.startsWith('~/') ? join(homedir(), named.slice(2)) : named
     if (isAbsolute(full))
@@ -177,7 +177,7 @@ export const strayIn = async (agentId: string, folder: string, named?: string): 
       }
   }
   const names = projectFolders[agentId] ?? []
-  if (names.length === 0) return undefined
+  if (names.length === 0 || folder === null) return undefined
   const looked = new Set<string>()
   const start = resolve(folder)
   const roots = await rootsOf(start)

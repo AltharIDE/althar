@@ -53,6 +53,7 @@ import {
   type Finding,
   type Hold,
   type Lead,
+  type PickedLead,
   type Place,
   CAUSE_GONE,
   RECONNECTED,
@@ -66,6 +67,7 @@ import {
   type StuckInfo,
   type StuckWhy,
   decodeHold,
+  everLed,
 } from './runRecords'
 import { moveRun } from '../../store/records/runStates'
 import { mendStrandedShips } from './strandedShips'
@@ -196,7 +198,7 @@ interface RunRecoveryDependencies {
     accountId: string | null,
   ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   /** Places a step carried on whose task never was (runCheckouts.ts): whether it is, for its lead to start. */
-  readonly placeAgain: (run: RunRow, attemptId: string) => Effect.Effect<boolean, unknown>
+  readonly placeAgain: (run: RunRow, attemptId: string, lead?: PickedLead) => Effect.Effect<boolean, unknown>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly questions: Questions['Service']
   readonly quietly: (
@@ -488,7 +490,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             return true
           }),
         )
-        if (reopened) yield* touchCard(run.taskId)
+        if (!reopened) return
+        yield* touchCard(run.taskId)
+        if (info.why === 'local_cause') yield* Queue.offer(holdsChanged, undefined)
       })
 
     /**
@@ -897,8 +901,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is. Not where it reported
         // as it was handed on: the agent that reported stays its lead, and isn't told to carry on with what it finished.
         if (!(yield* stillOpen)) return
+        const { lead, kept } = yield* firstLead(current, info, answer, model, effort)
         // Never placed, its lead starts nowhere yet: what it is told waits for it in its thread.
-        if (info.step === 'implement' && attemptId !== null && !(yield* placeAgain(current, attemptId))) {
+        if (info.step === 'implement' && attemptId !== null && !(yield* placeAgain(current, attemptId, kept))) {
           if (answer.kind === 'tell')
             yield* sessions.send({
               envelope: envelope,
@@ -911,10 +916,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         }
         const sessionId = yield* leadOn(
           current,
-          answer.kind === 'retry' ? answer.agentId : undefined,
-          on,
+          lead?.agentId ?? (answer.kind === 'retry' ? answer.agentId : undefined),
+          lead === undefined ? on : lead.model,
           said,
-          effort ?? (answer.kind === 'retry' ? answer.effort : undefined),
+          lead === undefined ? (effort ?? (answer.kind === 'retry' ? answer.effort : undefined)) : lead.effort,
           accountId,
           about,
           attemptId,
@@ -946,6 +951,46 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           })
         yield* sessions.wake(current.threadId)
         yield* touchCard(current.taskId)
+      })
+
+    /**
+     * Who a first step no agent was on yet is carried on with: who was picked now, on what they were picked with, or on what its
+     * call names, picked before; else the plan's own, on what the plan says, none where it is told rather than handed to anyone.
+     * `kept` is that lead where it isn't as the plan says: what a step that waits again keeps.
+     */
+    const firstLead = (
+      run: RunRow,
+      info: StuckInfo,
+      answer: Exclude<StuckAnswer, { readonly kind: 'wait' | 'abandon' }>,
+      model?: string | null,
+      effort?: string | null,
+    ) =>
+      Effect.gen(function* () {
+        const none: { readonly lead?: PickedLead; readonly kept?: PickedLead } = {}
+        if (info.step !== 'implement' || (yield* everLed(run.executionId))) return none
+        const { implement } = yield* stepsOf(run)
+        const retry = answer.kind === 'retry' ? answer : undefined
+        const agentId = retry?.agentId ?? info.agentId
+        if (agentId === null || (retry === undefined && agentId === implement?.agentId && info.model === undefined)) return none
+        const before = info.agentId === agentId ? info : undefined
+        // The plan's model and effort are for its lead, and only where no session on the thread has its own.
+        const sql = yield* SqlClient.SqlClient
+        const [held] = yield* sql<{ one: number }>`SELECT 1 AS one FROM provider_sessions WHERE thread_id = ${run.threadId} LIMIT 1`
+        const planned = implement?.agentId === agentId && held === undefined ? implement : undefined
+        const asked = model === undefined ? retry?.model : model
+        const thinks = effort === undefined ? retry?.effort : effort
+        const lead: PickedLead = {
+          agentId,
+          model: asked === undefined ? (before?.model ?? planned?.model ?? null) : asked,
+          effort: thinks === undefined ? (before?.effort ?? planned?.effort ?? null) : thinks,
+          ...(retry?.accountId === undefined ? {} : { accountId: retry.accountId }),
+        }
+        const asPlanned =
+          agentId === implement?.agentId &&
+          lead.accountId === undefined &&
+          lead.model === (implement.model ?? null) &&
+          lead.effort === (implement.effort ?? null)
+        return asPlanned ? { lead } : { lead, kept: lead }
       })
 
     /** Who leads the task's thread: the last agent on it, on its model and effort, else the plan's lead. */
@@ -1981,8 +2026,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           })
         }
         // A card for a local cause whose path the checkout can show: looked at now and then, and tried again once it's gone.
-        const causes = yield* sql<{ id: string; agentId: string | null; key: string | null; path: string | null }>`
-            SELECT id, json_extract(payload, '$.agentId') AS agent_id, json_extract(payload, '$.cause.key') AS key,
+        const causes = yield* sql<{ id: string; createdAt: string; agentId: string | null; key: string | null; path: string | null }>`
+            SELECT id, created_at, json_extract(payload, '$.agentId') AS agent_id, json_extract(payload, '$.cause.key') AS key,
               json_extract(payload, '$.cause.path') AS path
             FROM attention_requests WHERE kind = 'stuck' AND state = 'open' AND json_extract(payload, '$.why') = 'local_cause'
               AND json_extract(payload, '$.cause.path') IS NOT NULL`
@@ -1990,7 +2035,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           if (card.agentId !== null && card.key !== null && card.path !== null && causeKnown(card.key))
             due.push({
               key: `cause:${card.id}`,
-              at: (causeLooked.get(card.id) ?? 0) + Duration.toMillis(connectivity.every),
+              // One just asked about was in the way as it was asked: first looked at a while later.
+              at: (causeLooked.get(card.id) ?? Date.parse(card.createdAt)) + Duration.toMillis(connectivity.every),
               run: lookAtCause({ id: card.id, agentId: card.agentId, key: card.key, path: card.path }),
             })
         for (const id of causeLooked.keys()) if (!causes.some((card) => card.id === id)) causeLooked.delete(id)

@@ -66,8 +66,7 @@ export const localFoundIn = async (agentId: string, said: string, folder: string
   const cause = localCauseOf(said)
   if (cause === undefined) return undefined
   // A file in the way is the one to name, wherever the agent read: its own folder at the checkout's root, or along its path.
-  const stray =
-    folder !== null && (cause.kind === 'not_a_folder' || cause.kind === 'config') ? await strayIn(agentId, folder, cause.path) : undefined
+  const stray = cause.kind === 'not_a_folder' || cause.kind === 'config' ? await strayIn(agentId, folder, cause.path) : undefined
   const kind = stray === undefined ? cause.kind : 'not_a_folder'
   const full = stray ?? cause.path
   const path = full === undefined ? undefined : homeShortened(full)

@@ -224,6 +224,29 @@ describe('a step an earlier Althar kept waiting for a place as the person resume
       )
     }).pipe(Effect.provide(oneAtOnce())),
   )
+
+  it.live('asks again of one the person answered, handed to an agent that can’t start', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
+      const answered = yield* started(projectId, 'Answered', 'Do it.', [{ key: 'implement', agentId: 'claude-code' }])
+      const waiting = yield* waitingStep(answered.taskId)
+      yield* keptAs(waiting.id, waiting.output, {
+        how: 'answered',
+        info: { step: 'implement', why: 'stalled', detail: null, agentId: 'claude-code', round: 0, open: 0 },
+        answer: { kind: 'retry', agentId: 'codex' },
+      })
+      const [call] = yield* until(
+        sql<{
+          payload: string
+        }>`SELECT payload FROM attention_requests WHERE task_id = ${answered.taskId} AND kind = 'stuck' AND state = 'open'`,
+        (rows) => rows.length === 1,
+      )
+      assert.deepInclude(JSON.parse(call?.payload ?? '{}'), { step: 'implement', why: 'failed_to_start', agentId: 'claude-code' })
+      assert.strictEqual((yield* attempts(answered.taskId)).at(-1)?.state, 'waiting_attention')
+    }).pipe(Effect.provide(oneAtOnce({ each: { codex: { beforeNewSession: () => Promise.reject(new Error('No session for you')) } } }))),
+  )
 })
 
 describe('a step whose usage limit resets while every place is taken', () => {

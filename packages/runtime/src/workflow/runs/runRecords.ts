@@ -486,6 +486,11 @@ export interface Lead {
   readonly effort: string | null
 }
 
+/** Who a first step is carried on with, not its plan's lead: on this account, where one was picked. */
+export interface PickedLead extends Lead {
+  readonly accountId?: string
+}
+
 /**
  * How a step waiting for a place among the agents at work on this machine
  * starts once it has one (workflow/busy/busy.ts): a plan's first, on its lead as the plan
@@ -494,7 +499,8 @@ export interface Lead {
  * back from a usage limit, on the agent, account and model it was held for.
  */
 export type Place =
-  | { readonly how: 'start' }
+  /** `lead` is who the person or Althar picked for it, where not the plan's, as it was carried on before its folder was made. */
+  | { readonly how: 'start'; readonly lead?: PickedLead }
   | { readonly how: 'restart' }
   | { readonly how: 'resume'; readonly lead: Lead; readonly reviewer?: PlanStep }
   /** The step after the one before it, as a review after the lead's, or the lead settling after a review. */
@@ -580,6 +586,16 @@ export const planWaits = (taskId: string) =>
     if (only.nodeKey !== 'implement' || only.state !== 'held') return false
     if (only.holdReason !== 'machine_busy' && only.holdReason !== 'checkout') return false
     return waitingOf(only.output, '').place.how === 'start'
+  })
+
+/** Whether an agent was ever on a step of a run: until then its plan says where it works, and on whom it starts. */
+export const everLed = (executionId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [led] = yield* sql<{ one: number }>`
+      SELECT 1 AS one FROM nodes n JOIN node_attempts a ON a.node_id = n.id
+      WHERE n.execution_id = ${executionId} AND a.provider_session_id IS NOT NULL LIMIT 1`
+    return led !== undefined
   })
 
 /**
