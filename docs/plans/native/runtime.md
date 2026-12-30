@@ -94,13 +94,17 @@ says whether the computer is online; the harness sets it, and what the computer 
    How hard the computer works is read as the system says it (`kit/machine/reading`), and the number lowered by it (`kit/machine/pressure.rs`).
 2. `runs/{starting,leading,steps,capacity,checkouts}.rs`: the lead on its step, its checkout taken first (`runCheckouts.ts`), and what a
    usage limit does as it starts. Done: a run's first step is given its place and its lead started, on another agent where its own is off or
-   out of usage, held for the checkout or a reset, or left to the person. `LEADS_RUN` is on, and `MayRun` lets a task's lead run. Left of it:
-   a usage limit met in the middle of a turn, and a lost connection. The TypeScript's `issues.started`, which moves a task's issue along as its
+   out of usage, held for the checkout or a reset, or left to the person. `LEADS_RUN` is on, and `MayRun` lets a task's lead run. The TypeScript's `issues.started`, which moves a task's issue along as its
    run starts, comes with trackers' own parts. A step whose run was never given a place is placed before it is carried on. A checkout is the
    task's only while it is on the task's branch, and giving it back is written before anything of git is done.
    What waits goes on once it can (`runs/{holding,resuming}.rs`): a step held for a reset, or on a cause on this computer another task's card asks
-   about, and a card about such a cause once the disk shows it gone. A step held for the connection, or for something outside, comes with 3 and 4.
-3. `runs/{ends,stuck,reminding}.rs`: what follows a turn or a session that ended without a report, and what the person is asked.
+   about, and a card about such a cause once the disk shows it gone. A step held for something outside comes with 4.
+3. `runs/{ends/,connection,moving_on,quiet,stuck}.rs`: what follows a turn or a session that ended without a report, and what the person is
+   asked. Done for a task's lead: it is told to carry on where its own limit on a turn cut it off or its turn did nothing, reminded once, handed
+   to another agent, held for its service or its connection, moved on where it is out of usage, and started again where it is gone, once in a
+   while. A round of work after the plan that made nothing new ends quietly, and one whose agent only restated its report is over; both are
+   ported and can't be reached until 4. Left of it: an aside its lead asked to make a task (`carryOnAsTask`, with 4), and a review's end, whose
+   missed report is kept with its attempt (5). `Runs.followUp` hears both ends (`runs/follow.rs`); the other reactions to them aren't all here.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
    `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/shipping.rs`).
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.

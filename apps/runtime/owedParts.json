@@ -6,15 +6,15 @@
         "StartTask",
         "StartPlan"
       ],
-      "waits": "What follows a lead's turn (the runs)",
-      "what": "The task's lead starts and works; nothing follows its turn's or its session's end yet, and it has none of its run's tools, so no step of the run ends."
+      "waits": "The run's tools (the runs)",
+      "what": "The task's lead works, and is reminded, handed on or asked about as its turn or its session ends without its report; it has none of its run's tools, so no step of the run ends, and a task it asked to make of an aside isn't made as its turn ends."
     },
     {
       "of": [
         "AnswerStuck"
       ],
-      "waits": "What follows a lead's turn, and reviews (the runs)",
-      "what": "What is held for a reset goes on at it, and for a cause on this computer once that is gone; a step held for the connection or for something outside, a review's or a settling's, and a message to a task out of usage outside a step, which only the TypeScript runtime left so, don't yet."
+      "waits": "The run's tools, and reviews (the runs)",
+      "what": "What is held goes on: at its reset, as its service answers, or once a cause on this computer is gone. A step held for something outside, a review's or a settling's, and a message to a task out of usage outside a step, which only the TypeScript runtime left so, don't yet."
     },
     {
       "of": [

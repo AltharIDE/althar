@@ -61,6 +61,7 @@ const LEAD: Script['lead'] = [
   ],
   [{ writes: 'A few letters at a time.', every: 1 }, { end: 'max_tokens' }],
   [{ say: 'Stopping.' }, { end: 'cancelled' }],
+  [{ blank: true }],
   [{ fail: 'usage-limit' }],
   [{ fail: 'signed-out' }],
   [{ fail: 'service' }],
