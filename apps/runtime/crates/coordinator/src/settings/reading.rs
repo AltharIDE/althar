@@ -44,6 +44,8 @@ pub struct Ready {
     pub reach: Reach,
     /// The agents there are, by id and name, with the models each offers.
     pub agents: Vec<(String, AgentModels)>,
+    /// The accounts there are, by their ids, of each agent a change to which of them work runs on names.
+    pub accounts: Vec<(String, Vec<String>)>,
     /// None where skills are off in this Althar.
     pub skills: Option<Vec<Skill>>,
     /// The person's own servers in words, and whether their agents are kept the same.
@@ -64,6 +66,11 @@ impl Names for Ready {
         let of = self.agents.iter().find(|(_, one)| one.agent_id == agent_id);
         let offered = of.and_then(|(_, of)| of.models.iter().find(|one| one.id == model));
         offered.map_or(model, |one| &one.name).to_owned()
+    }
+
+    fn accounts(&self, agent_id: &str) -> &[String] {
+        let found = self.accounts.iter().find(|(id, _)| id == agent_id);
+        found.map_or(&[], |(_, there)| there)
     }
 }
 

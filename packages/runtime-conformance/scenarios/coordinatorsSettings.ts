@@ -21,8 +21,8 @@ const answer = (yes: boolean, more: Input = {}): Step =>
   ({ call: 'AnswerSettingChange', with: { itemId: '$last.setting', yes }, ...more }) as Step
 const undoes = (more: Input = {}): Step => ({ call: 'UndoSettingChange', with: { itemId: '$last.setting' }, ...more }) as Step
 
-/** An agent's card kept in the coordinator's chat, asking for `after` where `before` stood. */
-const card = (n: number, section: string, before: Input, after: Input, everywhere = false): ReadonlyArray<Put> => {
+/** An agent's card kept in the coordinator's chat, asking for `after` where `before` stood; `whole`, what it was asked in. */
+const card = (n: number, section: string, before: Input, after: Input, everywhere = false, whole = after): ReadonlyArray<Put> => {
   const id = `item_${String(n).repeat(32)}`
   const by = { kind: 'coordinator', taskId: null, title: null }
   const content = {
@@ -37,7 +37,7 @@ const card = (n: number, section: string, before: Input, after: Input, everywher
     {
       into: 'setting_changes',
       row: {
-        ...{ id: `item_${String(n + 4).repeat(32)}`, ...on, item_id: id, section, change: after, before, after, by_kind: 'coordinator' },
+        ...{ id: `item_${String(n + 4).repeat(32)}`, ...on, item_id: id, section, change: whole, before, after, by_kind: 'coordinator' },
         ...{ loosens: 1, state: 'asked', created_at, updated_at },
         ...(everywhere ? { project_id: null } : {}),
       },
@@ -216,7 +216,7 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
             usageLimit: 'ask',
             rotateAccounts: false,
             accountStrategy: 'first',
-            onlyAccounts: { codex: ['default'] },
+            onlyAccounts: { codex: ['$work.id'] },
             titlePattern: 'ledger: {title}',
             end: 'none',
             pushCommits: false,
@@ -245,6 +245,7 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
     },
     steps: [
       ...opened,
+      { call: 'AddAccount', with: { agentId: 'codex', name: 'Work' }, keep: 'work' },
       said('Less of everything.'),
       goesBy,
       ...changed,
@@ -306,6 +307,69 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
       { call: 'ListSkills', with: {} },
       { call: 'UndoSettingChange', with: { itemId: `item_${'1'.repeat(32)}` } },
       { call: 'ListSkills', with: {} },
+      // Asked beside one that was off already: that one isn't what the card says, and its yes turns on beta alone.
+      {
+        beside: card(2, 'althar/skills', { skills: { beta: false } }, { skills: { beta: true } }, true, {
+          skills: { alpha: false, beta: true },
+        }),
+      },
+      pressed(2),
+      ...changed,
+      { call: 'ListSkills', with: {} },
+    ],
+  },
+  {
+    name: 'a coordinator’s changes to accounts, branches, Ship and the rules, each asked on a card that says first what lets agents do more',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          change('project/tasks', { onlyAccounts: { codex: ['$work.id'] } }),
+          change('project/rules', { allowEverything: false, permissions: 'ask' }),
+          change('project/rules', { sandboxHosts: [], sandboxCommands: ['ps'] }),
+          change('project/rules', { sandboxCommands: [] }),
+          asks('project/tasks', { onlyAccounts: { codex: [] } }),
+          { say: 'It waits.' },
+        ],
+        [asks('project/tasks', { onlyAccounts: { codex: ['gone'] } }, { why: 'It is\u202e only one.' }), { say: 'It waits.' }],
+        [
+          asks('project/rules', {
+            never: ['deploy', 'speak', 'force-push', 'many-branches', 'delete-branch', 'outside'],
+            allowEverything: true,
+          }),
+          { say: 'It waits.' },
+        ],
+        [asks('althar/pull-requests', { shipRoute: { review: true, far: 'ready' } }), { say: 'It waits.' }],
+        [
+          { ...asks('project/tasks', { workToward: { ledger: 'nowhere' } }), ...refused },
+          asks('project/tasks', { workToward: { ledger: 'next' } }),
+          { say: 'It waits.' },
+        ],
+      ],
+    },
+    steps: [
+      ...opened,
+      { call: 'GetRepositories', with: { projectId: project }, keep: 'all' },
+      { byHand: [{ git: ['branch', 'next'], at: '$all.0.path' }] },
+      { call: 'AddAccount', with: { agentId: 'codex', name: 'Work' }, keep: 'work' },
+      said('Tighten it.'),
+      goesBy,
+      ...changed,
+      { call: 'GetProjectRules', with: { projectId: project } },
+      answer(true),
+      said('And one of its own?'),
+      goesBy,
+      answer(true),
+      said('And the rules?'),
+      goesBy,
+      answer(true),
+      said('And Ship?'),
+      goesBy,
+      answer(true),
+      said('And where?'),
+      goesBy,
+      answer(true),
+      ...changed,
     ],
   },
   {

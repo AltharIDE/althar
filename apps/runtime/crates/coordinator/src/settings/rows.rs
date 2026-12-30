@@ -11,6 +11,7 @@ use althar_rt_store::reads::{ReadError, first, rows};
 use althar_rt_store::{ActError, Instance, content};
 
 use super::sections::{Section, Whose};
+use super::words::shown;
 
 /// A row of the changes agents made or asked for.
 #[derive(Clone, Debug)]
@@ -150,6 +151,8 @@ pub struct Move {
     pub before: String,
     pub after: String,
     pub changes: Vec<String>,
+    /// It is what waits for the person, on a card, which shows it first and never folds it away.
+    pub widens: bool,
 }
 
 /// A change decided on: made, or to be asked.
@@ -216,6 +219,7 @@ pub fn keep(
                 "before" => one.before,
                 "after" => one.after,
                 "changes" => one.changes,
+                "widens" if one.widens.then_some(true),
             }
         })
         .collect();
@@ -223,12 +227,12 @@ pub fn keep(
         "changeId" => (!is_asked).then(|| id.clone()),
         "section" => section.id,
         "title" => section.title,
-        "project" => name,
+        "project" => name.as_deref().map(shown),
         "moves" => moves,
         "by" => by.clone(),
         "loosens" => is_asked,
         "words" => Json::Null,
-        "why" => why,
+        "why" => why.map(shown),
         "state" => state,
         "said" => Json::Null,
     );
