@@ -225,9 +225,10 @@ export const taskShipRoute = (changes: Changes['Service'], taskId: string) =>
  * Where an open pull request a Ship goes on to merge stands, read from its host now: gone (merged or closed); to merge
  * now, as its branch's merge queue waits for the checks itself, or every check it requires has passed (or the host
  * can't say which); waiting, on the required checks still to finish (optional ones never hold it); or not to merge, a
- * required check having failed, by name. `refused`: its host refused to merge it or put it in its queue, so its checks are
- * read though its branch has a queue; those it is held to only missing, none queued or running, are checks that haven't
- * started (`unstarted`), which it waits for as long as its caller lets it.
+ * required check having failed, by name, and Althar running it again no more (`checksRunAgain`). `refused`: its host
+ * refused to merge it or put it in its queue, so its checks are read though its branch has a queue; those it is held to only
+ * missing, none queued or running, are checks that haven't started (`unstarted`), which it waits for as long as its caller
+ * lets it.
  */
 export type MergeStanding =
   | { readonly kind: 'gone'; readonly name: string }
@@ -275,7 +276,12 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
       return { kind: 'merge', name } satisfies MergeStanding
     const required = rules?.requiredChecks ?? null
     const need = checksNeedOf(checksOf(head, ran), required)
-    if (need.state === 'unmet') return { kind: 'failed', name, failed: need.who ?? [] } satisfies MergeStanding
+    if (need.state === 'unmet') {
+      const failed = need.who ?? []
+      return (yield* changes.checksRunAgain(taskId, url, head).pipe(Effect.orElseSucceed(() => false)))
+        ? ({ kind: 'waiting', name, target: read.target, on: failed } satisfies MergeStanding)
+        : ({ kind: 'failed', name, failed } satisfies MergeStanding)
+    }
     // Refused, a check it is held to that is queued or running will finish; one only missing may never start.
     const counted = (check: Check) => !Array.isArray(required) || (required as ReadonlyArray<string>).includes(check.name)
     const unstarted = refused && ran.every((check) => !counted(check) || (check.state !== 'queued' && check.state !== 'running'))

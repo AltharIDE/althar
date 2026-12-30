@@ -232,6 +232,7 @@ served! {
     command ClearView => keeps::clear_view;
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
+    command AnswerTaskAsk => keeps::answer_task_ask;
     command ForgetConversation => keeps::forget_conversation;
     command EditPreset => presets::edit_preset;
     command SavePreset gives("name") => presets::save_preset;
@@ -362,6 +363,7 @@ served! {
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command StopBackground => runs::stop_background;
+    command StopRunning => runs::stop_running;
     command ClearBackground => runs::clear_background;
     answer ReadBackgroundOutput => runs::read_background_output;
     command Answer => sessions::answer;

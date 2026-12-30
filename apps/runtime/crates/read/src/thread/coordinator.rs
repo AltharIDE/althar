@@ -7,7 +7,7 @@ use althar_kit::clock::iso_of_millis;
 use althar_kit::time::{Slot, Zone, instant_of, local_of};
 use althar_rt_place::agents::Agents;
 use althar_rt_place::agents::accounts::limits::SameModels;
-use althar_rt_place::agents::models::coordinator::suggested_coordinator;
+use althar_rt_place::agents::models::coordinator::suggested_at_once;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, chat_view};
 use althar_wire::generated::{
@@ -60,7 +60,7 @@ pub async fn coordinator(
             }
         }
     };
-    let suggested = suggested_coordinator(&beside.limits, &project_id).await?;
+    let suggested = suggested_at_once(&beside.limits, &project_id).await?;
     opened.suggested = suggested.map(|one| CoordinatorSnapshotSuggested {
         agent_id: one.agent_id,
         agent_name: one.agent_name,

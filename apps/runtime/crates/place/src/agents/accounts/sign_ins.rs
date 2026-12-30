@@ -190,6 +190,31 @@ impl SignIns {
         any_of(&statuses)
     }
 
+    /// The same as it was last known, starting nothing and waiting for none, however old; and whether a check would say no
+    /// other yet. One never checked isn't known.
+    pub async fn last(&self, agent_id: &str) -> (SignInStatus, bool) {
+        let Ok(accounts) = self.0.accounts.of(agent_id).await else {
+            return (SignInStatus::Unknown, false);
+        };
+        if accounts.is_empty() {
+            return (SignInStatus::SignedOut, true);
+        }
+        let now = self.0.base.clock().now_millis();
+        let checks = held(&self.0.checking).get(agent_id).cloned();
+        let checks = checks.filter(|checks| self.0.base.agents.has(&checks.agent));
+        let mut fresh = true;
+        let mut status = |account: &Account| {
+            let last = checks.as_ref().and_then(|checks| {
+                let known = held(&checks.known);
+                known.get(&account.id).map(|one| (one.check.status, one.at))
+            });
+            fresh &= last.is_some_and(|(_, at)| now - at < TTL.as_millis() as i64);
+            last.map_or(SignInStatus::Unknown, |(status, _)| status)
+        };
+        let statuses: Vec<SignInStatus> = accounts.iter().map(&mut status).collect();
+        (any_of(&statuses), fresh)
+    }
+
     /// An account's sign-in, and how it is paid for.
     pub async fn account(&self, of: &Account, recheck: bool) -> SignInCheck {
         self.marked(of, recheck).await.0

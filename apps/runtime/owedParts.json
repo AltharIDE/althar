@@ -1,0 +1,324 @@
+{
+  "about": "What the Rust runtime still leaves out of the calls it serves, which owed.json can't say: both must be empty before it takes over. `refused`: refused as not served yet, with nothing of the call kept, each by the words the code owes it in (`ActError::owed`, `ReadError::Owed`); crates/api/tests/owed_parts.rs holds it to the code, so a part served leaves it, and one left is written here with what it waits for. `leftOut`: answered as done with something left out, kept by hand.",
+  "leftOut": [
+    {
+      "of": [
+        "StartTask",
+        "StartPlan"
+      ],
+      "waits": "A task's lead",
+      "what": "The task is made, its plan accepted and its run begun, and its first step waits for a place that is never given (`LEADS_RUN`, crates/runtime/src/running.rs)."
+    },
+    {
+      "of": [
+        "KeepTheModel"
+      ],
+      "waits": "A task's lead",
+      "what": "On a task, the model is marked as kept, and there is no session to lead by it."
+    },
+    {
+      "of": [
+        "StopRunning"
+      ],
+      "waits": "A task's lead",
+      "what": "The review's lead isn't told; the log says so."
+    },
+    {
+      "of": [
+        "RefreshTask"
+      ],
+      "waits": "A task's lead",
+      "what": "What a pull request's checks, people and merge say stays on the host: no lead is told (crates/workflow/src/changes/lead.rs)."
+    },
+    {
+      "of": [
+        "GetAgentCatalog"
+      ],
+      "waits": "Workers (R5)",
+      "what": "`workerPrograms` is left out."
+    },
+    {
+      "of": [
+        "GetAgentCatalog"
+      ],
+      "waits": "The look out of a Flatpak's sandbox",
+      "what": "An agent installed outside a Flatpak's sandbox reads as not here."
+    }
+  ],
+  "refused": [
+    {
+      "of": [
+        "StartSession",
+        "Send",
+        "SwitchAgent",
+        "SetAgent",
+        "SetModel",
+        "SetEffort",
+        "TryAgain",
+        "Interrupt",
+        "StopSession",
+        "CompactContext",
+        "SetThreadGoal"
+      ],
+      "part": "the sessions of a task's agents",
+      "waits": "A task's lead",
+      "what": "On any thread but a coordinator's; of a goal, only one to be worked toward."
+    },
+    {
+      "of": [
+        "Send"
+      ],
+      "part": "comments on a task's diff",
+      "waits": "A task's lead",
+      "what": "With comments on lines of a task's diff."
+    },
+    {
+      "of": [
+        "AnswerQuestion"
+      ],
+      "part": "carrying a task's agent on with its answer",
+      "waits": "A task's lead",
+      "what": "A task's question."
+    },
+    {
+      "of": [
+        "AnswerQuestion"
+      ],
+      "part": "running an automation",
+      "waits": "Automations",
+      "what": "\"Run it\" of an automation's question."
+    },
+    {
+      "of": [
+        "AnswerStuck"
+      ],
+      "part": "carrying a task's step on as its call is answered",
+      "waits": "The runs",
+      "what": "Any step but a Ship's."
+    },
+    {
+      "of": [
+        "StartPlan"
+      ],
+      "part": "the lead of a review of a pull request",
+      "waits": "The reviews of other people's pull requests",
+      "what": "A plan that reviews someone's pull request."
+    },
+    {
+      "of": [
+        "StartTask",
+        "CreateTask"
+      ],
+      "part": "reading an issue from its tracker",
+      "waits": "Reading an issue from its tracker",
+      "what": "With an issue."
+    },
+    {
+      "of": [
+        "AnswerTaskAsk"
+      ],
+      "part": "a task moved from the coordinator’s card",
+      "waits": "The coordinator's tools that move a task",
+      "what": "The person's yes, while its task is there."
+    },
+    {
+      "of": [
+        "ShelveTask"
+      ],
+      "part": "telling an aside’s lead it is a task now",
+      "waits": "A task's lead",
+      "what": "An aside whose lead asked for it to be a task."
+    },
+    {
+      "of": [
+        "MarkTaskDone"
+      ],
+      "part": "taking back an aside that waits for its checkout",
+      "waits": "The runs",
+      "what": "An aside that still waits for its checkout."
+    },
+    {
+      "of": [
+        "RenameTask"
+      ],
+      "part": "the pull request that takes the task's title",
+      "waits": "Writing a pull request's title on its host",
+      "what": "One with an open pull request, which takes its title."
+    },
+    {
+      "of": [
+        "ReopenTask"
+      ],
+      "part": "a pull request’s copy brought back",
+      "waits": "The reviews of other people's pull requests",
+      "what": "A review whose copy of the pull request was removed."
+    },
+    {
+      "of": [
+        "DiscardIssueDraft"
+      ],
+      "part": "telling a lead its issue draft was discarded",
+      "waits": "A task's lead",
+      "what": "One whose lead is to be told."
+    },
+    {
+      "of": [
+        "DiscardIssueChanges"
+      ],
+      "part": "telling a lead its changes to an issue were discarded",
+      "waits": "A task's lead",
+      "what": "One whose lead is to be told."
+    },
+    {
+      "of": [
+        "SetTaskResolveConflicts"
+      ],
+      "part": "a lead resolving what conflicts now",
+      "waits": "The round that resolves conflicts",
+      "what": "Turned on where the task has work now."
+    },
+    {
+      "of": [
+        "SetProjectRules"
+      ],
+      "part": "looking for conflicts to resolve",
+      "waits": "The round that resolves conflicts",
+      "what": "Resolving conflicts turned on where a task has work now."
+    },
+    {
+      "of": [
+        "SetProjectRules"
+      ],
+      "part": "sending to a pull request",
+      "waits": "Posting to a pull request",
+      "what": "Screenshots turned on where a pull request is open."
+    },
+    {
+      "of": [
+        "SetReviewAfterMerge"
+      ],
+      "part": "a merge heard under what was said before",
+      "waits": "The review after a merge",
+      "what": "After a merge already heard."
+    },
+    {
+      "of": [
+        "SetReviewAfterMerge"
+      ],
+      "part": "a plan reviewed after its merge instead",
+      "waits": "The review after a merge",
+      "what": "For a plan reviewed before it merges."
+    },
+    {
+      "of": [
+        "Ship",
+        "Merge"
+      ],
+      "part": "the review before a Ship",
+      "waits": "A Ship's review",
+      "what": "With a review to read it first."
+    },
+    {
+      "of": [
+        "Merge"
+      ],
+      "part": "the review after Merge now",
+      "waits": "The review after a merge",
+      "what": "Merge now, where a review is owed after."
+    },
+    {
+      "of": [
+        "RouteShip"
+      ],
+      "part": "stopping the review of a Ship",
+      "waits": "A Ship's review",
+      "what": "A review taken out of the route as it reads."
+    },
+    {
+      "of": [
+        "MergeHere"
+      ],
+      "part": "asking a task’s lead to resolve a conflict",
+      "waits": "The round that resolves conflicts",
+      "what": "Into conflicts its lead is to resolve."
+    },
+    {
+      "of": [],
+      "part": "telling a task’s lead",
+      "waits": "A task's lead",
+      "what": "Nothing of a call: what stands for a lead where there is none (`NobodyLeads`)."
+    },
+    {
+      "of": [
+        "SetRepository"
+      ],
+      "part": "asking a code host who can push there",
+      "waits": "Asking a code host who can push there",
+      "what": "Branches sent upstream."
+    },
+    {
+      "of": [
+        "GetSettingChanges"
+      ],
+      "part": "the settings an agent changed",
+      "waits": "The settings tools",
+      "what": "Where an agent changed a setting."
+    },
+    {
+      "of": [
+        "MoveTask"
+      ],
+      "part": "moving a task that works on a worker",
+      "waits": "Workers (R5)",
+      "what": "To the person's checkout."
+    },
+    {
+      "of": [
+        "RunProject"
+      ],
+      "part": "a run on a worker",
+      "waits": "Workers (R5)",
+      "what": "For a task on a worker."
+    },
+    {
+      "of": [
+        "OpenTerminal"
+      ],
+      "part": "a terminal on a worker",
+      "waits": "Workers (R5)",
+      "what": "For a task on a worker."
+    },
+    {
+      "of": [
+        "ReadFilePiece"
+      ],
+      "part": "a file of a task on a worker",
+      "waits": "Workers (R5)",
+      "what": "For a task on a worker."
+    },
+    {
+      "of": [
+        "RemoveTaskFolder",
+        "CleanUpFolders"
+      ],
+      "part": "removing the folder of a task on a worker",
+      "waits": "Workers (R5)",
+      "what": "For a task on a worker; Clean up counts it as one that couldn't go."
+    },
+    {
+      "of": [
+        "Push",
+        "ReplacePullRequest",
+        "PushBranch",
+        "OpenChange",
+        "Ship",
+        "Merge",
+        "MergeHere",
+        "MergeWhenGreen"
+      ],
+      "part": "pushing a task’s work from its worker",
+      "waits": "Workers (R5)",
+      "what": "For a task on a worker."
+    }
+  ]
+}

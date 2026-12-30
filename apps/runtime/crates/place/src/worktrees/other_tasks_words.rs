@@ -198,6 +198,7 @@ async fn diff_text(
         let (folder, path, prefix) = (read.to_owned(), file.path.clone(), prefix.to_owned());
         on_disk(move || new_file_diff(&folder, &path, &prefix))
     });
+    let new: Vec<_> = new.collect();
     let added: Vec<Option<String>> = stream::iter(new).buffered(READ_AT_ONCE).collect().await;
     parts.extend(added.into_iter().flatten());
     parts.retain(|part| !part.is_empty());
@@ -312,6 +313,7 @@ pub async fn diff_words(
             git.untouched(read, work).await?
         }
     });
+    let texts: Vec<_> = texts.collect();
     let mut texts = future::try_join_all(texts).await?;
     texts.retain(|text| !text.is_empty());
     let diff = texts.join("\n");

@@ -225,7 +225,8 @@ async fn change_in(git: &Git, place: &Place) -> Result<RepositoryChange, ReadErr
 
 /// A task's change here, in each of its repositories, uncommitted work included where its folder is read.
 pub async fn change_of(git: &Git, places: &[Place]) -> Result<TaskChange, ReadError> {
-    let reading = places.iter().map(|place| change_in(git, place));
+    // Each begun apart from the walk of them, so whoever waits for it may move between threads.
+    let reading: Vec<_> = places.iter().map(|place| change_in(git, place)).collect();
     let repositories = stream::iter(reading)
         .buffered(AT_ONCE)
         .try_collect()

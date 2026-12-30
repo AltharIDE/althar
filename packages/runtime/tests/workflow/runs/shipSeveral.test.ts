@@ -500,6 +500,11 @@ describe('a Ship of several changes', () => {
       github.setChecks(2, [{ name: 'test', state: 'passed' }])
       commitIn(above.path, 'lanes.txt', 'Taller still')
       yield* ship(task.taskId, { review: false, far: 'merge' })
+      // Althar runs it again first, once, which the Ship waits out: it fails again.
+      yield* until(titles(task.threadId), (all) => all.includes('Running a failed check on PR #1 again.'))
+      github.setChecks(1, [{ name: 'test', state: 'running' }])
+      yield* (yield* Changes).refresh(task.taskId)
+      github.setChecks(1, [{ name: 'test', state: 'failed' }])
       yield* shipped(task.taskId, 2)
       assert.lengthOf(github.merged, 0)
       assert.isTrue((yield* titles(task.threadId)).some((one) => one.startsWith('Not merged: test failed on PR #1')))

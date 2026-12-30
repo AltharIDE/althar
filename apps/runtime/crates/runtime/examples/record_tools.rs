@@ -19,11 +19,12 @@ use althar_record::{Options, Store};
 use althar_rt_read::tools::{handlers, session};
 use althar_rt_read::{Queries, Reading};
 use althar_rt_store::{Artifacts, Config, Instance, Lane, ReadError, Reads};
+use althar_runtime::tools::SAYS;
 use althar_tools::access::{Access, Turn};
 use althar_tools::catalog::{Catalog, Role};
 use althar_tools::failure::{Failure, Fault};
 use althar_tools::guards::Situation;
-use althar_tools::registry::{Registry, owed};
+use althar_tools::registry::Registry;
 use althar_tools::server::{Called, Host, ToolServer};
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
@@ -104,9 +105,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         environment: Environment::of_this_process(),
     });
     let queries = Queries::new(reading, reads, git);
-    let owed: BTreeSet<String> = owed()?.into_iter().flat_map(|area| area.tools).collect();
-    let registry = Registry::new(Catalog::althar()?, handlers(&queries), &owed)
-        .map_err(|wrong| format!("{wrong:?}"))?;
+    let (catalog, read) = (Catalog::althar()?, handlers(&queries, SAYS));
+    // Every other tool, done elsewhere or not yet, isn't here.
+    let mut others: BTreeSet<String> = catalog.tools.iter().map(|tool| tool.key.clone()).collect();
+    for done in read.keys() {
+        others.remove(done);
+    }
+    let registry = Registry::new(catalog, read, &others).map_err(|wrong| format!("{wrong:?}"))?;
     let (background, scope) = (Background::new(SystemClock::shared()), Scope::new());
     let server = ToolServer::start(&background, &scope, registry, Recorded(queries)).await?;
     let mut granted = Vec::new();

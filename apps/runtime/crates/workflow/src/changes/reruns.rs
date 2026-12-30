@@ -5,13 +5,16 @@ use althar_connectors::model::Check;
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::{Writing, fields, sql};
-use althar_rt_store::ActError;
+use althar_rt_place::code_hosts::checks::Outcome;
+use althar_rt_read::standing::checks_on;
 use althar_rt_store::reads::rows;
+use althar_rt_store::{ActError, Lane};
 
-use super::checks::ended_at;
+use super::checks::{ended_at, ran_again};
 use super::heard::{Heard, hear, line};
 use super::look::Look;
-use super::records::Link;
+use super::records::{Link, links_of};
+use super::turns::Listening;
 use crate::failed::Failed;
 use crate::outward::Action;
 
@@ -56,6 +59,40 @@ impl Rerun {
             hear(writing, system_id, link, &heard, Some(line(&self.said)))?;
         }
         Ok(())
+    }
+}
+
+impl Listening {
+    /// Whether the checks that failed on a commit of a pull request aren't over yet as far as Althar goes: it runs them again
+    /// once itself, in case they failed by chance (ADR-041), or they run again now. It looks at the pull request first, so that
+    /// is so whichever of the two sees them fail before the other. For whoever has the task to itself.
+    pub(super) async fn run_again_yet(&self, link: &Link, sha: &str) -> bool {
+        self.looks_now(link).await;
+        let (task, id, sha) = (link.task_id.clone(), link.id.clone(), sha.to_owned());
+        let looking = self
+            .queries
+            .read_afresh(Lane::Background, move |connection, reading| {
+                let mut links = links_of(connection, &task)?.into_iter();
+                let Some(link) = links.find(|link| link.id == id && link.listening) else {
+                    return Ok(false);
+                };
+                let checks = link.seen()?.checks();
+                if !checks
+                    .is_some_and(|checks| checks.sha == sha && checks.outcome == Outcome::Running)
+                {
+                    return Ok(false);
+                }
+                if ran_again(connection, &id, &sha)?.is_some() {
+                    return Ok(true);
+                }
+                // Others still run: these are run again once all have ended, where they are its lead's to see through.
+                let (_, each) = checks_on(connection, reading, &task)?;
+                Ok(each.iter().any(|one| one.link_id == id && one.open))
+            });
+        looking.await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not read whether failed checks run again");
+            false
+        })
     }
 }
 

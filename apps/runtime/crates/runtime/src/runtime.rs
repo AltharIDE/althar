@@ -324,7 +324,16 @@ impl Runtime {
             room: Room::default(),
         }));
         let folders = GrantedFolders::new(std::env::home_dir().unwrap_or_default());
-        let served = tools::serve(&queries, &ledger, background, scope).await;
+        let doing = althar_rt_coordinator::tools::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            policies: policies.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            says: tools::SAYS,
+        };
+        let served = tools::serve(&queries, &doing, background, scope).await;
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
         let failures = Failures::default();
