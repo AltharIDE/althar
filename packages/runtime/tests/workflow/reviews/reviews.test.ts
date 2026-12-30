@@ -14,7 +14,7 @@ import { Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Busy } from '../../../src/workflow/busy/busy'
-import { readingUntrusted, withoutSignIns } from '../../../src/store/instance/config'
+import { Agents, readingUntrusted, withoutSignIns } from '../../../src/store/instance/config'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { git as althar, gitOutcome } from '../../../src/kit/git/git'
@@ -46,6 +46,7 @@ import { commandId, served, socketClient, windowClient } from '../../support/soc
 import {
   callTool,
   callToolAtOnce,
+  fakeAgents,
   fakeConnectors,
   HOST,
   hosted,
@@ -431,6 +432,46 @@ describe('reviewing someone else’s pull request', () => {
       )
       played(agent)
     }).pipe(Effect.provide(withQueries(github, ':memory:', undefined, agent)))
+  })
+
+  it.live('refuses a lead that can’t review before anything is made, so another can start it', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    // Codex as one added in Settings, which no reviewer runs on.
+    const agents = Layer.effect(
+      Agents,
+      Effect.map(Agents, ({ list }) =>
+        Agents.from(
+          list.map((entry) =>
+            entry.definition.id === 'codex' ? { ...entry, definition: { ...entry.definition, name: 'Example', noReader: true } } : entry,
+          ),
+        ),
+      ),
+    ).pipe(Layer.provide(fakeAgents()))
+    return Effect.gen(function* () {
+      const { projectId } = yield* project(at.working)
+      const reviews = yield* Reviews
+      const sql = yield* SqlClient.SqlClient
+      const asked = (agentId: string) =>
+        Effect.flatMap(Runtime.envelope('review.start', { agentId }), (envelope) =>
+          reviews.start({ envelope, projectId, pullRequest: '#1', lead: { agentId, model: null } }),
+        )
+      const refused = yield* Effect.flip(asked('codex'))
+      assert.include(
+        refused instanceof Error ? refused.message : String(refused),
+        'Example can’t review: agents added in Settings can’t yet.',
+      )
+      assert.lengthOf(yield* sql`SELECT id FROM tasks`, 0)
+      assert.lengthOf(yield* sql`SELECT id FROM folders WHERE access = 'read'`, 0)
+      const started = yield* asked('claude-code')
+      assert.isFalse(started.already)
+      const plans = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans`
+      assert.isFalse(plans.some(({ parameters }) => parameters.includes('"codex"')))
+    }).pipe(
+      Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agents })))),
+    )
   })
 
   it.live('takes the lead’s agent by its name as well as its id', () => {

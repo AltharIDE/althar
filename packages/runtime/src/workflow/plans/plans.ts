@@ -760,7 +760,7 @@ export class Plans extends Context.Service<
                   ...(before.preset === undefined ? {} : { preset: before.preset }),
                 })
               }
-              // Any agent Althar has may lead a review.
+              // Any agent Althar has that can review may lead one.
               if (parametersOf(yield* load(planId)).reads === true)
                 for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
               return yield* reshape(planId, changed, actorId, toward, worksIn !== undefined)

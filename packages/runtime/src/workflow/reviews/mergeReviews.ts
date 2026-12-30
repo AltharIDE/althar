@@ -640,14 +640,18 @@ export class MergeReviews extends Context.Service<
 
       /**
        * Who reviews, where the reviewer kept is on an agent that can't, which no later try would change: the plan's reviewer as it
-       * is now, where it can, else the best model free, as a limit hands a review on. Kept, and said in the task's thread.
+       * is now, where it can and its agent offers its model, else the best model free, as a limit hands a review on. Kept, and said in the task's thread.
        * Undefined where none can now: it stays owed, with what to do, and another is looked for at each try.
        */
       const insteadOf = (row: Row, was: Reviewer) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const plan = yield* reviewerOf(row.taskId)
-          const planned = plan !== undefined && (yield* canReview(plan.reviewer.agentId)) ? plan.reviewer : undefined
+          const could = plan !== undefined && (yield* canReview(plan.reviewer.agentId)) ? plan.reviewer : undefined
+          const offered = could === undefined ? undefined : yield* offeredAs(could.agentId, could.model)
+          // Its agent being asked this moment, the next listening turn reads whether it offers the model.
+          if (offered?.found === false && offered.probing) return undefined
+          const planned = offered?.found === true ? could : undefined
           const next =
             planned ??
             (yield* (yield* Limits).free({

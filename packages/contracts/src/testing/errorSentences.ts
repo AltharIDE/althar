@@ -795,6 +795,10 @@ const REVIEW: ReadonlyArray<PinnedSentence> = [
     said: 'Althar couldn’t fetch the pull request #12’s code (git fetch: could not read Username). Try again, or tell the person.',
   },
   {
+    code: { _tag: 'ReviewRefused', why: 'cannot_review', name: 'Example' },
+    said: 'Example can’t review: agents added in Settings can’t yet. Choose another, such as Claude Code or Codex.',
+  },
+  {
     code: { _tag: 'ReviewRefused', why: 'head_moved', name: 'pull request #12' },
     said: "The pull request #12's head moved while fetching it. Read the current change and start its review again.",
   },

@@ -207,8 +207,8 @@ Althar starts, and what the review brings back is kept on it then
 report read the same rule, whatever changes meanwhile.
 
 A review kept for an agent that can't review (one added in Settings) goes to
-the plan's reviewer as it is now, where that one can, else to the best model
-free to review, and the task's thread says so. Where none can, it stays owed,
+the plan's reviewer as it is now, where that one can and its model is still
+offered, else to the best model free to review, and the task's thread says so. Where none can, it stays owed,
 says what to do, and looks again at each try.
 
 What Merge now merges with commits not shipped is reviewed after the merge

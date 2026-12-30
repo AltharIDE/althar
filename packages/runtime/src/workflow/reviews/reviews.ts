@@ -492,7 +492,7 @@ export class Reviews extends Context.Service<
       lead: { readonly agentId: string; readonly model: string | null; readonly effort?: string | null | undefined },
       actorId: ActorId,
     ): Effect.Effect<boolean, unknown>
-    /** Refuses an agent Althar doesn't have: any it has may lead a review (the person's note of 11 Nov). */
+    /** Refuses an agent Althar doesn't have, or that can't review (`noReader`): any other may lead a review (the person's note of 11 Nov). */
     canLead(agentId: string): Effect.Effect<void, ReviewRefused>
     /** Changes a draft before it is posted: its verdict, summary, and which comments are kept or what they say. */
     change(
@@ -877,9 +877,14 @@ export class Reviews extends Context.Service<
 
       /**
        * Any agent Althar has leads a review, whatever its sandbox holds it to (the person's note of 11 Nov): what it
-       * publishes stays a draft the person posts, and its commands run in its OS sandbox.
+       * publishes stays a draft the person posts, and its commands run in its OS sandbox. Not one its session would refuse, as
+       * Althar's tools don't work for a role that only reads there (`noReader`).
        */
-      const canLead = (agentId: string) => Effect.asVoid(agents.get(agentId).pipe(Effect.mapError(() => refused({ why: 'no_agent' }))))
+      const canLead = (agentId: string) =>
+        Effect.gen(function* () {
+          const { definition } = yield* agents.get(agentId).pipe(Effect.mapError(() => refused({ why: 'no_agent' })))
+          if (definition.noReader === true) return yield* refused({ why: 'cannot_review', name: definition.name })
+        })
 
       /** Its lead, told to start. A stop during startup is reported separately from an agent failure. */
       const leadOn = (

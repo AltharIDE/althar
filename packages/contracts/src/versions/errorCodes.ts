@@ -767,7 +767,7 @@ export const ErrorCode = OpenUnion(
       said: Schema.optional(Schema.String),
     }),
     /**
-     * A review of a pull request not started or run: why, with the pull request by its name, its state, where it is
+     * A review of a pull request not started or run: why, with the pull request by its name (or the agent, `cannot_review`), its state, where it is
      * (`path`), the repositories on a connected host, and what its host or git said (`said`).
      */
     Schema.Struct({
@@ -787,6 +787,7 @@ export const ErrorCode = OpenUnion(
           'unfetched',
           'head_moved',
           'no_agent',
+          'cannot_review',
           'settled',
           'nothing_to_run',
           'copy_elsewhere',

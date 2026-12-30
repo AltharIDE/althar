@@ -921,6 +921,22 @@ describe('the review after a merge, at its edges', () => {
       yield* keep
       yield* tryAgain
       assert.deepInclude(yield* now, { agentId: 'codex', model: null, bringsBack: 'all' })
+      // The plan's agent can, but no longer offers its model: another free to, never a reviewer kept that couldn't start.
+      const [plan] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE task_id = ${task.taskId}`
+      const retired = JSON.parse(plan?.parameters ?? '{}') as { steps: Array<{ key: string; model: string | null }> }
+      for (const step of retired.steps) if (step.key === 'review') step.model = 'retired'
+      yield* until((yield* Models).catalog, (all) => all.every((agent) => !agent.probing))
+      yield* sql`UPDATE task_plans SET parameters = ${JSON.stringify(retired)} WHERE task_id = ${task.taskId}`
+      yield* keep
+      yield* tryAgain
+      const offering = yield* now
+      assert.notStrictEqual(offering.agentId, 'acp-example')
+      assert.isTrue(
+        (yield* (yield* Models).catalog)
+          .find((agent) => agent.agentId === offering.agentId)
+          ?.models.some((model) => model.id === offering.model),
+        JSON.stringify(offering),
+      )
       // Nor can the plan's: another agent free to review, never the one that can't nor the lead's own model.
       yield* sql`UPDATE task_plans SET parameters = replace(parameters, '"agentId":"codex"', '"agentId":"acp-example"') WHERE task_id = ${task.taskId}`
       yield* keep

@@ -133,17 +133,15 @@ const variablesIn = (value: unknown): unknown => {
 }
 
 /**
- * Which of the things its tool can do a call asks for, where its input says: a general tool's whole query, to the letter, with all
- * it is given beside it (its variables, which of its operations to run), or its method and path, and any other's `method` or
- * `action`. It tells apart two that the card says in the same words.
+ * Which of the things its tool can do a call asks for, where its input says: all a general tool is given, to the letter (a query
+ * with its variables and which of its operations to run, or a method and path with what it sends there), and any other's `method`
+ * or `action`. It tells apart two that the card says in the same words.
  */
 export const operationIn = (call: McpCall, rawInput: unknown): string | undefined => {
   const input = record(mcpArgumentsOf(rawInput))
   const method = stringOf(input, ['method', 'action', 'operation'])?.toLowerCase()
   if (!isGeneral(wordsInName(call.tool))) return method
-  const query = stringOf(input, ['query', 'mutation'])
-  if (query !== undefined) return canonical({ ...input, variables: variablesIn(input['variables']) })
-  return JSON.stringify([method, stringOf(input, ['path', 'endpoint', 'url'])])
+  return canonical({ ...input, ...(method === undefined ? {} : { method }), variables: variablesIn(input['variables']) })
 }
 
 /** The words in a field's name that say it holds what a deletion takes, or where that is. */

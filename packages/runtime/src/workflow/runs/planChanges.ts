@@ -394,11 +394,13 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       const wantedReview = input.steps.find((step) => step.key === 'review')
       const alike = (a: PlanStep, b: PlanStep) =>
         a.agentId === b.agentId && (a.model ?? null) === (b.model ?? null) && (a.effort ?? null) === (b.effort ?? null)
-      // Any agent Althar has may take a review's steps (Reviews.canLead).
+      // Any agent Althar has that can review may take a review's steps (Reviews.canLead).
       if (before.reads === true)
         for (const step of input.steps) {
-          if (step.skipped || agentsHere.list.some((entry) => entry.definition.id === step.agentId)) continue
-          return yield* ReviewRefused.of({ why: 'no_agent' })
+          if (step.skipped) continue
+          const definition = agentsHere.list.find((entry) => entry.definition.id === step.agentId)?.definition
+          if (definition === undefined) return yield* ReviewRefused.of({ why: 'no_agent' })
+          if (definition.noReader === true) return yield* ReviewRefused.of({ why: 'cannot_review', name: definition.name })
         }
       // Omitted model or effort keeps that part of the same agent's choice, as changeLead does below.
       const leadChanges =

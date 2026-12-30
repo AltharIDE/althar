@@ -271,6 +271,7 @@ describe('a call its agent named in more than one way', () => {
     const tool = (name: string, input: unknown) => ({ title: 'Call it', kind: 'other', input, meta: claude(`mcp__github__${name}`) })
     const command = (line: string) => ({ title: line, kind: 'execute', input: { command: line }, meta: claude('Bash') })
     const comment = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/issues/640/comments', body: 'Inert' })
+    const says = (more: object) => tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/issues/640/comments', ...more })
     const merge = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' })
     const mutates = (name: string, body = 'Inert') =>
       tool('graphql', { query: `mutation { ${name}(input: { body: "${body}" }) { clientMutationId } }` })
@@ -312,6 +313,10 @@ describe('a call its agent named in more than one way', () => {
       [posts(first), posts({ input: { ...first.input, body: 'Inert too' } })],
       [posts(first, { operationName: 'One' }), posts(first, { operationName: 'Two' })],
       [comment, answer],
+      // One place to post, sent other words, by whatever name its server gives them.
+      [comment, says({ body: 'Inert too' })],
+      [says({ body: { body: 'Inert' } }), says({ body: { body: 'Inert too' } })],
+      [says({ fields: { body: 'Inert' } }), says({ fields: { body: 'Inert too' } })],
       [review('create'), review('submit_pending')],
       [tool('merge_pull_request', { pull_number: 635 }), tool('create_release', {})],
       [tool('add_issue_comment', {}), command('git push --force origin main')],
@@ -352,6 +357,8 @@ describe('a call its agent named in more than one way', () => {
     // The same variables, in another order or as text, are the same post.
     for (const same of [{ input: { body: 'Inert', subjectId: 'one' } }, JSON.stringify(first)])
       assert.isDefined(cardSaid('meta', [posts(first), posts(same), notes({}), {}]))
+    // As is one method, however it is cased.
+    assert.isDefined(cardSaid('meta', [comment, says({ method: 'post', body: 'Inert' }), notes({}), {}]))
     // Written as it streams, before anything is asked, it is one.
     assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
     // Another thing to delete, in a message that names no tool, may be the deletion's, by whatever name it is given.
