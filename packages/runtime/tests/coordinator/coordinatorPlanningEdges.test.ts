@@ -183,9 +183,11 @@ describe('coordinator planning at the task boundary', () => {
           const events = yield* sql<{ type: string; payload: string }>`
             SELECT e.type, e.payload FROM record_events e JOIN task_plans p ON p.id = e.aggregate_id
             WHERE p.task_id = ${taskId} ORDER BY e.sequence LIMIT 2`
-          const [plan] = yield* sql<{ parameters: string; startsAt: string; proposedAt: string }>`
-            SELECT parameters, starts_at, proposed_at FROM task_plans WHERE task_id = ${taskId}`
-          return { said, events, parameters: JSON.parse(plan?.parameters ?? '{}'), atOnce: plan?.startsAt === plan?.proposedAt }
+          const [plan] = yield* sql<{ parameters: string; proposedAt: string }>`
+            SELECT parameters, proposed_at FROM task_plans WHERE task_id = ${taskId}`
+          // When it starts, as it was proposed: one that starts at once may have started by now, and says no time.
+          const { startsAt } = JSON.parse(events[0]?.payload ?? '{}') as { startsAt?: string }
+          return { said, events, parameters: JSON.parse(plan?.parameters ?? '{}'), atOnce: startsAt === plan?.proposedAt }
         })
       const prototype = yield* planned('Sketch it', 'sketch-it', 'prototype')
       assert.include(prototype.said, 'as a small change:  As Prototype.')
