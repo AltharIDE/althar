@@ -50,11 +50,14 @@ export const onAccountsThere = (
   answer: Carried,
   there: ReadonlySet<string>,
 ): { readonly info: StuckInfo; readonly answer: Carried } => {
-  const gone = (one: { readonly accountId?: string }) => one.accountId !== undefined && !there.has(one.accountId)
-  const without = <A extends { readonly accountId?: string }>({ accountId: _, ...rest }: A) => rest
+  const gone = (accountId: string | undefined) => accountId !== undefined && !there.has(accountId)
+  const without = <A extends { readonly accountId?: string | undefined }>(picked: A) => {
+    const { accountId: _account, ...rest } = picked
+    return rest
+  }
   return {
-    info: info.picked !== undefined && gone(info.picked) ? { ...info, picked: without(info.picked) } : info,
-    answer: answer.kind === 'retry' && gone(answer) ? without(answer) : answer,
+    info: info.picked !== undefined && gone(info.picked.accountId) ? { ...info, picked: without(info.picked) } : info,
+    answer: answer.kind === 'retry' && gone(answer.accountId) ? without(answer) : answer,
   }
 }
 
