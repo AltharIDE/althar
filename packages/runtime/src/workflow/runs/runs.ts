@@ -93,6 +93,7 @@ import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
 import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
+import { stepOwes } from '../changes/stepPublishing'
 import { Sessions } from '../../sessions/sessions'
 import { type GiveUp, watchStalls } from '../../sessions/stalls/stalls'
 import { diagnose, sessionLogs } from '../../agents/installs/startCause'
@@ -715,10 +716,21 @@ export class Runs extends Context.Service<
       const result = (run: Pick<RunRow, 'projectId' | 'threadId'>, content: Readonly<Record<string, unknown>>, id?: string) =>
         addItem({ projectId: run.projectId, threadId: run.threadId }, 'step_result', content, id === undefined ? {} : { id })
 
+      /**
+       * Holds for Ship what was committed since a run's publishing stopped, as the run ends with no publishing: once it has, no
+       * turn from before counts as the person's, and Althar's own push would take it. Only such a run asks for the task's lock,
+       * which what ends another may hold.
+       */
+      const holdPastStep = (run: Pick<RunRow, 'runId' | 'taskId'>) =>
+        Effect.gen(function* () {
+          if (yield* stepOwes(run.taskId)) yield* changes.exclusive(run.taskId, changes.holdPastStep(run.taskId, run.runId))
+        })
+
       /** The run is over: the task is ready for the person, or stopped. */
       const finish = (run: RunRow, state: 'succeeded' | 'failed' | 'cancelled') =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
+          yield* holdPastStep(run)
           yield* sql.withTransaction(ends(run, state))
           yield* rest(run.taskId)
           yield* touchCard(run.taskId)
@@ -940,6 +952,12 @@ export class Runs extends Context.Service<
           }),
         )
 
+      /** Keeps what a run was to send before the person is asked, where its publishing stopped before it could: they are asked all the same. */
+      const keepSends = (run: RunRow) =>
+        changes
+          .keepSends(run.taskId, run.runId)
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep what a run was to send', cause)))
+
       /**
        * The work is done: the task's ending, if its plan has one, then the
        * run is over and the task ready. Pushing and opening its pull request
@@ -959,6 +977,7 @@ export class Runs extends Context.Service<
                 SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
                 WHERE n.execution_id = ${run.executionId} AND n.node_key = 'publish' AND a.state IN ('admitted', 'running')
                 ORDER BY a.admitted_at DESC, a.rowid DESC LIMIT 1`
+              yield* keepSends(run)
               yield* stuck(run, left ?? null, {
                 step: 'publish',
                 why: 'failed_to_start',
@@ -1102,6 +1121,7 @@ export class Runs extends Context.Service<
               error.value instanceof PushRefused &&
               error.value.signIn !== undefined &&
               (error.value.why === 'forbidden' || error.value.why === 'denied')
+            yield* keepSends(run)
             return yield* stuck(
               run,
               { id: attemptId },
@@ -3238,6 +3258,7 @@ export class Runs extends Context.Service<
         externalEvery,
         externalInstructions,
         finish,
+        holdPastStep,
         going,
         holdsChanged,
         instance,

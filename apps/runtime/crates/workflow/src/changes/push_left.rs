@@ -18,6 +18,7 @@ use super::ahead::{Ahead, Standing};
 use super::hands::Looked;
 use super::heard::{Heard, hear, line, show, thread_of};
 use super::holding::kept_open;
+use super::plan_ending::step_owes;
 use super::publishing::After;
 use super::pushed::sent_to;
 use super::reaching::{Pushing, on_worker};
@@ -101,6 +102,8 @@ impl Listening {
             // Stepped back into prototyping: its pull request stays as it is, whatever its lead commits.
             let waits = kept_open(connection, &task)?
                 || is_publishing(connection, &task)?
+                // A run stopped or stuck as it published sends what it was to itself, and what came since is held.
+                || step_owes(connection, &task)?
                 || is_under_way(connection, &task, None)?
                 || on_worker(connection, &task)?;
             let links = links_of(connection, &task)?.into_iter();

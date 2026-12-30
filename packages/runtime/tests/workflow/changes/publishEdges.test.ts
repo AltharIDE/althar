@@ -240,6 +240,34 @@ describe('opening a task’s pull request', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('whose end stopped before it could publish sends what its step was to when tried again, and holds what came since', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER no_publish BEFORE INSERT ON node_attempts
+        WHEN (SELECT node_key FROM nodes WHERE id = NEW.node_id) = 'publish' BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      const task = yield* publishing(working)
+      const call = yield* stuckCall(task.taskId)
+      yield* sql`DROP TRIGGER no_publish`
+      yield* leadRests(task.threadId)
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
+      const { path, branch } = folder ?? assert.fail('no worktree')
+      const step = git(path, 'log', '-1', '--format=%s')
+      writeFileSync(join(path, 'slider.txt'), 'Slider\n')
+      git(path, 'add', '-A')
+      git(path, 'commit', '-q', '-m', 'Slider')
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+        attentionId: call.id,
+        answer: { kind: 'retry', agentId: 'codex' },
+      })
+      assert.lengthOf(github.changes, 1)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', branch), step)
+      assert.lengthOf(yield* sql`SELECT id FROM folders WHERE task_id = ${task.taskId} AND held_at IS NOT NULL`, 1)
+      assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'succeeded' }])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('tried again once its lead wrote the branch again, sends it as it is now', () => {
     const { working, bare, github } = onGitHub()
     github.failNext('openChange', 'rejected', undefined, 422)

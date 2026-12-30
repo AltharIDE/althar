@@ -64,6 +64,7 @@ import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
 import { type Brought, fromWorker } from '../../workspace/workers/workerPush'
+import { stepOwes } from './stepPublishing'
 
 export interface ChangeShippingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -1588,6 +1589,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // Stepped back into prototyping: its pull request stays as it is, whatever its lead commits.
       if (yield* keptOpenOf(taskId)) return
       if ((yield* publishing(taskId)) || (yield* roundUnderWay(taskId))) return
+      // Nor while a run stopped or stuck as it published has yet to: what it was to send is the run's, and what came since is held.
+      if (yield* stepOwes(taskId)) return
       if ((yield* leadInTurn(taskId)) !== false) return
       // What the person committed by hand meanwhile is held first: Althar's own push would carry it up.
       const looked = yield* holdHands(taskId)
