@@ -903,6 +903,7 @@ impl<H: Host> Driver<'_, H> {
             modifiers: self.modifiers,
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
+            felt: None,
         })))?;
         self.moved = true;
         self.settle_input()

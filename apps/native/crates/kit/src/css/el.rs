@@ -8792,6 +8792,7 @@ mod tests {
                 modifiers: Modifiers::none(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
                 source: gpui_kit::ScrollSource::Pointer,
+                felt: None,
             });
             frame(cx);
         };
@@ -8828,6 +8829,7 @@ mod tests {
             modifiers: Modifiers::none(),
             touch_phase: gpui_kit::TouchPhase::Moved,
             source: gpui_kit::ScrollSource::Pointer,
+            felt: None,
         });
         frame(cx);
         frame(cx);
@@ -8860,6 +8862,7 @@ mod tests {
                 modifiers: Modifiers::none(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
                 source: gpui_kit::ScrollSource::Pointer,
+                felt: None,
             });
             frame(cx);
             frame(cx);
@@ -8905,6 +8908,7 @@ mod tests {
                 modifiers: Modifiers::none(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
                 source: gpui_kit::ScrollSource::Pointer,
+                felt: None,
             });
             frame(cx);
             frame(cx);
