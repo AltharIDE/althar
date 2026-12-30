@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, MergeRules, RequiredChecks};
-use althar_connectors::testing::{FakeCheck, FakeFailure};
+use althar_connectors::testing::{FakeCheck, FakeFailure, FakeServiceOptions};
 use althar_kit::errors::ShipRefusal;
 use althar_rt_workflow::changes::ship::MergeHow;
 use althar_rt_workflow::failed::Failed;
@@ -19,12 +19,18 @@ use crate::waiting::git;
 
 const LINES: &str =
     "SELECT content ->> '$.title' FROM thread_items WHERE kind = 'notice' ORDER BY sequence";
-const WAITS: &str = "PR #2 merges once test passes, as main requires.";
-const NOT_NOW: &str = "Not merged: the Ship goes as far as ready for review now.";
+pub const WAITS: &str = "PR #2 merges once test passes, as main requires.";
+pub const NOT_NOW: &str = "Not merged: the Ship goes as far as ready for review now.";
 
 /// One whose pull request, #2, is open and requires `test`, with a commit that waits.
-async fn requires() -> Ready {
+pub async fn requires() -> Ready {
+    requires_on(|_| {}).await
+}
+
+/// One whose host is said more of.
+pub async fn requires_on(says: impl FnOnce(&mut FakeServiceOptions)) -> Ready {
     let on = Ready::hosted(|options| {
+        says(options);
         options.rules_of = Some(Arc::new(|_| MergeRules {
             required_checks: RequiredChecks::Named(vec!["test".to_owned()]),
             needs: Vec::new(),
@@ -39,16 +45,16 @@ async fn requires() -> Ready {
 }
 
 impl Ready {
-    fn lines(&self) -> Vec<String> {
+    pub fn lines(&self) -> Vec<String> {
         self.stage.column(LINES)
     }
 
     /// So long that the Ship looks at what it waits for again.
-    async fn waits(&self) {
+    pub async fn waits(&self) {
         self.stage.later(31).await;
     }
 
-    async fn reroutes(&self, far: &str) -> Result<(), Failed> {
+    pub async fn reroutes(&self, far: &str) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         let routed = changes
             .route_ship(person(), TASK.to_owned(), route(far).unwrap())
@@ -67,7 +73,7 @@ impl Ready {
         merged
     }
 
-    fn times(&self) -> usize {
+    pub fn times(&self) -> usize {
         self.stage.merges().len()
     }
 }

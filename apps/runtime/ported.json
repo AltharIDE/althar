@@ -1943,9 +1943,14 @@
       "owed": "What a thread shows of it, brought up from what is kept, is held by apps/runtime/compare/threads.test.ts, and read with its reports in one transaction, so none comes between; its edits through report_step come with reporting (R3)."
     },
     "packages/runtime/tests/workflow/runs/shipRoute.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
+      "rust": [
+        "apps/runtime/crates/read/src/thread/vectors.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_far.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_refused.rs"
+      ],
       "vectors": ["apps/runtime/crates/read/tests/vectors/shipRoutes.json"],
-      "owed": "The route a thread offers and the stop a Ship is at are held; shipping comes with it (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts"],
+      "owed": "A route changed as a review reads, and ship_task's own, come with sessions and agents' tools (R4)."
     },
     "packages/runtime/tests/connections/codeHosts/credit.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],

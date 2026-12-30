@@ -24,6 +24,7 @@ mod pushing;
 mod settling;
 mod shipping;
 mod shipping_far;
+mod shipping_refused;
 mod stage;
 mod turns;
 mod waiting;
