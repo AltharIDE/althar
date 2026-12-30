@@ -8,8 +8,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt as _;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use rustix::fs::{Mode, OFlags};
@@ -24,7 +25,11 @@ use tokio::net::unix::pipe::{Receiver, Sender};
 use tokio::process::Child;
 
 use super::{Exit, Screen, Shell, Starts, Terminal};
-use crate::machine::os::unix::{lead_terminal, program_of, signal_process};
+use crate::machine::os::unix::{lead_terminal, program_of, signal_group, signal_process};
+use crate::machine::reader::is_left_in;
+
+/// How often what ran in front is looked for, once its shell has ended.
+const LOOKS_EVERY: Duration = Duration::from_millis(20);
 
 fn size(cols: u16, rows: u16) -> Winsize {
     Winsize {
@@ -97,12 +102,19 @@ pub(super) fn open(starts: &Starts) -> io::Result<Terminal> {
     // Its own ends of the terminal go with the command, so nothing but the shell holds them.
     let child = tokio::process::Command::from(command).spawn()?;
     let pid = child.id().unwrap_or_default();
+    let ours = Arc::new(ours);
+    let shell = Leader {
+        child,
+        pid,
+        terminal: Arc::downgrade(&ours),
+        front: None,
+    };
     Ok(Terminal {
         pid,
         output: Box::new(Printed(output)),
         input: Box::new(input),
-        screen: Box::new(Front(Arc::new(ours))),
-        shell: Box::new(Leader(child)),
+        screen: Box::new(Front(ours)),
+        shell: Box::new(shell),
     })
 }
 
@@ -131,17 +143,37 @@ impl Screen for Front {
     }
 
     fn front(&self) -> Option<String> {
-        let group = tcgetpgrp(&self.0).ok()?;
-        program_of(group.as_raw_nonzero().get().unsigned_abs())
+        program_of(group_in_front(&self.0)?)
     }
 }
 
-struct Leader(Child);
+/// The process group in front of a terminal, by the pid that leads it.
+fn group_in_front(terminal: impl AsFd) -> Option<u32> {
+    let group = tcgetpgrp(terminal).ok()?;
+    Some(group.as_raw_nonzero().get().unsigned_abs())
+}
+
+/// The shell, which leads the terminal's session.
+struct Leader {
+    child: Child,
+    pid: u32,
+    /// Its terminal, for as long as it is held: never what holds it open.
+    terminal: Weak<OwnedFd>,
+    /// The group in front as it was asked to go.
+    front: Option<u32>,
+}
+
+impl Leader {
+    /// The group that was in front, while any of it still runs in this shell's session: never another's that took its number.
+    fn left(&self) -> Option<u32> {
+        self.front.filter(|&group| is_left_in(group, self.pid))
+    }
+}
 
 impl Shell for Leader {
     fn ended(&mut self) -> BoxFuture<'_, Exit> {
         Box::pin(async {
-            let Ok(status) = self.0.wait().await else {
+            let Ok(status) = self.child.wait().await else {
                 return Exit {
                     code: 1,
                     signalled: false,
@@ -155,13 +187,26 @@ impl Shell for Leader {
     }
 
     fn hang_up(&mut self) {
+        self.front = self.terminal.upgrade().and_then(group_in_front);
         // Only while it is still Althar's own child to wait for, so never another that took its pid.
-        if let Some(pid) = self.0.id() {
+        if let Some(pid) = self.child.id() {
             signal_process(pid, libc::SIGHUP);
         }
     }
 
+    fn gone(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            self.ended().await;
+            while self.left().is_some() {
+                tokio::time::sleep(LOOKS_EVERY).await;
+            }
+        })
+    }
+
     fn kill(&mut self) {
-        let _ = self.0.start_kill();
+        if let Some(group) = self.left() {
+            signal_group(group, libc::SIGKILL);
+        }
+        let _ = self.child.start_kill();
     }
 }

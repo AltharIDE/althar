@@ -118,6 +118,9 @@ enum HostAct {
         why: LeftQueue,
     },
     Queues {},
+    Requires {
+        checks: Vec<String>,
+    },
     Fail {
         method: String,
         reason: Reason,
@@ -216,6 +219,7 @@ impl FakeService {
             HostAct::Enqueue { number } => self.enqueue_by_hand(number),
             HostAct::Dequeue { number, why } => self.dequeue(number, why),
             HostAct::Queues {} => self.merge_queue(),
+            HostAct::Requires { checks } => self.requires(checks),
             HostAct::Fail {
                 method,
                 reason,

@@ -49,6 +49,12 @@ pub(super) fn started_at(pid: u32) -> Option<String> {
     Some(iso_of_millis(millis))
 }
 
+/// Every process there is now, by pid.
+pub(super) fn pids() -> Vec<u32> {
+    let pids = all_pids().unwrap_or_default().into_iter();
+    pids.filter_map(|pid| u32::try_from(pid).ok()).collect()
+}
+
 fn all_pids() -> Option<Vec<libc::pid_t>> {
     // SAFETY: with no buffer, proc_listallpids only says how many pids there are.
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };

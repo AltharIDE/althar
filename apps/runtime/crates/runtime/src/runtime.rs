@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
@@ -15,11 +16,13 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
+use althar_rt_api::errors::change_said;
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
+use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
@@ -371,8 +374,18 @@ impl Runtime {
             scope: scope.child(),
         })
         .await;
+        let terminals = Terminals::begin(terminals::Parts {
+            places: Arc::new(launches.clone()),
+            opens: Arc::new(Computers),
+            env: Variables::of_this_process(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let going: Arc<dyn Going> = Arc::new(AllGo {
-            launches: LaunchesGo(launches.clone()),
+            launches: LaunchesGo {
+                launches: launches.clone(),
+                terminals: terminals.clone(),
+            },
             sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
         });
         let local = Arc::new(Local::new(local::Parts {
@@ -442,6 +455,7 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+            says: Arc::new(change_said),
         });
         changes.reconcile().await;
         changes.begin();
@@ -461,8 +475,9 @@ impl Runtime {
             after_open: after_open.clone(),
         });
         merge_line.begin();
-        // No runtime here carries a Ship's steps on yet: one that would go on is left for one that does.
+        // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
         mend_stranded_ships(&ledger, &launch.instance, false).await;
+        changes.carry_ships_on(launch.after_crash);
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;
@@ -483,6 +498,7 @@ impl Runtime {
             folders,
             going,
             launches,
+            terminals,
             previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
             after_open,

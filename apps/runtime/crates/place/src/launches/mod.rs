@@ -19,6 +19,8 @@ pub mod run_process;
 mod running;
 mod runs;
 mod starting;
+pub mod terminals;
+mod told;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -133,7 +135,7 @@ impl Launches {
     /// The runs of a runtime that starts: none yet. What an earlier one left is closed: its runs' cards, before anyone is
     /// answered, and the copies of branches they ran from, once the window has shown.
     pub async fn begin(parts: Parts) -> Self {
-        let runs = Arc::new(Runs::new());
+        let runs = Arc::new(Runs::default());
         let this = Self(Arc::new(Inner {
             parts,
             runs,

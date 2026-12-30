@@ -39,7 +39,14 @@ type Meanwhile = Box<dyn FnOnce() + Send>;
 
 impl Ready {
     pub async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::hosted(|_| {}).await
+    }
+
+    /// One whose host is said more of.
+    pub async fn hosted(says: impl FnOnce(&mut FakeServiceOptions)) -> Self {
+        // By its real path, as git says where a checkout is: a computer's own folder for these may be a link, or shortened.
+        let real = althar_kit::files::real_path(&std::env::temp_dir()).unwrap();
+        let root = tempfile::tempdir_in(real).unwrap();
         let (remote, work) = (root.path().join("remote.git"), root.path().join("work"));
         std::fs::create_dir(&work).unwrap();
         git(
@@ -58,7 +65,7 @@ impl Ready {
         let hosted = root.path().to_owned();
         let meanwhile: Arc<Mutex<Option<Meanwhile>>> = Arc::default();
         let next = meanwhile.clone();
-        let stage = Stage::on(FakeServiceOptions {
+        let mut options = FakeServiceOptions {
             push_url: Some(Arc::new(move |path| {
                 let kept = match (path[0].as_str(), path[1].as_str()) {
                     ("meridian", "api") => "remote.git",
@@ -80,8 +87,9 @@ impl Ready {
                 Box::pin(std::future::ready(()))
             })),
             ..FakeServiceOptions::of(Product::GitHub)
-        })
-        .await;
+        };
+        says(&mut options);
+        let stage = Stage::on(options).await;
         let path = work.to_str().unwrap();
         in_repository(&stage, path);
         stage.run(&format!(

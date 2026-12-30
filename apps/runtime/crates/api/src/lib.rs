@@ -39,6 +39,7 @@ mod settings;
 mod skills;
 mod task_folders;
 mod tasks;
+mod terminals;
 mod threads;
 mod tool_words;
 mod tools;
@@ -56,6 +57,7 @@ use althar_rt_place::connections::Connections;
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::Going;
 use althar_rt_place::launches::Launches;
+use althar_rt_place::launches::terminals::Terminals;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
@@ -148,6 +150,8 @@ pub struct Services {
     pub going: Arc<dyn Going>,
     /// What the person runs of their projects, as it goes on.
     pub launches: Launches,
+    /// The person's own terminals.
+    pub terminals: Terminals,
     /// The connections windows keep open to what runs on workers serve.
     pub previews: PreviewSockets,
     /// What is fetched from the repositories' hosts, and what there is there to run.

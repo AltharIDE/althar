@@ -8,6 +8,7 @@ import { Clock, Context, Effect, Exit, Layer, Option, Queue, Scope, Stream } fro
 import { Background } from '../../kit/background/background'
 import { RuntimeConfig } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
+import { withFolder } from '../worktrees/bringBack'
 import { Launches } from './launches'
 import { programsIn } from './shellsPrograms'
 import { Live } from '../../store/instance/live'
@@ -437,16 +438,26 @@ export class Terminals extends Context.Service<
         Effect.gen(function* () {
           const there = terminals.get(input.id)
           if (there !== undefined) return shown(there)
-          const {
-            path: folder,
-            where,
-            worker,
-            env,
-          } = yield* launches.terminalFolder({
+          const find = launches.terminalFolder({
             projectId: input.projectId,
             taskId: input.taskId,
             ...(input.launchId === undefined ? {} : { launchId: input.launchId }),
           })
+          const place = yield* find
+          if (input.taskId === null || place.worker !== undefined) return yield* openAt(input, place)
+          // Its folder can't go between being found and the shell being among those that close with it; one gone since is found
+          // again. On a worker nothing is held: it opens there in minutes, which its lead's start would wait for.
+          return yield* withFolder(
+            input.taskId,
+            Effect.suspend(() => (existsSync(place.path) ? openAt(input, place) : Effect.flatMap(find, (now) => openAt(input, now)))),
+          )
+        })
+
+      const openAt = (
+        input: Parameters<Terminals['Service']['open']>[0],
+        { path: folder, where, worker, env }: Effect.Success<ReturnType<Launches['Service']['terminalFolder']>>,
+      ) =>
+        Effect.gen(function* () {
           // Opened twice at once: the first one stands.
           const raced = terminals.get(input.id)
           if (raced !== undefined) return shown(raced)

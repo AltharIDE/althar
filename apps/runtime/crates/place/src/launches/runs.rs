@@ -4,9 +4,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::watch;
-
 use super::launch::{Launch, ShownLaunch, locked};
+use super::told::{Since, Told};
 
 /// How many runs that left the list are kept, for what they printed.
 const KEPT_AFTER: usize = 24;
@@ -17,42 +16,31 @@ struct Held {
     left_behind: VecDeque<Arc<Launch>>,
     /// Tasks something is starting to run from, by how many: their folders stay while it does (ADR-056).
     starting_from: HashMap<String, usize>,
-    /// By project, the last change of its runs, by its number among all their changes.
-    changed: HashMap<String, u64>,
 }
 
 /// The runs there are, and who is told of them.
+#[derive(Default)]
 pub(super) struct Runs {
     held: Mutex<Held>,
-    /// How many times a project's runs changed.
-    changes: watch::Sender<u64>,
+    told: Arc<Told>,
 }
 
-/// The projects' runs as they change, for one who watches: each project's whole, as they are when they are taken, so one
-/// who takes them slowly is told of each once, and nothing waits for them meanwhile.
+/// The projects' runs as they change, for one who watches.
 pub struct Changes {
     runs: Arc<Runs>,
-    changed: watch::Receiver<u64>,
-    seen: u64,
+    since: Since,
 }
 
 impl Changes {
-    /// The projects whose runs changed since it was last asked, what changed longest ago first, once there are any. None
-    /// where the runtime is gone.
-    pub async fn next(&mut self) -> Option<Vec<(String, Vec<ShownLaunch>)>> {
-        let seen = self.seen;
-        self.seen = *self.changed.wait_for(|now| *now > seen).await.ok()?;
-        let mut projects: Vec<(u64, String)> = {
-            let held = locked(&self.runs.held);
-            let since = held.changed.iter().filter(|(_, at)| **at > seen);
-            since.map(|(id, at)| (*at, id.clone())).collect()
-        };
-        projects.sort();
-        let shown = projects.into_iter().map(|(_, project)| {
+    /// The projects whose runs changed since it was last asked, each with all its runs now, what changed longest ago first,
+    /// once there are any.
+    pub async fn next(&mut self) -> Vec<(String, Vec<ShownLaunch>)> {
+        let changed = self.since.next().await.into_iter();
+        let shown = changed.map(|project| {
             let runs = self.runs.of_project(&project);
             (project, runs)
         });
-        Some(shown.collect())
+        shown.collect()
     }
 }
 
@@ -75,21 +63,11 @@ impl Drop for StartingFrom {
 }
 
 impl Runs {
-    pub fn new() -> Self {
-        Self {
-            held: Mutex::default(),
-            changes: watch::Sender::new(0),
-        }
-    }
-
     /// Their changes from now on.
     pub fn watch(self: &Arc<Self>) -> Changes {
-        let changed = self.changes.subscribe();
-        let seen = *changed.borrow();
         Changes {
             runs: self.clone(),
-            changed,
-            seen,
+            since: self.told.watch(),
         }
     }
 
@@ -141,11 +119,7 @@ impl Runs {
 
     /// Tells who watches what the project runs now.
     pub fn tell(&self, project_id: &str) {
-        self.changes.send_modify(|changes| {
-            *changes += 1;
-            let mut held = locked(&self.held);
-            held.changed.insert(project_id.to_owned(), *changes);
-        });
+        self.told.tell(project_id);
     }
 
     /// Marks a task as being started from, until what this gives is let go of.

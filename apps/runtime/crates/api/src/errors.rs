@@ -162,6 +162,10 @@ fn code_words(code: &Code) -> Option<String> {
         Code::CommandIdReused => general.command_id_reused,
         Code::NothingToClear => general.nothing_to_clear,
         Code::NoRoom { free, needed } => return Some(general.no_room(*free, *needed)),
+        Code::NotFound {
+            what: Some(Gone::Terminal),
+            name: Some(id),
+        } => return Some(errors.general.gone_own_way.terminal(id)),
         Code::DocumentRefused { why } => {
             let table = &errors.project.document_refused;
             match why {
@@ -494,6 +498,14 @@ pub fn change_failed(tag: &'static str) -> impl Fn(Failed) -> Failure {
         Failed::Refused(words) => ApiError::new("ToolRefused", words).into(),
         Failed::Unstarted(words) => ApiError::new("SessionFailed", &words).into(),
         Failed::Act(error) => act_failed(tag)(error),
+    }
+}
+
+/// What went wrong with a change, in the words a call refused for it says: for a line in its task's thread.
+pub fn change_said(failed: Failed) -> String {
+    match change_failed("Ship")(failed) {
+        Failure::Fail(error) => error.message.clone(),
+        _ => UNSAID.to_owned(),
     }
 }
 

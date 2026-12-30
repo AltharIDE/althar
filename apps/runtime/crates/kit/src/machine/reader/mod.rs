@@ -71,6 +71,17 @@ pub(crate) fn named_processes() -> Option<Vec<super::terminal::Named>> {
     named
 }
 
+/// Whether any process of the group `group` still runs in the session `session` leads, or led: one that has exited doesn't,
+/// nor does a group of that number in another session.
+#[cfg(unix)]
+pub(crate) fn is_left_in(group: u32, session: u32) -> bool {
+    use super::os::unix::{group_alive, is_of, process_alive};
+
+    // Asked first, as the rest looks at every process.
+    let is_left = |pid: u32| is_of(pid, group, session) && process_alive(pid);
+    group_alive(group) && platform::pids().into_iter().any(is_left)
+}
+
 /// When the system says process `pid` started, as the TypeScript writes it (see the module); none where it can't
 /// say, as for a process that has gone. On a Mac only for this user's processes, which every process Althar starts is.
 pub fn started_at(pid: u32) -> Option<String> {

@@ -13,6 +13,7 @@ use althar_rt_place::code_hosts::pull_request_words::Issue;
 use althar_rt_place::policy::conventions::{TitleIssue, conventions_at, rule_of, title_for};
 use althar_rt_place::policy::names::NameKind;
 use althar_rt_store::cards::touch_card;
+use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::search_rows::index_task;
 use althar_rt_store::{ActError, ReadError};
@@ -412,7 +413,7 @@ impl Listening {
             body: self.body_for(row, describing).await?,
             source: row.branch.clone(),
             target: going.target.clone(),
-            draft: host.capabilities().drafts,
+            draft: of.end == TaskEnd::Draft && host.capabilities().drafts,
             from: going.from().cloned(),
         })
     }

@@ -44,7 +44,7 @@ fn chosen(kept: Vec<Kept>, places: Vec<places::Place>) -> Option<Chosen> {
 }
 
 /// A task's worker, where its plan puts it on one.
-fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+pub(super) fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE state = 'accepted' AND task_id = ?1
       ORDER BY decided_at DESC, rowid DESC LIMIT 1";
     let worker: Option<Option<String>> = first(connection, plan, [task_id], |row| row.get(0))?;
@@ -219,7 +219,10 @@ impl Launches {
         .await
     }
 
-    async fn title_of(&self, task_id: Option<String>) -> Result<Option<String>, ReadError> {
+    pub(super) async fn title_of(
+        &self,
+        task_id: Option<String>,
+    ) -> Result<Option<String>, ReadError> {
         let Some(task_id) = task_id else {
             return Ok(None);
         };

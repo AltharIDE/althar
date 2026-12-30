@@ -44,7 +44,8 @@ pub fn shown_of(recorded: &Recorded) -> String {
 /// How a line runs in the person's login shell, interactive, so it reads what puts their tools on their PATH (Homebrew's,
 /// Bun's, nvm's) as a terminal would, with nothing to read from the person, and what it writes to stderr in the same stream
 /// as the rest. The line runs in a subshell of its own, so an `exit` in it ends only that, and a login shell doesn't say
-/// "logout". A shell that isn't a POSIX one, such as fish, gives way to zsh on a Mac, else sh. On Windows, cmd.
+/// "logout". Its jobs aren't controlled: a bash as old as a Mac's own does so of an interactive one even with no terminal, and
+/// puts the line in a process group of its own, which stopping the shell's wouldn't reach. A shell that isn't a POSIX one, such as fish, gives way to zsh on a Mac, else sh. On Windows, cmd.
 pub fn shell_for(line: &str, platform: Platform, shell: Option<&str>) -> LaunchSpec {
     if platform == Platform::Windows {
         let quoted = format!("\"({line}) 2>&1\"");
@@ -62,7 +63,7 @@ pub fn shell_for(line: &str, platform: Platform, shell: Option<&str>) -> LaunchS
     } else {
         "/bin/sh"
     };
-    let line = format!("exec 2>&1\n(\n{line}\n)");
+    let line = format!("exec 2>&1\nset +m\n(\n{line}\n)");
     LaunchSpec::new(own.unwrap_or(usual), ["-i", "-l", "-c", &line])
 }
 
