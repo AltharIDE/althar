@@ -320,7 +320,11 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
 
   // Each overlay, menu, dialog, panel and change of place, as answersOf.ts names them: what each frame of the whole of it costs.
   if (only.includes('motions') && inside) {
-    const press = (name: RegExp) => () => click(name)
+    // Where it is was asked of the tree, after which the native app draws whole pages for a while: that is waited out.
+    const press = (name: RegExp) => async () => {
+      const one = await found(name)
+      return act(`click ${one.x} ${one.y}`)
+    }
     /** One whose part isn't on show at this size is said and left out: the rest are measured all the same. */
     const swept = async (what: string, acts: Parameters<typeof moved>[1]) => {
       try {
