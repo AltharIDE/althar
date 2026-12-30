@@ -143,11 +143,11 @@ impl Listening {
         if let Some(files) = own.settled(git, path).await? {
             return Err(conflicts(files));
         }
-        let to = At::of(&task.project_id, &task.thread_id);
-        let who = self.committer_in(path, &to).await?;
         let made = match &own.commits[..] {
             [] => pull.tip.clone(),
             own => {
+                let to = At::of(&task.project_id, &task.thread_id);
+                let who = self.committer_in(path, &to).await?;
                 let picking = self.picked_aside((&row.folder_id, path), &pull.tip, own, &who);
                 match picking.await? {
                     Made::At(made) => made,
