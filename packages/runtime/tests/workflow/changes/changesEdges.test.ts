@@ -316,6 +316,36 @@ describe('keeping a task’s changes together', () => {
 })
 
 describe('dropping one of a task’s changes', () => {
+  it.live('carries a change’s own commits alone, not main’s it merged in, and none where a merge was settled by hand', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Lane colours' })
+      yield* callTool(task.lead, 'start_change', { name: 'Docs' })
+      const colours = yield* changeOf(task.taskId, 'Lane colours')
+      const docs = yield* changeOf(task.taskId, 'Docs')
+      commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
+      git(working, 'switch', '-q', 'main')
+      commit(working, 'main.txt', 'main went on', 'Main went on')
+      git(docs.path, ...as, 'merge', '-q', '--no-edit', 'main')
+      const merged = git(docs.path, 'rev-parse', 'HEAD')
+      const before = git(colours.path, 'rev-parse', 'HEAD')
+      writeFileSync(join(docs.path, 'main.txt'), 'put another way\n')
+      git(docs.path, ...as, 'commit', '-q', '-a', '--amend', '--no-edit')
+      assert.strictEqual(
+        yield* callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane colours' }),
+        "A merge in “Docs” was settled by hand in main.txt, which its commits alone don't have: both stay as they were.",
+      )
+      assert.isTrue(existsSync(docs.path))
+      assert.strictEqual(git(colours.path, 'rev-parse', 'HEAD'), before)
+
+      git(docs.path, 'reset', '-q', '--hard', merged)
+      assert.include(yield* callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane colours' }), 'Kept “Docs” together')
+      assert.strictEqual(git(colours.path, 'log', '--format=%s', `${before}..HEAD`), 'Docs')
+      assert.include(yield* notices(task.threadId), "Kept together: Docs's 1 commit is on althar/lane-colours now.")
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('keeps the folder of one on no branch, whose commits there are on none, dropped or kept together with another', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
