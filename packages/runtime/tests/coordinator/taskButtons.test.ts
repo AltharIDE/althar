@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
@@ -9,13 +13,14 @@ import { CantMerge, PushRefused } from '../../src/kit/errors/errors'
 import { Instance } from '../../src/store/instance/instance'
 import { Projects } from '../../src/workspace/projects/projects'
 import * as Runtime from '../../src/runtime'
-import { cantMerge, pushRefused, quoted, TaskActions, type TaskAskContent } from '../../src/coordinator/taskActions'
+import { cantMerge, planMoved, pushMoved, pushRefused, quoted, TaskActions, type TaskAskContent } from '../../src/coordinator/taskActions'
+import { Plans } from '../../src/workflow/plans/plans'
 import { addItem } from '../../src/store/threads/threads'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { callTool, HOST, hosted, notices, repository, runtime, until } from '../support/support'
 
 import { ask, cards, connect, git, pushByHand, runtimeWith, tipOf } from '../support/changesSupport'
-import { identify } from '@althar/testing'
+import { identify, isoAfter } from '@althar/testing'
 
 /*
  * The buttons of a task's Change card and menu, as tools (ADR-097, "Matching the window"): the coordinator, or a lead,
@@ -195,6 +200,7 @@ describe('a coordinator’s card asking to move a task, made before moves went a
     threadId: string,
     task: { taskId: string; threadId: string; slug: string },
     move: TaskAskContent['move'],
+    more: Partial<TaskAskContent> = {},
   ) =>
     Effect.gen(function* () {
       const content: TaskAskContent = {
@@ -206,6 +212,7 @@ describe('a coordinator’s card asking to move a task, made before moves went a
         why: null,
         state: 'open',
         said: null,
+        ...more,
       }
       const itemId = yield* newId(Ids.threadItem)
       yield* addItem({ projectId, threadId }, 'task_ask', content, { id: itemId })
@@ -255,6 +262,101 @@ describe('a coordinator’s card asking to move a task, made before moves went a
       yield* actions.answer(moot, true, personId)
       assert.deepInclude(yield* stateOf(moot), { state: 'moot', said: `${task.slug} is discarded already.` })
       yield* actions.answer('item_none', true, personId)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('restarts only the plan its card showed: one changed since is moot, and says why', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const plans = yield* Plans
+      const actions = yield* TaskActions
+      const sql = yield* SqlClient.SqlClient
+      const { personId, coordinatorId } = yield* Instance
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const projectId = project.projectId as ProjectId
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const made = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId,
+        title: 'Sketch it',
+        description: '[lead:finish]',
+        draft: true,
+      })
+      const [row] = yield* sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${made.taskId}`
+      const task = { taskId: made.taskId, threadId: made.threadId, slug: row?.slug ?? '' }
+      const steps = (agentId: string) => [{ key: 'implement' as const, agentId, model: null, skipped: false }]
+      const proposed = (agentId: string) =>
+        plans.propose({ projectId, taskId: made.taskId, steps: steps(agentId), reason: null, actorId: coordinatorId, held: true })
+      const stateOfPlan = (id: string) =>
+        Effect.map(sql<{ state: string }>`SELECT state FROM task_plans WHERE id = ${id}`, ([plan]) => plan?.state)
+
+      /** A card made at a time before, or after, all that was done to the plan. */
+      const madeAt = (itemId: string, at: string) => sql`UPDATE thread_items SET created_at = ${at} WHERE id = ${itemId}`
+
+      yield* proposed('codex')
+      const stale = yield* card(projectId, threadId, task, 'restart')
+      yield* madeAt(stale, '2020-01-01T00:00:00.000Z')
+      const changed = yield* proposed('claude-code')
+      yield* actions.answer(stale, true, personId)
+      assert.deepInclude(yield* stateOf(stale), { state: 'moot', said: planMoved(task.slug) })
+      assert.strictEqual(yield* stateOfPlan(changed), 'proposed')
+
+      const fresh = yield* card(projectId, threadId, task, 'restart')
+      yield* madeAt(fresh, isoAfter(60_000))
+      yield* actions.answer(fresh, true, personId)
+      assert.deepInclude(yield* stateOf(fresh), { state: 'done' })
+      assert.strictEqual(yield* stateOfPlan(changed), 'accepted')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('pushes only the commit its card showed: one the branch moved from is moot, as is one that names none', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const actions = yield* TaskActions
+      const sql = yield* SqlClient.SqlClient
+      const { personId } = yield* Instance
+      const root = repository()
+      identify(root, 'Fake', 'fake@althar.test')
+      const remote = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+      git(remote, 'init', '-q', '--bare', '-b', 'main')
+      git(root, 'remote', 'add', 'origin', remote)
+      git(root, 'push', '-q', '-u', 'origin', 'main')
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
+      const projectId = project.projectId as ProjectId
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const made = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId,
+        title: 'Add a retry',
+      })
+      const [row] = yield* sql<{ taskSlug: string; slug: string; path: string }>`
+        SELECT k.slug AS task_slug, b.slug, w.path FROM tasks k JOIN folders w ON w.task_id = k.id
+        JOIN repository_bindings b ON b.id = w.binding_id WHERE k.id = ${made.taskId}`
+      const task = { taskId: made.taskId, threadId: made.threadId, slug: row?.taskSlug ?? '' }
+      const repositoryOf = row?.slug ?? ''
+      git(row?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Retry')
+      const heads = (head: string) => ({ heads: [{ repository: repositoryOf, head }] })
+      const merge = yield* card(projectId, threadId, task, 'merge_here', heads(git(row?.path ?? '', 'rev-parse', 'HEAD').trim()))
+      yield* actions.answer(merge, true, personId)
+      assert.deepInclude(yield* stateOf(merge), { state: 'done' })
+      const seen = git(root, 'rev-parse', 'main').trim()
+      const before = git(remote, 'rev-parse', 'main').trim()
+
+      // The person's own commit since: the card never showed it.
+      git(root, 'commit', '-q', '--allow-empty', '-m', 'Own')
+      const moved = yield* card(projectId, threadId, task, 'push_here', heads(seen))
+      const unnamed = yield* card(projectId, threadId, task, 'push_here')
+      for (const itemId of [moved, unnamed]) {
+        yield* actions.answer(itemId, true, personId)
+        assert.deepInclude(yield* stateOf(itemId), { state: 'moot', said: pushMoved(task.slug) })
+      }
+      assert.strictEqual(git(remote, 'rev-parse', 'main').trim(), before)
+
+      const now = git(root, 'rev-parse', 'main').trim()
+      const shown = yield* card(projectId, threadId, task, 'push_here', heads(now))
+      yield* actions.answer(shown, true, personId)
+      assert.deepInclude(yield* stateOf(shown), { state: 'done' })
+      assert.strictEqual(git(remote, 'rev-parse', 'main').trim(), now)
     }).pipe(Effect.provide(runtime())),
   )
 })

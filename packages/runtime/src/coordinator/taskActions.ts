@@ -21,7 +21,7 @@ import { isAgentOff } from '../agents/models/preferences'
 import { type Agents, RuntimeConfig } from '../store/instance/config'
 import { envelope } from '../store/records/envelope'
 import { Errands } from '../connections/errands/errands'
-import { CantMerge, PushRefused, ShipRefused } from '../kit/errors/errors'
+import { CantMerge, ChangedSinceSeen, PushRefused, ShipRefused } from '../kit/errors/errors'
 import { commitsOf } from '../kit/git/git'
 import { Instance } from '../store/instance/instance'
 import { answeredIn, keepWaitsIn, quickIn } from '../workspace/tasks/kinds'
@@ -130,7 +130,7 @@ export interface TaskAskContent {
   readonly state: 'open' | 'done' | 'declined' | 'moot'
   /** What became of it, once answered: what was done, or why there was nothing to do. */
   readonly said: string | null
-  /** For merging here: the heads it merges up to, as the coordinator read them. */
+  /** For merging here, and pushing what merged: the heads it merges up to, or where the branches it pushes stood, as the coordinator read them. */
   readonly heads?: ReadonlyArray<HeadSeen>
   /** For a stuck step: the call it answers, and the answer. */
   readonly attentionId?: string
@@ -142,6 +142,8 @@ export interface TaskAskContent {
 /** What a move needs beyond the task, from the coordinator's call or the card it left. */
 interface MoveArgs {
   readonly heads?: ReadonlyArray<HeadSeen> | undefined
+  /** When the card answered was made: a plan changed since isn't the one it asked to start. */
+  readonly shownAt?: string | undefined
   readonly attentionId?: string | undefined
   readonly answer?: StuckAnswer | undefined
   /**
@@ -262,6 +264,14 @@ export const pushRefused = (error: PushRefused) =>
   error.why === 'behind'
     ? `${error.remote} has commits this Mac doesn’t: nothing was pushed, and nothing is forced. The person pulls first.`
     : `${error.remote} didn’t take the push (${error.why})${error.said === undefined ? '' : `: ${error.said}`}. Nothing is forced.`
+
+/** Why a card's push isn't made: what merged here has commits the card didn't show, or it names none. */
+export const pushMoved = (slug: string) =>
+  `The branch ${slug} merged into here isn’t at a commit this card shows: nothing was pushed. Push it from the task’s card, which shows it as it is now.`
+
+/** Why a card's restart isn't made: its task's plan is another than the one the card asked to start. */
+export const planMoved = (slug: string) =>
+  `${slug}’s plan changed since this card was made: nothing was started. Start it from the task’s card, which shows its plan as it is now.`
 
 /** The person's words as a line quotes them: one line, and not too long. */
 export const quoted = (words: string) => {
@@ -384,6 +394,18 @@ export class TaskActions extends Context.Service<
           })
         })
 
+      /** Whether what the task's plan would do changed after `at`: proposed again, or changed; not held, placed in line or started. */
+      const planChangedSince = (taskId: string, at: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [changed] = yield* sql<{ id: string }>`
+            SELECT p.id FROM task_plans p JOIN record_events e ON e.aggregate_type = 'task_plan' AND e.aggregate_id = p.id
+            WHERE p.task_id = ${taskId} AND e.occurred_at > ${at}
+              AND e.type NOT IN ('task_plan.held', 'task_plan.starts_at_once', 'task_plan.accepted', 'task_plan.declined')
+            LIMIT 1`
+          return changed !== undefined
+        })
+
       /** The task's open stuck call, as its card shows it, where it has one. */
       const stuckOf = (taskId: string) =>
         Effect.gen(function* () {
@@ -427,8 +449,12 @@ export class TaskActions extends Context.Service<
               )
             }
             case 'push_here': {
-              const pushed = yield* changes.pushHere(task.id, stands).pipe(
+              const pushed = yield* changes.pushHere(task.id, stands, args.heads).pipe(
                 Effect.map((done) => ({ done })),
+                Effect.catchIf(
+                  (error): error is ChangedSinceSeen => error instanceof ChangedSinceSeen,
+                  () => Effect.succeed({ refused: pushMoved(task.slug) }),
+                ),
                 Effect.catchIf(
                   (error): error is PushRefused => error instanceof PushRefused,
                   (error) => Effect.succeed({ refused: pushRefused(error) }),
@@ -502,6 +528,10 @@ export class TaskActions extends Context.Service<
               )
             }
             case 'restart': {
+              // The plan is read before what changed it is: one changed in between isn't at the revision it starts at.
+              const [plan] = yield* sql<{ id: string; revision: number }>`
+                SELECT id, revision FROM task_plans WHERE task_id = ${task.id} AND state = 'proposed' ORDER BY proposed_at DESC LIMIT 1`
+              if (args.shownAt !== undefined && (yield* planChangedSince(task.id, args.shownAt))) return nothing(planMoved(task.slug))
               if (standing.state === 'abandoned') {
                 yield* tasks.reopen({ envelope: yield* said('task.reopen'), taskId: task.id })
                 // Cut short when it was discarded, it carries on as a stopped one does.
@@ -510,10 +540,10 @@ export class TaskActions extends Context.Service<
                 return did(`Restarted ${task.slug}: it is open again, on its worktree and branch.`)
               }
               if (can.includes('start')) {
-                const [plan] = yield* sql<{ id: string }>`
-                  SELECT id FROM task_plans WHERE task_id = ${task.id} AND state = 'proposed' ORDER BY proposed_at DESC LIMIT 1`
                 if (plan === undefined) return nothing(`${task.slug} has no plan waiting to start.`)
-                const started = yield* plans.start(plan.id, actorId)
+                const started = yield* args.shownAt === undefined
+                  ? plans.start(plan.id, actorId)
+                  : plans.startAsShown(plan.id, actorId, plan.revision)
                 return started === null
                   ? nothing(`${task.slug}’s plan no longer stood to start.`)
                   : did(
@@ -761,8 +791,8 @@ export class TaskActions extends Context.Service<
       const answer = (itemId: string, yes: boolean, actorId: ActorId) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [item] = yield* sql<{ projectId: ProjectId; threadId: string; content: string }>`
-            SELECT project_id, thread_id, content FROM thread_items WHERE id = ${itemId} AND kind = 'task_ask'`
+          const [item] = yield* sql<{ projectId: ProjectId; threadId: string; content: string; createdAt: string }>`
+            SELECT project_id, thread_id, content, created_at FROM thread_items WHERE id = ${itemId} AND kind = 'task_ask'`
           if (item === undefined) return
           const card = JSON.parse(item.content) as TaskAskContent
           // Answered already, a second press is the first.
@@ -774,7 +804,9 @@ export class TaskActions extends Context.Service<
             return
           }
           const outcome = yield* perform(task.value, card.move, actorId, {
-            heads: card.heads,
+            // One that names no commit says none it may merge or push.
+            heads: card.heads ?? [],
+            shownAt: item.createdAt,
             attentionId: card.attentionId,
             answer: card.answer,
           })

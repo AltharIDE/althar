@@ -137,6 +137,8 @@ export class Plans extends Context.Service<
     start(planId: string, actorId: ActorId, workerId?: string | null): Effect.Effect<'running' | 'waiting' | null, unknown>
     /** The same for a tool that proposed it to start `atOnce`: refused (`PlanIsTheirs`), in the same transaction, where the person held or changed it since. */
     startUnlessTheirs(planId: string, actorId: ActorId): Effect.Effect<'running' | 'waiting' | null, unknown>
+    /** The same for a card that shows the plan as it was at `revision`: changed since, it doesn't start, and it is null. */
+    startAsShown(planId: string, actorId: ActorId, revision: number): Effect.Effect<'running' | 'waiting' | null, unknown>
     /**
      * Holds a plan until someone starts it: one counting down, or one started whose first step still waits for a place or its
      * checkout, which leaves the line; and one a tool was to start `atOnce`, which it then leaves to them. Whether it was held; a
@@ -565,7 +567,7 @@ export class Plans extends Context.Service<
           )
         })
 
-      const start = (planId: string, actorId: ActorId, due = false, workerId?: string | null, sparing = false) =>
+      const start = (planId: string, actorId: ActorId, due = false, workerId?: string | null, sparing = false, revision?: number) =>
         Effect.gen(function* () {
           const at = yield* timestamp
           if (due) {
@@ -578,7 +580,10 @@ export class Plans extends Context.Service<
           let tried: number | undefined
           const accepting = transition(
             planId,
-            (plan) => (due ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at : plan.state === 'proposed'),
+            (plan) =>
+              due
+                ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at
+                : plan.state === 'proposed' && (revision === undefined || plan.revision === revision),
             () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
             'task_plan.accepted',
             actorId,
@@ -842,6 +847,7 @@ export class Plans extends Context.Service<
         propose,
         start: (planId, actorId, workerId) => provide(start(planId, actorId, false, workerId)),
         startUnlessTheirs: (planId, actorId) => provide(start(planId, actorId, false, undefined, true)),
+        startAsShown: (planId, actorId, revision) => provide(start(planId, actorId, false, undefined, false, revision)),
         hold: (planId, actorId) => provide(hold(planId, actorId)),
         place: (planId, runsOn, actorId, chosenAt, lead) => provide(place(planId, runsOn, actorId, chosenAt, lead)),
         problem: (planId) =>
