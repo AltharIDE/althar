@@ -185,7 +185,7 @@ const options = {
   // A copy of the store before an update migrates it, the newest three.
   backups: backupsIn(profile),
   ...failingUpdate,
-  ...(testing === undefined ? {} : { random: testing.random }),
+  ...(testing === undefined ? {} : { random: testing.random, harness: process.ppid }),
   worktreeRoot: required('ALTHAR_WORKTREES'),
   // About › Storage measures the profile and the logs beside the worktrees.
   ...(process.env.ALTHAR_LOGS === undefined || process.env.ALTHAR_LOGS === ''

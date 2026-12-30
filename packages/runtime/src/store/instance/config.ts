@@ -110,6 +110,12 @@ export interface StoreConfig {
    * the environment says (store/records/records.ts, `RefuseForbidden`). Left out, as by the tests, their setup says.
    */
   readonly release?: boolean
+  /**
+   * The process of the harness that runs this runtime beside another on the same ids (packages/runtime-conformance): what
+   * runs under it is the other's, or its own, and never stopped by its mark (workflow/tasks/leftBehind.ts). Never in a
+   * packaged app.
+   */
+  readonly harness?: number
   /** What this device is called, when the profile is new. */
   readonly deviceName: string
   /**

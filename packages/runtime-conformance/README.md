@@ -1,6 +1,6 @@
 # @althar/runtime-conformance
 
-Holds a runtime to the TypeScript one ([docs/plans/native/runtime.md](../../docs/plans/native/runtime.md)). Each is run as a process, on a copy of the same profile, with the same clock, ids and agent's script; then every answer, the feed, what the agents received and every table of the database are compared.
+Holds a runtime to the TypeScript one ([docs/plans/native/runtime.md](../../docs/plans/native/runtime.md)). Each is run as a process, on a copy of the same profile, with the same clock, ids and agent's script, side by side; then every answer, the feed, what the agents received and every table of the database are compared.
 
 ## Use it
 
@@ -19,6 +19,8 @@ From `packages/runtime-conformance`:
 ## What a runtime needs
 
 It is started as the native app starts it, its parent's channel on fd 3 (`ALTHAR_PARENT=pipe`), and answers the test control on that channel: [`control.ts`](../contracts/src/testing/control.ts) is its wire form. It starts the fake agent as a process, from `ALTHAR_FAKE_AGENT`, and passes `ALTHAR_FAKE_SCRIPT` on to it.
+
+The other runtime of its pair runs beside it on the same ids, so a task or a session it has ended may have its agent at work there: under the test control, a runtime never stops by its mark what runs under its own parent, the harness (`sparedOf`, [`leftBehind.ts`](../runtime/src/workflow/tasks/leftBehind.ts)).
 
 The Rust runtime has the test control only when it is built for it: `cargo build -p althar-runtime --features althar-runtime/testing`. An ordinary build passes over `ALTHAR_TEST_CONTROL`.
 
