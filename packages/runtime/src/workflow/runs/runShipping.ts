@@ -12,7 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { ChangeSummary, Published } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { ChangedSinceSeen, NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, OutwardUncertain, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -170,6 +170,9 @@ const saidOf = (cause: Cause.Cause<unknown>) => {
   if (error instanceof NoChangeToOpen || error instanceof ChangedSinceSeen) return words(error, (agentId) => agentId).message
   return summarize(cause)
 }
+
+/** Whether a code host didn't answer, or won't for a while, rather than say no. */
+const isAway = (error: unknown) => error instanceof ConnectorFailed && (error.reason === 'unreachable' || error.reason === 'rate_limited')
 
 export const makeRunShipping = (dependencies: RunShippingDependencies) => {
   const {
@@ -1520,6 +1523,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       return standing.kind === 'merge' && !green ? ({ kind: 'merge', name: standing.name } satisfies MergeStanding) : standing
     })
 
+  /** The pull requests, by the same, whose host didn't answer as they were to merge: since when. */
+  const unansweredMerge = new Map<string, number>()
+
   /** The pull requests, by the same, that couldn't be looked at: since when, and the checks seen red on them. */
   const unseenFailing = new Map<string, { readonly since: number; readonly red: ReadonlyArray<string> }>()
 
@@ -1531,7 +1537,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
   const unreadOf = (key: string, taskId: string, url: string, heads: Readonly<Record<string, string>>, cause: Cause.Cause<unknown>) =>
     Effect.gen(function* () {
       const failed = Option.getOrUndefined(Cause.findErrorOption(cause))
-      const away = failed instanceof ConnectorFailed && (failed.reason === 'unreachable' || failed.reason === 'rate_limited')
+      const away = isAway(failed)
       let known: { readonly name: string; readonly target: string; readonly red: ReadonlyArray<string> } | null = null
       for (const one of (yield* changes.stackAt(taskId, url)).toReversed()) {
         const head = heads[one.url]
@@ -1647,7 +1653,18 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
         const error = Option.getOrUndefined(Cause.findErrorOption(merged.cause))
         if (error instanceof NotMergingNow) return 'rerouted' as const
-        // Only a host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+        // Its host didn't answer, so it may have merged or not: the next look says which.
+        if (error instanceof OutwardUncertain || isAway(error)) {
+          const since = unansweredMerge.get(key)
+          unansweredMerge.set(key, since ?? at)
+          if (at - (since ?? at) < CHECKS_START_WITHIN) {
+            yield* Effect.logWarning('A Ship’s merge had no answer: it is looked at again', merged.cause)
+            const name = (yield* changes.seenRed(run.taskId, url, heads[url]))?.name ?? 'Its pull request'
+            if (since === undefined) yield* say(`${name}’s host didn’t answer as it was to merge, so Althar looks again.`, 'info')
+            return 'waiting' as const
+          }
+        }
+        // Only a host's plain no, or a head that moved as it merged: a denial is said as it is.
         const definite = (error instanceof ConnectorFailed && error.reason === 'rejected') || error instanceof ChangedSinceSeen
         const again = definite ? yield* Effect.exit(stoodOf(key, run.taskId, url, heads, true)) : undefined
         if (again !== undefined && Exit.isSuccess(again)) {
@@ -1669,6 +1686,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           if (one === 'waiting') return
           refusedWhileChecking.delete(key)
           unseenFailing.delete(key)
+          unansweredMerge.delete(key)
         }),
       ),
     )
@@ -1732,6 +1750,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                 for (const url of waiting) {
                   refusedWhileChecking.delete(`${run.runId} ${url}`)
                   unseenFailing.delete(`${run.runId} ${url}`)
+                  unansweredMerge.delete(`${run.runId} ${url}`)
                 }
               }),
             ),

@@ -1371,7 +1371,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const itsOwn = same(own, path) ? repository : yield* fromHost(host.repository(own))
       const pushTarget = yield* fromHost(host.pushTarget(itsOwn))
       // Its branch others build on: attached all the same, what goes there is the person's to push (`guarded`).
-      const guarded = yield* fromHost(othersBuildOn(host, itsOwn, pull.source))
+      const guarded = yield* fromHost(othersBuildOn(host, path, itsOwn, pull.source))
       // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
       const ref = `refs/althar/pull-request/${pull.source}`
       const tip = yield* maintainerEdit

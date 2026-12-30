@@ -930,6 +930,25 @@ describe('a task attached to a pull request from a branch others build on', () =
         assert.strictEqual(tipOf(bare, source), mine)
       }).pipe(Effect.provide(withQueries(github)))
     })
+
+  for (const guarded of [false, true])
+    it.live(
+      guarded ? 'leaves one its fork protects to the person’s own Push' : 'sends to a fork’s own default branch, which is what was offered',
+      () => {
+        const { bare, github, pull, head, working } = forked()
+        github.addRepository(['you', 'api'], 'fix-send-back')
+        return Effect.gen(function* () {
+          const { projectId, task, personId } = yield* project(working)
+          const changes = yield* Changes
+          yield* changes.attach({ taskId: task.taskId, pullRequest: linkTo(pull.number), start: true, actorId: personId })
+          if (guarded) github.protect('fix-send-back')
+          const mine = commit(task.worktree, 'why.md', 'It restarts.\n')
+          const ended = yield* Effect.exit(changes.publish({ projectId, taskId: task.taskId, runId: 'run_none', end: 'draft' }))
+          assert.strictEqual(Exit.isSuccess(ended), !guarded)
+          assert.strictEqual(tipOf(bare, 'fix-send-back'), guarded ? head : mine)
+        }).pipe(Effect.provide(withQueries(github)))
+      },
+    )
 })
 
 describe('attaching a task to a pull request, refused before anything moves', () => {

@@ -8,7 +8,7 @@ use althar_record::Writing;
 
 use super::keeping::{keep_seen, nothing_else};
 use super::reaching::Pushing;
-use super::records::{Link, Snapshot};
+use super::records::{Link, Snapshot, same_path};
 use super::turns::Listening;
 use crate::course::letting_go::release_holds;
 use crate::failed::Failed;
@@ -16,13 +16,21 @@ use crate::failed::Failed;
 /// Whose write it is.
 const BY: &str = "changeHost.notOntoTheirs";
 
-/// Whether a branch is its repository's default, or one its host protects: one that is gone is neither.
+/// Whether a pull request into `into`, from `branch` of `own`, is from its own repository's default branch: a fork's is what
+/// its author offered.
+fn is_its_default(into: &[String], own: &Repository, branch: &str) -> bool {
+    branch == own.default_branch && same_path(&own.path, into)
+}
+
+/// Whether others build on the branch a pull request is from: its own repository's default, or one its host protects, in a fork
+/// too. One that is gone is neither.
 pub(super) async fn others_build_on(
     host: &dyn CodeHost,
+    into: &[String],
     own: &Repository,
     branch: &str,
 ) -> Result<bool, ConnectorFailed> {
-    if branch == own.default_branch {
+    if is_its_default(into, own, branch) {
         return Ok(true);
     }
     match host.is_protected(own, branch) {
@@ -47,10 +55,11 @@ impl Listening {
     /// held on its folder for a Ship, which never sends it. One attached before it was protected is asked about each time.
     pub(super) async fn not_onto_theirs(&self, task_id: &str, of: &Pushing) -> Result<(), Failed> {
         let (seen, onto) = (&of.on.seen, of.onto());
-        let guarded = match seen.is("guarded") || onto == of.own.default_branch {
+        let into = &of.on.repository.path;
+        let guarded = match seen.is("guarded") || is_its_default(into, &of.own, onto) {
             true => true,
             false if seen.is("attached") => {
-                others_build_on(of.on.host.as_ref(), &of.own, onto).await?
+                others_build_on(of.on.host.as_ref(), into, &of.own, onto).await?
             }
             false => false,
         };
