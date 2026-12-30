@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { type ChangeRequest, type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
+import { type ChangeRequest, type Check, type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
 import { knownModelName, standsFor } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore } from 'effect'
@@ -10,7 +10,7 @@ import { touchCard } from '../../store/threads/cards'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from '../conflicts/changeConflicts'
 import { type ChangeHostDependencies, makeChangeHost } from './changeHost'
 import { makeChangeLeadTools } from './changeLeadTools'
-import { type ChangeListeningDependencies, makeChangeListening, toldOf } from './listening'
+import { type ChangeListeningDependencies, makeChangeListening, type RunAgain, toldOf } from './listening'
 import { type ChangePublishingDependencies, makeChangePublishing } from './changePublishing'
 import {
   type AttachInput,
@@ -330,11 +330,11 @@ export class Changes extends Context.Service<
      */
     changeNow(taskId: string, url: string): Effect.Effect<ChangeRequest, unknown>
     /**
-     * Whether the checks that failed on a commit of the task's pull request at `url` are run again yet by Althar, as it does
+     * Whether `failing`, on a commit of the task's pull request at `url`, are run again yet by Althar, as it does
      * once in case they failed by chance (ADR-041). It looks at the pull request first, so that is so whoever saw them fail
      * before the other: listening, or a Ship waiting to merge on them.
      */
-    checksRunAgain(taskId: string, url: string, head: string): Effect.Effect<boolean, unknown>
+    checksRunAgain(taskId: string, url: string, head: string, failing: ReadonlyArray<Check>): Effect.Effect<RunAgain, unknown>
     /**
      * Points a running task's change at another branch to work toward, or back at its repository's default with null (a
      * task is a conversation plus parts, "Changing the branch a task works toward"), between its lead's turns. Nothing pushed
@@ -1638,7 +1638,8 @@ export class Changes extends Context.Service<
             return current?.listening === 1 ? yield* poll(current, how) : false
           }),
         ).pipe(
-          Effect.flatMap((happened) => (happened ? news(link.taskId) : Effect.void)),
+          Effect.flatMap((happened) => Effect.as(happened ? news(link.taskId) : Effect.void, true)),
+          // Whether it was looked at.
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const error = Option.getOrUndefined(Cause.findErrorOption(cause))
@@ -1647,6 +1648,7 @@ export class Changes extends Context.Service<
               else waitUntil.set(link.id, now + Duration.toMillis(every) * 4)
               if (!(error instanceof ConnectorFailed) || error.reason === 'invalid_response')
                 yield* Effect.logWarning('Could not listen to a pull request', cause)
+              return false
             }),
           ),
         )
@@ -2075,15 +2077,15 @@ export class Changes extends Context.Service<
             ),
           ),
         changeNow: (taskId, url) => provide(changeNow(taskId, url)),
-        checksRunAgain: (taskId, url, head) =>
+        checksRunAgain: (taskId, url, head, failing) =>
           provide(
             Effect.gen(function* () {
               const { link } = yield* current(taskId, url)
               const now = yield* Clock.currentTimeMillis
               polledAt.set(link.id, now)
-              yield* listenTo(link, now)
+              if (!(yield* listenTo(link, now))) return 'unseen'
               const looked = (yield* linksOf(taskId)).find((one) => one.id === link.id)
-              return looked !== undefined && (yield* runAgainYet(looked, head))
+              return looked === undefined ? 'unseen' : yield* runAgainYet(looked, head, failing)
             }),
           ),
         mergeHere: (taskId, heads, stands = Effect.void) =>

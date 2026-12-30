@@ -1520,6 +1520,30 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       return standing.kind === 'merge' && !green ? ({ kind: 'merge', name: standing.name } satisfies MergeStanding) : standing
     })
 
+  /** The pull requests, by the same, with a failed check, that couldn't be looked at for whether it runs again: since when. */
+  const unseenFailing = new Map<string, number>()
+
+  /**
+   * Where one stands, with those beneath it (`stackStandingOf`). One with a required check that failed, that couldn't be looked
+   * at for whether Althar runs it again, waits and is looked at again, for as long as checks may take to start; then the failure
+   * stands.
+   */
+  const stoodOf = (key: string, taskId: string, url: string, heads: Readonly<Record<string, string>>, refused: boolean) =>
+    Effect.gen(function* () {
+      const standing = yield* stackStandingOf(taskId, url, heads, refused)
+      if (standing.kind !== 'unseen') {
+        unseenFailing.delete(key)
+        return standing
+      }
+      const at = yield* Clock.currentTimeMillis
+      const since = unseenFailing.get(key) ?? at
+      unseenFailing.set(key, since)
+      const { name, target, on } = standing
+      return at - since < CHECKS_START_WITHIN
+        ? ({ kind: 'waiting', name, target, on } satisfies MergeStanding)
+        : ({ kind: 'failed', name, failed: on } satisfies MergeStanding)
+    })
+
   /**
    * One pull request at a Ship's merge stop: merged at its commit in `heads`, or not with why, or still waiting on its
    * required checks; or not sent, its route changed while it read the host (`rerouted`).
@@ -1558,7 +1582,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           yield* say(`Shipped, but not merged: ${saidOf(cause) || 'its host refused the merge.'}`)
           return 'done' as const
         })
-      const standing = yield* Effect.exit(stackStandingOf(run.taskId, url, heads, refusedWhileChecking.has(key)))
+      const standing = yield* Effect.exit(stoodOf(key, run.taskId, url, heads, refusedWhileChecking.has(key)))
       // Seen green as it was sent, a refusal isn't of its checks: it is said, never sent again for them.
       const greenWhenSent = Exit.isSuccess(standing) && standing.value.kind === 'merge' && standing.value.green === true
       if (Exit.isSuccess(standing)) {
@@ -1583,7 +1607,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (error instanceof NotMergingNow) return 'rerouted' as const
         // Only a host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
         const definite = (error instanceof ConnectorFailed && error.reason === 'rejected') || error instanceof ChangedSinceSeen
-        const again = definite ? yield* Effect.exit(stackStandingOf(run.taskId, url, heads, true)) : undefined
+        const again = definite ? yield* Effect.exit(stoodOf(key, run.taskId, url, heads, true)) : undefined
         if (again !== undefined && Exit.isSuccess(again)) {
           if (holds(again.value) && again.value.kind === 'waiting') {
             if (!refusedWhileChecking.has(key)) refusedWhileChecking.set(key, at)
@@ -1597,7 +1621,15 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         }
         return yield* notMerged(merged.cause)
       }
-    }).pipe(Effect.tap((one) => Effect.sync(() => one !== 'waiting' && refusedWhileChecking.delete(key))))
+    }).pipe(
+      Effect.tap((one) =>
+        Effect.sync(() => {
+          if (one === 'waiting') return
+          refusedWhileChecking.delete(key)
+          unseenFailing.delete(key)
+        }),
+      ),
+    )
   }
 
   /**

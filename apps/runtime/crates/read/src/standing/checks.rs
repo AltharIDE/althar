@@ -153,6 +153,8 @@ pub struct FixingOn {
     pub running: bool,
     /// Checks that fail on its head now go to its lead once they end.
     pub goes: bool,
+    /// They would be its lead's to see through as they end, that failure counted, so Althar runs them again first.
+    pub again: bool,
     /// Why they are the person's.
     pub why: Option<String>,
     /// Unreached for longer than the look that heard them has to tell the lead.
@@ -445,6 +447,9 @@ fn fixing_on(facts: &Facts<'_>, link: &Link) -> Result<FixingOn, ReadError> {
     } else {
         None
     };
+    let goes = head.is_some() && !given && handed.is_none() && !taken_on_head;
+    // A commit that fails is a try spent, once.
+    let is_counted = head.is_some_and(|head| counted.contains(&head));
     Ok(FixingOn {
         link_id: link.id.clone(),
         failed: counted.len() as i64,
@@ -462,7 +467,8 @@ fn fixing_on(facts: &Facts<'_>, link: &Link) -> Result<FixingOn, ReadError> {
         spoke_since_wait: spoke.is_some(),
         waiting,
         running: open && (outcome == Some("running") || appearing),
-        goes: head.is_some() && !given && handed.is_none() && !taken_on_head,
+        goes,
+        again: goes && (is_counted || (counted.len() as i64) < FIX_ROUNDS),
         why,
         untold,
     })

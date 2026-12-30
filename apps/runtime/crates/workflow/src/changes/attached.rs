@@ -154,9 +154,7 @@ impl Listening {
         }
         credited.settle().await;
         let (host, before) = (&to.on.host, &to.on.seen);
-        let read = host
-            .change(&to.on.repository, before.number(), false)
-            .await;
+        let read = host.change(&to.on.repository, before.number(), false).await;
         let mut seen = match &read {
             Ok(read) => {
                 let (path, checks) = (before.repository(), before.checks());

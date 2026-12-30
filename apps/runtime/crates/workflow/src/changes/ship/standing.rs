@@ -8,6 +8,7 @@ use althar_connectors::model::{
 use crate::changes::merging::LANDING_EVERY;
 use crate::changes::pushed::{caught_up, sent_to};
 use crate::changes::reaching::Reached;
+use crate::changes::reruns::Again;
 use crate::changes::shipping::{Heads, head_of};
 use crate::changes::turns::Listening;
 use crate::failed::Failed;
@@ -40,13 +41,15 @@ pub(super) enum Stood {
         on: Vec<String>,
         unstarted: bool,
     },
+    /// A required check failed, and whether Althar runs it again isn't known, its host not answering when it was looked at: which.
+    Unseen { target: String, on: Vec<String> },
     /// A required check failed, and Althar runs it again no more: which.
     Failed(Vec<String>),
 }
 
 /// How the checks it is held to stand: failed ones, or those still to finish, by name.
 enum Need {
-    Failing(Vec<String>),
+    Failing(Vec<Check>),
     Pending(Vec<String>),
     Met,
     Unknown,
@@ -75,7 +78,8 @@ fn need_of(checks: &[Check], required: &RequiredChecks) -> Need {
         let those = counted.iter().filter(|check| of(check));
         those.map(|check| check.name.clone()).collect()
     };
-    let failing = names(is_failed);
+    let failing = counted.iter().filter(|check| is_failed(check));
+    let failing: Vec<Check> = failing.map(|check| (*check).clone()).collect();
     if !failing.is_empty() {
         return Need::Failing(failing);
     }
@@ -201,14 +205,21 @@ impl Listening {
             _ => true,
         };
         Ok(match need_of(&ran, &required) {
-            Need::Failing(which) => match self.run_again_yet(&on.link, at).await {
-                true => Stood::Waiting {
-                    target: read.target,
-                    on: which,
-                    unstarted: false,
-                },
-                false => Stood::Failed(which),
-            },
+            Need::Failing(failing) => {
+                let which = failing.iter().map(|check| check.name.clone()).collect();
+                match self.run_again_yet(&on.link, at, failing).await {
+                    Again::Yet => Stood::Waiting {
+                        target: read.target,
+                        on: which,
+                        unstarted: false,
+                    },
+                    Again::Over(over) => Stood::Failed(over),
+                    Again::Unseen => Stood::Unseen {
+                        target: read.target,
+                        on: which,
+                    },
+                }
+            }
             Need::Pending(on) => Stood::Waiting {
                 target: read.target,
                 on,
