@@ -1,6 +1,8 @@
 //! What a lead shows of its work (packages/runtime/src/store/artifacts/evidence.ts), as far as it is read here: the
 //! pictures it handed, by where they are.
 
+pub mod handing;
+
 use std::path::Path;
 
 use althar_kit::js::trim;

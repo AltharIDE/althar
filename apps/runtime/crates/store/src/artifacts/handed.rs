@@ -95,7 +95,7 @@ enum Seen {
 }
 
 /// Why a picture wasn't kept, as its item says it.
-fn unkept(media_type: &str, bytes: usize, name: Option<String>, why: &str) -> Json {
+pub(crate) fn unkept(media_type: &str, bytes: usize, name: Option<String>, why: &str) -> Json {
     fields! {
         "artifactId" => Json::Null,
         "sha256" => Json::Null,
