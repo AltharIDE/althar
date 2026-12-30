@@ -8,7 +8,7 @@ use althar_rt_store::reads::rows;
 use rusqlite::Connection;
 
 use super::Agent;
-use super::minding::Minds;
+use super::minding::{Minds, Session};
 
 /// Why an agent holds a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,30 +141,24 @@ pub fn holders(
     })?;
     // A turn that began since the store was read is in a session here, and what the store says of it still stands.
     let sessions = minds.sessions();
-    let told: HashSet<String> = rows(
-        connection,
-        "SELECT DISTINCT i.thread_id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-            WHERE i.state = 'queued' AND a.kind = 'person'",
-        [],
-        |row| row.get(0),
-    )?
-    .into_iter()
-    .collect();
-    // A turn that waits on the person lets go of its place. An open call can outlive its session, or be set aside.
-    let asking: HashSet<String> = rows(
-        connection,
-        "SELECT provider_session_id AS session_id FROM attention_requests WHERE kind = 'question'
-              AND (state = 'open'
-                OR (state = 'answered' AND json_extract(payload, '$.waitsForPlace') IS NOT NULL))
-            UNION ALL
-            SELECT r.provider_session_id FROM attention_requests q JOIN permission_requests r ON r.id = q.permission_request_id
-            WHERE q.kind = 'permission' AND q.state = 'open' AND coalesce(json_extract(q.payload, '$.setAside'), 0) != 1",
-        [],
-        |row| row.get::<_, Option<String>>(0),
-    )?
-    .into_iter()
-    .flatten()
-    .collect();
+    let (told, asking) = match sessions.is_empty() {
+        true => (HashSet::new(), HashSet::new()),
+        false => {
+            let of = |id: fn(&Session) -> &String| {
+                serde_json::json!(sessions.iter().map(id).collect::<Vec<_>>())
+            };
+            let told = include_str!("../../sql/toldInTurn.sql");
+            let asking = include_str!("../../sql/askingThePerson.sql");
+            let threads = of(|session| &session.thread_id).to_string();
+            let ids = of(|session| &session.session_id).to_string();
+            let named = |sql, given: String| -> Result<HashSet<String>, ReadError> {
+                Ok(rows(connection, sql, [given], |row| row.get(0))?
+                    .into_iter()
+                    .collect())
+            };
+            (named(told, threads)?, named(asking, ids)?)
+        }
+    };
     let under_way = under.iter().map(|(agent, _)| agent);
     let tasks: HashSet<&str> = (on_their_way.iter())
         .chain(under_way)
