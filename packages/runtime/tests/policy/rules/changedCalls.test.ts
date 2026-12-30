@@ -66,6 +66,10 @@ describe('a call its agent named in more than one way', () => {
     assert.strictEqual(decide(asked, context).verdict, 'ask')
     return irreversibleOf(asked, context)
   }
+  const twice = (...said: Parameters<typeof requestSaid>) => {
+    const verdict = decide(requestSaid(...said), context)
+    assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone', JSON.stringify(said))
+  }
   const claude = (toolName: string) => ({ claudeCode: { toolName } })
 
   it('reads a tool its title names as that tool, in each form an agent titles one by', () => {
@@ -189,12 +193,16 @@ describe('a call its agent named in more than one way', () => {
     assert.strictEqual(verb(elsewhere, merges(635)), 'Merge #635')
     assert.strictEqual(verb(bare, elsewhere), 'Merge')
     assert.strictEqual(verb(elsewhere, bare), 'Merge')
-    // Given two, it may be for either.
-    assert.strictEqual(verb(merges(7), merges(635), elsewhere), 'Merge')
+    // The same one said again is the same merge, asked about once.
+    assert.strictEqual(verb(merges(635), elsewhere, merges(635)), 'Merge #635')
+    // Given two, one yes would be for either: it is refused, in whatever order and by whichever message gave the other.
+    twice('meta', [merges(7), merges(635), notes({}), {}])
+    twice('meta', [merges(635), notes({}), merges(7), {}])
+    twice('meta', [merges(635), notes({}), { input: { pull_number: 7 } }, {}])
     // Each whole, though one holds the other: asked with, or from a bridge that sends no input in parts.
     const [less, whole] = [{ number: 7 }, { number: 7, pull_number: 635 }]
     const both = [{ ...bare, input: less }, { ...bare, input: whole }, elsewhere, {}]
-    assert.strictEqual(irreversibleOf(requestSaid('meta', both, [0]), context)?.verb, 'Merge')
+    twice('meta', both, [0])
     const sends = (server: string, tool: string, input: unknown) => ({
       title: tool,
       kind: 'other',
@@ -202,19 +210,19 @@ describe('a call its agent named in more than one way', () => {
       meta: { althar: { mcp: { server, tool } } },
     })
     const merged = [less, whole].map((input) => sends('github', 'merge_pull_request', input))
-    assert.strictEqual(cardSaid('own', [...merged, sends('notes', 'list', {}), {}])?.verb, 'Merge')
+    twice('own', [...merged, sends('notes', 'list', {}), {}])
     // Before it asks, Claude Code's bridge sends an input as it is written: one that goes on from the last is the same.
     assert.strictEqual(irreversibleOf(requestSaid('meta', both), context)?.verb, 'Merge #635')
 
     // One it asked with stays one of its inputs, though the call was said to be something else in between.
     const again = [{ ...bare, input: less }, notes({}), { ...bare, input: less }, { ...bare, input: whole }, {}]
-    assert.strictEqual(irreversibleOf(requestSaid('meta', again, [0]), context)?.verb, 'Merge')
+    twice('meta', again, [0])
     assert.strictEqual(irreversibleOf(requestSaid('meta', again), context)?.verb, 'Merge #635')
 
     const comment = { title: 'Say it', kind: 'other', meta: claude('mcp__github__add_issue_comment') }
     const posted = cardSaid('meta', [{ ...comment, input: { issue_number: 640, body: 'Ready' } }, elsewhere, {}])
     assert.deepStrictEqual([posted?.verb, posted?.words], ['Post on #640', 'Ready'])
-    // Given another since by a message that names no tool: no telling whose that is, so the card shows neither.
+    // Given another since by a message that names no tool: it may be the post's too, so one yes would be for either.
     const later = { input: { issue_number: 641, body: 'Not yet' } }
     const first = { ...comment, input: { issue_number: 640, body: 'Ready' } }
     for (const said of [
@@ -226,10 +234,8 @@ describe('a call its agent named in more than one way', () => {
       [notes(later.input), first, later, notes({}), {}],
       // Under a title that names no tool, it is no more certain.
       [notes({}), first, { ...later, title: 'Say it again' }, notes({}), {}],
-    ]) {
-      const card = cardSaid('meta', said)
-      assert.deepStrictEqual([card?.verb, card?.words], ['Post it', undefined], JSON.stringify(said))
-    }
+    ])
+      twice('meta', said)
     const unsaid = cardSaid('meta', [comment, elsewhere, {}])
     assert.deepStrictEqual([unsaid?.verb, unsaid?.words], ['Post it', undefined])
     // One message that names two tools says of neither that the input is its, but where the input itself names its tool.
@@ -313,6 +319,11 @@ describe('a call its agent named in more than one way', () => {
       [posts(first), posts({ input: { ...first.input, body: 'Inert too' } })],
       [posts(first, { operationName: 'One' }), posts(first, { operationName: 'Two' })],
       [comment, answer],
+      // Two merges, releases or posts by a tool that only does that.
+      [tool('merge_pull_request', { pull_number: 7 }), tool('merge_pull_request', { pull_number: 635 })],
+      [tool('merge_pull_request', { repo: 'one', pull_number: 7 }), tool('merge_pull_request', { repo: 'two', pull_number: 7 })],
+      [tool('create_release', { tag_name: 'v1' }), tool('create_release', { tag_name: 'v2' })],
+      [tool('add_issue_comment', { issue_number: 7, body: 'Inert' }), tool('add_issue_comment', { issue_number: 7, body: 'Inert too' })],
       // One place to post, sent other words, by whatever name its server gives them.
       [comment, says({ body: 'Inert too' })],
       [says({ body: { body: 'Inert' } }), says({ body: { body: 'Inert too' } })],
@@ -368,6 +379,12 @@ describe('a call its agent named in more than one way', () => {
     // The same one said twice, or beside what can be undone, asks.
     for (const said of [
       [merge, notes({}), merge, {}],
+      [
+        tool('merge_pull_request', { pull_number: 7, repo: 'one' }),
+        notes({}),
+        tool('merge_pull_request', { repo: 'one', pull_number: 7 }),
+        {},
+      ],
       [mutates('addComment'), notes({}), mutates('addComment'), {}],
       [review('create'), notes({}), review('create'), {}],
       [tool('delete_branch', { branch: 'a' }), notes({ page: 1 }), tool('delete_branch', { branch: 'a' }), {}],

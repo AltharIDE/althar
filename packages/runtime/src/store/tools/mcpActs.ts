@@ -114,6 +114,9 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
 /** Whether a tool does whatever its input says (`graphql`, `api`), so its name says nothing of what one call does. */
 const isGeneral = (name: ReadonlyArray<string>) => name.length === 1 && (name[0] === 'graphql' || name[0] === 'api')
 
+/** Whether a call is of such a tool, which `operationIn` tells apart by all it is given. */
+export const isGeneralCall = (call: McpCall): boolean => isGeneral(wordsInName(call.tool))
+
 /** A value as text to compare, whatever order its fields came in. */
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_, held: unknown) =>
@@ -140,7 +143,7 @@ const variablesIn = (value: unknown): unknown => {
 export const operationIn = (call: McpCall, rawInput: unknown): string | undefined => {
   const input = record(mcpArgumentsOf(rawInput))
   const method = stringOf(input, ['method', 'action', 'operation'])?.toLowerCase()
-  if (!isGeneral(wordsInName(call.tool))) return method
+  if (!isGeneralCall(call)) return method
   return canonical({ ...input, ...(method === undefined ? {} : { method }), variables: variablesIn(input['variables']) })
 }
 
@@ -168,8 +171,8 @@ export const takesAway = (call: McpCall): boolean =>
   wordsInName(call.tool).some((word) => DELETES.has(word) || ['unpublish', 'destroy', 'teardown'].includes(word))
 
 /**
- * What a call that takes something away is given to take, and where, as text to compare. `own` is whether the input is known to
- * be that tool's: then it is all of it, as any field may say what goes, by whatever name its server gives it. Another's counts
+ * What a call that can't be undone is given to act on, and where, as text to compare. `own` is whether the input is known to be
+ * that tool's: then it is all of it, as any field may say what it acts on, by whatever name its server gives it. Another's counts
  * only for the fields that say so, each whole and by where in the input it is; undefined where it has none.
  */
 export const targetsIn = (rawInput: unknown, own: boolean): string | undefined => {

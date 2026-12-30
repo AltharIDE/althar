@@ -1,6 +1,6 @@
 import { CHANGED_CALL, inputsGiven, inputsPerhaps, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
-import { mcpActOf, operationIn, takesAway, targetsIn, wordsInName } from '../../store/tools/mcpActs'
+import { isGeneralCall, mcpActOf, operationIn, takesAway, targetsIn, wordsInName } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
 import {
   type Kept,
@@ -1287,7 +1287,7 @@ interface LastingAct {
   readonly act: string
   readonly call?: McpCall
   readonly operation?: string | undefined
-  /** What it takes away, for one that does (`targetsIn`), which is all that tells one deletion from another. */
+  /** What it acts on (`targetsIn`), which is all that tells one deletion, merge or post from another by the same tool. */
   readonly targets?: string
 }
 
@@ -1305,7 +1305,10 @@ const lastingAct = (request: PermissionRequest, own: ReadonlyArray<unknown>, con
   }
   const act = mcpActOf(request.mcp, request.rawInput, false)
   const its = own.some((input) => isDeepStrictEqual(input, request.rawInput))
-  const targets = act.kind === 'history' || takesAway(request.mcp) ? targetsIn(request.rawInput, its) : undefined
+  // A deletion counts by what any input says goes. Another act, a merge or a post, only by what its own tool was given: every
+  // input is read with every tool, so another tool's fields would make two of one.
+  const compared = act.kind === 'history' || takesAway(request.mcp) || (its && !isGeneralCall(request.mcp))
+  const targets = compared ? targetsIn(request.rawInput, its) : undefined
   return {
     act: JSON.stringify([act.kind, act.verb]),
     call: request.mcp,
@@ -1322,8 +1325,8 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
   )
   // Two operations of one tool may read as one act: a comment and a review through `graphql` are both `Post it`.
   if (new Set(acts.flatMap(({ operation }) => operation ?? [])).size > 1) return true
-  // So may two deletions through one tool: they are the same only where they were given the very same to take, as a tool may
-  // fill in what one leaves out.
+  // So may two deletions, merges or posts through one tool: they are the same only where they were given the very same to act
+  // on, as a tool may fill in what one leaves out.
   if (new Set(acts.flatMap(({ targets }) => targets ?? [])).size > 1) return true
   const servers = [request.mcp?.server, ...(request.saidAs ?? []).map(({ call }) => call?.server)]
   const sure = acts.filter(({ call }) => call === undefined || servers.includes(call.server))

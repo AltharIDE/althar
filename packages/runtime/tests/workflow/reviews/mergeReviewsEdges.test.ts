@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
-import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
+import { fakeAgent, type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -937,6 +937,38 @@ describe('the review after a merge, at its edges', () => {
           ?.models.some((model) => model.id === offering.model),
         JSON.stringify(offering),
       )
+      // Its agent asked for its models for the first time, none known yet: nothing is kept until it says it hasn't that one.
+      let answer = () => {}
+      const asking = new Promise<void>((resolve) => (answer = resolve))
+      agents.register?.({
+        ...codex,
+        transport: () => ({
+          _tag: 'InProcess',
+          agent: fakeAgent({ models: [{ id: 'current', name: 'Current' }], beforeNewSession: () => asking }),
+        }),
+      })
+      const codexOffers = Effect.map((yield* Models).catalog, (all) => all.find((agent) => agent.agentId === 'codex'))
+      assert.deepInclude(yield* codexOffers, { probing: true, models: [] })
+      yield* keep
+      yield* tryAgain
+      assert.deepInclude(yield* now, { agentId: 'acp-example', model: 'its-own' })
+      answer()
+      yield* until(codexOffers, (offers) => offers?.probing === false)
+      assert.deepStrictEqual(
+        (yield* codexOffers)?.models.map((model) => model.id),
+        ['current'],
+      )
+      yield* tryAgain
+      const verified = yield* now
+      assert.notStrictEqual(verified.agentId, 'acp-example')
+      assert.isTrue(
+        (yield* (yield* Models).catalog)
+          .find((agent) => agent.agentId === verified.agentId)
+          ?.models.some((model) => model.id === verified.model),
+        JSON.stringify(verified),
+      )
+      agents.register?.(codex)
+      yield* until(codexOffers, (offers) => offers?.probing === false)
       // Nor can the plan's: another agent free to review, never the one that can't nor the lead's own model.
       yield* sql`UPDATE task_plans SET parameters = replace(parameters, '"agentId":"codex"', '"agentId":"acp-example"') WHERE task_id = ${task.taskId}`
       yield* keep

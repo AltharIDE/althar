@@ -649,9 +649,19 @@ export class MergeReviews extends Context.Service<
           const plan = yield* reviewerOf(row.taskId)
           const could = plan !== undefined && (yield* canReview(plan.reviewer.agentId)) ? plan.reviewer : undefined
           const offered = could === undefined ? undefined : yield* offeredAs(could.agentId, could.model)
+          const catalog = yield* (yield* Models).catalog
+          // What is kept here isn't looked for again, so a model counts only once its agent has said it offers it: none known is no yes.
+          const known = (agentId: string, model: string | null) =>
+            model === null || (catalog.find((one) => one.agentId === agentId)?.models.length ?? 0) > 0
+          const verified = could !== undefined && known(could.agentId, could.model)
           // Its agent being asked this moment, the next listening turn reads whether it offers the model.
-          if (offered?.found === false && offered.probing) return undefined
-          const planned = offered?.found === true ? could : undefined
+          if (
+            could !== undefined &&
+            (!verified || offered?.found === false) &&
+            catalog.some((one) => one.agentId === could.agentId && one.probing)
+          )
+            return undefined
+          const planned = verified && offered?.found === true ? could : undefined
           const next =
             planned ??
             (yield* (yield* Limits).free({
@@ -660,7 +670,10 @@ export class MergeReviews extends Context.Service<
               from: { agentId: was.agentId, model: was.model },
               ...(plan?.lead === undefined ? {} : { other: plan.lead }),
               reviewing: true,
+              accepts: (choice) => known(choice.agentId, choice.model),
             }))
+          // One that can review and is still being asked may offer a model yet: nothing to tell the person until it has said.
+          if (next === undefined) for (const { agentId, probing } of catalog) if (probing && (yield* canReview(agentId))) return undefined
           const { list } = yield* Agents
           const nameOf = (agentId: string) => list.find((one) => one.definition.id === agentId)?.definition.name ?? agentId
           const threadId = yield* taskThreadOf(row.taskId)
