@@ -126,6 +126,29 @@ fn runs(pid: u32) -> bool {
     !matches!(state.trim().chars().next(), None | Some('Z'))
 }
 
+/// The group a process is of.
+fn group_of(pid: u32) -> String {
+    let said = Command::new("ps")
+        .args(["-o", "pgid=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8(said.stdout).unwrap().trim().to_owned()
+}
+
+/// Whether anything of a group still runs, as `runs` has it: the `sleep` of a loop outlives, for a moment, the shells the
+/// setup names.
+fn group_runs(group: &str) -> bool {
+    let said = Command::new("ps")
+        .args(["-A", "-o", "pgid=,stat="])
+        .output()
+        .unwrap();
+    let all = String::from_utf8(said.stdout).unwrap();
+    all.lines().any(|line| {
+        let mut said = line.split_whitespace();
+        said.next() == Some(group) && !said.next().is_none_or(|state| state.starts_with('Z'))
+    })
+}
+
 #[test]
 fn a_setup_goes_with_a_runtime_that_is_killed_and_runs_again_for_the_next() {
     let shop = Shop::new();
@@ -139,8 +162,12 @@ while true; do sleep 1; done"]);
     window.ask("RunProject", run.clone());
     let pids = [shop.pid("own"), shop.pid("child")];
     assert!(pids.into_iter().all(runs));
+    let group = group_of(pids[0]);
+    assert!(group_runs(&group));
     window.crash();
-    until("gone", || (!pids.into_iter().any(runs)).then_some(()));
+    // All of it, not only the two it names: what the next launch finds left, it stops, and says so.
+    until("gone", || (!group_runs(&group)).then_some(()));
+    assert!(!pids.into_iter().any(runs));
     assert_eq!(shop.ended(), [Value::Null]);
 
     shop.recorded(&["echo done"]);
