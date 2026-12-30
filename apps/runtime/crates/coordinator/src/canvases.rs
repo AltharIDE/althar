@@ -4,6 +4,7 @@
 use std::sync::LazyLock;
 
 use althar_domain::AggregateType;
+use althar_record::rusqlite::Connection;
 use althar_record::{Change, Writing, sql};
 use althar_rt_store::reads::{ReadError, first};
 use althar_rt_store::{ActError, Instance};
@@ -66,6 +67,35 @@ fn safe(path: &str) -> bool {
             && !part.ends_with(['.', ' '])
             && !reserved.is_match(part)
     })
+}
+
+/// Where a project's artifacts go, as its setting says: a folder in one of its repositories, and how each is saved there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Home {
+    pub repository_id: String,
+    pub repository: String,
+    pub folder: String,
+    pub how: String,
+    pub follow: bool,
+}
+
+/// It, where one was said whose repository is still the project's.
+pub fn home(connection: &Connection, project_id: &str) -> Result<Option<Home>, ReadError> {
+    first(
+        connection,
+        "SELECT h.repository_id, b.display_name, h.folder, h.how, h.follow FROM artifacts_homes h
+        JOIN repository_bindings b ON b.id = h.repository_id AND b.detached_at IS NULL WHERE h.project_id = ?1",
+        [project_id],
+        |row| {
+            Ok(Home {
+                repository_id: row.get(0)?,
+                repository: row.get(1)?,
+                folder: row.get(2)?,
+                how: row.get(3)?,
+                follow: row.get(4)?,
+            })
+        },
+    )
 }
 
 /// Says where a project's artifacts go, a folder of one of its repositories; none takes what was said away.

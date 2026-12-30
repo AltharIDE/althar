@@ -183,6 +183,23 @@ pub fn wait_kept(connection: &Connection) -> Result<FolderWait, ReadError> {
     Ok(chosen.unwrap_or(FolderWait::Smart))
 }
 
+/// Keeps when finished tasks' folders go: no row for Smart, what it is without one.
+pub fn keep_wait(writing: &Writing<'_>, wait: FolderWait) -> Result<(), ActError> {
+    if wait == FolderWait::Smart {
+        writing.run(sql!("DELETE FROM settings WHERE key = ?1"), [KEY])?;
+    } else {
+        writing.run(
+            sql!(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+                  ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+            ),
+            (KEY, wait.as_str(), writing.timestamp()?),
+        )?;
+    }
+    settings::say(writing, "folderWait")?;
+    Ok(())
+}
+
 fn freed(freed: u64, failed: i64) -> FoldersFreed {
     FoldersFreed {
         freed: (freed as f64).into(),
@@ -258,25 +275,18 @@ impl Cleanup {
 
     /// Keeps another choice of when they go, and sweeps by it at once, in the background.
     pub async fn set_wait(&self, wait: FolderWait) -> Result<(), ActError> {
-        let write = move |writing: &Writing<'_>| {
-            if wait == FolderWait::Smart {
-                writing.run(sql!("DELETE FROM settings WHERE key = ?1"), [KEY])?;
-            } else {
-                writing.run(
-                    sql!("INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
-                      ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"),
-                    (KEY, wait.as_str(), writing.timestamp()?),
-                )?;
-            }
-            settings::say(writing, "folderWait")?;
-            Ok::<_, ActError>(())
-        };
+        let write = move |writing: &Writing<'_>| keep_wait(writing, wait);
         self.0.of.ledger.write(None, write).await?;
+        self.sweep_now();
+        Ok(())
+    }
+
+    /// Goes round now, for a wait just kept, without whoever set it waiting for it.
+    pub fn sweep_now(&self) {
         let inner = self.0.clone();
         let sweep = Box::pin(async move { inner.sweep_logged().await });
         let (background, scope) = (&self.0.of.background, &self.0.of.scope);
         background.fork("Folders.sweepNow", scope, sweep);
-        Ok(())
     }
 
     /// Removes every finished task's folder nothing holds, whatever its wait.
