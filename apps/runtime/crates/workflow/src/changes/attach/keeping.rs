@@ -16,6 +16,7 @@ use althar_rt_store::{ActError, Instance, ReadError, content};
 use super::super::records::Snapshot;
 use super::starting::Started;
 use super::{Row, Task};
+use crate::course::letting_go::release_holds;
 
 /// Whose write it is.
 const BY: &str = "changePublishing.attach";
@@ -212,6 +213,15 @@ impl Keeping {
                 project_id: Some(project_id),
                 ..stopped
             })?;
+        }
+        // Nothing of it goes by a Ship, so nothing is held for one.
+        if self.snapshot.is("guarded") {
+            release_holds(
+                writing,
+                &self.instance,
+                &self.task.id,
+                Some(&self.row.folder_id),
+            )?;
         }
         self.branched(writing, &at)?;
         index_task(writing, &self.task.id)?;

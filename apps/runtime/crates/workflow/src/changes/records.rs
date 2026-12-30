@@ -29,13 +29,14 @@ const ALWAYS: [&str; 12] = [
 ];
 
 /// Those one may have, in the order the TypeScript reads them back, after the rest.
-const MAYBE: [&str; 11] = [
+const MAYBE: [&str; 12] = [
     "checksRevision",
     "target",
     "conflicts",
     "source",
     "attached",
     "maintainerEdit",
+    "guarded",
     "queued",
     "leftQueue",
     "queueWaits",
@@ -126,6 +127,9 @@ impl Snapshot {
         }
         if before.is_some_and(|before| before.is("maintainerEdit")) {
             kept.set("maintainerEdit", true);
+        }
+        if before.is_some_and(|before| before.is("guarded")) {
+            kept.set("guarded", true);
         }
         let rules = before.and_then(|before| before.0.get("rules"));
         if let Some(rules) = rules.filter(|_| change.state == ChangeState::Open) {
@@ -239,7 +243,7 @@ impl Snapshot {
         self.part("head")
     }
 
-    /// Whether it is `attached`, `queued`, or on a fork whose `maintainerEdit` Althar uses.
+    /// Whether it is `attached`, `queued`, on a fork whose `maintainerEdit` Althar uses, or `guarded`: only the person pushes to it.
     pub fn is(&self, field: &str) -> bool {
         self.0.get(field) == Some(&Json::Bool(true))
     }

@@ -18,6 +18,7 @@ use althar_rt_place::connections::HostOf;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
 
+use super::super::guarded::others_build_on;
 use super::super::pushed::git_target;
 use super::super::reaching::own_sign_in;
 use super::super::records::{Snapshot, same_path, word_of};
@@ -39,6 +40,8 @@ pub(super) struct Pull {
     pub row: Row,
     /// Whether its branch is on a contributor's fork, which lets maintainers edit it.
     pub contributors: bool,
+    /// Whether others build on its branch: attached all the same, what goes there is the person's to push.
+    pub guarded: bool,
     /// Its head, as its branch has it: fetched here.
     pub tip: String,
 }
@@ -57,6 +60,9 @@ impl Pull {
         seen.set("attached", true);
         if self.contributors {
             seen.set("maintainerEdit", true);
+        }
+        if self.guarded {
+            seen.set("guarded", true);
         }
         seen
     }
@@ -269,14 +275,14 @@ impl Listening {
             false => head_path,
         };
         self.is_free(task, &name, &now.url).await?;
-        let to = match same_path(own, path) {
-            true => host.push_target(&repository).await,
-            false => {
-                let own = host.repository(own).await.map_err(host_said)?;
-                host.push_target(&own).await
-            }
+        let its_own = match same_path(own, path) {
+            true => repository.clone(),
+            false => host.repository(own).await.map_err(host_said)?,
         };
+        let to = host.push_target(&its_own).await;
         let to = git_target(to.map_err(host_said)?);
+        let guarded = others_build_on(host.as_ref(), &its_own, &now.source).await;
+        let guarded = guarded.map_err(host_said)?;
         // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
         let tip = self.fetched(&row, (&to, contributors), &now.source).await;
         let Some(tip) = tip else {
@@ -293,6 +299,7 @@ impl Listening {
             now,
             row,
             contributors,
+            guarded,
             tip,
         })
     }

@@ -179,6 +179,7 @@ impl CodeHost for Guarded<dyn CodeHost> {
         merge_rules(repository: &'a Repository, change: &'a ChangeRequest) -> MergeRules;
         open_changes(repository: &'a Repository) -> Vec<ListedChange>;
         merge_without_queue(repository: &'a Repository, change: &'a ChangeRequest) -> ChangeRequest;
+        is_protected(repository: &'a Repository, branch: &'a str) -> bool;
         made_from(repository: &'a Repository, change: &'a ChangeRequest, from: &'a str, base: Option<&'a str>) -> bool;
         check_annotations(repository: &'a Repository, check: &'a Check) -> Vec<Annotation>;
         check_steps(repository: &'a Repository, check: &'a Check) -> Option<Vec<Step>>;

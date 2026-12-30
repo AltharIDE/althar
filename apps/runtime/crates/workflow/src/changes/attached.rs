@@ -146,6 +146,7 @@ impl Listening {
             .await?;
         // Already there, nothing goes up.
         if tip.as_ref() != Some(&credited.head) {
+            self.not_onto_theirs(of.task_id, &to).await?;
             if of.shipping.is_some() {
                 self.out_of_queue(of.task_id, to.on.seen.url()).await?;
             }

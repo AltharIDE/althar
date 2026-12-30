@@ -346,6 +346,11 @@ impl Listening {
                 goes.push((open, head, count));
             }
         }
+        // Asked of each before anything goes up.
+        for (open, ..) in goes.iter().filter(|(open, ..)| open.seen.is("attached")) {
+            let of = self.pushing_to(task_id, Some(open.seen.url())).await?;
+            self.not_onto_theirs(task_id, &of).await?;
+        }
         for (open, head, count) in goes {
             self.push_shipped(task_id, &head, open.seen.url()).await?;
             let folder = open.folder.id.clone();

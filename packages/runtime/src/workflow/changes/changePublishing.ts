@@ -33,6 +33,7 @@ import {
   snapshotOf,
   sourceOf,
   type PushingTo,
+  othersBuildOn,
 } from './changeRecords'
 import { type Connections, NotConnected } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
@@ -1370,8 +1371,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const itsOwn = same(own, path) ? repository : yield* fromHost(host.repository(own))
       const pushTarget = yield* fromHost(host.pushTarget(itsOwn))
       // Its branch others build on: attached all the same, what goes there is the person's to push (`guarded`).
-      const guarded =
-        pull.source === itsOwn.defaultBranch || (host.isProtected !== undefined && (yield* fromHost(host.isProtected(itsOwn, pull.source))))
+      const guarded = yield* fromHost(othersBuildOn(host, itsOwn, pull.source))
       // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
       const ref = `refs/althar/pull-request/${pull.source}`
       const tip = yield* maintainerEdit

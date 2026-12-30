@@ -649,11 +649,23 @@ export type PushedBy = 'person' | 'althar' | 'ship' | 'lead'
 export const isGuarded = (snapshot: Snapshot, onto: string, own: { readonly defaultBranch: string }) =>
   snapshot.guarded === true || onto === own.defaultBranch
 
+/** Whether a branch is its repository's default, or one its host protects: one that is gone is neither. */
+export const othersBuildOn = (host: CodeHost, own: Repository, branch: string) =>
+  branch === own.defaultBranch
+    ? Effect.succeed(true)
+    : host.isProtected === undefined
+      ? Effect.succeed(false)
+      : host
+          .isProtected(own, branch)
+          .pipe(
+            Effect.catchTag('ConnectorFailed', (failed) => (failed.reason === 'not_found' ? Effect.succeed(false) : Effect.fail(failed))),
+          )
+
 /** `isGuarded` as its host says it now: one attached before it was protected is asked about as Althar would push to it. */
 export const guardedNow = (snapshot: Snapshot, onto: string, own: Repository, host: CodeHost) =>
-  isGuarded(snapshot, onto, own) || snapshot.attached !== true || host.isProtected === undefined
+  isGuarded(snapshot, onto, own) || snapshot.attached !== true
     ? Effect.succeed(isGuarded(snapshot, onto, own))
-    : host.isProtected(own, onto)
+    : othersBuildOn(host, own, onto)
 
 /** One of a task's pull requests, the folder its work is in, and where that goes. */
 export interface PushingTo {

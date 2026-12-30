@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use althar_connectors::errors::Reason;
-use althar_connectors::testing::{FakeFailure, FakePullRequest};
+use althar_connectors::testing::{FakeFailure, FakeListing, FakePullRequest};
 use althar_kit::errors::{AttachRefusedWhy as Why, ErrorCode, PushRefusal};
 use althar_rt_store::ActError;
 use althar_rt_store::plan_parameters::TaskEnd;
@@ -467,4 +467,53 @@ async fn a_run_stopped_as_it_ends_sends_nothing() {
     on.stage.run("UPDATE node_attempts SET state = 'cancelled'");
     ends(&on, TaskEnd::Draft).await.unwrap_err();
     assert_eq!(on.there(THEIRS), theirs);
+}
+
+/// A task attached to #2 as it goes from its repository's default branch, or one protected once the task follows it.
+async fn from_a_shared_branch(protected: bool) -> Ready {
+    let on = beside().await;
+    if !protected {
+        let (path, listing) = (["meridian", "api"], FakeListing::default());
+        on.stage.host.add_repository_as(&path, THEIRS, listing);
+    }
+    let on = at_its_end_on(on, "2").await;
+    if protected {
+        on.stage.host.protect(THEIRS);
+    }
+    on
+}
+
+const ONLY_THEIRS: &str = "Nothing went up: PR #2 is from colleague/retry, a default or protected branch, so its commits are yours to push.";
+
+#[tokio::test]
+async fn nothing_goes_onto_a_branch_others_build_on_but_by_the_person_s_push() {
+    for protected in [false, true] {
+        let on = from_a_shared_branch(protected).await;
+        let (before, ours) = (on.there(THEIRS), head(&on.work, "HEAD"));
+        match ends(&on, TaskEnd::Draft).await {
+            Err(Failed::Refused(why)) => assert_eq!(why, ONLY_THEIRS),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(on.there(THEIRS), before);
+        // Nor by a Ship of what was held before: nothing of it waits for one any more, and it is kept as the person's.
+        on.stage
+            .run("UPDATE runs SET state = 'succeeded', ended_at = '2026-11-02T08:00:00.000Z'");
+        on.holds();
+        on.stage
+            .run("UPDATE external_links SET listening = 1, snapshot = json_remove(snapshot, '$.guarded')");
+        on.ship("push").await.unwrap();
+        on.stage.home.background.settled().await;
+        assert_eq!(on.there(THEIRS), before);
+        let held = "SELECT count(*) FROM folders WHERE held_at IS NOT NULL";
+        assert_eq!(on.stage.one::<i64>(held), 0);
+        let guarded = "SELECT snapshot ->> '$.guarded' FROM external_links";
+        assert_eq!(on.stage.one::<i64>(guarded), 1);
+        let link = url_of(&on, 2);
+        let pushed = on
+            .stage
+            .changes
+            .push(person(), TASK.to_owned(), ours.clone(), Some(link));
+        pushed.await.unwrap();
+        assert_eq!(on.there(THEIRS), ours);
+    }
 }

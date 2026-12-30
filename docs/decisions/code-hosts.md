@@ -349,6 +349,11 @@ on the repository a fork sends its pull requests to.
 - **Each push goes to the pull request's own branch** by its name on the
   host, whatever the task's branch is called here, as a plain push.
   Publishing opens nothing new for an attached pull request.
+- **One from a branch others build on**, its repository's default (develop,
+  into main) or one its host protects, is attached all the same, but only
+  the person's own Push goes there. A plan's end, a Ship, a lead's commits
+  and the merge line's update each say so and leave it to them, and nothing
+  on it is held for a Ship.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
 - **Where its work went upstream:** when a task's pull request on its fork
