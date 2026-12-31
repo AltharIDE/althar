@@ -3,13 +3,14 @@
 
 use althar_record::fields;
 use althar_rt_place::worktrees::local::Agreed;
+use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::decided_from::DecidedFrom;
 use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::runs::answering::{Answering, StuckSaid};
 use althar_rt_workflow::runs::carrying::{Picked, StepAnswer};
 use althar_wire::generated::{
     AnswerCheckoutPayload, AnswerStuckPayload, AnswerStuckPayloadAnswer, CheckoutAnswer,
-    HandOverHeldPayload,
+    FixWithCoordinatorPayload, HandOverHeldPayload,
 };
 use althar_wire::server::Answered;
 
@@ -66,6 +67,22 @@ pub async fn answer_stuck(asked: Commanded<AnswerStuckPayload>) -> Answered<()> 
     };
     let answered = services.runs.answer_stuck(answering).await;
     answered.map_err(session_failed(services, asked.caller.rules.tag))
+}
+
+/// `FixWithCoordinator`: the coordinator is asked to fix what stops a task's agent on this computer.
+pub async fn fix_with_coordinator(asked: Commanded<FixWithCoordinatorPayload>) -> Answered<()> {
+    let (services, id) = (&asked.services, asked.payload.attention_id.as_str());
+    let payload = fields! { "attentionId" => id };
+    let envelope = asked.envelope("attention.fix_with_coordinator", payload);
+    let fix = services.runs.ask_to_fix(id, &envelope).await;
+    let fix = fix.map_err(asked.failed())?;
+    let news = Message {
+        news: true,
+        quiet: true,
+        ..Message::of(envelope, &fix.thread_id, &fix.body)
+    };
+    let said = services.coordinator.say(news).await;
+    said.map_err(session_failed(services, asked.caller.rules.tag))
 }
 
 /// `HandOverHeld`: a step held for a usage limit goes on with another agent, without waiting for the reset.

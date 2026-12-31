@@ -17,6 +17,7 @@ use althar_rt_store::{ActError, ReadError, content};
 use super::Runs;
 use super::record::Run;
 use crate::changes::ship::skipping;
+use crate::choices::review_after_merge;
 use crate::failed::Failed;
 
 /// A run's review under way, waiting for its place or on the person: its attempts, each with its node.
@@ -192,6 +193,35 @@ impl Runs {
         }
         let task = task_id.to_owned();
         (inner.write(move |writing| touch_card(writing, &task))).await
+    }
+
+    /// Whether a task is reviewed after it merges, whatever its project's rule, or as that says (`setReviewAfterMerge`): what
+    /// holds for it now. Nothing waits on that review before the merge: one under way stops.
+    pub async fn set_review_after_merge(
+        &self,
+        task_id: &str,
+        review: Option<&str>,
+        actor_id: &str,
+    ) -> Result<String, ActError> {
+        let inner = &self.0;
+        let (task, by) = (task_id.to_owned(), actor_id.to_owned());
+        let after = review.map(str::to_owned);
+        let holds = inner
+            .write(move |writing| review_after_merge(writing, &by, &task, after.as_deref()))
+            .await?;
+        if review == Some("review") {
+            let said = Envelope {
+                command_id: inner.ledger.making().id_as("cmd")?,
+                command_type: "task.skip_review",
+                actor_id: actor_id.to_owned(),
+                on_behalf_of: None,
+                device_id: inner.instance.device_id.clone(),
+                aggregate_id: None,
+                payload: fields! { "taskId" => task_id },
+            };
+            Box::pin(self.skip_review(task_id, said)).await?;
+        }
+        Ok(holds)
     }
 
     /// A review that stopped: its agent stops with it, and its run goes on to its ending.

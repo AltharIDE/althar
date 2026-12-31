@@ -10,9 +10,12 @@ use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, set};
 use althar_rt_place::policy::revisions::Reviser;
+use althar_rt_read::thread::after_merge_now;
 use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
+
+use crate::runs::reshaping::{Reshape, reshapes};
 
 /// The task's own say on its lead resolving conflicts, or none for its project's. Whether it is newly on, so what conflicts now
 /// is to be resolved (`Changes::resolves_conflicts`).
@@ -127,15 +130,39 @@ fn said_after_merge(connection: &Connection, task_id: &str) -> Result<Option<Str
     Ok(known.map(str::to_owned))
 }
 
-/// Whether a task is reviewed after it merges, whatever its project's rule, or as that says. Asking for one changes when
-/// the task's plan reviews, and one merged already is looked at under what was said before: both are the runs' and the
-/// reviews' own, refused for now.
-pub fn review_after_merge(
+/// The reviewer of a task's latest plan, where it reads the work before the merge: what a review asked for after it waits for
+/// instead. With whether the change is small, which it stays.
+fn before_the_merge(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Option<(Json, bool)>, ReadError> {
+    let sql = "SELECT parameters FROM task_plans WHERE task_id = ?1 ORDER BY proposed_at DESC, rowid DESC LIMIT 1";
+    let kept: Option<String> = first(connection, sql, [task_id], |row| row.get(0))?;
+    let Some(kept) = kept else {
+        return Ok(None);
+    };
+    let plan = Json::parse(&kept).map_err(|error| ReadError::unreadable("a plan", error))?;
+    let on = |name: &str| plan.get(name) == Some(&Json::Bool(true));
+    let Some(Json::List(steps)) = plan.get("steps") else {
+        return Ok(None);
+    };
+    let review = steps
+        .iter()
+        .find(|step| step.text_of("key") == Some("review"));
+    let review = review.filter(|_| !on("reviewAfterMerge"));
+    Ok(review.map(|review| (review.clone(), on("smallChange"))))
+}
+
+/// Whether a task is reviewed after it merges, whatever its project's rule, or as that says; what holds for it now. Asking for
+/// one has a plan reviewed before its merge reviewed after it instead, in the same write, so a merge heard meanwhile never
+/// finds the one without the other. One merged already is looked at under what was said before: the reviews' own, refused for
+/// now. A review under way is stopped after ([`crate::runs::Runs::set_review_after_merge`]).
+pub(crate) fn review_after_merge(
     writing: &Writing<'_>,
     actor_id: &str,
     task_id: &str,
     review: Option<&str>,
-) -> Result<(), ActError> {
+) -> Result<String, ActError> {
     let refused = |why| ActError::from(ErrorCode::MergeReviewRefused { why });
     let (project_id, revision, was) = writing.read(|connection| {
         let task: Option<(String, i64)> = first(
@@ -165,11 +192,19 @@ pub fn review_after_merge(
         if first(connection, merged, [task_id], |_| Ok(()))?.is_some() {
             return Err(ActError::owed("a merge heard under what was said before"));
         }
-        if review == Some("review") {
-            return Err(ActError::owed("a plan reviewed after its merge instead"));
-        }
         Ok((project_id, revision, said_after_merge(connection, task_id)?))
     })?;
+    if review == Some("review")
+        && let Some((step, is_small)) = writing
+            .read(|connection| before_the_merge(connection, task_id).map_err(ActError::from))?
+    {
+        let change = Reshape {
+            after_merge: Some(Some(step)),
+            small_change: Some(is_small),
+            ..Reshape::default()
+        };
+        reshapes(writing, (task_id, actor_id), &change)?;
+    }
     if was.as_deref() != review {
         writing.record(&Fact {
             project_id: Some(&project_id),
@@ -182,5 +217,8 @@ pub fn review_after_merge(
             command_id: None,
         })?;
     }
-    touch_task(writing, task_id)
+    touch_task(writing, task_id)?;
+    writing.read(|connection| {
+        after_merge_now(connection, (&project_id, task_id)).map_err(ActError::from)
+    })
 }

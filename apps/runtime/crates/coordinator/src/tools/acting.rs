@@ -9,7 +9,7 @@ use std::time::Duration;
 use althar_domain::AggregateType;
 use althar_kit::js;
 use althar_record::json::Json as Kept;
-use althar_record::{Fact, fields};
+use althar_record::{Cause, Fact, fields};
 use althar_rt_read::tools::session;
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::first;
@@ -123,6 +123,14 @@ impl Planner {
         match access.role {
             Role::Lead => instance.system_id.clone(),
             _ => instance.coordinator_id.clone(),
+        }
+    }
+
+    /// What such a move is caused by.
+    pub(super) fn cause_of(&self, access: &Access) -> Cause {
+        Cause {
+            actor_id: self.actor_of(access),
+            command_id: None,
         }
     }
 

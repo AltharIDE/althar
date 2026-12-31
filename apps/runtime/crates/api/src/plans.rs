@@ -144,11 +144,9 @@ pub async fn set_task_resolve_conflicts(
 
 /// `SetReviewAfterMerge`.
 pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let given = &asked.payload;
-        let by = &asked.caller.identity.actor_id;
-        let review = given.review.as_ref().map(|review| review.as_str());
-        choices::review_after_merge(writing, by, &given.task_id, review)
-    })
-    .await
+    let given = &asked.payload;
+    let by = &asked.caller.identity.actor_id;
+    let review = given.review.as_ref().map(|review| review.as_str());
+    let set = (asked.services.runs).set_review_after_merge(&given.task_id, review, by);
+    set.await.map(drop).map_err(asked.failed())
 }

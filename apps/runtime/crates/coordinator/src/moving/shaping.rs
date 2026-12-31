@@ -38,6 +38,7 @@ use crate::picks::{Asked, Pick};
 /// words.ts): the ones a change of a task's parts can meet.
 const EXPECTED: &[&str] = &[
     "ChangeRefused",
+    "MergeReviewRefused",
     "ReviewRefused",
     "ChangedSinceSeen",
     "NotInWorkspace",
@@ -250,6 +251,40 @@ impl Moves {
         let said = self.said("task.skip_review", payload, actor_id)?;
         let skips = Box::pin(self.runs.skip_review(&of.task.id, said));
         self.does(of, skips).await
+    }
+
+    /// The review of a task's work under way skipped, as its menu's Skip the review does, by `cause`.
+    pub(crate) async fn skip_review(
+        &self,
+        cause: &Cause,
+        (task, project_id): (&Named, &str),
+    ) -> Result<(), NotMoved> {
+        let begun = AtomicBool::new(false);
+        let of = Shaping {
+            cause,
+            task,
+            project_id,
+            begun: &begun,
+        };
+        self.skips_review(of).await
+    }
+
+    /// Whether a task is reviewed after it merges, or as its project's rule says (none): what holds for it now.
+    pub(crate) async fn set_review_after_merge(
+        &self,
+        cause: &Cause,
+        (task, project_id): (&Named, &str),
+        review: Option<&str>,
+    ) -> Result<String, NotMoved> {
+        let begun = AtomicBool::new(false);
+        let of = Shaping {
+            cause,
+            task,
+            project_id,
+            begun: &begun,
+        };
+        let sets = (self.runs).set_review_after_merge(&task.id, review, &cause.actor_id);
+        self.does(of, sets).await
     }
 
     async fn reshapes(&self, of: Shaping<'_>, change: Reshape) -> Result<Option<String>, NotMoved> {

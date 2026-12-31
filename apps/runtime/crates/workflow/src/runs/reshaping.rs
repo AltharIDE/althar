@@ -163,7 +163,7 @@ pub(super) fn refused(why: TaskRefusal) -> ActError {
     ErrorCode::TaskRefused { why }.into()
 }
 
-fn reshapes(
+pub(crate) fn reshapes(
     writing: &Writing<'_>,
     (task_id, actor_id): (&str, &str),
     change: &Reshape,
