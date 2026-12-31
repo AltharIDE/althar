@@ -1195,11 +1195,8 @@ const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray
 
 /** What of an MCP call the rules keep for the person: one of the kinds that can't be undone, by what its tool does. */
 const mcpKept = (call: McpCall, input: unknown): ReadonlyArray<Kept> => {
-  const act = mcpActOf(call, input)
-  if (act.kind === undefined) return []
-  const rule: RuleId =
-    act.kind === 'publish' ? 'deploy' : act.kind === 'speak' ? 'speak' : call.tool.includes('force') ? 'force-push' : 'delete-branch'
-  return [kept(`${act.verb} through ${call.server} always asks: it can't be undone.`, rule, 'irreversible')]
+  const { verb, rules = [] } = mcpActOf(call, input)
+  return rules.map((rule) => kept(`${verb} through ${call.server} always asks: it can't be undone.`, rule, 'irreversible'))
 }
 
 /**

@@ -673,7 +673,8 @@ export const reviewerOfPreset = (before: PresetPlan, parts: PresetParts, models?
   const lead = before.steps.find((step) => step.key === 'implement')
   const review = before.steps.find((step) => step.key === 'review')
   const named: PresetModels['named'] = models?.named ?? ((pick) => pick)
-  const implement = lead === undefined ? undefined : { ...lead, ...(parts.lead === null ? {} : named(pickOf(parts.lead))) }
+  const implement =
+    lead === undefined ? undefined : { ...lead, ...(parts.lead === null ? {} : named(pickOf(parts.lead), before.reads === true)) }
   return parts.checked === 'none'
     ? null
     : parts.reviewer !== null
@@ -700,8 +701,9 @@ export const planFromPreset = <P extends PresetPlan>(
 ): P => {
   const lead = before.steps.find((step) => step.key === 'implement')
   const review = before.steps.find((step) => step.key === 'review')
-  const named = models?.named ?? ((pick: ModelPick) => pick)
-  const tunedLead = lead === undefined || parts.lead === null ? undefined : named(pickOf(parts.lead))
+  const named: PresetModels['named'] = models?.named ?? ((pick) => pick)
+  // A review's lead is who reviews.
+  const tunedLead = lead === undefined || parts.lead === null ? undefined : named(pickOf(parts.lead), before.reads === true)
   const implement =
     lead === undefined
       ? undefined

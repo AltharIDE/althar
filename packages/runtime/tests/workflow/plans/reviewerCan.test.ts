@@ -5,6 +5,9 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Limits } from '../../../src/agents/accounts/limits'
+import { Models } from '../../../src/agents/models/models'
+import { savePreset } from '../../../src/agents/models/presets'
+import { usableModels } from '../../../src/agents/models/usableModels'
 import * as Runtime from '../../../src/runtime'
 import { Agents } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
@@ -20,16 +23,21 @@ import { fakeAgents, repository, runtime, until } from '../../support/support'
  */
 
 /** Codex as one added in Settings, which no reviewer runs on. */
-const agents = Layer.effect(
-  Agents,
-  Effect.map(Agents, ({ list }) =>
-    Agents.from(
-      list.map((entry) =>
-        entry.definition.id === 'codex' ? { ...entry, definition: { ...entry.definition, name: 'Example', noReader: true } } : entry,
+const withAdded = (fakes: ReturnType<typeof fakeAgents>) =>
+  Layer.effect(
+    Agents,
+    Effect.map(Agents, ({ list }) =>
+      Agents.from(
+        // First of them, so its way to a model several offer is the first.
+        list
+          .toSorted((a, b) => Number(b.definition.id === 'codex') - Number(a.definition.id === 'codex'))
+          .map((entry) =>
+            entry.definition.id === 'codex' ? { ...entry, definition: { ...entry.definition, name: 'Example', noReader: true } } : entry,
+          ),
       ),
     ),
-  ),
-).pipe(Layer.provide(fakeAgents()))
+  ).pipe(Layer.provide(fakes))
+const agents = withAdded(fakeAgents())
 
 const REFUSED = 'Example can’t review: agents added in Settings can’t yet.'
 const step = (key: 'implement' | 'review', agentId: string, model: string): PlanStep => ({ key, agentId, model, skipped: false })
@@ -106,6 +114,45 @@ describe('an agent added in Settings on an ordinary change', () => {
       assert.strictEqual((yield* limits.route({ agentId: 'codex', model: 'small', projectId })).kind, 'here')
     }).pipe(Effect.provide(runtime(':memory:', {}, { agents }))),
   )
+
+  it.live('is passed over for the lead of a saved review preset whose agent is off, though its way to that model comes first', () => {
+    const models = [{ id: 'kestrel-one', name: 'Kestrel One' }]
+    const shared = withAdded(fakeAgents({}, [], { codex: { models }, opencode: { models } }))
+    return Effect.gen(function* () {
+      const { actorId, propose, saved, sql } = yield* drafted()
+      const plans = yield* Plans
+      const catalog = yield* Models
+      for (const agentId of ['codex', 'opencode']) yield* catalog.refresh(agentId)
+      yield* catalog.setAgentOff({ agentId: 'claude-code', off: true })
+      const routesOf = Effect.map(usableModels(), (all) => all.find(({ name }) => name === 'Kestrel One')?.routes.map((way) => way.agentId))
+      yield* until(
+        Effect.map(routesOf, (ways) => ways ?? []),
+        (ways) => ways.length === 2,
+      )
+      assert.deepStrictEqual(yield* routesOf, ['codex', 'opencode'])
+      const planId = yield* propose([step('implement', 'claude-code', 'small')])
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.reads', json('true')) WHERE id = ${planId}`
+      const { name } = yield* savePreset({
+        name: 'Review with Kestrel',
+        parts: {
+          folder: 'copy',
+          checked: 'none',
+          end: 'none',
+          shelf: 'board',
+          lead: 'claude-code/kestrel-one',
+          reviewer: null,
+          brief: '',
+          reviews: true,
+        },
+        projectId: null,
+        fromTaskId: null,
+        actorId,
+      })
+      assert.strictEqual(yield* plans.applyPreset(planId, name, actorId), name)
+      const [lead] = yield* saved
+      assert.deepInclude(lead, { key: 'implement', agentId: 'opencode', model: 'kestrel-one' })
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agents: shared })))
+  })
 
   it.live('has its review run on another where a plan from before names it, the thread saying so', () =>
     Effect.gen(function* () {

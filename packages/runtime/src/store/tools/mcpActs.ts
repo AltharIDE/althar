@@ -16,6 +16,9 @@ import { type McpCall, mcpArgumentsOf, mcpCallInInput } from '@althar/provider-a
 /** The kinds of what can't be undone that an MCP call can be, as Rules lists them. */
 export type McpKind = 'history' | 'publish' | 'speak'
 
+/** The rules of a project's that keep those kinds. */
+export type McpRule = 'deploy' | 'speak' | 'force-push' | 'delete-branch'
+
 export interface McpAct {
   readonly server: string
   readonly tool: string
@@ -29,8 +32,10 @@ export interface McpAct {
   readonly done: string
   /** What can't be taken back, in one line, for one of the kinds. */
   readonly stays?: string
-  /** Where a gateway's tool passes it on to, for one of the kinds: each server and tool, and what it names there. */
-  readonly on?: string
+  /** The rules it is kept by, for one of the kinds: what a gateway's tool passes on is kept as it is asked for directly. */
+  readonly rules?: ReadonlyArray<McpRule>
+  /** Where it goes, in a sentence, for one of the kinds: what a gateway passes it on to, or the host its address names. */
+  readonly goes?: string
   /** The words it would post, for one that speaks for the person. */
   readonly words?: string
 }
@@ -113,17 +118,46 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
-/** What a passed-on call names there, as a repository or a branch, only as such a name is written: never free words, nor a whole address. */
+/** The fields that say where an API call goes: its address, or the host it goes to. */
+const ADDRESSES = ['path', 'endpoint', 'url', 'base_url', 'baseUrl', 'host', 'hostname']
+
+/** The hosts an API call's addresses name, each with its port and never a sign-in in it: none where they are only paths. */
+const hostsOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> =>
+  ADDRESSES.flatMap((key) => {
+    const address = stringOf(input, [key]) ?? ''
+    const whole = /^[a-z][a-z\d+.-]*:\/\//i.test(address)
+      ? address
+      : address.startsWith('//')
+        ? `https:${address}`
+        : key.toLowerCase().startsWith('host') && address !== ''
+          ? `https://${address}`
+          : undefined
+    const host = whole === undefined ? '' : (URL.parse(whole)?.host ?? '')
+    return host === '' ? [] : [host]
+  })
+
+/** What a call names where it goes, as a host, a repository or a branch, only as such a name is written: never free words, nor a whole address. */
 const placeOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> => {
   const owner = stringOf(input, ['owner'])
   const repo = stringOf(input, ['repo', 'repository'])
   const repository = owner !== undefined && repo !== undefined ? `${owner}/${repo}` : (repo ?? owner)
-  const address = stringOf(input, ['path', 'endpoint', 'url']) ?? ''
-  const [, path] =
-    /(?:^|\/)((?:repos\/[\w.-]+\/[\w.-]+|projects\/[\w.%-]+)(?:\/(?:pulls|issues|merge_requests)\/\d+)?)(?:[/?#]|$)/.exec(address) ?? []
+  const paths = ADDRESSES.flatMap((key) => {
+    const [, path] =
+      /(?:^|\/)((?:repos\/[\w.-]+\/[\w.-]+|projects\/[\w.%-]+)(?:\/(?:pulls|issues|merge_requests)\/\d+)?)(?:[/?#]|$)/.exec(
+        stringOf(input, [key])?.replace(/[?#].*$/s, '') ?? '',
+      ) ?? []
+    return path === undefined ? [] : [path]
+  })
   const named = [repository, stringOf(input, ['project', 'project_id', 'projectId']), stringOf(input, ['branch', 'ref', 'tag', 'tag_name'])]
-  return [...named, path].filter((one) => one !== undefined && /^[\w./%-]{1,100}$/.test(one)) as ReadonlyArray<string>
+  const shown = [...named, ...paths].filter((one) => one !== undefined && /^[\w./%-]{1,100}$/.test(one)) as ReadonlyArray<string>
+  return [...new Set([...hostsOf(input), ...shown])]
 }
+
+/** The rule a call is kept by, for one of the kinds: a force push by its tool's name, where it takes away history. */
+const ruleOf = ({ kind, tool }: McpAct): ReadonlyArray<McpRule> =>
+  kind === undefined
+    ? []
+    : [kind === 'publish' ? 'deploy' : kind === 'speak' ? 'speak' : tool.toLowerCase().includes('force') ? 'force-push' : 'delete-branch']
 
 /**
  * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
@@ -134,6 +168,21 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
   const act = actOf(call, rawInput)
   if (READS.has(wordsInName(call.tool)[0] ?? '')) return act
   const route: Array<string> = []
+  /** One that can't be undone, by each of the names it goes by where it was read, and with where it goes. */
+  const lastingOf = (acts: ReadonlyArray<McpAct>, input: unknown): McpAct | undefined => {
+    const lasting = acts.find(({ kind }) => kind !== undefined)
+    if (lasting === undefined) return undefined
+    const given = record(mcpArgumentsOf(input))
+    // By itself, only a call to a host says where it goes: any other goes to its server.
+    const goes =
+      route.length > 0
+        ? `It’s passed on to ${[route.join(', then '), ...placeOf(given)].join(', ')}.`
+        : hostsOf(given).length > 0
+          ? `It goes to ${placeOf(given).join(', ')}.`
+          : undefined
+    const rules = [...new Set(acts.flatMap(ruleOf))]
+    return { ...lasting, server: call.server, tool: call.tool, rules, ...(goes === undefined ? {} : { goes }) }
+  }
   let input = rawInput
   for (let passed = mcpCallInInput(input); passed !== undefined; passed = mcpCallInInput(input)) {
     // The first may be the call itself, as Codex's bridge gives it.
@@ -141,15 +190,12 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
     if (!itself) route.push(`${passed.server}: ${passed.tool}`)
     // By the gateway's own name too, as a general one says what it does by what it is given.
     const its = actOf(passed, input)
-    const lasting = [actOf(call, input), its].find(({ kind }) => kind !== undefined)
-    if (lasting !== undefined) {
-      const on = [route.join(', then '), ...placeOf(record(mcpArgumentsOf(input)))].join(', ')
-      return { ...lasting, server: call.server, tool: call.tool, ...(route.length === 0 ? {} : { on }) }
-    }
+    const lasting = lastingOf([actOf(call, input), its], input)
+    if (lasting !== undefined) return lasting
     if (!itself && !its.acts) return act
     input = mcpArgumentsOf(input)
   }
-  return act
+  return lastingOf([act], rawInput) ?? act
 }
 
 /** What a call does by its own name, and what it is given. */

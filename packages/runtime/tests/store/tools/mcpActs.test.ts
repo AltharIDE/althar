@@ -105,10 +105,45 @@ describe('MCP calls', () => {
     assert.strictEqual(new Set([staysOf('github', 'kestrel'), staysOf('forge', 'kestrel'), staysOf('github', 'heron')]).size, 3)
     // Of an address, only the repository and the change in it, never what may be a secret; and no free words.
     const api = (path: string, more: object = {}) =>
-      mcpActOf({ server: 'gateway', tool: 'call' }, { server: 'one', tool: 'api', arguments: { method: 'POST', path, ...more } }).on
-    assert.strictEqual(api('/repos/kestrel/kestrel/pulls/7/merge?token=synthetic'), 'one: api, repos/kestrel/kestrel/pulls/7')
-    assert.strictEqual(api('/hooks/synthetic-secret/merge', { branch: 'two words' }), 'one: api')
-    assert.isUndefined(mcpActOf({ server: 'github', tool: 'merge_pull_request' }, { pull_number: 7 }).on)
+      mcpActOf({ server: 'gateway', tool: 'call' }, { server: 'one', tool: 'api', arguments: { method: 'POST', path, ...more } }).goes
+    assert.strictEqual(
+      api('/repos/kestrel/kestrel/pulls/7/merge?token=synthetic'),
+      'It’s passed on to one: api, repos/kestrel/kestrel/pulls/7.',
+    )
+    assert.strictEqual(api('/hooks/synthetic-secret/merge', { branch: 'two words' }), 'It’s passed on to one: api.')
+    assert.isUndefined(mcpActOf({ server: 'github', tool: 'merge_pull_request' }, { pull_number: 7 }).goes)
+  })
+
+  it('says on the card which host a merge goes to, and nothing else of its address', () => {
+    const staysOf = (url: string, passed = true) => {
+      const given = { method: 'POST', url }
+      const rawInput = passed ? { server: 'web', tool: 'api', arguments: given } : given
+      return irreversibleOf({ ...call('Call it', rawInput), mcp: { server: 'gateway', tool: 'api' } }, everything)?.stays ?? ''
+    }
+    const at = (host: string) =>
+      `https://someone:synthetic-secret@${host}/api/v3/repos/kestrel/kestrel/pulls/7/merge?token=synthetic#synthetic`
+    const place = 'repos/kestrel/kestrel/pulls/7. Its commits stay'
+    assert.include(staysOf(at('git.one.example')), `It’s passed on to web: api, git.one.example, ${place}`)
+    assert.include(staysOf(at('git.two.example:8443')), `It’s passed on to web: api, git.two.example:8443, ${place}`)
+    // Asked for with no gateway between, too.
+    assert.include(staysOf(at('git.two.example:8443'), false), `It goes to git.two.example:8443, ${place}`)
+    for (const passed of [true, false]) assert.notInclude(staysOf(at('git.one.example'), passed), 'synthetic')
+  })
+
+  it('keeps a call a gateway passes on by the rule it is kept by when asked for directly', () => {
+    const verdictOf = (never: 'force-push' | 'delete-branch', tool: string, passed: boolean) => {
+      const given = { branch: 'feature' }
+      const request = passed
+        ? { ...call('Call it', { server: 'github', tool, arguments: given }), mcp: { server: 'gateway', tool: 'call' } }
+        : { ...call('Call it', given), mcp: { server: 'github', tool } }
+      return decide(request, { ...everything, project: { ...MVP_RULES, mode: 'allow', never: [never] } }).verdict
+    }
+    for (const passed of [false, true]) {
+      assert.strictEqual(verdictOf('force-push', 'force_push_branch', passed), 'deny')
+      assert.strictEqual(verdictOf('delete-branch', 'force_push_branch', passed), 'ask')
+      assert.strictEqual(verdictOf('delete-branch', 'delete_branch', passed), 'deny')
+      assert.strictEqual(verdictOf('force-push', 'delete_branch', passed), 'ask')
+    }
   })
 
   it('asks before a merge through the person’s server, with everything allowed, and lets the rest through', () => {
