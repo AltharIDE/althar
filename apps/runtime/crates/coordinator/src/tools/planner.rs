@@ -39,6 +39,7 @@ use super::whereabouts::Placing;
 use crate::canvases::look::Draws;
 use crate::canvases::saves::CanvasSaves;
 use crate::drafting::Drafting;
+use crate::helpers::Helpers;
 pub(super) use crate::moving::Named;
 use crate::moving::{Moves, task_of};
 use crate::picks::Picks;
@@ -66,6 +67,8 @@ pub struct Planner {
     pub picks: Picks,
     pub runs: Runs,
     pub goals: GoalsAsked,
+    /// The agents a lead starts beside it.
+    pub helpers: Helpers,
     /// A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated
     /// while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan. So
     /// it is drafted, by the command that makes it.

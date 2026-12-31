@@ -14,11 +14,6 @@
         "add_review",
         "answer_review_after_merge"
       ]
-    },
-    {
-      "area": "Helpers",
-      "needs": "The agents a lead starts beside it, and their threads.",
-      "tools": ["ask_helper", "start_helper", "stop_helper"]
     }
   ]
 }

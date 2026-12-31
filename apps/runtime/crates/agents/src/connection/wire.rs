@@ -168,3 +168,34 @@ pub(crate) async fn write(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use althar_kit::background::{Background, Scope};
+
+    use super::*;
+
+    /// What an agent on Windows goes by, where nothing else can ask it to.
+    #[tokio::test]
+    async fn an_agents_input_ends_once_it_is_hung_up_on() {
+        let (ours, mut its) = tokio::io::duplex(4096);
+        let (background, scope) = (Background::process(), Scope::new());
+        let out = Queue::unbounded();
+        let rpc = Rpc::new(out.clone());
+        let (tap, on) = (Tap::new(None), rpc.clone());
+        background.run("writing to an agent", &scope, |looping| async move {
+            let _ = write(looping, Box::new(ours), tap, on, out).await;
+        });
+        rpc.notify("session/cancel", json!({})).unwrap();
+        let mut heard = [0; 1];
+        its.read_exact(&mut heard).await.unwrap();
+        rpc.close(closed_error());
+        rpc.hangs_up();
+        let mut rest = String::new();
+        let ends = tokio::time::timeout(Duration::from_secs(5), its.read_to_string(&mut rest));
+        ends.await.expect("its input never ended").unwrap();
+        assert!(rest.ends_with("}\n"), "{rest}");
+    }
+}

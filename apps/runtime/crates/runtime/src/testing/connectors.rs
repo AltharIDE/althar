@@ -414,7 +414,11 @@ mod tests {
         };
         let opened = github.open_change(&api, &asked).await.unwrap();
         assert_eq!(opened.head_sha.as_deref(), Some("c0ffee1"));
+        github.set_checks(1, &[FakeCheck::new("verify", CheckState::Failed)]);
+        let checks = async |sha: &str| github.checks(&api, sha, false).await.unwrap().len();
+        assert_eq!(checks("c0ffee1").await, 1);
         std::fs::write(heads.join("retry"), "c0ffee2\n").unwrap();
+        assert_eq!(checks("c0ffee2").await, 0);
         // Read before the push, its merge is refused; read after, it isn't.
         let refused = github
             .merge(&api, &opened, MergeHow::default())

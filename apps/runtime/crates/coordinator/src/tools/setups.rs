@@ -42,9 +42,9 @@ pub(super) async fn install_dependencies(
     let named = call.input.as_ref().and_then(Json::text);
     let (access, setups) = (&call.access, &planner.setups);
     let said = if access.role == Role::Coordinator {
-        let root = &planner.queries.reading.config.worktree_root;
+        let root = planner.queries.reading.config.worktree_root.now();
         let of = (access.project_id.as_str(), access.thread_id.as_str());
-        setups.install_for_coordinator(&root.now(), of, named).await
+        setups.install_for_coordinator(&root, of, named).await
     } else {
         let Some(task_id) = &access.task_id else {
             return Err(Failure::Refused(

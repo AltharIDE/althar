@@ -21,6 +21,7 @@ use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::canvases::look::Draws;
 use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
+use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
@@ -292,6 +293,7 @@ impl Runtime {
                 release: worker_release(),
                 connects: None,
             },
+            git.clone(),
             scope,
         );
         reading.minding.workers_are(Arc::new(workers.clone()));
@@ -833,6 +835,20 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let helpers = Helpers::new(helpers::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            sessions: sessions.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            follow_ups: follow_ups.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+        });
+        let helpers = helpers.await.map_err(StartError::Agents)?;
+        helpers.follow(scope);
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -847,6 +863,7 @@ impl Runtime {
             picks,
             runs: runs.clone(),
             goals: Default::default(),
+            helpers: helpers.clone(),
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
@@ -906,6 +923,7 @@ impl Runtime {
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
         automations.begin(scope);
+        helpers.begin(scope);
         canvas_saves.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
@@ -951,6 +969,7 @@ impl Runtime {
             plans,
             elsewhere,
             automations,
+            helpers,
             runs,
             moves,
             settings,
