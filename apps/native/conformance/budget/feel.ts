@@ -8,7 +8,7 @@
  *
  * `evenness` is how evenly what moves is seen to (judder.ts), and always from inside.
  *
- *   bun conformance/budget/feel.ts [--app native,electron] [--only evenness,streaming,typing,flick,opening,finder,dragging,board,resizing]
+ *   bun conformance/budget/feel.ts [--app native,electron] [--only evenness,turns,streaming,typing,flick,opening,finder,dragging,board,resizing]
  *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
  *     [--node <path>] [--read]
  *
@@ -34,6 +34,7 @@ import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
 const ROWS = [
   'evenness',
+  'turns',
   'motions',
   'screens',
   'typing',
@@ -129,6 +130,8 @@ interface Hand {
   /** Goes to an address of the window's, the same in both. */
   readonly go: (address: string) => Promise<void>
   readonly act: (what: string) => Promise<Seen>
+  /** Has the native app move as it did before its frames were drawn for when they are seen, or as it does. */
+  readonly before: (on: boolean) => Promise<void>
   /** Watches the window's first pixels alone, so many across and down. */
   readonly watch: (width: number, height: number) => void
 }
@@ -365,6 +368,10 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
         return act('key Return')
       }),
     )
+    // Each is there no more for the next: last, and one of those that are done with by a press.
+    await hand.go(`#/projects/${project}?room=board`)
+    await rest()
+    await swept('a card moving to another lane', [press(/^Done$/)])
   }
 
   // The other screens a person scrolls: what a frame costs there is what to read of them.
@@ -411,10 +418,17 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await flicked('a board alone', width * 0.15, height * 0.6)
     // As a hand's pointer does that isn't quite still.
     await flicked('a board alone, the pointer moving', width * 0.15, height * 0.6, ' wandering')
-    await open({ project })
+  }
+
+  // Whether what moves is more even for being drawn for when it is seen, or one run is only not another: by turns in one app.
+  if (only.includes('turns') && inside && app !== 'electron') {
+    await hand.go(`#/projects/${project}?room=board`)
     await rest()
-    // A dozen times and more: each is few frames, and one slow one among them would be the figure.
-    await moved('the finder opening and shutting', Array.from({ length: 4 }, () => ['key ctrl+k', 'key Escape']).flat())
+    for (const turn of [1, 2, 3])
+      for (const how of ['as it moved before', 'as it moves']) {
+        await hand.before(how === 'as it moved before')
+        await flicked(`a board alone, turn ${turn}, ${how}`, width * 0.15, height * 0.6)
+      }
   }
 
   if (only.includes('dragging')) {
@@ -663,6 +677,9 @@ const on = async (app: string) => {
       act,
       watch: (w, h) => {
         if (watches !== undefined) told = watches(w, h)
+      },
+      before: async (on) => {
+        await driven.ask(`felt before ${on ? 'on' : 'off'}`)
       },
       go: async (address) => {
         if (electron === undefined) await driven.ask(`go ${address}`)

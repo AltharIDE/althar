@@ -118,6 +118,15 @@ pub fn described_of(of: &Saying<'_>) -> String {
     }
 }
 
+/// A description given in so many words, as a lead's tool sets it: in the template, every box unticked for the person; else as
+/// written.
+pub fn described_as(text: &str, template: Option<&str>) -> String {
+    match template.filter(|template| keeps_template(template, text)) {
+        Some(_) => trim(&untick(text)).to_owned(),
+        None => trim(text).to_owned(),
+    }
+}
+
 /// The pull request's description: the one the lead wrote for it, then the issues it is for, and who opened it, unless the
 /// person turned Althar's credit off. Where the person has it on, the review its change had goes with it: the seal at its
 /// head, and the review folded after what the lead said.

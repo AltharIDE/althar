@@ -41,7 +41,7 @@ use std::path::PathBuf;
 
 pub use control::{Answer, FromRuntime, Hidden, Sealed, ToRuntime};
 pub use host::{Runtime, Stopped};
-pub use launch::{find_bundle, find_node};
+pub use launch::{find_bundle, find_node, find_program};
 pub use restarts::{AfterExit, RESTARTS_PER_MINUTE};
 pub use stream::{Stream, end as end_stream};
 
@@ -54,6 +54,8 @@ pub struct RuntimeOptions {
     pub node: Option<PathBuf>,
     /// Its bundle, `runtime.js`; else found ([`find_bundle`]).
     pub bundle: Option<PathBuf>,
+    /// The runtime in Rust, run in the bundle's place (docs/plans/native/runtime.md); else found ([`find_program`]).
+    pub program: Option<PathBuf>,
     /// The profile: the store, its secrets, everything Althar keeps.
     pub profile: PathBuf,
     /// Where new tasks' folders go by default, and the folder the person chose instead, if they did.
@@ -66,6 +68,9 @@ pub struct RuntimeOptions {
     pub app_version: String,
     /// The language the app chose, for what the runtime says to the person.
     pub locale: String,
+    /// The language and country the person's system says ("en-GB"), which say how a time is written; none where it says
+    /// none.
+    pub language: Option<String>,
     /// Whether the person's Althar account is on, as its feature flag says.
     pub accounts: bool,
     /// More of the environment, after the rest: the end-to-end tests' fakes, say.

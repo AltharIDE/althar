@@ -1295,13 +1295,21 @@ mod recording {
     /// read in place of `Window::take_painted_text`, since each part takes the lines painted inside it as it paints.
     pub fn painted_text(window: &mut Window) -> Vec<PaintedText> {
         take_lines(window);
-        FRAMES.with(|frames| {
-            frames
-                .borrow()
-                .get(&key(window))
-                .map(|frame| frame.lines.clone())
-                .unwrap_or_default()
-        })
+        FRAMES
+            .with(|frames| {
+                frames
+                    .borrow()
+                    .get(&key(window))
+                    .map(|frame| frame.lines.clone())
+                    .unwrap_or_default()
+            })
+            .into_iter()
+            .map(|line| PaintedText {
+                bounds: shown(line.bounds, line.carried.as_ref()),
+                opacity: shown_opacity(line.opacity, line.carried.as_ref()),
+                ..line
+            })
+            .collect()
     }
 
     /// The lines of [`painted_text`] that are text of the page, as the web's capture reads it: without what was

@@ -6,6 +6,7 @@ import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
+import type { AppAsk } from '../process/processRuntime'
 import type { Seed } from '../process/seeds'
 import type { Changed, Put, Recorded, Refusing } from './tables'
 
@@ -73,6 +74,8 @@ export type Step =
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too; or writes it turns down from here. */
   | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
+  /** The app's main process asks for itself what no window does, or takes what it was told since it last did: the answer. */
+  | { readonly app: AppAsk | 'told'; readonly keep?: string; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */

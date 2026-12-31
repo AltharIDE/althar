@@ -13,6 +13,7 @@ use althar_git::Git;
 use althar_git::remotes::Which;
 use althar_kit::errors::ReviewRefusedWhy as Why;
 use althar_kit::js::{patterns, trim};
+use althar_record::Ledger;
 use althar_record::rusqlite::{Connection, Row};
 use althar_rt_place::connections::{Connections, HostOf, Resolved};
 use althar_rt_store::reads::rows;
@@ -28,6 +29,7 @@ patterns! {
 /// What finding one stands on. Cloning it shares it.
 #[derive(Clone)]
 pub(crate) struct Projects {
+    pub ledger: Ledger,
     pub reads: Reads,
     pub instance: Instance,
     pub connections: Connections,
@@ -132,6 +134,29 @@ impl Unplaced {
             },
             Self::Read(error) => error.into(),
         }
+    }
+
+    /// As who asked for something to be done there is told: a host's failure in the host's words.
+    pub fn act(self) -> Failed {
+        let words = match self {
+            Self::LinkUnconnected => {
+                "Althar isn’t connected to where that link points. The person connects its host in Settings."
+                    .to_owned()
+            }
+            Self::NotAPullRequest => "That link isn’t a pull request.".to_owned(),
+            Self::OtherRepository(path) => format!(
+                "That pull request is on {path}, which isn’t one of the project’s repositories."
+            ),
+            Self::NoNumber => "Give the pull request’s link, or its number: #123.".to_owned(),
+            Self::RepositoryUnconnected => NO_REPOSITORY.to_owned(),
+            Self::Several(names) => format!(
+                "Several of the project’s repositories are on a connected host ({}): give the pull request’s link.",
+                names.join(", ")
+            ),
+            Self::Host(failed) => return says(failed),
+            Self::Read(error) => return error.into(),
+        };
+        Failed::Refused(words.into())
     }
 }
 

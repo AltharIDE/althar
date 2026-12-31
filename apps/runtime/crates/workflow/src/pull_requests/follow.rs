@@ -86,6 +86,12 @@ pub struct Stands<'a> {
     pub empty_since: Option<f64>,
 }
 
+/// Whether `every` has gone by since `at`; or `at` is yet to come, by a clock set back since, which would leave it waiting
+/// until then.
+fn elapsed(at: f64, now: f64, every: f64) -> bool {
+    now < at || now - at >= every
+}
+
 /// Whether a followed pull request's checks are due to be read now, and how soon: awaited, when it is due as a task's own
 /// pull request would be; moved, one whose head moved since its checks were read, or whose checks still run (every few
 /// minutes); again, one whose checks failed, at its unchanged head, for a day after: each time the list is read, so a rerun
@@ -99,7 +105,7 @@ pub fn due_rank(of: &Stands<'_>) -> Option<Rank> {
     if of.head_sha.is_some() && of.checks_sha != of.head_sha {
         return Some(Rank::Moved);
     }
-    let waited = |every: f64| of.polled_at.is_none_or(|at| of.now - at >= every);
+    let waited = |every: f64| of.polled_at.is_none_or(|at| elapsed(at, of.now, every));
     let lately = |since: Option<f64>, within: f64| since.is_some_and(|at| of.now - at < within);
     let failed_at = of.failed_at.and_then(date_parse).map(|at| at as f64);
     match of.checks_outcome {
@@ -689,7 +695,7 @@ impl Following {
             now,
         });
         let listed_at = seen.listed_at.get(&key).copied();
-        if listed_at.is_none_or(|at| now - at >= every) {
+        if listed_at.is_none_or(|at| elapsed(at, now, every)) {
             seen.listed_at.insert(key.clone(), now);
             self.list(seen, entry, &repository, &room, now).await?;
         }

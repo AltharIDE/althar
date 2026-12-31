@@ -15,6 +15,15 @@ use crate::system::{Computer, System};
 const CLAUDE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp";
 const CLAUDE_SDK: &str = "@anthropic-ai/claude-agent-sdk";
 const CODEX_ADAPTER: &str = "@agentclientprotocol/codex-acp";
+
+/// The package of the adapter that ships with Althar for an agent that doesn't speak ACP itself.
+pub(crate) fn adapter_of(agent_id: &str) -> Option<&'static str> {
+    match agent_id {
+        "claude-code" => Some(CLAUDE_ADAPTER),
+        "codex" => Some(CODEX_ADAPTER),
+        _ => None,
+    }
+}
 const CODEX: &str = "@openai/codex";
 
 /// A program an adapter brings.

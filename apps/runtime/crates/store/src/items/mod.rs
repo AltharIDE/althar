@@ -3,6 +3,7 @@
 //! ([`transcript`]), an issue's changes ([`change_words`]) and what an agent last did ([`last_done`]) in words.
 
 pub mod change_words;
+pub mod changes_sent;
 mod content;
 pub mod last_done;
 pub mod recorder;

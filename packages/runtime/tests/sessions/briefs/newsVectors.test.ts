@@ -204,14 +204,36 @@ const changed = (
   state: string,
   by: 'coordinator' | 'althar',
   events: ReadonlyArray<readonly [type: string, actor?: string]>,
-  more: { readonly note?: string; readonly thread?: string } = {},
+  more: {
+    readonly note?: string
+    readonly thread?: string
+    /** Its entries, beside the one it has; and the receipts of what became of them, by its entry and its state. */
+    readonly entries?: ReadonlyArray<Readonly<Record<string, unknown>>>
+    readonly receipts?: ReadonlyArray<readonly [entry: number, state: string]>
+  } = {},
 ) => ({
   rows: [
+    ...(more.receipts ?? []).map(([entry, state], place) =>
+      row('mutation_receipts', {
+        id: idOf('mut', n * 10 + place),
+        project_id: PROJECT,
+        work_item_id: idOf('work', n * 10 + place),
+        target: 'linear:DEV',
+        operation: 'change_issue',
+        idempotency_key: `issue_change:${idOf('ich', n)}:${entry}`,
+        state,
+        request: '{}',
+        created_at: at(-20),
+      }),
+    ),
     row('issue_changes', {
       id: idOf('ich', n),
       project_id: PROJECT,
       thread_id: more.thread ?? COORDINATOR,
-      changes: JSON.stringify([{ key: `DEV-${n}`, change: { status: { id: 's1', name: 'Done' } }, comment: 'It is done.' }]),
+      changes: JSON.stringify([
+        { key: `DEV-${n}`, tracker: 'Linear', change: { status: { id: 's1', name: 'Done' } }, comment: 'It is done.' },
+        ...(more.entries ?? []),
+      ]),
       note: more.note ?? null,
       state,
       error: state === 'failed' ? 'DEV-1 is gone.' : null,
@@ -238,6 +260,23 @@ const CHANGES = [
   ]),
   changed(9, 'pending', 'coordinator', [['issue_change.failed']]),
   changed(10, 'applied', 'coordinator', [['issue_change.applied']], { thread: THREAD }),
+  changed(11, 'discarded', 'coordinator', [['issue_change.discarded']], {
+    entries: [
+      { key: 'DEV-2', tracker: 'Linear', change: {}, comment: 'So is this.' },
+      { key: '#3', tracker: 'GitHub', change: { close: true } },
+      { key: '#4', tracker: 'GitHub', change: { title: 'New' }, applied: true },
+      { key: '#5', tracker: 'GitHub', change: {}, link: { url: 'https://github.test/pull/1', title: 'One' } },
+      { key: '#6', tracker: 'GitHub', change: { due: null } },
+    ],
+    receipts: [
+      [0, 'confirmed'],
+      [1, 'uncertain'],
+      [1, 'failed'],
+      [2, 'intended'],
+      [5, 'failed'],
+    ],
+  }),
+  changed(12, 'discarded', 'althar', [['issue_change.discarded']], { receipts: [[0, 'uncertain']] }),
 ]
 
 /** An issue moved as its task started, by link 1. */

@@ -6,7 +6,7 @@
 //! What an agent wrote is cleaned as it goes out, without its credit or what looks like a credential; what the person typed
 //! themselves goes as they typed it ([`typed`]).
 //!
-//! A lead hears what became of its own draft in its next turn, which starts one, and once, however often it is told.
+//! A lead hears what became of its own draft in its next turn, which starts one, and once ([`told`]).
 //!
 //! What a launch left being sent is settled as the next starts ([`settle_left`]).
 
@@ -18,6 +18,7 @@ pub mod pace;
 mod proposing;
 mod review;
 mod reviewing;
+mod told;
 mod typed;
 
 use std::sync::Arc;
@@ -25,22 +26,24 @@ use std::sync::Arc;
 use althar_connectors::errors::Reason;
 use althar_domain::AggregateType;
 use althar_git::Git;
-use althar_kit::background::KeyedLock;
+use althar_kit::background::{KeyedLock, Scope};
 use althar_kit::clock::SharedClock;
-use althar_record::json::{Json, sha256_hex};
+use althar_record::json::Json;
 use althar_record::{Fact, Ledger, Writing};
 use althar_rt_place::agents::Agents;
 use althar_rt_place::code_hosts::credit::for_host;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
+use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::items::{Content, update_item};
 use althar_rt_store::reads::rows;
-use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+use althar_rt_store::{ActError, Instance, ReadError, Reads};
 
 pub use self::left::settle_left;
 use self::pace::IssuePace;
 pub use self::review::{CommentEdit, ReviewEdit};
-use crate::changes::lead::{Lead, Told};
+use self::told::tell_leads;
+use crate::changes::lead::Lead;
 use crate::failed::Failed;
 use crate::outward::Outside;
 
@@ -57,6 +60,7 @@ pub struct Parts {
     pub agents: Agents,
     pub going: Arc<dyn Going>,
     pub lead: Arc<dyn Lead>,
+    pub follow_ups: FollowUps,
     /// This launch, for what is done outside Althar.
     pub launch_id: String,
 }
@@ -75,20 +79,12 @@ struct Inner {
     agents: Agents,
     going: Arc<dyn Going>,
     lead: Arc<dyn Lead>,
+    follow_ups: FollowUps,
     outside: Outside,
     /// One review drafted at a time on a task: two calls at once make one draft, never two that both post.
     drafting: KeyedLock,
     /// One filing at a time on a tracker's account.
     pace: IssuePace,
-}
-
-/// What a lead is told of: the fact's own id of a draft of its, and which revision of it says so.
-struct Of<'a> {
-    /// What the message is of, as its command says it: `issueDraft`, `issueChanges`.
-    about: &'static str,
-    id: &'a str,
-    revision: i64,
-    thread_id: &'a str,
 }
 
 impl Drafts {
@@ -98,8 +94,9 @@ impl Drafts {
             launch_id: parts.launch_id,
             system_id: parts.instance.system_id.clone(),
         };
+        let reads = Reads::new(parts.ledger.store().clone());
         Self(Arc::new(Inner {
-            reads: Reads::new(parts.ledger.store().clone()),
+            reads,
             pace: IssuePace::new(parts.clock.clone(), pace::PACE),
             ledger: parts.ledger,
             instance: parts.instance,
@@ -110,8 +107,15 @@ impl Drafts {
             agents: parts.agents,
             going: parts.going,
             lead: parts.lead,
+            follow_ups: parts.follow_ups,
             outside,
         }))
+    }
+
+    /// Tells leads what became of their drafts, as it is owed.
+    pub fn follow(&self, scope: &Scope) {
+        let (reads, lead) = (self.0.reads.clone(), self.0.lead.clone());
+        tell_leads(&self.0.follow_ups, scope, reads, lead);
     }
 }
 
@@ -124,39 +128,6 @@ impl Inner {
     fn agent_names(&self) -> Vec<String> {
         let agents = self.agents.all().into_iter();
         agents.map(|agent| agent.entry().name.clone()).collect()
-    }
-
-    /// Tells a task's lead what became of a draft of its, quietly: in its thread, as input Althar writes, by a command made of
-    /// what it tells, so told again it is that message still. Nothing for the coordinator's, which it hears as news, nor for a
-    /// task that is over. A lead that isn't running is told all the same: it reads it as it is resumed. What it was told of
-    /// stands, whether or not it could be.
-    async fn tell_lead(&self, of: Of<'_>, words: String) {
-        let told = async {
-            let thread = of.thread_id.to_owned();
-            let leads = move |connection: &_| {
-                let sql = "SELECT t.id FROM threads t JOIN tasks k ON k.id = t.task_id
-                    WHERE t.id = ?1 AND t.kind = 'task' AND k.state = 'open'";
-                let found = rows(connection, sql, [&thread], |row| row.get::<_, String>(0))?;
-                Ok::<_, ReadError>(!found.is_empty())
-            };
-            if !self.reads.run(Lane::Interactive, leads).await? {
-                return Ok(());
-            }
-            let key = format!("told {}\0{}\0{}\0{words}", of.about, of.id, of.revision);
-            let told = Told {
-                command_id: format!("cmd_{}", &sha256_hex(&key)[..32]),
-                actor_id: None,
-                thread_id: of.thread_id.to_owned(),
-                about: (of.about, of.id.to_owned()),
-                body: words,
-                note: false,
-            };
-            self.lead.tell(told).await.map(drop)
-        };
-        if let Err(error) = told.await {
-            let error: Failed = error;
-            tracing::warn!(%error, what = of.about, "Could not tell a lead what became of its draft");
-        }
     }
 }
 

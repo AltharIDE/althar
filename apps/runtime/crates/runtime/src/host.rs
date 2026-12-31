@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use crate::agents::AppSealer;
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
+use crate::host_answers::{ASKS, is_told_empty};
 use crate::runtime::{Runtime, StartError};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
@@ -76,6 +77,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         told: Told::default(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
+        background: background.clone(),
         clients: scope.child(),
         #[cfg(feature = "testing")]
         testing: (ground.stand.take())
@@ -181,6 +183,7 @@ struct Host {
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
+    background: Background,
     /// Where its clients are served, closed before anything else is.
     clients: Scope,
     /// The conformance harness's hold on it, where one started it.
@@ -203,6 +206,8 @@ impl Host {
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
+        runtime.tells_settled(self.control.clone(), background, scope);
+        runtime.tells_usage(self.control.clone(), background, scope);
         let (failures, control) = (runtime.failures().clone(), self.control.clone());
         background.run("Host.failures", scope, |looping| async move {
             while let Ok(failure) = looping.take(failures.told()).await {
@@ -283,16 +288,9 @@ impl Host {
                 }
             }
             Some("sealed") => self.sealing.answer(message),
-            Some(kind @ ("facts" | "names" | "work")) => {
+            Some(kind) if ASKS.contains(&kind) => {
                 if let Some(request) = request {
-                    self.unanswered(kind, request);
-                }
-            }
-            // None are kept here, or none that this runtime can tell: what the TypeScript says while its store isn't open.
-            Some(kind @ ("own-servers" | "own-skills" | "settled-among")) => {
-                if let Some(request) = request {
-                    self.control
-                        .post(&json!({ "type": kind, "requestId": request, "value": [] }));
+                    self.answer(kind, request, message);
                 }
             }
             _ => {}
@@ -300,15 +298,30 @@ impl Host {
         Heard::GoesOn
     }
 
-    /// What the app asks for a report, or before it quits: it goes on without, and says what it can itself.
-    fn unanswered(&self, kind: &str, request: &str) {
-        let error = if self.runtime.is_some() {
-            "Althar’s new runtime doesn’t say this yet."
-        } else {
-            "The store isn’t open."
+    /// What the app asks for a report, or before it quits. Where it can't be told, the app goes on without, and says what it can
+    /// itself.
+    fn answer(&self, kind: &str, request: &str, asked: &Value) {
+        let (kind, request) = (kind.to_owned(), request.to_owned());
+        let (control, is_open) = (self.control.clone(), self.runtime.is_some());
+        let told = move |answered: Result<Value, String>| {
+            let mut message = json!({ "type": kind, "requestId": request });
+            match answered {
+                Ok(value) => message["value"] = value,
+                Err(_) if is_told_empty(&kind, is_open) => message["value"] = json!([]),
+                Err(error) => message["error"] = error.into(),
+            }
+            control.post(&message);
         };
-        self.control
-            .post(&json!({ "type": kind, "requestId": request, "error": error }));
+        let Some(runtime) = self.runtime.clone() else {
+            return told(Err("The store isn’t open.".to_owned()));
+        };
+        let asked = asked.clone();
+        self.background
+            .fork("Host.answer", &self.clients, async move {
+                let kind = asked["type"].as_str().unwrap_or_default();
+                let answered = runtime.answer(kind, &asked).await;
+                told(answered.map_err(|error| error.to_string()));
+            });
     }
 }
 

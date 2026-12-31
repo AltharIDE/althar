@@ -36,6 +36,8 @@ use Why::{Around, Cache, Event, Noted, Observed, Refused, Stays, Within};
 
 const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/motion/arrivals.rs", "OPENED", Within),
+    // Its own tests'.
+    ("kit/src/motion/list_motion.rs", "DRAWN_EACH", Observed),
     ("kit-board/src/card.rs", "BEGAN", Event),
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),

@@ -63,6 +63,7 @@ impl Reviews {
         let reads = Reads::new(parts.ledger.store().clone());
         Self(Arc::new(Inner {
             projects: Projects {
+                ledger: parts.ledger.clone(),
                 reads: reads.clone(),
                 instance: parts.instance.clone(),
                 connections: parts.connections,

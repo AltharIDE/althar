@@ -217,7 +217,7 @@ impl Drafts {
             make(writing, &by, vec![Entry::read(entry)])
         };
         let id = self.0.ledger.write(None, making).await?;
-        self.apply_changes(&system_id, &id).await?;
+        self.applying(&system_id, &id, false).await?;
         let read = self.0.reads.run(Lane::Background, move |connection| {
             let sql = "SELECT state = 'applied', json_extract(changes, '$[0].error'), error FROM issue_changes WHERE id = ?1";
             first(connection, sql, [&id], |row| {

@@ -87,6 +87,14 @@ const ENDS: Readonly<Record<string, End>> = {
   'a pull request closed': { _tag: 'ChangeClosed', threadId: 'thr_1', taskId: 'task_1', linkId: 'link_1' },
   'an aside made a task': { _tag: 'AsideMade', threadId: 'thr_1', commandId: 'cmd_1', attentionId: null },
   'an aside made a task, its call answered': { _tag: 'AsideMade', threadId: 'thr_1', commandId: 'cmd_1', attentionId: 'attn_1' },
+  'what became of a lead’s draft': {
+    _tag: 'DraftTold',
+    threadId: 'thr_1',
+    about: 'issueChanges',
+    draftId: 'ich_1',
+    commandId: 'cmd_1',
+    words: 'The person discarded “it”.',
+  },
 }
 
 /** What a work item might keep that isn't quite what one of this release does, by its kind. */
@@ -109,6 +117,7 @@ const KEPT: ReadonlyArray<readonly [name: string, kind: string, payload: unknown
   ],
   ['a start that says neither', 'turn_started', { threadId: 'a', turnId: 'b' }],
   ['a start with a null', 'turn_started', { threadId: 'a', turnId: 'b', byPerson: null }],
+  ['a draft of another kind', 'draft_told', { threadId: 'a', about: 'review', draftId: 'b', commandId: 'c', words: 'd' }],
   ['an aside with no word of its call', 'aside_made', { threadId: 'a', commandId: 'b' }],
 ]
 

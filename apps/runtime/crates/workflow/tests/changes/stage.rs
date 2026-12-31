@@ -40,8 +40,14 @@ use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
+use althar_rt_workflow::drafts::{self, Drafts};
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
+use althar_rt_workflow::pull_requests::tools::{self, PullRequestTools};
+use althar_tools::access::Access;
+use althar_tools::catalog::Role;
+use althar_tools::failure::{Failure, Fault};
+use althar_tools::registry::{Answer, Call};
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
 
@@ -215,6 +221,8 @@ pub struct Stage {
     pub line: MergeLine,
     pub queries: Queries,
     pub follow_ups: FollowUps,
+    /// What its agents call of pull requests.
+    tools: PullRequestTools,
 }
 
 /// A check called `test`, ended as `state` says.
@@ -243,7 +251,8 @@ impl Stage {
         seed(&home, &change);
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
-        let (changes, line, queries, follow_ups) = begin((&home, 1), &open, &host, &lead).await;
+        let begun = begin((&home, 1), &open, &host, &lead).await;
+        let (changes, line, queries, follow_ups, tools) = begun;
         follow_ups.resume().await;
         Self {
             home,
@@ -255,6 +264,7 @@ impl Stage {
             line,
             queries,
             follow_ups,
+            tools,
         }
     }
 
@@ -276,8 +286,40 @@ impl Stage {
             &self.host,
             &self.lead,
         );
-        (self.changes, self.line, self.queries, self.follow_ups) = begun.await;
+        (
+            self.changes,
+            self.line,
+            self.queries,
+            self.follow_ups,
+            self.tools,
+        ) = begun.await;
         self.home.background.settled().await;
+    }
+
+    /// What an agent hears of a call: what the tool of `key` answers, or why not.
+    pub async fn calls(&self, key: &str, input: serde_json::Value) -> Result<String, String> {
+        let role = match key.ends_with("(lead)") || key == "hand_checks_to_person" {
+            true => Role::Lead,
+            false => Role::Coordinator,
+        };
+        let access = Access {
+            role,
+            project_id: PROJECT.to_owned(),
+            thread_id: id("thr", 1),
+            session_id: id("ses", 1),
+            task_id: (role == Role::Lead).then(|| TASK.to_owned()),
+            turn: None,
+        };
+        let input = serde_json::from_value(input).ok();
+        let call = Call { input, access };
+        let handlers = tools::handlers::<()>(&self.tools);
+        match handlers.done(key, call).await.unwrap() {
+            Ok(Answer::Text(said)) => Ok(said),
+            Ok(_) => panic!("{key} says no words"),
+            Err(Failure::Refused(said)) => Err(said),
+            Err(Failure::Failed(fault)) => Err(fault.message.unwrap()),
+            Err(Failure::Died(why)) => panic!("{key} died: {why}"),
+        }
     }
 
     /// Asks about the pull request now, and waits until Althar has.
@@ -369,7 +411,7 @@ async fn begin(
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
     lead: &Arc<Recorder>,
-) -> (Changes, MergeLine, Queries, FollowUps) {
+) -> (Changes, MergeLine, Queries, FollowUps, PullRequestTools) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
         workspace_id: id("ws", 1),
@@ -485,6 +527,28 @@ async fn begin(
     changes.follow_ends();
     changes.follow_closes();
     changes.sweep();
+    let tools = PullRequestTools::default();
+    tools.stand_on(tools::Parts {
+        changes: changes.clone(),
+        drafts: Drafts::new(drafts::Parts {
+            ledger: home.ledger.clone(),
+            instance: instance.clone(),
+            connections: connections.clone(),
+            clock: home.clock.shared(),
+            agents: Agents::new([]),
+            going: Arc::new(NothingGoes),
+            lead: lead.clone(),
+            follow_ups: follow_ups.clone(),
+            launch_id: launch_id.clone(),
+        }),
+        ledger: home.ledger.clone(),
+        reads: Reads::new(home.ledger.store().clone()),
+        instance: instance.clone(),
+        connections: connections.clone(),
+        git: git.clone(),
+        clock: home.clock.shared(),
+        says: |failed| Fault::of("Failed", &failed.says()),
+    });
     let line = MergeLine::new(line::Parts {
         ledger: home.ledger.clone(),
         instance,
@@ -499,7 +563,7 @@ async fn begin(
         after_open: AfterOpen::immediate(),
     });
     home.background.settled().await;
-    (changes, line, queries, follow_ups)
+    (changes, line, queries, follow_ups, tools)
 }
 
 /// A task at work with a pull request opened for it, listened to.

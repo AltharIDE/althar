@@ -88,6 +88,9 @@ export type FollowedNews =
   | { readonly kind: 'merged' }
   | { readonly kind: 'closed' }
 
+/** Whether `every` has gone by since `at`; or `at` is yet to come, by a clock set back since, which would leave it waiting until then. */
+const elapsed = (at: number, now: number, every: number) => now < at || now - at >= every
+
 /**
  * Whether a followed pull request's checks are due to be read now, and how
  * soon: 0 for one an errand waits on, when it is due as a task's own pull
@@ -111,24 +114,19 @@ export const dueRank = (input: {
   readonly emptySince?: number | undefined
 }): 0 | 1 | 2 | null => {
   const { row, now, polledAt } = input
+  const due = (every: number) => polledAt === undefined || elapsed(polledAt, now, every)
   if (input.awaitedDue !== null) return input.awaitedDue ? 0 : null
   // Read and found empty, the head is recorded as read: it isn't read again for want of that.
   if (row.headSha !== null && row.checksSha !== row.headSha) return 1
-  if (row.checksOutcome === 'running')
-    return polledAt === undefined || now - polledAt >= Duration.toMillis(RUNNING_EVERY) * (input.ease ?? 1) ? 1 : null
+  if (row.checksOutcome === 'running') return due(Duration.toMillis(RUNNING_EVERY) * (input.ease ?? 1)) ? 1 : null
   if (
     row.checksOutcome === null &&
     input.emptySince !== undefined &&
     now - input.emptySince < Duration.toMillis(EMPTY_FOR) &&
-    (polledAt === undefined || now - polledAt >= input.every)
+    due(input.every)
   )
     return 2
-  if (
-    row.checksOutcome === 'failed' &&
-    row.failedAt !== null &&
-    now - Date.parse(row.failedAt) < FAILED_READ_FOR &&
-    (polledAt === undefined || now - polledAt >= input.every)
-  )
+  if (row.checksOutcome === 'failed' && row.failedAt !== null && now - Date.parse(row.failedAt) < FAILED_READ_FOR && due(input.every))
     return 2
   return null
 }
@@ -422,7 +420,7 @@ export const makeFollowing = (options: {
         waited.filter((one) => one.texts.some((text) => namesPull(text, row))).map((one) => one.errandId)
       const repository = yield* repositoryOf(place, now)
       const every = listEvery({ product, allowance: allowance(), cost: costed.get(key) ?? 1, shared, now })
-      if (now - (listedAt.get(key) ?? -Infinity) >= every) {
+      if (elapsed(listedAt.get(key) ?? -Infinity, now, every)) {
         listedAt.set(key, now)
         yield* list(projectId, place, repository, now, taskUrls, errandsFor, () => room())
       }

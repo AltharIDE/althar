@@ -239,7 +239,7 @@ async fn one_that_never_got_there_is_asked_again_at_once_and_one_whose_answer_is
     let hour = Duration::from_secs(3_600);
     let done_again = |key: &str| Action {
         again: Some(Again {
-            after: hour,
+            after: Some(hour),
             done: |kept| *kept == Json::from(5),
         }),
         ..action(key, false)

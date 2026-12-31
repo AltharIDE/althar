@@ -1448,6 +1448,10 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("no {words:?}"))
         };
+        // It has opened.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        frame(cx);
         let (heading, row) = (at(cx, "Default effort"), at(cx, "Model 3"));
         let over = row + point(px(4.), px(4.));
         cx.simulate_mouse_move(over, None, gpui_kit::Modifiers::none());
