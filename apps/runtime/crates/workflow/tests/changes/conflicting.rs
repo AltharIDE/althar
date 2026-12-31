@@ -22,7 +22,7 @@ pub const OVER: &str = "UPDATE runs SET state = 'succeeded'";
 pub struct Says(Arc<AtomicU8>);
 
 impl Says {
-    fn conflicts(&self, says: Option<bool>) {
+    pub fn conflicts(&self, says: Option<bool>) {
         let kept = says.map_or(0, |says| 1 + u8::from(says));
         self.0.store(kept, Ordering::Relaxed);
     }
@@ -176,8 +176,9 @@ async fn resolve_now_says_nothing_of_the_last_look_until_its_own_is_over() {
     // Its look has the store to wait for, so the press is what is read first.
     assert_eq!(on.unsent().await, None);
     on.stage.home.background.settled().await;
-    // It is its lead's now, whom nothing here asks: what kept it stays said, not that it is on its way.
-    assert_eq!(on.unsent().await.as_deref(), Some("It’s stopped."));
+    // It is its lead's now, though the task is stopped, as the person said.
+    assert_eq!(on.unsent().await, None);
+    assert_eq!(on.stage.told().len(), 1);
     on.takes_main_in();
     on.resolve_now().await;
     assert_eq!(on.unsent().await, None);

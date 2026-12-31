@@ -222,7 +222,8 @@ impl Listening {
             }
             .into());
         }
-        self.push_up(task_id, &of, seen, Sent::Asked).await
+        self.push_up(task_id, &of, seen, Sent::Asked).await?;
+        Ok(())
     }
 
     async fn is_theirs(&self, task_id: &str, url: Option<&str>) -> bool {
@@ -241,7 +242,8 @@ impl Listening {
         self.out_of_queue(task_id, url).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
         self.not_onto_theirs(task_id, &of).await?;
-        self.push_up(task_id, &of, head, Sent::Asked).await
+        self.push_up(task_id, &of, head, Sent::Asked).await?;
+        Ok(())
     }
 
     /// Pushes a commit its lead left on the task's branch to one of its open pull requests, as Althar's own: whether it went, as
@@ -270,14 +272,36 @@ impl Listening {
         Ok(true)
     }
 
-    /// Sends what was seen of a branch, credited, to its pull request, as a plain push, and keeps that it went.
+    /// Pushes what its lead made for a round of resolving a conflict to that pull request, which leaves it in Althar's hands:
+    /// the commit that went. Held for Ship, nothing goes.
+    pub(super) async fn push_made(
+        &self,
+        task_id: &str,
+        head: &str,
+        url: &str,
+    ) -> Result<String, Failed> {
+        let mut unheld = self.hold_before_push(task_id).await?;
+        let of = self.pushing_to(task_id, Some(url)).await?;
+        unheld.of(&of.folder.id)?;
+        self.not_onto_theirs(task_id, &of).await?;
+        if of.folder.held_at.is_some() {
+            return Err(ErrorCode::ShipRefused {
+                why: ShipRefusal::Held,
+            }
+            .into());
+        }
+        self.push_up(task_id, &of, head, Sent::Asked).await
+    }
+
+    /// Sends what was seen of a branch, credited, to its pull request, as a plain push, and keeps that it went: the commit that
+    /// did.
     async fn push_up(
         &self,
         task_id: &str,
         of: &Pushing,
         seen: &str,
         by: Sent<'_>,
-    ) -> Result<(), Failed> {
+    ) -> Result<String, Failed> {
         let path = of.folder.path.as_path();
         let tip = self.tip_before_push(of).await?;
         let (tip, [sent, last]) = (tip.as_deref(), of.known());
@@ -291,7 +315,8 @@ impl Listening {
         self.push_plain(of, &credited.head).await?;
         credited.settle().await;
         self.pushed_to(task_id, of, [seen, &credited.head], by)
-            .await
+            .await?;
+        Ok(credited.head)
     }
 
     /// Pushes a commit onto a pull request's own branch, where it adds to what is there. Refused, it says why in a sentence, not

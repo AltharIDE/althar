@@ -18,8 +18,13 @@ use althar_rt_store::{ActError, ReadError};
 
 use super::askable::{Askable, Asking};
 use super::bases::{Bases, Began, Checkout};
+use super::look::Look;
+use super::pushed::sent_to;
 use super::records::Link;
+use super::resolving::task_on;
 use super::turns::Listening;
+use crate::conflicts::resolution::names;
+use crate::conflicts::words::{Conflict, FailedChecks};
 use crate::failed::Failed;
 
 /// How often a default branch is fetched at most to look for conflicts with what goes into it: a few listening turns.
@@ -85,7 +90,7 @@ impl Looks {
 }
 
 /// What git said of a failure, in a line and as a sentence, or how it ended where it said nothing.
-fn said_of(failed: &GitFailed) -> String {
+pub(super) fn said_of(failed: &GitFailed) -> String {
     let mut line = git_line(&failed.stderr, None);
     if line.is_empty() {
         line = git_summary(failed, None);
@@ -116,10 +121,23 @@ pub(super) fn no_folder(target: &str) -> String {
 }
 
 /// A folder a pull request's branch is merged in, and that branch.
-struct Merges {
+pub(super) struct Merges {
     path: PathBuf,
     branch: String,
     binding: String,
+    /// The repository it is of, by its slug and its name.
+    slug: String,
+    name: String,
+}
+
+impl Merges {
+    /// The clone what it goes into is fetched in.
+    fn clone_of(&self) -> Checkout<'_> {
+        Checkout {
+            path: &self.path,
+            binding: &self.binding,
+        }
+    }
 }
 
 /// The one it is from, else the task's first.
@@ -130,7 +148,7 @@ fn folder_for(
 ) -> Result<Option<Merges>, ReadError> {
     first(
         connection,
-        "SELECT w.path, w.branch, b.id FROM folders w
+        "SELECT w.path, w.branch, b.id, b.slug, b.display_name FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
             WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write' AND w.state <> 'cleaned'
             ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1) DESC,
@@ -142,6 +160,8 @@ fn folder_for(
                 path: row.get::<_, String>(0)?.into(),
                 branch: row.get(1)?,
                 binding: row.get(2)?,
+                slug: row.get(3)?,
+                name: row.get(4)?,
             })
         },
     )
@@ -219,39 +239,48 @@ impl Listening {
         self.forget_unsent(of).await
     }
 
-    /// What `askable` said of a conflict on `branch` in the folder at `path`, done: why its lead isn't asked is kept. Where it
-    /// would be, the round it resolves it in isn't here yet, so it goes no further than the log.
-    pub(super) async fn say_why(
+    /// What `askable` said of a conflict, done: whether its lead is to be asked. Where it isn't, why is kept.
+    pub(super) async fn is_asked(
         &self,
         of: (&str, &str),
         asked: Askable,
-        (path, branch): (&Path, &str),
         force: bool,
-    ) -> Result<(), Failed> {
-        let (task_id, about) = of;
+    ) -> Result<bool, Failed> {
         match asked {
-            Askable::Yes => {
-                // Its lead would merge into whatever the folder is on.
-                if let Some(why) = self.cant_resolve_in(path, branch).await? {
-                    let unsent = Unsent::conflicts(why).pressed(force);
-                    return Ok(self.not_sent(of, unsent).await?);
-                }
-                let says = "It is its lead’s to resolve, whom nothing here asks yet.";
-                // Pressed, what kept it from its lead stays said.
-                if force && self.looked_for().is_said(task_id, about) {
-                    return Ok(());
-                }
-                let unsent = Unsent::conflicts(says).shown(false);
-                Ok(self.not_sent(of, unsent).await?)
-            }
-            Askable::Off => Ok(self.forget_unless_pressed(of).await?),
-            Askable::Handed => Ok(self.forget_unsent(of).await?),
-            Askable::Resolving | Askable::Checking => Ok(()),
+            Askable::Yes => return Ok(true),
+            Askable::Off => self.forget_unless_pressed(of).await?,
+            Askable::Handed => self.forget_unsent(of).await?,
+            Askable::Resolving | Askable::Checking => {}
             Askable::Why { why, shown, .. } => {
                 let unsent = Unsent::conflicts(why).shown(shown).pressed(force);
-                Ok(self.not_sent(of, unsent).await?)
+                self.not_sent(of, unsent).await?;
             }
         }
+        Ok(false)
+    }
+
+    /// Whether its lead, to be asked, can resolve it on `branch` in the folder at `path`: it would merge into whatever that is on.
+    /// Where it can't, why is kept; where this runtime reaches no lead of its, that goes no further than the log.
+    pub(super) async fn is_resolvable(
+        &self,
+        of: (&str, &str),
+        (path, branch): (&Path, &str),
+        force: bool,
+    ) -> Result<bool, Failed> {
+        if let Some(why) = self.cant_resolve_in(path, branch).await? {
+            let unsent = Unsent::conflicts(why).pressed(force);
+            self.not_sent(of, unsent).await?;
+            return Ok(false);
+        }
+        let Some(says) = self.asks_nobody(of.0).await? else {
+            return Ok(true);
+        };
+        // Pressed, what kept it from its lead stays said.
+        if !(force && self.looked_for().is_said(of.0, of.1)) {
+            let unsent = Unsent::conflicts(says).shown(false);
+            self.not_sent(of, unsent).await?;
+        }
+        Ok(false)
     }
 
     /// A default branch of the project's moved, as Althar saw: each is fetched again, every open task looked at for a conflict
@@ -263,16 +292,18 @@ impl Listening {
     }
 
     /// Whether an open pull request conflicts with the branch it goes into: that is fetched, at most every few turns unless
-    /// `fresh` or its host says it conflicts, and merged with the task's branch here. Where its lead isn't to resolve it, or it
-    /// couldn't be looked at, why not is kept for its card. One that merges cleanly here is from before the branch moved, or
-    /// merged here already and waiting for the person to push. Whether the pull request is to be looked at now, as the sweep
-    /// first finds that it conflicts.
+    /// `fresh` or its host says it conflicts, and merged with the task's branch here. Where it conflicts, its lead is asked; where
+    /// its lead isn't to resolve it, or it couldn't be looked at, why not is kept for its card. One that merges cleanly here is from before the branch moved, or
+    /// merged here already and waiting for the person to push. A round waiting on the checks of the merge it pushed is looked
+    /// past: what it merged moved on and conflicting again, it is over, and the new conflict a round of its own. Checks that failed
+    /// on the pull request as it is, its lead's to see through (ADR-070), go in the same ask, `failed` where they were just heard,
+    /// so the lead is asked once for both. Whether a round began.
     pub(super) async fn look_for_conflict(
         &self,
         link: &Link,
         now: Stands<'_>,
         (host, repository): (&dyn CodeHost, &Repository),
-        how: How,
+        (how, failed): (How, Option<FailedChecks>),
     ) -> Result<bool, Failed> {
         let Stands {
             url, target, head, ..
@@ -331,10 +362,7 @@ impl Listening {
         };
         self.looks.bases.is_of(&link.id, repository);
         let path = folder.path.as_path();
-        let clone = Checkout {
-            path,
-            binding: &folder.binding,
-        };
+        let clone = folder.clone_of();
         let fresh = how.fresh || says;
         let fetching = self.base_tip(clone, (host, repository), target, How { fresh, ..how });
         // Where either can't be had, the card says what git said, and the log keeps all of it.
@@ -356,9 +384,15 @@ impl Listening {
             }
         };
         let merging = async |tip: &str| {
-            let quiet = ["merge-tree", "--write-tree", "--name-only", "--no-messages"];
-            let [merge, tree, names, only] = quiet;
-            let args = [merge, tree, names, only, tip, &from];
+            let quiet = [
+                "merge-tree",
+                "--write-tree",
+                "-z",
+                "--name-only",
+                "--no-messages",
+            ];
+            let [merge, tree, whole, names, only] = quiet;
+            let args = [merge, tree, whole, names, only, tip, &from];
             self.git.outcome(path, args).await
         };
         let mut merged = merging(&tip).await;
@@ -399,12 +433,16 @@ impl Listening {
             return Ok(false);
         }
         // Found by the sweep, which doesn't ask the host, it goes to a look at the pull request first: that hears its checks
-        // too, so checks that failed meanwhile are asked of the lead with it, once.
+        // too, so checks that failed meanwhile are asked of the lead with it, once, not after it as the round's. Not taken up
+        // there by the next sweep, the look couldn't ask, and it is asked from here; it is forgotten once a round begins.
         let found = format!("{tip}:{from}");
         if how.sweep {
             let was = locked(&self.looks.swept).insert(link.id.clone(), found.clone());
             if was.as_ref() != Some(&found) {
-                return Ok(true);
+                if let Some(inner) = self.itself.upgrade() {
+                    inner.wake.offer(Some(task_id.to_owned()));
+                }
+                return Ok(false);
             }
         }
         let targets = [tip];
@@ -412,10 +450,105 @@ impl Listening {
             force: how.force,
             targets: Some(&targets),
         };
-        let asked = self.askable(task_id, Some(url), asking).await?;
+        let again = self.askable(task_id, Some(url), asking).await?;
         let on = (path, folder.branch.as_str());
-        self.say_why(of, asked, on, how.force).await?;
-        Ok(false)
+        if !self.is_asked(of, again, how.force).await?
+            || !self.is_resolvable(of, on, how.force).await?
+        {
+            return Ok(false);
+        }
+        // Their logs are read from its host, which takes a while: the person may have stopped its lead meanwhile.
+        let failed = match failed {
+            Some(failed) => Some(failed),
+            None => {
+                let look = Look {
+                    of: self,
+                    link,
+                    host,
+                    repository,
+                    name: "",
+                };
+                look.failed_now().await?
+            }
+        };
+        let still = self.askable(task_id, Some(url), asking).await?;
+        if !self.is_asked(of, still, how.force).await? {
+            return Ok(false);
+        }
+        // The round that waited on the checks of its merge is overtaken: what it merged moved on, and its checks are no longer
+        // what counts.
+        if asked == Askable::Checking {
+            self.overtakes_round(task_id, url).await?;
+        }
+        let (task, project, at) = (task_id.to_owned(), link.project_id.clone(), url.to_owned());
+        let reading = self.read(move |connection| {
+            let sent = sent_to(connection, &project, &at)?;
+            Ok((task_on(connection, &task)?, sent))
+        });
+        let (Some(task), sent) = reading.await? else {
+            return Ok(false);
+        };
+        locked(&self.looks.swept).remove(&link.id);
+        let [target_at] = targets;
+        let conflict = Conflict {
+            repository: folder.slug.clone(),
+            name: folder.name.clone(),
+            branch: target.to_owned(),
+            reference: self.merged_as(path, repository, target).await,
+            target: target_at,
+            from,
+            pushed: Some(head.map(str::to_owned).or(sent)),
+            files: names(&merged.stdout).split_off(1),
+        };
+        self.begin_round(task, Some(url), vec![conflict], failed)
+            .await?;
+        Ok(true)
+    }
+
+    /// What a look at an open pull request fetches before it can say whether it conflicts, in this folder: none where nothing is
+    /// looked for, or what it goes into was fetched lately, or where that branch is another change of the task's, pushed by what
+    /// its remote was last seen at: the look fetches it, holding the task.
+    pub(super) async fn fetch_due(
+        &self,
+        link: &Link,
+        now: Stands<'_>,
+        (_, repository): (&dyn CodeHost, &Repository),
+        how: How,
+    ) -> Result<Option<Merges>, Failed> {
+        let (url, task_id) = (now.url, link.task_id.as_str());
+        let from = self.worktree_of(task_id, url).await?;
+        if from.is_some_and(|folder| folder.held_at.is_some()) {
+            return Ok(None);
+        }
+        let asking = Asking {
+            force: how.force,
+            targets: None,
+        };
+        let says = now.conflicts == Some(true);
+        let pressed = self.looked_for().is_pressed(task_id, &link.id);
+        match self.askable(task_id, Some(url), asking).await? {
+            Askable::Off | Askable::Resolving => return Ok(None),
+            // Turned off, it is merged here only where the person pressed Resolve now, its host not saying it conflicts.
+            Askable::Why { off: true, .. } if says || !pressed => return Ok(None),
+            _ => {}
+        }
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let (at, into) = (url.to_owned(), now.target.to_owned());
+        let reading = self.read(move |connection| {
+            let own = is_its_own(connection, &task, &into)?;
+            Ok(folder_for(connection, &device, (&task, &at))?.filter(|_| !own))
+        });
+        let Some(folder) = reading.await? else {
+            return Ok(None);
+        };
+        let fresh = how.fresh || says;
+        let known = self.base_known(
+            folder.clone_of(),
+            repository,
+            now.target,
+            How { fresh, ..how },
+        );
+        Ok(known.await.is_none().then_some(folder))
     }
 
     /// The fetch a look at an open pull request needs before it can say whether it conflicts, made with the task let go: a
@@ -436,33 +569,8 @@ impl Listening {
     }
 
     async fn fetch_through(&self, link: &Link, connection: &str, how: How) -> Result<(), Failed> {
-        let (seen, task_id) = (link.seen()?, link.task_id.as_str());
+        let seen = link.seen()?;
         let Some(target) = seen.target().filter(|_| seen.is_open()) else {
-            return Ok(());
-        };
-        let from = self.worktree_of(task_id, seen.url()).await?;
-        if from.is_some_and(|folder| folder.held_at.is_some()) {
-            return Ok(());
-        }
-        let asking = Asking {
-            force: how.force,
-            targets: None,
-        };
-        let says = seen.conflicts() == Some(true);
-        let pressed = self.looked_for().is_pressed(task_id, &link.id);
-        match self.askable(task_id, Some(seen.url()), asking).await? {
-            Askable::Off | Askable::Resolving => return Ok(()),
-            // Turned off, it is merged here only where the person pressed Resolve now, its host not saying it conflicts.
-            Askable::Why { off: true, .. } if says || !pressed => return Ok(()),
-            _ => {}
-        }
-        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
-        let (at, into) = (seen.url().to_owned(), target.to_owned());
-        let reading = self.read(move |connection| {
-            let own = is_its_own(connection, &task, &into)?;
-            Ok(folder_for(connection, &device, (&task, &at))?.filter(|_| !own))
-        });
-        let Some(folder) = reading.await? else {
             return Ok(());
         };
         let (_, adapters) = self.connections.adapters(connection).await?;
@@ -473,14 +581,18 @@ impl Listening {
             Some(known) => known,
             None => host.repository(&seen.repository()).await?,
         };
-        let clone = Checkout {
-            path: &folder.path,
-            binding: &folder.binding,
+        let now = Stands {
+            url: seen.url(),
+            target,
+            conflicts: seen.conflicts(),
+            head: seen.head_sha(),
         };
-        let fresh = how.fresh || says;
         let through = (host.as_ref(), &repository);
-        self.base_tip(clone, through, target, How { fresh, ..how })
-            .await?;
+        if let Some(folder) = self.fetch_due(link, now, through, how).await? {
+            let fresh = how.fresh || seen.conflicts() == Some(true);
+            self.base_tip(folder.clone_of(), through, target, How { fresh, ..how })
+                .await?;
+        }
         Ok(())
     }
 }

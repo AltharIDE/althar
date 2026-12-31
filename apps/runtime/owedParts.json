@@ -10,23 +10,6 @@
     },
     {
       "of": [
-        "LookForConflicts",
-        "ResolveConflictsNow"
-      ],
-      "waits": "The round that resolves conflicts",
-      "what": "What conflicts and is its lead's to resolve is found, and its lead isn't asked; the log says so."
-    },
-    {
-      "of": [
-        "Interrupt",
-        "StopSession",
-        "StopTask"
-      ],
-      "waits": "The round that resolves conflicts",
-      "what": "A conflict its lead was resolving isn't settled for the person, though its checks are theirs from then."
-    },
-    {
-      "of": [
         "StopRunning"
       ],
       "waits": "A task's lead",
@@ -171,22 +154,6 @@
     },
     {
       "of": [
-        "SetTaskResolveConflicts"
-      ],
-      "part": "a lead resolving what conflicts now",
-      "waits": "The round that resolves conflicts",
-      "what": "Turned on where the task has work now."
-    },
-    {
-      "of": [
-        "SetProjectRules"
-      ],
-      "part": "looking for conflicts to resolve",
-      "waits": "The round that resolves conflicts",
-      "what": "Resolving conflicts turned on where a task has work now."
-    },
-    {
-      "of": [
         "SetProjectRules"
       ],
       "part": "sending to a pull request",
@@ -222,14 +189,6 @@
       "part": "the review after a merge",
       "waits": "The review after a merge",
       "what": "Nothing of a call: `report_review` of a reviewer the TypeScript runtime had read what merged, told it isn't done yet."
-    },
-    {
-      "of": [
-        "MergeHere"
-      ],
-      "part": "asking a task’s lead to resolve a conflict",
-      "waits": "The round that resolves conflicts",
-      "what": "Into conflicts its lead is to resolve."
     },
     {
       "of": [],

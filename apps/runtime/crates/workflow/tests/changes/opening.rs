@@ -2,11 +2,11 @@
 //! the way, with the commits the lead made and the person wants in it, and nothing left on a branch nobody knows of.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{ChangeRequest, Product};
-use althar_connectors::testing::{FakeFailure, FakeServiceOptions};
+use althar_connectors::testing::{FakeFailure, FakeService, FakeServiceOptions};
 use althar_kit::errors::{ErrorCode, OpenRefusal, PushRefusal, ShipRefusal};
 use althar_rt_store::ActError;
 use althar_rt_workflow::failed::Failed;
@@ -33,6 +33,8 @@ pub struct Ready {
     pub remote: PathBuf,
     /// What happens as the host is next asked for the repository, once: as someone at work in the folder does meanwhile.
     pub meanwhile: Arc<Mutex<Option<Meanwhile>>>,
+    /// Its host, once it no longer shows Althar any checks.
+    pub hides_checks: Arc<OnceLock<Arc<FakeService>>>,
 }
 
 type Meanwhile = Box<dyn FnOnce() + Send>;
@@ -65,6 +67,8 @@ impl Ready {
         let hosted = root.path().to_owned();
         let meanwhile: Arc<Mutex<Option<Meanwhile>>> = Arc::default();
         let next = meanwhile.clone();
+        let hides_checks: Arc<OnceLock<Arc<FakeService>>> = Arc::default();
+        let hides = hides_checks.clone();
         let mut options = FakeServiceOptions {
             push_url: Some(Arc::new(move |path| {
                 let kept = match (path[0].as_str(), path[1].as_str()) {
@@ -83,6 +87,9 @@ impl Ready {
                 let does = (method == "repository").then(|| next.lock().unwrap().take());
                 if let Some(does) = does.flatten() {
                     does();
+                }
+                if let Some(host) = hides.get().filter(|_| method == "checks") {
+                    host.fail_next(method, Reason::Forbidden, FakeFailure::default());
                 }
                 Box::pin(std::future::ready(()))
             })),
@@ -110,6 +117,7 @@ impl Ready {
             work,
             remote,
             meanwhile,
+            hides_checks,
         }
     }
 

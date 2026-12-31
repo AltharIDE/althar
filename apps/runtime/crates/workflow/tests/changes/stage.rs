@@ -23,6 +23,7 @@ use althar_record::json::Json;
 use althar_record::rusqlite::types::FromSql;
 use althar_record::{Cause, Ledger, Writing, set};
 use althar_rt_place::agents::Agents;
+use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::connections::{
     self, Apps, CliTokens, CliTool, CliUnanswered, Connections, Connectors, Offered,
 };
@@ -33,10 +34,16 @@ use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
+use althar_rt_read::standing::line::Agent;
+use althar_rt_read::standing::line::minding::{Minding, Session};
 use althar_rt_read::{Queries, Reading};
+use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_store::follow_ups::{End, FollowUps};
+use althar_rt_store::live::Live;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
+use althar_rt_workflow::busy::agents::OnTask;
+use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
@@ -82,6 +89,8 @@ pub struct Recorder {
     pub running: Mutex<bool>,
     /// Whether one not running has a session to start again from.
     pub starts: Mutex<bool>,
+    /// Its agent can't start.
+    pub unstartable: Mutex<bool>,
     /// Telling it fails, once.
     pub fails: Mutex<bool>,
     /// Althar stops once it was told, before it hears so.
@@ -100,6 +109,7 @@ impl Recorder {
             hears: Mutex::new(true),
             running: Mutex::new(true),
             starts: Mutex::new(true),
+            unstartable: Mutex::new(false),
             fails: Mutex::new(false),
             stops: Mutex::new(false),
             idle: Mutex::new(Idle::Idle),
@@ -137,7 +147,12 @@ impl Lead for Recorder {
     }
 
     fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
-        Box::pin(async { Ok(*self.starts.lock().unwrap()) })
+        Box::pin(async {
+            if *self.unstartable.lock().unwrap() {
+                return Err(ActError::owed("an agent that can’t start").into());
+            }
+            Ok(*self.starts.lock().unwrap())
+        })
     }
 
     fn until_idle(&self, _: String, _: Duration) -> BoxFuture<'_, Idle> {
@@ -180,6 +195,48 @@ fn keep(
     }
 }
 
+/// The agents of other tasks, at work or not.
+#[derive(Default)]
+pub struct Others(Mutex<Vec<OnTask>>);
+
+impl Others {
+    /// So many are, each in a turn on a task of its own.
+    pub fn work(&self, many: u32) {
+        let one = |n: u32| OnTask {
+            session: Session {
+                agent: Agent {
+                    task_id: id("task", 100 + n),
+                    review: false,
+                    helper: None,
+                },
+                in_turn: true,
+                takes_turns: true,
+                left: Vec::new(),
+                left_works: true,
+                next_lead: None,
+                out: None,
+                session_id: id("sess", 100 + n),
+                of: "claude".to_owned(),
+                thread_id: id("thr", 100 + n),
+            },
+            pid: None,
+        };
+        *self.0.lock().unwrap() = (0..many).map(one).collect();
+    }
+}
+
+impl busy::agents::Agents for Others {
+    fn on_tasks(&self) -> Vec<OnTask> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn wake(&self, _: &str) {}
+
+    fn start_last<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
 struct NoNetwork;
 
 impl Fetch for NoNetwork {
@@ -216,6 +273,9 @@ pub struct Stage {
     launches: u32,
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
+    pub others: Arc<Others>,
+    /// The places among the agents at work.
+    pub busy: Busy,
     pub changes: Changes,
     /// The merge line, which a test of it begins.
     pub line: MergeLine,
@@ -251,8 +311,9 @@ impl Stage {
         seed(&home, &change);
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
-        let begun = begin((&home, 1), &open, &host, &lead).await;
-        let (changes, line, queries, follow_ups, tools) = begun;
+        let others = Arc::new(Others::default());
+        let begun = begin((&home, 1), &open, &host, (&lead, &others)).await;
+        let (busy, (changes, line, queries, follow_ups, tools)) = begun;
         follow_ups.resume().await;
         Self {
             home,
@@ -260,6 +321,8 @@ impl Stage {
             launches: 1,
             host,
             lead,
+            others,
+            busy,
             changes,
             line,
             queries,
@@ -284,14 +347,17 @@ impl Stage {
             (&self.home, self.launches),
             &self.open,
             &self.host,
-            &self.lead,
+            (&self.lead, &self.others),
         );
         (
-            self.changes,
-            self.line,
-            self.queries,
-            self.follow_ups,
-            self.tools,
+            self.busy,
+            (
+                self.changes,
+                self.line,
+                self.queries,
+                self.follow_ups,
+                self.tools,
+            ),
         ) = begun.await;
         self.home.background.settled().await;
     }
@@ -326,6 +392,14 @@ impl Stage {
     pub async fn look(&self) {
         self.changes.refresh(TASK);
         self.home.background.settled().await;
+    }
+
+    /// One agent works at once, and another task's does.
+    pub fn one_place_taken(&self) {
+        self.run(&format!(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('agents_at_once', '1', '{AT}')"
+        ));
+        self.others.work(1);
     }
 
     /// So many looks.
@@ -406,12 +480,15 @@ pub fn quiet_git(clock: SharedClock) -> Git {
     })
 }
 
+/// What a launch begins, but its places.
+type Begun = (Changes, MergeLine, Queries, FollowUps, PullRequestTools);
+
 async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
-    lead: &Arc<Recorder>,
-) -> (Changes, MergeLine, Queries, FollowUps, PullRequestTools) {
+    (lead, others): (&Arc<Recorder>, &Arc<Others>),
+) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
         workspace_id: id("ws", 1),
@@ -502,6 +579,19 @@ async fn begin(
             _ => &["Changes.afterEnd"],
         },
     );
+    let busy = Busy::new(busy::Parts {
+        ledger: home.ledger.clone(),
+        machine: Size {
+            cores: 8,
+            memory: 32 * 1024 * 1024 * 1024,
+        },
+        connectivity: Connectivity::default(),
+        minding: Minding::default(),
+        agents: others.clone(),
+        gives: true,
+        pressure: None,
+    });
+    busy.begin(&home.background, open, &Live::new(), &follow_ups);
     let changes = Changes::new(changes::Parts {
         ledger: home.ledger.clone(),
         connections: connections.clone(),
@@ -521,12 +611,14 @@ async fn begin(
         scope: open.child(),
         after_open: AfterOpen::immediate(),
         says: Arc::new(|failed| failed.says()),
+        busy: busy.clone(),
     });
     changes.reconcile().await;
     changes.begin();
     changes.follow_ends();
     changes.follow_closes();
     changes.sweep();
+    busy.launched();
     let tools = PullRequestTools::default();
     tools.stand_on(tools::Parts {
         changes: changes.clone(),
@@ -563,7 +655,7 @@ async fn begin(
         after_open: AfterOpen::immediate(),
     });
     home.background.settled().await;
-    (changes, line, queries, follow_ups, tools)
+    (busy, (changes, line, queries, follow_ups, tools))
 }
 
 /// A task at work with a pull request opened for it, listened to.

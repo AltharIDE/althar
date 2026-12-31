@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use althar_connectors::model::{ChangeState, CheckState};
+use althar_connectors::model::{ChangeState, Check, CheckState};
 use althar_domain::AggregateType;
 use althar_record::json::sha256_hex;
 use althar_record::rusqlite::{Connection, Row};
@@ -35,6 +35,8 @@ pub struct Told {
     /// What it tells of, and as what its command says it: `heard`, on a pull request, by its link, or on a change of the
     /// task's, by its folder; or a draft of the lead's own.
     pub about: (&'static str, String),
+    /// Which try of a round's it is asked for.
+    pub attempt: Option<i64>,
     pub body: String,
     /// It needs nothing of the lead now: it starts no turn, and is read with its next.
     pub note: bool,
@@ -184,6 +186,13 @@ pub(super) struct Telling {
     pub note: bool,
 }
 
+/// Where a lead is told, and how it takes it.
+struct Reached {
+    thread_id: String,
+    running: bool,
+    note: bool,
+}
+
 /// One of a task's pull requests, to tell its lead of.
 pub(super) struct ToLead<'a> {
     pub of: &'a Listening,
@@ -238,16 +247,11 @@ impl ToLead<'_> {
         Ok(())
     }
 
-    /// Tells the task's lead, quietly, when it has a session; whether it takes it. What needs nothing of it now starts no
-    /// turn, and waits for no place among the agents at work: its lead reads it with its next turn. So is all of it for a
-    /// task merged or settled, or a pull request merged or closed: nothing Althar says starts its lead.
-    pub(super) async fn tell(&self, parts: &[Part], how: Telling) -> Result<bool, Failed> {
+    /// Its lead's thread, where it can be told so.
+    async fn reached(&self, how: Telling) -> Result<Option<Reached>, Failed> {
         let lead = &self.of.lead;
-        if parts.is_empty() {
-            return Ok(true);
-        }
         if !lead.hears() {
-            return Ok(false);
+            return Ok(None);
         }
         let task = self.link.task_id.clone();
         let led = self
@@ -257,7 +261,7 @@ impl ToLead<'_> {
         let Some((thread_id, state)) =
             led.filter(|(_, state)| matches!(state.as_str(), "open" | "done"))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let settled = self
             .link
@@ -266,9 +270,60 @@ impl ToLead<'_> {
         let note = how.note || state == "done" || settled;
         let running = lead.running(&thread_id);
         // A note is kept whatever: the lead reads it with its next turn, in this session or the next.
-        if !running && !how.wake && !note {
-            return Ok(false);
+        Ok((running || how.wake || note).then_some(Reached {
+            thread_id,
+            running,
+            note,
+        }))
+    }
+
+    /// Tells it something once, whichever look does: a second telling by the same `key` is the same message.
+    pub(super) async fn tell_once(
+        &self,
+        key: &str,
+        body: String,
+        how: Telling,
+    ) -> Result<(), Failed> {
+        let Some(to) = self.reached(how).await? else {
+            return Ok(());
+        };
+        let by = sha256_hex(&format!("once\0{}\0{key}", self.link.id));
+        let told = Told {
+            command_id: format!("cmd_{}", &by[..32]),
+            actor_id: None,
+            thread_id: to.thread_id.clone(),
+            about: ("heard", self.link.id.clone()),
+            attempt: None,
+            body,
+            note: to.note,
+        };
+        self.of.lead.tell(told).await?;
+        // Told, it reads it once it starts, whoever starts it: one that can't now isn't told again.
+        if !to.running
+            && !to.note
+            && let Err(error) = self.of.lead.start_last(to.thread_id).await
+        {
+            tracing::warn!(%error, "Could not start the lead for what it was told");
         }
+        Ok(())
+    }
+
+    /// Tells the task's lead, quietly, when it has a session; whether it takes it. What needs nothing of it now starts no
+    /// turn, and waits for no place among the agents at work: its lead reads it with its next turn. So is all of it for a
+    /// task merged or settled, or a pull request merged or closed: nothing Althar says starts its lead.
+    pub(super) async fn tell(&self, parts: &[Part], how: Telling) -> Result<bool, Failed> {
+        let lead = &self.of.lead;
+        if parts.is_empty() {
+            return Ok(true);
+        }
+        let Some(Reached {
+            thread_id,
+            running,
+            note,
+        }) = self.reached(how).await?
+        else {
+            return Ok(false);
+        };
         let mut texts = Vec::new();
         let kept = self.kept_since(&thread_id).await?;
         for part in parts {
@@ -289,6 +344,7 @@ impl ToLead<'_> {
             actor_id: None,
             thread_id: thread_id.clone(),
             about: ("heard", self.link.id.clone()),
+            attempt: None,
             body,
             note,
         };
@@ -405,10 +461,15 @@ impl Look<'_> {
     }
 
     /// The logs of what failed on a commit, as its lead reads them: none where its host can't say what did.
-    async fn failed_logs(&self, sha: &str) -> Vec<String> {
-        let Ok(checks) = self.host.checks(self.repository, sha, false).await else {
-            return Vec::new();
-        };
+    pub(super) async fn failed_logs(&self, sha: &str) -> Vec<String> {
+        match self.host.checks(self.repository, sha, false).await {
+            Ok(checks) => self.logs_of(&checks).await,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The same, of checks read already.
+    pub(super) async fn logs_of(&self, checks: &[Check]) -> Vec<String> {
         let failed = checks
             .iter()
             .filter(|check| check.state == CheckState::Failed);
