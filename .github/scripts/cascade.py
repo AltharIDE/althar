@@ -6,6 +6,7 @@ and from the newest into main, through a pull request that merges by itself once
                                                               fixed its conflicts) or merged (carry on its source)
   python3 .github/scripts/cascade.py --cut release/0.11 --at v0.11.0
                                                              cut a release branch, rerouting the cascades it changes
+  python3 .github/scripts/cascade.py --released v0.11.0      cut a published release's branch, unless it has one
 
 A line is the release branches that differ only by version: release/0.9, release/0.10 and on are the desktop app's,
 release/host-0.2 and on the host's. Each carries into the next newer one of its own line, and the newest into main, so a
@@ -44,6 +45,8 @@ import time
 
 BOT = ('github-actions[bot]', '41898282+github-actions[bot]@users.noreply.github.com')
 RELEASE = re.compile(r'^release/(?P<line>[a-z][a-z-]*-)?(?P<major>\d+)\.(?P<minor>\d+)$')
+# A release's tag, and its line as its branch's name has it: v0.11.0 is release/0.11's, host-v0.3.0 release/host-0.3's.
+TAG = re.compile(r'^(?P<line>host-)?v(?P<minor>\d+\.\d+)\.\d+$')
 # The files whose version fields a cascade leaves as the target has them, and those fields.
 VERSION_FILES = ('package.json', 'app.json', 'bun.lock')
 VERSION_KEYS = ('version', 'buildNumber', 'versionCode')
@@ -480,6 +483,19 @@ def cut(repo, branch, at, default, workflow):
     reconcile(repo, release_branches(), default, workflow)
 
 
+def released(repo, tag, default, workflow):
+    """Cuts the branch of the release published at `tag`, unless its line has it: a patch cut there finds it made."""
+    found = TAG.match(tag)
+    if not found:
+        print(f"{tag} is not a version's tag, such as v0.11.0 or host-v0.3.0: no branch to cut.")
+        return
+    branch = f"release/{found['line'] or ''}{found['minor']}"
+    if remote(branch):
+        print(f'{branch} exists already.')
+        return
+    cut(repo, branch, tag, default, workflow)
+
+
 def cascade(repo, source, default, workflow, reconciled=False):
     branches = release_branches()
     if source not in branches:
@@ -584,6 +600,7 @@ def main():
     given.add_argument('--from', dest='source')
     given.add_argument('--pull', type=int)
     given.add_argument('--cut', help='a release branch to cut, at --at')
+    given.add_argument('--released', help="a published release's tag, whose branch is cut unless it exists")
     arguments.add_argument('--at', help='the tag or commit to cut it at')
     given = arguments.parse_args()
     if given.cut and not given.at:
@@ -595,6 +612,8 @@ def main():
             cascade(repo, given.source, default, workflow)
         elif given.cut:
             cut(repo, given.cut, given.at, default, workflow)
+        elif given.released:
+            released(repo, given.released, default, workflow)
         else:
             after(repo, given.pull, default, workflow)
     except Failed as failure:

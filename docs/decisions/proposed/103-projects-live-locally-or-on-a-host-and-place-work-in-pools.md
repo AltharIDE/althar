@@ -4,12 +4,16 @@
 
 - **Status:** Proposed
 - **Date:** 2026-11-07
-- **Updated:** 2026-11-26
+- **Updated:** 2026-12-30
 - **Amended, 8 Dec 2026:** by [the shape](../../plans/shape.md). In Althar
   Cloud an organization's projects live in its home there, which clients
   reach through Althar Cloud's sync service; Postgres is never a project's
   authority.
   Where this proposal says otherwise, the shape holds.
+- **Amended, 30 Dec 2026:** a task that runs elsewhere may use a person's own
+  computer, with their word ([Attached computers](#attached-computers)). It
+  replaces this proposal's rule that no remote agent drives a client's
+  computer. Decided, not built.
 - **Owner:** Runtime and desktop maintainers
 - **Amends:** [ADR-048](../foundations.md#where-the-runtime-runs-and-who-may-reach-it),
   not replaces it: the local utility process, one writer per profile and
@@ -290,9 +294,9 @@ by OS, architecture and inputs, not replayed across platforms blindly.
 Results name the snapshot they tested. Remote work can continue. Updating
 the test copy is explicit and never overwrites local edits; sending edits
 back is a deliberate patch with a base and conflict handling. No continuous
-two-way checkout mirror, and no general helper that lets a remote agent
-drive a client's computer. Automated macOS or Windows checks use an enrolled
-worker of that platform; missing checks stay unverified.
+two-way checkout mirror. Automated macOS or Windows checks use an enrolled
+worker of that platform, or a computer attached to the task
+([Attached computers](#attached-computers)); missing checks stay unverified.
 
 `run_project` starts and supervises a service on the folder's worker.
 Run's list names its place and opens a preview through an authenticated
@@ -324,6 +328,104 @@ copy opens locally. Other editors use their supported remote integration
 or the local copy. The runtime returns a folder reference; the client
 validates it and constructs the editor action rather than executing a URL
 or shell command supplied by a worker.
+
+### Attached computers
+
+> Decided on 30 December 2026, not built.
+
+A task that runs in the cloud or on a server sometimes needs what only the
+person's own computer has: Xcode and a simulator, a phone on USB, a service
+on their network. The task stays where it is, and its agent may also run
+commands on that one computer. Claude Code's cloud sessions do the same with
+a folder the person shares.
+
+This differs from its two neighbours. A **worker** owns the tasks placed on
+it. **Run on this computer** is the person testing a copy themselves. An
+attached computer owns nothing: the task, its record and its branch stay with
+the task's worker and the workspace.
+
+**The person's word, twice.** It is off until both are given:
+
+1. **On the computer,** its person says in Althar's own window there which
+   folders tasks from elsewhere may ask for. None is offered to start with,
+   and never the home folder, a hidden folder in it or Althar's own profile.
+2. **For the task,** the agent asks, saying what it needs the computer for.
+   The card names the computer, the folder and what is allowed, and says that
+   what the agent reads there leaves the computer. To begin with it is
+   answered in Althar's own window on that computer, so the computer never
+   takes the workspace's word that the person agreed. Nothing else answers it:
+   not another agent, the coordinator, a socket or a service account. The person must own both the task and the computer: a
+   teammate's task can't ask for it.
+
+A grant is for one task, one computer and one folder. It ends with the task,
+when the person disconnects it, or when either side is revoked. It is never
+given for a whole project.
+
+**What the agent gets.** Althar's own tools to run a command and to read and
+write files there, offered only once the grant is given. Each call names the
+computer, so an agent's ordinary shell never moves to it by accident. The
+thread shows where each command ran.
+
+**Where it works.** In a worktree Althar makes in that folder, brought to the
+task's state as Run on this computer's snapshot is. Changes made there come
+back as a patch, by the same rules. The person's own checkout is a separate
+choice on the card, and keeps
+[Local](../folders-and-runs.md#local)'s rules: one task at a time, and
+nothing of theirs stashed, reset or overwritten.
+
+**The computer keeps the boundary.** The agent may be steered by an untrusted
+repository or web page, so the computer trusts neither it nor the workspace:
+
+- It checks each command against the grant it keeps itself. A workspace can't
+  widen a grant.
+- Commands run in the OS sandbox, writing only the worktree, its temp folder
+  and tool caches made for it. Keys, sign-ins and agents' own accounts stay
+  unreadable. Where no sandbox holds, the computer can't be attached.
+- The commands that start outside the sandbox for a task on a Mac
+  ([its sandbox](../../architecture/03-agent-runtime-and-auth.md)), `open`,
+  `osascript`, `docker` and the project's own scripts among them, don't here.
+- **Xcode and simulators are allowed on their own line of the card.** They
+  can't run inside the sandbox, and a build runs the repository's own scripts,
+  so allowing them lets the task's code act as the person on that computer.
+  The card says so. Before this ships, weigh a macOS user of its own, or a
+  virtual machine, to hold it.
+- The [irreversible list](../what-agents-may-do.md#what-asks) and the project's
+  rules hold there as anywhere.
+- The keychain gap in
+  [the sandbox](../what-agents-may-do.md#the-sandbox-is-the-boundary) is closed
+  first: on an attached computer it would be open to a remote task.
+
+**Its connection.** The computer dials out to the workspace, so it opens no
+port. It uses the worker protocol's enrollment, keys, journal and replay, with
+a role of its own that can hold no task, and carries none of the person's
+word. The worker is Linux's today, so this needs its command and file parts on
+a Mac.
+
+**When it goes away.** A laptop sleeps, closes or loses its network. The task
+goes on with what doesn't need it, and says what waits. A command under way is
+shown as unconfirmed until the computer says how it ended, and is never run
+again by itself. A worker keeps its runs however long its workspace is away;
+an attached computer doesn't, and after a bounded time stops what the task
+started there. A computer coming back can wake a task that waits for it.
+
+**Stopping it.** Disconnect, on the computer or on the task, refuses new
+commands at once and stops the process trees the task started. The worktree
+stays until what is in it has come back or the person removes it. The computer
+and the task each keep a log of what ran, when and under which grant.
+
+**First:** commands and files, in one folder, on a Mac, for a task on a worker
+or a server. **Not in it:** the screen, the person's browser and its sign-ins,
+their MCP servers, and a computer shared by an organization's members.
+
+**Left open:**
+
+- how long a grant lasts while its task sleeps;
+- whether an organization may refuse attached computers for its projects;
+- approving from another device, such as a phone, with a signature the
+  computer checks itself, by
+  [ADR-119](119-a-phone-answers-and-approves-by-signing-one-use-challenges.md)'s
+  challenges;
+- what the feature is called on screen, for the glossary.
 
 ### Connections and the person's word
 
@@ -757,6 +859,11 @@ flowchart TD
    sends a new task to another approved worker, unassigned pools stay unused,
    concurrent workspaces cannot overbook, a stale attempt cannot complete, and
    local verification includes uncommitted remote source without losing edits.
+   Then **attached computers**: a task on a remote worker builds and tests on
+   the person's Mac. Prove that a command outside the grant, a changed grant
+   from the workspace and a read of a key are each refused on the computer;
+   that a laptop closed mid-command is shown as unconfirmed and nothing runs
+   twice; and that Disconnect leaves no process behind.
 6. **Hosted single-player.** A managed workspace for each project, reached
    through Althar Cloud's sync service; recovery and export, secrets,
    independent updates and entitlements. Use the person's own pools first;
@@ -802,6 +909,9 @@ provide those deployment proofs.
 - **Trust:** a personal VPS administrator can compromise its runtime and
   credentials. Paired-client keys protect the ingress distinction, not a
   malicious project workspace. Managed tenancy needs independent isolation checks.
+- **Attached computers:** a steered agent gains a way to a person's computer.
+  The grant, the computer's own checks and its sandbox hold it; Xcode's
+  builds, which run outside the sandbox, are the weakest part.
 - **Recovery:** choose lease grace, snapshot cadence, backup retention and
   recovery targets from failure tests. Do not promise zero loss of bytes that
   only exist on a failed worker. A workspace outage also pauses orchestration.

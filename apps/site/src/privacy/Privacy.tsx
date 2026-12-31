@@ -24,7 +24,7 @@ import s from './Privacy.module.css'
  */
 
 /** When this page last changed. */
-const UPDATED = '24 Dec 2026'
+const UPDATED = '25 Dec 2026'
 
 /** Where privacy questions and deletion requests go. */
 const MAIL = 'mailto:hello@althar.ai'
@@ -181,7 +181,14 @@ const PARTS: Part[] = [
         </p>
         <ul className={s.ul}>
           <li>To pair: the code’s one-time token, a public key made for that home, and the name “iPhone” or “Android phone”</li>
-          <li>After that: what you write and choose, such as messages to agents, new tasks, and stopping or resuming them</li>
+          <li>
+            After that: what you write and choose, such as messages to agents, the photos you add to them, new tasks, and stopping or
+            resuming them
+          </li>
+          <li>
+            If you set up approvals: a public key made for them, with proof that it’s kept in the phone’s secure hardware. On an iPhone,
+            Apple gives that proof, so the phone asks Apple for it
+          </li>
           <li>When the phone last failed to reach your home, sent to that home once it can be reached</li>
           <li>Back to the phone: your projects, tasks, conversations, file changes, what agents made and your plan usage</li>
         </ul>
@@ -192,19 +199,23 @@ const PARTS: Part[] = [
         <p>It asks your phone for little, and uses it only for this:</p>
         <ul className={s.ul}>
           <li>
-            <strong>Camera</strong>, only to scan a pairing code. The code is read on the phone; no picture is kept or sent. You can paste
-            the code instead.
+            <strong>Camera</strong>, to scan a pairing code or take a photo for a message. The code is read on the phone, and no picture of
+            it is kept or sent. You can paste the code instead.
+          </li>
+          <li>
+            <strong>Photos</strong>, only the ones you choose for a message, in the phone’s own picker. Each is made smaller on the phone,
+            without its location, and goes to your home with the message.
           </li>
           <li>
             <strong>Local network</strong> (iPhone), to reach your home.
           </li>
           <li>
-            <strong>Clipboard</strong>, only when you press Paste.
+            <strong>Clipboard</strong>, only when you paste a code or a picture.
           </li>
         </ul>
         <p>
-          It never asks for your microphone, photos, contacts or location. A web link you tap in a conversation opens in your browser, under
-          that site’s own terms.
+          It never asks for your microphone, contacts, location or your whole photo library. A web link you tap in a conversation opens in
+          your browser, under that site’s own terms.
         </p>
       </>
     ),

@@ -4,8 +4,10 @@ name: cascade
 # (DEVELOPMENT.md, "Release branches"): release/0.9 → release/0.10 → main, release/host-0.2 → main. Each push to a
 # release branch opens, or brings up to date, one pull request from cascade/<source>-into-<target>, which merges by
 # itself once its checks pass: through main's merge queue, and into a release branch, whose rules require nothing, once
-# this job has seen its checks pass. The merge pushes to the target, which cascades on in turn. Run by hand with `cut` and
-# `at`, it cuts a release branch, first disarming the open cascades the new branch reroutes.
+# this job has seen its checks pass. The merge pushes to the target, which cascades on in turn. A release published cuts
+# its version's release branch at its tag, unless it has one, first disarming the open cascades the new branch reroutes;
+# run by hand with `cut` and `at`, it cuts one the same way. A release event runs this file as it is on the tag, so a
+# release tagged before it did this is cut by hand.
 #
 # A cascade that conflicts is committed with its conflict markers, and its pull request stays open as a draft that names
 # the files. Push the fix to its branch and mark it ready for review: once no conflict markers are left in those files,
@@ -21,6 +23,8 @@ on:
   pull_request:
     # A cascade a person made ready, once they fixed its conflicts, and one that merged, for what landed meanwhile.
     types: [closed, ready_for_review]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       from:
@@ -43,12 +47,14 @@ concurrency:
 
 jobs:
   cascade:
-    # Only a cascade's own pull requests, made ready or merged; any other's job is skipped. A deleted branch is none.
+    # Only a cascade's own pull requests, made ready or merged; any other's job is skipped. A deleted branch is none, and
+    # a prerelease gets no branch.
     if: >-
       (github.event_name == 'push' && !github.event.deleted) ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
         startsWith(github.event.pull_request.head.ref, 'cascade/') &&
         (github.event.action == 'ready_for_review' || github.event.pull_request.merged)) ||
+      (github.event_name == 'release' && !github.event.release.prerelease) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # The wait for a release branch's pull request's checks (cascade.py, under two hours), and the merge around it.
@@ -79,6 +85,7 @@ jobs:
           CUT: ${{ inputs.cut }}
           AT: ${{ inputs.at }}
           PULL: ${{ github.event.pull_request.number }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           if [ "$EVENT" = workflow_dispatch ] && [ -n "$CUT" ]; then
             python3 .github/scripts/cascade.py --cut "$CUT" --at "$AT"
@@ -86,6 +93,8 @@ jobs:
             python3 .github/scripts/cascade.py --from "$FROM"
           elif [ "$EVENT" = pull_request ]; then
             python3 .github/scripts/cascade.py --pull "$PULL"
+          elif [ "$EVENT" = release ]; then
+            python3 .github/scripts/cascade.py --released "$TAG"
           else
             python3 .github/scripts/cascade.py --from "$GITHUB_REF_NAME"
           fi

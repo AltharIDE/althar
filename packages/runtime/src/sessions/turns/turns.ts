@@ -30,6 +30,7 @@ import { filesForTurn } from '../input/sentFiles'
 import {
   COPIES_FRESH,
   INTERRUPTED,
+  type Brief,
   type Running,
   STREAM_EVERY,
   type Store,
@@ -203,6 +204,9 @@ export interface SessionTurnsDependencies {
 
 /** Why a turn failed whose answer the store had no room for. */
 const DISK_FULL = 'disk_full'
+
+/** From which failure in a row to write a brief the thread says so: the third, some three seconds on. One that passes isn't worth a word. */
+const BRIEF_FAILS_SAID = 3
 
 export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const {
@@ -408,6 +412,59 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       ].join('\n\n')
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
+  /**
+   * A brief as its turn is made: a chat's carried on is written here, from the thread as it stands after the queue was read,
+   * so what the turn says itself is never in the thread so far too, and what its session was given goes after it. Any other
+   * is written already.
+   */
+  const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, SqlError.SqlError, Store> =>
+    carriesOn === undefined || thread.role !== 'task'
+      ? Effect.succeed(brief)
+      : dependencies
+          .taskBrief(thread, carriesOn)
+          .pipe(Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })))
+
+  /**
+   * A brief that couldn't be written as its turn was made: no turn goes out without it. What waits stays queued and the brief
+   * stays the session's, and the session is woken to try again, after a second at first and at most half a minute, since no
+   * turn is recorded as failed that Try again could act on. One that lasts is said in the thread, once, so the person can
+   * tell what their message waits for.
+   */
+  const briefAgain = (running: Running, cause: Cause.Cause<unknown>) =>
+    Effect.gen(function* () {
+      const failed = (running.briefFailed ?? 0) + 1
+      running.briefFailed = failed
+      yield* Effect.logWarning('Could not write a chat’s brief as its turn was made; trying again', cause)
+      if (failed >= BRIEF_FAILS_SAID && running.briefFailedSaid !== true)
+        yield* addItem({ projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId }, 'notice', {
+          source: 'runtime',
+          severity: 'warning',
+          title: "Althar can't read this chat's history right now.",
+          description: `What waits here is still queued: ${running.entry.definition.name} would get it without the conversation so far. Althar keeps trying, and sends it once it can.`,
+        }).pipe(
+          Effect.andThen(Effect.sync(() => (running.briefFailedSaid = true))),
+          // Said with the next try instead, where the record can't be written either.
+          Effect.catchCause((said) => Effect.logWarning('Could not say a chat’s history can’t be read', said)),
+        )
+      // One wait at a time: a message meanwhile is a try of its own, and the wait under way still ends in one.
+      if (running.briefRetrying === true) return
+      running.briefRetrying = true
+      yield* background.fork(
+        'Sessions.briefAgain',
+        Effect.andThen(
+          Effect.sleep(Duration.seconds(Math.min(30, 2 ** (failed - 1)))),
+          Effect.suspend(() => {
+            running.briefRetrying = undefined
+            return running.stopping ? Effect.void : Effect.asVoid(Queue.offer(running.wake, undefined))
+          }),
+        ),
+        running.scope,
+      )
+    })
+
+  /** Whether its brief starts no turn by itself: an aside's opened with + and a chat's started again wait for a message or a goal. */
+  const waitsToBeAsked = (running: Running) => running.waitsForWords === true || running.brief?.waitsForWords === true
+
   /** Whether a move holds the thread now (`holdForMove`), read afresh after a wait. */
   const movingNow = (running: Running) => running.moving === true
 
@@ -441,7 +498,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const readying = yield* Clock.currentTimeMillis
       // A lead changed meanwhile takes up what is said to it now, between turns: another agent takes over with it. A session's
       // first turn, its brief, takes up the lead picked while it started (`adopt`), though nothing else waits.
-      const briefing = running.adoptedLead === true && running.brief !== undefined && running.waitsForWords !== true
+      const waitsForWords = waitsToBeAsked(running)
+      const briefing = running.adoptedLead === true && running.brief !== undefined && !waitsForWords
       const availableGoal = thread.role === 'task' && thread.helper === undefined ? yield* runnableGoal(thread.threadId) : null
       if (availableGoal !== null && availableGoal.rounds >= availableGoal.roundLimit)
         yield* endGoalRound(thread.threadId, availableGoal.revision, null)
@@ -540,8 +598,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const activeGoal = compacting ? null : goal
       const goalRound = activeGoal !== null && !asking
       if (!asking && !goalRound && (running.brief === undefined || running.brief.onlyForGoal === true)) return false
-      // An aside opened with + waits for the person's first message or goal. The coordinator only answers messages.
-      if (!asking && (thread.role === 'coordinator' || (running.waitsForWords === true && !goalRound))) return false
+      // An aside opened with + waits for the person's first message or goal, and a chat started again for the next: what its
+      // brief replays was asked before. The coordinator only answers messages.
+      if (!asking && (thread.role === 'coordinator' || (waitsForWords && !goalRound))) return false
       // The images the person sent with each, read from the store for this turn: only an agent that takes images is sent them.
       const sent = yield* imagesFor(
         selected.map((input) => input.id),
@@ -563,7 +622,17 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
       })
       // A compaction says nothing of the brief: that is read with the next turn.
-      const briefOf = compacting ? undefined : running.brief
+      const written = yield* Effect.exit(
+        compacting || running.brief === undefined ? Effect.succeed(undefined) : asItStands(thread, running.brief),
+      )
+      if (Exit.isFailure(written)) {
+        if (Cause.hasInterruptsOnly(written.cause)) return yield* Effect.failCause(written.cause)
+        yield* briefAgain(running, written.cause)
+        return false
+      }
+      running.briefFailed = undefined
+      running.briefFailedSaid = undefined
+      const briefOf = written.value
       // Its copies of the repositories are fresh for each turn: made so as its last turn ended, while the person read and wrote,
       // or now, where they weren't; offline, it reads what it has.
       const copying = yield* Clock.currentTimeMillis
@@ -1209,7 +1278,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               aggregateId: turnId,
               revision,
               type: `turn_delivery.${state}`,
-              payload: { stopReason: ended?.stopReason, errorClass },
+              // Whose stop it was, which Try again reads (`stoppedByPerson`).
+              payload: { stopReason: ended?.stopReason, errorClass, stoppedBy: turnEnd.stoppedBy },
               actorId: instance.systemId,
             })
             // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
@@ -1544,11 +1614,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             ),
           )
         // A lead's or a reviewer's turns, one at a time, each waiting for a place among the agents at work here: what
-        // is still queued after one wakes it again, and asks again.
+        // is still queued after one wakes it again, and asks again. A brief that waits for the person's words asks for none.
         if (
           running.stopping ||
           !(
-            running.brief !== undefined ||
+            (running.brief !== undefined && !waitsToBeAsked(running)) ||
             (yield* hasQueued(thread.threadId)) ||
             (thread.role === 'task' && thread.helper === undefined && (yield* runnableGoal(thread.threadId)) !== null)
           )

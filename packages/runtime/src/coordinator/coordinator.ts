@@ -460,6 +460,8 @@ export class Coordinator extends Context.Service<
       readonly origin?: 'news' | 'system'
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
+      /** The question whose answer it tells, by its call (`Sessions.send`). */
+      readonly answers?: string
     }): Effect.Effect<void, unknown>
     /** The person held a task while it was drafted, by its draft's key or its task: its plan comes held, or is held now. */
     holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
@@ -530,6 +532,7 @@ export class Coordinator extends Context.Service<
         readonly sender?: MessageSender
         readonly origin?: 'news' | 'system'
         readonly quiet?: boolean
+        readonly answers?: string
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
