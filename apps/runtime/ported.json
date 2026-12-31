@@ -647,9 +647,10 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/made.ts",
         "packages/runtime-conformance/scenarios/resuming.ts",
-        "packages/runtime-conformance/scenarios/stopping.ts"
+        "packages/runtime-conformance/scenarios/stopping.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts"
       ],
-      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held, and each carried on, on its last lead or another. A review stopped or carried on comes with reviews, and a stop in the middle of a step's end, or what a lead reports late, has no scenario. A task stopped again as its lead is being started, as its push goes up once more, and as its Ship pushes, is held."
+      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held, and each carried on, on its last lead or another. So is a review stopped as it reads and as its lead settles it, and carried on; a stop in the middle of a step's end, or what a lead reports late, has no scenario. A task stopped again as its lead is being started, as its push goes up once more, and as its Ship pushes, is held."
     },
     "packages/runtime/tests/workspace/launches/setups.test.ts": {
       "rust": [
@@ -787,8 +788,7 @@
     "packages/runtime/tests/store/artifacts/evidenceWords.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/evidence.rs"],
       "vectors": ["apps/runtime/crates/store/tests/vectors/evidence.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
-      "owed": "What a reviewer is given to read comes with reviews."
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts", "packages/runtime-conformance/scenarios/reviewing.ts"]
     },
     "packages/runtime/tests/store/artifacts/canvasLook.test.ts": {
       "owed": "Looking at a canvas comes with the canvas's tools (R4)."
@@ -1361,7 +1361,7 @@
     },
     "packages/runtime/tests/workspace/worktrees/room.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/mending.rs"],
-      "owed": "What a folder needs, when it is refused, one brought back and one made are held; a review's copy comes with reviews (R4)."
+      "owed": "What a folder needs, when it is refused, one brought back and one made are held; a review's copy is held by packages/runtime-conformance/scenarios/reviewing.ts."
     },
     "packages/runtime/tests/workspace/worktrees/worktreeRemoval.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/main.rs"],
@@ -1370,7 +1370,7 @@
     "packages/runtime/tests/workspace/worktrees/taskFindings.test.ts": {
       "rust": ["apps/runtime/crates/place/src/worktrees/task_findings.rs", "apps/runtime/crates/place/tests/worktrees/readers.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/readers.json"],
-      "owed": "What a review found is held, placed in its change, here and by apps/runtime/compare/code.test.ts; how a review's report is kept as findings, their titles with it, comes with reviews (R4)."
+      "owed": "What a review found is held, placed in its change, here and by apps/runtime/compare/code.test.ts; how a review's report is kept as findings, their titles with it, by packages/runtime-conformance/scenarios/reviewing.ts."
     },
     "packages/runtime/tests/workspace/worktrees/historyRewrite.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
@@ -1794,8 +1794,8 @@
       "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4)."
     },
     "packages/runtime/tests/workflow/runs/noReport.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts"],
-      "owed": "A review's, an automation's, and a lead's that reports after all: the first two need reviews and automations."
+      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts", "packages/runtime-conformance/scenarios/reviewsCut.ts"],
+      "owed": "A lead's and a review's are held; an automation's, and a lead's that reports after all, have no scenario."
     },
     "packages/runtime/tests/workflow/runs/stepEnds.test.ts": {
       "scenarios": [
@@ -1828,7 +1828,7 @@
     },
     "packages/runtime/tests/workflow/busy/waitingTurns.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/busy/turns.rs"],
-      "owed": "The agent the person switches the lead to, and a review skipped while it waits (R4)."
+      "owed": "The agent the person switches the lead to, and a review skipped while it waits for a place."
     },
     "packages/runtime/tests/workflow/busy/turnsKept.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/busy/turns.rs"]
@@ -2009,8 +2009,12 @@
         "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs",
         "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/ends.ts"],
-      "owed": "A review's and an automation's out of usage come with them (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/leads.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts"
+      ],
+      "owed": "An automation's out of usage has no scenario."
     },
     "packages/runtime/tests/sessions/sessionsAlone.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/life.rs", "apps/runtime/crates/sessions/tests/live/retrying.rs"],
@@ -2220,8 +2224,8 @@
         "apps/runtime/crates/workflow/tests/changes/shipping_refused.rs"
       ],
       "vectors": ["apps/runtime/crates/read/tests/vectors/shipRoutes.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts"],
-      "owed": "A route changed as a review reads, and ship_task's own, come with sessions and agents' tools (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts", "packages/runtime-conformance/scenarios/shipReviews.ts"],
+      "owed": "ship_task's own has no test yet."
     },
     "packages/runtime/tests/connections/codeHosts/credit.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
@@ -2298,7 +2302,7 @@
     "packages/runtime/tests/workflow/changes/pullRequestReview.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"],
       "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"],
-      "owed": "A review read on a copy with uncommitted work, and one whose fixes nobody read, are held as words alone; the rounds themselves come with sessions."
+      "owed": "A review read on a copy with uncommitted work, and one whose fixes nobody read, are held as words alone; the rounds themselves are held by packages/runtime-conformance/scenarios/reviewing.ts, with work that is committed."
     },
     "packages/runtime/tests/workflow/changes/nextPullRequest.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
@@ -2387,7 +2391,7 @@
         "apps/runtime/crates/workflow/tests/changes/opening.rs"
       ],
       "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts"],
-      "owed": "What goes up, how far and what a stop leaves of it are held; its review, what a lead asks for in its turn and what a turn holds come with sessions (R4); that a round opens no pull request from work the person stopped is held, a round stopped as it ends has no scenario until rounds open."
+      "owed": "What goes up, how far and what a stop leaves of it are held; so is its review (packages/runtime-conformance/scenarios/shipReviews.ts); what a lead asks for in its turn and what a turn holds have no scenario; that a round opens no pull request from work the person stopped is held, a round stopped as it ends has no scenario until rounds open."
     },
     "packages/runtime/tests/workflow/runs/boundedShip.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs"],
