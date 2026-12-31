@@ -121,6 +121,10 @@ served! {
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;
+    answer ReadDocument => threads::read_document;
+    answer ReadTable => threads::read_table;
+    answer CountTableRows => threads::count_table_rows;
+    answer ReadPicture => threads::read_picture;
     answer ReadFilePiece => threads::read_file_piece;
     answer ReadCanvasPiece => threads::read_canvas_piece;
     answer GetCollections => threads::get_collections;
@@ -148,6 +152,7 @@ served! {
     answer GetAutomations => projects::get_automations;
     answer GetAutomation => projects::get_automation;
     answer ListCanvases => projects::list_canvases;
+    answer ListArtifactsDrawing => projects::list_artifacts_drawing;
     answer GetCanvas => projects::get_canvas;
     answer ReadCanvasText => projects::read_canvas_text;
     answer SearchTasks => projects::search_tasks;
@@ -157,6 +162,10 @@ served! {
     answer ReadCode => search::read_code;
     answer GetFileDiff => search::get_file_diff;
     answer GetTaskFolders => task_folders::get_task_folders;
+    answer GetStorageSize => task_folders::get_storage_size;
+    answer ListEditors => launches::list_editors;
+    command OpenInEditor => launches::open_in_editor;
+    command OpenCode => launches::open_code;
     answer PlaceInTask => launches::place_in_task;
     answer PlaceOfCode => launches::place_of_code;
     answer ListLaunches => runs::list_launches;
@@ -240,6 +249,10 @@ served! {
     command StopLaunch => runs::stop_launch;
     command ClearLaunch => runs::clear_launch;
     command SeeCanvas => keeps::see_canvas;
+    answer GetArtifactsPlace => keeps::get_artifacts_place;
+    command SaveCanvas => keeps::save_canvas;
+    command StopSavingCanvas => keeps::stop_saving_canvas;
+    command DeleteCanvas => keeps::delete_canvas;
     command SetArtifactsHome => keeps::set_artifacts_home;
     command ClearView => keeps::clear_view;
     command ShowEarlier => keeps::show_earlier;

@@ -5,6 +5,7 @@
 mod beneath;
 mod disk;
 mod owned;
+mod usage;
 
 use std::ffi::OsStr;
 use std::io;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub use beneath::{Anchor, FolderMark, file_id, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
 pub use owned::owned_bytes;
+pub use usage::{Measured, Size, is_beneath, measure};
 
 /// Where a path really is, its links followed (`realpath`), as this system writes it: without the mark Windows puts
 /// before the paths it resolves, which git doesn't read.

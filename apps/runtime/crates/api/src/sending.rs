@@ -20,8 +20,8 @@ use althar_rt_store::canvas_comments::SentComment;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::{
-    ClientIdentity, ClientRole, Disposition as WireDisposition, SendPayload, SentCanvasComment,
-    SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
+    CanvasAnchor, ClientIdentity, ClientRole, Disposition as WireDisposition, SendPayload,
+    SentCanvasComment, SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
 };
 use althar_wire::server::Answered;
 use serde::Serialize;
@@ -97,11 +97,38 @@ fn as_sent(of: &impl Serialize) -> Json {
     Json::parse(&text).unwrap_or(Json::Null)
 }
 
+/// Where a comment points, its fields in the contract's order, as the TypeScript keeps them.
+fn anchored(anchor: &CanvasAnchor) -> Json {
+    match anchor {
+        CanvasAnchor::Whole(_) => fields! { "kind" => "whole" },
+        CanvasAnchor::Passage(at) => fields! {
+            "kind" => "passage",
+            "text" => at.text.as_str(),
+            "heading" => at.heading.clone(),
+        },
+        CanvasAnchor::Area(at) => fields! {
+            "kind" => "area",
+            "x" => f64::from(at.x),
+            "y" => f64::from(at.y),
+            "width" => f64::from(at.width),
+            "height" => f64::from(at.height),
+        },
+        CanvasAnchor::Element(at) => fields! {
+            "kind" => "element",
+            "selector" => at.selector.as_str(),
+            "label" => at.label.as_str(),
+            "text" => at.text.as_str(),
+            "page" if at.page.clone(),
+            "board" if at.board.clone(),
+        },
+    }
+}
+
 fn canvas_comment(comment: &SentCanvasComment) -> SentComment {
     SentComment {
         canvas_id: comment.canvas_id.clone(),
         version: comment.version.0 as i64,
-        anchor: as_sent(&comment.anchor),
+        anchor: anchored(&comment.anchor),
         body: comment.body.clone(),
     }
 }

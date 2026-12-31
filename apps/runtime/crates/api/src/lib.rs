@@ -57,6 +57,7 @@ use std::sync::Arc;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_coordinator::canvases::saves::CanvasSaves;
 use althar_rt_coordinator::drafting::Drafting;
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
@@ -77,6 +78,7 @@ use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_read::load::MachineLoad;
+use althar_rt_read::storage_sizes::StorageSizes;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
@@ -123,6 +125,30 @@ impl GrantedFolders {
 /// Opens a terminal of the person's that runs a line, and says whether it did.
 pub type OpenTerminal = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
 
+/// An editor on this computer that a task's files open in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Editor {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+/// What an editor opens on: a folder, then a file in it, by their whole paths, and the file's line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenAt {
+    pub folder: String,
+    pub file: Option<String>,
+    pub line: Option<f64>,
+}
+
+/// The editors on this computer, and the system's file manager, which is always there and isn't among those found.
+pub trait Editors: Send + Sync + 'static {
+    /// Those found, in the order they are offered.
+    fn found(&self) -> BoxFuture<'static, Vec<Editor>>;
+    /// Opens a place in an editor, by its id, or in the file manager, or a file in the app its kind has (`app`); whether it
+    /// opened.
+    fn open(&self, editor: String, at: OpenAt) -> BoxFuture<'static, bool>;
+}
+
 /// What the handlers answer from. One a runtime, behind an `Arc`.
 pub struct Services {
     pub queries: Queries,
@@ -142,6 +168,8 @@ pub struct Services {
     pub coordinator: Coordinator,
     /// What they are drafting now, which the person may hold.
     pub drafting: Drafting,
+    /// The canvases saved in repositories, as they go up.
+    pub canvas_saves: CanvasSaves,
     /// The projects' rules, as they stand.
     pub policies: Policies,
     /// The projects, as what they are made of is read with git and changed.
@@ -168,6 +196,8 @@ pub struct Services {
     pub setups: Setups,
     /// Finished tasks' folders, removed to free the disk.
     pub cleanup: Cleanup,
+    /// What Althar's places take on disk; none where it isn't told where its logs are.
+    pub storage: Option<StorageSizes>,
     /// Where the person's chats with no project go.
     pub chats: Chats,
     /// The tasks' changes on their code hosts, listened to.
@@ -196,6 +226,8 @@ pub struct Services {
     pub agents: AgentServices,
     /// Where the app can open one here.
     pub open_terminal: Option<OpenTerminal>,
+    /// What a task's files open in.
+    pub editors: Arc<dyn Editors>,
     /// What happens now, told as it does, to whoever listens.
     pub live: Live,
     /// Who is here, and what each looks at.

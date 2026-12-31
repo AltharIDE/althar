@@ -19,6 +19,8 @@ use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::errors::change_said;
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
+use althar_rt_coordinator::canvases::look::Draws;
+use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
@@ -46,6 +48,7 @@ use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::load::{self, MachineLoad, ThisComputer};
+use althar_rt_read::storage_sizes::{Places, StorageSizes};
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
 use althar_rt_sessions::sessions::Sessions;
@@ -115,6 +118,14 @@ pub enum StartError {
     Sessions(ActError),
 }
 
+/// What only the app can do, which the runtime asks of it.
+pub struct App {
+    /// Its keychain.
+    pub sealer: Arc<dyn Sealer>,
+    /// Its window for screenshots.
+    pub draws: Arc<dyn Draws>,
+}
+
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
 pub struct Runtime {
     api: Arc<Api>,
@@ -138,7 +149,7 @@ impl Runtime {
     pub async fn start(
         environment: &Environment,
         ground: Ground,
-        sealer: Arc<dyn Sealer>,
+        asks: App,
         after_open: AfterOpen,
         background: &Background,
         scope: &Scope,
@@ -255,7 +266,7 @@ impl Runtime {
             reads: reads.clone(),
             launch: launch.clone(),
             after_open: after_open.clone(),
-            sealer,
+            sealer: asks.sealer,
         };
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
@@ -674,6 +685,20 @@ impl Runtime {
             cleanup: cleanup.clone(),
             automations: automations.clone(),
         });
+        let moving = sessions.clone();
+        let canvas_saves = CanvasSaves::new(saves::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            artifacts: queries.reading.config.artifacts.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            worktree_root: environment.worktrees.clone(),
+            host_moved: Arc::new(move |project_id| moving.host_moved(project_id)),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -691,6 +716,8 @@ impl Runtime {
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
+            saves: canvas_saves.clone(),
+            draws: asks.draws,
             says_change: tools::change_worded,
             background: background.clone(),
             scope: Arc::new(scope.child()),
@@ -721,6 +748,7 @@ impl Runtime {
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
         automations.begin(scope);
+        canvas_saves.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let services = Services {
@@ -737,6 +765,13 @@ impl Runtime {
             task_folders,
             setups,
             cleanup,
+            storage: environment.agents.logs.clone().map(|logs| {
+                StorageSizes::new(Places {
+                    profile: environment.profile.clone(),
+                    logs,
+                    worktrees: environment.worktrees.clone(),
+                })
+            }),
             chats,
             changes,
             drafts,
@@ -756,10 +791,12 @@ impl Runtime {
             sessions: sessions.clone(),
             coordinator,
             drafting,
+            canvas_saves,
             policies,
             agents: agents.services,
             connections,
             open_terminal: agents.open_terminal,
+            editors: agents.editors,
             live,
             presence,
             saying_presence: Default::default(),

@@ -17,7 +17,8 @@ use tokio::sync::mpsc;
 use crate::agents::AppSealer;
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
-use crate::runtime::{Runtime, StartError};
+use crate::runtime::{App, Runtime, StartError};
+use crate::screenshots::Screenshots;
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
 use crate::testing::control::{self, TestControl};
@@ -65,14 +66,19 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
     let sealing = Arc::<Sealing>::default();
-    let sealer = Arc::new(AppSealer {
-        sealing: sealing.clone(),
-        control: control.clone(),
-    });
+    let screenshots = Arc::new(Screenshots::new(control.clone()));
+    let app = App {
+        sealer: Arc::new(AppSealer {
+            sealing: sealing.clone(),
+            control: control.clone(),
+        }),
+        draws: screenshots.clone(),
+    };
     let mut host = Host {
         control: control.clone(),
         opener,
         sealing,
+        screenshots,
         told: Told::default(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
@@ -83,14 +89,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     };
 
     let ending = {
-        let starting = Runtime::start(
-            &environment,
-            ground,
-            sealer,
-            after_open,
-            &background,
-            &scope,
-        );
+        let starting = Runtime::start(&environment, ground, app, after_open, &background, &scope);
         tokio::pin!(starting);
         let mut started = false;
         loop {
@@ -177,6 +176,8 @@ struct Host {
     opener: Opener,
     /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
+    /// Pictures it is asked to take.
+    screenshots: Arc<Screenshots>,
     told: Told,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
@@ -283,6 +284,7 @@ impl Host {
                 }
             }
             Some("sealed") => self.sealing.answer(message),
+            Some("screenshot-taken") => self.screenshots.answer(message),
             Some(kind @ ("facts" | "names" | "work")) => {
                 if let Some(request) = request {
                     self.unanswered(kind, request);

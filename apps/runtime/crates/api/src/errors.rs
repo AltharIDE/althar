@@ -11,7 +11,7 @@ use althar_kit::errors::{
     DraftChangedWhat, DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
     InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
     PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
-    ReviewDraftIncompleteMissing, RuleOnAnotherListList, TaskRefusal, gone,
+    ReviewDraftIncompleteMissing, RuleOnAnotherListList, TableRefusedWhy, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_place::agents::tools::SkillActError;
@@ -150,6 +150,7 @@ fn own_way(what: Gone) -> Option<&'static str> {
         Gone::OfferedModel => Some(
             "No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.",
         ),
+        Gone::Picture => Some("This picture isn’t kept here."),
         Gone::Preview => Some("This worker preview connection is unavailable."),
         _ => None,
     }
@@ -176,6 +177,18 @@ fn code_words(code: &Code) -> Option<String> {
                 DocumentRefusedWhy::Outside => table.outside,
                 DocumentRefusedWhy::TooLarge => table.too_large,
                 DocumentRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::TableRefused { why, line } => {
+            let table = &errors.project.table_refused;
+            match why {
+                TableRefusedWhy::NotTable => table.not_table,
+                TableRefusedWhy::Outside => table.outside,
+                TableRefusedWhy::TooLarge => table.too_large,
+                TableRefusedWhy::Broken => {
+                    return Some(table.broken(line.map(|line| line as f64)));
+                }
+                TableRefusedWhy::Unknown => return None,
             }
         }
         Code::GitMissing { on } => {

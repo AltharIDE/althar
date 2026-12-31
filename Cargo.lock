@@ -242,6 +242,7 @@ name = "althar-rt-coordinator"
 version = "0.0.0"
 dependencies = [
  "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -258,7 +259,12 @@ dependencies = [
  "althar-wire",
  "base64 0.22.1",
  "futures-util",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

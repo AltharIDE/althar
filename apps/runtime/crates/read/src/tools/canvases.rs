@@ -3,101 +3,19 @@
 
 use std::path::{Path, PathBuf};
 
-use althar_kit::js::{length, trim};
+use althar_rt_store::Lane;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{Lane, ReadError};
-use althar_rules::json::Json;
 use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call};
 use althar_wire::generated::CanvasSummary;
 use serde_json::Value;
 
+use super::canvas_input::{died, flag, name, plural, refuse, whose};
 use super::reading;
 use crate::{Queries, canvases};
 
 /// Where a folder keeps its copies of canvases.
 const FOLDER: [&str; 2] = [".althar", "canvases"];
-/// The most characters a canvas's name has.
-const NAME: usize = 60;
-/// The most read of what an agent gives for one.
-const LONGEST: usize = 200;
-
-/// What the canvases' tools fail with, other than by refusing, is in the log alone.
-fn died(error: ReadError) -> Failure {
-    Failure::Died(error.to_string())
-}
-
-fn refuse(why: impl Into<String>) -> Failure {
-    Failure::Refused(why.into())
-}
-
-/// A field of what the agent gave; none for null, as for one left out.
-fn field<'a>(input: &'a Option<Json>, key: &str) -> Option<&'a Json> {
-    let value = input.as_ref().and_then(|input| input.field(key));
-    value.filter(|value| !matches!(value, Json::Null))
-}
-
-fn flag(input: &Option<Json>, key: &str) -> Result<bool, Failure> {
-    match field(input, key) {
-        None => Ok(false),
-        Some(Json::Bool(flag)) => Ok(*flag),
-        Some(_) => Err(refuse(format!("{key} should be true or false."))),
-    }
-}
-
-fn text<'a>(input: &'a Option<Json>, key: &str) -> Result<Option<&'a str>, Failure> {
-    let Some(value) = field(input, key) else {
-        return Ok(None);
-    };
-    let Some(text) = value.text().map(trim) else {
-        return Err(refuse(format!("{key} should be text.")));
-    };
-    let long = length(text);
-    if long > LONGEST {
-        let why = format!("{key} is {long} characters long; it can be at most {LONGEST}.");
-        return Err(refuse(why));
-    }
-    if text.contains('\0') {
-        return Err(refuse(format!("{key} can’t hold a null character.")));
-    }
-    Ok((!text.is_empty()).then_some(text))
-}
-
-/// Lowercase words, with one hyphen between two.
-fn is_name(name: &str) -> bool {
-    let word = |word: &str| {
-        !word.is_empty()
-            && (word.bytes()).all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-    };
-    name.len() <= NAME && name.split('-').all(word)
-}
-
-fn name(input: &Option<Json>) -> Result<String, Failure> {
-    let Some(name) = text(input, "name")? else {
-        return Err(refuse(
-            "Give the canvas’s name, in lowercase words and hyphens, such as login-flow.",
-        ));
-    };
-    if is_name(name) {
-        return Ok(name.to_owned());
-    }
-    Err(refuse(format!(
-        "{name} isn’t a canvas’s name: lowercase letters, digits and single hyphens, at most {NAME} characters, such as login-flow."
-    )))
-}
-
-fn plural(many: f64, one: &str, others: &str) -> String {
-    format!("{many} {}", if many == 1.0 { one } else { others })
-}
-
-/// Whose a version is, or a copy.
-fn whose(coordinator: bool, task: Option<&str>) -> String {
-    if coordinator {
-        "the coordinator".to_owned()
-    } else {
-        format!("the lead of {}", task.unwrap_or("a task"))
-    }
-}
 
 /// A copy of a canvas in a folder an agent works in.
 struct Copy {
@@ -110,7 +28,7 @@ struct Copy {
 
 /// `canvas_list`.
 pub(super) async fn list(queries: Queries, call: Call) -> Result<Answer, Failure> {
-    let archived = flag(&call.input, "archived")?;
+    let archived = flag(&call.input, "archived", false)?;
     let project = call.access.project_id;
     let said = queries.read_kept(
         Lane::Background,
@@ -197,7 +115,7 @@ fn said(value: &Value) -> String {
 
 /// `canvas_read`.
 pub(super) async fn read(queries: Queries, call: Call) -> Result<Answer, Failure> {
-    let name = name(&call.input)?;
+    let name = name(&call.input, "name")?;
     let project = call.access.project_id;
     let asked = name.clone();
     let found = reading(&queries, move |connection, _| {

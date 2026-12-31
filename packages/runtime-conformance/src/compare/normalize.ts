@@ -109,12 +109,13 @@ const LOAD = new Set(['cpu', 'memory', 'memoryUsed', 'swap', 'althar', 'history'
 
 /**
  * Whether a field of an answer isn't compared but for being there: its place in that order, how the computer's disk
- * stands or how hard it works, or when a repository a call itself made or worked in was last worked on, which is the
+ * stands, how much Althar's files take of it or how hard it works, or when a repository a call itself made or worked in was last worked on, which is the
  * disk's own time. One the scenario made is dated on the minute (`workedOn`, process/home.ts), and compared.
  */
 export const isApart = (field: string, value: unknown, of: object) =>
   isOrder(field, value) ||
   field === 'disk' ||
+  (field === 'bytes' && 'approximate' in of) ||
   (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
   (field === 'worked' && Number(value) % 60_000 !== 0)
 

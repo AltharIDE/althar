@@ -7,6 +7,7 @@ mod acting;
 mod artifacts;
 mod automations;
 mod buttons;
+mod canvases;
 mod changing;
 mod drafting;
 mod goals;
@@ -110,6 +111,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         .and(steering(planning))
         .and(settings(planning))
         .and(automations(planning))
+        .and(canvases::handlers(planning))
 }
 
 /// What the Settings screens show, read and changed.
