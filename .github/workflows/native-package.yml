@@ -18,6 +18,9 @@ on:
   #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
   # and -f 'inputs[packages]=<an earlier run's id>' for packages made already. Or, given -f 'inputs[installer]=true', Windows'
   # installer cut short alone.
+  # Or -f 'inputs[runtime]=both' or rust, for packages that carry the runtime in Rust beside the TypeScript's or in its place
+  # (apps/native/scripts/package/runtimes.ts), and -f 'inputs[systems]=["ubuntu-24.04"]' for some of the systems alone: neither
+  # is what a release goes by.
   workflow_dispatch:
     inputs:
       move:
@@ -40,6 +43,15 @@ on:
         description: Only Windows' installer cut short (apps/native/scripts/package/cutShort.ts).
         type: boolean
         default: false
+      runtime:
+        description: Which runtime the packages carry, the TypeScript's (node), the one in Rust (rust) or both.
+        type: choice
+        options: [node, both, rust]
+        default: node
+      systems:
+        description: The systems to package for alone, as a JSON list.
+        type: string
+        default: ''
   push:
     branches: [claude/native-ci]
 
@@ -58,7 +70,8 @@ jobs:
   # commit this passed on. Where it can't be recorded the packages take the repository's, and say so where that is old.
   order:
     name: The functions' order
-    if: ${{ !inputs.move && !inputs.installer }}
+    # A try of another runtime, or of some systems, takes the repository's.
+    if: ${{ !inputs.move && !inputs.installer && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -126,16 +139,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    # A Mac's are two builds, for Apple silicon and for Intel.
-    timeout-minutes: ${{ matrix.os == 'macos-15' && 150 || 75 }}
+    # A Mac's are two builds, for Apple silicon and for Intel; the runtime in Rust is one more for each,
+    # kept by no cache.
+    timeout-minutes: ${{ (inputs.runtime || 'node') == 'node' && (matrix.os == 'macos-15' && 150 || 75) || (matrix.os == 'macos-15' && 300 || 150) }}
     defaults:
       run:
         working-directory: apps/native
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
+      ALTHAR_PACKAGE_RUNTIME: ${{ inputs.runtime || 'node' }}
     steps:
       # With its history, by which the package says how old its functions' order is (scripts/order/age.ts).
       - uses: actions/checkout@v5
@@ -173,7 +188,16 @@ jobs:
         with:
           name: native-functions-order
           path: apps/native/scripts/order
+      # The public ids of Althar's own apps, which the runtime in Rust keeps from its build as the bundle does (runtimes.ts), as
+      # release.yml gives them: repository variables, and a build says which it lacks.
       - id: package
+        env:
+          ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
+          ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
+          ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
+          ALTHAR_LINEAR_CLIENT_ID: ${{ vars.ALTHAR_LINEAR_CLIENT_ID }}
+          ALTHAR_TRELLO_CLIENT_ID: ${{ vars.ALTHAR_TRELLO_CLIENT_ID }}
+          ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
         # A Mac's two builds and their one feed as release.yml makes them, less who signs.
         run: ${{ runner.os == 'macOS' && 'node ../desktop/scripts/release.ts --native --unsigned' || 'bun run package --unsigned' }}
       # What tries the packages waits on its word that they are there, and would pass untried where it said nothing.
@@ -241,7 +265,7 @@ jobs:
       - if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
         uses: actions/upload-artifact@v6
         with:
-          name: native-${{ matrix.os }}
+          name: native-${{ matrix.os }}${{ (inputs.runtime || 'node') != 'node' && format('-{0}', inputs.runtime) || '' }}
           path: |
             apps/native/out/dist/*.dmg
             apps/native/out/dist/*-setup.exe
@@ -254,7 +278,7 @@ jobs:
   # no Althar, so with nothing to build.
   installer:
     name: Windows' installer, cut short
-    if: ${{ !inputs.move }}
+    if: ${{ !inputs.move && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -281,7 +305,7 @@ jobs:
   whole:
     name: The native packages, whole
     needs: [package, installer]
-    if: ${{ !inputs.move && !inputs.installer }}
+    if: ${{ !inputs.move && !inputs.installer && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

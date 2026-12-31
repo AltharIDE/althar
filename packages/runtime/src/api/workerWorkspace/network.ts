@@ -249,7 +249,9 @@ const startListener = async (
       const enroll = (input: { readonly publicKey: Uint8Array; readonly name: string; readonly ssh: string | null }) => {
         if (authority === undefined)
           throw new WorkerWorkspaceError('InvalidConfig', 'This workspace takes workers by its operator’s certificates.')
-        // The certificate is made for its worker ID, which its fingerprint gives: sign once to name it, then enroll that.
+        // Refused before anything is kept, where it is no key to sign: else a worker nothing can connect as stays listed.
+        authority.issue(input.publicKey, 'worker', now())
+        // The certificate is made for its worker ID, which its fingerprint gives: name it, then sign for that.
         const fingerprint = keyFingerprint(input.publicKey)
         const workerId = store.enrollNamed(fingerprint, input.name, input.ssh)
         return grant(workerId, input.publicKey)

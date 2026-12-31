@@ -1,0 +1,29 @@
+import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
+
+import { makeFakeService } from '../../src/testing/fakeService'
+
+/*
+ * A push seen by the fake code host while a test runs. The rest of what its changes do is fakeChanges.test.ts's, whose cases
+ * the fake in Rust answers too; what changes as one runs isn't kept there, so the Rust one is held to it by its own test
+ * (apps/runtime/crates/runtime/src/testing/connectors.rs).
+ */
+
+describe('the fake’s pull requests', () => {
+  it.effect('move with each push while open, and stay where they merged', () =>
+    Effect.gen(function* () {
+      let at = 'c0ffee1'
+      const fake = makeFakeService({ pushUrl: () => '/api.git', branchAt: () => at })
+      const repository = fake.addRepository(['meridian', 'api'])
+      const { number } = fake.addPullRequest({ path: ['meridian', 'api'], title: 'Refunds', author: 'you' })
+      const read = yield* fake.change(repository, number)
+      assert.strictEqual(read.headSha, 'c0ffee1')
+      at = 'c0ffee2'
+      // Read before the push, its merge is refused; read after, it isn't.
+      assert.strictEqual((yield* Effect.flip(fake.merge(repository, read))).message, 'Head branch was modified')
+      yield* fake.merge(repository, yield* fake.change(repository, number))
+      at = 'c0ffee3'
+      assert.strictEqual((yield* fake.change(repository, number)).headSha, 'c0ffee2')
+    }),
+  )
+})

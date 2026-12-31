@@ -25,7 +25,7 @@ use crate::{
     drafts, elsewhere, folders, goals, home, keeps, launches, live_lane, marks, models, places,
     plans, presets, previews, projects, repositories, rules as project_rules, runs, search,
     sending, sessions, settings, skills, starting, stuck, task_folders, tasks, teams, terminals,
-    threads, tools, workspace,
+    threads, tools, workers, workspace,
 };
 
 /// The API, as far as it is served.
@@ -407,6 +407,17 @@ served! {
     command MoveInLine => places::move_in_line;
     command StartAnyway => places::start_anyway;
     command SetAgentsAtOnce => places::set_agents_at_once;
+    answer GetWorkers => workers::get_workers;
+    answer ListProjectWorkers => workers::list_project_workers;
+    command AddWorker gives(
+        "workspaceId", "workerId", "authority", "certificate", "serverName", "port", "addresses", "relays"
+    ) => workers::add_worker;
+    answer CreateWorkerCode => workers::create_worker_code;
+    command RemoveWorker => workers::remove_worker;
+    command UpdateWorker => workers::update_worker;
+    command CancelWorkerUpdate => workers::cancel_worker_update;
+    command SetWorkerAgentsAtOnce => workers::set_worker_agents_at_once;
+    command SetWorkerProjects => workers::set_worker_projects;
     command SetToolInProject => settings::set_tool_in_project;
     answer GetAgentTools => tools::get_agent_tools;
     answer GetServerDetail => tools::get_server_detail;

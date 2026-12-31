@@ -169,7 +169,7 @@ pub fn works(
             })
         },
     )?;
-    let copies = coordinator_folder_at(&config.worktree_root, &project);
+    let copies = coordinator_folder_at(&config.worktree_root.now(), &project);
     Ok(Works::Project(copies, bound))
 }
 

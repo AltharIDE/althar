@@ -52,7 +52,7 @@ pub struct FakeCodeHost {
     /// The file that says what other people do on it, where a test says (`ALTHAR_FAKE_HOST_ACTS`).
     acts: Option<PathBuf>,
     /// Where a push to its repositories goes (`ALTHAR_FAKE_REMOTE`), but for one a test of several gives its own
-    /// ([`remote_of`]).
+    /// ([`remote_of`]). A pull request's head follows its branch there.
     remote: Option<String>,
     /// kestrel/web is there too, as a test gives it somewhere to push.
     web: bool,
@@ -121,6 +121,25 @@ fn said<T: DeserializeOwned>(name: &str, said: Option<&String>) -> Option<T> {
 /// (`ALTHAR_FAKE_REMOTE_<NAME>`), whatever the names.
 fn remote_of(name: &str) -> Option<String> {
     std::env::var(format!("ALTHAR_FAKE_REMOTE_{}", name.to_uppercase())).ok()
+}
+
+/// The commit a branch is at in a repository on this computer, bare or not, read from git's own files: as a host knows a push
+/// the moment it lands. None for one over HTTP, or a branch that isn't there.
+fn branch_at(remote: &str, branch: &str) -> Option<String> {
+    if remote.is_empty() || remote.starts_with("http:") || remote.starts_with("https:") {
+        return None;
+    }
+    let own = Path::new(remote).join(".git");
+    let git = if own.exists() { own } else { remote.into() };
+    let name = format!("refs/heads/{branch}");
+    let loose = std::fs::read_to_string(git.join(&name)).unwrap_or_default();
+    if !loose.trim().is_empty() {
+        return Some(loose.trim().to_owned());
+    }
+    let packed = std::fs::read_to_string(git.join("packed-refs")).ok()?;
+    let mut packed = packed.lines().filter_map(|line| line.split_once(' '));
+    let found = packed.find(|(_, packed)| *packed == name);
+    found.map(|(commit, _)| commit.to_owned())
 }
 
 /// Until the test has written the file.
@@ -211,6 +230,7 @@ impl FakeCodeHost {
                 let own = path.last().and_then(|name| remote_of(name));
                 own.unwrap_or_else(|| remote.clone())
             })),
+            branch_at: Some(Arc::new(branch_at)),
             web_url: Some(HOST.to_owned()),
             waits_for: Some(self.waits_for(itself)),
             pictures: Some(self.pictures),
@@ -370,7 +390,7 @@ impl MergeInCopy for NoCopies {
 #[cfg(test)]
 mod tests {
     use althar_connectors::json::Num;
-    use althar_connectors::model::CodeHost as _;
+    use althar_connectors::model::{CodeHost as _, MergeHow, NewChange};
 
     use super::*;
 
@@ -379,6 +399,42 @@ mod tests {
             let found = set.iter().find(|(one, _)| *one == name);
             found.map(|(_, value)| (*value).to_owned())
         })
+    }
+
+    #[tokio::test]
+    async fn sees_each_push_while_a_pull_request_is_open() {
+        let folder = tempfile::tempdir().unwrap();
+        let heads = folder.path().join("refs/heads/althar");
+        std::fs::create_dir_all(&heads).unwrap();
+        let packed = "# pack-refs with: peeled\nc0ffee1 refs/heads/althar/retry\n";
+        std::fs::write(folder.path().join("packed-refs"), packed).unwrap();
+        let remote = folder.path().to_str().unwrap();
+        let set = [("ALTHAR_FAKE_AGENTS", "1"), ("ALTHAR_FAKE_REMOTE", remote)];
+        let github = host(&set).unwrap().service();
+        let path = ["kestrel".to_owned(), "api".to_owned()];
+        let api = github.repository(&path).await.unwrap();
+        let asked = NewChange {
+            title: "Retry".to_owned(),
+            body: String::new(),
+            source: "althar/retry".to_owned(),
+            target: "main".to_owned(),
+            draft: false,
+            from: None,
+        };
+        let opened = github.open_change(&api, &asked).await.unwrap();
+        assert_eq!(opened.head_sha.as_deref(), Some("c0ffee1"));
+        std::fs::write(heads.join("retry"), "c0ffee2\n").unwrap();
+        // Read before the push, its merge is refused; read after, it isn't.
+        let refused = github
+            .merge(&api, &opened, MergeHow::default())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.message, "Head branch was modified");
+        let read = async || github.change(&api, opened.number, false).await.unwrap();
+        let now = read().await;
+        github.merge(&api, &now, MergeHow::default()).await.unwrap();
+        std::fs::write(heads.join("retry"), "c0ffee3\n").unwrap();
+        assert_eq!(read().await.head_sha.as_deref(), Some("c0ffee2"));
     }
 
     #[tokio::test]

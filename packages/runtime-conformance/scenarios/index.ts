@@ -79,6 +79,7 @@ import { waiting } from './waiting'
 import { screenshots } from './screenshots'
 import { onTheHost } from './onTheHost'
 import { judging } from './judging'
+import { workers } from './workers'
 import { worktreeTools } from './worktreeTools'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
@@ -130,6 +131,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...judging,
   ...attention,
   ...devices,
+  ...workers,
   ...waiting,
   ...plans,
   ...steps,

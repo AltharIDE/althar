@@ -92,8 +92,9 @@ impl Core {
             }
         }
         if is_coordinator {
-            let retiring = self.retires(running);
-            return self.locks.with_lock(running.thread_id(), retiring).await;
+            let retiring = self.retires(running, |running| self.has_rested(running));
+            let retired = self.locks.with_lock(running.thread_id(), retiring).await;
+            return retired.map(drop);
         }
         Ok(())
     }
@@ -128,27 +129,58 @@ impl Core {
         Ok(read.await?.is_some())
     }
 
-    /// Lets go of a coordinator that rests, with its thread's lock held, which no start or handover takes meanwhile. It is
-    /// marked before the last look at what waits: what is said from there starts it again as soon as its burst is over.
-    async fn retires(self: &Arc<Self>, running: &Arc<Running>) -> Result<(), ActError> {
+    /// Lets an idle session go for what waits for its worker: only while nothing is under way in it, nothing is left running and
+    /// nothing waits to be said to it, all looked at with its thread's lock held. What is said to it after starts it again. Whether
+    /// it went.
+    pub(super) async fn retires_idle(
+        self: &Arc<Self>,
+        thread_id: &str,
+        session_id: &str,
+    ) -> Result<bool, ActError> {
+        let retiring = async {
+            let Some(running) = self.on(thread_id) else {
+                return Ok(false);
+            };
+            if running.session_id != session_id {
+                return Ok(false);
+            }
+            let is_quiet = |running: &Running| {
+                let rests = running.now().rests();
+                rests
+                    && !running.is_busy(self.now(), &self.times)
+                    && !self.batches.pending(thread_id)
+            };
+            self.retires(&running, is_quiet).await
+        };
+        self.locks.with_lock(thread_id, retiring).await
+    }
+
+    /// Lets go of a session that rests, as `has_rested` says, with its thread's lock held, which no start or handover takes
+    /// meanwhile. It is marked before the last look at what waits: what is said from there starts it again as soon as its burst is
+    /// over. Whether it went.
+    async fn retires(
+        self: &Arc<Self>,
+        running: &Arc<Running>,
+        has_rested: impl Fn(&Running) -> bool,
+    ) -> Result<bool, ActError> {
         let thread_id = running.thread_id();
         let is_on = (self.on(thread_id)).is_some_and(|on| Arc::ptr_eq(&on, running));
         if !is_on
             || running.now().stopping
-            || !self.has_rested(running)
+            || !has_rested(running)
             || self.has_waiting(thread_id).await?
         {
-            return Ok(());
+            return Ok(false);
         }
         if std::mem::replace(&mut running.now().stopping, true) {
-            return Ok(());
+            return Ok(false);
         }
         locked(&self.retired).insert(thread_id.to_owned());
         let waiting = self.has_waiting(thread_id).await.unwrap_or_else(|error| {
             tracing::warn!(%error, "Could not check an idle coordinator's queue");
             true
         });
-        if waiting || !self.has_rested(running) {
+        if waiting || !has_rested(running) {
             {
                 let mut now = running.now();
                 // Unless someone else stops it meanwhile.
@@ -160,11 +192,11 @@ impl Core {
             }
             locked(&self.retired).remove(thread_id);
             running.wake.offer(());
-            return Ok(());
+            return Ok(false);
         }
         self.stop_running(running, StopRequest::Completed(StopReason::Idle))
             .await;
-        Ok(())
+        Ok(true)
     }
 
     /// Whether a thread's coordinator was let go of as it rested, and hasn't started since.

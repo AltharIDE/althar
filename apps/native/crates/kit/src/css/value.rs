@@ -2908,6 +2908,31 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// `color-mix()` of two opaque colours, `progress` of it `to`: in Oklab, or else in sRGB. For what eases an ink the scene
+/// draws, where no stylesheet is read for each frame.
+pub fn mix_inks(
+    from: gpui_kit::Hsla,
+    to: gpui_kit::Hsla,
+    progress: f32,
+    oklab: bool,
+) -> gpui_kit::Hsla {
+    if from == to || progress >= 1. {
+        return to;
+    }
+    let of = |ink: gpui_kit::Hsla| {
+        let gpui_kit::Rgba { r, g, b, .. } = ink.into();
+        [r, g, b]
+    };
+    let mix = |from: [f32; 3], to: [f32; 3]| {
+        [0, 1, 2].map(|at| from[at] + (to[at] - from[at]) * progress)
+    };
+    let [r, g, b] = match oklab {
+        true => from_oklab_f32(mix(to_oklab_f32(of(from)), to_oklab_f32(of(to)))),
+        false => mix(of(from), of(to)),
+    };
+    gpui_kit::Rgba { r, g, b, a: 1. }.into()
+}
+
 #[cfg(test)]
 mod oklab_tests {
     use super::*;
@@ -2937,6 +2962,25 @@ mod tests {
             css.declare(name, value, &reading);
         }
         css
+    }
+
+    /// An ink eased by the scene is what the stylesheet's `color-mix()` makes of it.
+    #[test]
+    fn mixes_inks_as_a_stylesheet_does() {
+        let theme = tokens::Theme::LIGHT;
+        let ink = |colour| crate::theme::colour(colour);
+        for (space, oklab) in [("oklab", true), ("srgb", false)] {
+            for share in [0., 12.5, 40., 77., 100.] {
+                let said = format!("color-mix(in {space}, var(--add-sign) {share}%, var(--t-2))");
+                let sheet = ink(colour_in(&said, &tokens::Theme::LIGHT).expect("a colour"));
+                let mixed = mix_inks(ink(theme.t_2), ink(theme.add_sign), share / 100., oklab);
+                let of = |ink: gpui_kit::Hsla| gpui_kit::Rgba::from(ink);
+                let (sheet, mixed) = (of(sheet), of(mixed));
+                let off = (sheet.r - mixed.r).abs().max((sheet.g - mixed.g).abs());
+                let off = off.max((sheet.b - mixed.b).abs());
+                assert!(off < 1. / 255., "{said}: {sheet:?}, {mixed:?}");
+            }
+        }
     }
 
     /// `scroll-padding` and its sides reach the engine, which keeps what Tab reaches clear of them.

@@ -17,29 +17,6 @@
     },
     {
       "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "Workers (R5)",
-      "what": "`workerPrograms` is left out."
-    },
-    {
-      "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "An agent installed outside a Flatpak's sandbox reads as not here."
-    },
-    {
-      "of": [
-        "ListEditors",
-        "OpenInEditor",
-        "OpenCode"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "The person's editors outside a Flatpak's sandbox aren't found, nor opened."
-    },
-    {
-      "of": [
         "StartTask"
       ],
       "waits": "Workers (R5)",

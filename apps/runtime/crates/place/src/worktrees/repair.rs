@@ -24,6 +24,7 @@ use althar_git::worktree_links::{
 use althar_git::{Git, GitFailed};
 use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::clock::SharedClock;
+use althar_kit::files::TaskRoot;
 use althar_record::json::Json;
 use althar_record::ledger::Table;
 use althar_record::{Fact, Ledger, Writing, fields};
@@ -126,7 +127,7 @@ pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub clock: SharedClock,
 }
 
@@ -142,7 +143,7 @@ pub struct WorktreeRepair {
     ledger: Ledger,
     reads: Reads,
     instance: Instance,
-    worktree_root: PathBuf,
+    worktree_root: TaskRoot,
     clock: SharedClock,
     home: String,
     /// One repair at a time: git repairs every worktree of a repository whose `.git` file broke at once.
@@ -177,7 +178,7 @@ impl WorktreeRepair {
         // The git it mends with holds the mender, so the mender doesn't hold it.
         let mender = Arc::downgrade(self);
         let mending = self.git.mending_under(
-            &self.worktree_root,
+            &self.worktree_root.now(),
             Arc::new(move |folder, since| {
                 let mender = mender.upgrade();
                 Box::pin(async move {
@@ -249,7 +250,7 @@ impl WorktreeRepair {
     }
 
     async fn mended(&self, cwd: &Path, since: i64) -> Result<bool, ReadError> {
-        let (at, within) = (cwd.to_owned(), self.worktree_root.clone());
+        let (at, within) = (cwd.to_owned(), self.worktree_root.now());
         let found = on_disk(move || {
             let there = || at.exists().then(|| resolved(&at, ""));
             let folder = worktree_at(&at, &within).or_else(there)?;
