@@ -79,6 +79,7 @@ async fn refuses_a_request_for_another_name_or_from_anothers_page() {
             authority: None,
         },
         version: "0.0.0".to_owned(),
+        confirmed_by: None,
     };
     let listener = NetworkListener::open(&on, &scope, options).await.unwrap();
     let port = listener.port();
