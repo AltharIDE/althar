@@ -50,6 +50,7 @@ import {
   type WorkerSkillFile,
   KNOWN_MOST,
   setAsideRef,
+  WORKER_UPDATE_NO_RELEASE,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
 import { CANVASES_FOLDER, cantFetchWords, relayWorkerNamesOf } from '@althar/contracts'
@@ -2080,6 +2081,8 @@ export const workerExecution = (
           const listing = ledger?.()
           if (workers === undefined || listing === undefined) throw new Error('This workspace takes no workers.')
           if (!listing.workers().some((one) => one.workerId === workerId)) throw new Error('This workspace has no such worker.')
+          // A workspace that names no release of its own has none to bring it to: refused, never sent as an update to nothing.
+          if (workers.release === undefined || workers.release === '') throw new Error(WORKER_UPDATE_NO_RELEASE)
           // Not while the workspace readies it for a task: told once that's let go, or after the run, between runs; anyway, now.
           if (!workers.update(workerId, undefined, updateHeld, anyway)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
           // It updates before its next task: a folder taken up again after a restart, held there only in case its lead or a

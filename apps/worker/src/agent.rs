@@ -1542,9 +1542,10 @@ async fn send_snapshot(
     Ok(())
 }
 
-/// Asked by its home: the release it names, kept where its updater reads it (`update::ask`), and its updater run, its
+/// Asked by its home: the release it names, kept where its updater reads it (`update::keep`), and its updater run, its
 /// heartbeats going meanwhile; then how it went. On success the updater restarts it into that release, and this never
-/// returns.
+/// returns. A release it can't keep (none named, one that isn't a release, nowhere or no way to keep it) is told back as
+/// failed, with why, and its updater never started: started, it would find no release asked and say it's current.
 async fn update_now(
     slot: &mut Slot,
     config: &AgentConfig,
@@ -1557,6 +1558,17 @@ async fn update_now(
             message,
         })
     };
+    if let Err(message) = update::keep(config.signed_in.as_deref(), &asked.release, asked.anyway) {
+        timeout(
+            REPLY_TIMEOUT,
+            send(
+                &slot.outgoing,
+                said(AgentWorkerUpdateOutcome::Failed, String::new(), message),
+            ),
+        )
+        .await??;
+        return Ok(());
+    }
     timeout(
         REPLY_TIMEOUT,
         send(
@@ -1569,24 +1581,6 @@ async fn update_now(
         ),
     )
     .await??;
-    if let Err(error) = config.signed_in.as_ref().map_or(Ok(()), |signed_in| {
-        update::ask(
-            &signed_in.with_file_name(update::ASKED),
-            &asked.release,
-            asked.anyway,
-        )
-    }) {
-        let message = format!("It couldn't keep the release its home named: {error}");
-        timeout(
-            REPLY_TIMEOUT,
-            send(
-                &slot.outgoing,
-                said(AgentWorkerUpdateOutcome::Failed, String::new(), message),
-            ),
-        )
-        .await??;
-        return Ok(());
-    }
     let tools = update::Tools::default();
     let reply = match slot.alongside(update::run(&tools)).await? {
         update::Outcome::Current { version } => {

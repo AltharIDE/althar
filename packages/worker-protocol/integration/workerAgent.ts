@@ -63,7 +63,17 @@ const placement = { projectId, folderId, providerId }
 /** A task's folder with no agent of its own, as a worker of version 2 runs every task: its agents run beside it, as helpers. */
 const folderOnly = { ...placement, providerId: '' }
 
-const fixture = async (t: TestContext, id = workspaceId, { removed = false, many = false, takesKeptRuns = false } = {}) => {
+const fixture = async (
+  t: TestContext,
+  id = workspaceId,
+  {
+    removed = false,
+    many = false,
+    takesKeptRuns = false,
+    /** The workspace's own release, which it asks its workers to update to: none where a test asks no update. */
+    release = undefined as string | undefined,
+  } = {},
+) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-agent-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root, true)
@@ -114,7 +124,7 @@ const fixture = async (t: TestContext, id = workspaceId, { removed = false, many
           finish: (id, result) => outstanding.get(id)?.runId === result.runId && outstanding.delete(id),
         },
     undefined,
-    { takesKeptRuns },
+    { takesKeptRuns, ...(release === undefined ? {} : { release }) },
   )
   const home = await bindWorkerHandshake('127.0.0.1:0', {
     workspaceId: id,
@@ -2346,7 +2356,8 @@ void test(
   'the native worker keeps an idle task’s unpushed edit through an update and the next prompt',
   { timeout: 45_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
-    const { root, pool, home, path } = await fixture(t, workspaceId, { many: true })
+    const { root, pool, home, path } = await fixture(t, workspaceId, { many: true, release: '1.0.0' })
+    // Its workspace names 1.0.0, the release the updater's stand-in below says it is on: asked for that, it's current.
     const folders = join(root, 'workspaces')
     mkdirSync(folders, { mode: 0o700 })
     const config = join(root, 'agent-config')

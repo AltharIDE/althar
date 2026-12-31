@@ -740,6 +740,40 @@ export const WorkerWaitsForItsTask: Story = {
   },
 }
 
+/**
+ * A newer release is published than the workspace runs, its worker on the workspace's already: nothing is offered, and its
+ * release says the workspace updates first, opened out.
+ */
+export const WorkspaceUpdatesFirst: Story = {
+  args: {
+    opened: WORKER_FREE.id,
+    onUpdate: fn(),
+    newest: '0.5.0',
+    workspaceFirst: true,
+    workers: { enabled: true, list: [{ ...WORKER_FREE, release: '0.4.0' }] },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('0.5.0 is out. The workspace updates first, then its workers.')).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument()
+  },
+}
+
+/** Its updater stayed on its release, not the one asked for: failed at once, saying both. */
+export const WorkerStayedOnItsRelease: Story = {
+  args: {
+    opened: WORKER_FREE.id,
+    onUpdate: fn(),
+    newest: '0.5.0',
+    workers: {
+      enabled: true,
+      list: [
+        { ...WORKER_FREE, release: '0.4.0', update: { state: 'failed', to: '0.5.0', message: 'It’s still on 0.4.0, not 0.5.0 as asked.' } },
+      ],
+    },
+  },
+}
+
 /** One opened out whose update failed: why, Try again, the command to run there folded under it, its release beside the newest. */
 export const WorkerUpdateFailed: Story = {
   args: {

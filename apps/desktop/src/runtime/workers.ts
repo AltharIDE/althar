@@ -124,8 +124,8 @@ export const workersForProfile = (
       update: (workerId) => (execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId)),
       cancelUpdate: (workerId) =>
         execution?.cancelUpdate === undefined ? Effect.fail(said().workers.takesNone) : execution.cancelUpdate(workerId),
-      // Not loaded, no worker is connected: the workspace names no release to bring them to.
-      release: () => execution?.release?.(),
+      // Its own, loaded or not: the one it names to each worker it asks, and the window offers.
+      release: () => execution?.release?.() ?? paths.release,
       fetchesFrom: (find) => give('fetchesFrom', (made) => made.fetchesFrom?.(find)),
       ownedOn: (find) => give('ownedOn', (made) => made.ownedOn?.(find)),
       openingOn: (find) => give('openingOn', (made) => made.openingOn?.(find)),

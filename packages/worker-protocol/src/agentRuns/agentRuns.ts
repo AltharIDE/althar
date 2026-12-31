@@ -173,6 +173,8 @@ export type WorkerUpdate =
 /** Asked of a worker that can't be asked: one set up by hand, or from before workers could be. */
 export const WORKER_UPDATE_UNSUPPORTED = 'This worker can’t be asked to update: update it the way it was set up.'
 export const WORKER_UPDATE_LOST = 'It began updating and hasn’t come back since.'
+/** Asked of a workspace that names no release of its own: it has none to bring its workers to, so none is told to update. */
+export const WORKER_UPDATE_NO_RELEASE = 'Its workspace names no release to update it to, so it wasn’t asked. Update the workspace first.'
 const MAX_CAPABILITIES = 32
 const MAX_BUFFERED_BYTES = 64 * 1024
 const START_TIMEOUT_MS = 30_000
@@ -2354,6 +2356,7 @@ export const makeAgentWorkerPool = (
           const was = updates.get(workerId)?.update.state
           if (
             options.release !== undefined &&
+            options.release !== '' &&
             hello.updatesOnRequest &&
             hello.release !== '' &&
             hello.release !== options.release &&

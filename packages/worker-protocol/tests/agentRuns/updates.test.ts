@@ -228,6 +228,10 @@ describe('the workspace’s own release', () => {
     // A workspace that names none, as before this, names nothing as a worker connects.
     const { pool: older } = home()
     expect(updates(connect(older, naming))).toBe(0)
+    // Nor does one that names an empty one: its worker's updater would find no release asked and say it's current.
+    const { pool: empty } = home({}, { release: '' })
+    expect(updates(connect(empty, naming))).toBe(0)
+    expect(empty.updateOf(workerId)).toBeUndefined()
   })
 
   // hermes-box, told as it connected, said it started and then that something of its own still ran: told is only

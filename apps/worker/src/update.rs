@@ -161,20 +161,24 @@ fn message(said: &str, result: &str) -> String {
 /// person said to update now, whatever runs.
 pub const ASKED: &str = "update-to";
 
-/// Keeps the release its home names at `path` for its updater; none named (an older home) leaves it none to move to.
+/// A release as its updater takes one (apps/host's workerSetup.ts `askedRelease`): three numbers, dotted.
+fn is_release(release: &str) -> bool {
+    let parts: Vec<&str> = release.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|part| {
+            (1..=9).contains(&part.len()) && part.chars().all(|one| one.is_ascii_digit())
+        })
+}
+
+/// Keeps the release its home names at `path` for its updater. None named (an older home), or one that isn't a release, is
+/// refused, and what an earlier ask kept is taken away: its updater is never left a release no one asked for now.
 pub fn ask(path: &Path, release: &str, anyway: bool) -> io::Result<()> {
     let release = release.trim();
-    if release.is_empty() {
-        return match std::fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    }
-    if release.len() > 32
-        || !release
-            .chars()
-            .all(|one| one.is_ascii_digit() || one == '.')
-    {
+    if !is_release(release) {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "that isn't a release",
@@ -184,6 +188,45 @@ pub fn ask(path: &Path, release: &str, anyway: bool) -> io::Result<()> {
         path,
         format!("{release}\n{}", if anyway { "anyway\n" } else { "" }),
     )
+}
+
+/// Keeps the release its home names beside `signed-in`, where its updater reads it, before its updater runs; where it
+/// can't, why, as told back to its home, and its updater isn't started: one started with no release kept stays where it
+/// is and says it's current, the release asked for lost.
+pub fn keep(signed_in: Option<&Path>, release: &str, anyway: bool) -> Result<(), String> {
+    let path = signed_in.map(|signed_in| signed_in.with_file_name(ASKED));
+    let release = release.trim();
+    let refused = if release.is_empty() {
+        Some(
+            "Its home named no release to update to, so it didn't update. Update its home first."
+                .to_owned(),
+        )
+    } else if !is_release(release) {
+        let shown: String = release.chars().take(32).collect();
+        Some(format!(
+            "Its home named “{shown}”, which isn't a release, so it didn't update."
+        ))
+    } else {
+        None
+    };
+    if let Some(refused) = refused {
+        // What an earlier ask kept goes too, so a later run of its updater by hand doesn't take it.
+        if let Some(path) = &path {
+            let _ = ask(path, "", false);
+        }
+        return Err(refused);
+    }
+    let Some(path) = path else {
+        return Err(
+            "It has nowhere to keep the release its home named, so it didn't update. It wasn't set up by its home."
+                .to_owned(),
+        );
+    };
+    ask(&path, release, anyway).map_err(|error| {
+        format!(
+            "It couldn't keep release {release} for its updater ({error}), so it didn't update."
+        )
+    })
 }
 
 /// Where its units are: `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`.
@@ -360,11 +403,40 @@ mod tests {
         // Never a path or a line of its own: only a version.
         assert!(ask(&path, "../x", false).is_err());
         assert!(ask(&path, "0.3.6\nanyway", false).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "0.3.6\nanyway\n");
-        // An older home names none: its updater has none to move to.
-        ask(&path, "", false).unwrap();
+        assert!(ask(&path, "0.3", false).is_err());
+        assert!(ask(&path, "1..2", false).is_err());
+        // Refused, what was kept before is gone too: its updater never takes a release no one asks for now.
         assert!(!path.exists());
-        ask(&path, "", false).unwrap();
+        ask(&path, "0.3.6", false).unwrap();
+        // An older home names none: refused, and nothing is left for its updater to move to.
+        assert!(ask(&path, "", false).is_err());
+        assert!(!path.exists());
+        assert!(ask(&path, "", false).is_err());
+    }
+
+    #[test]
+    fn keeps_the_release_before_its_updater_runs_or_says_why_it_cant() {
+        let dir = tempfile::tempdir().unwrap();
+        let signed_in = dir.path().join("signed-in");
+        let kept = dir.path().join(ASKED);
+        keep(Some(&signed_in), " 0.5.0 ", false).unwrap();
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "0.5.0\n");
+        // None named, as by an older home: refused with why, and what was kept before is no longer there.
+        let none = keep(Some(&signed_in), "", false).unwrap_err();
+        assert!(none.contains("no release"), "{none}");
+        assert!(!kept.exists());
+        let invalid = keep(Some(&signed_in), "../0.5.0", false).unwrap_err();
+        assert!(invalid.contains("isn't a release"), "{invalid}");
+        // Nowhere to keep it: one its home didn't set up.
+        let nowhere = keep(None, "0.5.0", false).unwrap_err();
+        assert!(nowhere.contains("nowhere to keep"), "{nowhere}");
+        // A folder it can't write in.
+        let missing = dir.path().join("gone/signed-in");
+        let unwritten = keep(Some(&missing), "0.5.0", true).unwrap_err();
+        assert!(
+            unwritten.contains("couldn't keep release 0.5.0"),
+            "{unwritten}"
+        );
     }
 
     #[test]

@@ -258,7 +258,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     refusedFor: () => undefined,
     retryUpdate: () => undefined,
     holdUpdatesWhile: () => undefined,
-    release: undefined,
+    // The workspace's own release, which an update brings its workers to: every workspace that asks one names it.
+    release: '0.3.0',
     stopRun: () => false,
     list: () => [
       {

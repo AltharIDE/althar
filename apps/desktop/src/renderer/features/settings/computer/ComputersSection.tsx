@@ -34,7 +34,15 @@ import {
   useWorkerSignIn,
 } from '../../../shared/computers/useWorkers'
 import { awayFactsOf, awayLineOf, awayViewOf } from '../../../shared/computers/workerReach'
-import { usePressed, useWorkerRelease, useWorkerUpdates, withIntents, workerUpdateOf } from '../../../shared/computers/workerUpdates'
+import {
+  targetOf,
+  usePressed,
+  useWorkerReleases,
+  useWorkerUpdates,
+  withIntents,
+  workerUpdateOf,
+  workspaceFirst,
+} from '../../../shared/computers/workerUpdates'
 import { useAddWorker } from './useAddWorker'
 import { workspacesUi, useWorkspacesUi } from '../../workspaces/useWorkspaces'
 import { useWindowWorkspace } from '../../workspaces/windowWorkspace'
@@ -107,7 +115,7 @@ export function ComputersSection({
   const checking = useWorkerCheck()
   const reaching = useWorkerReach()
   // Each worker's update, against the release its workspace brings it to: asked from here, or from the bar's Updates.
-  const newest = useWorkerRelease(workersRead.data)
+  const releases = useWorkerReleases(workersRead.data)
   const updates = useWorkerUpdates()
   const atOnce = useAgentsAtOnce()
   const [adding, setAdding] = useState(false)
@@ -177,7 +185,12 @@ export function ComputersSection({
             : {
                 enabled: workers.enabled,
                 list: workers.workers.map((one) => {
-                  const update = workerUpdateOf(one, newest, pressed.refused.get(one.workerId), pressed.cancelRefused.get(one.workerId))
+                  const update = workerUpdateOf(
+                    one,
+                    targetOf(one, releases),
+                    pressed.refused.get(one.workerId),
+                    pressed.cancelRefused.get(one.workerId),
+                  )
                   const check = checking.checks.get(one.workerId)
                   const shown = computerWorkerOf(
                     checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
@@ -229,7 +242,8 @@ export function ComputersSection({
         onUpdate={updates.update}
         onCancelUpdate={updates.cancel}
         onUpdateAnyway={(ids) => updates.update(ids, true)}
-        {...(newest === null ? {} : { newest })}
+        {...(releases.published === null ? {} : { newest: releases.published })}
+        {...(workspaceFirst(releases) ? { workspaceFirst: true } : {})}
         allProjects={allProjects}
         {...(here.canManageWorkers
           ? {
