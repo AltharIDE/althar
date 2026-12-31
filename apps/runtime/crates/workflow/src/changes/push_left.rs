@@ -270,7 +270,7 @@ impl Listening {
     /// commits someone else pushed: the pull request's branch anywhere but where Althar last pushed it, or its own update of it
     /// left it, they are on it, and the person sees the lead's go on top of them. Never where it would need forcing, nor onto the
     /// default branch. Nor once the person stopped or interrupted the lead, until anything goes up or the lead is spoken to again.
-    async fn why_held(
+    pub(super) async fn why_held(
         &self,
         (of, now): (&Pushing, &ChangeRequest),
         standing: &Standing,
@@ -313,7 +313,12 @@ impl Listening {
     }
 
     /// Keeps why what the lead committed waits for the person, for its card, until anything next goes up.
-    async fn hold_push(&self, link: &Link, head: &str, why: String) -> Result<(), Failed> {
+    pub(super) async fn hold_push(
+        &self,
+        link: &Link,
+        head: &str,
+        why: String,
+    ) -> Result<(), Failed> {
         let (link, head) = (link.clone(), head.to_owned());
         let system = self.instance.system_id.clone();
         let holding = move |writing: &Writing<'_>| {
@@ -327,7 +332,7 @@ impl Listening {
     }
 
     /// Why a push Althar made on its own didn't go through, for the card beside the person's Push.
-    fn push_failed(&self, failed: Failed) -> String {
+    pub(super) fn push_failed(&self, failed: Failed) -> String {
         let why = match &failed {
             Failed::Act(ActError::Refused(code))
                 if matches!(**code, ErrorCode::ChangedSinceSeen { .. }) =>

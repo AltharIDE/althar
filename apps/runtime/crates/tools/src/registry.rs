@@ -100,6 +100,14 @@ impl<A> Handlers<A> {
         }
     }
 
+    /// What the tool of `key` would do on the person's word, as a session let in with it: none where it isn't one they ask for.
+    pub async fn asked(&self, key: &str, call: Call) -> Option<Result<A, Failure>> {
+        match self.by_key.get(key)? {
+            Handler::Does(_) => None,
+            Handler::AskedFor(reads) => Some(reads(call).await),
+        }
+    }
+
     /// The keys of the tools handled.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.by_key.keys().map(String::as_str)

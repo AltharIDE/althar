@@ -10,7 +10,7 @@ use super::words::queue_words;
 use super::{Line, MergeLine};
 use crate::failed::Failed;
 use crate::outward::lost;
-use crate::pull_requests::places::{Projects, Unplaced, says};
+use crate::pull_requests::places::{Unplaced, says};
 
 /// Why an errand of a merge taken out waits.
 const TAKEN_OUT: &str =
@@ -21,12 +21,11 @@ impl MergeLine {
     /// never fails on the host.
     pub(crate) async fn leave(
         &self,
-        projects: &Projects,
         (project_id, thread_id): (&str, &str),
         named: &str,
     ) -> Result<String, Failed> {
         let line = &self.0;
-        let leaving = Box::pin(line.leave(projects, (project_id, thread_id), named));
+        let leaving = Box::pin(line.leave((project_id, thread_id), named));
         let left = line.locks.with_lock(project_id, leaving).await;
         line.poke.offer(());
         left
@@ -36,11 +35,10 @@ impl MergeLine {
 impl Line {
     async fn leave(
         &self,
-        projects: &Projects,
         (project_id, thread_id): (&str, &str),
         named: &str,
     ) -> Result<String, Failed> {
-        let place = projects.place_of(project_id, named, false).await;
+        let place = self.projects.place_of(project_id, named, false).await;
         let place = place.map_err(Unplaced::act)?;
         let host = place.host.as_ref();
         let repository = host.repository(&place.path).await.map_err(says)?;
