@@ -1193,8 +1193,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      */
     const bringTogether = (link: LinkRow, head: string | null, url: string) =>
       Effect.gen(function* () {
-        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge.
-        if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || head === (yield* sentTo(link.projectId, url))) return
+        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge. Bitbucket Cloud says one short.
+        if (head === null || !/^[0-9a-f]{7,64}$/.test(head) || (yield* sentTo(link.projectId, url))?.startsWith(head)) return
         const folder = yield* worktreeOf(link.taskId, url)
         if (folder === undefined || (yield* onHead(folder.path, head)) || (yield* roundUnderWay(link.taskId))) return
         const sql = yield* SqlClient.SqlClient
