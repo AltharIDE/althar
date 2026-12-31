@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { makeFakeService } from '@althar/connectors/testing'
+import { BUILT, DESCRIBED, played, script, type Turn } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -12,7 +13,7 @@ import { Policies } from '../../../src/policy/policies'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { hosted, notices, until } from '../../support/support'
+import { hosted, notices, settle, until } from '../../support/support'
 import {
   runtimeWith,
   git,
@@ -36,6 +37,12 @@ import {
   given,
   mergedHere,
 } from '../../support/conflictsSupport'
+
+/** Its lead does the task, committing it, and reports it with its pull request's description. */
+const did: Turn = [
+  { commit: 'change.txt', message: 'Change it' },
+  { call: 'finish_step', input: { summary: 'Did the task.', built: BUILT, descriptions: [{ text: DESCRIBED }] } },
+]
 
 describe('a conflict its pull request’s host reports', () => {
   it.live('is resolved by the lead, pushed by Althar, and done once its checks pass', () => {
@@ -112,6 +119,42 @@ describe('a conflict its pull request’s host reports', () => {
       yield* Effect.sleep('300 millis')
       assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), pushed)
     }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('leaves a merge to the person who stopped the lead while what follows its turn’s end still waited', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    let press = () => {}
+    const pressed = new Promise<void>((resolve) => (press = resolve))
+    // Its merge committed, its turn ends only once the stop is on the record.
+    const merges: Turn = [{ merge: 'main' }, { call: 'read_pull_request', input: () => pressed.then(() => ({})) }]
+    const lead = script({ lead: [did, merges] })
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '')
+      const pushed = git(bare, 'rev-parse', 'althar/add-a-retry')
+      moveHostMainOn(working, bare)
+      yield* mergedHere(taskId)
+      // As the press records it at once, whatever holds the task then: here nothing but the record says it.
+      const sql = yield* SqlClient.SqlClient
+      const [link] = yield* sql<{ id: string; projectId: string }>`SELECT id, project_id FROM external_links WHERE task_id = ${taskId}`
+      const at = new Date().toISOString()
+      yield* sql`INSERT INTO observations ${sql.insert({
+        id: `obs_${'7'.repeat(32)}`,
+        projectId: link?.projectId ?? '',
+        subjectType: 'external_link',
+        subjectId: link?.id ?? '',
+        kind: 'taken',
+        payload: JSON.stringify({ id: `taken:${at}`, how: 'stopped' }),
+        source: 'althar',
+        observedAt: at,
+      })}`
+      press()
+      yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt.')
+      yield* settle()
+      assert.strictEqual((yield* rounds(taskId))[0]?.state, 'resolved')
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), pushed)
+      played(lead)
+    }).pipe(Effect.provide(runtimeWith({ github }, {}, undefined, { script: lead })))
   })
 
   it.live('waits for the person to push a merge where they said something to the lead meanwhile', () => {
