@@ -12,6 +12,7 @@ import type { WorkerSetupAction } from '../../workspaces/workers'
 import { answer, tell } from '../ipc/ipc'
 import type { WorkerRelease } from './release'
 import { canSetUp, type SetupSystem } from './setup'
+import { signInActionOf } from './signInRelay'
 import { workspaceTarget } from './store'
 import { workerSetups, type WorkerLog } from './workerSetup'
 
@@ -170,15 +171,9 @@ export const startWorkerSetups = ({
   })
   answer('althar:workers-sign-in-act', (event, action: unknown) => {
     owner(event)
-    if (
-      typeof action === 'object' &&
-      action !== null &&
-      'paste' in action &&
-      typeof action.paste === 'string' &&
-      action.paste.length <= 4096
-    )
-      return setups.signInAct({ paste: action.paste })
-    return setups.signInAct({ cancel: true })
+    const asked = signInActionOf(action)
+    if (asked === null) throw new Error(words.main.app.workers.chooseAction)
+    return setups.signInAct(asked)
   })
   return {
     stop: () => {

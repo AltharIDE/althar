@@ -517,6 +517,7 @@
 
 .agentRows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -534,6 +535,7 @@
 }
 .signInStep {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 2px 0 4px 19px;
   padding: 10px 12px;
@@ -578,10 +580,11 @@
 }
 .pasteRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .pasteRow > input {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
 }
 .projectsPick {

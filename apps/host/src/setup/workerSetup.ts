@@ -8,7 +8,16 @@ import { createInterface } from 'node:readline'
 import { request } from 'node:https'
 import { promisify } from 'node:util'
 
-import { signInCheck, startSignInFlow, type AgentDefinition, type AgentId, type SignInWay } from '@althar/provider-adapters'
+import {
+  callbackIn,
+  callbackOf,
+  signInCheck,
+  startSignInFlow,
+  type AgentDefinition,
+  type AgentId,
+  type SignInCallback,
+  type SignInWay,
+} from '@althar/provider-adapters'
 import { workerCodeOf } from '@althar/runtime/workerWorkspace'
 import { newKey } from '@althar/transport-node'
 import { RelayWorkerName } from '@althar/contracts'
@@ -45,6 +54,7 @@ import {
   type Tried,
   type WorkerIdentity,
 } from '../worker/workerReach'
+import { bringBack } from './signInCallback'
 
 /*
  * A worker, set up from the window (ADR-103): a signed worker release, published beside the workspace's. Nobody types
@@ -59,7 +69,9 @@ import {
  * - `agents`: which agents it has and which are signed in, kept where the worker reads it with its heartbeats.
  * - `sign-in --agent <id> --way <browser|device>`: the agent's own program first, where it isn't on the worker yet
  *   (adopted from a release here, or downloaded); then its own sign-in, as Althar runs it on a workspace, its steps said as
- *   JSON lines; a code pasted back comes in on stdin.
+ *   JSON lines; a code pasted back comes in on stdin. Where the agent's page sends the browser back to the agent's own
+ *   loopback here, which the person's browser can't reach, it says so (`callback`), and the browser's request, which the
+ *   window's computer took, comes in on stdin too, for the agent (`called-back` says what it answered).
  * - `update`: the release its workspace names as the worker connects on another (`update-to`, kept by the worker), that
  *   version exactly, signed by the key it was installed with: unpacked into a folder of its own and switched to while the
  *   worker runs no task, or at once where the person said to update anyway, and the worker started again on it. It comes
@@ -869,27 +881,43 @@ export const prepareAgents = async (release: string, out: (text: string) => void
   return missing
 }
 
-/** An agent's sign-in, as on a workspace: its steps said, a pasted code read from stdin; checked again once it ends. */
-export const signIn = async (id: string, way: SignInWay, out: (text: string) => void) => {
+/**
+ * An agent's sign-in, as on a workspace: its steps said, a pasted code or the browser's way back read from `input`; checked
+ * again once it ends.
+ */
+export const signIn = async (id: string, way: SignInWay, out: (text: string) => void, input: NodeJS.ReadableStream = process.stdin) => {
   if (system.agents().find((one) => one.id === id) === undefined) throw failed('UnknownAgent', 'This worker has no such agent.')
   // Its own program first, where the worker hasn't it yet.
   await bringAgent(id, out)
   const agent = system.agents().find((one) => one.id === id)
   if (agent === undefined) throw failed('UnknownAgent', 'This worker has no such agent.')
   await new Promise<void>((resolve) => {
-    const lines = createInterface({ input: process.stdin })
+    const lines = createInterface({ input })
+    // Where the agent's own page comes back to, on this worker's loopback: the one place a callback is ever taken.
+    let callback: SignInCallback | null = null
+    let brought = false
+    const comesBack = (link: string | null) => {
+      callback ??= callbackOf(link ?? '')
+      return callback === null ? {} : { callback: true }
+    }
+    const bring = async (given: string) => {
+      const path = callback === null || brought ? null : callbackIn(callback, given)
+      if (callback === null || path === null) return say(out, { step: 'sign-in', kind: 'called-back', status: 400 })
+      brought = true
+      say(out, { step: 'sign-in', kind: 'called-back', ...(await bringBack(callback, path)) })
+    }
     let handle: ReturnType<typeof startSignInFlow> = null
     handle = startSignInFlow(
       agent.definition,
       (event) => {
-        say(out, { step: 'sign-in', ...event })
+        say(out, { step: 'sign-in', ...event, ...(event.kind === 'browser' ? comesBack(event.link) : {}) })
         if (event.kind === 'done' || event.kind === 'failed') {
           lines.close()
           resolve()
         }
       },
       // The window opens what it would have opened: this worker has no browser.
-      { way, node: process.execPath, openUrl: (url) => say(out, { step: 'sign-in', kind: 'open', url }) },
+      { way, node: process.execPath, openUrl: (url) => say(out, { step: 'sign-in', kind: 'open', url, ...comesBack(url) }) },
     )
     if (handle === null) {
       // Its sign-in is its own command, in a terminal on the worker: what to run there, as it would be typed. The window
@@ -902,8 +930,9 @@ export const signIn = async (id: string, way: SignInWay, out: (text: string) => 
     }
     lines.on('line', (line) => {
       try {
-        const message = JSON.parse(line) as { paste?: unknown; cancel?: unknown }
+        const message = JSON.parse(line) as { paste?: unknown; callback?: unknown; cancel?: unknown }
         if (typeof message.paste === 'string') handle?.paste(message.paste)
+        if (typeof message.callback === 'string') void bring(message.callback)
         if (message.cancel === true) {
           handle?.cancel()
           resolve()

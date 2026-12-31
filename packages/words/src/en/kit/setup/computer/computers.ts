@@ -90,8 +90,14 @@ interface ComputersText {
     copyCode: string
     openPage: string
     browser: string
+    /** The page shows nothing to paste: approving it is all. */
+    approve: string
     paste: string
     pasteHint: string
+    /** This computer couldn't listen for the browser's way back: the address it ended on is pasted instead. */
+    address: string
+    addressLabel: string
+    addressHint: string
     send: string
     cancel: string
     starting: string
@@ -221,8 +227,12 @@ const computers: ComputersText = {
     copyCode: 'Copy code',
     openPage: 'Open the page',
     browser: 'Approve it in your browser. Where the page shows a code, paste it here.',
+    approve: 'Approve it in your browser.',
     paste: 'Code from the page',
     pasteHint: 'Paste the code the page shows',
+    address: 'Approve it in your browser. It ends on a page that doesn’t load: paste that page’s address here.',
+    addressLabel: 'Address your browser ended on',
+    addressHint: 'Paste the address',
     send: 'Continue',
     cancel: 'Cancel',
     starting: 'Starting its sign-in…',

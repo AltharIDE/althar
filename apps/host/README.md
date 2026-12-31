@@ -179,7 +179,7 @@ A worker can be any 64-bit Linux machine (x64 or arm64) with systemd 254 or late
 3. The release makes the worker's own key. Your window asks the workspace to sign it, and the workspace enrolls the worker by that key under the name you gave.
 4. Althar writes what the workspace gave onto the worker and starts `althar-worker.service`, a systemd user service that restarts if it stops. Its home keeps it on the workspace's own release from then on, as it connects.
 
-It shows in **Settings › Computers** once it connects. Pick the projects it works on there, and sign its agents in: Codex with a one-time code you enter on your computer or phone, Claude Code in your browser, with the code its page shows pasted back. A worker takes no task until it has a project.
+It shows in **Settings › Computers** once it connects. Pick the projects it works on there, and sign its agents in: Codex with a one-time code you enter on your computer or phone, Claude Code in your browser, with the code its page shows pasted back, and Google Antigravity in your browser, whose way back your computer passes to the worker. A worker takes no task until it has a project.
 
 The worker is a service of its login's own, so that login must linger: without it, the worker stops when the setup's SSH session ends. A root login gets a user that lingers. For a regular login without lingering, Althar turns it on where the login may use `sudo` without a password; otherwise it stops before installing anything and shows the line for the machine's administrator, `sudo loginctl enable-linger -- <user>`, and **Try again** goes on once it has been run.
 
