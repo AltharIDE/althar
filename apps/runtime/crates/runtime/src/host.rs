@@ -11,6 +11,7 @@ use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use althar_rt_place::connections::connectivity::Connectivity;
+use althar_rt_place::projects::grants::GrantKind;
 use althar_rt_store::failures::Failure;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -20,7 +21,6 @@ use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
-use crate::reach::Accounts;
 use crate::runtime::{App, Runtime, StartError};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
@@ -45,13 +45,14 @@ struct Told {
     locale: Option<String>,
     /// Whether the load meter is on (`load`): only then is the computer read on its own.
     load: bool,
+    /// Whether the person's Althar account is on (`accounts`), where that is said before the runtime is open.
+    accounts: Option<bool>,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
 pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: Instant) -> Ending {
     #[cfg(feature = "testing")]
     let mut ground = ground;
-    ground.accounts.turn(environment.accounts);
     let Pipe {
         mut said,
         mut clients,
@@ -96,14 +97,16 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         opener,
         sealing,
         told: Told::default(),
-        accounts: ground.accounts.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
+        chosen: Vec::new(),
         background: background.clone(),
         clients: scope.child(),
         #[cfg(feature = "testing")]
         testing: (ground.stand.take())
             .map(|stand| TestControl::new(stand, control.clone(), background.clone())),
+        #[cfg(feature = "testing")]
+        refuses: environment.specs.refuses.clone(),
     };
 
     let ending = {
@@ -204,17 +207,20 @@ struct Host {
     /// What agents ask of it.
     asking: Asking,
     told: Told,
-    /// Whether the person's Althar account is on, as the app says (`accounts`).
-    accounts: Accounts,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
+    /// Folders the person chose before the store was open, each by its request: allowed once it is.
+    chosen: Vec<(String, String)>,
     background: Background,
     /// Where its clients are served, closed before anything else is.
     clients: Scope,
     /// The conformance harness's hold on it, where one started it.
     #[cfg(feature = "testing")]
     testing: Option<TestControl>,
+    /// The file that names the calls an end-to-end spec has refused.
+    #[cfg(feature = "testing")]
+    refuses: Option<std::path::PathBuf>,
 }
 
 impl Host {
@@ -227,11 +233,17 @@ impl Host {
     ) {
         let runtime = Arc::new(runtime);
         self.runtime = Some(runtime.clone());
+        if let Some(on) = self.told.accounts.take() {
+            runtime.cloud().turn(on);
+        }
         // As the app said while it started.
         runtime.load().meter(self.told.load);
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
+        for (request, path) in std::mem::take(&mut self.chosen) {
+            self.allow_folder(request, path);
+        }
         runtime.tells_settled(self.control.clone(), background, scope);
         runtime.tells_usage(self.control.clone(), background, scope);
         let (failures, control) = (runtime.failures().clone(), self.control.clone());
@@ -265,6 +277,9 @@ impl Host {
             #[cfg(feature = "testing")]
             opened_as,
         } = client;
+        #[cfg(feature = "testing")]
+        let (incoming, outgoing) =
+            crate::testing::refusals::refusing((incoming, outgoing), self.refuses.clone());
         // Until its connection closes, as when a window reloads. Its way out goes with it, which closes the app's end.
         background.run("Host.window", &self.clients, move |_| async move {
             let identity = runtime.person(role);
@@ -315,11 +330,19 @@ impl Host {
             }
             Some("accounts") => {
                 if let Some(on) = on("on") {
-                    self.accounts.turn(on);
+                    match &self.runtime {
+                        Some(runtime) => runtime.cloud().turn(on),
+                        None => self.told.accounts = Some(on),
+                    }
                 }
             }
             Some("sealed") => self.sealing.answer(message),
             _ if is_answer(message) => self.asking.answer(message),
+            Some("allow-folder") => {
+                if let (Some(request), Some(path)) = (request, message["path"].as_str()) {
+                    self.allow_folder(request.to_owned(), path.to_owned());
+                }
+            }
             Some(kind) if ASKS.contains(&kind) => {
                 if let Some(request) = request {
                     self.answer(kind, request, message);
@@ -328,6 +351,27 @@ impl Host {
             _ => {}
         }
         Heard::GoesOn
+    }
+
+    /// A folder the person chose in the app's picker, or dropped on it: its grant goes back, for the window to open it by.
+    fn allow_folder(&mut self, request: String, path: String) {
+        let Some(runtime) = self.runtime.clone() else {
+            return self.chosen.push((request, path));
+        };
+        let control = self.control.clone();
+        self.background
+            .fork("Host.allowFolder", &self.clients, async move {
+                let grants = &runtime.services().folders.grants;
+                let grant = grants.allow(&path, GrantKind::Chosen).await;
+                if let Err(error) = &grant {
+                    tracing::warn!(%error, "A folder the person chose couldn't be allowed");
+                }
+                control.post(&json!({
+                    "type": "folder-allowed",
+                    "requestId": request,
+                    "grant": grant.ok(),
+                }));
+            });
     }
 
     /// What the app asks for a report, or before it quits. Where it can't be told, the app goes on without, and says what it can
@@ -438,7 +482,10 @@ mod tests {
             connections: Default::default(),
             phones: Default::default(),
             accounts: Default::default(),
+            cloud_origin: None,
             development: Default::default(),
+            #[cfg(feature = "testing")]
+            specs: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

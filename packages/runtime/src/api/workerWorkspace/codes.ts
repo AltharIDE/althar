@@ -44,6 +44,8 @@ const AFTER = 10 * 60_000
 const MAX_CODES = 16
 const MAX_BODY = 4096
 const PER_MINUTE = 30
+/** How many addresses' tries are counted at once: past them, one not counted yet waits. */
+const MAX_ADDRESSES = 4096
 
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 
@@ -136,6 +138,10 @@ export const workerCodes = (options: {
   const refused = (status: number, message: string) => ({ status, body: { message } })
   const answer = (from: string, raw: string): { status: number; body: unknown } => {
     const at = options.now()
+    if (!asked.has(from) && asked.size >= MAX_ADDRESSES) {
+      for (const [address, { at: since }] of asked) if (at - since > 60_000) asked.delete(address)
+      if (asked.size >= MAX_ADDRESSES) return refused(429, 'Too many tries. Wait a minute.')
+    }
     const seen = asked.get(from)
     const window = seen === undefined || at - seen.at > 60_000 ? { at, count: 0 } : seen
     window.count += 1
@@ -198,11 +204,12 @@ export const workerCodes = (options: {
       )
       made.headersTimeout = 10_000
       made.requestTimeout = 15_000
-      // Beside the worker port where that is free, else wherever the system puts it: the code says which.
+      // Beside the worker port where that is free, else wherever the system puts it: the code says which. On every address, IPv6's
+      // among them where this computer has it, as Node takes no address given.
       const listen = (port: number) =>
         new Promise<void>((resolve, reject) => {
           made.once('error', reject)
-          made.listen(port, '::', () => {
+          made.listen(port, () => {
             made.off('error', reject)
             resolve()
           })

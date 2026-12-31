@@ -24,15 +24,6 @@
     },
     {
       "of": [
-        "GetRelayReach",
-        "SetRelayReach",
-        "NewRelayKey"
-      ],
-      "waits": "The person's Althar account (R5)",
-      "what": "Nobody reads as signed in, so the relay is never linked; its link, its door and its switch are here."
-    },
-    {
-      "of": [
         "StartTask"
       ],
       "waits": "Workers (R5)",
@@ -80,15 +71,6 @@
       "part": "the lead of a review of a pull request",
       "waits": "The reviews of other people's pull requests",
       "what": "A plan that reviews someone's pull request."
-    },
-    {
-      "of": [
-        "StartTask",
-        "CreateTask"
-      ],
-      "part": "reading an issue from its tracker",
-      "waits": "Reading an issue from its tracker",
-      "what": "With an issue; draft_task and start_task with one too, by an agent."
     },
     {
       "of": [],

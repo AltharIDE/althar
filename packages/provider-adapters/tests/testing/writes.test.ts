@@ -87,19 +87,22 @@ describe('an answer written as a model writes it', () => {
 })
 
 describe('a script another process writes', () => {
-  it('takes the turns its file gives as a prompt comes, once', () => {
+  it('takes the turns its file gives as a prompt comes, once, whichever process its agent is', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'althar-turns-'))
     try {
       const file = join(dir, 'turns.json')
-      const turns = fileScript(file)
-      assert.lengthOf(turns.lead, 0)
+      // Two agents, each reading the same file, as two processes do.
+      const [one, other] = [fileScript(file), fileScript(file)]
+      assert.isUndefined(await one.take('lead', ''))
       writeFileSync(file, JSON.stringify({ lead: [[{ say: 'One' }], [{ say: 'Two' }]] }))
-      assert.deepStrictEqual(turns.lead.shift(), [{ say: 'One' }])
+      assert.deepStrictEqual(await one.take('lead', ''), [{ say: 'One' }])
       assert.isFalse(existsSync(file))
       writeFileSync(file, JSON.stringify({ lead: [[{ say: 'Three' }]], helper: [[{ say: 'Four' }]] }))
       // Read for whichever role is prompted first, each role's kept for it.
-      assert.deepStrictEqual(turns.helper, [[{ say: 'Four' }]])
-      assert.deepStrictEqual(turns.lead, [[{ say: 'Two' }], [{ say: 'Three' }]])
+      assert.deepStrictEqual(await other.take('helper', ''), [{ say: 'Four' }])
+      const taken = await Promise.all([one.take('lead', ''), other.take('lead', '')])
+      assert.sameDeepMembers(taken, [[{ say: 'Two' }], [{ say: 'Three' }]])
+      assert.isUndefined(await one.take('lead', ''))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

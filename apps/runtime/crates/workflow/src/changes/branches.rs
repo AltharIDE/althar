@@ -23,18 +23,18 @@ use crate::failed::{Failed, PushRefused};
 const PUSHED_WITHIN: Duration = Duration::from_secs(60);
 
 /// A repository of the task's with no pull request.
-struct Branch {
+pub(super) struct Branch {
     slug: String,
-    base: String,
-    root: PathBuf,
-    worktree: PathBuf,
-    branch: String,
+    pub(super) base: String,
+    pub(super) root: PathBuf,
+    pub(super) worktree: PathBuf,
+    pub(super) branch: String,
     base_commit: Option<String>,
     remotes: Vec<String>,
-    target: Option<ChangeTarget>,
+    pub(super) target: Option<ChangeTarget>,
 }
 
-fn branches_of(
+pub(super) fn branches_of(
     connection: &Connection,
     device_id: &str,
     task_id: &str,

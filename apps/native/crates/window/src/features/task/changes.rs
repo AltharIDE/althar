@@ -301,7 +301,8 @@ impl Changes {
         if held.as_ref().is_some_and(|held| held.key == read.key) {
             return;
         }
-        let told = self.scope.clone();
+        // Its own view alone draws what is read for it: nothing else in the window is drawn again as that comes.
+        let told = self.scope.clone().apart();
         let read = read.stale_after(Some(0));
         *held = Some(Held {
             key: read.key.clone(),

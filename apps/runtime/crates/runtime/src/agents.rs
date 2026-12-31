@@ -25,7 +25,7 @@ use althar_rt_place::agents::services::{AgentServices, Given};
 use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_place::secrets::{Sealed, Sealer, Secrets, SecretsUnavailable};
-use althar_rt_store::{Launch, ReadError, Reads};
+use althar_rt_store::{Failures, Launch, ReadError, Reads};
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 
@@ -36,7 +36,7 @@ use crate::environment::Environment;
 use crate::on_device::Device;
 use crate::sealing::{Seal, Sealing};
 #[cfg(feature = "testing")]
-use crate::testing::agents::{Fakes, NoEndpoint};
+use crate::testing::agents::Fakes;
 
 /// What is known of models beside what their agents say (`MODEL_LIST`).
 const MODEL_LIST: &str = "https://openrouter.ai/api/v1/models";
@@ -65,6 +65,8 @@ pub struct AgentsGiven {
 /// The agents, and what else is made of what they stand on.
 pub struct Begun {
     pub services: AgentServices,
+    /// What opens a page in the person's browser, where it can.
+    pub open_page: Option<OpenPage>,
     /// What opens a line of theirs in the person's terminal, where that can be done here.
     pub open_terminal: Option<OpenTerminal>,
     /// The person's editors here.
@@ -139,6 +141,7 @@ pub struct Standing {
     pub launch: Launch,
     pub after_open: AfterOpen,
     pub sealer: Arc<dyn Sealer>,
+    pub failures: Failures,
 }
 
 /// Which agents there are, and what of the person's they are asked with.
@@ -231,7 +234,10 @@ pub async fn begin(
         background: background.clone(),
         scope: scope.clone(),
         after_open: standing.after_open,
+        failures: standing.failures,
     };
+    // Nothing of the person's opens while a harness drives the runtime.
+    let open_page = real.then(|| in_browser(background, &scope, spawner.clone()));
     let services = AgentServices::begin(Given {
         base,
         registry,
@@ -245,14 +251,14 @@ pub async fn begin(
             url: MODEL_LIST.to_owned(),
             cache: Some(within("model-facts.json")),
         }),
-        // Nothing of the person's opens while a harness drives the runtime.
-        open_page: real.then(|| in_browser(background, &scope, spawner.clone())),
+        open_page: open_page.clone(),
         stderr: agents_log(given.logs.as_deref(), background, &scope),
     });
     let (services, computer_name) = tokio::join!(services, given.computer_name(&*spawner));
     Ok(Begun {
         services: services?,
         computer_name,
+        open_page,
         open_terminal: (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner)),
         editors,
         outside,
@@ -292,8 +298,8 @@ impl AgentsGiven {
     async fn computer_name(&self, spawner: &dyn Spawner) -> String {
         const SAYS_WITHIN: Duration = Duration::from_secs(2);
         #[cfg(feature = "testing")]
-        if self.fakes.is_some() {
-            return std::env::var("ALTHAR_COMPUTER_NAME").unwrap_or_else(|_| "Test Mac".to_owned());
+        if let Some(fakes) = &self.fakes {
+            return (fakes.computer.clone()).unwrap_or_else(|| "Test Mac".to_owned());
         }
         if cfg!(target_os = "macos") {
             let command = Command::new("scutil").args(["--get", "ComputerName"]);
@@ -335,10 +341,13 @@ impl AgentsGiven {
     ) -> Result<Theirs, ReadError> {
         #[cfg(feature = "testing")]
         if let Some(fakes) = &self.fakes {
+            let mut agents = fakes.agents(registry, &environment.profile)?;
+            let others = here(registry, installs).into_iter();
+            agents.extend(others.filter(|agent| fakes.is_another(&agent.id)));
             return Ok(Theirs {
-                agents: fakes.agents(registry, &environment.profile)?,
+                agents,
                 secrets: Arc::<althar_rt_place::secrets::InMemory>::default(),
-                usage: Arc::new(NoEndpoint(sources)),
+                usage: Arc::new(fakes.usage(sources)),
             });
         }
         Ok(Theirs {

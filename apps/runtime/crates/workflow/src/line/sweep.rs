@@ -1,7 +1,7 @@
 //! A sweep of a project's merge lines (`tickProject`, `tick`, packages/runtime/src/coordinator/mergeLine.ts): each looked at in
 //! turn, what holds a slot brought up to date, and each step a press's word is there for taken.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use althar_kit::background::contained;
 use althar_record::json::sha256_hex;
@@ -105,6 +105,7 @@ impl Line {
         for (thread_id, body) in news.wakes {
             wakes.push(&thread_id, body);
         }
+        self.bind_task_merges(project_id).await?;
         let project = project_id.to_owned();
         let read = self.read(move |connection| lines_of(connection, &project));
         let Lines { entries, keys } = read.await?;
@@ -134,6 +135,14 @@ impl Line {
             self.show_card((project_id, &key), here, going.stands, going.default_branch)
                 .await;
         }
+        let ready: BTreeSet<String> = news.ready.into_iter().collect();
+        let hears = self.hears.hears();
+        let mut wake = |thread: &str, said: String| wakes.push(thread, said);
+        let watching =
+            self.projects
+                .watch_releases(project_id, &self.errands, (&ready, hears), &mut wake);
+        watching.await?;
+        self.projects.settle_held(project_id, &self.errands).await?;
         self.tell(wakes).await;
         Ok(())
     }
@@ -352,20 +361,33 @@ impl Line {
         state: &'static str,
         why: Option<String>,
     ) -> Result<(), Failed> {
-        let (project, step) = (project_id.to_owned(), entry.step());
-        let task_id = entry.task_id.clone();
+        let of = (project_id, entry.step());
+        self.stand(of, entry.task_id.clone(), state, (why, None))
+            .await
+    }
+
+    /// The same of a step known by its notes alone, and with which pull request that is said of, where the step names only its
+    /// task.
+    pub(super) async fn stand(
+        &self,
+        (project_id, step): (&str, String),
+        task_id: Option<String>,
+        state: &'static str,
+        (why, url): (Option<String>, Option<String>),
+    ) -> Result<(), Failed> {
+        let project = project_id.to_owned();
         let standing = move |writing: &Writing<'_>| {
             let notes = seen_in(writing, |connection| Notes::of(connection, &step))?;
             let same = notes.last("stands").is_some_and(|last| {
                 last.text("state") == Some(state)
                     && last.text("why") == why.as_deref()
-                    && last.text("url").is_none()
+                    && last.text("url") == url.as_deref()
             });
             if same {
                 return Ok(());
             }
             let id = format!("stands:{state}:{}", writing.timestamp()?);
-            let said = fields! { "state" => state, "why" if why };
+            let said = fields! { "state" => state, "why" if why, "url" if url };
             note(writing, (&project, &step), "stands", &id, said)?;
             match task_id {
                 Some(task_id) => touch_task(writing, &task_id),

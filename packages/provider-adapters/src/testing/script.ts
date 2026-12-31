@@ -91,7 +91,7 @@ export type Turn = ReadonlyArray<Act>
  */
 export type Role = 'coordinator' | 'lead' | 'reviewer' | 'helper'
 
-const ROLES: ReadonlyArray<Role> = ['coordinator', 'lead', 'reviewer', 'helper']
+export const ROLES: ReadonlyArray<Role> = ['coordinator', 'lead', 'reviewer', 'helper']
 
 /**
  * Each role's turns to come, in order, which a test adds to as it goes; what each scripted turn was given and what

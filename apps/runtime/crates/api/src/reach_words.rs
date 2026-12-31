@@ -2,8 +2,9 @@
 //! workspace.ts): a device, a pairing, phones let in, the relay, an approval.
 
 use althar_kit::errors::{
-    ApprovalRefusedWhy, ApproverRefusedWhy, ConnectionRefusedWhy, DeviceRefusedWhy,
-    ErrorCode as Code, ForbiddenWhy, PairingRefusedWhy, PhonesRefusedWhy, RelayRefusedWhy,
+    ApprovalRefusedWhy, ApproverRefusedWhy, CloudRefusedWhy, ConnectionRefusedWhy,
+    DeviceRefusedWhy, ErrorCode as Code, ForbiddenWhy, PairingRefusedWhy, PhonesRefusedWhy,
+    RelayRefusedWhy,
 };
 use althar_rt_reach::relay::reaches::Problem;
 use althar_words::words;
@@ -40,6 +41,25 @@ pub fn code_words(code: &Code) -> Option<String> {
                 ForbiddenWhy::Goals => table.goals,
                 ForbiddenWhy::Network => table.network,
                 ForbiddenWhy::Unknown => return None,
+            }
+        }
+        Code::CloudRefused { why, handle } => {
+            let table = &workspace.cloud_refused;
+            match why {
+                CloudRefusedWhy::Unreachable => table.unreachable,
+                CloudRefusedWhy::SignedOut => table.signed_out,
+                CloudRefusedWhy::NameMalformed => table.name_malformed,
+                CloudRefusedWhy::HandleMalformed => table.handle_malformed,
+                CloudRefusedWhy::HandleTaken => return Some(table.handle_taken(handle.as_deref())),
+                CloudRefusedWhy::PictureUnreadable => table.picture_unreadable,
+                CloudRefusedWhy::PictureTooLarge => table.picture_too_large,
+                CloudRefusedWhy::Confirm => table.confirm,
+                CloudRefusedWhy::SignInAgain => table.sign_in_again,
+                CloudRefusedWhy::SoleOwner => table.sole_owner,
+                CloudRefusedWhy::Gone => table.gone,
+                CloudRefusedWhy::AnotherAccount => table.another_account,
+                CloudRefusedWhy::Refused => table.refused,
+                CloudRefusedWhy::Unknown => return None,
             }
         }
         Code::WorkspaceLacks { .. } => errors.general.codes.workspace_lacks,

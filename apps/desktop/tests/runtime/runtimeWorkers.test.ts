@@ -138,6 +138,49 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
   ),
 )
 
+it.live('passes on that the person said to update a worker anyway, whatever runs there', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), 'althar-desktop-worker-'))
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeTreeSync(root)))
+      const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
+      mkdirSync(paths.profile)
+      mkdirSync(paths.worktrees)
+      const certificates = workerCertificates(root)
+      yield* configureWorkers(paths, {
+        version: 1,
+        address: '127.0.0.1',
+        port: 0,
+        ca: certificates('home-ca.pem'),
+        certificate: certificates('home.pem'),
+        key: certificates('home.key'),
+      })
+      const workspaceId = 'home_' + '1'.repeat(32)
+      const projectId = 'proj_' + '2'.repeat(32)
+      const workerId = yield* Effect.promise(async () => {
+        const ledger = await openWorkerStore(paths.profile, workspaceId, Date.now)
+        try {
+          return ledger.enroll(await workerCertificate(certificates('enrolled.pem')), projectId)
+        } finally {
+          ledger.close()
+        }
+      })
+      const home = yield* workersForProfile(paths)
+      const port = yield* home.listen(workspaceId)
+      if (port === undefined) throw new Error('The configured listener should open a port')
+      const worker = yield* Effect.acquireRelease(
+        Effect.sync(() => testAgentWorker(port, certificates)),
+        (worker) => Effect.sync(() => worker.close()),
+      )
+      const hello = { ...helloOf(workerId, projectId), updatesOnRequest: true, takesNamedRelease: true, release: '0.0.1' }
+      assert.strictEqual((yield* Effect.promise(() => worker.hello(hello)))?.case, 'hello')
+      yield* home.execution.update!(workerId, true)
+      const told = yield* Effect.promise(() => worker.read())
+      assert.deepInclude(told?.case === 'update' ? told.value : {}, { anyway: true })
+    }),
+  ),
+)
+
 it.live('reconciles the run a worker was left holding when the workspace restarted, so the worker holds no finished task', () =>
   Effect.scoped(
     Effect.gen(function* () {

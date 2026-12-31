@@ -28,6 +28,7 @@ use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::{Ledger, Writing};
 use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::cloud::CloudAccount;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::revisions::Policies;
@@ -71,6 +72,7 @@ pub struct Parts {
     pub cleanup: Cleanup,
     pub automations: Automations,
     pub setups: Setups,
+    pub cloud: CloudAccount,
 }
 
 /// The settings, as agents have them. Cloning it shares it.
@@ -335,11 +337,12 @@ impl Settings {
         };
         let (section, given) = match (&undoing, asked.section, asked.change) {
             (Some(row), ..) => {
-                let section = section_of(&row.section).ok_or_else(|| unknown(&row.section))?;
+                let section =
+                    section_of(&row.section).ok_or_else(|| unknown(&row.section, true))?;
                 (section, row.before.clone())
             }
             (None, Some(section), Some(change)) => (
-                section_of(&section).ok_or_else(|| unknown(&section))?,
+                section_of(&section).ok_or_else(|| unknown(&section, true))?,
                 change,
             ),
             _ => {

@@ -88,7 +88,8 @@ pub async fn list_agent_commands(
 
 /// `GetThread`. A page of what came earlier says no places: a client watches from the latest.
 ///
-/// Asked to read past what is kept (`fresh`), the files its task changed are read from git again. Where its task's branches stand on their remotes is still what git and Althar's own pushes noted, as no remote is asked.
+/// Asked to read past what is kept (`fresh`), the files its task changed are read from git again, and its branches' remotes are
+/// asked where they are: the thread is read again once they say.
 pub async fn get_thread(
     (services, caller, payload): Asked<GetThreadPayload>,
 ) -> Answered<ThreadSnapshot> {
@@ -98,6 +99,7 @@ pub async fn get_thread(
         limit: payload.limit,
         fresh: payload.fresh == Some(true),
     };
+    let looks = payload.fresh == Some(true);
     let (thread_id, lane) = (payload.thread_id, lane(&caller));
     let opened = thread(&services.queries, lane, &beside, thread_id.clone(), asking).await;
     let mut opened = opened.map_err(act_failed("GetThread"))?;
@@ -105,6 +107,9 @@ pub async fn get_thread(
     // Its host is found by its repositories' remotes: one added since is on the next read.
     let its = RemotesOf::Task(snapshot.task.id.clone());
     services.changes.look_at_remotes(its);
+    if looks {
+        services.changes.ask_remotes(&snapshot.task.id);
+    }
     let runs = services.launches.of_project(&snapshot.project.id);
     let its = runs
         .iter()

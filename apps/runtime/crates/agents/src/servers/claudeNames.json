@@ -65,11 +65,5 @@
     "ProposeGoal",
     "DesignSync"
   ],
-  "toolHookEvents": [
-    "PreToolUse",
-    "PostToolUse",
-    "PostToolUseFailure",
-    "PermissionRequest",
-    "PermissionDenied"
-  ]
+  "toolHookEvents": ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied"]
 }

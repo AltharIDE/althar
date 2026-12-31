@@ -7,6 +7,7 @@ mod after_look;
 mod ahead;
 mod aside;
 mod askable;
+mod asking_remotes;
 mod attach;
 mod attached;
 mod bases;
@@ -25,15 +26,18 @@ mod hands;
 pub(crate) mod heard;
 mod holding;
 mod in_line;
-mod issue_parts;
+pub mod issue_parts;
+mod issue_ties;
 mod its_branch;
 mod joining;
 pub mod keeping;
 mod kept;
 pub mod lead;
 pub(crate) mod lead_acts;
+mod lead_pushes;
 pub(crate) mod lead_reads;
 pub mod lead_stopped;
+pub(crate) mod lead_tags;
 mod leaving_out;
 pub(crate) mod left_by;
 pub mod local_merge;
@@ -103,6 +107,7 @@ use self::lead::Lead;
 use self::look_here::sweeps_every;
 use self::merging::After;
 use self::open_change::Asks;
+pub use self::opening::{IssueLink, issues_of};
 pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
@@ -166,6 +171,8 @@ struct Inner {
     following: Following,
     wake: Queue<Option<String>>,
     ships: Ships,
+    /// The tasks whose branches' remotes are being asked where they are.
+    asking: asking_remotes::Asking,
     /// What has a Ship's work read before it goes up, which is made after.
     reviews: OnceLock<Arc<dyn Reviews>>,
 }
@@ -230,6 +237,7 @@ impl Changes {
             following,
             wake: Queue::sliding(16),
             ships: Ships::default(),
+            asking: Default::default(),
             reviews: OnceLock::new(),
         }));
         changes.starts_rounds();

@@ -12,6 +12,7 @@ mod editors;
 pub mod environment;
 pub mod going;
 pub mod ground;
+pub mod hearing;
 pub mod host;
 mod host_answers;
 pub mod leads;

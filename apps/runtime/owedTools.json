@@ -2,68 +2,6 @@
   "about": "The tools agents are listed that the Rust runtime doesn't do yet, by area, each area with what it waits for. A call to one is told so (crates/tools/src/server/calls.rs). It only shrinks: crates/read/tests/owed_tools.rs holds it to the handlers there are.",
   "owed": [
     {
-      "area": "Errands",
-      "needs": "The errands’ store and their steps (connections/errands/errands.ts), and Errands.execute, which every tool the person asks for goes through.",
-      "tools": ["keep_errand", "read_errands", "pause_errand", "resume_errand", "cancel_errand"]
-    },
-    {
-      "area": "Pushes, releases and the merge queue",
-      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store. A lead’s push asks the person while its run has yet to publish (`step_owes`, changes/plan_ending.rs), as changeLeadTools.ts does.",
-      "tools": [
-        "push_to_pull_request",
-        "push_tag (lead)",
-        "push_tag (coordinator)",
-        "create_branch",
-        "open_pull_request",
-        "read_release",
-        "approve_release_run",
-        "publish_release",
-        "rerun_failed_jobs",
-        "read_release_steps",
-        "merge_pull_request",
-        "leave_queue"
-      ]
-    },
-    {
-      "area": "Issues and their trackers",
-      "needs": "The connectors to the trackers, and the store of issue drafts and changes.",
-      "tools": [
-        "read_issue (lead)",
-        "change_issue",
-        "change_issues",
-        "comment_on_issue",
-        "read_issue (coordinator)",
-        "find_issues",
-        "draft_issue",
-        "set_part_of_issue",
-        "add_issue"
-      ]
-    },
-    {
-      "area": "Integrations",
-      "needs": "The connectors’ own calls, whose limits and secrets are the connections’ (coordinator/tools/integrationTools.ts).",
-      "tools": [
-        "list_integrations",
-        "code_host_api",
-        "tracker_api",
-        "read_issue_comments",
-        "list_linear_resource",
-        "read_linear_resource",
-        "save_linear_resource",
-        "read_issue_relations",
-        "change_issue_relation",
-        "edit_issue_comment",
-        "reply_to_issue_comment",
-        "read_issue_attachments",
-        "upload_issue_attachment",
-        "search_pull_requests",
-        "request_pull_request_reviewers",
-        "resolve_review_thread",
-        "mark_pull_request_draft",
-        "post_review"
-      ]
-    },
-    {
       "area": "Reviews",
       "needs": "The review drafts’ store and the runs of reviews.",
       "tools": [

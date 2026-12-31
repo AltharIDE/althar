@@ -2,17 +2,21 @@
 //! on from where the one before stopped on each; one that couldn't be searched said (`find`, packages/runtime/src/connections/
 //! issues/issues.ts).
 
-use std::collections::BTreeMap;
-
-use althar_connectors::errors::{ConnectorFailed, Reason};
-use althar_connectors::model::{Issue, IssueFilter, IssueQuery, Product};
+use althar_connectors::errors::ConnectorFailed;
+use althar_connectors::model::{Container, Issue, IssueFilter, IssueQuery, Product};
 use althar_connectors::products::info_of;
-use althar_connectors::trackers::tracker_capabilities;
-use althar_kit::js::pattern::Pattern;
+use althar_kit::js::trim;
+use althar_record::fields;
+use althar_record::json::Json;
 use althar_rt_store::ReadError;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::future::join_all;
 
 use super::{Connections, Tracking};
+use crate::issues::fields::same;
+use crate::issues::keys::{in_repositories, keys_for};
+use crate::issues::words::failed_words;
 
 /// Where a search stopped on a tracker: the page it was on, by its tracker's cursor, and how many of it were given.
 #[derive(Clone, Debug, Default)]
@@ -21,9 +25,58 @@ struct Stopped {
     skip: usize,
 }
 
-/// Where a search goes on from, on each tracker with more to read, by its connection.
+/// Where a search goes on from, on each tracker with more to read, by its connection, in the order they were searched.
 #[derive(Clone, Debug)]
-pub struct Next(BTreeMap<String, Stopped>);
+pub struct Next(Vec<(String, Stopped)>);
+
+impl Next {
+    fn of(&self, connection_id: &str) -> Option<&Stopped> {
+        let its = self.0.iter().find(|(id, _)| id == connection_id);
+        its.map(|(_, stopped)| stopped)
+    }
+
+    /// As an agent is given it, to read on with: what the TypeScript's reads too.
+    pub fn cursor(&self) -> String {
+        let stopped = |(id, one): &(String, Stopped)| {
+            let at = one.at.as_deref().map_or(Json::Null, Json::from);
+            let skip = Json::Number(one.skip as f64);
+            (id.clone(), fields! { "at" => at, "skip" => skip })
+        };
+        let all = Json::Fields(self.0.iter().map(stopped).collect());
+        URL_SAFE_NO_PAD.encode(all.text())
+    }
+
+    /// Where a cursor says a search stopped; none for one no search gave.
+    pub fn read(cursor: &str) -> Option<Self> {
+        let text = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).ok()?).ok()?;
+        let read = Json::parse(&text).ok()?;
+        let stopped = |(id, one): &(String, Json)| {
+            let at = match one.get("at")? {
+                Json::Null => None,
+                Json::Text(at) => Some(at.clone()),
+                _ => return None,
+            };
+            let Json::Number(skip) = one.get("skip")? else {
+                return None;
+            };
+            let skip = *skip as usize;
+            Some((id.clone(), Stopped { at, skip }))
+        };
+        let all: Option<Vec<_>> = read.fields()?.iter().map(stopped).collect();
+        all.map(Self)
+    }
+}
+
+/// Where a search is narrowed to, as an agent names it.
+#[derive(Clone, Debug, Default)]
+pub struct Within {
+    /// A tracker, by its product's name or a workspace's; the project's own where none is named.
+    pub tracker: Option<String>,
+    /// Where on it, by key or name: a team, a project, a repository, a list.
+    pub container: Option<String>,
+    /// Only these, by their keys, in this order.
+    pub keys: Option<Vec<String>>,
+}
 
 /// What a search found.
 pub struct FoundIssues {
@@ -76,6 +129,20 @@ impl Connections {
         query: &IssueQuery,
         from: Option<Next>,
     ) -> Result<FoundIssues, ReadError> {
+        let within = Within::default();
+        self.search_issues(project_id, bound, (query, &within), from)
+            .await
+    }
+
+    /// The same, where `within` narrows it to.
+    pub async fn search_issues(
+        &self,
+        project_id: &str,
+        bound: Option<&str>,
+        (query, within): (&IssueQuery, &Within),
+        from: Option<Next>,
+    ) -> Result<FoundIssues, ReadError> {
+        let limit = within.keys.as_ref().map_or(query.limit, Vec::len);
         // A repository that can't be told leaves the others' issues found.
         let host = self
             .project_repository(project_id)
@@ -86,23 +153,55 @@ impl Connections {
             host.map(|host| host.path.join("/"))
         };
         let mut trackers = self.trackers().await?;
+        let named = within.tracker.as_deref().map(trim);
+        let named = named.filter(|named| !named.is_empty());
         trackers.retain(|one| {
+            if let Some(named) = named {
+                return is_named(one, named);
+            }
             let its = repository(&one.connection_id);
             let is_bound = bound.is_none_or(|bound| bound == one.connection_id) || its.is_some();
             // A code host's issues are searched in the project's own repository.
             is_bound && (!in_repositories(one.product) || its.is_some())
         });
+        if let Some(typed) = within.tracker.as_ref().filter(|_| named.is_some())
+            && trackers.is_empty()
+        {
+            return Ok(FoundIssues {
+                issues: Vec::new(),
+                failed: vec![format!("No tracker called {typed} is connected.")],
+                next: None,
+            });
+        }
         let pages = trackers.iter().map(|one| async {
+            // A run of keys is looked for only where its keys can be.
+            let keys = within.keys.as_ref();
+            let keys = keys.map(|keys| keys_for(one.product, keys));
+            if keys.as_ref().is_some_and(Vec::is_empty) {
+                return Ok(None);
+            }
             let at = match &from {
                 None => Stopped::default(),
                 // Read to its end by a page before.
-                Some(next) => match next.0.get(&one.connection_id) {
+                Some(next) => match next.of(&one.connection_id) {
                     Some(at) => at.clone(),
                     None => return Ok(None),
                 },
             };
             let its = repository(&one.connection_id).filter(|_| in_repositories(one.product));
-            page(one, its, query, at).await.map(Some)
+            let container = within.container.as_deref().map(trim);
+            let container = container.filter(|typed| !typed.is_empty());
+            let container = match container {
+                None => its,
+                Some(typed) => Some(container_named(one, typed).await?),
+            };
+            let query = IssueQuery {
+                keys: keys.or_else(|| query.keys.clone()),
+                container,
+                limit,
+                ..query.clone()
+            };
+            page(one, query, at).await.map(Some)
         });
         let (mut failed, mut pages_read) = (Vec::new(), Vec::new());
         for read in join_all(pages).await {
@@ -111,10 +210,13 @@ impl Connections {
                 Err(why) => failed.push(why),
             }
         }
-        let issues = newest(&mut pages_read, query.limit);
+        let mut issues = newest(&mut pages_read, limit);
         let left = pages_read.iter();
         let left = left.filter_map(|page| Some((page.connection_id.clone(), page.stopped()?)));
-        let left: BTreeMap<String, Stopped> = left.collect();
+        let left: Vec<(String, Stopped)> = left.collect();
+        if let Some(keys) = &within.keys {
+            issues.sort_by_key(|(_, issue)| place_among(keys, issue));
+        }
         Ok(FoundIssues {
             issues,
             failed,
@@ -123,22 +225,68 @@ impl Connections {
     }
 }
 
-fn in_repositories(product: Product) -> bool {
-    tracker_capabilities(product).is_some_and(|its| its.repositories)
+/// Whether a tracker is the one a person named: by its product, its service, its name, or its workspace.
+fn is_named(one: &Tracking, typed: &str) -> bool {
+    let typed = typed.to_lowercase();
+    let info = info_of(one.product);
+    let workspace = one.workspace.as_ref();
+    let beside = workspace.map_or("", |workspace| &workspace.name);
+    let mut names = vec![
+        one.product.as_str().to_owned(),
+        info.service.as_str().to_owned(),
+        info.name.to_lowercase(),
+        format!("{} ({beside})", info.name).to_lowercase(),
+    ];
+    names.extend(workspace.map(|workspace| workspace.key.to_lowercase()));
+    names.extend(workspace.map(|workspace| workspace.name.to_lowercase()));
+    names.contains(&typed)
+}
+
+/// Where on a tracker a search looks, by what was typed for it: its id, its key or its name; or that it has nowhere called so.
+async fn container_named(one: &Tracking, typed: &str) -> Result<String, String> {
+    // A repository is its own path, listed or not.
+    if in_repositories(one.product) && typed.contains('/') {
+        return Ok(typed.to_owned());
+    }
+    let containers = one.tracker.containers().await;
+    let containers = containers.map_err(|failed| couldnt(one.product, &failed))?;
+    let found = container_among(&containers, typed);
+    found.map(|found| found.id.clone()).ok_or_else(|| {
+        let name = info_of(one.product).name;
+        format!("{name} has nowhere called {typed} for issues.")
+    })
+}
+
+/// A container by what was typed for it: its id, its key or its name, in any case.
+pub fn container_among<'a>(containers: &'a [Container], typed: &str) -> Option<&'a Container> {
+    let by = |is: &dyn Fn(&Container) -> bool| containers.iter().find(|one| is(one));
+    by(&|one| same(&one.id, typed))
+        .or_else(|| by(&|one| one.key.as_ref().is_some_and(|key| same(key, typed))))
+        .or_else(|| by(&|one| same(&one.name, typed)))
+}
+
+fn couldnt(product: Product, failed: &ConnectorFailed) -> String {
+    let name = info_of(product).name;
+    format!("Couldn’t search {name}: {}.", failed_words(failed))
+}
+
+/// Where an issue stands among the keys asked for: last where it is none of them.
+fn place_among(keys: &[String], issue: &Issue) -> usize {
+    let at = |key: &str| {
+        let is_it = |one: &String| one.to_lowercase() == key.to_lowercase();
+        keys.iter().rposition(is_it)
+    };
+    at(&issue.key)
+        .or_else(|| at(&issue.reference))
+        .unwrap_or(usize::MAX)
 }
 
 /// A page of one tracker's, or why it couldn't be searched.
-async fn page(
-    one: &Tracking,
-    container: Option<String>,
-    query: &IssueQuery,
-    at: Stopped,
-) -> Result<Page, String> {
+async fn page(one: &Tracking, query: IssueQuery, at: Stopped) -> Result<Page, String> {
     let name = info_of(one.product).name;
     let query = IssueQuery {
-        container,
         cursor: at.at.clone(),
-        ..query.clone()
+        ..query
     };
     // A filter it has no field for isn't dropped: it isn't searched, and says why.
     let cant = one.tracker.capabilities().unfindable(&query);
@@ -150,8 +298,7 @@ async fn page(
         ));
     }
     let page = one.tracker.find(&query).await;
-    let page =
-        page.map_err(|failed| format!("Couldn’t search {name}: {}.", failed_words(&failed)))?;
+    let page = page.map_err(|failed| couldnt(one.product, &failed))?;
     Ok(Page {
         connection_id: one.connection_id.clone(),
         product: one.product,
@@ -207,16 +354,4 @@ const fn said(filter: IssueFilter) -> &'static str {
         IssueFilter::UpdatedSince => "when they changed",
         IssueFilter::Keys => "key",
     }
-}
-
-/// Why a tracker couldn't be read, inside a sentence.
-fn failed_words(failed: &ConnectorFailed) -> String {
-    if failed.reason == Reason::Unauthorized {
-        return "it didn’t take Althar’s sign-in".to_owned();
-    }
-    let said = Pattern::new(r"[\s.]+$").without_first(&failed.message);
-    if said.is_empty() {
-        return failed.reason.as_str().to_owned();
-    }
-    said
 }
