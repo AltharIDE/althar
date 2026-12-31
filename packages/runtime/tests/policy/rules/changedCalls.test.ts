@@ -654,6 +654,14 @@ describe('a call its agent named in more than one way', () => {
     const said = (path: string) => saidWhole(request({ changed: true, saidAs: [list], rawInput: { path } }))
     assert.include(said('/work/kestrel/notes.md'), '/work/kestrel/notes.md')
     for (const scheme of ['https:', '']) assert.isUndefined(said(`${scheme}//someone:synthetic@git.example/repos/a/b`))
+    // Nor one with no host: its query or its fragment may hold a token, wherever the call says it.
+    for (const path of ['/api/items?access_token=synthetic', 'items?synthetic', '/api/items#synthetic']) {
+      assert.isUndefined(said(path))
+      assert.isUndefined(saidWhole(request({ changed: true, saidAs: [list], rawInput: {}, saidPaths: [path] })))
+    }
+    // A command is shown whole, as on any card.
+    const runs = saidWhole(request({ changed: true, saidAs: [list], rawInput: { command: 'ls # all' } }))
+    assert.include(runs, 'ls # all')
   })
 
   it('refuses one whose call was given something beside its arguments, though those are empty', () => {

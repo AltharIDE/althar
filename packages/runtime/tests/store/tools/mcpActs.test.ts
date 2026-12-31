@@ -146,9 +146,24 @@ describe('MCP calls', () => {
             if (method === 'DELETE') assert.include(card?.verb, 'projects 1 repository branches old')
             assert.notInclude(JSON.stringify([card, verdict, act]), 'synthetic')
           }
-    // A merge its query asks for is still one.
-    const asked = mcpActOf({ server: 'web', tool: 'api' }, { method: 'POST', path: '/changes/7?action=merge' })
-    assert.strictEqual(asked.kind, 'publish')
+    // What only its query says it does is judged all the same, and named by no more than that.
+    const asked = (path: string) => {
+      const request = { ...call('Call it', { method: 'POST', path }), mcp: { server: 'web', tool: 'api' } }
+      const { verb, rules } = mcpActOf(request.mcp, request.rawInput)
+      const never = { ...everything, project: { ...MVP_RULES, mode: 'allow' as const, never: rules ?? [] } }
+      assert.notInclude(JSON.stringify([irreversibleOf(request, everything), decide(request, never)]), 'synthetic')
+      return [verb, rules, decide(request, everything).verdict, decide(request, never).verdict]
+    }
+    assert.deepStrictEqual(asked('/changes/7?action=merge&token=synthetic'), ['Merge', ['deploy'], 'ask', 'deny'])
+    assert.deepStrictEqual(asked('/operations?action=deploy&token=synthetic'), ['Deploy', ['deploy'], 'ask', 'deny'])
+    assert.deepStrictEqual(asked('/operations?draft=synthetic&action=release'), ['Release', ['deploy'], 'ask', 'deny'])
+    assert.deepStrictEqual(asked('/operations?action=comment&token=synthetic'), ['Post it', ['speak'], 'ask', 'deny'])
+    assert.deepStrictEqual(asked('/operations?action=delete&what=branch&token=synthetic'), [
+      'Delete branch act operations',
+      ['delete-branch'],
+      'ask',
+      'deny',
+    ])
   })
 
   it('keeps a call by the rules of its gateway’s own act and of what it passes on alike, however its bridge gives it', () => {
@@ -156,13 +171,31 @@ describe('MCP calls', () => {
     const pair = { server: 'gateway', tool: 'api' }
     for (const rawInput of [given, { ...pair, arguments: given }]) {
       const act = mcpActOf(pair, rawInput)
-      assert.deepStrictEqual([act.verb, act.rules], ['Merge', ['deploy', 'force-push']])
+      assert.deepStrictEqual([act.verb, act.rules], ['Merge and force push branch', ['deploy', 'force-push']])
       assert.include(act.goes, 'It’s passed on to git: force_push_branch')
       for (const never of ['force-push', 'deploy'] as const) {
         const rules = { ...everything, project: { ...MVP_RULES, mode: 'allow' as const, never: [never] } }
         assert.strictEqual(decide({ ...call('Call it', rawInput), mcp: pair }, rules).verdict, 'deny')
       }
     }
+  })
+
+  it('says on the card each thing a yes covers, where a gateway’s own act and what it passes on are two', () => {
+    const pair = { server: 'gateway', tool: 'post_comment' }
+    const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/7/merge', number: 7 }
+    const given = { server: 'web', tool: 'api', arguments: merges }
+    for (const rawInput of [given, { ...pair, arguments: given }]) {
+      const request = { ...call('Call it', rawInput), mcp: pair }
+      assert.strictEqual(decide(request, everything).verdict, 'ask')
+      const card = irreversibleOf(request, everything)
+      assert.deepStrictEqual([card?.verb, card?.done], ['Post on #7 and merge #7', 'Posted on #7 and merged #7.'])
+      assert.include(card?.stays, 'Everyone watching it is told at once')
+      assert.include(card?.stays, 'Its commits stay in the base branch’s history')
+    }
+    // Two of one rule are two things still, and one thing read twice is one.
+    const tags = mcpActOf({ server: 'gateway', tool: 'create_release' }, { server: 'web', tool: 'api', arguments: merges })
+    assert.deepStrictEqual([tags.verb, tags.rules], ['Release #7 and merge #7', ['deploy']])
+    assert.strictEqual(mcpActOf({ server: 'gateway', tool: 'api' }, given).verb, 'Merge #7')
   })
 
   it('keeps a call a gateway passes on by the rule it is kept by when asked for directly', () => {

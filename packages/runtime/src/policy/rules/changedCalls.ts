@@ -60,8 +60,9 @@ const namesIt = (key: string, value: unknown) =>
   (typeof value === 'string' || typeof value === 'number') &&
   NAMING.some(([keys, written]) => keys.includes(key) && written.test(String(value)))
 
-/** A web address given as a path: it may hold a sign-in or a token, as a file's path doesn't. */
-const ADDRESS = /^\s*(?:[a-z][a-z\d+.-]*:)?[\\/]{2}/i
+/** A path that may be an API's, with a host, a query or a fragment: any of them may hold a sign-in or a token, as a file's path doesn't. */
+const ADDRESS = /^\s*(?:[a-z][a-z\d+.-]*:)?[\\/]{2}|[?#]/i
+const holdsMore = (value: unknown): boolean => ADDRESS.test(typeof value === 'string' ? value : (JSON.stringify(value) ?? ''))
 
 /**
  * Whether a card may say all an input holds: only what the store keeps of any call (`essentials`: its command and paths), and
@@ -72,7 +73,8 @@ const showable = (request: PermissionRequest, input: unknown): boolean => {
   if (saysBeside(request, input) || typeof held !== 'object' || held === null || Array.isArray(held)) return false
   const kept = essentials(held).input
   return Object.entries(held).every(
-    ([key, value]) => namesIt(key, value) || (isDeepStrictEqual(kept[key], value) && !ADDRESS.test(String(value))),
+    ([key, value]) =>
+      namesIt(key, value) || (isDeepStrictEqual(kept[key], value) && (key === 'command' || key === 'cmd' || !holdsMore(value))),
   )
 }
 
@@ -104,7 +106,8 @@ export const saidWhole = (request: PermissionRequest): string | undefined => {
   const kinds = each([...(request.saidKinds ?? []), request.kind])
   const given = inputsOf(request)
   const inputs = given.map((input) => plain(JSON.stringify(input)))
-  const paths = each([...request.paths, ...(request.saidPaths ?? [])]).map((path) => `“${plain(path)}”`)
+  const places = each([...request.paths, ...(request.saidPaths ?? [])])
+  const paths = places.map((path) => `“${plain(path)}”`)
   const said = [
     ...(called.length === 0 ? [] : [`It was called ${called.join(', ')}.`]),
     ...(kinds.length < 2 ? [] : [`Its kinds: ${kinds.join(', ')}.`]),
@@ -112,7 +115,11 @@ export const saidWhole = (request: PermissionRequest): string | undefined => {
     ...(paths.length === 0 ? [] : [`It named ${paths.join(', ')}.`]),
   ].join(' ')
   const may =
-    request.saidMore !== true && said.length <= SHOWN && given.every((input) => showable(request, input)) && namesShowable(request)
+    request.saidMore !== true &&
+    said.length <= SHOWN &&
+    given.every((input) => showable(request, input)) &&
+    !places.some(holdsMore) &&
+    namesShowable(request)
   return may ? said : undefined
 }
 

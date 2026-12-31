@@ -118,20 +118,30 @@ const pathIn = (address: string): string => {
   return path
 }
 
-/** A general call (`graphql`, `api`) read by what it sends: a mutation's name, or a method and path. */
-const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> | undefined => {
+/** What a call says it does: every word it is judged by, and those of them that may be shown and kept. */
+interface Said {
+  readonly all: ReadonlyArray<string>
+  readonly shown: ReadonlyArray<string>
+}
+
+const plainly = (words: ReadonlyArray<string>): Said => ({ all: words, shown: words })
+
+/**
+ * A general call (`graphql`, `api`) read by what it sends: a mutation's name, or a method and address. It is judged by all of
+ * the address, as a query may say what it does (`?action=deploy`), and said by its path alone.
+ */
+const generalOf = (input: Readonly<Record<string, unknown>>): Said | undefined => {
   const query = stringOf(input, ['query', 'mutation'])
   if (query !== undefined) {
     const mutation = /\bmutation\b[^{]*\{\s*([A-Za-z_]+)/.exec(query)
-    return mutation === null ? [] : ['act', ...wordsInName(mutation[1]!)]
+    return plainly(mutation === null ? [] : ['act', ...wordsInName(mutation[1]!)])
   }
   const method = stringOf(input, ['method'])?.toUpperCase()
   const path = stringOf(input, ['path', 'endpoint', 'url']) ?? ''
   if (method === undefined) return undefined
-  if (method === 'GET' || method === 'HEAD') return []
-  // A merge its query asks for is one too, though only the path's words are said.
-  const merges = wordsInName(path).includes('merge')
-  return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(merges ? ['merge'] : []), ...wordsInName(pathIn(path))]
+  if (method === 'GET' || method === 'HEAD') return plainly([])
+  const does = ['act', ...(method === 'DELETE' ? ['delete'] : [])]
+  return { all: [...does, ...wordsInName(path)], shown: [...does, ...wordsInName(pathIn(path))] }
 }
 
 /** The fields that say where an API call goes: its address, or the host it goes to. */
@@ -169,6 +179,20 @@ const ruleOf = ({ kind, tool }: McpAct): ReadonlyArray<McpRule> =>
     ? []
     : [kind === 'publish' ? 'deploy' : kind === 'speak' ? 'speak' : tool.toLowerCase().includes('force') ? 'force-push' : 'delete-branch']
 
+/** Whether one act is another said with what it acts on: `Merge #7` of `Merge`, `Post on #7` of `Post it`. */
+const saysMore = (one: McpAct, than: McpAct): boolean => {
+  const bare = `${than.verb === 'Post it' ? 'Post on' : than.verb} `
+  return one.kind === than.kind && one.verb.startsWith(bare) && /^(?:#\d+|[A-Z][A-Z0-9]+-\d+)$/.test(one.verb.slice(bare.length))
+}
+
+/** Each of a call's acts that can't be undone, once, and with what it acts on where any reading of it says that. */
+const eachOf = (acts: ReadonlyArray<McpAct>): ReadonlyArray<McpAct> => {
+  const lasting = acts.filter(({ kind }) => kind !== undefined)
+  return lasting.filter(
+    (act, at) => lasting.findIndex(({ verb }) => verb === act.verb) === at && !lasting.some((one) => saysMore(one, act)),
+  )
+}
+
 /**
  * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
  * A gateway's tool is given a call it passes on to another server, and does what that one does where it can't be undone, up to
@@ -193,8 +217,13 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
     if (!itself && !its.acts) break
     input = mcpArgumentsOf(input)
   }
-  const lasting = acts.find(({ kind }) => kind !== undefined)
+  const [lasting, ...others] = eachOf(acts)
   if (lasting === undefined) return act
+  // A yes covers all of them, so the card says each.
+  const every = [lasting, ...others]
+  const and = (words: ReadonlyArray<string>) =>
+    words.map((one, at) => (at === 0 ? one : one.charAt(0).toLowerCase() + one.slice(1))).join(' and ')
+  const said = every.find(({ words }) => words !== undefined)?.words
   const inputs = given.map((one) => record(mcpArgumentsOf(one)))
   const places = [...new Set(inputs.flatMap(placeOf))]
   // By itself, only a call to a host says where it goes: any other goes to its server.
@@ -205,7 +234,17 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
         ? `It goes to ${places.join(', ')}.`
         : undefined
   const rules = [...new Set(acts.flatMap(ruleOf))]
-  return { ...lasting, server: call.server, tool: call.tool, rules, ...(goes === undefined ? {} : { goes }) }
+  return {
+    ...lasting,
+    server: call.server,
+    tool: call.tool,
+    verb: and(every.map(({ verb }) => verb)),
+    done: and(every.map(({ done }) => done)),
+    stays: [...new Set(every.map(({ stays }) => stays))].join(' '),
+    ...(said === undefined ? {} : { words: said }),
+    rules,
+    ...(goes === undefined ? {} : { goes }),
+  }
 }
 
 /** What a call does by its own name, and what it is given. */
@@ -213,16 +252,19 @@ const actOf = (call: McpCall, rawInput: unknown): McpAct => {
   const input = record(mcpArgumentsOf(rawInput))
   const name = wordsInName(call.tool)
   const general = name.length === 1 && (name[0] === 'graphql' || name[0] === 'api') ? generalOf(input) : undefined
-  const words = general ?? name
+  const { all: words, shown } = general ?? plainly(name)
+  /** Its words as they may be said, with what it was judged by where only the rest of its address says that: a word Althar knows. */
+  const saying = (...by: ReadonlyArray<string | undefined>) =>
+    capital([...by.filter((word) => word !== undefined && !shown.includes(word)), ...shown].join(' '))
   const target = targetOf(input)
   const on = target === undefined ? '' : ` ${target}`
   const base = { server: call.server, tool: call.tool }
   const reads =
     general !== undefined
-      ? general.length === 0
+      ? general.all.length === 0
       : // A browser's tools act on a page on this computer, which nothing outside sees.
         words[0] === 'browser' || (words.length > 0 && READS.has(words[0]!))
-  if (reads) return { ...base, acts: false, verb: capital(words.join(' ')), done: capital(words.join(' ')) }
+  if (reads) return { ...base, acts: false, verb: saying(), done: saying() }
 
   if (words.some((each) => MERGES.has(each)))
     return {
@@ -233,23 +275,25 @@ const actOf = (call: McpCall, rawInput: unknown): McpAct => {
       done: `Merged${on}`,
       stays: `Its commits stay in ${stringOf(input, ['base', 'base_branch', 'into']) ?? 'the base branch'}’s history; only a revert takes them out.`,
     }
-  if (words.some((each) => PUBLISHES.has(each)) && !words.includes('draft'))
+  const publishes = words.find((each) => PUBLISHES.has(each))
+  if (publishes !== undefined && !shown.includes('draft'))
     return {
       ...base,
       acts: true,
       kind: 'publish',
-      verb: capital(words.find((each) => PUBLISHES.has(each))!) + on,
-      done: `${capital(words.join(' '))}${on}`,
+      verb: capital(publishes) + on,
+      done: saying(publishes) + on,
       stays: 'It reaches everyone at once, and what went out stays out.',
     }
   const deletes = words.find((each) => DELETES.has(each))
-  if (deletes !== undefined && words.some((each) => HISTORY.has(each)))
+  const history = words.find((each) => HISTORY.has(each))
+  if (deletes !== undefined && history !== undefined)
     return {
       ...base,
       acts: true,
       kind: 'history',
-      verb: capital(words.join(' ')) + on,
-      done: capital(words.join(' ')) + on,
+      verb: saying(deletes, history) + on,
+      done: saying(deletes, history) + on,
       stays: 'What it takes away is gone for everyone who shares it.',
     }
   const branch = stringOf(input, ['branch', 'ref'])
@@ -264,7 +308,7 @@ const actOf = (call: McpCall, rawInput: unknown): McpAct => {
       stays: `It’s in ${branch}’s history at once; only a revert takes it out.`,
     }
   // A draft, or a review still pending, is no one's to read yet: it posts when submitted.
-  const unsent = words.includes('draft') || (words.includes('pending') && !words.includes('submit'))
+  const unsent = shown.includes('draft') || (shown.includes('pending') && !words.includes('submit'))
   if (words.some((each) => POSTS.has(each)) && !unsent) {
     const said = wordsOf(input)
     return {
@@ -277,5 +321,5 @@ const actOf = (call: McpCall, rawInput: unknown): McpAct => {
       ...(said === undefined ? {} : { words: said }),
     }
   }
-  return { ...base, acts: true, verb: capital(words.join(' ')) + on, done: capital(words.join(' ')) + on }
+  return { ...base, acts: true, verb: saying() + on, done: saying() + on }
 }
