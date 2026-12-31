@@ -25,7 +25,9 @@ required-features = ["fake-agent"]
 
 [dependencies]
 althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
 althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
@@ -38,15 +40,20 @@ althar-skills = { path = "../skills" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 regex.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "time"] }
 tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-althar-git = { path = "../git" }
 althar-web = { path = "../web" }
 base64.workspace = true
 tempfile.workspace = true

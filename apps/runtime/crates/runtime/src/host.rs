@@ -19,7 +19,8 @@ use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
-use crate::runtime::{Runtime, StartError};
+use crate::reach::Accounts;
+use crate::runtime::{App, Runtime, StartError};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
 use crate::testing::control::{self, TestControl};
@@ -49,6 +50,7 @@ struct Told {
 pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: Instant) -> Ending {
     #[cfg(feature = "testing")]
     let mut ground = ground;
+    ground.accounts.turn(environment.accounts);
     let Pipe {
         mut said,
         mut clients,
@@ -67,17 +69,22 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
     let sealing = Arc::<Sealing>::default();
-    let sealer = Arc::new(AppSealer {
-        sealing: sealing.clone(),
-        control: control.clone(),
-    });
     let asking = Asking::new(control.clone(), ground.clock.clone());
+    let app = App {
+        sealer: Arc::new(AppSealer {
+            sealing: sealing.clone(),
+            control: control.clone(),
+        }),
+        draws: Arc::new(asking.clone()),
+        agents: Arc::new(asking.clone()),
+    };
     let mut host = Host {
         asking: asking.clone(),
         control: control.clone(),
         opener,
         sealing,
         told: Told::default(),
+        accounts: ground.accounts.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
         background: background.clone(),
@@ -88,14 +95,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     };
 
     let ending = {
-        let starting = Runtime::start(
-            &environment,
-            ground,
-            (sealer, Arc::new(asking)),
-            after_open,
-            &background,
-            &scope,
-        );
+        let starting = Runtime::start(&environment, ground, app, after_open, &background, &scope);
         tokio::pin!(starting);
         let mut started = false;
         loop {
@@ -192,6 +192,8 @@ struct Host {
     /// What agents ask of it.
     asking: Asking,
     told: Told,
+    /// Whether the person's Althar account is on, as the app says (`accounts`).
+    accounts: Accounts,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
@@ -297,6 +299,11 @@ impl Host {
                     if let Some(runtime) = &self.runtime {
                         runtime.load().meter(on);
                     }
+                }
+            }
+            Some("accounts") => {
+                if let Some(on) = on("on") {
+                    self.accounts.turn(on);
                 }
             }
             Some("sealed") => self.sealing.answer(message),
@@ -417,6 +424,9 @@ mod tests {
             language: None,
             agents: Default::default(),
             connections: Default::default(),
+            phones: Default::default(),
+            accounts: Default::default(),
+            development: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

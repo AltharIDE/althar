@@ -36,6 +36,8 @@ use super::app::App;
 use super::computer::Holding;
 use super::goals::GoalsAsked;
 use super::whereabouts::Placing;
+use crate::canvases::look::Draws;
+use crate::canvases::saves::CanvasSaves;
 use crate::drafting::Drafting;
 pub(super) use crate::moving::Named;
 use crate::moving::{Moves, task_of};
@@ -79,6 +81,10 @@ pub struct Planner {
     /// The app, for pages and this computer's apps, and the turns that hold those.
     pub app: Arc<dyn App>,
     pub computer: Holding,
+    /// The canvases saved in repositories, told of each version published.
+    pub saves: CanvasSaves,
+    /// The app's window for screenshots.
+    pub draws: Arc<dyn Draws>,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,

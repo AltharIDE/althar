@@ -10,9 +10,12 @@ use std::time::Duration;
 use althar_domain::uuid::{OsRandom, Random};
 use althar_kit::clock::SharedClock;
 use althar_protocol::pipe::Control;
+use althar_record::json::Json;
+use althar_rt_coordinator::canvases::look::{Draws, Taken};
 use althar_rt_coordinator::tools::app::{
     Answered, App, ComputerAnswer, Owner, PageAnswer, Screenshot,
 };
+use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -168,6 +171,20 @@ impl Asking {
     }
 }
 
+impl Draws for Asking {
+    fn draw(&self, shot: Json) -> BoxFuture<'_, Result<Taken, String>> {
+        // A shot is JSON, so it reads as it was written.
+        let shot = serde_json::from_str(&shot.text()).unwrap_or_default();
+        let taken = self.screenshot(shot);
+        Box::pin(async move {
+            let Screenshot {
+                png, width, height, ..
+            } = taken.await?;
+            Ok(Taken { png, width, height })
+        })
+    }
+}
+
 impl App for Asking {
     fn screenshot(&self, shot: Value) -> Answered<Screenshot> {
         self.ask(SCREENSHOT, json!({ "shot": shot }))
@@ -248,6 +265,31 @@ mod tests {
         assert_eq!(second.await.unwrap().unwrap().text, "Second.");
         assert_eq!(first.await.unwrap().unwrap_err(), "No page.");
         assert!(asking.pending().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_canvas_is_drawn_by_the_same_ask_as_a_page() {
+        let (mut app, asking, _moving) = app(&SteppedClock::new());
+        let shot = Json::parse(r#"{"url":"http://localhost:1/","width":240}"#).unwrap();
+        let answers = async {
+            let asked = hears(&mut app).await;
+            assert_eq!(asked["type"], "screenshot");
+            assert_eq!(
+                asked["shot"],
+                json!({ "url": "http://localhost:1/", "width": 240 })
+            );
+            let taken = json!({ "png": "AAAA", "width": 240, "height": 9, "title": "" });
+            asking.answer(
+                &json!({ "type": "screenshot-taken", "requestId": asked["requestId"], "value": taken }),
+            );
+        };
+        let (drawn, ()) = tokio::join!(asking.draw(shot), answers);
+        let taken = Taken {
+            png: "AAAA".to_owned(),
+            width: 240.0,
+            height: 9.0,
+        };
+        assert_eq!(drawn, Ok(taken));
     }
 
     #[tokio::test]

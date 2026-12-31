@@ -2,21 +2,22 @@
 //! (packages/runtime/src/api): how it runs, the artifacts they opened and where those go, and what they show of its chat.
 
 use althar_record::fields;
-use althar_rt_coordinator::canvases;
+use althar_rt_coordinator::canvases::{self, saves};
 use althar_rt_coordinator::moving::NotMoved;
 use althar_rt_place::runnables::{self, Keep};
-use althar_rt_store::chat_view;
+use althar_rt_store::{Lane, chat_view};
 use althar_wire::generated::{
-    AnswerTaskAskPayload, ClearViewPayload, DropRunnablePayload, ForgetConversationPayload,
-    KeepRunnablePayload, KeepRunnableSuccess, OrderRunnablesPayload, SeeCanvasPayload,
-    SetArtifactsHomePayload, ShowEarlierPayload, UndoClearViewPayload,
+    AnswerTaskAskPayload, ArtifactsPlace, ClearViewPayload, DeleteCanvasPayload,
+    DropRunnablePayload, ForgetConversationPayload, GetArtifactsPlacePayload, KeepRunnablePayload,
+    KeepRunnableSuccess, OrderRunnablesPayload, SaveCanvasPayload, SeeCanvasPayload,
+    SetArtifactsHomePayload, ShowEarlierPayload, StopSavingCanvasPayload, UndoClearViewPayload,
 };
 use althar_wire::server::{Answered, Failure};
 
-use crate::Services;
 use crate::commanded::{Commanded, act};
-use crate::errors::change_failed;
+use crate::errors::{change_failed, read_failed};
 use crate::sessions::session_failed;
+use crate::{Asked, Services, lane};
 
 /// `KeepRunnable`.
 pub async fn keep_runnable(asked: Commanded<KeepRunnablePayload>) -> Answered<KeepRunnableSuccess> {
@@ -73,12 +74,59 @@ pub async fn see_canvas(asked: Commanded<SeeCanvasPayload>) -> Answered<()> {
 pub async fn set_artifacts_home(asked: Commanded<SetArtifactsHomePayload>) -> Answered<()> {
     act(asked, |writing, asked| {
         let given = &asked.payload;
-        canvases::set_home(
-            writing,
-            asked.instance(),
-            &given.project_id,
-            given.home.as_ref(),
-        )
+        let home = given.home.as_ref();
+        canvases::set_home(writing, asked.instance(), &given.project_id, home)
+    })
+    .await
+}
+
+/// `GetArtifactsPlace`.
+pub async fn get_artifacts_place(
+    (services, caller, payload): Asked<GetArtifactsPlacePayload>,
+) -> Answered<ArtifactsPlace> {
+    let (reads, projects) = (services.queries.reads(), &services.projects);
+    let place = canvases::place(reads, projects, lane(&caller), &payload.project_id).await;
+    place.map_err(read_failed("GetArtifactsPlace"))
+}
+
+/// `SaveCanvas`: kept and answered at once; the commit follows.
+pub async fn save_canvas(asked: Commanded<SaveCanvasPayload>) -> Answered<()> {
+    let failed = asked.failed();
+    let given = asked.payload;
+    let saved = asked.services.canvas_saves.save(saves::Asked {
+        canvas_id: given.canvas_id,
+        repository_id: given.repository_id,
+        path: given.path,
+        how: given.how.as_str(),
+        follow: given.follow,
+        make_home: given.make_home == Some(true),
+    });
+    saved.await.map_err(failed)
+}
+
+/// `StopSavingCanvas`.
+pub async fn stop_saving_canvas(asked: Commanded<StopSavingCanvasPayload>) -> Answered<()> {
+    let stopped = asked.services.canvas_saves.stop(&asked.payload.canvas_id);
+    stopped.await.map_err(asked.failed())
+}
+
+/// `DeleteCanvas`: its own chat stops first, so it can't publish it again, and doesn't linger as one still drawing.
+pub async fn delete_canvas(asked: Commanded<DeleteCanvasPayload>) -> Answered<()> {
+    let of = asked.payload.canvas_id.clone();
+    let reads = asked.services.queries.reads();
+    let chats = reads.run(Lane::Interactive, move |connection| {
+        canvases::chats_of(connection, &of)
+    });
+    let chats = chats.await.map_err(|error| asked.failed()(error.into()))?;
+    let checkouts = &asked.services.checkouts;
+    for chat in &chats {
+        let said = asked.envelope("task.abandon", fields! { "taskId" => chat.as_str() });
+        let abandoned = checkouts.course().abandon(said, chat).await;
+        abandoned.map_err(asked.failed())?;
+        checkouts.moved();
+    }
+    act(asked, |writing, asked| {
+        canvases::delete(writing, &asked.payload.canvas_id)
     })
     .await
 }

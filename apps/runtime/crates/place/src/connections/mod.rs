@@ -54,7 +54,7 @@ pub use offered::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, ClisHere, Connectors, Makes, Offered,
 };
 pub use places::{Place, page_of};
-pub use reaching::{CodeAt, HostOf, Linked, RemotePlace, Resolved, signed_remote};
+pub use reaching::{CodeAt, HostOf, Linked, RemotePlace, Resolved, git_target, signed_remote};
 pub use rows::{ConnectionInfo, State};
 pub use saving::{Pasted, TakenFrom};
 pub use sign_ins::{SignInAt, SignInStart, SignInState, Started, WhyEnded};

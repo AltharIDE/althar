@@ -1,5 +1,6 @@
-//! Opening a task's files in an editor, of the `launches` area (packages/runtime/src/api/launches.ts): where a task's folder
-//! is, and a file in it, which the window's own computer opens. A task's folder that was removed comes back first.
+//! Opening a task's files in an editor, of the `launches` area (packages/runtime/src/api/launches.ts): the editors here, and
+//! where a task's folder is, and a file in it, which opens here or on the window's own computer. A task's folder that was
+//! removed comes back first.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,11 +14,17 @@ use althar_rt_read::Connection;
 use althar_rt_read::code::{code_roots, works};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
-use althar_wire::generated::{EditorPlace, PlaceInTaskPayload, PlaceOfCodePayload};
+use althar_wire::generated::{
+    EditorPlace, ListEditorsItem, OpenCodePayload, OpenInEditorPayload, PlaceInTaskPayload,
+    PlaceOfCodePayload,
+};
+use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
+use althar_words::words;
 
+use crate::commanded::Commanded;
 use crate::errors::act_failed;
-use crate::{Asked, Services, lane};
+use crate::{Asked, Editor, OpenAt, Services, lane};
 
 /// Where a path really is, links followed: for one not there yet, its nearest folder that is, and the rest after it. A link
 /// to nothing is nowhere.
@@ -85,6 +92,78 @@ async fn opened(ledger: Ledger, task_id: String) -> Result<(), ActError> {
         Ok(())
     };
     ledger.write(None, write).await
+}
+
+/// The system's file manager, which shows a file rather than opening it: offered last.
+fn file_manager() -> Editor {
+    let names = &words().main.processes.file_managers;
+    let (id, name) = if cfg!(target_os = "macos") {
+        ("finder", "Finder")
+    } else if cfg!(windows) {
+        ("explorer", names.windows)
+    } else {
+        ("files", names.linux)
+    };
+    Editor { id, name }
+}
+
+/// `ListEditors`: the editors on this computer, then its file manager.
+pub async fn list_editors((services, _, _): Asked<NoPayload>) -> Answered<Vec<ListEditorsItem>> {
+    let found = services.editors.found().await;
+    let said = |editor: Editor| ListEditorsItem {
+        id: editor.id.to_owned(),
+        name: editor.name.to_owned(),
+        extra: Default::default(),
+    };
+    Ok((found.into_iter().chain([file_manager()]).map(said)).collect())
+}
+
+/// Opens a place that was found in an editor here; none, and nothing opens.
+async fn opens(
+    services: &Services,
+    editor: String,
+    place: Option<EditorPlace>,
+    line: Option<f64>,
+) -> bool {
+    let Some(EditorPlace { folder, file, .. }) = place else {
+        return false;
+    };
+    services
+        .editors
+        .open(editor, OpenAt { folder, file, line })
+        .await
+}
+
+/// `OpenInEditor`: a task's folder, then one of its files where a path is given, as [`place_in_task`] finds them.
+pub async fn open_in_editor(asked: Commanded<OpenInEditorPayload>) -> Answered<bool> {
+    let failed = asked.failed();
+    let OpenInEditorPayload {
+        task_id,
+        editor,
+        path,
+        line,
+        ..
+    } = asked.payload;
+    let found = in_task(&asked.services, &asked.caller, task_id, path).await;
+    let place = found.map_err(failed)?;
+    Ok(opens(&asked.services, editor, place, line.map(f64::from)).await)
+}
+
+/// `OpenCode`: a file an agent named, as [`place_of_code`] finds it.
+pub async fn open_code(asked: Commanded<OpenCodePayload>) -> Answered<bool> {
+    let failed = asked.failed();
+    let OpenCodePayload {
+        thread_id,
+        editor,
+        path,
+        line,
+        ..
+    } = asked.payload;
+    let found = of_code(&asked.services, &asked.caller, thread_id, path).await;
+    let place = found.map_err(failed)?;
+    #[expect(clippy::cast_precision_loss, reason = "a line of a file")]
+    let line = line.map(|line| line as f64);
+    Ok(opens(&asked.services, editor, place, line).await)
 }
 
 /// `PlaceInTask`: a task's folder, and one of its files where a path is given: its worktree, or with several the folder that

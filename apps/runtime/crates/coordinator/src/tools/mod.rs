@@ -8,6 +8,7 @@ pub mod app;
 mod artifacts;
 mod automations;
 mod buttons;
+mod canvases;
 mod changing;
 pub mod computer;
 mod drafting;
@@ -118,6 +119,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         .and(of_the_app(planning))
         .and(settings(planning))
         .and(automations(planning))
+        .and(canvases::handlers(planning))
 }
 
 /// The folders work is done in, and what runs in them.

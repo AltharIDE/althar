@@ -99,11 +99,6 @@
         "push_task_branch",
         "resolve_conflicts"
       ]
-    },
-    {
-      "area": "Canvases",
-      "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
-      "tools": ["canvas_get", "canvas_publish", "canvas_look", "canvas_open", "canvas_resolve", "canvas_archive"]
     }
   ]
 }

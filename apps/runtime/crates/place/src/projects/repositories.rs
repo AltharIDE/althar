@@ -154,6 +154,26 @@ impl Projects {
         Ok(repositories)
     }
 
+    /// Where one of a project's repositories is here, by its id, or by its slug, as a task's names it.
+    pub async fn root_of(&self, project_id: &str, repository: &str) -> Result<String, ReadError> {
+        let (project_id, named) = (project_id.to_owned(), repository.to_owned());
+        let read = move |connection: &Connection, instance: &Instance| {
+            there(connection, &project_id)?;
+            let path: Option<Option<String>> = first(
+                connection,
+                "SELECT l.path FROM repository_bindings b
+                LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ?1
+                WHERE b.project_id = ?2 AND b.detached_at IS NULL AND (b.id = ?3 OR b.slug = ?3)
+                ORDER BY b.created_at, b.rowid LIMIT 1",
+                [&instance.device_id, &project_id, &named],
+                |row| row.get(0),
+            )?;
+            path.flatten()
+                .ok_or_else(|| ReadError::not_found("repository", named))
+        };
+        self.read(read).await
+    }
+
     async fn repository(&self, row: Bound) -> ProjectRepository {
         let git = &self.git;
         let here = row.path.as_deref().map(Path::new);
