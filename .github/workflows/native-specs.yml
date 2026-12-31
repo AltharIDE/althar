@@ -141,7 +141,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: ${{ inputs.wander && 100 || inputs.words && 70 || 30 }}
+    timeout-minutes: ${{ inputs.wander && 100 || inputs.words && 70 || inputs.rust && 60 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -433,20 +433,9 @@ jobs:
             "==== $($one.Name)"
             & $cdb -z $one.FullName -y $symbols -c '.lines -e; .exr -1; .ecxr; kn 60; ~*kn 20; q' 2>&1 | Select-Object -First 400
           }
-      # What the Rust runtime said and kept in each of the specs' homes, which is made up as they are: a spec's own words say what
-      # the window showed, not why.
-      - name: What the runtime said and kept
-        if: ${{ failure() && inputs.rust }}
-        run: |
-          temporary="$(node -p 'os.tmpdir().replaceAll("\\", "/")')"
-          for profile in "$temporary"/althar-e2e-*/profile; do
-            [ -d "$profile" ] || continue
-            kept="apps/desktop/test-results/homes/$(basename "$(dirname "$profile")")"
-            mkdir -p "$kept"
-            cp -r "$profile"/logs "$profile"/althar.sqlite* "$kept" || true
-          done
-      # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
-      - if: ${{ !cancelled() }}
+      # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has. Of a part cut
+      # off as its minutes ran out too, whose failures nothing else says.
+      - if: ${{ always() }}
         uses: actions/upload-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}-${{ matrix.part }}
