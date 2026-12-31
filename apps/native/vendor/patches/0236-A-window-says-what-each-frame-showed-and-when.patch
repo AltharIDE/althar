@@ -1,0 +1,848 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Wed, 30 Dec 2026 21:56:01 +0000
+Subject: [PATCH] A window says what each frame showed, and when
+
+A count of frames can't say whether what moves is seen to move evenly: that goes by the moment each frame is seen at, and by the
+moment what is in it was drawn for. RequestFrameOptions::shows is when the display shows what is asked for, by the display
+link on a Mac, the compositor's last blank on Windows and the refresh timer on X11, and Window::on_shown hears each frame's:
+when it was begun, handed over and to be seen, the time its motion was drawn at, and how far what was scrolled had gone.
+Window::take_shown is when a Mac says it was seen indeed. Nothing is drawn otherwise for it.
+---
+ gpui/src/platform.rs                          |  60 ++++++
+ gpui/src/window.rs                            | 171 ++++++++++++++++--
+ gpui_platform_apple/Cargo.toml                |   1 +
+ gpui_platform_apple/src/display_link.rs       |  74 +++++++-
+ gpui_platform_apple/src/metal_renderer.rs     |  81 ++++++++-
+ .../src/linux/wayland/window.rs               |   1 +
+ gpui_platform_linux/src/linux/x11/client.rs   |  15 +-
+ gpui_platform_macos/src/window.rs             |  21 +++
+ gpui_platform_windows/src/events.rs           |   1 +
+ gpui_platform_windows/src/vsync.rs            |  33 +++-
+ 10 files changed, 424 insertions(+), 34 deletions(-)
+
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 38ab68a..5f9293f 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1156,6 +1156,44 @@ pub struct RequestFrameOptions {
+     pub signal_at: Option<Instant>,
+     /// Distinguishes native callbacks from local scheduling requests.
+     pub signal_source: FrameRequestSource,
++    /// When the display shows what is handed to it next, where the platform knows.
++    pub shows: Option<DisplayTime>,
++}
++
++/// What came of a frame handed to the system, where it says.
++#[derive(Debug, Copy, Clone, Default, Eq, PartialEq)]
++pub struct Shown {
++    /// When the graphics card was done with it: the display shows it at its next beat at the earliest.
++    pub done: Option<Instant>,
++    /// When the display showed it.
++    pub shown: Option<Instant>,
++}
++
++/// When a display shows a frame, and how often it does.
++#[derive(Debug, Copy, Clone, Eq, PartialEq)]
++pub struct DisplayTime {
++    /// When one of its frames shows.
++    pub at: Instant,
++    /// How long it shows each.
++    pub every: Duration,
++}
++
++impl DisplayTime {
++    /// The display's first frame that one begun at `now` can still be shown in: a tick that has come late, or a frame drawn
++    /// between two of them, is shown in the display's own time all the same. What begins in the last eighth of one is for
++    /// the next.
++    pub fn after(self, now: Instant) -> Self {
++        let every = self.every.max(Duration::from_micros(500));
++        let earliest = now + every / 8;
++        let at = match earliest.checked_duration_since(self.at) {
++            Some(late) => {
++                let frames = late.as_nanos() / every.as_nanos() + 1;
++                self.at + Duration::from_nanos((every.as_nanos() * frames) as u64)
++            }
++            None => self.at,
++        };
++        Self { at, every }
++    }
+ }
+ 
+ /// Preserves the first platform frame request time across coalesced notifications.
+@@ -1416,6 +1454,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+         None
+     }
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
++    /// Keeps when the display showed each frame drawn from now on, or no longer does, where the system says.
++    fn watch_shown(&self, _watched: bool) {}
++    /// What came of the frames drawn since they were last taken, in the order they were drawn.
++    fn take_shown(&self) -> Vec<Shown> {
++        Vec::new()
++    }
+     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
+     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
+     /// Registers the callback invoked when [`Self::visibility`] changes. Only
+@@ -4303,6 +4347,22 @@ mod tests {
+     use super::*;
+     use gpui_util::collections::FxHashSet;
+ 
++    #[test]
++    fn a_late_frame_shows_in_the_displays_own_time() {
++        let every = Duration::from_micros(8_333);
++        let at = Instant::now();
++        let shows = DisplayTime { at, every };
++        let before = |by: u64| at - Duration::from_micros(by);
++        assert_eq!(shows.after(before(8_000)).at, at, "as the tick said");
++        assert_eq!(shows.after(before(2_000)).at, at, "begun late, and in time");
++        assert_eq!(shows.after(before(500)).at, at + every, "too late for it");
++        assert_eq!(shows.after(at).at, at + every);
++        let long_after = at + Duration::from_millis(500);
++        let next = shows.after(long_after).at;
++        assert!(next > long_after && next <= long_after + every * 2);
++        assert_eq!((next - at).as_nanos() % every.as_nanos(), 0);
++    }
++
+     #[test]
+     fn test_refresh_interval_from_hz() {
+         assert_eq!(
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index c80f962..89edbc6 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -12,22 +12,22 @@ use crate::{
+     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
+     BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
+     CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+-    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+-    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
+-    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
+-    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+-    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
+-    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
+-    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
+-    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
+-    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+-    ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
+-    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
+-    SystemWindowTabController, TabPlace, TabStopMap, Task, TextInputConfiguration,
+-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+-    WindowTextSystem, WindowVisibility, point,
++    DispatchTree, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId, EventEmitter,
++    FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler,
++    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
++    KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers,
++    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
++    PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
++    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
++    PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
++    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, RoundedClip, Rounding,
++    SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
++    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
++    SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabPlace, TabStopMap,
++    Task, TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
++    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
++    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
++    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
+     prelude::*,
+     px, rems,
+     scene::{Fade, Ink},
+@@ -1844,6 +1844,14 @@ pub struct Window {
+     presented: usize,
+     /// Who hears how long each frame and each press took ([`Window::on_took`]).
+     took: Option<Rc<dyn Fn(Took)>>,
++    /// How long the last frame took to hand over.
++    present_took: Duration,
++    /// Who hears what each frame it hands to the system is of ([`Window::on_shown`]).
++    shows: Option<Rc<dyn Fn(Showed)>>,
++    /// When the display shows the frame that is made now, or was last.
++    display_time: Rc<Cell<Option<DisplayTime>>>,
++    /// How far all that was scrolled went, as the elements heard it.
++    scrolled: Point<Pixels>,
+     /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
+     presses: SmallVec<[(Instant, &'static str, u32); 4]>,
+     /// What the last press was on, by its role.
+@@ -1901,6 +1909,27 @@ pub struct Window {
+     pub(crate) a11y: A11y,
+ }
+ 
++/// A frame handed to the system, as [`Window::on_shown`] hears it.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Showed {
++    /// Which it is of all it handed over ([`Window::frames_presented`]).
++    pub frame: usize,
++    /// When it was begun.
++    pub began: Instant,
++    /// When it was handed over.
++    pub handed: Instant,
++    /// How long handing it over took, which is a wait where the display isn't done with an earlier one.
++    pub waited: Duration,
++    /// When the display was to show it, and how often it shows one, where the platform knows.
++    pub display: Option<DisplayTime>,
++    /// The time what moves was drawn at.
++    pub timed: Instant,
++    /// Whether the window was drawn for it, or the scene alone moved.
++    pub drawn: bool,
++    /// How far all that was scrolled had gone.
++    pub scrolled: Point<Pixels>,
++}
++
+ /// How long a frame or a press took, as [`Window::on_took`] hears it.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Took {
+@@ -2553,6 +2582,7 @@ impl Window {
+         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
+         let needs_present = Rc::new(Cell::new(false));
+         let present_waited = Rc::new(Cell::new(false));
++        let display_time = Rc::new(Cell::new(None));
+         let unshown = Rc::new(Cell::new(false));
+         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
+         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
+@@ -2728,6 +2758,8 @@ impl Window {
+             let scene_animation_interval = scene_animation_interval.clone();
+             let next_frame_callbacks = next_frame_callbacks.clone();
+             let input_rate_tracker = input_rate_tracker.clone();
++            let display_time = display_time.clone();
++            let mut display = None;
+             let mut deferred_force_render = false;
+             let mut frame_pacer = FramePacer::default();
+             move |request_frame_options| {
+@@ -2866,6 +2898,9 @@ impl Window {
+                 }
+ 
+                 let frame_began = Instant::now();
++                // Known by an earlier tick where this frame came by none of its own.
++                display = request_frame_options.shows.or(display);
++                display_time.set(display.map(|display: DisplayTime| display.after(frame_began)));
+                 // What it asked for as it was drawn is for the frame after it.
+                 let shows_it = unshown.take() && needs_present.get() && !force_render;
+                 let pending_next_frame_callbacks = match shows_it {
+@@ -2908,11 +2943,13 @@ impl Window {
+                                     // atlas tile references after a GPU device recovery.
+                                     window.refresh_whole();
+                                 }
++                                let timed = cx.background_executor().now();
+                                 let arena_clear_needed = window.draw(cx);
+                                 window.advance_scene_animations(cx);
+                                 window.present();
+                                 arena_clear_needed.clear(cx);
+                                 window.frame_took(frame_began);
++                                window.frame_showed(frame_began, timed, true);
+                             })
+                             .with_context(|| {
+                                 format!(
+@@ -2925,8 +2962,13 @@ impl Window {
+                 } else if needs_present {
+                     handle
+                         .update(&mut cx, |_, window, cx| {
++                            let moves = window.scene_animation_interval.get().is_some();
+                             window.advance_scene_animations(cx);
++                            let timed = cx.background_executor().now();
+                             window.present();
++                            if moves {
++                                window.frame_showed(frame_began, timed, false);
++                            }
+                         })
+                         .with_context(|| {
+                             format!("presenting frame for window {:?}", handle.window_id())
+@@ -3358,6 +3400,10 @@ impl Window {
+             held: Default::default(),
+             presented: 0,
+             took: None,
++            present_took: Duration::ZERO,
++            shows: None,
++            display_time,
++            scrolled: Point::default(),
+             presses: SmallVec::new(),
+             pressed_on: None,
+             pressed: 0,
+@@ -4188,6 +4234,39 @@ impl Window {
+         self.took = Some(Rc::new(hears));
+     }
+ 
++    /// Has `hears` told of each frame as it is handed to the system, whether the window was drawn for it or the scene
++    /// alone moved. One shown again with nothing changed isn't told of.
++    pub fn on_shown(&mut self, hears: impl Fn(Showed) + 'static) {
++        self.shows = Some(Rc::new(hears));
++    }
++
++    /// Keeps when the display showed each frame handed over from now on ([`Self::take_shown`]), or no longer does.
++    pub fn watch_shown(&self, watched: bool) {
++        self.platform_window.watch_shown(watched);
++    }
++
++    /// What came of the frames handed over since they were last taken, those shown again among them, in order; nothing at
++    /// all where the system doesn't say.
++    pub fn take_shown(&self) -> Vec<crate::Shown> {
++        self.platform_window.take_shown()
++    }
++
++    /// Tells of a frame that was handed over just now.
++    fn frame_showed(&self, began: Instant, timed: Instant, drawn: bool) {
++        if let Some(shows) = &self.shows {
++            shows(Showed {
++                frame: self.presented,
++                began,
++                handed: Instant::now(),
++                waited: self.present_took,
++                display: self.display_time.get(),
++                timed,
++                drawn,
++                scrolled: self.scrolled,
++            });
++        }
++    }
++
+     /// A frame was drawn and handed to the system.
+     fn frame_took(&self, began: Instant) {
+         if let Some(took) = &self.took {
+@@ -5562,7 +5641,8 @@ impl Window {
+         let present_start = Instant::now();
+         let asked = Instant::now();
+         self.platform_window.draw(&self.rendered_frame.scene);
+-        self.present_waited.set(asked.elapsed() >= PRESENT_WAITED);
++        self.present_took = asked.elapsed();
++        self.present_waited.set(self.present_took >= PRESENT_WAITED);
+         self.presses_took();
+         #[cfg(feature = "profiler")]
+         self.window_profiler.record_present(
+@@ -9056,6 +9136,7 @@ impl Window {
+             PlatformInput::Scroll(scroll_wheel) => {
+                 self.mouse_position = scroll_wheel.position;
+                 self.modifiers = scroll_wheel.modifiers;
++                self.scrolled += scroll_wheel.delta.pixel_delta(px(20.));
+                 PlatformInput::Scroll(scroll_wheel)
+             }
+             PlatformInput::Pinch(pinch) => {
+@@ -13279,6 +13360,62 @@ mod tests {
+     /// rely on the frame waker firing whenever frame demand arises; a demand
+     /// source that skips the waker shows up there as a window that silently
+     /// stops repainting until unrelated activity wakes it.
++    /// What hears of the frames handed over is told when the display shows each, in its own time however late its tick came,
++    /// and not of one shown again.
++    #[gpui::test]
++    fn a_window_tells_of_each_frame_and_when_it_shows(cx: &mut TestAppContext) {
++        use crate::DisplayTime;
++        use gpui_scheduler::Instant;
++
++        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
++        let window = cx.add_window(|_, _| EmptyView);
++        let platform_window = cx.test_window(window.into());
++        platform_window.simulate_active_status_change(true);
++        platform_window.simulate_frame_request(RequestFrameOptions::default());
++        let heard = Rc::new(RefCell::new(Vec::new()));
++        window
++            .update(cx, |_, window, _| {
++                let heard = heard.clone();
++                window.on_shown(move |showed| heard.borrow_mut().push(showed));
++            })
++            .unwrap();
++        let every = Duration::from_millis(100);
++        let shows = DisplayTime {
++            at: Instant::now() - Duration::from_millis(40),
++            every,
++        };
++        let asked = RequestFrameOptions {
++            shows: Some(shows),
++            require_presentation: true,
++            ..Default::default()
++        };
++        platform_window.simulate_frame_request(asked);
++        assert!(heard.borrow().is_empty(), "nothing is new in it");
++        window
++            .update(cx, |_, window, _| window.refresh_whole())
++            .unwrap();
++        platform_window.simulate_frame_request(asked);
++        let heard = heard.borrow();
++        let [showed] = heard.as_slice() else {
++            panic!("one frame was drawn, not {}", heard.len());
++        };
++        let display = showed.display.expect("the platform said when");
++        assert!(showed.drawn && display.every == every);
++        assert!(display.at > showed.began, "it is still to show");
++        let since = display.at - shows.at;
++        assert_eq!(
++            since.as_nanos() % every.as_nanos(),
++            0,
++            "in the display's time"
++        );
++        assert_eq!(
++            window
++                .update(cx, |_, window, _| window.frames_presented())
++                .unwrap(),
++            showed.frame
++        );
++    }
++
+     #[gpui::test]
+     fn a_display_that_has_all_it_can_show_is_not_waited_for_again(cx: &mut TestAppContext) {
+         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+diff --git a/gpui_platform_apple/Cargo.toml b/gpui_platform_apple/Cargo.toml
+index 80d1103..58e4d7d 100644
+--- a/gpui_platform_apple/Cargo.toml
++++ b/gpui_platform_apple/Cargo.toml
+@@ -240,6 +240,7 @@ default-features = false
+ version = "=0.3.2"
+ features = [
+     "std",
++    "CABase",
+     "CALayer",
+     "CAMetalLayer",
+     "objc2-metal",
+diff --git a/gpui_platform_apple/src/display_link.rs b/gpui_platform_apple/src/display_link.rs
+index f830b20..bdb2800 100644
+--- a/gpui_platform_apple/src/display_link.rs
++++ b/gpui_platform_apple/src/display_link.rs
+@@ -1,4 +1,5 @@
+ use crate::dispatcher::{MainQueue, main_queue};
++use gpui::DisplayTime;
+ use objc2::{
+     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+     rc::Retained,
+@@ -6,11 +7,44 @@ use objc2::{
+     sel,
+ };
+ use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
++use objc2_quartz_core::CACurrentMediaTime;
+ pub use objc2_quartz_core::CADisplayLink;
+-use std::cell::{Cell, RefCell};
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++    time::{Duration, Instant},
++};
++
++/// An instant of Core Animation's clock on Rust's own: both count the machine's uptime, from another start.
++pub fn instant_of(media_time: f64) -> Option<Instant> {
++    let (now, media_now) = (Instant::now(), CACurrentMediaTime());
++    let ahead = media_time - media_now;
++    let far = Duration::try_from_secs_f64(ahead.abs()).ok()?;
++    match ahead >= 0. {
++        true => now.checked_add(far),
++        false => now.checked_sub(far),
++    }
++}
++
++/// When what is drawn at this tick shows, as the link says it.
++fn display_time_of(link: &CADisplayLink) -> Option<DisplayTime> {
++    let (last, target) = (link.timestamp(), link.targetTimestamp());
++    // A display whose rate varies says how long it shows this frame by the two; one that says nothing of it, its own.
++    let every = if target > last {
++        target - last
++    } else {
++        link.duration()
++    };
++    Some(DisplayTime {
++        at: instant_of(target)?,
++        every: Duration::try_from_secs_f64(every)
++            .ok()
++            .filter(|every| !every.is_zero())?,
++    })
++}
+ 
+ struct DisplayLinkTargetIvars {
+-    callback: Box<dyn Fn()>,
++    callback: Box<dyn Fn(&CADisplayLink)>,
+ }
+ 
+ define_class!(
+@@ -24,17 +58,20 @@ define_class!(
+ 
+     impl DisplayLinkTarget {
+         #[unsafe(method(displayLinkFired:))]
+-        fn display_link_fired(&self, _link: &CADisplayLink) {
++        fn display_link_fired(&self, link: &CADisplayLink) {
+             // The callback may drop its `DisplayLink`, which calls `invalidate`
+             // and releases the link's strong reference to `self`.
+             let target = self.retain();
+-            (target.ivars().callback)();
++            (target.ivars().callback)(link);
+         }
+     }
+ );
+ 
+ impl DisplayLinkTarget {
+-    fn new(main_thread: MainThreadMarker, callback: impl Fn() + 'static) -> Retained<Self> {
++    fn new(
++        main_thread: MainThreadMarker,
++        callback: impl Fn(&CADisplayLink) + 'static,
++    ) -> Retained<Self> {
+         let this = Self::alloc(main_thread).set_ivars(DisplayLinkTargetIvars {
+             callback: Box::new(callback),
+         });
+@@ -62,7 +99,7 @@ impl DisplayLink {
+     pub fn new(
+         main_thread: MainThreadMarker,
+         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
+-        callback: impl Fn() + 'static,
++        callback: impl Fn(&CADisplayLink) + 'static,
+     ) -> Self {
+         Self::build(main_thread, false, create, callback)
+     }
+@@ -72,7 +109,7 @@ impl DisplayLink {
+     pub fn new_paused(
+         main_thread: MainThreadMarker,
+         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
+-        callback: impl Fn() + 'static,
++        callback: impl Fn(&CADisplayLink) + 'static,
+     ) -> Self {
+         Self::build(main_thread, true, create, callback)
+     }
+@@ -81,7 +118,7 @@ impl DisplayLink {
+         main_thread: MainThreadMarker,
+         paused: bool,
+         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
+-        callback: impl Fn() + 'static,
++        callback: impl Fn(&CADisplayLink) + 'static,
+     ) -> Self {
+         let target = DisplayLinkTarget::new(main_thread, callback);
+         let link = Self::attach(&target, paused, create);
+@@ -119,7 +156,10 @@ impl DisplayLink {
+ 
+     /// Starts delivering vsync ticks for the main display on iOS/iPadOS.
+     #[cfg(target_os = "ios")]
+-    pub fn for_main_display(main_thread: MainThreadMarker, callback: impl Fn() + 'static) -> Self {
++    pub fn for_main_display(
++        main_thread: MainThreadMarker,
++        callback: impl Fn(&CADisplayLink) + 'static,
++    ) -> Self {
+         Self::new(
+             main_thread,
+             |target, selector| {
+@@ -241,6 +281,8 @@ pub struct DisplayLinkFrames {
+     link: RefCell<DisplayLink>,
+     demand: FrameDemand,
+     turns: FrameTurns,
++    /// When the display shows what was asked for by the last tick.
++    shows: Rc<Cell<Option<DisplayTime>>>,
+ }
+ 
+ impl DisplayLinkFrames {
+@@ -249,13 +291,25 @@ impl DisplayLinkFrames {
+         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
+         callback: impl Fn() + 'static,
+     ) -> Self {
++        let shows = Rc::new(Cell::new(None));
++        let ticked = shows.clone();
++        let tick = move |link: &CADisplayLink| {
++            ticked.set(display_time_of(link));
++            callback();
++        };
+         Self {
+-            link: RefCell::new(DisplayLink::new_paused(main_thread, create, callback)),
++            link: RefCell::new(DisplayLink::new_paused(main_thread, create, tick)),
+             demand: FrameDemand::default(),
+             turns: FrameTurns::default(),
++            shows,
+         }
+     }
+ 
++    /// When the display shows its frames, by its last tick.
++    pub fn shows(&self) -> Option<DisplayTime> {
++        self.shows.get()
++    }
++
+     /// Whether this tick's frame is to be drawn at the end of the main queue, since what waits there had no turn since
+     /// the last one. The caller puts it there, and asks [`Self::take_handed`] once it comes up.
+     pub fn hands_over(&self) -> bool {
+diff --git a/gpui_platform_apple/src/metal_renderer.rs b/gpui_platform_apple/src/metal_renderer.rs
+index 1b60a8a..9d1f55b 100644
+--- a/gpui_platform_apple/src/metal_renderer.rs
++++ b/gpui_platform_apple/src/metal_renderer.rs
+@@ -42,7 +42,7 @@ use objc2_metal::{
+     target_os = "macos"
+ ))]
+ use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
+-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
++use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable, CAMetalLayer};
+ use parking_lot::Mutex;
+ 
+ #[cfg(feature = "bench-support")]
+@@ -128,12 +128,49 @@ impl InstanceBufferPool {
+     }
+ }
+ 
++/// What came of a frame, on Core Animation's clock.
++#[derive(Clone, Copy, Default)]
++pub struct FrameShown {
++    /// When the graphics card was done with it.
++    pub done: Option<f64>,
++    /// When the display showed it, which some never say: a virtual machine's card says nothing of it.
++    pub shown: Option<f64>,
++}
++
++/// What came of each frame drawn, those not taken yet.
++#[derive(Default)]
++struct Shown {
++    /// How many were taken before the first of `frames`.
++    taken: usize,
++    frames: Vec<FrameShown>,
++}
++
++impl Shown {
++    /// Another frame is drawn: which it is.
++    fn drawn(&mut self) -> usize {
++        self.frames.push(FrameShown::default());
++        self.taken + self.frames.len() - 1
++    }
++
++    /// What is known of one, where it wasn't taken yet.
++    fn known(&mut self, index: usize) -> Option<&mut FrameShown> {
++        self.frames.get_mut(index.checked_sub(self.taken)?)
++    }
++
++    fn take(&mut self) -> Vec<FrameShown> {
++        self.taken += self.frames.len();
++        std::mem::take(&mut self.frames)
++    }
++}
++
+ pub struct MetalRenderer {
+     device: Retained<ProtocolObject<dyn MTLDevice>>,
+     layer: Option<Retained<CAMetalLayer>>,
+     is_apple_gpu: bool,
+     is_unified_memory: bool,
+     presents_with_transaction: bool,
++    /// When the display showed each frame drawn, where something asks ([`Self::watch_shown`]).
++    shown: Option<Arc<Mutex<Shown>>>,
+     /// For headless rendering, tracks whether output should be opaque
+     opaque: bool,
+     /// Whether the last scene drawn to the layer let native views show through it.
+@@ -405,6 +442,7 @@ impl MetalRenderer {
+             device,
+             layer,
+             presents_with_transaction: false,
++            shown: None,
+             is_apple_gpu,
+             is_unified_memory,
+             opaque,
+@@ -475,7 +513,24 @@ impl MetalRenderer {
+         // nothing to do
+     }
+ 
++    /// Keeps when the display showed each frame drawn from now on, or no longer does.
++    pub fn watch_shown(&mut self, watched: bool) {
++        self.shown = watched.then(Default::default);
++    }
++
++    /// What came of the frames drawn since this was last asked, in the order they were drawn.
++    pub fn take_shown(&self) -> Vec<FrameShown> {
++        self.shown
++            .as_ref()
++            .map_or_else(Vec::new, |shown| shown.lock().take())
++    }
++
+     pub fn draw(&mut self, scene: &Scene) {
++        // Said for every frame asked for, so the ones told of are found by their count.
++        let shown = self.shown.clone().map(|shown| {
++            let index = shown.lock().drawn();
++            (shown, index)
++        });
+         let layer = match &self.layer {
+             Some(l) => l.clone(),
+             None => {
+@@ -522,6 +577,30 @@ impl MetalRenderer {
+             }
+         };
+ 
++        if let Some((shown, index)) = shown {
++            let done = shown.clone();
++            let completed = RcBlock::new(
++                move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++                    if let Some(frame) = done.lock().known(index) {
++                        frame.done = Some(CACurrentMediaTime());
++                    }
++                },
++            );
++            let presented = RcBlock::new(
++                move |drawable: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
++                    // SAFETY: Metal gives the drawable that was shown, for as long as this runs.
++                    let at = unsafe { drawable.as_ref() }.presentedTime();
++                    if let Some(frame) = shown.lock().known(index) {
++                        frame.shown = (at > 0.).then_some(at);
++                    }
++                },
++            );
++            // SAFETY: Metal copies each block, and they own what they read.
++            unsafe {
++                command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed));
++                drawable.addPresentedHandler(RcBlock::as_ptr(&presented));
++            }
++        }
+         if self.presents_with_transaction {
+             command_buffer.commit();
+             command_buffer.waitUntilScheduled();
+diff --git a/gpui_platform_linux/src/linux/wayland/window.rs b/gpui_platform_linux/src/linux/wayland/window.rs
+index b291ca4..7e14ea0 100644
+--- a/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -982,6 +982,7 @@ impl WaylandWindowStatePtr {
+             require_presentation,
+             signal_at,
+             signal_source,
++            shows: None,
+         });
+         self.update_ime_enabled();
+         drop(callbacks);
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index 29b1c2b..e7ca172 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -62,10 +62,10 @@ use crate::linux::{
+ };
+ 
+ use gpui::{
+-    AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
+-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
+-    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
+-    RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
++    AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, DisplayTime, FileDropEvent,
++    FrameRequestSource, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels,
++    PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow,
++    Point, RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
+     WindowVisibility, point, px,
+ };
+ use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
+@@ -868,6 +868,7 @@ impl X11Client {
+                         force_render: false,
+                         signal_at: PlatformFrameSignal::capture(Instant::now),
+                         signal_source: FrameRequestSource::NativeCallback,
++                        shows: None,
+                     });
+                 }
+             }
+@@ -995,6 +996,7 @@ impl X11Client {
+                 force_render: false,
+                 signal_at: PlatformFrameSignal::capture(Instant::now),
+                 signal_source: FrameRequestSource::LocalSchedule,
++                shows: None,
+             });
+         }
+         *looked = Instant::now();
+@@ -2260,6 +2262,11 @@ impl X11ClientState {
+                                 force_render: false,
+                                 signal_at: PlatformFrameSignal::capture(|| instant),
+                                 signal_source: FrameRequestSource::LocalSchedule,
++                                shows: Some(DisplayTime {
++                                    // The timer runs with the display: what it asks for shows as it next comes due.
++                                    at: instant + refresh_rate,
++                                    every: refresh_rate,
++                                }),
+                             });
+                         }
+                         xcb_connection
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 9674f89..697c343 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -2311,6 +2311,25 @@ impl PlatformWindow for MacWindow {
+         self.0.as_ref().lock().toggle_tab_bar_callback = Some(callback);
+     }
+ 
++    fn watch_shown(&self, watched: bool) {
++        self.0.lock().renderer.watch_shown(watched);
++    }
++
++    fn take_shown(&self) -> Vec<gpui::Shown> {
++        let shown = self.0.lock().renderer.take_shown();
++        shown
++            .into_iter()
++            .map(|frame| gpui::Shown {
++                done: frame
++                    .done
++                    .and_then(gpui_platform_apple::display_link::instant_of),
++                shown: frame
++                    .shown
++                    .and_then(gpui_platform_apple::display_link::instant_of),
++            })
++            .collect()
++    }
++
+     fn draw(&self, scene: &gpui::Scene) {
+         if let Some(view_link) = &self.2 {
+             view_link.did_present();
+@@ -3952,6 +3971,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+     callback(RequestFrameOptions {
+         signal_at,
+         signal_source: FrameRequestSource::NativeCallback,
++        shows: frames.shows(),
+         ..Default::default()
+     });
+     window_state.lock().request_frame_callback = Some(callback);
+@@ -3981,6 +4001,7 @@ fn draw_after_input(this: &AnyObject) {
+     callback(RequestFrameOptions {
+         signal_at,
+         signal_source: FrameRequestSource::LocalSchedule,
++        shows: view_link.shows(),
+         ..Default::default()
+     });
+     window_state.lock().request_frame_callback = Some(callback);
+diff --git a/gpui_platform_windows/src/events.rs b/gpui_platform_windows/src/events.rs
+index 9bc1b5c..e68fd99 100644
+--- a/gpui_platform_windows/src/events.rs
++++ b/gpui_platform_windows/src/events.rs
+@@ -1416,6 +1416,7 @@ impl WindowsWindowInner {
+             force_render,
+             signal_at,
+             signal_source,
++            shows: crate::vsync::display_time(),
+         });
+ 
+         self.state.callbacks.request_frame.set(Some(request_frame));
+diff --git a/gpui_platform_windows/src/vsync.rs b/gpui_platform_windows/src/vsync.rs
+index 5121c41..a22927d 100644
+--- a/gpui_platform_windows/src/vsync.rs
++++ b/gpui_platform_windows/src/vsync.rs
+@@ -4,12 +4,12 @@ use std::{
+ };
+ 
+ use anyhow::{Context, Result};
+-use gpui::FrameRequestSource;
++use gpui::{DisplayTime, FrameRequestSource};
+ use gpui_util::ResultExt;
+ use windows::Win32::{
+     Foundation::HWND,
+     Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
+-    System::Performance::QueryPerformanceFrequency,
++    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+ };
+ 
+ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
+@@ -78,6 +78,35 @@ fn get_dwm_interval() -> Result<Duration> {
+     }
+ }
+ 
++/// When the compositor shows what it is given next, by its last vertical blank.
++pub(crate) fn display_time() -> Option<DisplayTime> {
++    let mut timing = DWM_TIMING_INFO {
++        cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
++        ..Default::default()
++    };
++    let mut counted = 0;
++    // SAFETY: both write where they are told to, and the first is told how much there is.
++    unsafe {
++        DwmGetCompositionTimingInfo(HWND::default(), &mut timing).ok()?;
++        QueryPerformanceCounter(&mut counted).ok()?;
++    }
++    let now = Instant::now();
++    let every = retrieve_duration(timing.qpcRefreshPeriod, *QPC_TICKS_PER_SECOND);
++    let since = u64::try_from(counted).ok()?.checked_sub(timing.qpcVBlank)?;
++    let since = Duration::from_secs_f64(since as f64 / *QPC_TICKS_PER_SECOND as f64);
++    // A display that sleeps has none.
++    if every < VSYNC_INTERVAL_THRESHOLD || since > Duration::from_secs(1) {
++        return None;
++    }
++    Some(
++        DisplayTime {
++            at: now.checked_sub(since)?,
++            every,
++        }
++        .after(now),
++    )
++}
++
+ #[inline]
+ fn retrieve_duration(counts: u64, ticks_per_second: u64) -> Duration {
+     let ticks_per_microsecond = ticks_per_second / 1_000_000;

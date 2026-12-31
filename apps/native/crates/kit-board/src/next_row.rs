@@ -4,7 +4,7 @@
 //! line into Start while the row is pointed at or has focus; one that hasn't begun, into Hold beside it; and a menu of
 //! what else it can do sits at the line's end, out of sight until then too.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -16,7 +16,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -141,6 +141,9 @@ fn glyph(wait: Wait) -> IconName {
     }
 }
 
+/// A reason higher than this takes two lines.
+const ONE_LINE: f32 = 26.;
+
 /// One of the line's own buttons, Start or Hold, over the row's press.
 fn press(
     id: ElementId,
@@ -216,6 +219,20 @@ impl RenderOnce for NextRow {
                 .child(title),
         };
         let rests = self.on_start.is_some() || self.on_hold.is_some();
+        // As high as its reason was at rest, pointed at too: one of two lines gave way to a button of one, and the row went out
+        // from under a pointer at its foot, came back under it, and so on in every frame.
+        let rest = window.use_keyed_state((id.clone(), "rest"), cx, |_, _| Rc::new(Cell::new(0.)));
+        let rest: Rc<Cell<f32>> = rest.read(cx).clone();
+        let wraps = rest.get() > ONE_LINE;
+        let measured = {
+            let rest = rest.clone();
+            canvas(
+                move |bounds, _, _| rest.set(f32::from(bounds.size.height)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
         let line = el(
             &STYLES,
             if props.wait == Wait::You {
@@ -233,27 +250,43 @@ impl RenderOnce for NextRow {
                         .tag("svg")
                         .styling(Icon::new(glyph(props.wait)).size(GLYPH)),
                 )
-                .child(el(&STYLES, "words").tag("span").text(props.reason)),
+                .child(el(&STYLES, "words").tag("span").text(props.reason))
+                .when(rests, |reason| reason.element(measured)),
         )
+        // Shown as the button is, which is where the reason's first line was.
+        .when(rests && wraps, |line| {
+            let strut = el(&STYLES, "start").tag("span").attr("aria-hidden", "true");
+            let strut = strut.style("visibility", "hidden").style("width", "0px");
+            let strut = strut
+                .style("padding", "0px")
+                .style("margin", "0px -6px 0px 0px");
+            line.child(strut.style("height", format!("{}px", rest.get())))
+        })
         .when_some(self.on_start, |line, on| {
-            line.child(press(
-                (id.clone(), "start").into(),
-                IconName::Play,
-                (self.start_words.clone()).unwrap_or_else(|| text.start.into()),
-                on,
-                window,
-                cx,
-            ))
+            line.child(
+                press(
+                    (id.clone(), "start").into(),
+                    IconName::Play,
+                    (self.start_words.clone()).unwrap_or_else(|| text.start.into()),
+                    on,
+                    window,
+                    cx,
+                )
+                .when(wraps, |press| press.style("align-self", "flex-start")),
+            )
         })
         .when_some(self.on_hold, |line, on| {
-            line.child(press(
-                (id.clone(), "hold").into(),
-                IconName::Hold,
-                text.hold.into(),
-                on,
-                window,
-                cx,
-            ))
+            line.child(
+                press(
+                    (id.clone(), "hold").into(),
+                    IconName::Hold,
+                    text.hold.into(),
+                    on,
+                    window,
+                    cx,
+                )
+                .when(wraps, |press| press.style("align-self", "flex-start")),
+            )
         })
         .when_some(self.menu, |line, menu| {
             // Shown as the row is hovered or has the focus: a part that moves, named as the web's capture names it.
@@ -261,6 +294,7 @@ impl RenderOnce for NextRow {
                 el(&STYLES, "menu")
                     .tag("span")
                     .id((id.clone(), "menu"))
+                    .when(wraps, |menu| menu.style("align-self", "flex-start"))
                     // The menu's press is its own, not the row's, which would open the task under it.
                     .on(div()
                         .id((id.clone(), "menu"))
@@ -320,5 +354,50 @@ mod tests {
         assert_eq!(opened.get(), 0);
         press("Fix a typo");
         assert_eq!(opened.get(), 1);
+    }
+
+    /// The pointer rests where a row ends whose reason takes two lines: the row stays as high as its button takes the
+    /// reason's place, so it is under the pointer still, and the window comes to rest.
+    #[test]
+    fn it_keeps_its_height_as_it_is_pointed_at() {
+        use gpui_kit::{Modifiers, ParentElement as _, Styled as _, div, point, px};
+        let drawn = Rc::new(Cell::new(0));
+        let mut app = app();
+        let counts = drawn.clone();
+        let cx = open(&mut app, move |_, _| {
+            counts.set(counts.get() + 1);
+            assert!(counts.get() < 200, "it never comes to rest");
+            let props = NextRowProps {
+                place: 1,
+                task: "".into(),
+                kind: None,
+                continues: None,
+                title: "Fix a typo".into(),
+                wait: Wait::You,
+                reason: "Held. Starts when you say".into(),
+                current: false,
+            };
+            let row = NextRow::new("row", props)
+                .on_open(|_, _| {})
+                .on_start(|_, _| {});
+            div().w(px(157.)).child(row).into_any_element()
+        });
+        let row = |cx: &mut gpui_kit::VisualTestContext| {
+            let article = |node: &althar_kit::observe::Node| node.node.role() == Role::Article;
+            nodes(cx).into_iter().find(article).expect("the row").bounds
+        };
+        let starts = |cx: &mut gpui_kit::VisualTestContext| {
+            (nodes(cx).iter())
+                .any(|node| node.node.role() == Role::Button && node.node.label() == Some("Start"))
+        };
+        let at_rest = row(cx);
+        assert!(!starts(cx));
+        let foot = point(at_rest.center().x, at_rest.bottom() - px(2.));
+        cx.simulate_mouse_move(foot, None, Modifiers::none());
+        for _ in 0..4 {
+            crate::harness::frame(cx);
+            assert!(starts(cx), "it is pointed at");
+            assert_eq!(row(cx), at_rest);
+        }
     }
 }

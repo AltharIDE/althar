@@ -4,12 +4,12 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use gpui::FrameRequestSource;
+use gpui::{DisplayTime, FrameRequestSource};
 use gpui_util::ResultExt;
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
-    System::Performance::QueryPerformanceFrequency,
+    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
 };
 
 static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
@@ -76,6 +76,35 @@ fn get_dwm_interval() -> Result<Duration> {
     } else {
         Ok(interval)
     }
+}
+
+/// When the compositor shows what it is given next, by its last vertical blank.
+pub(crate) fn display_time() -> Option<DisplayTime> {
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    let mut counted = 0;
+    // SAFETY: both write where they are told to, and the first is told how much there is.
+    unsafe {
+        DwmGetCompositionTimingInfo(HWND::default(), &mut timing).ok()?;
+        QueryPerformanceCounter(&mut counted).ok()?;
+    }
+    let now = Instant::now();
+    let every = retrieve_duration(timing.qpcRefreshPeriod, *QPC_TICKS_PER_SECOND);
+    let since = u64::try_from(counted).ok()?.checked_sub(timing.qpcVBlank)?;
+    let since = Duration::from_secs_f64(since as f64 / *QPC_TICKS_PER_SECOND as f64);
+    // A display that sleeps has none.
+    if every < VSYNC_INTERVAL_THRESHOLD || since > Duration::from_secs(1) {
+        return None;
+    }
+    Some(
+        DisplayTime {
+            at: now.checked_sub(since)?,
+            every,
+        }
+        .after(now),
+    )
 }
 
 #[inline]

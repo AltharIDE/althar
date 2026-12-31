@@ -11,7 +11,7 @@ use crate::{
     Size, TimedTransformation,
     bounds_tree::BoundsTree,
     leaving::LeavingMark,
-    looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
+    looped::{Cut, LoopMotion, Looped, PaintedLoop, SceneLoop, covered, posed},
     point, size,
 };
 use gpui_scheduler::Instant;
@@ -120,6 +120,8 @@ pub struct Scene {
     pub kept: usize,
     /// What the backdrops that lay such a copy back draw ([`BackdropKind::LayBack`]).
     pub strips: Vec<BackdropStrip>,
+    /// Those of them of a group that something fades as it is shown, and what.
+    fading_strips: Vec<(usize, LoopMotion)>,
 }
 
 /// See [`Scene::paints_through`].
@@ -130,6 +132,8 @@ pub(crate) struct PaintedThrough {
     ink: Option<Ink>,
     drained: f32,
     clip: Option<RoundedClip>,
+    /// How many loops it is in: what is painted in one is kept as that moves it.
+    loops: usize,
 }
 
 impl PaintedThrough {
@@ -138,6 +142,7 @@ impl PaintedThrough {
         self.turn == other.turn
             && self.fades == other.fades
             && self.ink == other.ink
+            && self.loops == other.loops
             && self.drained == other.drained
             && match (&self.clip, &other.clip) {
                 (Some(one), Some(other)) => {
@@ -157,6 +162,8 @@ impl PaintedThrough {
 pub(crate) struct FadedGroup {
     opacity: f32,
     fade: Option<Fade>,
+    /// What fades it once it is painted ([`Scene::start_moving`]): the loop in it, or the group where it fades as one.
+    motion: Option<LoopMotion>,
     /// What it covers, where one thing in it is over another: known once it is painted.
     overlap: Option<Bounds<ScaledPixels>>,
 }
@@ -387,6 +394,7 @@ impl Scene {
         self.again = false;
         self.kept = 0;
         self.strips.clear();
+        self.fading_strips.clear();
     }
 
     /// Whether it had to be put together again as it was finished: most often the next one has to be too.
@@ -400,15 +408,52 @@ impl Scene {
         self.loop_stack.is_empty() && self.layer_stack.is_empty() && self.turn.is_none()
     }
 
+    /// Whether what is painted now can be as opaque as something says as one: in what moves once too, which is always
+    /// somewhere on its way.
+    pub(crate) fn takes_opacity(&self) -> bool {
+        (self.loop_stack.iter()).all(|one| self.loops[*one].motion.is_once())
+            && self.layer_stack.is_empty()
+            && self.turn.is_none()
+    }
+
+    /// Starts what `painted` moves once, until [`Self::end_moving`]: it fades as one, by its pose.
+    pub(crate) fn start_moving(&mut self, painted: PaintedLoop) {
+        self.group(FadedGroup {
+            opacity: 1.,
+            fade: None,
+            motion: Some(painted.motion.clone()),
+            overlap: None,
+        });
+        self.start_loop(painted);
+    }
+
+    /// Ends it, and whether the scene can move all of it.
+    pub(crate) fn end_moving(&mut self) -> bool {
+        let moves = self.end_loop();
+        self.end_group();
+        moves
+    }
+
+    /// What moves once in what was painted, and isn't over.
+    pub(crate) fn moving_once(&self) -> impl Iterator<Item = &LoopMotion> {
+        (self.loops.iter())
+            .map(|one| &one.motion)
+            .filter(|motion| motion.goes())
+    }
+
     /// Starts what fades as one, until [`Self::end_group`]: where nothing in it is over another, each thing is drawn as
     /// opaque as it is there. Else what is under it is kept, it is drawn whole, and what was under it is laid back over it,
     /// as opaque as it isn't; where that is one colour, by that colour, and nothing is kept.
     pub(crate) fn start_group(&mut self, opacity: f32, fade: Option<Fade>) {
-        let faded = FadedGroup {
+        self.group(FadedGroup {
             opacity,
             fade,
+            motion: None,
             overlap: None,
-        };
+        });
+    }
+
+    fn group(&mut self, faded: FadedGroup) {
         self.groups.push(Group {
             faded: faded.clone(),
             at: self.paint_operations.len(),
@@ -422,7 +467,12 @@ impl Scene {
         let Some(group) = self.groups.pop() else {
             return;
         };
-        let overlap = self.overlap_since(group.at);
+        let (covered, overlaps) = self.covered_since(group.at);
+        // What the scene can't move once stands as it rests: the group alone fades it.
+        let moves = group.faded.motion.is_none()
+            || !(self.paint_operations[group.at..].iter())
+                .any(|operation| matches!(operation, PaintOperation::EndLoop { moves: false }));
+        let overlap = covered.filter(|_| overlaps || !moves);
         if let Some(PaintOperation::StartGroup(faded)) = self.paint_operations.get_mut(group.at) {
             faded.overlap = overlap;
         }
@@ -430,9 +480,9 @@ impl Scene {
         self.paint_operations.push(PaintOperation::EndGroup);
     }
 
-    /// What was painted since the operation `at` covers, where one thing of it is over another. Glyphs side by side,
+    /// What was painted since the operation `at` covers, and whether one thing of it is over another. Glyphs side by side,
     /// which overlap by a hair, aren't.
-    fn overlap_since(&self, at: usize) -> Option<Bounds<ScaledPixels>> {
+    fn covered_since(&self, at: usize) -> (Option<Bounds<ScaledPixels>>, bool) {
         /// Past so many boxes, one is taken to be over another.
         const MANY: usize = 128;
         let mut boxes: Vec<Bounds<ScaledPixels>> = Vec::new();
@@ -458,7 +508,7 @@ impl Scene {
             };
             // It shows through all that is drawn before it.
             if kind == PrimitiveKind::NativeView {
-                return None;
+                return (None, false);
             }
             covered_by_all = Some(covered_by_all.map_or(bounds, |all| all.union(&bounds)));
             if overlaps {
@@ -481,13 +531,15 @@ impl Scene {
                 false => boxes.push(bounds),
             }
         }
-        covered_by_all.filter(|_| overlaps)
+        (covered_by_all, overlaps)
     }
 
     /// Starts a group as the scene is put together again.
     fn regroup(&mut self, faded: &FadedGroup) {
         let under = faded.overlap.map(|bounds| {
-            if let Some(colour) = self.flat_under(outset_to_pixels(bounds)) {
+            if faded.motion.is_none()
+                && let Some(colour) = self.flat_under(outset_to_pixels(bounds))
+            {
                 return Under::Flat(colour);
             }
             let kept = self.kept as u32;
@@ -510,6 +562,14 @@ impl Scene {
             return;
         };
         let bounds = outset_to_pixels(bounds);
+        if let (Some(motion), Under::Copy(group)) = (&faded.motion, under) {
+            let from = self.strips.len();
+            let opacity = 1. - motion.shown().opacity;
+            self.strips.push(BackdropStrip { bounds, opacity });
+            self.fading_strips.push((from, motion.clone()));
+            let (from, to) = (from as u32, from as u32 + 1);
+            return self.insert_backdrop(BackdropKind::LayBack { group, from, to }, bounds);
+        }
         let strips = match &faded.fade {
             None => vec![(bounds, faded.opacity)],
             Some(fade) => fade.all_strips(bounds, Fade::STEP),
@@ -602,6 +662,13 @@ impl Scene {
             _ => return false,
         };
         if bounds.is_empty() {
+            // Out of sight where it is, what a loop moves can come into it with that.
+            if let PaintOperation::Looped(looped) = &operation {
+                let place = &self.loops[self.loops[looped.within].root].place;
+                if place.loose != place.mask {
+                    self.paint_operations.push(operation);
+                }
+            }
             return false;
         }
         if self.put_together_once {
@@ -719,7 +786,8 @@ impl Scene {
         sprite.animation = sprite.animation.with(self.animations.len() as u32);
         let opacity = self.fading().map_or(1., |(opacity, _)| opacity);
         animation.base_color = sprite.color.opacity(opacity);
-        if self.try_insert_primitive(sprite.into()) {
+        // Out of sight where it is painted, it can come into it ([`Self::cut`]).
+        if self.try_insert_primitive(sprite.into()) || self.cut.is_some() {
             self.animations.push(animation);
         }
     }
@@ -728,7 +796,8 @@ impl Scene {
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
     pub(crate) fn animation_frame_interval(&self, now: Instant) -> Option<Duration> {
-        let sprites = self.animations.iter().map(|animation| {
+        let shown = |animation: &&SpriteAnimation| animation.sprite_index != usize::MAX;
+        let sprites = self.animations.iter().filter(shown).map(|animation| {
             animation
                 .transformation
                 .min_frame_interval()
@@ -736,7 +805,7 @@ impl Scene {
         });
         let loops = (self.loops.iter())
             .filter(|one| one.painted > 0 && self.loops[one.root].moves)
-            .map(|one| one.motion.rests(now));
+            .filter_map(|one| one.motion.rests(now));
         sprites.chain(loops).min()
     }
 
@@ -750,7 +819,11 @@ impl Scene {
         self.paint_operations
             .push(PaintOperation::StartLoop(painted.clone()));
         let index = self.loops.len();
+        let as_one = (self.groups.last()).is_some_and(|group| {
+            group.faded.overlap.is_some() && group.faded.motion.as_ref() == Some(&painted.motion)
+        });
         self.loops.push(SceneLoop {
+            as_one,
             motion: painted.motion.clone(),
             place: painted,
             parent: self.loop_stack.last().copied(),
@@ -798,6 +871,9 @@ impl Scene {
                 *order(&mut one) = *order(place);
                 *place = one;
             }
+        }
+        for (at, motion) in &self.fading_strips {
+            self.strips[*at].opacity = 1. - motion.at(now).opacity;
         }
         if self.looped.is_empty() {
             return;
@@ -873,10 +949,13 @@ impl Scene {
             | PaintOperation::EndLoop { .. }
             | PaintOperation::StartLeaving
             | PaintOperation::EndLeaving(_) => None,
+            PaintOperation::StartGroup(faded) => Some(PaintOperation::StartGroup(FadedGroup {
+                motion: None,
+                ..faded.clone()
+            })),
             PaintOperation::StartLayer
             | PaintOperation::EndLayer
             | PaintOperation::Stack(_)
-            | PaintOperation::StartGroup(_)
             | PaintOperation::EndGroup => Some(operation.clone()),
         });
         Scene {
@@ -897,6 +976,13 @@ impl Scene {
         self.replay_operations(0..still.len(), still);
         self.turn = around;
         self.end_group();
+    }
+
+    /// Paints `still` as one, moved and faded by `painted` from then on: whether the scene can.
+    pub(crate) fn move_still(&mut self, still: &Scene, painted: PaintedLoop) -> bool {
+        self.start_moving(painted);
+        self.replay_operations(0..still.len(), still);
+        self.end_moving()
     }
 
     pub(crate) fn mark_stack(&mut self, mark: StackMark) {
@@ -1060,10 +1146,7 @@ impl Scene {
     /// Inserts what the loop `within` moves. What fades it is where the loops that fade is in have it, and it is cut to
     /// every strip of that it comes to.
     fn insert_in_loop(&mut self, primitive: Primitive, within: usize) -> bool {
-        let primitive = match self.cut {
-            Some(to) => primitive.within(to),
-            None => primitive,
-        };
+        // Cut to what shows of the loop where it is drawn past that ([`Self::cut`]), as that is.
         let looped = Looped {
             primitive,
             within,
@@ -1237,6 +1320,7 @@ impl Scene {
             ink: self.ink.clone(),
             drained: self.drained,
             clip: self.clip,
+            loops: self.loop_stack.len(),
         }
     }
 
@@ -1248,6 +1332,7 @@ impl Scene {
             ink: std::mem::replace(&mut self.ink, through.ink),
             drained: std::mem::replace(&mut self.drained, through.drained),
             clip: std::mem::replace(&mut self.clip, through.clip),
+            loops: self.loop_stack.len(),
         }
     }
 
@@ -1328,22 +1413,24 @@ impl Scene {
                 PaintOperation::Cut(primitive, _) => primitive,
                 PaintOperation::StartLayer
                 | PaintOperation::EndLayer
-                | PaintOperation::Stack(_) => return true,
+                | PaintOperation::Stack(_)
+                | PaintOperation::StartLoop(_)
+                | PaintOperation::Looped(_)
+                | PaintOperation::EndLoop { .. }
+                | PaintOperation::EndGroup => return true,
+                // Faded along a stretch of the window, it isn't followed.
+                PaintOperation::StartGroup(faded) => return faded.fade.is_none(),
                 _ => return false,
             };
             match primitive {
-                Primitive::MonochromeSprite(sprite) => {
-                    self.animations.get(sprite.animation.index()).is_none()
-                }
-                Primitive::Shadow(_)
+                Primitive::MonochromeSprite(_)
+                | Primitive::Shadow(_)
+                | Primitive::Path(_)
                 | Primitive::Quad(_)
                 | Primitive::Underline(_)
                 | Primitive::SubpixelSprite(_)
                 | Primitive::PolychromeSprite(_) => true,
-                Primitive::Backdrop(_)
-                | Primitive::Path(_)
-                | Primitive::Surface(_)
-                | Primitive::NativeView(_) => false,
+                Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => false,
             }
         })
     }
@@ -1359,11 +1446,55 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Cut(primitive, _) => {
-                    self.keep(PaintOperation::Cut(primitive.clone().moved(by), cut));
+                    let moved = primitive.clone().moved(by);
+                    if let Primitive::MonochromeSprite(sprite) = &moved
+                        && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
+                    {
+                        let to = |by: ScaledPixels| Pixels(by.0 / animation.scale_factor);
+                        let mut sprite = *sprite;
+                        sprite.animation = sprite.animation.with(self.animations.len() as u32);
+                        self.animations.push(SpriteAnimation {
+                            center: animation.center + by.map(to),
+                            sprite_index: usize::MAX,
+                            ..*animation
+                        });
+                        self.keep(PaintOperation::Cut(sprite.into(), cut));
+                    } else {
+                        self.keep(PaintOperation::Cut(moved, cut));
+                    }
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
                 PaintOperation::Stack(mark) => self.mark_stack(*mark),
+                PaintOperation::StartLoop(painted) => self.start_loop(painted.moved(by, cut)),
+                PaintOperation::Looped(looped) => {
+                    if let Some(within) = self.loop_stack.last() {
+                        let within = *within;
+                        let mut looped = Looped {
+                            primitive: looped.primitive.clone().moved(by),
+                            within,
+                            ..looped.clone()
+                        };
+                        for one in &mut looped.cuts {
+                            one.bounds = one.bounds + by;
+                        }
+                        if let Some(clip) = &mut looped.clip {
+                            clip.rounding.bounds = clip.rounding.bounds + by;
+                        }
+                        self.insert_looped(looped);
+                    }
+                }
+                PaintOperation::EndLoop { moves } => {
+                    if !moves {
+                        self.hold_loops();
+                    }
+                    self.end_loop();
+                }
+                PaintOperation::StartGroup(faded) => self.group(FadedGroup {
+                    overlap: None,
+                    ..faded.clone()
+                }),
+                PaintOperation::EndGroup => self.end_group(),
                 _ => debug_assert!(false, "it can't be moved"),
             }
         }
@@ -1404,7 +1535,10 @@ impl Scene {
                 }
                 PaintOperation::StartGroup(faded) => match self.regrouping {
                     true => self.regroup(faded),
-                    false => self.start_group(faded.opacity, faded.fade.clone()),
+                    false => self.group(FadedGroup {
+                        overlap: None,
+                        ..faded.clone()
+                    }),
                 },
                 PaintOperation::EndGroup => match self.regrouping {
                     true => self.end_regrouped(),
@@ -2014,7 +2148,16 @@ impl Primitive {
             Primitive::PolychromeSprite(it) => {
                 (&mut it.bounds, &mut it.content_mask, &mut it.rounding)
             }
-            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return self,
+            Primitive::Path(it) => {
+                it.tiles = Rc::new(it.tiles.moved(by));
+                it.paint.bounds.origin += by;
+                (
+                    &mut it.bounds,
+                    &mut it.paint.content_mask,
+                    &mut it.paint.rounding,
+                )
+            }
+            Primitive::Surface(_) | Primitive::NativeView(_) => return self,
         };
         bounds.origin += by;
         mask.bounds.origin += by;
@@ -3349,7 +3492,10 @@ impl PaintedPath {
     }
 
     /// What its shape comes to as a number, which `read` says of it, once.
-    pub(crate) fn shape_number(&self, read: impl FnOnce((&[PathTile], &[PathCurve])) -> u64) -> u64 {
+    pub(crate) fn shape_number(
+        &self,
+        read: impl FnOnce((&[PathTile], &[PathCurve])) -> u64,
+    ) -> u64 {
         self.tiles.number(|| read(self.shape()))
     }
 

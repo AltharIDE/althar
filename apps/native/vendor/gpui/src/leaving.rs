@@ -12,8 +12,8 @@
 
 use crate::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Point, RenderImageParams, ScaledPixels, TransformationMatrix, Window,
-    scene::Scene, size,
+    LayoutId, LoopMotion, LoopPose, PaintedLoop, Pixels, Point, RenderImageParams, ScaledPixels,
+    TransformationMatrix, Window, scene::Scene, size,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -35,6 +35,12 @@ pub struct Leaves {
     pub part: &'static str,
     /// How opaque and how large it is painted now: it goes from there.
     pub shows: (f32, f32),
+    /// What moves it, as it is painted, to that ([`Window::paint_moving`]), where something does: it goes from where the
+    /// window last showed it.
+    pub moved_by: Option<LoopMotion>,
+    /// Whether the scene fades it as it goes, where it can, and nothing is drawn for that ([`Window::left_behind`] then
+    /// says how it showed as the window was last drawn).
+    pub by_scene: bool,
     /// How large it is by its end, about its middle.
     pub shrinks_to: f32,
     /// The priority it is drawn over the window at ([`crate::Deferred::with_priority`]): what is over that stays over it.
@@ -83,6 +89,26 @@ struct Going {
     since: Instant,
     /// Whether the frame being painted has it.
     painted: bool,
+    /// What the scene fades it by: none where it is drawn anew for each frame.
+    motion: Option<LoopMotion>,
+}
+
+impl Going {
+    /// How opaque and how large it is, of how it was painted, once so much of its time has passed.
+    fn at(how: &Leaves, from: (f32, f32), passed: f32) -> (f32, f32) {
+        let gone = (how.eases)(passed).clamp(0., 1.);
+        let (opacity, scale) = from;
+        (
+            opacity * (1. - gone),
+            scale + (how.shrinks_to - scale) * gone,
+        )
+    }
+
+    /// That, of what is painted already as it showed then.
+    fn of_painted(how: &Leaves, (opacity, scale): (f32, f32)) -> (f32, f32) {
+        let of = |now: f32, painted: f32| if painted > 0. { now / painted } else { 1. };
+        (of(opacity, how.shows.0).min(1.), of(scale, how.shows.1))
+    }
 }
 
 /// The window's parts that leave copies, by when they came, and the copies still fading.
@@ -272,13 +298,33 @@ impl Window {
                 },
                 _ => (mark.how.shows, true),
             };
+            let from = match &mark.how.moved_by {
+                Some(motion) => {
+                    let (pose, (opacity, scale)) = (motion.shown(), mark.how.shows);
+                    (opacity * pose.opacity, scale * pose.scale.x)
+                }
+                None => from,
+            };
             if !replaced && seen {
+                let motion = mark.how.by_scene.then(|| {
+                    let how = mark.how.clone();
+                    LoopMotion::once(how.lasts, now, move |passed| {
+                        let at = Going::at(&how, from, passed);
+                        let (opacity, scale) = Going::of_painted(&how, at);
+                        LoopPose {
+                            opacity,
+                            scale: Point::new(scale, scale),
+                            ..LoopPose::default()
+                        }
+                    })
+                });
                 going.push(Going {
                     from,
                     mark: mark.clone(),
                     still: was.still(range.clone()),
                     since: now,
                     painted: false,
+                    motion,
                 });
             }
             left.push(mark.of);
@@ -298,19 +344,30 @@ impl Window {
             one.painted = true;
             let how = &one.mark.how;
             let passed = now.saturating_duration_since(one.since);
-            let gone = (how.eases)(passed.as_secs_f32() / how.lasts.as_secs_f32()).clamp(0., 1.);
-            let (opacity, scale) = one.from;
-            let opacity = opacity * (1. - gone);
-            let scale = scale + (how.shrinks_to - scale) * gone;
-            // It is painted already as it showed then.
-            let of = |now: f32, painted: f32| if painted > 0. { now / painted } else { 1. };
-            let as_painted = of(opacity, how.shows.0).min(1.);
-            let middle = one.mark.bounds.center().scale(scale_factor);
-            self.next_frame.scene.paint_still(
-                &one.still,
-                as_painted,
-                about(middle, of(scale, how.shows.1)),
-            );
+            let passed = passed.as_secs_f32() / how.lasts.as_secs_f32();
+            let (opacity, scale) = Going::at(how, one.from, passed);
+            let bounds = one.mark.bounds.scale(scale_factor);
+            let middle = bounds.center();
+            if let Some(motion) = &one.motion {
+                let window = self.viewport_size.scale(scale_factor);
+                let painted = PaintedLoop {
+                    motion: motion.clone(),
+                    bounds,
+                    origin: middle,
+                    scale: scale_factor,
+                    mask: Bounds::new(Point::default(), window),
+                    loose: Bounds::new(Point::default(), window),
+                };
+                // What the scene can't move is drawn anew from the next frame on.
+                if !self.next_frame.scene.move_still(&one.still, painted) {
+                    one.motion = None;
+                }
+            } else {
+                let (opacity, scale) = Going::of_painted(how, (opacity, scale));
+                self.next_frame
+                    .scene
+                    .paint_still(&one.still, opacity, about(middle, scale));
+            }
             self.next_frame
                 .painted_images
                 .extend_from_slice(&one.mark.images);
@@ -326,7 +383,7 @@ impl Window {
 
     /// Has another frame drawn while a copy is left, of what the last one drew.
     pub(crate) fn go_on_leaving(&mut self) {
-        if !self.departures.going.is_empty() {
+        if self.departures.going.iter().any(|one| one.motion.is_none()) {
             self.on_next_frame(|window, _| window.draw_what_changed());
         }
     }
@@ -362,12 +419,18 @@ mod tests {
         modals_drawn: Rc<Cell<usize>>,
     }
 
+    thread_local! {
+        static BY_SCENE: Cell<bool> = const { Cell::new(false) };
+    }
+
     fn how() -> Leaves {
         Leaves {
             lasts: LASTS,
             eases: |passed| passed,
             part: "box",
             shows: (1., 1.),
+            moved_by: None,
+            by_scene: BY_SCENE.get(),
             shrinks_to: 0.5,
             priority: MODAL,
             about: Rc::new(()),
@@ -500,6 +563,46 @@ mod tests {
         after(LASTS / 2, cx);
         assert_eq!(boxes(cx).len(), 2);
         assert_eq!(cx.update(|window, _| window.left_behind().len()), 0);
+    }
+
+    /// Faded by the scene, it goes as it does drawn anew for each frame, and the window is drawn for its end alone.
+    #[gpui::test]
+    fn the_scene_fades_what_goes(cx: &mut TestAppContext) {
+        let (asked, cx) = page(&[0xff0000], cx);
+        ask(&asked, &[0x0000ff], cx);
+        BY_SCENE.set(true);
+        ask(&asked, &[], cx);
+        ask(&asked, &[0xff0000], cx);
+        after(Duration::from_millis(16), cx);
+        ask(&asked, &[], cx);
+        let shows = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                let drew = window.invalidator.is_dirty();
+                if drew {
+                    window.draw(cx).clear(cx);
+                }
+                window.advance_scene(cx);
+                drew
+            })
+        };
+        assert!(!shows(cx));
+        for eighths in 1..8 {
+            cx.executor().advance_clock(LASTS / 8);
+            assert!(!shows(cx), "drawn {eighths} eighths on");
+            let drawn = boxes(cx);
+            let left = 1. - eighths as f32 / 8.;
+            let (of, opacity, wide) = drawn[1];
+            assert_eq!((of, drawn.len()), (0xff0000, 3), "{drawn:?}");
+            assert!((opacity - left).abs() < 0.01, "{drawn:?}");
+            assert!((wide - 50. - 50. * left).abs() < 0.5, "{drawn:?}");
+        }
+        cx.executor().advance_clock(LASTS / 8);
+        // Shown gone, and then let go of.
+        assert!(!shows(cx) && shows(cx) && !shows(cx));
+        assert!(cx.update(|window, _| window.departures.going.is_empty()));
+        assert_eq!(boxes(cx).len(), 2);
+        BY_SCENE.set(false);
     }
 
     /// Neither what is under it nor its place is drawn for it, and it isn't drawn for ever.

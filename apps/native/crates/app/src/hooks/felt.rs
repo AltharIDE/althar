@@ -6,18 +6,28 @@
 //! - `felt keys ["cmd-k", …]`: keys, one straight after another, or `felt send …`, left to do what they do; `felt type <every> <letters>`: a letter each so many ms;
 //! - `felt click <x> <y>`, `felt wheel <times> <every> <x> <y> <px>`, `felt drag <x> <y> <to x> <to y> <ms>`, whose Escape
 //!   puts back what it moved, `felt pinch <times> <every> <x> <y> <share>`, `felt size <w> <h> <to w> <to h> <ms>`;
+//! - `felt flick <x> <y> [across] [wandering] [[felt, heard, by], …]`: a trackpad's wheel events (conformance/budget/judder.ts):
+//!   when the pad felt each and when it is heard, in ms, and how far it goes, in px, the pointer moving some px round there
+//!   meanwhile where it is `wandering`;
 //! - `felt wait <ms>`: until nothing is drawn, from then; `felt watch <ms>`: that long.
 //!
 //! The others answer once no frame came for a while after the last of it. Frames are in ms from when it began, the pointer
 //! already there and what it hovers drawn, and each letter from its key to its frame; `cpu` is how long the window's own
-//! thread worked meanwhile, in ms.
+//! thread worked meanwhile, in ms. `showed` is what each frame was of, by the window's own word of it (`Window::on_shown`):
+//! when it was begun, handed over and seen, how often the display shows one, the time its motion was drawn at, and how far
+//! what was scrolled had gone; `seen_by` is who says when each was
+//! seen: the `display`, that it was; the graphics `card`, that it was done with it; or the `window`, that it handed it over.
+//!
+//! `felt before on|off` has all that follows drawn as it was before what moves was drawn for when it is seen, and a trackpad's
+//! scroll with the frame: for the two to be held side by side in one program.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyWindowHandle, AsyncApp, Keystroke, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
-    Window, point, px, size,
+    AnyWindowHandle, AsyncApp, BackgroundExecutor, Keystroke, PinchEvent, PlatformInput,
+    ScrollDelta, ScrollEvent, Showed, Window, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +46,19 @@ const SIZES: Duration = Duration::from_millis(16);
 
 /// When each frame was handed to the system since a movement began; none is kept while nothing asks.
 static FRAMES: Mutex<Option<Vec<Instant>>> = Mutex::new(None);
+
+/// What each frame since a movement began was of, and which the first is of all its window handed over.
+static SHOWED: Mutex<Vec<Showed>> = Mutex::new(Vec::new());
+
+/// How far what was scrolled had gone in the last frame handed over, and in the last before a movement began.
+static SCROLLED: Mutex<(f64, f64)> = Mutex::new((0., 0.));
+
+fn gone(frame: &Showed) -> f64 {
+    -f64::from((frame.scrolled.x + frame.scrolled.y).as_f32())
+}
+
+/// Whether what is done is shown as it was before a frame's time was the display's and a trackpad's scroll the frame's.
+static BEFORE: AtomicBool = AtomicBool::new(false);
 
 /// How long the window's thread had worked as a movement began.
 static WORKED: Mutex<Duration> = Mutex::new(Duration::ZERO);
@@ -65,7 +88,25 @@ pub fn drawn() {
     }
 }
 
+/// What a frame handed to the system was of.
+pub fn showed(frame: Showed) {
+    if let Ok(mut scrolled) = SCROLLED.lock() {
+        scrolled.0 = gone(&frame);
+    }
+    if FRAMES.lock().is_ok_and(|frames| frames.is_some())
+        && let Ok(mut showed) = SHOWED.lock()
+    {
+        showed.push(frame);
+    }
+}
+
 fn begin() -> Instant {
+    if let Ok(mut showed) = SHOWED.lock() {
+        showed.clear();
+    }
+    if let Ok(mut scrolled) = SCROLLED.lock() {
+        scrolled.1 = scrolled.0;
+    }
     if let Ok(mut frames) = FRAMES.lock() {
         *frames = Some(Vec::new());
     }
@@ -182,11 +223,21 @@ pub(super) async fn answer(
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
     let (does, rest) = asked.split_once(' ').ok_or("felt what")?;
+    if does == "before" {
+        BEFORE.store(rest == "on", Ordering::Relaxed);
+        cx.update(|_| BackgroundExecutor::draw_by_the_clock(rest == "on"));
+        return Ok(json!({ "before": rest == "on" }));
+    }
     let numbers: Vec<f32> = rest
         .split_whitespace()
         .filter_map(|word| word.parse().ok())
         .collect();
     let mut hand = Hand { window, cx };
+    let mut first = 0;
+    hand.does(|window, _| {
+        window.watch_shown(true);
+        first = window.frames_presented() + 1;
+    })?;
     let mut began = begin();
     let mut sent = Vec::new();
     // How late each notch of the wheel left, in ms: by what held the window's thread.
@@ -228,6 +279,43 @@ pub(super) async fn answer(
                     delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
                     ..ScrollEvent::default()
                 }))?;
+            }
+        }
+        ("flick", &[x, y, ..]) => {
+            let (way, deltas) = rest.split_once('[').ok_or("which deltas")?;
+            let (across, wanders) = (way.contains("across"), way.contains("wandering"));
+            let deltas: Vec<[f64; 3]> =
+                serde_json::from_str(&format!("[{deltas}")).map_err(|why| why.to_string())?;
+            hand.points("move", (x, y), false)?;
+            hand.waits(Duration::from_millis(300)).await;
+            began = begin();
+            for [felt, heard, by] in deltas {
+                let due = began + Duration::from_secs_f64(heard / 1000.);
+                hand.until(due).await;
+                late.push(due.elapsed().as_secs_f64() * 1000.);
+                let (x, y) = match wanders {
+                    true => {
+                        let turned = (heard / 90.) as f32;
+                        let to = (x + 12. * turned.sin(), y + 12. * (turned.cos() - 1.));
+                        hand.points("move", to, false)?;
+                        to
+                    }
+                    false => (x, y),
+                };
+                let event = PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(x), px(y)),
+                    delta: ScrollDelta::Pixels(match across {
+                        true => point(px(-by as f32), px(0.)),
+                        false => point(px(0.), px(-by as f32)),
+                    }),
+                    felt: Some(began + Duration::from_secs_f64(felt / 1000.)),
+                    ..ScrollEvent::default()
+                });
+                // As the system's come, which are held for the frame.
+                hand.does(|window, cx| match BEFORE.load(Ordering::Relaxed) {
+                    true => _ = window.dispatch_event(event, cx),
+                    false => _ = window.hear_input(event, cx),
+                })?;
             }
         }
         ("pinch", &[times, every, x, y, by]) => {
@@ -286,8 +374,68 @@ pub(super) async fn answer(
         hand.points("up", (x, y), true)?;
     }
     let ms = |at: Instant| at.saturating_duration_since(began).as_secs_f64() * 1000.;
+    // The last of them are seen after they were handed over.
+    hand.waits(Duration::from_millis(60)).await;
+    let mut seen = Vec::new();
+    hand.does(|window, _| {
+        seen = window.take_shown();
+        window.watch_shown(false);
+    })?;
+    let showed = SHOWED
+        .lock()
+        .map_or_else(|_| Vec::new(), |mut all| std::mem::take(&mut *all));
+    // The least that is known of all of them says when each was seen.
+    let of = |one: &Showed| seen.get(one.frame.checked_sub(first)?).copied();
+    let known = |what: fn(gpui_kit::Shown) -> bool| {
+        !showed.is_empty()
+            && showed
+                .iter()
+                .filter_map(of)
+                .filter(|one| what(*one))
+                .count()
+                * 2
+                > showed.len()
+    };
+    let seen_by = match (
+        known(|one| one.shown.is_some()),
+        known(|one| one.done.is_some()),
+    ) {
+        (true, _) => "display",
+        (_, true) => "card",
+        _ => "window",
+    };
+    let from = SCROLLED.lock().map_or(0., |scrolled| scrolled.1);
+    let showed: Vec<Value> = (showed.iter())
+        .filter_map(|one| {
+            let came = of(one).unwrap_or_default();
+            // Before it began, for what was drawn just then.
+            let ms = |at: Instant| match at.checked_duration_since(began) {
+                Some(after) => after.as_secs_f64() * 1000.,
+                None => -began.duration_since(at).as_secs_f64() * 1000.,
+            };
+            Some(json!({
+                "began": ms(one.began),
+                "handed": ms(one.handed),
+                "waited": one.waited.as_secs_f64() * 1000.,
+                "planned": one.display.map(|display| ms(display.at)),
+                "done": came.done.map(ms),
+                "seen": came.shown.map(ms),
+                "every": one.display.map(|display| display.every.as_secs_f64() * 1000.),
+                "timed": ms(one.timed),
+                "drawn": one.drawn,
+                "scrolled": gone(one) - from,
+            }))
+        })
+        .collect();
     let frames: Vec<f64> = frames.unwrap_or_default().into_iter().map(ms).collect();
-    Ok(json!({ "frames": frames, "letters": letters, "late": late, "cpu": cpu }))
+    Ok(json!({
+        "frames": frames,
+        "letters": letters,
+        "late": late,
+        "cpu": cpu,
+        "showed": showed,
+        "seen_by": seen_by,
+    }))
 }
 
 #[cfg(test)]

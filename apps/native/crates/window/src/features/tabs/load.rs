@@ -247,7 +247,8 @@ impl LoadModel {
             workspace,
             scope: scope.clone(),
             reading: RefCell::default(),
-            open: State::new(false, scope),
+            // Its peek's too: nothing else is another for it.
+            open: State::new(false, &scope.clone().apart()),
         }
     }
 

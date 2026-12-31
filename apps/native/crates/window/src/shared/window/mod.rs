@@ -2,6 +2,7 @@
 //! what made a frame slow, the window's language and scheme, and what a place shows while it is read.
 
 pub mod accent;
+pub mod evenness;
 pub mod frames;
 pub mod language;
 pub mod pending;

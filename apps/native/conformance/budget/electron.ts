@@ -67,6 +67,8 @@ const scrollThrough = async (page: Page, first: string) => {
 /** The Electron app's driver, whose page can be asked for too (feel.ts). */
 export interface ElectronDriver extends Driver {
   readonly page: () => Page
+  /** How often the display the window is on shows a frame, in ms. */
+  readonly every: () => Promise<number>
   /** Sizes the window's page from one size to another over so many ms, every 16, as an edge is dragged. */
   readonly size: (from: readonly [number, number], to: readonly [number, number], ms: number) => Promise<void>
 }
@@ -121,6 +123,16 @@ export const electronDriver = (facts: Facts, size: { readonly width: number; rea
 
   return {
     page: () => launched().page,
+    every: async () => {
+      const window = await launched().electronApp.browserWindow(launched().page)
+      const [x, y] = await window.evaluate((one) => one.getPosition())
+      const hertz = await launched().electronApp.evaluate(({ screen }, at) => screen.getDisplayNearestPoint(at).displayFrequency, {
+        x: x ?? 0,
+        y: y ?? 0,
+      })
+      // What draws to no display says none.
+      return 1000 / (hertz > 0 ? hertz : 60)
+    },
     size: async (from, to, ms) => {
       const window = await launched().electronApp.browserWindow(launched().page)
       await window.evaluate(

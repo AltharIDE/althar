@@ -865,7 +865,8 @@ impl RenderOnce for AutomationPage {
             .on(div()
                 .id(self.id.clone())
                 .overflow_y_scroll()
-                .track_scroll(&scroll))
+                .track_scroll(&scroll)
+                .slides())
             .child(bar)
             .child(column)
             .when_some(dialog, |view, dialog| view.element(dialog));
