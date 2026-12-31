@@ -153,6 +153,9 @@ Owed before R6, beside what the parts below say:
 
 - The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
   passes over them.
+- A release's build needs `ALTHAR_COPILOT_CLIENT_ID` and the connection apps' ids, as the TypeScript's bundle is given them.
+- A Ship's events compared (13 below), the workers' (14), the app's own specs on the Rust runtime, and `GetThread` on a long thread measured in a
+  release build: 180 ms unoptimized to the TypeScript's 76 ms at 5,000 items.
 
 A wait for a time on the clock goes by the clock (`kit/time/wallWait.ts`, `Loop::take_until`), as a timer stands still while the computer sleeps:
 plans' countdown, what is held for a reset, and a settled task's card. Four waits of the TypeScript's are let be, each late by as long as the
@@ -393,7 +396,7 @@ Several of `.github/measures.json`'s counts become structural. Each lifecycle's 
 | The window as a client | The local workspace becomes special. | The local runtime is one more workspace on the same channel, as remote ones are (the native plan's store). |
 | Signing, keychain | One identity. | One more signed binary. Secrets stay sealed by the shell over the existing `seal`/`open` control messages, so the runtime never touches the keychain. |
 
-The shell change is small. `apps/native/crates/shell/src/runtime/launch.rs` gains a native program (`find_runtime`, `ALTHAR_RUNTIME_PROGRAM`) beside `find_node`/`find_bundle`. The fd-3 framing and the control messages, specified by `apps/desktop/src/runtime/parent/pipeParent.ts` and `channels.ts`, stay. On Windows, a Rust child receives its pipe handle by argument with an explicit handle list, which is easier than the libuv `lpReserved2` the shell needs for Node.
+The shell change is made. `apps/native/crates/shell/src/runtime/launch.rs` starts the Rust program where it is told one: `RuntimeOptions.program`, or in development `ALTHAR_RUNTIME_PROGRAM`, which a packaged app never reads. The fd-3 framing and the control messages, specified by `apps/desktop/src/runtime/parent/pipeParent.ts` and `channels.ts`, stay, and it answers what the app asks for itself (`crates/runtime/src/host_answers.rs`). On Windows it finds its pipe as Node does, in the `lpReserved2` it is started with. `apps/native/crates/shell/tests/rust_runtime.rs` hosts it on each system, through a crash to a clean stop. Owed at R6: packaging it, and the app's own specs run on it.
 
 For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
 
