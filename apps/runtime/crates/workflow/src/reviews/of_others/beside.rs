@@ -257,7 +257,8 @@ impl Inner {
             slice_to(&fetched.base_commit, 12),
             instructions.unwrap_or_default(),
         );
-        if let Err(error) = self.tells(&task.thread_id, &body).await {
+        let by = &self.instance.person_id;
+        if let Err(error) = self.tells(&task.thread_id, &body, by).await {
             tracing::warn!(%error, "Could not tell a lead of the review its task took on");
         }
         let touches = move |writing: &Writing<'_>| touch_card(writing, &task_id);

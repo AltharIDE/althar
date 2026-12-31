@@ -268,6 +268,10 @@ impl Inner {
                 Said::safely(&name, &installed)
             }
         };
+        let actor_id = match &by {
+            Some(by) => by.actor_id.clone(),
+            None => self.instance.person_id.clone(),
+        };
         self.trusts(by, &copy, asked, &said).await?;
         // Its lead starts afresh to run it, in the role its trust gives it, told so.
         self.sessions.moved(&copy.thread_id, None);
@@ -275,7 +279,7 @@ impl Inner {
             "{} Run what shows whether it works: its tests, and where it has one, its app.",
             said.said
         );
-        if let Err(error) = self.tells(&copy.thread_id, &body).await {
+        if let Err(error) = self.tells(&copy.thread_id, &body, &actor_id).await {
             tracing::warn!(%error, "Could not tell a review’s lead to run it");
         }
         let task = task_id.to_owned();
@@ -330,13 +334,19 @@ impl Inner {
         self.ledger.write(by, write).await
     }
 
-    /// Tells a task's lead something of Althar's, as a quiet message.
-    pub(super) async fn tells(&self, thread_id: &str, body: &str) -> Result<(), ActError> {
+    /// Tells a task's lead something of Althar's, as a quiet message: whose command it came with is kept, its words are
+    /// Althar's.
+    pub(super) async fn tells(
+        &self,
+        thread_id: &str,
+        body: &str,
+        actor_id: &str,
+    ) -> Result<(), ActError> {
         let id = self.ledger.making().id_as("cmd");
         let envelope = Envelope {
             command_id: id.map_err(ActError::from)?,
             command_type: "thread.send",
-            actor_id: self.instance.system_id.clone(),
+            actor_id: actor_id.to_owned(),
             on_behalf_of: None,
             device_id: self.instance.device_id.clone(),
             aggregate_id: None,

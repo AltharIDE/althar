@@ -27,6 +27,7 @@ use althar_tools::registry::{Answer, Call};
 use super::drafting::said_in;
 use super::planner::{Child, NotStarted, Planner, Planning, text};
 use super::words::persons_words;
+use crate::moving::is_expected;
 use crate::picks::{Asked as Picking, Pick, Step};
 
 /// What a lead is told of a pull request's code it may not run: how far it is trusted is the person's to say, never its own.
@@ -223,7 +224,13 @@ impl Planner {
             actor_id: &actor_id,
         });
         let added = Box::pin(added).await;
-        let added = added.map_err(|error| self.unreviewed(error))?;
+        let added = added.map_err(|error| match is_expected(&error) {
+            true => {
+                let words = self.words_of(error);
+                Failure::Refused(format!("Nothing changed for {}: {words}", task.slug))
+            }
+            false => self.failed(error),
+        })?;
         let (id, slug) = (task.id, task.slug);
         self.write(move |writing| touch_task(writing, &id)).await?;
         let (name, path) = (added.name, added.path);
@@ -240,8 +247,8 @@ impl Planner {
     /// author's words is never the one who says to trust them fully.
     async fn runs_it(self, call: Call) -> Result<Answer, Failure> {
         let access = call.access;
-        let how = call.input.as_ref().and_then(|given| text(given, "how"));
-        let how = how.and_then(Trust::of);
+        // Its reading leaves the word alone, or nothing where it names neither.
+        let how = call.input.as_ref().and_then(Json::text).and_then(Trust::of);
         let task_id = access.task_id.clone().unwrap_or_default();
         let trusting = self.reviews.trusting(&task_id).await;
         let trusting = trusting.map_err(|error| self.failed(error))?;

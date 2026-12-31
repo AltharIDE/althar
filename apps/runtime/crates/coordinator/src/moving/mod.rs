@@ -37,6 +37,7 @@ use futures_util::future::BoxFuture;
 use crate::picks::Picks;
 
 pub use accepting::{Here, OpenChange};
+pub(crate) use shaping::is_expected;
 pub use words::{cant_merge, push_refused, quoted};
 
 /// What it is done through. Cloning it shares it.

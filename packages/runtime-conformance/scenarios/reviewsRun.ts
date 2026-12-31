@@ -57,10 +57,21 @@ const its = '$board.tasks.0.threadId'
 const runs = (how?: 'safe' | 'full', more: Input = {}): Step =>
   ({ call: 'RunIt', with: { taskId, ...(how === undefined ? {} : { how }) }, ...more }) as Step
 const reads = [{ say: 'I read it.' }] as const
+/** What a task's lead did of its step, and said is done. */
+const did = [
+  { commit: 'one.ts', message: 'Retry once' },
+  { call: 'finish_step', input: { summary: 'It retries once.', built: 'A retry.' } },
+] as const
+/** Its team as the person makes it: the same lead, and a review they add from its card. */
+const lead = { key: 'implement', agentId: 'codex', model: null, skipped: false }
+const reviewer = { key: 'review', agentId: 'claude-code', model: null, skipped: false }
 const ran = [{ say: 'Its tests pass.' }] as const
 
 /** What a task whose work turned real is asked of, and what a lead takes on: a plan of its lead alone, at work. */
-const planned = { call: 'start_task', input: { title: 'Retry checkout', brief: 'Retry it once.', repositories: ['api'], lead: { agent: 'codex' }, review: null } }
+const planned = {
+  call: 'start_task',
+  input: { title: 'Retry checkout', brief: 'Retry it once.', repositories: ['api'], lead: { agent: 'codex' }, review: null },
+}
 
 /** A reviewed pull request's code run as far as the person says; a review a task takes on beside its own work; and one it is offered. */
 export const reviewsRun: ReadonlyArray<Scenario> = [
@@ -95,6 +106,8 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
   {
     name: 'a pull request from outside run as the person’s setting answers, its packages installed with their scripts off',
     seed: 'fresh',
+    // The install is a process Althar records in Rust, so that one a crash leaves is stopped, and none in TypeScript.
+    compared: ['answers', 'agents', 'disk', 'feed', 'database › folders', 'database › thread_items', 'database › user_inputs'],
     folders,
     turns: { coordinator: [[asks(1), { say: 'Planned.' }]], lead: [reads, ran] },
     steps: [
@@ -127,6 +140,7 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
       ...looked,
       said('Run it', its),
       goesBy,
+      goesBy,
       ...looked,
     ],
   },
@@ -146,6 +160,7 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
       ...starts,
       ...looked,
       said('Run it, safely', its),
+      goesBy,
       goesBy,
       ...looked,
     ],
@@ -168,7 +183,7 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
         ],
       ],
       lead: [
-        reads,
+        did,
         [{ call: 'draft_review', input: { verdict: 'comment', summary: 'It sends back.', comments: [] } }, { say: 'It is drafted.' }],
       ],
     },
@@ -192,7 +207,7 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
     folders,
     turns: {
       coordinator: [
-        [planned, { call: 'offer_review', input: { task: 'retry-checkout' }, refused: true }, { say: 'Started.' }],
+        [planned, { say: 'Started.' }],
         [
           { call: 'offer_review', input: {}, refused: true },
           { call: 'offer_review', input: { task: 'nowhere' }, refused: true },
@@ -203,7 +218,7 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
         ],
         [{ call: 'offer_review', input: { task: 'retry-checkout' }, refused: true }, { say: 'They said no.' }],
       ],
-      lead: [reads],
+      lead: [did],
     },
     steps: [
       ...opened,
@@ -214,7 +229,7 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
       said('Harden it'),
       goesBy,
       ...looked,
-      { call: 'GetThread', with: { threadId: thread } },
+      { call: 'GetCoordinator', with: { projectId } },
       { call: 'DeclineReview', with: { taskId } },
       goesBy,
       ...looked,
@@ -223,14 +238,14 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'a review a lead offers of its own task, added by the person, who takes it off again',
+    name: 'a review a lead offers of its own task, added by the person, and none more',
     seed: 'fresh',
     folders,
     turns: {
       coordinator: [[planned, { say: 'Started.' }]],
       lead: [
-        reads,
-        [{ call: 'offer_review', input: { review: { model: 'fable', effort: 'high' } } }, { say: 'I offered one.' }],
+        did,
+        [{ call: 'offer_review', input: { review: { model: 'Claude Large', effort: 'high' } } }, { say: 'I offered one.' }],
         [{ call: 'offer_review', input: {}, refused: true }, { say: 'It has one.' }],
       ],
     },
@@ -241,6 +256,13 @@ export const reviewsRun: ReadonlyArray<Scenario> = [
       ...starts,
       ...looked,
       said('Harden it', its),
+      goesBy,
+      ...looked,
+      { call: 'ChangeTeam', with: { taskId, steps: [lead, reviewer] } },
+      goesBy,
+      goesBy,
+      ...looked,
+      said('And now?', its),
       goesBy,
       ...looked,
     ],

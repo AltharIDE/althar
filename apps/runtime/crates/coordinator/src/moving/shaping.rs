@@ -20,7 +20,7 @@ use althar_rt_store::device::this_device;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::plan_parameters::{PlanStep, StepKey};
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane, content};
+use althar_rt_store::{ActError, Lane, ReadError, content};
 use althar_rt_workflow::changes::records::seen_of;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::runs::checkouts::Asked as Move;
@@ -60,6 +60,17 @@ const EXPECTED: &[&str] = &[
     "SessionRunning",
     "NoSession",
 ];
+
+/// Whether an error is one the person can put right, said in the window's words.
+pub(crate) fn is_expected(error: &ActError) -> bool {
+    let tag = match error {
+        ActError::Refused(code) | ActError::Said { code, .. } => code.tag(),
+        ActError::Called { reason, .. } => reason,
+        ActError::Read(ReadError::NotFound { .. }) => "NotFound",
+        _ => return false,
+    };
+    EXPECTED.contains(&tag)
+}
 
 const NO_REVIEWER: &str = "No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.";
 
@@ -145,14 +156,12 @@ impl Moves {
     /// put right before anything of it was done. One of Althar's own goes on as it came (`plainly`).
     fn plainly(&self, of: Shaping<'_>, error: impl Into<Failed>) -> NotMoved {
         let error = error.into();
-        let tag = match &error {
-            Failed::Act(ActError::Refused(code) | ActError::Said { code, .. }) => code.tag(),
-            Failed::Act(ActError::Called { reason, .. }) => reason,
-            Failed::Act(ActError::Read(althar_rt_store::ReadError::NotFound { .. })) => "NotFound",
+        let expected = match &error {
+            Failed::Act(error) => is_expected(error),
             Failed::Push(push) => return refused(push_refused(push)),
             _ => return error.into(),
         };
-        match EXPECTED.contains(&tag) {
+        match expected {
             true => {
                 let (slug, words) = (&of.task.slug, (self.says)(error));
                 refused(match of.begun.load(Ordering::Relaxed) {

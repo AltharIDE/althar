@@ -289,6 +289,11 @@
       "at": "database › record_events › * › actor_id",
       "scenario": "a Ship as far as merged: turned back while its checks run, carried on after a restart, merged once green",
       "reason": "A step carried on after a restart is ended by Althar, which carries it on by itself: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › api_commands › * › result.data.value*",
+      "scenario": "a pull request from outside run safely, trusted fully, and stopped, as the person presses",
+      "reason": "The order a kept answer's fields are written in; the answers themselves are compared."
     }
   ]
 }
