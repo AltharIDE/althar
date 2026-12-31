@@ -17,6 +17,7 @@ mod acting;
 mod bring_up;
 mod card;
 mod entries;
+mod leaving;
 mod look;
 mod news;
 mod notes;

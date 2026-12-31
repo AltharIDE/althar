@@ -38,6 +38,7 @@ import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
 import { questions } from './questions'
 import { reads } from './reads'
+import { releases } from './releases'
 import { resuming } from './resuming'
 import { reviewing } from './reviewing'
 import { reviewsCut } from './reviewsCut'
@@ -78,6 +79,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...drafts,
   ...stacks,
   ...mergeLine,
+  ...releases,
   ...marks,
   ...keeps,
   ...presets,

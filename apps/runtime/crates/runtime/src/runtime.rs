@@ -591,17 +591,6 @@ impl Runtime {
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
         runs.begin();
-        pull_tools.stand_on(pull_requests::tools::Parts {
-            changes: changes.clone(),
-            drafts: drafts.clone(),
-            ledger: ledger.clone(),
-            reads: reads.clone(),
-            instance: launch.instance.clone(),
-            connections: connections.clone(),
-            git: queries.git.clone(),
-            clock: background.clock().clone(),
-            says: tools::change_worded,
-        });
         run_tools.stand_on(runs::tools::Parts {
             runs: runs.clone(),
             keeper: Keeper {
@@ -720,6 +709,19 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+        });
+        pull_tools.stand_on(pull_requests::tools::Parts {
+            changes: changes.clone(),
+            drafts: drafts.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            line: merge_line.clone(),
+            worktree_root: environment.worktrees.clone(),
+            says: tools::change_worded,
         });
         merge_line.begin();
         // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.

@@ -3,6 +3,7 @@
 //! workflow/pullRequests/coordinatorPullRequests.ts). What each tool is, its words and its input, is the catalog's
 //! (`althar_tools::catalog`), and so is who may call it.
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use althar_git::Git;
@@ -23,11 +24,13 @@ use althar_tools::registry::{Answer, Call, Handlers};
 use super::acting::Pull;
 use super::places::Projects;
 use super::writing::Replying;
+use super::{queueing, releases};
 use crate::changes::lead_acts::Meant;
 use crate::changes::retitling::{Edit, Retitled};
 use crate::changes::{Changes, refusal_of};
 use crate::drafts::Drafts;
 use crate::failed::Failed;
+use crate::line::MergeLine;
 
 /// What the tools for pull requests stand on.
 pub struct Parts {
@@ -39,6 +42,9 @@ pub struct Parts {
     pub connections: Connections,
     pub git: Git,
     pub clock: SharedClock,
+    pub line: MergeLine,
+    /// Where the coordinators' copies are.
+    pub worktree_root: PathBuf,
     /// The runtime's words for what of a change didn't go.
     pub says: fn(Failed) -> Fault,
 }
@@ -49,22 +55,24 @@ pub struct PullRequestTools(Arc<OnceLock<Tools>>);
 
 /// What one call works with. Cloning it shares it.
 #[derive(Clone)]
-struct Tools {
+pub(super) struct Tools {
     changes: Changes,
     drafts: Drafts,
-    projects: Projects,
+    pub projects: Projects,
     clock: SharedClock,
+    pub line: MergeLine,
+    pub worktree_root: PathBuf,
     says: fn(Failed) -> Fault,
 }
 
 /// A call as its tool takes it: who calls, and what it was given, as the record keeps it.
-struct Asked {
-    access: Access,
-    given: Json,
+pub(super) struct Asked {
+    pub access: Access,
+    pub given: Json,
 }
 
 impl Asked {
-    fn text(&self, name: &str) -> Option<&str> {
+    pub fn text(&self, name: &str) -> Option<&str> {
         self.given.text_of(name)
     }
 
@@ -74,7 +82,7 @@ impl Asked {
         task.ok_or(Failed::Refused("This tool is for a task’s lead.".into()))
     }
 
-    fn project(&self) -> &str {
+    pub fn project(&self) -> &str {
         &self.access.project_id
     }
 }
@@ -160,6 +168,8 @@ impl PullRequestTools {
                 git: parts.git,
             },
             clock: parts.clock,
+            line: parts.line,
+            worktree_root: parts.worktree_root,
             says: parts.says,
         };
         // The runtime makes one; a second would change nothing.
@@ -167,7 +177,7 @@ impl PullRequestTools {
     }
 
     /// What a call does over them.
-    async fn done<F, Fut>(self, call: Call, does: F) -> Result<Answer, Failure>
+    pub(super) async fn done<F, Fut>(self, call: Call, does: F) -> Result<Answer, Failure>
     where
         F: FnOnce(Tools, Asked) -> Fut,
         Fut: Future<Output = Result<String, Failed>>,
@@ -211,6 +221,8 @@ pub fn handlers<A>(tools: &PullRequestTools) -> Handlers<A> {
         .and(leads_acts(tools))
         .and(coordinators(tools))
         .and(coordinators_acts(tools))
+        .and(releases::tools::handlers(tools))
+        .and(queueing::handlers(tools))
 }
 
 /// A lead's, of its task's own.
