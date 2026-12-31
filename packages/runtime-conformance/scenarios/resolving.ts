@@ -40,7 +40,16 @@ const merges = { ...task, heads: [{ repository: 'api', head: '$head' }] }
 const ready = [{ say: 'Ready.' }] as const
 
 /** Looks at a pull request go on beside its lead's turns, each written before or after: what is asked, pushed and kept of it. */
-const kept = ['conflict_resolutions', 'thread_items', 'user_inputs', 'folders', 'repository_changes', 'external_links', 'tasks', 'attention_requests']
+const kept = [
+  'conflict_resolutions',
+  'thread_items',
+  'user_inputs',
+  'folders',
+  'repository_changes',
+  'external_links',
+  'tasks',
+  'attention_requests',
+]
 const compared = ['answers', 'disk', ...kept.map((table) => `database › ${table} `)]
 
 /** What a task's branch conflicts with, its lead's to resolve on its own. */
@@ -113,7 +122,12 @@ export const resolving: ReadonlyArray<Scenario> = [
       { call: 'RefreshTask', with: task },
       { commitAt: worktree, keep: 'merge' },
       ...looked,
-      { host: [{ act: 'checks', number: 1, checks: [{ name: 'verify', state: 'failed' }] }, { act: 'push', number: 1, head: '$merge' }] },
+      {
+        host: [
+          { act: 'checks', number: 1, checks: [{ name: 'verify', state: 'failed' }] },
+          { act: 'push', number: 1, head: '$merge' },
+        ],
+      },
       { call: 'RefreshTask', with: task },
       { do: 'advance', ms: 240_000 },
       { call: 'RefreshTask', with: task },
@@ -121,7 +135,12 @@ export const resolving: ReadonlyArray<Scenario> = [
       { call: 'RefreshTask', with: task },
       { commitAt: worktree, keep: 'fix' },
       ...looked,
-      { host: [{ act: 'checks', number: 1, checks: [{ name: 'verify', state: 'passed' }] }, { act: 'push', number: 1, head: '$fix' }] },
+      {
+        host: [
+          { act: 'checks', number: 1, checks: [{ name: 'verify', state: 'passed' }] },
+          { act: 'push', number: 1, head: '$fix' },
+        ],
+      },
       { call: 'RefreshTask', with: task },
       ...looked,
     ],
