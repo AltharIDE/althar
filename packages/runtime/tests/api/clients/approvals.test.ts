@@ -14,6 +14,7 @@ import {
   emitterPort,
   type MessageSender,
 } from '@althar/contracts'
+import { ChangeCause } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -25,7 +26,7 @@ import { type AttestationInput, AttestationRefused, AttestationVerifier } from '
 import { ClientIdentities } from '../../../src/api/clients/identities'
 import { Secrets } from '../../../src/connections/secrets'
 import { Instance } from '../../../src/store/instance/instance'
-import { androidChain, appAttestation, clientDataOf, NOW, root } from '../../support/attestations'
+import { androidChain, appAttestation, clientDataOf, NOW, root } from '@althar/testing/attestations'
 import { fakeAgents, fakeConnectors, ROOMY } from '../../support/support'
 
 /*
@@ -324,6 +325,30 @@ describe("a phone's approval key", () => {
         yield* tells(iphone.deviceId, iphone.approving)
         yield* tells(iphone.deviceId, iphone.api.RevokeOwnApprover({ commandId: commandId() }))
         yield* tells(pixel.deviceId, window.RevokeConnectionDevice({ commandId: commandId(), deviceId: pixel.deviceId }))
+      }),
+    ),
+  )
+
+  it.effect('names its phone’s command as what caused a change, though its connection opened inside another', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { window, phone, store } = yield* workspace(fakeVerifier([]))
+        // As its listener is opened by the window's command that lets phones in, answered by now.
+        const letIn = { actorId: 'act_window', commandId: commandId(), open: false }
+        const pixel = yield* phone('Pixel').pipe(Effect.provideService(ChangeCause, letIn))
+        const enrolled = yield* pixel.enrolling(yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId }))
+        const [enrollment] = yield* store(
+          sql((client) => client<{ commandId: string }>`SELECT command_id FROM api_commands WHERE method = 'EnrollApprover'`),
+        )
+        const [change] = yield* store(
+          sql(
+            (client) => client<{ commandId: string | null }>`
+            SELECT k.command_id FROM change_log c LEFT JOIN change_log_causes k ON k.cursor = c.cursor
+            WHERE c.aggregate_id = ${enrolled.deviceId} ORDER BY c.cursor DESC LIMIT 1`,
+          ),
+        )
+        assert.isDefined(enrollment)
+        assert.strictEqual(change?.commandId, enrollment?.commandId)
       }),
     ),
   )

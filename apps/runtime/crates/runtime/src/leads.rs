@@ -85,12 +85,7 @@ impl Lead for Leads {
         self.sessions.host_moved(project_id);
     }
 
-    fn asks_leave(
-        &self,
-        thread_id: String,
-        call: String,
-        command: String,
-    ) -> BoxFuture<'_, Leave> {
+    fn asks_leave(&self, thread_id: String, call: String, command: String) -> BoxFuture<'_, Leave> {
         Box::pin(async move {
             let asked = self.sessions.ask_permission(&thread_id, call, &command);
             match asked.await {

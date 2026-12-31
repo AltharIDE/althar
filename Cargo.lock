@@ -131,6 +131,7 @@ version = "0.0.0"
 dependencies = [
  "fancy-regex",
  "futures-util",
+ "getrandom 0.4.3",
  "icu_collator",
  "jiff 1.1.1",
  "libc",
@@ -218,6 +219,7 @@ dependencies = [
  "althar-record",
  "althar-rt-coordinator",
  "althar-rt-place",
+ "althar-rt-reach",
  "althar-rt-read",
  "althar-rt-sessions",
  "althar-rt-store",
@@ -242,6 +244,7 @@ name = "althar-rt-coordinator"
 version = "0.0.0"
 dependencies = [
  "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -258,7 +261,12 @@ dependencies = [
  "althar-wire",
  "base64 0.22.1",
  "futures-util",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
@@ -295,6 +303,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustix",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2",
@@ -306,6 +315,48 @@ dependencies = [
  "unicode-normalization",
  "url",
  "zip",
+]
+
+[[package]]
+name = "althar-rt-reach"
+version = "0.0.0"
+dependencies = [
+ "althar-domain",
+ "althar-kit",
+ "althar-protocol",
+ "althar-record",
+ "althar-relay",
+ "althar-rt-store",
+ "althar-web",
+ "althar-wire",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "getrandom 0.4.3",
+ "h2",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "x509-parser",
 ]
 
 [[package]]
@@ -446,6 +497,7 @@ dependencies = [
  "althar-rt-api",
  "althar-rt-coordinator",
  "althar-rt-place",
+ "althar-rt-reach",
  "althar-rt-read",
  "althar-rt-sessions",
  "althar-rt-store",
@@ -2569,6 +2621,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "ryu-js"

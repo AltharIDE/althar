@@ -107,6 +107,7 @@ fn served() -> Client {
         },
         admin_listener: true,
         behind: Behind::default(),
+        authority: None,
     };
     tokio::spawn(serve(
         server_reader,

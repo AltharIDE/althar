@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use althar_kit::background::{Background, Scope};
 use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
+use althar_protocol::approval::Approval;
 use althar_record::json::sha256_hex;
 use althar_record::{Cause, Ledger, WriteError, fields, set, sql};
 use althar_rt_store::ActError;
@@ -35,6 +36,9 @@ pub struct Request {
     pub payload: Value,
     /// What its answer is, as its receipt keeps it.
     pub gives: Gives,
+    /// The phone's approval it is made by, whose challenge admitting it uses up: taken as its receipt is, in turn with every
+    /// other command's, so a replay of the same command finds it gone.
+    pub approval: Option<Arc<Approval>>,
     /// What does it, once it is admitted.
     pub work: Box<dyn FnOnce() -> Answering + Send>,
 }
@@ -186,6 +190,7 @@ impl ApiCommands {
             method,
             payload,
             gives,
+            approval,
             work,
         } = request;
         let command_id = payload["commandId"].as_str().unwrap_or_default().to_owned();
@@ -195,6 +200,9 @@ impl ApiCommands {
         let digest = request_digest(method, &identity, &payload);
         let key = (identity.actor_id.clone(), command_id.clone());
         let _turn = self.admission.lock().await;
+        if let Some(approval) = approval {
+            approval.take()?;
+        }
         let room = {
             let running = self.running();
             let of_device = running.by_device.get(&identity.device_id);

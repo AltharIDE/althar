@@ -3,6 +3,7 @@
 //! may call, is [`session`].
 
 mod automations;
+pub mod canvas_input;
 mod canvases;
 mod others;
 pub mod session;

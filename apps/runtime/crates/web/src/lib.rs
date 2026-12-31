@@ -177,8 +177,8 @@ fn client(proxies: &Arc<RwLock<Proxies>>, redirects: Policy) -> Option<reqwest::
 
 /// The certificates trusted: Mozilla's, as Node brings them, and those this computer trusts, a company's own among them
 /// (`--use-system-ca`), as its own GitLab or Jira often needs. `SSL_CERT_FILE` and `SSL_CERT_DIR` name others on Linux, as
-/// they do for Node.
-fn tls() -> Option<ClientConfig> {
+/// they do for Node. It reads the disk.
+pub fn trusted() -> RootCertStore {
     let mut roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -190,11 +190,15 @@ fn tls() -> Option<ClientConfig> {
         );
     }
     roots.add_parsable_certificates(own.certs);
+    roots
+}
+
+fn tls() -> Option<ClientConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .ok()?
-        .with_root_certificates(roots)
+        .with_root_certificates(trusted())
         .with_no_client_auth();
     Some(config)
 }

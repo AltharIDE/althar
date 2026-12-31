@@ -6,6 +6,7 @@
 //!   output whole up to a limit, the person's never waiting behind the background's.
 //! - `groups`: a tree of processes owned as one (a Unix process group, a Windows Job Object), and its staged stop.
 //! - `stopping`: processes Althar doesn't run itself, each stopped with the group it leads.
+//! - `left`: a program of the person's own, started and left running.
 //! - `name`: what the computer calls itself.
 //! - `owners`: whose work each process is, and what each piece of work used between two listings.
 //! - `ports`: the ports something listens on, by its processes, and which processes a command runs as.
@@ -24,6 +25,7 @@
 
 pub mod at_once;
 pub mod groups;
+pub mod left;
 pub mod name;
 pub mod owners;
 pub mod ports;
