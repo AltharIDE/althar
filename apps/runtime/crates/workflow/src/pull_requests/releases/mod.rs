@@ -4,14 +4,23 @@
 //! two of the repository's, on the person's word alone. Each of those reads its host before it acts and skips what is done,
 //! so a lost answer, or a stop in the middle of a release, is read back and never done twice.
 
+mod approving;
+mod asked;
+mod branching;
+mod opening;
+mod publishing;
 mod reading;
 mod steps;
+mod tagging;
 pub(super) mod tools;
 
 use althar_kit::js::{patterns, slice_to, trim};
 
 use super::acting::refused;
 use crate::failed::Failed;
+
+pub(crate) use self::asked::Wanted;
+pub(crate) use self::tagging::TagAsked;
 
 patterns! {
     TAG = new(r"^[A-Za-z0-9][A-Za-z0-9._/+-]*$");

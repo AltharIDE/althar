@@ -711,7 +711,7 @@ impl Runtime {
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            errands,
+            errands: errands.clone(),
             connections: connections.clone(),
             git: queries.git.clone(),
             clock: background.clock().clone(),
@@ -737,6 +737,7 @@ impl Runtime {
             git: queries.git.clone(),
             clock: background.clock().clone(),
             line: merge_line.clone(),
+            errands,
             worktree_root: environment.worktrees.clone(),
             says: tools::change_worded,
         });
