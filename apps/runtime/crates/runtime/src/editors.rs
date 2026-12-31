@@ -419,7 +419,8 @@ mod tests {
                     let computer = on(system_of(&input["system"]));
                     let found = found(
                         &computer,
-                        |path| has(&path.to_string_lossy()),
+                        // A Mac's paths, joined on Windows with its own slash.
+                        |path| has(&path.to_string_lossy().replace('\\', "/")),
                         |cli| has(cli).then(|| cli.to_owned()),
                     );
                     let said = |editor: Editor| json!({ "id": editor.id, "name": editor.name });

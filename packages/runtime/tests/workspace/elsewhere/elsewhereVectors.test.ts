@@ -27,7 +27,6 @@ import { readStores } from '../../../src/workspace/elsewhere/stores'
  */
 
 const kept = vectors(new URL('../../../../../apps/runtime/crates/place/tests/vectors/elsewhere.json', import.meta.url))
-afterAll(() => kept.kept())
 
 interface Given {
   readonly files?: Readonly<Record<string, string>>
@@ -293,7 +292,10 @@ const setups: ReadonlyArray<readonly [string, Readonly<Record<string, string>>]>
   ],
 ]
 
-describe('other tools’ work', () => {
+// Their paths are a Unix computer's, as the file has them.
+describe.skipIf(process.platform === 'win32')('other tools’ work, as vectors', () => {
+  afterAll(() => kept.kept())
+
   it('has the places each tool keeps it in, and is told by where it is', () => {
     const envs: ReadonlyArray<Readonly<Record<string, string>>> = [
       {},
