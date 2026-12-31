@@ -53,8 +53,42 @@ struct Kept {
     unreached: HashMap<String, (u64, GitFailed)>,
     /// How many fetches began: which came since a look did is told by it, not by a clock that may not have moved.
     fetches: u64,
+    /// How many had begun when a branch last moved, as Althar saw: what one of those brings is from before it moved, so it isn't
+    /// kept.
+    before: u64,
     /// The repository of each pull request listened to, by its link, as its host last had it.
     repositories: HashMap<String, Repository>,
+}
+
+impl Kept {
+    /// A fetch begins: which it is.
+    fn begun(&mut self) -> u64 {
+        self.fetches += 1;
+        self.fetches
+    }
+
+    /// Where a fetch found a branch, kept unless it began before one moved. Of two at once, the later one's stands, whichever
+    /// ended first.
+    fn found(&mut self, key: (String, String), fetched: Fetched) {
+        let later = |known: &Fetched| fetched.nth > known.nth;
+        if fetched.nth > self.before && self.fetched.get(&key).is_none_or(later) {
+            self.fetched.insert(key, fetched);
+        }
+    }
+
+    /// A remote a fetch couldn't reach.
+    fn missed(&mut self, url: String, nth: u64, failed: GitFailed) {
+        if nth > self.before {
+            self.unreached.insert(url, (nth, failed));
+        }
+    }
+
+    /// One moved: each is fetched again, one whose fetch is under way too.
+    fn moved(&mut self) {
+        self.before = self.fetches;
+        self.fetched.clear();
+        self.unreached.clear();
+    }
 }
 
 #[derive(Default)]
@@ -67,10 +101,7 @@ impl Bases {
 
     /// One moved, as Althar saw: each is fetched again.
     pub fn moved(&self) {
-        self.with(|kept| {
-            kept.fetched.clear();
-            kept.unreached.clear();
-        });
+        self.with(Kept::moved);
     }
 
     pub fn repository(&self, link_id: &str) -> Option<Repository> {
@@ -159,23 +190,17 @@ impl Listening {
         if let Some(failed) = couldnt {
             return Err(failed.into());
         }
-        let nth = self.looks.bases.with(|kept| {
-            kept.fetches += 1;
-            kept.fetches
-        });
+        let nth = self.looks.bases.with(Kept::begun);
         let fetched = self.git.fetched_into(clone.path, &target, branch, &key.1);
         let fetched = fetched.await;
         self.looks.bases.with(|kept| match &fetched {
             Ok(tip) => {
                 kept.unreached.remove(&target.url);
                 let tip = tip.clone();
-                kept.fetched.insert(key, Fetched { at, nth, tip });
+                kept.found(key, Fetched { at, nth, tip });
             }
             Err(failed) if failed.stderr.contains(NO_BRANCH) => {}
-            Err(failed) => {
-                let url = target.url.clone();
-                kept.unreached.insert(url, (nth, failed.clone()));
-            }
+            Err(failed) => kept.missed(target.url.clone(), nth, failed.clone()),
         });
         Ok(fetched?)
     }
@@ -203,5 +228,28 @@ mod tests {
         // Asked for afresh, only what was fetched since it began.
         assert!(!fetched(1_000, 3).stands(how(1_000, true), 100.0));
         assert!(fetched(1_000, 4).stands(how(1_000, true), 100.0));
+    }
+
+    #[test]
+    fn what_a_fetch_from_before_a_branch_moved_brings_is_not_kept() {
+        let bases = Bases::default();
+        let key = || ("bind".to_owned(), "refs/remotes/origin/main".to_owned());
+        let found = |nth, tip: &str| {
+            let tip = tip.to_owned();
+            bases.with(|kept| kept.found(key(), Fetched { at: 0, nth, tip }));
+        };
+        let kept = || {
+            let of = |kept: &mut Kept| kept.fetched.get(&key()).map(|known| known.tip.clone());
+            bases.with(of)
+        };
+        let old = bases.with(Kept::begun);
+        bases.moved();
+        found(old, "old");
+        assert_eq!(kept(), None);
+        // Of two at once, the later one's stands, though the earlier ends last.
+        let [first, second] = [bases.with(Kept::begun), bases.with(Kept::begun)];
+        found(second, "second");
+        found(first, "first");
+        assert_eq!(kept().as_deref(), Some("second"));
     }
 }

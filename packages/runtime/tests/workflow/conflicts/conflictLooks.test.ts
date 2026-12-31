@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 import type { CodeHost, Repository } from '@althar/connectors'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Result } from 'effect'
+import { Effect, Fiber, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -274,6 +274,26 @@ describe('the branch a pull request goes into', () => {
       assert.strictEqual(asked, 1)
       yield* tip(yield* bases.begins)
       assert.strictEqual(asked, 2)
+    })
+  })
+
+  it.live('is fetched again once it moved, though a fetch of it from before that ended after', () => {
+    const root = mkdtempSync(join(tmpdir(), 'althar-moved-'))
+    const [clone, remote] = [made(root, 'clone'), made(root, 'remote')]
+    const host = { pushTarget: () => Effect.succeed({ url: remote, header: null }) } as unknown as CodeHost
+    const bases = makeBases(60_000)
+    const tip = (began: Began) =>
+      bases.tipOf({ path: clone, binding: 'b' }, host, {} as Repository, { branch: 'main', ref: 'origin/main' }, { fresh: false, began })
+    return Effect.gen(function* () {
+      const fetching = yield* Effect.forkChild(tip(yield* bases.begins))
+      // Seen to move once git was asked, before it answers.
+      while ((yield* bases.begins).nth === 0) yield* Effect.yieldNow
+      bases.moved()
+      const old = yield* Fiber.join(fetching)
+      commit(remote, 'b.txt')
+      const now = yield* tip(yield* bases.begins)
+      assert.notStrictEqual(now, old)
+      assert.strictEqual(now, git(remote, 'rev-parse', 'main'))
     })
   })
 
