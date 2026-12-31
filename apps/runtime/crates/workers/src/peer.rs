@@ -24,6 +24,15 @@ pub enum Standing {
 }
 
 impl Peer {
+    /// For tests: one of this certificate's fingerprint.
+    #[cfg(test)]
+    pub(crate) fn known(certificate: &str) -> Self {
+        Self {
+            certificate: certificate.to_owned(),
+            key: None,
+        }
+    }
+
     /// The peer of a certificate, DER.
     pub fn of(certificate: &[u8]) -> Self {
         let sha = |bytes: &[u8]| hex(digest(&SHA256, bytes).as_ref());

@@ -10,7 +10,9 @@ use std::time::Duration;
 use althar_kit::background::{Background, Scope};
 use althar_kit::clock::SharedClock;
 use bytes::{Buf, BufMut, Bytes};
+use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
+use futures_util::stream::BoxStream;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -27,11 +29,14 @@ use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use tonic::server::{Grpc, StreamingService};
 use tonic::{Request, Response, Status, Streaming};
 
-use crate::exchange::{Exchanging, Ground, exchange};
+use crate::exchange::{Exchanging, Ground, exchange, failed};
 use crate::ledger::Ledger;
-use crate::peer::Peer;
+use crate::peer::{Peer, Standing};
 use crate::port::bind;
-use crate::protocol::MOST_FRAME;
+use crate::protocol::{MOST_FRAME, wire};
+use crate::runs::outbox::Outbox;
+use crate::runs::pool::Pool;
+use crate::runs::{previews, receive, tools};
 
 /// How long a connection's TLS has.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -67,6 +72,8 @@ pub struct Listens {
     pub ledger: Ledger,
     pub clock: SharedClock,
     pub background: Background,
+    /// What gives its workers their runs.
+    pub pool: Pool,
 }
 
 fn tls_config(serves: &Serves<'_>) -> Result<Arc<ServerConfig>, NotOpen> {
@@ -98,6 +105,7 @@ struct Shared {
     on: Ground,
     tls: TlsAcceptor,
     background: Background,
+    pool: Pool,
     /// What its connections run in.
     scope: Scope,
 }
@@ -129,6 +137,7 @@ impl Listener {
             },
             tls,
             background: on.background,
+            pool: on.pool,
             scope: scope.child(),
         });
         let (own, arriving) = (shared.clone(), Arc::new(Semaphore::new(MOST_ARRIVING)));
@@ -251,14 +260,18 @@ impl Shared {
         peer: Peer,
         scope: Arc<Scope>,
     ) -> http::Response<tonic::body::Body> {
-        let call = request.uri().path().rsplit_once('/');
-        let Some(("/althar.worker.v1.WorkerControlService", "Connect")) = call else {
-            return Status::unimplemented("The workspace has no such call.").into_http();
+        let call = match request.uri().path().rsplit_once('/') {
+            Some(("/althar.worker.v1.WorkerControlService", "Connect")) => Call::Exchange,
+            Some(("/althar.worker.v1.WorkerControlService", "RunAgent")) => Call::Run,
+            Some(("/althar.worker.v1.WorkerControlService", "AgentTools")) => Call::Tools,
+            Some(("/althar.worker.v1.WorkerControlService", "AgentPreview")) => Call::Preview,
+            _ => return Status::unimplemented("The workspace has no such call.").into_http(),
         };
         let connects = Connects {
             own: self,
             peer,
             scope,
+            call,
         };
         Grpc::new(Raw)
             .max_decoding_message_size(MOST_FRAME)
@@ -268,29 +281,81 @@ impl Shared {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Call {
+    Exchange,
+    Run,
+    Tools,
+    Preview,
+}
+
 struct Connects {
     own: Arc<Shared>,
     peer: Peer,
     /// Its connection's.
     scope: Arc<Scope>,
+    call: Call,
 }
 
 impl StreamingService<Bytes> for Connects {
     type Response = Bytes;
-    type ResponseStream = ReceiverStream<Result<Bytes, Status>>;
+    type ResponseStream = BoxStream<'static, Result<Bytes, Status>>;
     type Future = BoxFuture<'static, Result<Response<Self::ResponseStream>, Status>>;
 
     fn call(&mut self, request: Request<Streaming<Bytes>>) -> Self::Future {
+        let (peer, frames) = (self.peer.clone(), request.into_inner());
+        let (background, scope) = (&self.own.background, &self.scope);
+        let pool = self.own.pool.clone();
         let (says, heard) = mpsc::channel(AHEAD);
-        let (on, peer) = (self.own.on.clone(), self.peer.clone());
-        let held = exchange(on, peer, request.into_inner(), says);
-        self.own
-            .background
-            .fork("a worker's exchange", &self.scope, held);
-        Box::pin(std::future::ready(Ok(Response::new(ReceiverStream::new(
-            heard,
-        )))))
+        let mut said = ReceiverStream::new(heard).boxed();
+        match self.call {
+            Call::Exchange => {
+                let held = exchange(self.own.on.clone(), peer, frames, says);
+                background.run("a worker's exchange", scope, |_| held);
+            }
+            Call::Tools => {
+                let carried = tools::serve(pool, peer, frames, says);
+                background.run("a worker's tool connection", scope, |_| carried);
+            }
+            Call::Preview => {
+                let carried = previews::serve(pool, peer, frames, says);
+                background.run("a worker's preview", scope, |_| carried);
+            }
+            Call::Run => {
+                let (out, frames_said) = Outbox::new();
+                said = frames_said.boxed();
+                let ledger = self.own.on.ledger.clone();
+                background.run("a worker's agent stream", scope, |_| async move {
+                    if is_let_in(&peer, &ledger, &out).await {
+                        receive::serve(pool, peer, frames, out).await;
+                    }
+                });
+            }
+        }
+        Box::pin(std::future::ready(Ok(Response::new(said))))
     }
+}
+
+/// Whether a stream's worker is one the workspace has now. One removed while it was away hears so in place of a hello, and takes
+/// itself off its computer.
+async fn is_let_in(peer: &Peer, ledger: &Ledger, out: &Outbox) -> bool {
+    let standing = previews::asked(|| peer.standing(ledger)).await;
+    let why = match standing {
+        Ok(Standing::Enrolled(_)) => return true,
+        Ok(Standing::Removed) => {
+            let removed = wire::AgentWorkerRemoved {};
+            // The first frame of its stream: it is always read.
+            let _ = out.say(wire::agent_home_frame::Payload::Removed(removed));
+            None
+        }
+        Ok(Standing::Unknown) => {
+            let why = "The worker certificate is not enrolled";
+            Some(Status::unauthenticated(why))
+        }
+        Err(error) => Some(failed(&error, "Could not check the worker certificate")),
+    };
+    out.end(why);
+    false
 }
 
 /// Frames as their bytes: who may say what is asked before any is read as a message.

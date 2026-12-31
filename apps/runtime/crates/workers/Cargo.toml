@@ -35,11 +35,13 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 socket2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio-stream.workspace = true
 tokio-tungstenite = { workspace = true, features = ["handshake"] }
+tokio-util.workspace = true
 tonic = { workspace = true, features = ["codegen"] }
 tracing.workspace = true
 url.workspace = true
@@ -48,7 +50,6 @@ x509-parser.workspace = true
 [dev-dependencies]
 base64.workspace = true
 althar-worker = { path = "../../../worker" }
-tempfile.workspace = true
 rcgen.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 tonic = { workspace = true, features = ["channel", "tls-ring"] }

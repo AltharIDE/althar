@@ -2,155 +2,53 @@
 //! grpc.test.ts).
 #![allow(clippy::disallowed_methods, reason = "a test's own bridge and waits")]
 
+mod support;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use althar_kit::background::{Background, Scope};
-use althar_kit::clock::SystemClock;
-use althar_rt_workers::authority::{Authority, SERVER_NAME, key_fingerprint, worker_key};
-use althar_rt_workers::ledger::{Command, Ledger};
-use althar_rt_workers::listener::{Listener, Listens, Serves};
+use althar_rt_workers::authority::SERVER_NAME;
+use althar_rt_workers::ledger::Command;
 use althar_worker::grpc::{WorkerEnrollment, probe_home};
 use althar_worker::wire::worker_control_service_client::WorkerControlServiceClient;
 use althar_worker::wire::{
     DiagnosticClaim, DiagnosticLog, DiagnosticOutcome, DiagnosticRenew, DiagnosticResult,
     HomeFrame, WorkerFrame, WorkerHello, home_frame, worker_frame,
 };
-use rcgen::{KeyPair, PublicKeyData};
+use rcgen::KeyPair;
+use support::{Home, Worker, id};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity};
 use tonic::{Code, Status, Streaming};
 
-fn id(prefix: &str, digit: char) -> String {
-    format!("{prefix}{}", digit.to_string().repeat(32))
-}
-
-struct Home {
-    _profile: tempfile::TempDir,
-    authority: Authority,
-    ledger: Ledger,
-    listener: Listener,
-    _scope: Scope,
-}
-
-/// A worker's key and the certificate the workspace signed for it.
-struct Worker {
-    id: String,
-    key: String,
-    certificate: String,
-}
-
-impl Home {
-    async fn open() -> Self {
-        let profile = tempfile::tempdir().unwrap();
-        let clock = SystemClock::shared();
-        let authority = Authority::of(profile.path(), clock.now_millis()).unwrap();
-        let ledger = Ledger::open(profile.path(), &id("home_", '1'), clock.clone()).unwrap();
-        let scope = Scope::new();
-        let listens = Listens {
-            workspace_id: id("home_", '1'),
-            ledger: ledger.clone(),
-            clock: clock.clone(),
-            background: Background::new(clock),
-        };
-        let serves = Serves {
-            authority: authority.certificate().as_bytes(),
-            certificate: authority.serves.certificate.as_bytes(),
-            key: authority.serves.key.as_bytes(),
-        };
-        let address = "127.0.0.1:0".parse().unwrap();
-        let listener = Listener::open(listens, address, &serves, &scope)
-            .await
-            .unwrap();
-        Self {
-            _profile: profile,
-            authority,
-            ledger,
-            listener,
-            _scope: scope,
-        }
-    }
-
-    fn enrolled(&self) -> Worker {
-        let pair = KeyPair::generate().unwrap();
-        let key = worker_key(&pair.subject_public_key_info()).unwrap();
-        let id = self
-            .ledger
-            .enroll_named(&key_fingerprint(&key), "box", None)
-            .unwrap();
-        self.signed(id, &pair)
-    }
-
-    fn signed(&self, id: String, pair: &KeyPair) -> Worker {
-        let key = worker_key(&pair.subject_public_key_info()).unwrap();
-        let now = SystemClock::shared().now_millis();
-        let certificate = self.authority.issue(&key, &id, now).unwrap();
-        Worker {
-            id,
-            key: pair.serialize_pem(),
-            certificate,
-        }
-    }
-
-    fn address(&self) -> String {
-        format!("https://127.0.0.1:{}", self.listener.port())
-    }
-
-    async fn probed(&self, worker: &Worker) -> Result<String, String> {
-        let home = id("home_", '1');
-        let enrollment = WorkerEnrollment {
-            home_id: &home,
-            worker_id: &worker.id,
-            home_ca_pem: self.authority.certificate().as_bytes(),
-            worker_certificate_pem: worker.certificate.as_bytes(),
-            worker_private_key_pem: worker.key.as_bytes(),
-            server_name: Some(SERVER_NAME),
-        };
-        let probed = probe_home(&self.address(), enrollment).await;
-        probed
-            .map(|hello| hello.session_id)
-            .map_err(|error| format!("{error:?}"))
-    }
-
-    async fn channel(&self, worker: &Worker) -> Channel {
-        let tls = ClientTlsConfig::new()
-            .ca_certificate(Certificate::from_pem(self.authority.certificate()))
-            .identity(Identity::from_pem(&worker.certificate, &worker.key))
-            .domain_name(SERVER_NAME);
-        let endpoint = Endpoint::from_shared(self.address()).unwrap();
-        endpoint.tls_config(tls).unwrap().connect().await.unwrap()
-    }
-
-    /// An exchange begun, its hello said, and answered.
-    async fn exchange(&self, worker: &Worker) -> Exchange {
-        let (says, frames) = mpsc::channel(8);
-        let hello = WorkerHello {
-            worker_id: worker.id.clone(),
-            min_version: 2,
-            max_version: 2,
-            accepts_diagnostics: true,
-            renews_diagnostic_lease: true,
-            streams_diagnostic_logs: true,
-            accepts_project_commands: true,
-        };
-        says.send(frame(worker_frame::Payload::Hello(hello)))
-            .await
-            .unwrap();
-        let mut client = WorkerControlServiceClient::new(self.channel(worker).await);
-        let heard = client
-            .connect(ReceiverStream::new(frames))
-            .await
-            .unwrap()
-            .into_inner();
-        let mut exchange = Exchange { says, heard };
-        let Ok(Some(home_frame::Payload::Hello(hello))) = exchange.hears().await else {
-            panic!("no hello");
-        };
-        assert!(hello.supports_project_commands);
-        exchange
-    }
+/// An exchange begun, its hello said, and answered.
+async fn exchange_of(home: &Home, worker: &Worker) -> Exchange {
+    let (says, frames) = mpsc::channel(8);
+    let hello = WorkerHello {
+        worker_id: worker.id.clone(),
+        min_version: 2,
+        max_version: 2,
+        accepts_diagnostics: true,
+        renews_diagnostic_lease: true,
+        streams_diagnostic_logs: true,
+        accepts_project_commands: true,
+    };
+    says.send(frame(worker_frame::Payload::Hello(hello)))
+        .await
+        .unwrap();
+    let mut client = WorkerControlServiceClient::new(home.channel(worker).await);
+    let heard = client
+        .connect(ReceiverStream::new(frames))
+        .await
+        .unwrap()
+        .into_inner();
+    let mut exchange = Exchange { says, heard };
+    let Ok(Some(home_frame::Payload::Hello(hello))) = exchange.hears().await else {
+        panic!("no hello");
+    };
+    assert!(hello.supports_project_commands);
+    exchange
 }
 
 fn frame(payload: worker_frame::Payload) -> WorkerFrame {
@@ -283,13 +181,16 @@ async fn a_diagnostic_is_offered_claimed_renewed_heard_and_ended() {
     let home = Home::open().await;
     let worker = home.enrolled();
     // Nothing waits for it.
-    assert_eq!(home.exchange(&worker).await.hears().await.unwrap(), None);
+    assert_eq!(
+        exchange_of(&home, &worker).await.hears().await.unwrap(),
+        None
+    );
     let attempt = home.ledger.enqueue(&worker.id, None).unwrap();
-    let mut exchange = home.exchange(&worker).await;
+    let mut exchange = exchange_of(&home, &worker).await;
     let offer = exchange.offered().await;
     assert_eq!(offer.0, attempt);
     // One exchange at a time.
-    let mut second = home.exchange(&worker).await;
+    let mut second = exchange_of(&home, &worker).await;
     assert_eq!(
         second.hears().await.unwrap_err().code(),
         Code::AlreadyExists
@@ -322,7 +223,7 @@ async fn a_frame_out_of_turn_or_of_another_attempt_ends_the_exchange() {
     let home = Home::open().await;
     let worker = home.enrolled();
     home.ledger.enqueue(&worker.id, None).unwrap();
-    let mut exchange = home.exchange(&worker).await;
+    let mut exchange = exchange_of(&home, &worker).await;
     let offer = exchange.offered().await;
     let forged = (offer.0.clone(), id("wfn_", '0'));
     assert_eq!(
@@ -330,20 +231,20 @@ async fn a_frame_out_of_turn_or_of_another_attempt_ends_the_exchange() {
         Err(Code::PermissionDenied)
     );
     // Not renewed before it is claimed, nor out of order; and claimed once.
-    let mut exchange = home.exchange(&worker).await;
+    let mut exchange = exchange_of(&home, &worker).await;
     exchange.offered().await;
     assert_eq!(
         exchange.renews(&offer, 1).await,
         Err(Code::FailedPrecondition)
     );
-    let mut exchange = home.exchange(&worker).await;
+    let mut exchange = exchange_of(&home, &worker).await;
     exchange.offered().await;
     exchange.claims(&offer).await;
     assert_eq!(
         exchange.renews(&offer, 2).await,
         Err(Code::FailedPrecondition)
     );
-    let mut exchange = home.exchange(&worker).await;
+    let mut exchange = exchange_of(&home, &worker).await;
     let Ok(Some(home_frame::Payload::DiagnosticOffer(again))) = exchange.hears().await else {
         panic!("no offer");
     };
@@ -363,7 +264,7 @@ async fn a_command_the_person_cancels_is_told_by_a_lease_of_nothing() {
         name: "check".to_owned(),
     };
     let attempt = home.ledger.enqueue(&worker.id, Some(&command)).unwrap();
-    let mut exchange = home.exchange(&worker).await;
+    let mut exchange = exchange_of(&home, &worker).await;
     let offer = exchange.offered().await;
     exchange.claims(&offer).await;
     home.ledger.cancel(&attempt).unwrap();

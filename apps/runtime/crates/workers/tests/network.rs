@@ -53,6 +53,8 @@ impl Here {
             worktrees: folder("worktrees"),
             workspace_id: workspace_id(),
             background: Background::new(clock),
+            release: None,
+            connects: None,
         };
         Self {
             root,
