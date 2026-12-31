@@ -18,7 +18,10 @@ describe('the fake’s pull requests', () => {
       const { number } = fake.addPullRequest({ path: ['meridian', 'api'], title: 'Refunds', author: 'you' })
       const read = yield* fake.change(repository, number)
       assert.strictEqual(read.headSha, 'c0ffee1')
+      fake.setChecks(number, [{ name: 'verify', state: 'failed' }])
+      assert.strictEqual((yield* fake.checks(repository, 'c0ffee1')).length, 1)
       at = 'c0ffee2'
+      assert.strictEqual((yield* fake.checks(repository, 'c0ffee2')).length, 0)
       // Read before the push, its merge is refused; read after, it isn't.
       assert.strictEqual((yield* Effect.flip(fake.merge(repository, read))).message, 'Head branch was modified')
       yield* fake.merge(repository, yield* fake.change(repository, number))
