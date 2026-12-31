@@ -1005,6 +1005,11 @@ describe('each section of the settings, as agents change it', () => {
       // The person's Undo on a line changed again since does nothing, and says so; on a card it is nothing.
       const name = yield* callTool(lead, 'change_settings', { section: 'althar/pull-requests', change: { reviewSealStyle: 'colophon' } })
       yield* callTool(coordinator, 'change_settings', { section: 'althar/pull-requests', change: { reviewSealStyle: 'wax' } })
+      // Nor does the agent's own undo put back over it, which says what changed.
+      assert.match(
+        yield* callTool(lead, 'change_settings', { undo: undoId(name) }),
+        /^Pull requests changed again since \(The seal’s look: colophon → wax\), so that change isn't undone: read_settings shows how it is now\./,
+      )
       const [row] = yield* sql<{ itemId: string }>`SELECT item_id FROM setting_changes WHERE id = ${undoId(name)}`
       yield* settings.undo(row?.itemId ?? '')
       const line = (yield* lines(lead.threadId)).at(-1)
@@ -1366,6 +1371,12 @@ describe('skills, as the Skills screen turns them on and off', () => {
         assert.match(
           yield* callTool(coordinator, 'change_settings', { section: 'althar/skills', change: { skills: { alpha: false } } }),
           /^Changed Skills: Skills on › alpha: on → off/,
+        )
+        assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/skills' }), '{"alpha":false,"beta":true}')
+        // All of them or none: beta stays on where the other can't be turned.
+        assert.match(
+          yield* callTool(coordinator, 'change_settings', { section: 'althar/skills', change: { skills: { beta: false, gone: false } } }),
+          /^gone is not installed/,
         )
         assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/skills' }), '{"alpha":false,"beta":true}')
         yield* callTool(coordinator, 'change_settings', { section: 'althar/skills', change: { skills: { alpha: true } } })

@@ -2,13 +2,16 @@
 //! and `read`). What one is, as the store keeps it, is read by its schema's own rules (packages/contracts/src/automations),
 //! a few of which the wire's types weren't made with, as `api.schema.json` doesn't say them.
 
+mod words;
+
 use althar_kit::clock::iso_of_millis;
 use althar_kit::js::is_space;
 use althar_kit::time::{TimedSchedule, Zone, instant_of, next_to_come, stagger_of};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
+use althar_tools::takes::reads_as_pattern;
 use althar_wire::generated::{
-    AutomationDefinition, AutomationRun, AutomationSnapshot, AutomationsSnapshot,
+    AutomationDefinition, AutomationRun, AutomationSnapshot, AutomationsSnapshot, Schedule,
 };
 use rusqlite::{Connection, Row};
 use serde_json::{Value, json};
@@ -16,21 +19,49 @@ use serde_json::{Value, json};
 use crate::json::{made, parse};
 use crate::{Reading, feed};
 
+pub use words::in_line;
+
 /// An automation as it is now, by the definition it has.
-struct Automation {
-    id: String,
-    project_id: String,
-    state: String,
+pub struct Automation {
+    pub id: String,
+    pub project_id: String,
+    pub state: String,
     paused_by: Option<String>,
     pause_reason: Option<String>,
-    revision: i64,
-    posts_reviews: bool,
-    name: String,
+    /// Which of its definitions it has, by number.
+    pub revision: i64,
+    pub posts_reviews: bool,
+    pub name: String,
     prompt: String,
     parts: String,
 }
 
 impl Automation {
+    /// One that isn't deleted, of a project that is still there.
+    pub fn load(connection: &Connection, automation_id: &str) -> Result<Self, ReadError> {
+        let sql = format!(
+            "SELECT {COLUMNS}
+            FROM automations a JOIN automation_definitions d ON d.automation_id = a.id AND d.number = a.definition
+            JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL
+            WHERE a.id = ?1 AND a.state <> 'deleted'"
+        );
+        first(connection, &sql, [automation_id], Self::read)?
+            .ok_or_else(|| ReadError::not_found("automation", automation_id))
+    }
+
+    /// One wherever it stands, a deleted one's too, as its cards say it.
+    pub fn standing(
+        connection: &Connection,
+        automation_id: &str,
+    ) -> Result<Option<Self>, ReadError> {
+        let sql = format!(
+            "SELECT {COLUMNS}
+            FROM automations a JOIN automation_definitions d ON d.automation_id = a.id AND d.number = a.definition
+            WHERE a.id = ?1"
+        );
+        first(connection, &sql, [automation_id], Self::read)
+    }
+
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
@@ -47,7 +78,7 @@ impl Automation {
     }
 
     /// Its definition, from its name, its prompt and its parts (`definitionOf`); none where they don't read.
-    fn definition(&self) -> Option<Value> {
+    pub fn definition(&self) -> Option<Value> {
         let mut whole = parse(&self.parts);
         let parts = whole.as_object_mut()?;
         parts.insert("name".to_owned(), json!(self.name));
@@ -55,16 +86,24 @@ impl Automation {
         definition(whole.clone()).map(|_| whole)
     }
 
+    /// Its definition, or why there is none.
+    pub fn defined(&self) -> Result<Value, ReadError> {
+        self.definition().ok_or_else(|| ReadError::Refused {
+            by: "AutomationRefused",
+            words: format!("“{}” can't be read; make it again.", self.name),
+        })
+    }
+
     /// When it runs next: its next slot's time and stagger, where it is on and nothing stops it; or, proposed, when it
     /// would first.
-    fn next_at(&self, reading: &Reading, definition: &Value, paused: bool) -> Option<String> {
+    pub fn next_at(&self, now: i64, definition: &Value, paused: bool) -> Option<String> {
         let runs = matches!(self.state.as_str(), "on" | "proposed") && !paused;
         // One on an event is no schedule at a time, and has no next.
         let schedule: TimedSchedule = serde_json::from_value(definition["schedule"].clone())
             .ok()
             .filter(|_| runs)?;
         let (zone, stagger) = (Zone::local(), stagger_of(&self.id));
-        let next = next_to_come(&schedule, reading.clock.now_millis(), &zone, stagger);
+        let next = next_to_come(&schedule, now, &zone, stagger);
         Some(iso_of_millis(instant_of(next, &zone) + stagger))
     }
 
@@ -87,7 +126,7 @@ impl Automation {
             "state": self.state,
             "pausedBy": self.paused_by.as_ref().filter(|_| self.state == "paused"),
             "pauseReason": self.pause_reason.as_ref().filter(|_| self.state == "paused"),
-            "nextAt": self.next_at(reading, definition, paused),
+            "nextAt": self.next_at(reading.clock.now_millis(), definition, paused),
             "latest": latest,
             "revision": self.revision,
         });
@@ -142,22 +181,8 @@ pub fn read(
     automation_id: &str,
 ) -> Result<AutomationSnapshot, ReadError> {
     let cursor = feed::cursor(connection)?;
-    let one = first(
-        connection,
-        &format!(
-            "SELECT {COLUMNS}
-            FROM automations a JOIN automation_definitions d ON d.automation_id = a.id AND d.number = a.definition
-            JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL
-            WHERE a.id = ?1 AND a.state <> 'deleted'"
-        ),
-        [automation_id],
-        Automation::read,
-    )?
-    .ok_or_else(|| ReadError::not_found("automation", automation_id))?;
-    let definition = one.definition().ok_or_else(|| ReadError::Refused {
-        by: "AutomationRefused",
-        words: format!("“{}” can't be read; make it again.", one.name),
-    })?;
+    let one = Automation::load(connection, automation_id)?;
+    let definition = one.defined()?;
     let paused = all_paused(connection)?;
     let runs = runs_of(connection, &one.id, 50)?;
     let latest = &runs[..runs.len().min(7)];
@@ -173,7 +198,7 @@ pub fn read(
 }
 
 /// Whether the person paused every automation.
-fn all_paused(connection: &Connection) -> Result<bool, ReadError> {
+pub fn all_paused(connection: &Connection) -> Result<bool, ReadError> {
     let sql = "SELECT value FROM settings WHERE key = 'automations_paused'";
     let value: Option<String> = first(connection, sql, [], |row| row.get(0))?;
     Ok(value.as_deref() == Some("on"))
@@ -221,18 +246,30 @@ pub fn definition(value: Value) -> Option<AutomationDefinition> {
     kept.then_some(definition)
 }
 
-/// What a schedule's schema asks beside its shape: a time of day, words in what a filter compares with, and filters on
-/// what its event can be narrowed by. That a pattern reads as JavaScript's isn't asked here: the call that set it did.
+/// Whether a schedule is one its schema takes.
+pub fn is_schedule(value: &Value) -> bool {
+    schedule_holds(value) && althar_wire::server::decode::<Schedule>(value.clone()).is_ok()
+}
+
+/// What a schedule's schema asks beside its shape: a time of day, words in what a filter compares with, a pattern
+/// JavaScript reads as one where it matches one, and filters on what its event can be narrowed by.
 fn schedule_holds(schedule: &Value) -> bool {
     let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let every = text(schedule, "every").unwrap_or_default();
     let filters = schedule.get("only").and_then(Value::as_array);
     text(schedule, "at").is_none_or(|at| every != "week" || is_time_of_day(&at))
-        && text(schedule, "label").is_none_or(|label| every != "issueLabeled" || says(&label))
+        && text(schedule, "label").is_none_or(|label| {
+            every != "issueLabeled" || says(&label) && matches(schedule, &label)
+        })
         && filters.into_iter().flatten().all(|filter| {
-            text(filter, "value").is_some_and(|value| says(&value))
+            text(filter, "value").is_some_and(|value| says(&value) && matches(filter, &value))
                 && text(filter, "field").is_some_and(|field| fields_of(&every).contains(&&*field))
         })
+}
+
+/// Whether what it compares with reads as a pattern, where it matches one (`readsAsPattern`).
+fn matches(compared: &Value, with: &str) -> bool {
+    compared["match"] != "matches" || reads_as_pattern(with)
 }
 
 /// `/\S/`.
@@ -297,5 +334,17 @@ mod tests {
         assert!(!schedule_holds(
             &json!({ "every": "issueLabeled", "label": " " })
         ));
+        // A pattern is one JavaScript takes, and only where it is matched as one.
+        let labelled = |how: &str| {
+            schedule_holds(&json!({ "every": "issueLabeled", "label": "(bug", "match": how }))
+        };
+        assert!(labelled("contains") && !labelled("matches"));
+        let titled = |how: &str| {
+            schedule_holds(&json!({
+                "every": "issueOpened",
+                "only": [{ "field": "title", "match": how, "value": "[" }]
+            }))
+        };
+        assert!(titled("is") && !titled("matches"));
     }
 }

@@ -5,6 +5,7 @@
 mod accepting;
 mod acting;
 mod artifacts;
+mod automations;
 mod buttons;
 mod drafting;
 mod goals;
@@ -97,6 +98,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .and(steering(planning))
         .and(settings(planning))
+        .and(automations(planning))
 }
 
 /// What the Settings screens show, read and changed.
@@ -108,6 +110,24 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("change_settings", move |call| {
             settings::change_settings(changes.clone(), call)
+        })
+}
+
+/// What starts work by itself, but for a run now, which comes with their runs.
+fn automations<A>(planning: &Planning) -> Handlers<A> {
+    let [proposes, changes, pauses, resumes] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("propose_automation", move |call| {
+            automations::propose(proposes.clone(), call)
+        })
+        .with("change_automation", move |call| {
+            automations::change(changes.clone(), call)
+        })
+        .with("pause_automation", move |call| {
+            automations::pause(pauses.clone(), call)
+        })
+        .with("resume_automation", move |call| {
+            automations::resume(resumes.clone(), call)
         })
 }
 

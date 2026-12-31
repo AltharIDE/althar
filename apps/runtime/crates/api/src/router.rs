@@ -20,8 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
-    live_lane, marks, models, places, plans, presets, previews, projects, repositories,
+    Services, accounts, automations, changes, connections, devices, folders, goals, home, keeps,
+    launches, live_lane, marks, models, places, plans, presets, previews, projects, repositories,
     rules as project_rules, runs, search, sending, sessions, settings, skills, starting, stuck,
     task_folders, tasks, terminals, threads, tools, workspace,
 };
@@ -43,7 +43,9 @@ where
     C: Call<Payload: DeserializeOwned + Validate + Send + 'static, Success: Serialize>,
     F: Future<Output = Answered<C::Success>> + Send + 'static,
 {
-    let read = match decode::<C::Payload>(payload.clone()) {
+    let read = decode::<C::Payload>(payload.clone())
+        .and_then(|read| automations::admits(C::RULES.tag, &payload).map(|()| read));
+    let read = match read {
         Ok(read) => read,
         Err(why) => return Routed::Refused(why),
     };
@@ -268,6 +270,14 @@ served! {
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
+    command MakeAutomation gives("automationId") => automations::make_automation;
+    command ChangeAutomation => automations::change_automation;
+    command TurnOnAutomation => automations::turn_on_automation;
+    command PauseAutomation => automations::pause_automation;
+    command DeleteAutomation => automations::delete_automation;
+    command UndoAutomationChange => automations::undo_automation_change;
+    command SetAutomationPostsReviews => automations::set_automation_posts_reviews;
+    command SetAutomationsPaused => automations::set_automations_paused;
     command RefreshTask => changes::refresh_task;
     command OpenChange => changes::open_change;
     command MarkReady => changes::mark_ready;

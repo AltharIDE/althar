@@ -43,8 +43,8 @@ use self::looking::unknown;
 use self::making::{After, Making, refused};
 use self::reading::Ready;
 use self::rows::{Decided, Ends, From as MadeFrom, Kept, Move, Stands};
-use self::sections::{Section, section_of};
-use self::values::{holds, moved};
+use self::sections::{Field, Section, section_of};
+use self::values::{holds, moved, named};
 use self::widens::{Moved, Widened, widens};
 use self::words::{Room, changes_of, said};
 
@@ -183,20 +183,13 @@ impl Planned {
             let Some((was, is)) = moved(field.map, &of(&before), &of(&now)) else {
                 continue;
             };
-            let lines = match field.say {
-                Some(say) => say(Some(&was), Some(&is), &ready, room),
-                None => changes_of(field.label, Some(&was), Some(&is), field.diffed(), room),
-            };
+            let changes = lines_of(field, &was, &is, &ready, room);
             moves.push(Move {
                 key: field.key,
                 label: field.label,
                 before: field.diffed().words(Some(&was), room),
                 after: field.diffed().words(Some(&is), room),
-                // One that moved nothing a line can name still says which setting it was.
-                changes: match lines.is_empty() {
-                    true => vec![format!("{} changed", field.label)],
-                    false => lines,
-                },
+                changes,
                 widens: waits.iter().any(|one| one.keys.contains(&field.key)),
             });
             from.push((field.key.to_owned(), was));
@@ -231,6 +224,33 @@ fn all_hold(section: &Section, now: &Json, given: &Json) -> bool {
         let field = section.field(key);
         field.is_some_and(|field| holds(field.map, now.get(key), value))
     })
+}
+
+/// What moved between two values of a setting, a line for each.
+fn lines_of(field: &Field, was: &Json, is: &Json, ready: &Ready, room: Room) -> Vec<String> {
+    let lines = match field.say {
+        Some(say) => say(Some(was), Some(is), ready, room),
+        None => changes_of(field.label, Some(was), Some(is), field.diffed(), room),
+    };
+    // One that moved nothing a line can name still says which setting it was.
+    match lines.is_empty() {
+        true => vec![format!("{} changed", field.label)],
+        false => lines,
+    }
+}
+
+/// What changed since a change left the settings so: of what it named, and nothing beside.
+fn since(section: &Section, left: &Json, now: &Json, ready: &Ready) -> Vec<String> {
+    let of = |(key, value): &(String, Json)| {
+        let field = section.field(key)?;
+        if holds(field.map, now.get(key), value) {
+            return None;
+        }
+        let is = named(field.map, now.get(key).unwrap_or(&Json::Null), value);
+        Some(lines_of(field, value, &is, ready, Room::Cut))
+    };
+    let left = left.fields().unwrap_or_default().iter();
+    left.filter_map(of).flatten().collect()
 }
 
 /// What of a change its section takes, each setting read as its screen takes it.
@@ -313,14 +333,16 @@ impl Settings {
         }
         let mut change = taken(section, &given)?;
         let (ready, now) = self.look(section, &project_id).await?;
-        // Undone, a change takes back no other's made after it.
-        if undoing
-            .as_ref()
-            .is_some_and(|row| !all_hold(section, &now, &row.after))
+        let mut ready = ready;
+        // Undone, a change takes back nothing changed after it, by the person or another.
+        if let Some(row) = &undoing
+            && !all_hold(section, &now, &row.after)
         {
+            self.know_accounts(&mut ready, [&now, &row.after]).await?;
             return Err(refused(format!(
-                "{} changed again since, so that change isn't undone: read_settings shows how it is now.",
-                section.title
+                "{} changed again since ({}), so that change isn't undone: read_settings shows how it is now.",
+                section.title,
+                said(&since(section, &row.after, &now, &ready))
             )));
         }
         change.retain(|(key, value)| {
@@ -332,7 +354,6 @@ impl Settings {
             return Ok(already());
         }
         let mut change = Json::Fields(change);
-        let mut ready = ready;
         if section.id == "althar/skills" {
             change = making::skills_moved(&change, &mut ready)?;
         }

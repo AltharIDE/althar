@@ -217,6 +217,26 @@
       "one": "\"2026-12-01T09:01:05.000Z\"",
       "other": "\"2026-12-01T09:00:05.000Z\"",
       "reason": "When the stopped lead's process was seen gone: the TypeScript looks again each 25 ms of the clock, which the harness holds, and the Rust each 25 ms of the computer's own time."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "a coordinator that pauses every automation at once, and lets them go on only as the person says",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "feed › * AnswerSettingChange.logs.home_*",
+      "scenario": "a coordinator that pauses every automation at once, and lets them go on only as the person says",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "a coordinator that pauses every automation at once, and lets them go on only as the person says",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "agents › answered.coordinator.*.answer",
+      "scenario": "a coordinator that pauses every automation at once, and lets them go on only as the person says",
+      "reason": "What lets agents do more waits for the person's yes on a card, whatever they said in the turn: the TypeScript's words are that no message of theirs asked for it."
     }
   ]
 }
