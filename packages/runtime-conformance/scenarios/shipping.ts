@@ -215,9 +215,10 @@ export const shipping: ReadonlyArray<Scenario> = [
     compared,
     steps: [
       ...opened,
+      { commitAt: worktree, keep: 'one' },
       { byHand: commits('b.txt', 'two') },
       { commitAt: worktree, keep: 'two' },
-      { call: 'Merge', with: { ...task, head: 'head-1', how: 'now', bypassQueue: true }, refused: true },
+      { call: 'Merge', with: { ...task, head: '$one', how: 'now', bypassQueue: true }, refused: true },
       { host: [{ act: 'push', number: 1, head: '$two' }] },
       { call: 'RefreshTask', with: task },
       { call: 'Merge', with: { ...task, head: '$two', how: 'now' } },
