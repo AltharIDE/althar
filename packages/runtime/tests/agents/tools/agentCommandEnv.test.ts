@@ -38,7 +38,9 @@ fs.writeFileSync(file, JSON.stringify(config))`),
   writeFileSync(
     join(bin, 'codex'),
     script(`
+// After its telemetry off, which is said of the run alone.
 const args = process.argv.slice(2)
+if (args.splice(0, 2).join(' ') !== '-c analytics.enabled=false') throw new Error('its telemetry is on')
 const name = args[2]
 const dash = args.indexOf('--')
 const [command, ...rest] = args.slice(dash + 1)

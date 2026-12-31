@@ -1492,6 +1492,25 @@
       ],
       "type": "object"
     },
+    "AgentTelemetrySetting": {
+      "additionalProperties": true,
+      "properties": {
+        "held": {
+          "type": "boolean"
+        },
+        "noKnownWay": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": ["on", "held", "noKnownWay"],
+      "type": "object"
+    },
     "AgentTextItem": {
       "additionalProperties": true,
       "properties": {
@@ -1832,6 +1851,16 @@
     "AppSettings": {
       "additionalProperties": true,
       "properties": {
+        "agentTelemetry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentTelemetrySetting"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agentsAtOnce": {
           "$ref": "#/$defs/AgentsAtOnce"
         },
@@ -42633,6 +42662,32 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetAgentTelemetry": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "on"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }

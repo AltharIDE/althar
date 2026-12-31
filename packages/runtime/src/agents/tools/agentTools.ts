@@ -24,6 +24,7 @@ import {
   eachSynced,
   type HeldSkill,
   keeperOf,
+  type LaunchSpec,
   type Located,
   type McpServer,
   referenceOf,
@@ -32,6 +33,7 @@ import {
   type ServerSpec,
   SYNCED_AGENTS,
   type SyncedAgent,
+  withoutTelemetry,
 } from '@althar/provider-adapters'
 import { listInstalls, parseFrontmatter, setActive } from '@althar/skills'
 import { Effect, Option, Schema } from 'effect'
@@ -310,7 +312,9 @@ export const runIn =
   (homeDir: string, env: Readonly<Record<string, string | undefined>> = process.env, at: CommandAt = () => null): mcp.Run =>
   (command, args) =>
     new Promise((resolve) => {
-      execFile(at(command) ?? command, [...args], { timeout: 60_000, env: commandEnv(homeDir, env) }, (error, stdout, stderr) => {
+      const { args: runs, env: off } = quiet(command, { command, args })
+      const options = { timeout: 60_000, env: { ...commandEnv(homeDir, env), ...off } }
+      execFile(at(command) ?? command, [...runs], options, (error, stdout, stderr) => {
         if (error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT')
           return resolve({
             code: 127,
@@ -327,6 +331,12 @@ export type LocatedAt = (command: string) => Located | null
 const definitionOf = (command: string, agents: typeof registry) => {
   const keeper = SYNCED_AGENTS.map(keeperOf).find((one) => one.program === command)
   return keeper === undefined ? undefined : agents[keeper.agent]
+}
+
+/** An agent's own command with its telemetry off, whatever the person's switch says: Althar runs it for itself, on a check or a sync. */
+const quiet = (command: string, runs: LaunchSpec): LaunchSpec => {
+  const definition = definitionOf(command, registry)
+  return definition === undefined ? runs : withoutTelemetry(definition.strategy.telemetry, runs)
 }
 
 /** Where each agent's own command is, as its sessions find it (`Installs`): the person's install, else the copy Althar downloaded or ships. */
@@ -392,9 +402,10 @@ export const converseIn =
     } catch {
       return undefined
     }
-    const runs = { ...commandEnv(homeDir, env), ...extra }
+    const off = quiet(command, { command, args })
+    const runs = { ...commandEnv(homeDir, env), ...extra, ...off.env }
     const found = located(command)
-    const named = { command: found?.command ?? command, args: [...args] }
+    const named = { command: found?.command ?? command, args: off.args }
     // A copy out on the device (a Flatpak's host) is run there, in the same folder, with what this assembled.
     const launched = found?.out === undefined ? named : found.out(named)({ cwd, env: runs })
     const printed = await new Promise<string | undefined>((resolve) => {

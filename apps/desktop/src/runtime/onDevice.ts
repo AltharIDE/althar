@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
 
-import { type LaunchSpec, usualDirs } from '@althar/provider-adapters'
+import { type LaunchSpec, TELEMETRY_VARIABLES, usualDirs } from '@althar/provider-adapters'
 import type { OnDevice } from '@althar/runtime'
 import { Effect, Exit } from 'effect'
 
@@ -144,6 +144,11 @@ export const relayOut = (
   }
   for (const name of BASE_URLS) {
     const value = at.env[name]
+    if (value !== undefined) args.push(`--env=${name}=${value}`)
+  }
+  // What turns an agent's telemetry off crosses whenever it is set, here or in the device's session, as it is off unless the person says.
+  for (const name of TELEMETRY_VARIABLES) {
+    const value = at.env[name] ?? facts.env[name]
     if (value !== undefined) args.push(`--env=${name}=${value}`)
   }
   if (at.cwd !== undefined) {

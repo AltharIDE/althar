@@ -74,6 +74,14 @@ describe('the device outside a Flatpak', () => {
     expect(relayOut(spec, { env: {} }, { ...facts, ambient: {} }).args.some((arg) => arg.includes('BASE_URL'))).toBe(false)
   })
 
+  it('carries what turns an agent’s telemetry off out to the device, even as the sandbox has it, and the device’s own opt-outs', () => {
+    const facts = { env: { HOME: '/home/me', DO_NOT_TRACK: '1' }, uid: 1000, ambient: { DISABLE_TELEMETRY: '1' } }
+    const crossed = relayOut({ command: 'claude', args: [] }, { env: { DISABLE_TELEMETRY: '1' } }, facts).args
+    expect(crossed).toContain('--env=DISABLE_TELEMETRY=1')
+    expect(crossed).toContain('--env=DO_NOT_TRACK=1')
+    expect(relayOut({ command: 'claude', args: [] }, { env: {} }, { ...facts, env: {} }).args.join(' ')).not.toMatch(/TELEMETRY|TRACK/)
+  })
+
   it('takes a launch out to the device with the names it needs and what the agent was given, and nothing else', () => {
     const facts = {
       env: { HOME: '/home/me', PATH: '/usr/bin:/bin', XDG_RUNTIME_DIR: '/run/user/1000' },

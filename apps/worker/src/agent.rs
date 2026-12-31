@@ -40,8 +40,8 @@ use crate::{
     agent_reservation::{Reservation, agent_service, hold_folder, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
-        check_again_after, check_agents, check_programs, install_given_tools, not_set_up, passed,
-        set_up_by, set_up_with, tools_of, worker_environment,
+        check_again_after, check_agents, check_programs, install_given_tools, not_set_up, opt_outs,
+        passed, set_up_by, set_up_with, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::{AgentSlots, Connection, gone},
@@ -1048,6 +1048,9 @@ impl AgentUnit {
         ]);
         if !tools.is_empty() {
             command.arg(format!("--setenv={TOOLS_VARIABLE}={}", tools.join(" ")));
+        }
+        for (name, value) in opt_outs() {
+            command.arg(format!("--setenv={name}={value}"));
         }
         // In a task's folder, its setup, agent, commands and terminals share its own Compose stack, as its teardown does.
         if let Some(stack) = stack_of(cwd) {

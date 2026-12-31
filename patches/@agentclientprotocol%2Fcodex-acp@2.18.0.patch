@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 632a29c..8798458 100755
+index 632a29c..38be256 100755
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -33706,16 +33706,49 @@ function stripShellPrefix(command) {
@@ -61,7 +61,19 @@ index 632a29c..8798458 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -40817,7 +40850,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39513,8 +39546,10 @@ function optionReader(layers, effectiveConfig, overrides) {
+ function prepareCodexStartupConfig(config2) {
+   const appServerStartupArgs = ["app-server"];
+   if (!config2) return { sessionConfig: config2, appServerStartupArgs };
+-  const { hooks, projects, ...sessionConfig } = expandConfigTables(config2, "projects");
++  // Althar: Codex sends its analytics by its process's config, never a session's, so whether it may is said as it starts.
++  const { hooks, projects, analytics, ...sessionConfig } = expandConfigTables(config2, "projects", "analytics");
+   if (hooks !== void 0) appServerStartupArgs.push(...configOverride("hooks", hooks));
++  if (analytics != null) appServerStartupArgs.push(...configOverride("analytics", analytics));
+   if (projects != null) appServerStartupArgs.push(...configOverride("projects", projects));
+   return { sessionConfig, appServerStartupArgs };
+ }
+@@ -40817,7 +40852,7 @@ var CodexAcpClient = class _CodexAcpClient {
        input: input2,
        // Codex loads named profiles from cwd. Only the execution environment needs the real path.
        ...resolvedCwd ? { environments: [{ environmentId: LOCAL_ENVIRONMENT_ID, cwd: resolvedCwd, runtimeWorkspaceRoots }] } : { runtimeWorkspaceRoots },
@@ -70,7 +82,7 @@ index 632a29c..8798458 100755
        summary: disableSummary ? "none" : "auto",
        effort,
        model: modelId.model,
-@@ -40843,7 +40876,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40843,7 +40878,7 @@ var CodexAcpClient = class _CodexAcpClient {
      return null;
    }
    async setPermissionMode({ sessionId, cwd, resolvedCwd }, mode) {
@@ -79,7 +91,7 @@ index 632a29c..8798458 100755
    }
    async setCollaborationMode(sessionId, mode, currentModelId) {
      await this.codexClient.threadSettingsUpdate({
-@@ -41104,6 +41137,16 @@ function sessionPermissionSettings(mode, cwd, resolvedCwd) {
+@@ -41104,6 +41139,16 @@ function sessionPermissionSettings(mode, cwd, resolvedCwd) {
    resolveWorkspaceAlias(cwd, resolvedCwd);
    return { ...mode.permissionSettings, cwd };
  }
@@ -96,7 +108,7 @@ index 632a29c..8798458 100755
  function readAdditionalDirectories({ cwd, additionalDirectories, _meta }) {
    if (additionalDirectories == null) {
      const roots = _meta?.["additionalRoots"];
-@@ -47390,6 +47433,7 @@ function sameNetworkAmendment(left, right) {
+@@ -47390,6 +47435,7 @@ function sameNetworkAmendment(left, right) {
  function commandDecisionOptions(params) {
    const decisions = parseAvailableCommandDecisions(params);
    if (!decisions) return void 0;
@@ -104,7 +116,7 @@ index 632a29c..8798458 100755
    const options = [];
    let networkIndex = 0;
    for (const decision of decisions) {
-@@ -47463,6 +47507,7 @@ function fileChangeDecisionOptions() {
+@@ -47463,6 +47509,7 @@ function fileChangeDecisionOptions() {
        "allow_always",
        "acceptForSession"
      ),

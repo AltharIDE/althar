@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { PINNED_PROGRAMS } from '@althar/provider-adapters'
+import { PINNED_PROGRAMS, TELEMETRY_VARIABLES } from '@althar/provider-adapters'
 import { describe, expect, it } from 'vitest'
 
 import { bringProgram, programInRelease, WORKER_AGENTS, workerAgentsIn } from '../../src/worker/workerAgents'
@@ -103,5 +103,14 @@ describe('the agents a worker runs', () => {
     })
     expect(asked).toEqual([PINNED_PROGRAMS.codex.assets[`linux-${ARCH}`]?.tarball])
     expect(existsSync(join(folder, 'programs', 'codex', 'current'))).toBe(false)
+  })
+})
+
+describe('a worker’s own opt-outs of telemetry', () => {
+  it('are kept for every agent it runs, as the registry names them', () => {
+    // The worker clears its environment for what it runs, but for a list of its own, in Rust.
+    const source = readFileSync(join(import.meta.dirname, '../../../worker/src/agent_setup.rs'), 'utf8')
+    const list = /const OPT_OUTS: &\[&str\] = &\[([^\]]*)\]/u.exec(source)?.[1] ?? ''
+    expect([...list.matchAll(/"([^"]+)"/gu)].map(([, name]) => name)).toEqual([...TELEMETRY_VARIABLES])
   })
 })

@@ -13,6 +13,7 @@ import { codexWithoutOwnTools, openCodeWithoutOwnTools, type StartingAt, upToRep
 import { SECRET_PLACES, secretReadRules } from './secrets'
 import { codexHome, codexLogSaid } from '../failures/localCause'
 import { claudeShellFolder } from './shellFolder'
+import { claudeTelemetry, codexTelemetry, DO_NOT_TRACK, offByEnvironment, quietly, type Telemetry } from './telemetry'
 import { openCodeProviderName, openCodeProviders } from '../usage/usageSources'
 import type { UsageChannel } from '../usage/usage'
 
@@ -457,6 +458,11 @@ export interface AgentStrategy {
   /** Its adapter runs `/compact`, sent bare as a turn of its own, so Althar asks it to compact a full context; the rest compact on their own. */
   readonly compacts: boolean
   /**
+   * How its telemetry, analytics, error reports and surveys are turned off (telemetry.ts): in every process of its that
+   * Althar starts, unless the person turns them on. Each agent says it, one with no known way too, which Settings names.
+   */
+  readonly telemetry: Telemetry
+  /**
    * What the person sends now while it works is said in the turn it is at, without stopping it (`AgentSession.steer`),
    * where its connection says it takes that too: its adapter holds the turn open until it has answered the words, so a
    * turn that ends has read them. The rest, and one whose connection doesn't say so, are stopped and told in a new turn.
@@ -516,8 +522,11 @@ export interface AgentStrategy {
   readonly skillsSaidBy?: '$'
 }
 
-/** A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry hasn't. */
-export const PLAIN_STRATEGY: AgentStrategy = { compacts: false, usage: 'plan' }
+/**
+ * A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry
+ * hasn't. Never how its telemetry is turned off, which each says itself.
+ */
+export const PLAIN_STRATEGY: Omit<AgentStrategy, 'telemetry'> = { compacts: false, usage: 'plan' }
 
 /** A folder a switcher people use keeps an agent's accounts in. */
 export interface Switcher {
@@ -1382,6 +1391,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     ],
     strategy: {
       compacts: true,
+      telemetry: claudeTelemetry,
       // claude-agent-acp 0.118.1 takes `_session/steering` into the turn running at its next tool boundary, and settles
       // that turn only once a result answers the words; with none running it says so (`promptRequired`).
       steers: true,
@@ -1540,6 +1550,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      */
     strategy: {
       compacts: true,
+      telemetry: codexTelemetry,
       usage: 'channel',
       sharesWeek: 'openai',
       maker: 'OpenAI',
@@ -1735,7 +1746,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Carrying on after a rejection relies on an experimental setting, continue_loop_on_deny.',
       "Beside Althar's skills it loads the person's own from `~/.claude/skills` and `~/.agents/skills`, as it always does.",
     ],
-    strategy: { compacts: true, usage: 'listing', plan: 'OpenCode', sharesOthers: true },
+    strategy: {
+      compacts: true,
+      usage: 'listing',
+      plan: 'OpenCode',
+      sharesOthers: true,
+      // anomalyco/opencode 1.19.6 and 2.7.0, read 30 December 2026: only the OpenTelemetry export a person sets up.
+      telemetry: { kind: 'none_sent', how: 'its source has only the OpenTelemetry export a person sets up for themselves' },
+    },
   },
   /*
    * GitHub's own ACP server, in its CLI (public preview). It asks before
@@ -1847,6 +1865,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     // tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
     strategy: {
       compacts: false,
+      // Its own help (1.0.129): the variable is read since 1.0.115. Its flag for it, --disable-client-telemetry, came in
+      // 1.0.100, and a copy from before that has neither. Not COPILOT_OFFLINE, which signs it out of GitHub too.
+      telemetry: offByEnvironment({ COPILOT_TELEMETRY_DISABLED: 'true' }, { since: '1.0.115' }),
       usage: 'channel',
       usageWhileWorking: true,
       signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' },
@@ -1906,7 +1927,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'It keeps the brave mode a session is set to in its `settings.json`, so its own window starts with brave mode off too.',
       'No status command, so its sign-in shows only when a session starts; and one account, until Althar signs a home out before removing it.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      // junie.jetbrains.com/docs/environment-variables.html
+      telemetry: offByEnvironment({ JUNIE_SHARE_ANONYMOUS_STATISTICS: 'false' }),
+    },
   },
   /*
    * xAI's own ACP server, in its CLI. It offers no modes: what keeps it
@@ -1972,7 +1997,12 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Every rejection ends the turn; Althar carries the turn on itself.',
       "A worktree Althar makes is a folder it doesn't trust, so it doesn't read the repository's AGENTS.md.",
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      // xai-grok-shell's agent/config.rs: trace uploads and error reports follow the first only where the person's config
+      // says nothing of them, so each is said.
+      telemetry: offByEnvironment({ GROK_TELEMETRY_ENABLED: 'false', GROK_TELEMETRY_TRACE_UPLOAD: 'false', GROK_ERROR_REPORTING: 'false' }),
+    },
   },
   /*
    * Moonshot's own ACP server, in Kimi Code (the CLI that followed Kimi CLI
@@ -2027,7 +2057,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       "Loads the person's own MCP servers from its folder's `mcp.json`, and its plugins'.",
       'The archived Kimi CLI 1.x answers to `kimi` too, with its own modes; a reader on it is refused.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      // Its docs' configuration/overrides.md: over `telemetry = true` in its config; its crash events go the same way.
+      telemetry: offByEnvironment({ KIMI_DISABLE_TELEMETRY: '1' }),
+    },
   },
   /*
    * Mistral's own ACP server. Its `ask` mode asks before edits, web, MCP
@@ -2084,7 +2118,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'No status command, so its sign-in shows only when a session starts; and one account, as its key is shared.',
       'Whether its web search asks under its newer harness is not yet checked.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      // Its README: "telemetry and crash reporting", and its experiments with them.
+      telemetry: offByEnvironment({ VIBE_ENABLE_TELEMETRY: 'false' }),
+    },
   },
   /*
    * Alibaba's Qwen team's ACP server. In `default` it asks before edits, web
@@ -2127,7 +2165,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Every rejection ends the turn; Althar carries the turn on itself.',
       'No status command, so its sign-in shows only when a session starts.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      // Its packages/core/src/telemetry/config.ts: usage statistics, and OpenTelemetry apart from them, each over its settings.
+      telemetry: offByEnvironment({ QWEN_USAGE_STATISTICS_ENABLED: 'false', QWEN_TELEMETRY_ENABLED: 'false' }),
+    },
   },
   /*
    * Google's own ACP server for Antigravity, which the `agy` CLI doesn't
@@ -2175,7 +2217,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       inApp: {
         kind: 'acp-authenticate',
         ways: ['browser'],
-        run: () => agents.antigravity.launch(''),
+        run: () => cliAgents.antigravity.launch(''),
         method: 'oauth-personal',
         link: /Open the following link to authenticate the ACP server:\s*(\S+)/,
       },
@@ -2266,15 +2308,35 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'No status command, so its sign-in shows only when a session starts.',
       'It unpacks about 1 GB into a temporary folder each time it starts, removed when it stops.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      // Its server 1.3.0 has no flag or setting for it, and its CLI's own switch is kept with the Google account.
+      telemetry: { kind: 'no_known_way', how: 'its only switch is in its CLI’s /config, kept with the Google account' },
+    },
   },
 }
 
 /** Native Copilot keeps its identity and credentials separate from the existing CLI connection. */
 const { 'claude-code': firstClaude, codex: firstCodex, ...otherAgents } = cliAgents
-export const agents: Readonly<Record<AgentId, AgentDefinition<AgentId>>> = {
+const inOrder: Readonly<Record<AgentId, AgentDefinition<AgentId>>> = {
   'claude-code': firstClaude,
   codex: firstCodex,
   'copilot-direct': copilotDefinition,
   ...otherAgents,
 }
+
+/** Every agent, its telemetry off in each process its entry starts while `sends`, the person's switch, says no: asked at each start. */
+export const agentsSending = (sends: () => boolean): Readonly<Record<AgentId, AgentDefinition<AgentId>>> =>
+  Object.fromEntries(Object.entries(inOrder).map(([id, definition]) => [id, quietly(definition, sends)])) as Record<
+    AgentId,
+    AgentDefinition<AgentId>
+  >
+
+/** Every agent, its telemetry off: what anything that doesn't ask the person's switch starts them as. */
+export const agents = agentsSending(() => false)
+
+/** Every variable an agent's telemetry is turned off by, for what passes on only the variables it names, as a Flatpak's way out does. */
+export const TELEMETRY_VARIABLES: ReadonlyArray<string> = [
+  DO_NOT_TRACK,
+  ...new Set(Object.values(inOrder).flatMap(({ strategy }) => (strategy.telemetry.kind === 'switched' ? strategy.telemetry.optOuts : []))),
+]

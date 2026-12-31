@@ -35,6 +35,7 @@ import { Busy } from '../../workflow/busy/busy'
 import { ownOf, workerAtOnceKey } from '../../kit/machine/workerAtOnce'
 import { CanvasSaves } from '../canvases/canvasSaves'
 import type { Changes } from '../../workflow/changes/changes'
+import { AgentTelemetry } from '../../store/instance/agentTelemetry'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { CloudAccount } from '../../connections/cloudAccount'
 import { Connections } from '../../connections/connections'
@@ -155,6 +156,7 @@ type Needs =
   | Agents
   | RuntimeConfig
   | CanvasSaves
+  | AgentTelemetry
   | Sessions
   | PlanUsage
 
@@ -795,6 +797,7 @@ export class SettingsTools extends Context.Service<
               Schema.Array(Schema.String),
               { say: agentsTurnedOff },
             ),
+            telemetry: field('Agents’ telemetry', SWITCH, Schema.Boolean, { loosens: turnedOn, loosening: 'turned on' }),
           },
           read: () =>
             Effect.gen(function* () {
@@ -805,11 +808,13 @@ export class SettingsTools extends Context.Service<
                   catalog.flatMap((agent) => agent.defaults.map((one) => [`${agent.agentId}/${one.model}`, one.effort])),
                 ),
                 turnedOff: Object.fromEntries(catalog.map((agent) => [agent.agentId, agent.blocked])),
+                telemetry: (yield* AgentTelemetry).on(),
               }
             }),
           write: (_projectId, change) =>
             Effect.gen(function* () {
               const models = yield* Models
+              if (change['telemetry'] !== undefined) yield* (yield* AgentTelemetry).set(change['telemetry'] as boolean)
               for (const [key, effort] of Object.entries((change['efforts'] as Record<string, string | null> | undefined) ?? {})) {
                 const at = key.indexOf('/')
                 if (at <= 0) return yield* new ToolRefused({ message: `Name each as "agent/model": ${key} isn't.` })
@@ -1569,7 +1574,7 @@ export class SettingsTools extends Context.Service<
             name: 'change_settings',
             roles: POOL,
             description:
-              "Changes settings in one section, as the person can on its screen, through the same call, so the screen shows it at once: give the section and, in change, each setting by its key in the shape read_settings says it takes (a list whole). Each change is a line in your thread, before and after, with Undo, and Settings says who changed it. Tightening (asking more, pausing, turning something off) and plain changes go at once. A change that loosens what asks (fewer asks, a rule taken out of Never or Ask me, Allow everything on, a host or command let through, the team's reviews posted unasked, automations un-paused) goes only where the person's own message in this turn asked for it, and the line quotes them (name it with message_id, as read_turn gives it, where they sent several); otherwise it waits for them on a card. Undo a change with undo and its id: undoing a tightening is a loosening. Secrets, sign-ins, connections and removing a repository or the project stay the person's.",
+              "Changes settings in one section, as the person can on its screen, through the same call, so the screen shows it at once: give the section and, in change, each setting by its key in the shape read_settings says it takes (a list whole). Each change is a line in your thread, before and after, with Undo, and Settings says who changed it. Tightening (asking more, pausing, turning something off) and plain changes go at once. A change that loosens what asks (fewer asks, a rule taken out of Never or Ask me, Allow everything on, a host or command let through, the team's reviews posted unasked, automations un-paused, the agents' telemetry on) goes only where the person's own message in this turn asked for it, and the line quotes them (name it with message_id, as read_turn gives it, where they sent several); otherwise it waits for them on a card. Undo a change with undo and its id: undoing a tightening is a loosening. Secrets, sign-ins, connections and removing a repository or the project stay the person's.",
             input: {
               type: 'object',
               properties: {
@@ -1641,6 +1646,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   setDefaultEffort: 'althar/agents.efforts',
   setModelBlocked: 'althar/agents.turnedOff',
   setAgentOff: 'althar/agents.agentsOff',
+  setAgentTelemetry: 'althar/agents.telemetry',
   installAgent: 'person: installing an agent on this computer',
   saveAcpConnection: 'person: choosing an executable and the agent account it runs on',
   checkAcpConnection: 'person: starting an agent and sending prompts on its own account',

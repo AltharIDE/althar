@@ -1320,6 +1320,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       reviewSeal: { on: true, style: 'ring' as const },
       agentsAtOnce: { count: 4, own: null, machine: { count: 4, cores: 10, memory: 16 } },
       postTeamReviews: false,
+      agentTelemetry: { on: false, held: false, noKnownWay: [] },
       automationsPaused: false,
       folderWait: 'smart' as const,
       plansAndReviews: { countdown: 25, rounds: 3, roundsOut: 'settled' } as const,

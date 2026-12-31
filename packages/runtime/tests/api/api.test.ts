@@ -1730,6 +1730,53 @@ describe('settings, through the API', () => {
     ),
   )
 
+  it.live('lets agents send telemetry only once the person turns it on, naming those here with no known way to turn it off', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const agents = Layer.effect(
+          Agents,
+          Effect.map(Agents, ({ list }) =>
+            Agents.from(
+              list.map((entry, at) => {
+                const { strategy } = entry.definition
+                const telemetry = { kind: 'no_known_way', how: 'nothing says' } as const
+                return at > 0
+                  ? entry
+                  : { ...entry, definition: { ...entry.definition, name: 'Unstopped', strategy: { ...strategy, telemetry } } }
+              }),
+            ),
+          ),
+        ).pipe(Layer.provide(fakeAgents()))
+        const { client } = yield* connected({ agents })
+        const read = Effect.map(client.GetSettings({}), (settings) => settings.agentTelemetry)
+        assert.deepStrictEqual(yield* read, { on: false, held: false, noKnownWay: ['Unstopped'] })
+        // One the person connected is named as soon as it is saved: checking its compatibility starts it, passed or not.
+        const connection = {
+          id: 'acp-example',
+          name: 'Example',
+          command: 'althar-no-such-agent',
+          args: [],
+          mode: null,
+          readerMode: null,
+          modeOption: 'mode',
+          modelOption: 'model',
+          effortOption: null,
+          held: {},
+          registryId: null,
+          registryVersion: null,
+        }
+        yield* client.SaveAcpConnection({ commandId: commandId(), connection })
+        assert.deepStrictEqual((yield* read)?.noKnownWay, ['Unstopped', 'Example'])
+        yield* client.SaveAcpConnection({ commandId: commandId(), connection: { ...connection, registryId: 'goose' } })
+        assert.deepStrictEqual((yield* read)?.noKnownWay, ['Unstopped'])
+        yield* client.SetAgentTelemetry({ commandId: commandId(), on: true })
+        assert.isTrue((yield* read)?.on)
+        yield* client.SetAgentTelemetry({ commandId: commandId(), on: false })
+        assert.isFalse((yield* read)?.on)
+      }),
+    ),
+  )
+
   it.live('posts the team’s reviews without asking only once the person turns it on, and takes review drafts’ commands', () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -27,6 +27,7 @@ import { Ids, newId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
 import { adapterNode } from '@althar/provider-adapters'
 
+import { AgentTelemetry } from '../../store/instance/agentTelemetry'
 import { Agents, RuntimeConfig, type AgentEntry } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import { Background } from '../../kit/background/background'
@@ -63,6 +64,7 @@ export class AgentCatalog extends Context.Service<
       const agents = yield* Agents
       const installs = yield* Installs
       const config = yield* RuntimeConfig
+      const { sends } = yield* AgentTelemetry
       const workers = config.workers
       if (workers?.wantAgents !== undefined)
         yield* (yield* Background).every(
@@ -99,7 +101,7 @@ export class AgentCatalog extends Context.Service<
         return next
       })
       const decode = Schema.decodeUnknownSync(Schema.fromJsonString(AcpSavedConnection))
-      const asDefinition = (connection: AcpConnection) => externalDefinition({ ...connection, id: connection.id as `acp-${string}` })
+      const asDefinition = (connection: AcpConnection) => externalDefinition({ ...connection, id: connection.id as `acp-${string}` }, sends)
       const entryOf = (connection: AcpConnection, version?: string): AgentEntry => {
         const definition = asDefinition(connection)
         const [entry] = Agents.fromRegistry(
@@ -107,6 +109,7 @@ export class AgentCatalog extends Context.Service<
           config.agentStderr,
           undefined,
           [definition],
+          sends,
         ).list
         if (entry === undefined) throw new Error('The ACP connection has no transport')
         return {

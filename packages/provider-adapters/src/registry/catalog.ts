@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { z } from 'zod'
 
 import { type AgentDefinition, PLAIN_STRATEGY } from './registry'
+import { offByEnvironment, quietly, type Telemetry } from './telemetry'
 
 /** A connection chosen by the person. Commands are executable/argv pairs, never shell text. */
 export interface AcpConnection {
@@ -212,10 +213,31 @@ export const ACP_PROFILES = [
   },
 ] as const
 
+/**
+ * How the telemetry of the agents above is turned off, read from each one's documentation or source on 30 December 2026.
+ * Any other agent the person connects, and those here with none, has no known way: Cursor's is its account's privacy
+ * mode, and Gemini CLI's, Kiro's and Muse Code's are only in their settings files, which are the person's.
+ */
+const CONNECTED_TELEMETRY: Readonly<Record<string, Telemetry>> = {
+  goose: offByEnvironment({ GOOSE_TELEMETRY_OFF: '1' }),
+  // Since 1.7.0 it has no reporting to turn off.
+  'pi-acp': offByEnvironment({ PI_TELEMETRY: '0' }),
+  cline: offByEnvironment({ CLINE_TELEMETRY_DISABLED: '1' }),
+  kilo: offByEnvironment({ KILO_TELEMETRY_LEVEL: 'off' }),
+  mastracode: offByEnvironment({ MASTRA_TELEMETRY_DISABLED: '1' }),
+  letta: offByEnvironment({ LETTA_CODE_TELEM: '0' }),
+  // `telemetry.shared_metrics` in its config.yaml, off as it comes: nothing in a launch overrides one the person turned on.
+  hermes: { kind: 'no_known_way', how: 'its shared metrics go where its own config turns them on, and only that turns them off' },
+}
+
+/** How the telemetry of an agent the person connected is turned off, by the registry it came from; one of their own has no known way. */
+export const connectedTelemetry = (registryId: string | null): Telemetry =>
+  CONNECTED_TELEMETRY[registryId ?? ''] ?? { kind: 'no_known_way', how: 'an agent the person connected' }
+
 /** External agents get no implicit permission grants, extra accounts, or permission-judge role. */
-export const externalDefinition = (connection: AcpConnection): AgentDefinition => {
+export const externalDefinition = (connection: AcpConnection, sends?: () => boolean): AgentDefinition => {
   const profile = ACP_PROFILES.find((one) => one.id === connection.registryId)
-  return {
+  const definition: AgentDefinition = {
     id: connection.id,
     name: connection.name,
     source: 'user_installed',
@@ -245,6 +267,10 @@ export const externalDefinition = (connection: AcpConnection): AgentDefinition =
       'One existing sign-in; sign in with the agent’s own tools.',
       'Althar-selected skills and permission judging are unavailable.',
     ],
-    strategy: PLAIN_STRATEGY,
+    strategy: {
+      ...PLAIN_STRATEGY,
+      telemetry: connectedTelemetry(connection.registryId),
+    },
   }
+  return quietly(definition, sends)
 }

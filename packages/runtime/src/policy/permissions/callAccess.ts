@@ -265,6 +265,7 @@ export const callAccess = {
   SetInstructions: project('notes.manage'),
   SetCoAuthor: personal,
   SetPostTeamReviews: personal,
+  SetAgentTelemetry: personal,
   SetRunOutside: personal,
   SetSendMidTurn: personal,
   SetShipRoute: personal,

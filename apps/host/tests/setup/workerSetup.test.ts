@@ -182,6 +182,9 @@ describe('enrolling a worker with what its workspace gave', () => {
       `${join(folder, 'workspaces')}\n*\tcodex\t${join(folder, 'agents', 'codex')}\n*\tclaude-code\t${join(folder, 'agents', 'claude-code')}\n`,
     )
     const program = readFileSync(join(folder, 'agents', 'codex'), 'utf8')
+    // Their telemetry off, whatever starts them there.
+    expect(program).toContain('"analytics.enabled":false')
+    expect(readFileSync(join(folder, 'agents', 'claude-code'), 'utf8')).toContain("export DISABLE_TELEMETRY='1'\n")
     // The run's PATH, as the worker gives it; where none came, the worker's own, its sandbox's programs first.
     expect(program).toContain('if [ -z "${PATH:-}" ]; then PATH=')
     expect(program).toContain(`${join(folder, 'bin')}:`)

@@ -480,9 +480,12 @@ console.log(JSON.stringify([{ id: 'opencode-go', name: 'OpenCode Go', connection
     Effect.sync(() => {
       const spec = agents.codex.signIn.status?.('/path/to/node')
       assert.strictEqual(spec?.command, 'codex')
-      assert.deepStrictEqual(spec?.args, ['login', 'status'])
+      assert.deepStrictEqual(spec?.args, ['-c', 'analytics.enabled=false', 'login', 'status'])
       const bundled = usingLocated(agents.codex, () => ({ command: '/bundle/codex', whose: 'bundled' }))
-      assert.deepStrictEqual(bundled.signIn.status?.('/path/to/node'), { command: '/bundle/codex', args: ['login', 'status'] })
+      assert.deepStrictEqual(bundled.signIn.status?.('/path/to/node'), {
+        command: '/bundle/codex',
+        args: ['-c', 'analytics.enabled=false', 'login', 'status'],
+      })
     }),
   )
 })

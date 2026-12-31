@@ -1539,6 +1539,7 @@ describe('the agents', () => {
         // Its own subagents off: Althar's helpers are the one way it hands work on (ADR-087).
         'features.multi_agent': false,
         'sandbox_workspace_write.network_access': true,
+        'analytics.enabled': false,
       })
       assert.strictEqual(env.CODEX_HOME, home)
     }).pipe(Effect.provide(Layer.sync(Agents, () => Agents.fromRegistry()))),
@@ -1569,6 +1570,7 @@ describe('the agents', () => {
         'features.hooks': false,
         'features.multi_agent': false,
         'sandbox_workspace_write.network_access': true,
+        'analytics.enabled': false,
       })
       assert.isTrue(JSON.parse(envOf('codex', false).CODEX_CONFIG ?? '{}')['sandbox_workspace_write.network_access'])
       assert.strictEqual(envOf('opencode', true).OPENCODE_DISABLE_PROJECT_CONFIG, '1')

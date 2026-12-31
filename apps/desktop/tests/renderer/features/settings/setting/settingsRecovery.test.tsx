@@ -9,6 +9,7 @@ import { useCoAuthor } from '../../../../../src/renderer/features/settings/tasks
 import { useNewProjectDefaults } from '../../../../../src/renderer/features/settings/tasks/useNewProjectDefaults'
 import { usePlansAndReviews } from '../../../../../src/renderer/features/settings/tasks/usePlansAndReviews'
 import { usePostTeamReviews } from '../../../../../src/renderer/features/settings/tasks/usePostTeamReviews'
+import { useAgentTelemetry } from '../../../../../src/renderer/features/settings/agents/useAgentTelemetry'
 import { useReviewSeal } from '../../../../../src/renderer/features/settings/tasks/useReviewSeal'
 import { useRunOutside } from '../../../../../src/renderer/features/settings/tasks/useRunOutside'
 import { fakeClient } from '../../../../fixtures'
@@ -26,6 +27,7 @@ describe('settings saved while an earlier change is still in flight', () => {
     { name: 'co-author', hook: useCoAuthor, write: 'setCoAuthor', field: 'on', original: true },
     { name: 'review seal', hook: useReviewSeal, write: 'setReviewSeal', field: 'on', original: true },
     { name: 'posting team reviews', hook: usePostTeamReviews, write: 'setPostTeamReviews', field: 'on', original: false },
+    { name: 'the agents’ telemetry', hook: useAgentTelemetry, write: 'setAgentTelemetry', field: 'on', original: false },
     { name: 'pausing automations', hook: useAutomationsPaused, write: 'setAutomationsPaused', field: 'paused', original: false },
   ] as const)(
     'keeps the latest $name choice when an older write fails, and recovers when the latest fails',

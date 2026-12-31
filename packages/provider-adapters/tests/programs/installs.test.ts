@@ -126,14 +126,17 @@ describe('finding an agent’s command', () => {
     const codex = usingLocated(agents.codex, () => found)
     expect(codex.launch('node').command).toBe('node')
     found = { command: '/device/codex', whose: 'theirs' }
-    expect(codex.signIn.status?.('node')).toMatchObject({ command: '/device/codex', args: ['login', 'status'] })
+    expect(codex.signIn.status?.('node')).toMatchObject({
+      command: '/device/codex',
+      args: ['-c', 'analytics.enabled=false', 'login', 'status'],
+    })
     const codexLogin = codex.signIn.inApp
     expect(codexLogin?.kind).toBe('codex-app-server')
     if (codexLogin?.kind === 'codex-app-server')
-      expect(codexLogin.run('node')).toMatchObject({ command: '/device/codex', args: ['app-server'] })
-    expect(codex.signIn.logout?.run('node')).toMatchObject({ command: '/device/codex', args: ['logout'] })
-    expect(codex.version?.('node')).toMatchObject({ command: '/device/codex', args: ['--version'] })
-    expect(codex.usage?.run('node')).toMatchObject({ command: '/device/codex', args: ['app-server'] })
+      expect(codexLogin.run('node')).toMatchObject({ command: '/device/codex', args: ['-c', 'analytics.enabled=false', 'app-server'] })
+    expect(codex.signIn.logout?.run('node')).toMatchObject({ command: '/device/codex', args: ['-c', 'analytics.enabled=false', 'logout'] })
+    expect(codex.version?.('node')).toMatchObject({ command: '/device/codex', args: ['-c', 'analytics.enabled=false', '--version'] })
+    expect(codex.usage?.run('node')).toMatchObject({ command: '/device/codex', args: ['-c', 'analytics.enabled=false', 'app-server'] })
     expect(codex.signIn.login).toBe('/device/codex login')
   })
 
@@ -192,7 +195,7 @@ describe('finding an agent’s command', () => {
     expect(codexOut?.command).toBe('/device/codex')
     expect(codexOut?.onDevice?.({ cwd: '/w', env: {} })).toMatchObject({
       command: 'flatpak-spawn',
-      args: ['--host', '/device/codex', 'app-server'],
+      args: ['--host', '/device/codex', '-c', 'analytics.enabled=false', 'app-server'],
     })
     // A copy here is as it was: no carrying anywhere.
     expect(usingLocated(agents.opencode, () => ({ command: '/kept/opencode', whose: 'althar' })).launch('node').onDevice).toBeUndefined()

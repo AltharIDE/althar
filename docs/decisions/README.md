@@ -7,7 +7,7 @@ matters, and says plainly what is decided but not built yet.
 | Document | What it covers |
 |---|---|
 | [Foundations](foundations.md) | The Electron shell and the runtime, the UI is instant, staying quick while the computer is busy, Effect, the desktop app's layers, the runtime's layers, how the code is laid out, how failures stay small, what CI gates, numbers that can't collide, one feature for every host and agent, where the runtime runs, clients of another version |
-| [Agents](agents.md) | ACP, which agents join, accounts, briefs and switching, how models are picked, keeping context small, plan usage and what a task used |
+| [Agents](agents.md) | ACP, which agents join, accounts, briefs and switching, how models are picked, keeping context small, plan usage, what a task used, and agents' telemetry off by default |
 | [The coordinator](coordinator.md) | Always on, one pool of tools with leads, directing leads, its copies, its notes and handover, moving tasks, clearing its chat |
 | [What agents may do](what-agents-may-do.md) | Allow everything, what asks, speaking for the person, the sandbox as the boundary, git's guard, the person's rules, the web, what stays and why |
 | [The person's setup](the-persons-setup.md) | The person's MCP servers, skills and sign-in in every role; Althar ships no skills |
