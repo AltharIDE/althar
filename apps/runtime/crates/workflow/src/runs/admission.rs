@@ -1,19 +1,18 @@
 //! A plan's run made, and its steps admitted (`run`, `admit` and `waitForPlace`, packages/runtime/src/workflow/runs/runs.ts).
 //! The run and its first step are written together, so one with no step is never there.
 
-use althar_domain::{AggregateType, NodeAttemptState, RunState, TaskState, kinds};
+use althar_domain::{AggregateType, NodeAttemptState, TaskState, kinds};
 use althar_record::json::Json;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::{Admitted, admit_attempt, move_attempt};
-use althar_record::states::runs::new_run;
 use althar_record::states::tasks::move_task;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::policy::revisions::Reviser;
-use althar_rt_place::settings::plans_and_reviews;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, ReadError};
 
-use super::record::{Run, current_run, implement_of, is_skipped, steps_of};
+use super::making::{NewRun, graph_of};
+use super::record::{Run, current_run, implement_of, steps_of};
 use crate::busy::{Busy, Entering, Hold};
 
 /// Who admits a run, and what it asks for a place.
@@ -106,13 +105,12 @@ impl Admitting<'_> {
         let Some(implement) = implement_of(&steps) else {
             return Ok(None);
         };
-        let (live, task, rounds) = writing.read(|connection| {
+        let (live, task) = writing.read(|connection| {
             let live = "SELECT 1 FROM projects WHERE id = ?1 AND archived_at IS NULL";
             let live = first(connection, live, [&plan.project], |_| Ok(()))?.is_some();
             let task = "SELECT state FROM tasks WHERE id = ?1";
             let task: Option<String> = first(connection, task, [&plan.task], |row| row.get(0))?;
-            let rounds = plans_and_reviews(connection)?.rounds;
-            Ok::<_, ActError>((live, task, rounds))
+            Ok::<_, ActError>((live, task))
         })?;
         // Checked where the run is written: a project removed meanwhile gets no run.
         if !live {
@@ -122,7 +120,6 @@ impl Admitting<'_> {
         if matches!(task.as_deref(), Some("abandoned" | "done")) || plan.state != "accepted" {
             return Ok(None);
         }
-        let at = writing.timestamp()?;
         if task.as_deref() == Some("draft") {
             let open = Move {
                 to: TaskState::Open,
@@ -139,58 +136,23 @@ impl Admitting<'_> {
         };
         let policy = reviser.current(writing, &plan.project)?.id;
         let run_id = writing.id::<kinds::Run>()?;
-        let attempt_id = writing.id::<kinds::RunAttempt>()?;
-        let execution_id = writing.id::<kinds::WorkflowExecution>()?;
-        let columns = set!("runs";
-            "id" => run_id.clone(),
-            "project_id" => plan.project.clone(),
-            "task_id" => plan.task.clone(),
-            "plan_id" => plan_id.to_owned(),
-            "workflow_version_id" => plan.version.clone(),
-            "policy_id" => policy,
-            "parameters" => plan.parameters.clone(),
-            "created_at" => at.clone(),
-        );
-        new_run(writing, RunState::Running, columns, "Runs.run")?;
-        writing.insert(&set!("run_attempts";
-            "id" => attempt_id,
-            "project_id" => plan.project.clone(),
-            "run_id" => run_id.clone(),
-            "attempt_number" => 1,
-            "device_id" => self.instance.device_id.clone(),
-            "controller_generation" => 1,
-            "controller_instance_id" => self.launch_id.to_owned(),
-            "state" => "active".to_owned(),
-            "started_at" => at.clone(),
-        ))?;
-        writing.insert(&set!("workflow_executions";
-            "id" => execution_id.clone(),
-            "project_id" => plan.project.clone(),
-            "run_id" => run_id.clone(),
-            "workflow_version_id" => plan.version.clone(),
-            "graph_revision" => 1,
-            "state" => "running".to_owned(),
-            "created_at" => at.clone(),
-        ))?;
-        let kept: Vec<Json> = (steps.iter())
-            .filter(|step| !is_skipped(step))
-            .cloned()
-            .collect();
-        let graph = fields! {
-            "steps" => kept,
-            "review" => fields! { "rounds" => i64::from(rounds) },
-        };
-        writing.insert(&set!("execution_graph_revisions";
-            "project_id" => plan.project.clone(),
-            "execution_id" => execution_id,
-            "revision" => 1,
-            "graph" => graph.text(),
-            "cause" => "materialized".to_owned(),
-            "created_at" => at,
-        ))?;
-        let made = ("run.admitted", fields! { "planId" => plan_id });
-        let of = (AggregateType::Run, run_id.as_str(), 1);
-        self.fact(writing, &plan.project, of, made)?;
+        NewRun {
+            id: &run_id,
+            project: &plan.project,
+            task: &plan.task,
+            plan: Some(plan_id),
+            version: &plan.version,
+            policy: &policy,
+            parameters: &plan.parameters,
+            graph: graph_of(writing, &steps, false)?,
+            device: &self.instance.device_id,
+            launch: self.launch_id,
+        }
+        .make(
+            writing,
+            (&self.instance.system_id, "Runs.run"),
+            fields! { "planId" => plan_id },
+        )?;
         let run = writing
             .read(|connection| current_run(connection, &plan.task).map_err(ActError::from))?;
         let Some(run) = run else {

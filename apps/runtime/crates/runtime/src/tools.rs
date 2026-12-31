@@ -29,8 +29,6 @@ use althar_tools::server::{Called, Host, ToolServer};
 use althar_wire::server::Failure as CallFailed;
 use futures_util::future::BoxFuture;
 
-use crate::sessions::named_models;
-
 /// What the tools ask of the runtime they are served in.
 struct Served {
     queries: Queries,
@@ -147,7 +145,7 @@ impl Named for Names {
     }
 
     fn models(&self) -> BoxFuture<'_, Result<ModelNames, ActError>> {
-        Box::pin(named_models(&self.0))
+        Box::pin(ModelNames::read(&self.0.limits))
     }
 }
 

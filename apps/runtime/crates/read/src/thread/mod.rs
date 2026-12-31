@@ -27,6 +27,6 @@ mod vectors;
 
 pub use coordinator::coordinator;
 pub use course::course;
-pub use host::{end_of, host_of, route_of};
+pub use host::{end_of, host_of, is_hosted, route_of};
 pub use small_change::after_merge_now;
 pub use snapshot::{Beside, Opened, thread};
