@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -37,7 +40,10 @@ describe('a conflict on a pull request from a fork into the repository it came f
    * as the project's repositories were read, which a remote named anything but `upstream` needs.
    */
   const resolved = (parent: string | null, told: boolean) => {
+    // The repository it came from is one of its own, so its main moves on and the fork's doesn't, whatever else fetches that.
     const { working, bare } = hosted(['you', 'api'])
+    const fork = mkdtempSync(join(tmpdir(), 'althar-fork-'))
+    execFileSync('git', ['clone', '-q', '--bare', '--', bare, fork])
     if (parent !== null) execFileSync('git', ['remote', 'add', parent, `${HOST}/meridian/api.git`], { cwd: working })
     // The fork's tracking ref for its main, as git has it here; null where there is none.
     const originMain = () => {
@@ -49,16 +55,20 @@ describe('a conflict on a pull request from a fork into the repository it came f
     }
     const tip = () => {
       try {
-        return execFileSync('git', ['rev-parse', 'althar/add-a-retry'], { cwd: bare }).toString().trim()
+        return execFileSync('git', ['rev-parse', 'althar/add-a-retry'], { cwd: fork }).toString().trim()
       } catch {
         return null
       }
     }
-    // Both the fork and the repository it came from are the bare repository here.
+    // Where the branch it goes into is, as the host has it beside the fork's.
+    const target = () => {
+      execFileSync('git', ['fetch', '-q', bare, '+main:refs/heads/theirs'], { cwd: fork })
+      return 'theirs'
+    }
     const github = makeFakeService({
-      pushUrl: () => bare,
+      pushUrl: ([owner]) => (owner === 'you' ? fork : bare),
       headOf: tip,
-      conflictsOf: () => (tip() === null ? undefined : conflictsIn(bare, 'main', 'althar/add-a-retry')),
+      conflictsOf: () => (tip() === null ? undefined : conflictsIn(fork, target(), 'althar/add-a-retry')),
       checksFor: () => PASSED,
     })
     github.addRepository(['you', 'api'])
@@ -89,7 +99,7 @@ describe('a conflict on a pull request from a fork into the repository it came f
       assert.include(note, `merge ${parent === null ? 'refs/althar/parent' : parent}/main into it`)
       // The fork's own tracking ref is the fork's: what was fetched from the repository it came from went beside it.
       if (parent === null) assert.strictEqual(originMain(), was)
-      assert.strictEqual(execFileSync('git', ['merge-base', '--is-ancestor', 'main', 'althar/add-a-retry'], { cwd: bare }).toString(), '')
+      assert.strictEqual(execFileSync('git', ['merge-base', '--is-ancestor', target(), 'althar/add-a-retry'], { cwd: fork }).toString(), '')
       const [round] = yield* rounds(ready?.taskId ?? '')
       assert.strictEqual(round?.url, 'https://github.com/meridian/api/pull/1')
     }).pipe(Effect.provide(runtimeWith({ github })))
