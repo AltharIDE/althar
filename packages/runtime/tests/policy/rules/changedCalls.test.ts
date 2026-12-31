@@ -244,6 +244,21 @@ describe('a call its agent named in more than one way', () => {
       // Filled in where nothing was given yet, it is one.
       assert.isUndefined(requestSaid(names, [call({}), call(one), {}]).changed, names)
     }
+    // Asked about with nothing, then given a number as another tool, at once or after it was named: the first still had nothing.
+    for (const names of ['meta', 'own', 'input', 'envelope'] as const) {
+      const call = open[names]
+      const other = (input: unknown) => {
+        const { input: given, ...named } = JSON.parse(
+          JSON.stringify(call(input)).replaceAll('merge_pull_request', 'list_pull_requests'),
+        ) as ReturnType<typeof call>
+        return { named, all: { ...named, input: given } }
+      }
+      twice(names, [call({}), other(one).all, {}], [0])
+      twice(names, [call({}), other(one).named, { input: call(one).input }, {}], [0])
+      twice(names, [call({}), {}, other(one).all, {}], [1])
+      // Only opened with nothing, and never asked about so, it was given nothing yet.
+      assert.strictEqual(cardSaid(names, [call({}), other(one).all, {}])?.verb, 'Merge #7', names)
+    }
     // Beside another change of the same tool, or another call between.
     twice('meta', [open.meta(one), { ...open.meta({}), kind: 'delete' }, {}])
     twice('meta', [open.meta(one), notes({}), open.meta({}), {}])

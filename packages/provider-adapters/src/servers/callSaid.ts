@@ -104,6 +104,8 @@ export interface CallSaid {
   readonly wholeName?: true
   /** Whether any request has asked about it, whatever it was said to be then: `asked` is only of what it is now. */
   readonly askedOnce?: true
+  /** Whether a request asked about it with an input that gives nothing, whatever tool it was then: that was all of its input. */
+  readonly askedEmpty?: true
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -589,6 +591,9 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     ...(known.wholeName === true || fromTitle(own.title ?? '') !== undefined ? { wholeName: true } : {}),
     ...(asks || known.askedOnce === true ? { askedOnce: true } : {}),
   }
+  // What a request showed stays an input of the call once it is given something, though it is said to be another tool by then.
+  const filled = known.askedEmpty === true && own.input != null && !givesNothing(own.input)
+  const showsNothing = asks && heard.rawInput !== undefined && givesNothing(heard.rawInput)
   // All of it from the call's start, though it is judged only once it changed: what it was before that may be what it does.
   const saidAs = saidOf(known, own, names, heard)
   // A part of its input sent late, which `heard` didn't take, is no other input, nor is a part it streamed, once the rest came.
@@ -609,7 +614,8 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     saidPaths: saidPaths.slice(0, PATHS_KEPT),
     givenTo,
     ...(more ? { saidMore: true } : {}),
-    ...(known.saidEmpty === true || (!late && givenNothing(known, own.input, heard, anew)) ? { saidEmpty: true } : {}),
+    ...(known.askedEmpty === true || showsNothing ? { askedEmpty: true } : {}),
+    ...(known.saidEmpty === true || filled || (!late && givenNothing(known, own.input, heard, anew)) ? { saidEmpty: true } : {}),
   }
 }
 

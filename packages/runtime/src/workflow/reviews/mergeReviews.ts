@@ -10,7 +10,7 @@ import { SqlClient } from 'effect/sql'
 import { Background } from '../../kit/background/background'
 import { Limits } from '../../agents/accounts/limits'
 import { Agents } from '../../store/instance/config'
-import { type AgentModels, Models } from '../../agents/models/models'
+import { type AgentModels, Models, takesWork } from '../../agents/models/models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
 import { touchTask } from '../../store/threads/cards'
 import { envelope } from '../../store/records/envelope'
@@ -639,6 +639,26 @@ export class MergeReviews extends Context.Service<
         })
 
       /**
+       * Whether a review can start on the agent's model now, and there: neither of them turned off, nor its last model, an account
+       * to run on, and usage left, or a limit the project waits out. Else a session would refuse it, or take it elsewhere.
+       */
+      const takesReview = (
+        projectId: string,
+        choice: { readonly agentId: string; readonly model: string | null },
+        lead: { readonly agentId: string; readonly model: string | null } | undefined,
+        offered: AgentModels | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const limits = yield* Limits
+          const models = offered?.models ?? []
+          if (models.length > 0 && !models.some((model) => takesWork(offered, model.id))) return false
+          const way = yield* limits.route({ ...choice, projectId, reads: true, ...(lead === undefined ? {} : { reviewing: lead }) })
+          if (way.kind !== 'here') return false
+          const stands = yield* limits.standing({ ...choice, projectId, reviewing: true, ...(lead === undefined ? {} : { other: lead }) })
+          return stands.kind === 'ok'
+        })
+
+      /**
        * Who reviews, where the reviewer kept is on an agent that can't, which no later try would change: the plan's reviewer as it
        * is now, where it can and its agent offers its model, else the best model free, as a limit hands a review on. Kept, and said in the task's thread.
        * Undefined where none can now: it stays owed, with what to do, and another is looked for at each try.
@@ -658,13 +678,25 @@ export class MergeReviews extends Context.Service<
           if (could !== undefined && !verified && catalog.some((one) => one.agentId === could.agentId && one.probing)) return undefined
           // Read from the same list: asked again, the catalog could be one still being asked.
           const offered = could === undefined || !verified ? undefined : yield* offeredAs(could.agentId, could.model, catalog)
-          const planned = offered?.found === true ? could : undefined
+          // Kept only where it can take work, as one a limit hands a review to must: its agent and model on, and usage left.
+          const planned =
+            could !== undefined &&
+            offered?.found === true &&
+            (yield* takesReview(
+              row.projectId,
+              { agentId: could.agentId, model: offered.model },
+              plan?.lead,
+              catalog.find((one) => one.agentId === could.agentId),
+            ))
+              ? could
+              : undefined
           const next =
             planned ??
             (yield* (yield* Limits).free({
               besides: [was.agentId],
               projectId: row.projectId,
-              from: { agentId: was.agentId, model: was.model },
+              // The plan's model through another agent first, where the plan's own can't take it.
+              from: { agentId: (could ?? was).agentId, model: (could ?? was).model },
               ...(plan?.lead === undefined ? {} : { other: plan.lead }),
               reviewing: true,
               accepts: (choice) => settled(choice.agentId, choice.model),

@@ -218,6 +218,40 @@ describe('a call whose messages contradict each other', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('is no retry on another record, though both are calls to the same tool', () =>
+    Effect.gen(function* () {
+      const { ask, open, permissions, sessionId } = yield* setup
+      const merges = (input: object) => tool('mcp__github__merge_pull_request', input)
+      const counted = (refused: number, clean: number, cards: number) =>
+        Effect.map(contradictedCalls, (now) => assert.deepStrictEqual(now, { refused, clean, card: cards }))
+      assert.include(reasonOf(yield* ask('lead', [list, merge, {}])), again)
+      // Another pull request's merge, or the one its tool picks: refused for the first time, with no card.
+      assert.include(reasonOf(yield* ask('lead', [list, merges({ pull_number: 7 }), {}])), again)
+      assert.include(reasonOf(yield* ask('lead', [list, merges({}), {}])), again)
+      yield* counted(3, 0, 0)
+      // Each left waiting on its card, as an answer isn't what is tested.
+      const waits = (said: Said, cards: number) =>
+        Effect.andThen(
+          Effect.forkChild(ask('lead', said)),
+          until(open, (rows) => rows.length === cards),
+        )
+      // One of another that says the same throughout has its own card, and takes no retry from the first.
+      yield* waits([merges({ pull_number: 8 })], 1)
+      yield* counted(3, 0, 0)
+      // The first made again is its retry, and the second's still is one after it.
+      yield* waits([list, merge, {}], 2)
+      yield* counted(3, 0, 1)
+      yield* waits([merges({ pull_number: 7 })], 3)
+      yield* counted(3, 1, 1)
+      yield* permissions.withdrawAll(sessionId)
+      // A file of the same name is another call too, where it is read and not changed.
+      const edit = { ...read, kind: 'edit', meta: claude('Edit') }
+      assert.include(reasonOf(yield* ask('lead', [edit, { title: 'github: create_issue' }, {}])), again)
+      assert.strictEqual((yield* ask('lead', [read])).decision, 'allow')
+      yield* counted(4, 1, 1)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('is refused by the project’s rules before anything else, with no word of making it again', () =>
     Effect.gen(function* () {
       const { ask, sql } = yield* setup

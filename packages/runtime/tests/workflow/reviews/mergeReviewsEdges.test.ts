@@ -921,6 +921,38 @@ describe('the review after a merge, at its edges', () => {
       yield* keep
       yield* tryAgain
       assert.deepInclude(yield* now, { agentId: 'codex', model: null, bringsBack: 'all' })
+      // The plan's agent offers its model, and the person turned that off, every one of its, or the agent: another free to.
+      const models = yield* Models
+      const codexModels = (yield* until(models.catalog, (all) => all.every((agent) => !agent.probing)))
+        .find((agent) => agent.agentId === 'codex')!
+        .models.map(({ id }) => id)
+      const [before] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE task_id = ${task.taskId}`
+      const planOn = (model: string | null) => {
+        const steps = JSON.parse(before?.parameters ?? '{}') as { steps: Array<{ key: string; model: string | null }> }
+        for (const step of steps.steps) if (step.key === 'review') step.model = model
+        return sql`UPDATE task_plans SET parameters = ${JSON.stringify(steps)} WHERE task_id = ${task.taskId}`
+      }
+      const block = (ids: ReadonlyArray<string>, blocked: boolean) =>
+        Effect.forEach(ids, (model) => models.setModelBlocked({ agentId: 'codex', model, blocked }), { discard: true })
+      const off = (turned: boolean) => models.setAgentOff({ agentId: 'codex', off: turned })
+      for (const [planned, turn, back] of [
+        [codexModels[0]!, block(codexModels, true), block(codexModels, false)],
+        [null, block(codexModels, true), block(codexModels, false)],
+        [null, off(true), off(false)],
+      ] as const) {
+        yield* planOn(planned)
+        yield* turn
+        yield* keep
+        yield* tryAgain
+        const another = yield* now
+        assert.notInclude(['acp-example', 'codex'], another.agentId, String(planned))
+        yield* back
+        // On again, it is the plan's.
+        yield* keep
+        yield* tryAgain
+        assert.deepInclude(yield* now, { agentId: 'codex', model: planned })
+      }
+      yield* planOn(null)
       // The plan's agent can, but no longer offers its model: another free to, never a reviewer kept that couldn't start.
       const [plan] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE task_id = ${task.taskId}`
       const retired = JSON.parse(plan?.parameters ?? '{}') as { steps: Array<{ key: string; model: string | null }> }

@@ -1,9 +1,12 @@
-import type { PermissionRequest } from '@althar/provider-adapters'
+import { isDeepStrictEqual } from 'node:util'
+
+import { mcpArgumentsOf, type PermissionRequest } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { timestamp } from '../../store/records/records'
 import { commandIn } from '../../store/tools/toolCalls'
+import { inputsOf } from '../rules/changedCalls'
 import { pathsOf } from '../rules/rulePaths'
 
 /*
@@ -34,27 +37,54 @@ export const contradictedCalls = Effect.gen(function* () {
   return { refused: yield* counted('refused'), clean: yield* counted('clean'), card: yield* counted('card') }
 })
 
-/**
- * What a call is known by, to tell it made again: every tool, command and file it was said to be or to touch, whatever it was
- * titled, as a title such as `Read` is many calls'. Its title only where nothing else tells it.
- */
-const namesOf = (request: PermissionRequest): ReadonlyArray<string> => {
-  const calls = [request.mcp, ...(request.saidAs ?? []).map(({ call }) => call)].filter((call) => call !== undefined)
-  const inputs = [request.rawInput, ...(request.saidInputs ?? [])]
-  const names = [
-    ...calls.map(({ server, tool }) => `${server}: ${tool}`),
-    ...inputs.flatMap((rawInput) => [commandIn(rawInput) ?? [], pathsOf({ ...request, rawInput })].flat()),
-    ...(request.saidPaths ?? []),
-  ]
-  return names.length === 0 ? [request.title] : names
+/** What a call does, and what it does it to: what tells it made again from another call, though both are to the same tool. */
+interface Act {
+  /** The servers' tools it was said to be, each by its server, its name and where that server's definition came from. */
+  readonly tools: ReadonlyArray<string>
+  readonly kinds: ReadonlyArray<string>
+  readonly paths: ReadonlyArray<string>
+  /** Everything it was given; `{}` where that is nothing, which is a target of its own: a tool may fill in the rest. */
+  readonly inputs: ReadonlyArray<unknown>
+  /** Its title, only where nothing else tells it, as a title such as `Read` is many calls'. */
+  readonly title: string | undefined
 }
+
+/** An input as it tells one call from another: the words an agent says a command does with are its own each time. */
+const targetOf = (rawInput: unknown): unknown => {
+  const held = mcpArgumentsOf(rawInput)
+  if (commandIn(held) === undefined) return held
+  const { description: _, ...rest } = held as Readonly<Record<string, unknown>>
+  return rest
+}
+
+const actOf = (request: PermissionRequest): Act => {
+  const named = [{ call: request.mcp, from: request.serverFrom }, ...(request.saidAs ?? [])]
+  const tools = named.flatMap(({ call, from }) => (call === undefined ? [] : [JSON.stringify([call.server, call.tool, from ?? null])]))
+  const given = inputsOf(request)
+  const paths = [...given.flatMap((rawInput) => pathsOf({ ...request, rawInput })), ...request.paths, ...(request.saidPaths ?? [])]
+  return {
+    tools,
+    kinds: [request.kind, ...(request.saidKinds ?? [])],
+    paths,
+    inputs: given.length === 0 ? [{}] : given.map(targetOf),
+    title: tools.length + given.length + paths.length === 0 ? request.title : undefined,
+  }
+}
+
+/** Whether a call says nothing of what it does, or to what, that a refused one didn't: on another record, it is another call. */
+const within = (now: Act, refused: Act): boolean =>
+  now.title === refused.title &&
+  now.tools.every((tool) => refused.tools.includes(tool)) &&
+  now.kinds.every((kind) => refused.kinds.includes(kind)) &&
+  now.paths.every((path) => refused.paths.includes(path)) &&
+  now.inputs.every((input) => refused.inputs.some((one) => isDeepStrictEqual(one, input)))
 
 /** The most refused calls kept of a session: one forgotten is refused once more, and never let through for it. */
 const KEPT = 20
 
 interface Refused {
   readonly call: string
-  readonly names: ReadonlyArray<string>
+  readonly act: Act
 }
 
 /** The contradicted calls each session was told to make again, while it runs. */
@@ -62,16 +92,16 @@ export const contradictions = () => {
   const sessions = new Map<string, ReadonlyArray<Refused>>()
   const of = (sessionId: string) => sessions.get(sessionId) ?? []
   const earlierOf = (sessionId: string, request: PermissionRequest) => {
-    const names = namesOf(request)
-    return of(sessionId).find((one) => one.call !== request.toolCallId && one.names.some((name) => names.includes(name)))
+    const act = actOf(request)
+    return of(sessionId).find((one) => one.call !== request.toolCallId && within(act, one.act))
   }
   return {
-    /** Whether a call is one made again as a new call, after one that shares a name with it was refused. */
+    /** Whether a call is one made again as a new call, after one that did the same to the same thing was refused. */
     madeAgain: (sessionId: string, request: PermissionRequest): boolean => earlierOf(sessionId, request) !== undefined,
     /** Keeps that a call was refused: whether it is the first time for that very call. */
     refuse: (sessionId: string, request: PermissionRequest): boolean => {
       if (of(sessionId).some(({ call }) => call === request.toolCallId)) return false
-      sessions.set(sessionId, [...of(sessionId), { call: request.toolCallId, names: namesOf(request) }].slice(-KEPT))
+      sessions.set(sessionId, [...of(sessionId), { call: request.toolCallId, act: actOf(request) }].slice(-KEPT))
       return true
     },
     /** Ends the wait for a call to be made again: it was, and went through or to the person. */
