@@ -45,6 +45,28 @@ fn serves_until_it_is_told_to_stop() {
     }
 }
 
+/// What the app's folder picker hands on: a grant for each folder, one chosen while the store opens too.
+#[test]
+fn allows_a_folder_the_person_chose() {
+    let profile = profile();
+    let mut app = start(profile.path());
+    let chosen = |request: &str| json!({ "type": "allow-folder", "requestId": request, "path": "/code/kestrel" });
+    app.post(0, chosen("early"));
+    app.ready();
+    let mut allowed = |request: &str| {
+        let said = app.said();
+        assert_eq!(said["type"], "folder-allowed", "{said}");
+        assert_eq!(said["requestId"], request);
+        said["grant"].as_str().unwrap().to_owned()
+    };
+    let early = allowed("early");
+    app.post(0, chosen("later"));
+    let said = app.said();
+    let later = said["grant"].as_str().unwrap();
+    assert!(early.starts_with("grant_") && later.starts_with("grant_"));
+    assert_ne!(early, later);
+}
+
 #[test]
 fn stops_as_its_app_goes() {
     let profile = profile();

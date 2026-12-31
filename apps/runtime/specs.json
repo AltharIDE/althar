@@ -1,5 +1,5 @@
 {
   "about": "The app's end-to-end specs (apps/desktop/e2e) on the native app with this runtime in the TypeScript's place (`bun run specs:rust` in apps/native). `held`: those that pass there, which only grows. `left`: the others, each with why not yet. Nothing is sorted yet: the first whole run is still to come.",
-  "held": [],
+  "held": ["home", "smoke"],
   "left": []
 }

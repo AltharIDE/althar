@@ -10,6 +10,7 @@ use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use althar_rt_place::connections::connectivity::Connectivity;
+use althar_rt_place::projects::grants::GrantKind;
 use althar_rt_store::failures::Failure;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -86,6 +87,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         accounts: ground.accounts.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
+        chosen: Vec::new(),
         background: background.clone(),
         clients: scope.child(),
         #[cfg(feature = "testing")]
@@ -191,6 +193,8 @@ struct Host {
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
+    /// Folders the person chose before the store was open, each by its request: allowed once it is.
+    chosen: Vec<(String, String)>,
     background: Background,
     /// Where its clients are served, closed before anything else is.
     clients: Scope,
@@ -217,6 +221,9 @@ impl Host {
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
+        for (request, path) in std::mem::take(&mut self.chosen) {
+            self.allow_folder(request, path);
+        }
         runtime.tells_settled(self.control.clone(), background, scope);
         runtime.tells_usage(self.control.clone(), background, scope);
         let (failures, control) = (runtime.failures().clone(), self.control.clone());
@@ -308,6 +315,11 @@ impl Host {
             }
             Some("sealed") => self.sealing.answer(message),
             Some("screenshot-taken") => self.screenshots.answer(message),
+            Some("allow-folder") => {
+                if let (Some(request), Some(path)) = (request, message["path"].as_str()) {
+                    self.allow_folder(request.to_owned(), path.to_owned());
+                }
+            }
             Some(kind) if ASKS.contains(&kind) => {
                 if let Some(request) = request {
                     self.answer(kind, request, message);
@@ -316,6 +328,27 @@ impl Host {
             _ => {}
         }
         Heard::GoesOn
+    }
+
+    /// A folder the person chose in the app's picker, or dropped on it: its grant goes back, for the window to open it by.
+    fn allow_folder(&mut self, request: String, path: String) {
+        let Some(runtime) = self.runtime.clone() else {
+            return self.chosen.push((request, path));
+        };
+        let control = self.control.clone();
+        self.background
+            .fork("Host.allowFolder", &self.clients, async move {
+                let grants = &runtime.services().folders.grants;
+                let grant = grants.allow(&path, GrantKind::Chosen).await;
+                if let Err(error) = &grant {
+                    tracing::warn!(%error, "A folder the person chose couldn't be allowed");
+                }
+                control.post(&json!({
+                    "type": "folder-allowed",
+                    "requestId": request,
+                    "grant": grant.ok(),
+                }));
+            });
     }
 
     /// What the app asks for a report, or before it quits. Where it can't be told, the app goes on without, and says what it can
