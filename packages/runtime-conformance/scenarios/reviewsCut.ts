@@ -116,7 +116,14 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     folders: MADE,
     turns: {
       lead: [works],
-      reviewer: [[{ say: 'It looks right.' }], [{ say: 'As I said.' }], [{ say: 'So it does.' }], [{ say: 'Yes.' }], passes('It holds.')],
+      reviewer: [
+        [{ say: 'It looks right.' }],
+        [{ say: 'As I said.' }],
+        [{ say: 'So it does.' }],
+        [{ say: 'Yes.' }],
+        // The person's words come after its brief: it is still at it as they do.
+        [{ writes: 'I looked at it once more.', every: 150 }, ...passes('It holds.')],
+      ],
     },
     steps: [...under, ...goesOn(20), ...looked, answers({ kind: 'tell', note: 'Report it.' }), ...goesOn(6), ...looked],
   },

@@ -1,7 +1,7 @@
 import type { Scenario } from '../src/index'
 import type { ByHand } from '../src/process/home'
 import { folders, instructed, started } from './pushes'
-import { goesBy, type Step } from './turns'
+import { goesBy, type Step, works } from './turns'
 
 type Input = Readonly<Record<string, unknown>>
 type HostActs = Extract<Scenario['steps'][number], { readonly host: unknown }>['host']
@@ -54,6 +54,8 @@ const done = { say: 'It is drafted.' } as const
 
 /** Its countdown over, and what it planned at work. */
 const starts: ReadonlyArray<Step> = [{ do: 'advance', ms: 30_000 }, goesBy]
+/** The same, of one posted by itself: its task settles as its lead's session ends, and its card is said just before or after. */
+const startsAndPosts: ReadonlyArray<Step> = [{ do: 'advance', ms: 30_000 }, works, goesBy]
 /** The review's task, as the board and its thread have it. */
 const looked = (at = 0): ReadonlyArray<Step> => [
   { ...board, keep: 'board' } as Step,
@@ -156,7 +158,7 @@ export const reviewsOfOthers: ReadonlyArray<Scenario> = [
       host(opens('Moved on', 'sam', { headSha: 'a'.repeat(40) })),
       said('Review the first'),
       goesBy,
-      ...starts,
+      ...startsAndPosts,
       ...looked(),
       said('And the second'),
       goesBy,
