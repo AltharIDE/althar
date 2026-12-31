@@ -18,6 +18,7 @@ use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{AltharCall, keep_althar_call};
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rt_workflow::failed::Failed;
+use althar_rt_workflow::pull_requests::tools::{self as pulling, PullRequestTools};
 use althar_rt_workflow::runs::tools::{self as running, RunTools};
 use althar_tools::access::{Access, Turn};
 use althar_tools::catalog::Catalog;
@@ -152,11 +153,11 @@ impl Named for Names {
 /// Why the tools couldn't be served.
 pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 
-/// Starts serving them, those that plan once `planning` has a planner and a run's once `run` has the runs, on a port of their
-/// own, until `scope` closes.
+/// Starts serving them, those that plan once `planning` has a planner, a run's once `run` has the runs and pull requests' once
+/// `pulls` has what they stand on, on a port of their own, until `scope` closes.
 pub async fn serve(
     queries: &Queries,
-    (parts, planning, run): (&doing::Parts, &Planning, &RunTools),
+    (parts, planning, run, pulls): (&doing::Parts, &Planning, &RunTools, &PullRequestTools),
     agents: &AgentServices,
     background: &Background,
     scope: &Scope,
@@ -164,7 +165,8 @@ pub async fn serve(
     let named: Arc<dyn Named> = Arc::new(Names(agents.clone()));
     let done = handlers(queries, parts.says, &named)
         .and(doing::handlers(parts, planning))
-        .and(running::handlers(run));
+        .and(running::handlers(run))
+        .and(pulling::handlers(pulls));
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;

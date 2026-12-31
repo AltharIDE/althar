@@ -1,7 +1,7 @@
 //! What an agent's input to a page tool asks of the page beside its conversation, or why it asks nothing, in words for the
 //! agent (`pageCallOf`, packages/runtime/src/coordinator/tools/pageTools.ts).
 
-use althar_kit::js;
+use althar_kit::js::{self, in_thousands};
 use althar_rules::json::Json;
 
 use super::screenshot::rounded;
@@ -261,17 +261,4 @@ fn reference(raw: &str) -> Option<String> {
     let counts =
         (1..=9).contains(&digits.len()) && digits.bytes().all(|digit| digit.is_ascii_digit());
     counts.then(|| bare.to_owned())
-}
-
-/// A whole number as English writes it, with a comma at each thousand.
-fn in_thousands(number: usize) -> String {
-    let digits = number.to_string();
-    let mut written = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            written.push(',');
-        }
-        written.push(digit);
-    }
-    written
 }

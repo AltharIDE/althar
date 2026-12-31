@@ -67,6 +67,7 @@ use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
+use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::tools::RunTools;
 use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
@@ -331,9 +332,10 @@ impl Runtime {
         };
         // The tools that plan stand on what is made below.
         let (planner, run_tools) = (Planning::default(), RunTools::default());
+        let pull_tools = PullRequestTools::default();
         let served = tools::serve(
             &queries,
-            (&doing, &planner, &run_tools),
+            (&doing, &planner, &run_tools, &pull_tools),
             &agents.services,
             background,
             scope,
@@ -574,6 +576,16 @@ impl Runtime {
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
         runs.begin();
+        pull_tools.stand_on(pull_requests::tools::Parts {
+            changes: changes.clone(),
+            drafts: drafts.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            says: tools::change_worded,
+        });
         run_tools.stand_on(runs::tools::Parts {
             runs: runs.clone(),
             keeper: Keeper {

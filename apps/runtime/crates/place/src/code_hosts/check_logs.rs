@@ -141,6 +141,26 @@ pub async fn read_log(
 /// `read_check_log`.
 pub const LOGS_TO_LEAD: usize = 2;
 
+/// The ends of the logs of the first `most` of these checks that failed, as a lead is told each.
+pub async fn failed_logs(
+    (host, repository): (&dyn CodeHost, &Repository),
+    checks: &[Check],
+    most: usize,
+) -> Vec<String> {
+    let mut logs = Vec::new();
+    for check in checks {
+        if logs.len() == most {
+            break;
+        }
+        if check.state == CheckState::Failed {
+            logs.push(log_for_lead(
+                &read_log(host, repository, check, false).await,
+            ));
+        }
+    }
+    logs
+}
+
 /// What is said of the failed jobs of a queue build whose logs weren't read: how many, and how to read one.
 pub fn unread_jobs(more: usize) -> String {
     let (jobs, logs) = if more == 1 {
@@ -149,6 +169,30 @@ pub fn unread_jobs(more: usize) -> String {
         (format!("{more} more jobs"), "logs aren't")
     };
     format!("{jobs} failed, whose {logs} given here: read_check_log (queue: true) reads one.")
+}
+
+/// How many lines of a check's whole log the lead reads at once.
+const LOG_PAGE: usize = 300;
+
+/// A page of a check's whole log, from a line, or its last page without one, saying where the pages before and after start.
+pub fn log_page(log: &str, from_line: Option<f64>, name: &str, on: &str) -> String {
+    let lines: Vec<&str> = trim_end(log).split('\n').collect();
+    let all = lines.len();
+    let last = (all + 1).saturating_sub(LOG_PAGE);
+    let from = from_line.map_or(last, |line| line.floor().max(1.0) as usize);
+    let from = from.clamp(1, all);
+    let to = all.min(from + LOG_PAGE - 1);
+    let mut around = String::new();
+    if from > 1 {
+        let before = from.saturating_sub(LOG_PAGE).max(1);
+        around.push_str(&format!("; from_line {before} reads the page before"));
+    }
+    if to < all {
+        let and = if around.is_empty() { "; " } else { ", " };
+        around.push_str(&format!("{and}from_line {} reads on", to + 1));
+    }
+    let page = lines[from - 1..to].join("\n");
+    format!("Lines {from} to {to} of {all} of {name}'s log on {on}{around}:\n```\n{page}\n```")
 }
 
 /// What the lead is told of a log it was given, or of one it couldn't be: why, and where to look instead.

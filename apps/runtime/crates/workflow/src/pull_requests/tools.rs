@@ -1,0 +1,241 @@
+//! What a task's lead and the coordinator call of pull requests: a lead of its task's own, the coordinator of any of the
+//! project's (`makeChangeLeadTools`, packages/runtime/src/workflow/changes/changeLeadTools.ts; workflow/reviews/reviews.ts;
+//! workflow/pullRequests/coordinatorPullRequests.ts). What each tool is, its words and its input, is the catalog's
+//! (`althar_tools::catalog`), and so is who may call it.
+
+use std::sync::{Arc, OnceLock};
+
+use althar_git::Git;
+use althar_kit::clock::SharedClock;
+use althar_kit::errors::ErrorCode;
+use althar_record::json::Json;
+use althar_rt_place::code_hosts::pull_request_list::{Sought, find_pull_requests};
+use althar_rt_place::code_hosts::read_checks::{ChecksAsked, LogAsked, named_pull};
+use althar_rt_place::connections::Connections;
+use althar_rt_store::{ActError, Instance, Reads};
+use althar_tools::access::Access;
+use althar_tools::failure::{Failure, Fault};
+use althar_tools::json::written;
+use althar_tools::registry::{Answer, Call, Handlers};
+
+use super::places::Projects;
+use crate::changes::{Changes, refusal_of};
+use crate::drafts::Drafts;
+use crate::failed::Failed;
+
+/// What the tools for pull requests stand on.
+pub struct Parts {
+    pub changes: Changes,
+    pub drafts: Drafts,
+    pub reads: Reads,
+    pub instance: Instance,
+    pub connections: Connections,
+    pub git: Git,
+    pub clock: SharedClock,
+    /// The runtime's words for what of a change didn't go.
+    pub says: fn(Failed) -> Fault,
+}
+
+/// The tools for pull requests, once there is all they stand on: they are served before. Cloning it shares it.
+#[derive(Clone, Default)]
+pub struct PullRequestTools(Arc<OnceLock<Tools>>);
+
+/// What one call works with. Cloning it shares it.
+#[derive(Clone)]
+struct Tools {
+    changes: Changes,
+    drafts: Drafts,
+    projects: Projects,
+    clock: SharedClock,
+    says: fn(Failed) -> Fault,
+}
+
+/// A call as its tool takes it: who calls, and what it was given, as the record keeps it.
+struct Asked {
+    access: Access,
+    given: Json,
+}
+
+impl Asked {
+    fn text(&self, name: &str) -> Option<&str> {
+        self.given.text_of(name)
+    }
+
+    /// The task its lead calls from.
+    fn task(&self) -> Result<&str, Failed> {
+        let task = self.access.task_id.as_deref();
+        task.ok_or(Failed::Refused("This tool is for a task’s lead.".into()))
+    }
+
+    fn project(&self) -> &str {
+        &self.access.project_id
+    }
+}
+
+impl PullRequestTools {
+    /// The runtime has all of it.
+    pub fn stand_on(&self, parts: Parts) {
+        let tools = Tools {
+            changes: parts.changes,
+            drafts: parts.drafts,
+            projects: Projects {
+                reads: parts.reads,
+                instance: parts.instance,
+                connections: parts.connections,
+                git: parts.git,
+            },
+            clock: parts.clock,
+            says: parts.says,
+        };
+        // The runtime makes one; a second would change nothing.
+        let _ = self.0.set(tools);
+    }
+
+    /// What a call does over them.
+    async fn done<F, Fut>(self, call: Call, does: F) -> Result<Answer, Failure>
+    where
+        F: FnOnce(Tools, Asked) -> Fut,
+        Fut: Future<Output = Result<String, Failed>>,
+    {
+        let Some(tools) = self.0.get().cloned() else {
+            let starting = "Althar is still starting. Call it again.";
+            return Err(Failure::Refused(starting.to_owned()));
+        };
+        // What an agent sent is JSON, so it reads as what the record keeps.
+        let given = (call.input.as_ref()).and_then(|input| Json::parse(&written(input)).ok());
+        let asked = Asked {
+            access: call.access,
+            given: given.unwrap_or(Json::Null),
+        };
+        let says = tools.says;
+        let done = Box::pin(does(tools, asked)).await;
+        done.map(Answer::Text).map_err(|error| told(says, error))
+    }
+}
+
+/// Why a call failed: what is the host's or the person's to put right is told as it is, a refusal; anything else as what broke.
+fn told(says: fn(Failed) -> Fault, error: Failed) -> Failure {
+    if let Failed::Refused(words) = error {
+        return Failure::Refused(words.into_owned());
+    }
+    if let Some(words) = refusal_of(&error) {
+        return Failure::Refused(words);
+    }
+    let refused = matches!(&error, Failed::Act(ActError::Refused(code))
+        if matches!(**code, ErrorCode::ReviewRefused { .. }));
+    let fault = says(error);
+    match fault.words.clone().filter(|_| refused) {
+        Some(words) => Failure::Refused(words),
+        None => Failure::Failed(fault),
+    }
+}
+
+/// The tools done here, with what each answers.
+pub fn handlers<A>(tools: &PullRequestTools) -> Handlers<A> {
+    leads(tools).and(coordinators(tools))
+}
+
+/// A lead's, of its task's own.
+fn leads<A>(tools: &PullRequestTools) -> Handlers<A> {
+    let [reads, checks, log, base, links] = std::array::from_fn(|_| tools.clone());
+    Handlers::default()
+        .with("read_pull_request (lead)", move |call| {
+            reads
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    tools.changes.read_for_lead(asked.task()?).await
+                })
+        })
+        .with("read_checks (lead)", move |call| {
+            checks
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let wanted = ChecksAsked::of(&asked.given);
+                    tools.changes.checks_for_lead(asked.task()?, &wanted).await
+                })
+        })
+        .with("read_check_log (lead)", move |call| {
+            log.clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let wanted = LogAsked::of(&asked.given);
+                    tools
+                        .changes
+                        .check_log_for_lead(asked.task()?, &wanted)
+                        .await
+                })
+        })
+        .with("read_default_branch_checks (lead)", move |call| {
+            base.clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given);
+                    let task = asked.task()?;
+                    tools
+                        .changes
+                        .base_checks_for_lead(task, named.as_deref())
+                        .await
+                })
+        })
+        .with("link_pull_request", move |call| {
+            links
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    tools.drafts.link_pull_requests(&asked.access).await
+                })
+        })
+}
+
+/// The coordinator's, of any of the project's.
+fn coordinators<A>(tools: &PullRequestTools) -> Handlers<A> {
+    let [finds, reads, checks, log, base] = std::array::from_fn(|_| tools.clone());
+    Handlers::default()
+        .with("find_pull_requests", move |call| {
+            finds
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let Projects {
+                        reads,
+                        instance,
+                        connections,
+                        git,
+                    } = &tools.projects;
+                    let sought = Sought::of(&asked.given);
+                    let of = (asked.project(), sought, tools.clock.now_millis());
+                    let found =
+                        find_pull_requests(reads, connections, git, &instance.device_id, of);
+                    Ok(found.await?)
+                })
+        })
+        .with("read_pull_request (coordinator)", move |call| {
+            reads
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given).unwrap_or_default();
+                    tools.projects.read_one(asked.project(), &named).await
+                })
+        })
+        .with("read_checks (coordinator)", move |call| {
+            checks
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let wanted = ChecksAsked::of(&asked.given);
+                    tools.projects.read_checks(asked.project(), &wanted).await
+                })
+        })
+        .with("read_check_log (coordinator)", move |call| {
+            log.clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let wanted = LogAsked::of(&asked.given);
+                    tools
+                        .projects
+                        .read_check_log(asked.project(), &wanted)
+                        .await
+                })
+        })
+        .with("read_default_branch_checks (coordinator)", move |call| {
+            base.clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let of = (asked.text("repository"), asked.text("branch"));
+                    tools.projects.read_base_checks(asked.project(), of).await
+                })
+        })
+}
