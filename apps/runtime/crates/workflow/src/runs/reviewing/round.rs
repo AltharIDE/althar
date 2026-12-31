@@ -185,20 +185,9 @@ impl Inner {
         self.copies(run, attempt, &reading, round).await?;
         let its = run.clone();
         let thread = self.write(move |writing| thread_of(writing, &its)).await?;
-        let (session, live) = match self.kept_on(run, &thread, &on).await? {
-            Kept::Live(session) => (session, true),
-            Kept::Afresh(account_id) => {
-                let asked = Asked {
-                    thread_id: thread.clone(),
-                    agent_id: on.step.agent_id.clone(),
-                    model: on.step.model.clone(),
-                    effort: on.step.effort.clone(),
-                    account_id,
-                };
-                let started = self.sessions.start(asked).await;
-                (started.map_err(|not| not.error)?, false)
-            }
-        };
+        let kept = self.kept_on(run, &thread, &on).await?;
+        let live = matches!(kept, Kept::Live(_));
+        // One that starts is told what the round reads with its brief: told once it runs, its first turn could go without.
         if let Some(told) = self.told(run, &reading, &on, live).await? {
             let mut payload = fields! { "threadId" => &thread, "round" => round };
             if let Some(of) = told.of {
@@ -209,6 +198,20 @@ impl Inner {
             message.quiet = true;
             self.sessions.send(message).await?;
         }
+        let session = match kept {
+            Kept::Live(session) => session,
+            Kept::Afresh(account_id) => {
+                let asked = Asked {
+                    thread_id: thread.clone(),
+                    agent_id: on.step.agent_id.clone(),
+                    model: on.step.model.clone(),
+                    effort: on.step.effort.clone(),
+                    account_id,
+                };
+                let started = self.sessions.start(asked).await;
+                started.map_err(|not| not.error)?
+            }
+        };
         self.begins(run, &attempt.id, (&session, &thread), false)
             .await?;
         // A session just started looks at its brief by itself, and one in its turn has been told: a wake kept past that turn
