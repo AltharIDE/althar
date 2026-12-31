@@ -10,12 +10,13 @@ use althar_kit::errors::{
     ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
     DraftChangedWhat, DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
     InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
-    PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
-    ReviewDraftIncompleteMissing, RuleOnAnotherListList, TaskRefusal, gone,
+    PhonesRefusedWhy, PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy,
+    ReviewDraftClosedState, ReviewDraftIncompleteMissing, RuleOnAnotherListList, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_place::agents::tools::SkillActError;
 use althar_rt_place::connections::{ConnectionError, service_failed};
+use althar_rt_reach::ReachError;
 use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::failed::{Failed, PushRefused};
@@ -30,7 +31,8 @@ use althar_words::words;
 use serde_json::Value;
 
 use crate::{
-    agent_words, change_words, connection_words, git_words, session_words, tool_words, work_words,
+    agent_words, change_words, connection_words, git_words, reach_words, session_words, tool_words,
+    work_words,
 };
 
 /// What is said of a failure there are no other words for.
@@ -381,7 +383,8 @@ fn code_words(code: &Code) -> Option<String> {
                 .or_else(|| change_words::code_words(code))
                 .or_else(|| session_words::code_words(code))
                 .or_else(|| tool_words::code_words(code))
-                .or_else(|| work_words::code_words(code));
+                .or_else(|| work_words::code_words(code))
+                .or_else(|| reach_words::code_words(code));
         }
     };
     Some(said.to_owned())
@@ -562,6 +565,35 @@ pub fn skill_act_failed(tag: &'static str) -> impl Fn(SkillActError) -> Failure 
             ApiError::new("SkillStoreFailed", UNSAID).into()
         }
         SkillActError::Act(error) => act_failed(tag)(error),
+    }
+}
+
+/// What something of who reaches the workspace that wasn't done says, as the window gets it.
+pub fn reach_failed(tag: &'static str) -> impl Fn(ReachError) -> Failure {
+    move |error| match error {
+        ReachError::Refused { reason, code } => Failure::Fail(coded_as(reason, &code)),
+        ReachError::Ruled(refusal, call) => Failure::Fail(refusal.error(&call)),
+        ReachError::Lacks(call) => {
+            let mut error = coded(&Code::WorkspaceLacks { call: call.clone() });
+            error.detail = Some(call);
+            Failure::Fail(error)
+        }
+        ReachError::Failed => Failure::Fail(coded(&Code::RequestFailed)),
+        ReachError::PortTaken(port) => {
+            let why = PhonesRefusedWhy::PortTaken;
+            let said = words().main.processes.phones.port_taken(port.into());
+            let code = Code::PhonesRefused { why };
+            Failure::Fail(coded_with("PhonesCantReach", &code, Some(said)))
+        }
+        ReachError::Act(error) => act_failed(tag)(error),
+    }
+}
+
+/// What a client that may ask nothing any more is refused each call with.
+pub fn client_refused(error: ReachError) -> Box<ApiError> {
+    match reach_failed("the client's check")(error) {
+        Failure::Fail(error) => error,
+        Failure::Die(_) => coded(&Code::RequestFailed),
     }
 }
 

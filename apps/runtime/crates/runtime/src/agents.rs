@@ -246,14 +246,28 @@ pub async fn begin(
 impl AgentsGiven {
     /// Whether the agents are this computer's, and not a harness's.
     #[cfg(feature = "testing")]
-    fn are_real(&self) -> bool {
+    pub fn are_real(&self) -> bool {
         self.fakes.is_none()
     }
 
     /// Whether the agents are this computer's: in this build they always are.
     #[cfg(not(feature = "testing"))]
-    fn are_real(&self) -> bool {
+    pub fn are_real(&self) -> bool {
         true
+    }
+
+    /// The root a harness's phones' attestations end in, in Google's place.
+    #[cfg(feature = "testing")]
+    pub fn attestation_root(&self) -> Option<Vec<u8>> {
+        use base64::Engine as _;
+        let root = self.fakes.as_ref()?.attestation_root.as_ref()?;
+        base64::engine::general_purpose::STANDARD.decode(root).ok()
+    }
+
+    /// None: in this build a phone's attestation ends in its platform's own.
+    #[cfg(not(feature = "testing"))]
+    pub fn attestation_root(&self) -> Option<Vec<u8>> {
+        None
     }
 
     /// What the person calls this computer: on a Mac, the name System Settings gives it, else its host name, as elsewhere.
