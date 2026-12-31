@@ -9,7 +9,7 @@ import { chainOf, googleRoots } from '../../../src/api/clients/androidAttestatio
 import { appleRoot, verifyAppAttest } from '../../../src/api/clients/appAttest'
 import { type AttestationInput, type AttestationOptions, AttestationVerifier } from '../../../src/api/clients/attestation'
 import { settle } from '../../support/support'
-import { androidChain, appAttestation, approvalKey, clientDataOf, type Described, NOW, root, SIGNER } from '../../support/attestations'
+import { androidChain, appAttestation, approvalKey, clientDataOf, type Described, NOW, root, SIGNER } from '@althar/testing/attestations'
 
 /*
  * What a phone's attestation proves of its approval key (ADR-119): Android's key attestation to Google's roots, and

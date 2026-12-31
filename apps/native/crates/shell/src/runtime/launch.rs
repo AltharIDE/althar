@@ -87,7 +87,16 @@ pub fn find_program(named: Option<&Path>) -> Option<PathBuf> {
     named.map(Path::to_owned).or_else(said)
 }
 
-/// How the runtime is started: what it is run by, Node or itself, what that is given before the bundle before the bundle, and its whole environment.
+/// The bundle a launch goes by: the one it runs, or, where `program` runs in its place, the one whose folder the adapters'
+/// packages are found from, which needn't be there.
+pub fn bundle_of(program: Option<&Path>, named: Option<&Path>) -> io::Result<PathBuf> {
+    match (find_bundle(named), program) {
+        (Err(_), Some(_)) => Ok(resources::or_built("runtime/runtime.js")),
+        (found, _) => found,
+    }
+}
+
+/// How the runtime is started: what it is run by, Node or itself, what that is given before the bundle, and its whole environment.
 #[derive(Debug)]
 pub struct Launching {
     pub program: PathBuf,

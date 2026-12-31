@@ -17,12 +17,12 @@ use althar_rt_place::code_hosts::said_words::{
     Said, bot_findings_for_lead, comment_line, outsiders_line, quiet_bots_line, review_line,
     standing,
 };
+use althar_rt_place::connections::git_target;
 use althar_rt_place::policy::bots::{reviewer_bot, trusts};
 use althar_rt_place::reviewing::{ReviewOf, review_of};
 use althar_rt_store::ReadError;
 
 use super::Changes;
-use super::pushed::git_target;
 use super::reaching::Reached;
 use super::records::{Snapshot, seen_of};
 use super::redescribing::refusal_of;

@@ -205,7 +205,10 @@ export const androidChain = (options: {
   readonly brokenAt?: 'leaf' | 'authority'
   /** The KeyDescription on the attestation key's certificate too, as someone extending the chain would put it. */
   readonly describedAbove?: boolean
+  /** When it is made, `NOW` unless said. */
+  readonly at?: number
 }) => {
+  const at = options.at ?? NOW
   const top = options.root ?? root('Test attestation root')
   const authority = issue({
     name: name(options.factory === true ? 'c6047571d8f0d17c' : 'Droid CA2', options.factory === true ? 'serialNumber' : 'cn'),
@@ -219,8 +222,8 @@ export const androidChain = (options: {
     name: name(options.factory === true ? 'f1c2' : 'TEE', options.factory === true ? 'serialNumber' : 'cn'),
     pair: pair(),
     issuer: authority,
-    notBefore: NOW - 7 * 24 * 60 * 60_000,
-    notAfter: options.factory === true ? NOW - 24 * 60 * 60_000 : NOW + 7 * 24 * 60 * 60_000,
+    notBefore: at - 7 * 24 * 60 * 60_000,
+    notAfter: options.factory === true ? at - 24 * 60 * 60_000 : at + 7 * 24 * 60 * 60_000,
     ...(options.describedAbove === true ? { extensions: [[KEY_DESCRIPTION, description]] } : {}),
   })
   // The key's own certificate, dated as keystores date it: from the epoch to 2048.

@@ -2,11 +2,11 @@
 //! conflict, or a stop, leaves the folder and its branch as they were.
 
 use althar_kit::errors::AttachRefusedWhy as Why;
+use althar_rt_place::connections::git_target;
 use althar_rt_place::worktrees::checkouts::{KEEPING_IGNORED, overwritten_by};
 use althar_rt_store::items::At;
 
 use super::super::aside::Made;
-use super::super::pushed::git_target;
 use super::super::turns::Listening;
 use super::finding::{Pull, host_said};
 use super::own::Own;

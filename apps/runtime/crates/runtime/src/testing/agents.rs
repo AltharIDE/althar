@@ -18,6 +18,9 @@ use futures_util::future::BoxFuture;
 pub struct Fakes {
     /// The program each is (`ALTHAR_FAKE_AGENT`).
     program: String,
+    /// The root its phones' attestations end in, in Google's place: a certificate's DER in base64
+    /// (`ALTHAR_FAKE_ATTESTATION_ROOT`).
+    pub attestation_root: Option<String>,
 }
 
 impl Fakes {
@@ -25,7 +28,10 @@ impl Fakes {
     pub fn read(text: &impl Fn(&str) -> Option<String>) -> Option<Self> {
         let faked = text("ALTHAR_FAKE_AGENTS").as_deref() == Some("1");
         let program = text("ALTHAR_FAKE_AGENT")?;
-        faked.then_some(Self { program })
+        faked.then(|| Self {
+            program,
+            attestation_root: text("ALTHAR_FAKE_ATTESTATION_ROOT"),
+        })
     }
 
     /// Claude Code and Codex, as the harness's program plays them.

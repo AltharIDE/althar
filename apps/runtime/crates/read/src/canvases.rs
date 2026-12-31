@@ -1,9 +1,11 @@
 //! A project's canvases (packages/runtime/src/coordinator/canvases/canvases.ts, `list`, `get` and `text`), and where each is saved in
 //! a repository (canvasSaves.ts, `saved`).
 
+use std::collections::HashSet;
+
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Artifacts, ReadError};
-use althar_wire::generated::{CanvasDetail, CanvasSummary, CanvasText};
+use althar_wire::generated::{ArtifactDrawing, CanvasDetail, CanvasSummary, CanvasText};
 use rusqlite::{Connection, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -72,6 +74,41 @@ pub fn get(connection: &Connection, canvas_id: &str) -> Result<CanvasDetail, Rea
     });
     with_nulls(&detail)
         .map_err(|error| ReadError::unreadable(format!("the canvas {canvas_id}"), error))
+}
+
+/// A project's artifacts whose own chat draws their first version (ADR-104), the latest begun first: each shows among them
+/// from the moment it starts, until its first canvas. At work: mid-turn, as `turning` says of its task, a session starting,
+/// or first words that no session has taken up yet.
+pub fn drawing(
+    connection: &Connection,
+    project_id: &str,
+    turning: &HashSet<String>,
+) -> Result<Vec<ArtifactDrawing>, ReadError> {
+    rows(
+        connection,
+        "SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at,
+                (EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id AND s.state = 'starting')
+                  OR (NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+                    AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued'))) AS starting
+              FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+              WHERE k.project_id = ?1 AND k.artifact_chat = 1 AND k.artifact_canvas_id IS NULL
+                AND k.state IN ('open', 'draft')
+              ORDER BY k.created_at DESC, k.id DESC",
+        [project_id],
+        |row| {
+            let task_id: String = row.get(0)?;
+            let starting: bool = row.get(5)?;
+            Ok(ArtifactDrawing {
+                working: Some(starting || turning.contains(&task_id)),
+                task_id,
+                thread_id: row.get(1)?,
+                project_id: row.get(2)?,
+                title: row.get(3)?,
+                started_at: row.get(4)?,
+                extra: Default::default(),
+            })
+        },
+    )
 }
 
 /// The bytes of a Markdown, Mermaid or SVG entry the window reads to draw, at most (`CANVAS_LIMITS.text`).
@@ -181,7 +218,7 @@ fn summary(connection: &Connection, canvas: &Canvas) -> Result<Option<Value>, Re
 }
 
 /// A canvas's versions as their facts (`factsOf`), in an order.
-pub(crate) fn versions(
+pub fn versions(
     connection: &Connection,
     canvas_id: &str,
     order: &str,
@@ -216,7 +253,7 @@ pub(crate) fn versions(
 }
 
 /// The comments sent on a canvas, oldest first, each with what became of it last.
-pub(crate) fn comments(connection: &Connection, canvas_id: &str) -> Result<Vec<Value>, ReadError> {
+pub fn comments(connection: &Connection, canvas_id: &str) -> Result<Vec<Value>, ReadError> {
     let mut comments = rows(
         connection,
         "SELECT id, version, anchor, body, created_at FROM canvas_comments WHERE canvas_id = ?1 ORDER BY created_at, position",
