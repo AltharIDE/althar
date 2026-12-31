@@ -8,8 +8,9 @@ import type { Step } from './turns'
 
 type With = Readonly<Record<string, unknown>>
 
-const quit = { relaunch: 'quit' } as const
-const crash = { relaunch: 'crash' } as const
+// What a launch carries on by itself may be at work before the clock moves: an agent that starts afresh is told at once.
+const quit = { relaunch: 'quit', during: true } as const
+const crash = { relaunch: 'crash', during: true } as const
 
 /** Waits until its thread says so, a turn beginning in its own time. */
 const says = (words: string): Step => ({ call: 'GetThread', with: { threadId: '$task.threadId' }, until: words, during: true })
@@ -349,8 +350,7 @@ export const recovering: ReadonlyArray<Scenario> = [
     steps: [
       ...underReview,
       ...goesOn(6),
-      // Its reviewer is at it again by itself as Althar starts.
-      { ...crash, during: true },
+      crash,
       ...goesOn(4),
       ...looked,
       crash,
