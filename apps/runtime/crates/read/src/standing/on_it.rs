@@ -12,7 +12,8 @@ use super::line::Places;
 use super::line::minding::Session;
 use super::task::Task;
 
-/// Its lead's session and its reviewer's, where there is one on their threads.
+/// Its lead's session and its reviewer's, where there is one on their threads. One who reads what merged is none of it: its task
+/// is settled as it reads.
 pub struct OnIt<'a> {
     pub lead: Option<&'a Session>,
     reviewer: Option<&'a Session>,
@@ -22,7 +23,7 @@ pub struct OnIt<'a> {
 impl<'a> OnIt<'a> {
     pub fn read(places: &'a Places, task: &Task) -> Self {
         let sessions = &places.sessions;
-        let reviews = |on: &&Session| on.agent.review && on.agent.task_id == task.id;
+        let reviews = |on: &&Session| Some(&on.thread_id) == task.review.as_ref();
         Self {
             lead: sessions.iter().find(|on| on.thread_id == task.thread_id),
             reviewer: sessions.iter().find(reviews),

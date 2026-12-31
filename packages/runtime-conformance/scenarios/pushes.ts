@@ -14,17 +14,17 @@ const worktree = '$worktrees/api/retry-checkout/api'
 /** The person's own git reaches it too. */
 export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
 /**
- * A commit made in the task's worktree, of a file that says `text`: of a date of its own, written and committed, where that is
+ * A commit made in the task's worktree, or in another folder where that is said, of a file that says `text`: of a date of its own, written and committed, where that is
  * said, or in place of the last one.
  */
 export const commits = (
   file: string,
   text: string,
-  { dated, amend }: { readonly dated?: string; readonly amend?: true } = {},
+  { dated, amend, at = worktree }: { readonly dated?: string; readonly amend?: true; readonly at?: string } = {},
 ): ReadonlyArray<ByHand> => [
-  { write: `${worktree}/${file}`, text: `${text}\n` },
-  { git: ['add', '-A'], at: worktree },
-  { git: ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], at: worktree, ...(dated === undefined ? {} : { dated }) },
+  { write: `${at}/${file}`, text: `${text}\n` },
+  { git: ['add', '-A'], at },
+  { git: ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], at, ...(dated === undefined ? {} : { dated }) },
 ]
 
 /** A project with a task at work in a worktree of its own. */

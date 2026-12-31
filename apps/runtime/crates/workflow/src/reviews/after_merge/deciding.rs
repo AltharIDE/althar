@@ -175,17 +175,18 @@ fn stands(connection: &Connection, (task_id, url): (&str, &str)) -> Result<Stand
 }
 
 /// Decides, as a pull request of a task's is heard merged, what the store alone can: that no review is owed for it, kept. Whether
-/// one may be, or is.
+/// its review starts now: one may be owed, or is, and is `landed`. One kept that landed before is tried again as its wait is over.
 pub(crate) fn decides(
     writing: &Writing<'_>,
     system_id: &str,
-    (task_id, url): (&str, &str),
+    (task_id, url, landed): (&str, &str, bool),
 ) -> Result<bool, ActError> {
     let stands =
         writing.read(|connection| stands(connection, (task_id, url)).map_err(ActError::from))?;
     match stands {
         Stands::Nothing => Ok(false),
-        Stands::Kept | Stands::Reads(..) => Ok(true),
+        Stands::Kept => Ok(landed),
+        Stands::Reads(..) => Ok(true),
         Stands::None(merged, reason) => {
             merged.owes_none(writing, system_id, (url, reason))?;
             Ok(false)

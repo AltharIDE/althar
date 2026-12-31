@@ -1,8 +1,9 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, onHost, reports } from './finishing'
-import { folders } from './pushes'
+import { commits, folders } from './pushes'
 import { finds, half, lead, passes, reviewer } from './reviewing'
 import { APART } from './reviewsCut'
+import { compared as shipped } from './shipping'
 import type { Step } from './turns'
 
 type With = Readonly<Record<string, unknown>>
@@ -19,15 +20,20 @@ const rules = (afterMergeReview: 'major' | 'all' | 'none'): Step => ({
   during: true,
 })
 
-/** A task on the harness's GitHub, whose work Codex reads once it merged: said so before its lead begins. */
+const starts = {
+  call: 'StartTask',
+  with: { projectId: '$project.id', title: 'Round the amounts', steps: [lead, reviewer], repositories: ['api'] },
+  keep: 'task',
+} as const
+
+/** A task on the harness's GitHub, whose work Codex reads before it goes up. */
+const under: ReadonlyArray<Step> = [...onHost(true).slice(0, -1), { ...starts, during: true }]
+
+/** One whose work Codex reads once it merged: said so before its lead begins. */
 const opened: ReadonlyArray<Step> = [
   ...onHost(true).slice(0, -1),
   { online: false },
-  {
-    call: 'StartTask',
-    with: { projectId: '$project.id', title: 'Round the amounts', steps: [lead, reviewer], repositories: ['api'] },
-    keep: 'task',
-  },
+  starts,
   says('review'),
   { online: true },
   ...goesOn(6),
@@ -38,6 +44,22 @@ const works = [
   reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }),
   { say: 'It is on its way.' },
 ] as const
+
+/** No reviewer of what merged can start a session, until it can. */
+const noReviewer: Step = {
+  beside: [
+    { refuses: 'INSERT', of: 'provider_sessions', when: `(SELECT node_key FROM threads WHERE id = NEW.thread_id) = 'merge_review'` },
+  ],
+}
+const canStart: Step = { beside: [{ takes: 'provider_sessions' }] }
+
+/** Who reads it, as written past Althar. */
+const readBy = (model: string): Step => ({
+  beside: [{ last: 'merge_reviews', set: { reviewer: { agentId: 'codex', model, effort: null, bringsBack: 'major' } } }],
+})
+
+const worktree = '$worktrees/api/round-the-amounts/api'
+const reads = [{ say: 'Reading the rounding.' }, { steered: 'takes' }] as const
 
 const small = { ...half, severity: 'minor', title: 'A name' } as const
 
@@ -136,5 +158,75 @@ export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
     compared,
     turns: { lead: [works], reviewer: [[{ say: 'Reading.' }, { fail: 'lost' }], passes('It holds.')] },
     steps: [...opened, merges, ...goesOn(6), ...looked, ...goesOn(20), ...looked],
+  },
+  {
+    name: 'a review after a merge whose reviewer can’t start: said once, tried again after a wait, and read once it can',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [...opened, noReviewer, merges, ...goesOn(8), ...looked, ...goesOn(14), ...looked, canStart, ...goesOn(50), ...looked],
+  },
+  {
+    name: 'a review after a merge on a model its agent doesn’t offer: owed, saying so, and read on one it does',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [
+      ...opened,
+      noReviewer,
+      merges,
+      ...goesOn(6),
+      readBy('no-such-model'),
+      canStart,
+      ...goesOn(14),
+      ...looked,
+      readBy('Large'),
+      ...goesOn(50),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a review after a merge whose reviewer’s service refuses its turn: owed again, and read after a wait',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: { lead: [works], reviewer: [[{ say: 'Reading.' }, { end: 'refusal' }], passes('It holds.')] },
+    steps: [...opened, merges, ...goesOn(6), ...looked, ...goesOn(20), ...looked],
+  },
+  {
+    name: 'a review after a merge cut short as Althar quits: read again once it is back',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: { lead: [works], reviewer: [reads, passes('It holds.')] },
+    steps: [...opened, merges, ...goesOn(4), ...looked, { relaunch: 'quit' }, ...goesOn(20), ...looked],
+  },
+  {
+    name: 'a pull request merged now with what waited here: read once it merged',
+    seed: 'opened',
+    folders,
+    // How often its host is looked at as it merges is each runtime's own.
+    compared: [...shipped, 'database › merge_reviews '],
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [
+      ...opened,
+      { byHand: commits('b.txt', 'two', { at: worktree }) },
+      { commitAt: worktree, keep: 'two' },
+      { host: [{ act: 'push', number: 1, head: '$two' }] },
+      { call: 'RefreshTask', with: its },
+      { call: 'Merge', with: { ...its, head: '$two', how: 'now' }, during: true },
+      ...goesOn(8),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a merge of what its plan’s reviewer read whole owes no other review, though the person has it read after',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [...under, ...goesOn(8), says('review'), ...looked, merges, ...goesOn(8), ...looked],
   },
 ]
