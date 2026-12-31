@@ -24,6 +24,9 @@ import { listeners } from '../../kit/background/listeners'
  */
 export type TurnStopper = 'person' | 'task_stop' | 'stall' | 'loop' | 'connection'
 
+/** Why a session was stopped: the person stopped it; the runtime closes; it can't carry on, or its task settled; it was let go at rest. */
+export type SessionStop = 'stopped' | 'shutdown' | 'settled' | 'idle'
+
 export type LiveEvent =
   | { readonly _tag: 'Agent'; readonly threadId: string; readonly event: SessionEvent }
   /** A message or thought as far as it has streamed, whole each time, keyed by the thread item it will be. */
@@ -66,7 +69,14 @@ export type LiveEvent =
       readonly agentId: string
       readonly model?: string
     }
-  | { readonly _tag: 'SessionEnded'; readonly threadId: string; readonly sessionId: string; readonly state: string }
+  | {
+      readonly _tag: 'SessionEnded'
+      readonly threadId: string
+      readonly sessionId: string
+      readonly state: string
+      /** Why it was stopped, where it was: by the person, or by Althar, at rest or with its task settled. None in what an older release owed. */
+      readonly reason?: SessionStop
+    }
   /** The computer came online, or went offline, as the app says (`connections/connectivity.ts`). */
   | { readonly _tag: 'Connection'; readonly online: boolean }
   /**

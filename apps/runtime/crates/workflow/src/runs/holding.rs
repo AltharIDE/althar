@@ -24,7 +24,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use super::answering::{Answering, StuckSaid};
 use super::carrying::{Picked, StepAnswer};
 use super::connection::tries_of;
-use super::outside::{Outside, outside};
+use super::outside::{self, Outside, outside};
 use super::resuming::{Failing, Resuming};
 use super::service::Runs;
 use super::stuck_info::StepKind;
@@ -297,12 +297,28 @@ impl Runs {
             }
         };
         match done {
-            Ok(()) => known.tried.passed(due.key()),
+            Ok(()) => {
+                known.tried.passed(due.key());
+                if let Due::Outside(held) = due {
+                    self.rests_unkept(held, &mut known.tried).await;
+                }
+            }
             Err(error) if error.is_quit() => {}
             Err(error) => {
                 tracing::warn!(%error, "What was held couldn't go on");
                 known.tried.failed(due.key(), self.0.now_millis());
             }
+        }
+    }
+
+    /// A look that kept nothing of its step's wait, the person's words being on their way to releasing it, say, left it due as
+    /// it was: it is looked at again a while later, never at once, so the loop goes on with the rest.
+    async fn rests_unkept(&self, held: &Outside, tried: &mut Backoff) {
+        let of = held.clone();
+        let same = self.0.read(move |connection| of.is_as_read(connection));
+        if same.await.unwrap_or(true) {
+            let again = self.0.now_millis() + outside::EVERY;
+            tried.rests(&held.attempt_id, again);
         }
     }
 

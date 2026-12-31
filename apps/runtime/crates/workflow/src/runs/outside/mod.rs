@@ -17,7 +17,7 @@ use althar_rt_store::{ActError, ReadError};
 
 pub(super) use self::observing::Observation;
 use self::observing::Unseen;
-pub(super) use self::polling::{Outside, outside};
+pub(super) use self::polling::{EVERY, Outside, outside};
 use super::service::Inner;
 use super::tools::{in_a_line, refuses};
 
@@ -29,31 +29,32 @@ const A_WEEK: i64 = 604_800;
 const REASON: usize = 240;
 const CONDITIONS: usize = 16;
 
-/// What the person told a thread: how much in all, and how much its lead hasn't read.
+/// What the person told a thread, from a window or a paired device: how much in all, and how much its lead hasn't read.
+///
+/// It only grows, so it fences a host read against their newer words, even before those are handled. What releases a wait
+/// (`release_external`) and what fences it count the same words: a wait fenced by words that never release it would never be
+/// looked at again. A socket's message, though by the person's actor, is not their word: it waits for the lead's next turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Instructions {
+pub(super) struct Told {
     pub total: i64,
     pub queued: i64,
 }
 
-pub(super) fn instructions(
-    connection: &Connection,
-    thread_id: &str,
-) -> Result<Instructions, ReadError> {
+pub(super) fn told_by_person(connection: &Connection, thread_id: &str) -> Result<Told, ReadError> {
     let said = first(
         connection,
         "SELECT count(*) AS total, coalesce(sum(CASE WHEN u.state = 'queued' THEN 1 ELSE 0 END), 0) AS queued
             FROM user_inputs u JOIN actors a ON a.id = u.author_actor_id
-            WHERE u.thread_id = ?1 AND a.kind = 'person'",
+            WHERE u.thread_id = ?1 AND a.kind = 'person' AND u.sender_kind IN ('window', 'paired_device')",
         [thread_id],
         |row| {
-            Ok(Instructions {
+            Ok(Told {
                 total: row.get(0)?,
                 queued: row.get(1)?,
             })
         },
     )?;
-    Ok(said.unwrap_or(Instructions {
+    Ok(said.unwrap_or(Told {
         total: 0,
         queued: 0,
     }))
@@ -245,7 +246,7 @@ impl Inner {
                 Some("all") => Mode::All,
                 _ => Mode::Any,
             },
-            instruction_count: None,
+            words_read: None,
             since: time(now)?,
             deadline: time(deadline)?,
             next_check: time(now)?,

@@ -314,6 +314,33 @@ async fn after_a_merge_the_next_has_only_what_came_after_on_a_branch_from_main_a
 }
 
 #[tokio::test]
+async fn a_round_opens_the_next_by_itself_only_as_it_ended_and_the_person_from_work_they_stopped_too()
+ {
+    let on = Ready::merged_with(&[("c.txt", "three")]).await;
+    let changes = &on.stage.changes;
+    // Stopped as it ended, its work waits to be carried on.
+    for state in ["suspended", "failed", "cancelled"] {
+        on.stage.run(&format!("UPDATE runs SET state = '{state}'"));
+        match changes.open_next(TASK.to_owned()).await.unwrap_err() {
+            Failed::Act(ActError::Refused(code)) => assert!(
+                matches!(*code, ErrorCode::NoChangeToOpen { why, .. } if why == OpenRefusal::Working),
+                "{state}"
+            ),
+            other => panic!("another refusal: {other:?}"),
+        }
+        assert_eq!(on.opened().len(), 1);
+    }
+    on.stage.run("UPDATE runs SET state = 'suspended'");
+    on.open().await.unwrap();
+    assert_eq!(on.opened()[1].source, NEXT);
+    on.closes(3).await;
+    on.commits("d.txt", "four");
+    on.stage.run("UPDATE runs SET state = 'succeeded'");
+    changes.open_next(TASK.to_owned()).await.unwrap();
+    assert_eq!(on.opened().len(), 3);
+}
+
+#[tokio::test]
 async fn no_part_of_what_a_pull_request_says_goes_out_with_a_credential() {
     let on = Ready::new().await;
     let made_up = "made-up-4-a-test-".repeat(2);
