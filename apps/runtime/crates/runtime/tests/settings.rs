@@ -1,6 +1,8 @@
 //! An agent's card asking to turn skills on, answered: Althar's store of skills changes only as the card said it would, and
 //! goes back where the record of it isn't kept.
 
+#![cfg(unix)]
+
 mod support;
 
 use std::path::Path;
