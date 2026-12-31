@@ -25,7 +25,7 @@ const FIRST_LOOK: i64 = 24 * 60 * 60 * 1000;
 const EVENTS: i64 = 50;
 
 /// What waits on the person across the projects (`waiting`): each task the home shows, as its card stands, and the calls.
-fn waiting(
+pub(crate) fn waiting(
     connection: &Connection,
     reading: &Reading,
 ) -> Result<(Vec<HomeTask>, Vec<CallRow>), ReadError> {

@@ -20,7 +20,6 @@ use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
-use crate::reach::Accounts;
 use crate::runtime::{App, Runtime, StartError};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
@@ -45,13 +44,14 @@ struct Told {
     locale: Option<String>,
     /// Whether the load meter is on (`load`): only then is the computer read on its own.
     load: bool,
+    /// Whether the person's Althar account is on (`accounts`), where that is said before the runtime is open.
+    accounts: Option<bool>,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
 pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: Instant) -> Ending {
     #[cfg(feature = "testing")]
     let mut ground = ground;
-    ground.accounts.turn(environment.accounts);
     let Pipe {
         mut said,
         mut clients,
@@ -85,7 +85,6 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         opener,
         sealing,
         told: Told::default(),
-        accounts: ground.accounts.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
         chosen: Vec::new(),
@@ -196,8 +195,6 @@ struct Host {
     /// What agents ask of it.
     asking: Asking,
     told: Told,
-    /// Whether the person's Althar account is on, as the app says (`accounts`).
-    accounts: Accounts,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
@@ -224,6 +221,9 @@ impl Host {
     ) {
         let runtime = Arc::new(runtime);
         self.runtime = Some(runtime.clone());
+        if let Some(on) = self.told.accounts.take() {
+            runtime.cloud().turn(on);
+        }
         // As the app said while it started.
         runtime.load().meter(self.told.load);
         self.control.post(&json!({ "type": "runtime-ready" }));
@@ -318,7 +318,10 @@ impl Host {
             }
             Some("accounts") => {
                 if let Some(on) = on("on") {
-                    self.accounts.turn(on);
+                    match &self.runtime {
+                        Some(runtime) => runtime.cloud().turn(on),
+                        None => self.told.accounts = Some(on),
+                    }
                 }
             }
             Some("sealed") => self.sealing.answer(message),
@@ -467,6 +470,7 @@ mod tests {
             connections: Default::default(),
             phones: Default::default(),
             accounts: Default::default(),
+            cloud_origin: None,
             development: Default::default(),
             #[cfg(feature = "testing")]
             specs: Default::default(),

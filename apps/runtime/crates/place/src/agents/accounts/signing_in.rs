@@ -129,7 +129,7 @@ fn way_word(way: SignInWay) -> &'static str {
 }
 
 /// `number.toString(36)`.
-fn base_36(mut number: u64) -> String {
+pub(crate) fn base_36(mut number: u64) -> String {
     let mut digits = Vec::new();
     loop {
         digits.push(char::from_digit((number % 36) as u32, 36).unwrap_or('0'));

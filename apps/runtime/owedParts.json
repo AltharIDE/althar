@@ -31,15 +31,6 @@
     },
     {
       "of": [
-        "GetRelayReach",
-        "SetRelayReach",
-        "NewRelayKey"
-      ],
-      "waits": "The person's Althar account (R5)",
-      "what": "Nobody reads as signed in, so the relay is never linked; its link, its door and its switch are here."
-    },
-    {
-      "of": [
         "ListEditors",
         "OpenInEditor",
         "OpenCode"

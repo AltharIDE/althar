@@ -61,6 +61,7 @@ fn key(event: &LiveEvent) -> Option<String> {
         LiveEvent::Background { thread_id, .. } => format!("Background:{thread_id}"),
         LiveEvent::Drafting { thread_id, .. } => format!("Drafting:{thread_id}"),
         LiveEvent::Presence(present) => format!("Presence:{}", present.id),
+        LiveEvent::CloudAccount => "CloudAccount".to_owned(),
         _ => return None,
     })
 }
@@ -171,6 +172,9 @@ impl Sight {
     async fn shown(&mut self, event: LiveEvent) -> Option<LiveEvent> {
         if let LiveEvent::Presence(present) = event {
             return self.shown_presence(present).await.map(LiveEvent::Presence);
+        }
+        if event == LiveEvent::CloudAccount {
+            return Some(event);
         }
         let thread = thread_of(&event)?.to_owned();
         self.sees(Some(&thread), None).await.then_some(event)
@@ -359,6 +363,7 @@ fn on_the_wire(event: LiveEvent, deltas: Option<&mut Deltas>) -> Option<HeardLiv
             id: present.id.to_string(),
             extra: Default::default(),
         }),
+        LiveEvent::CloudAccount => HeardLiveLaneEvent::CloudAccount(Default::default()),
         _ => return None,
     })
 }
@@ -384,7 +389,7 @@ pub(crate) fn among_changes(event: HeardLiveLaneEvent) -> Option<HeardEvent> {
         HeardLiveLaneEvent::Output(event) => HeardEvent::Output(event),
         HeardLiveLaneEvent::Presence(event) => HeardEvent::Presence(event),
         HeardLiveLaneEvent::Drafting(event) => HeardEvent::Drafting(event),
-        // Said by a part this runtime hasn't yet: the cloud account.
+        HeardLiveLaneEvent::CloudAccount(_) => HeardEvent::CloudAccount(Default::default()),
         _ => return None,
     })
 }

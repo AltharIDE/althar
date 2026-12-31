@@ -12,9 +12,11 @@ use althar_kit::js;
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType, DnValue,
     ExtendedKeyUsagePurpose, IsCa, Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose,
-    PKCS_ECDSA_P256_SHA256, SanType, SerialNumber,
+    PKCS_ECDSA_P256_SHA256, PublicKeyData, SanType, SerialNumber, SignatureAlgorithm,
 };
+use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
 use ring::digest::{SHA256, digest};
+use ring::rand::SystemRandom;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use sha1::{Digest, Sha1};
@@ -87,7 +89,7 @@ fn key_pair(kept: Option<&str>) -> Result<KeyPair, CertificateError> {
 /// RFC 5280 has it.
 fn parameters(
     name: &str,
-    key: &KeyPair,
+    key: &impl PublicKeyData,
     now: i64,
     until: i64,
 ) -> Result<CertificateParams, CertificateError> {
@@ -108,7 +110,7 @@ fn parameters(
     parameters.serial_number = Some(SerialNumber::from_slice(&serial));
     parameters.not_before = moment(now - BACKDATED);
     parameters.not_after = moment(until.min(UNTIL));
-    let id = Sha1::digest(key.public_key_raw());
+    let id = Sha1::digest(key.der_bytes());
     parameters.key_identifier_method = KeyIdMethod::PreSpecified(id.to_vec());
     Ok(parameters)
 }
@@ -194,6 +196,57 @@ pub fn authority_signed(
         certificate: plain(&made.pem()),
         key: kept.map_or_else(|| plain(&key.serialize_pem()), str::to_owned),
     })
+}
+
+/// What comes before a P-256 public key's point in its SPKI, as every maker of one writes it.
+const P256: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
+
+/// Another computer's P-256 public key.
+pub struct TheirKey([u8; 65]);
+
+impl TheirKey {
+    /// The key of an SPKI in DER; none where it isn't one.
+    pub fn read(spki: &[u8]) -> Option<Self> {
+        let point: [u8; 65] = spki.strip_prefix(&P256)?.try_into().ok()?;
+        // Agreeing on a secret with it, which nobody keeps, is refused of a point that isn't on the curve.
+        let own = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).ok()?;
+        agree_ephemeral(own, &UnparsedPublicKey::new(&ECDH_P256, point), |_| ()).ok()?;
+        Some(Self(point))
+    }
+
+    /// The SHA-256 of its SPKI, in hexadecimal.
+    pub fn fingerprint(&self) -> String {
+        hex(digest(&SHA256, &[P256.as_slice(), &self.0].concat()).as_ref())
+    }
+}
+
+impl PublicKeyData for TheirKey {
+    fn der_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    fn algorithm(&self) -> &'static SignatureAlgorithm {
+        &PKCS_ECDSA_P256_SHA256
+    }
+}
+
+/// A client's certificate for another computer's key, signed by an authority of the workspace's, into 2049: PEM.
+pub fn client_signed(
+    name: &str,
+    key: &TheirKey,
+    now: i64,
+    authority: &Certified,
+) -> Result<String, CertificateError> {
+    let mut parameters = parameters(name, key, now, UNTIL)?;
+    parameters.is_ca = IsCa::ExplicitNoCa;
+    parameters.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    parameters.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    parameters.use_authority_key_identifier_extension = true;
+    let issuer = Issuer::from_ca_cert_pem(&authority.certificate, key_pair(Some(&authority.key))?)?;
+    Ok(plain(&parameters.signed_by(key, &issuer)?.pem()))
 }
 
 /// What a listener serves: a certificate and its key, and the authority that signed it, where a pairing code is to carry it.

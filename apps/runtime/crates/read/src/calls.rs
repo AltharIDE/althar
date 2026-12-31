@@ -30,6 +30,7 @@ pub struct CallRow {
     pub thread_id: String,
     pub task_title: Option<String>,
     pub task_slug: Option<String>,
+    pub project_name: String,
     /// For a question: the agent and model of the session that asked.
     pub asker_agent_id: Option<String>,
     pub asker_model: Option<String>,
@@ -74,6 +75,7 @@ pub fn call_rows(
             thread_id: row.get(6)?,
             task_title: row.get(7)?,
             task_slug: row.get(8)?,
+            project_name: row.get(9)?,
             asker_agent_id: row.get(10)?,
             asker_model: row.get(11)?,
         })

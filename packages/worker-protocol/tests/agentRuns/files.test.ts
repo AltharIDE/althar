@@ -303,6 +303,7 @@ describe('a file the workspace puts in the checkout', () => {
     const { exchange, sent, idOf } = files()
     const bytes = new Uint8Array(3_000)
     const writing = exchange.write(folderId, '.althar/plan.md', bytes)
+    await nextTurn()
     expect(sent.map((one) => one.case)).toEqual(['filePut', 'filePutChunk', 'filePutChunk'])
     expect(sent[0]).toMatchObject({ value: { relativePath: '.althar/plan.md', size: 3_000, sha256: digest(bytes) } })
     exchange.written({ case: 'filePutResult', value: create(AgentFileResultSchema, { file: { runId, fileId: idOf('filePut') } }) })

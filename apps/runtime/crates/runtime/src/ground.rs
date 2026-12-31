@@ -12,7 +12,6 @@ use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_workflow::busy::ReadsPressure;
 
-use crate::reach::Accounts;
 #[cfg(feature = "testing")]
 use crate::testing::{
     TEST_CONTROL, is_faked,
@@ -42,8 +41,6 @@ pub struct Ground {
     pub pressure: Option<ReadsPressure>,
     /// Whether it is online, as the app says.
     pub connectivity: Connectivity,
-    /// Whether the person's Althar account is on, as the environment says, then the app.
-    pub accounts: Accounts,
     /// What moves both, where a harness holds the runtime.
     #[cfg(feature = "testing")]
     pub stand: Option<Stand>,
@@ -60,7 +57,6 @@ impl Ground {
                 Box::pin(on_disk(|| read_pressure(SystemClock.now_millis())))
             })),
             connectivity: Connectivity::default(),
-            accounts: Accounts::default(),
             #[cfg(feature = "testing")]
             stand: None,
         }

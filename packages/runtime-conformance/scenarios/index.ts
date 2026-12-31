@@ -3,6 +3,7 @@ import { accounts } from './accounts'
 import { agentMerges } from './agentMerges'
 import { answers } from './answers'
 import { approvals } from './approvals'
+import { attention } from './attention'
 import { devices } from './devices'
 import { drafts } from './drafts'
 import { editors } from './editors'
@@ -19,6 +20,7 @@ import { appTools } from './appTools'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
+import { cloud } from './cloud'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
 import { connections } from './connections'
@@ -117,8 +119,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...models,
   ...connections,
   ...tools,
+  ...cloud,
   ...commands,
   ...approvals,
+  ...attention,
   ...devices,
   ...waiting,
   ...plans,
