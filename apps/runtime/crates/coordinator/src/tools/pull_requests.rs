@@ -17,7 +17,7 @@ use super::planner::{Planner, Planning, text};
 use super::words::persons_words;
 
 /// So many commits, as its answer says them of the task.
-fn its_own(count: u64) -> String {
+pub(super) fn its_own(count: u64) -> String {
     match count {
         1 => "one commit".to_owned(),
         count => format!("{count} commits"),

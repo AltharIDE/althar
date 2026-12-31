@@ -83,6 +83,7 @@ use althar_rt_workers::execution::Execution;
 use althar_rt_workers::network;
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
+use althar_rt_workflow::changes::ship::kept::KeptShips;
 use althar_rt_workflow::changes::{self, Catalog, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
@@ -567,6 +568,7 @@ impl Runtime {
             folders: task_folders.clone(),
             setups: setups.clone(),
         }));
+        let kept_ships = KeptShips::default();
         let course = Arc::new(Course::new(course::Parts {
             ledger: ledger.clone(),
             queries: queries.clone(),
@@ -577,6 +579,7 @@ impl Runtime {
             going: going.clone(),
             follow_ups: follow_ups.clone(),
             live: live.clone(),
+            kept_ships: kept_ships.clone(),
         }));
         let checkouts = Checkouts::new(checkouts::Parts {
             ledger: ledger.clone(),
@@ -669,6 +672,7 @@ impl Runtime {
             after_open: after_open.clone(),
             says: Arc::new(change_said),
             busy: busy.clone(),
+            kept_ships,
         });
         let merge_reviews = MergeReviews::new(after_merge::Parts {
             ledger: ledger.clone(),

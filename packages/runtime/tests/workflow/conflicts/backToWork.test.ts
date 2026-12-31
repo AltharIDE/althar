@@ -641,11 +641,11 @@ describe('a task the person stopped', () => {
       moveHostMainOn(working, bare)
       held = false
       yield* Deferred.succeed(gate, undefined)
-      const [why] = yield* until(
+      // Two looks may fetch main at once, and git refuses one: the next look says why it is the person's.
+      yield* until(
         Effect.map(cardOf(projectId), (one) => [one?.conflictUnsent ?? null]),
-        ([one]) => one !== null,
+        ([one]) => one === 'It’s stopped.',
       )
-      assert.strictEqual(why, 'It’s stopped.')
       yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
       yield* Effect.sleep('600 millis')
       // Nothing asked of its lead, nor a round begun.

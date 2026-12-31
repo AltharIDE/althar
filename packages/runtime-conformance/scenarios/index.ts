@@ -72,6 +72,8 @@ import { stacks } from './stacks'
 import { steps } from './steps'
 import { stopping } from './stopping'
 import { tasks } from './tasks'
+import { taskParts } from './taskParts'
+import { taskWork } from './taskWork'
 import { teams } from './team'
 import { terminals } from './terminals'
 import { tools } from './tools'
@@ -155,6 +157,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...setups,
   ...terminals,
   ...tasks,
+  ...taskParts,
+  ...taskWork,
   ...asked,
   ...coordinatorsTools,
   ...coordinatorsLeads,

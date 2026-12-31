@@ -285,10 +285,13 @@ impl Planner {
         ))
     }
 
-    async fn stops_following(&self, access: &Access, given: &Json) -> Result<String, Failure> {
-        let task = self.named(access, text(given, "task")).await?;
+    pub(super) async fn stops_following(
+        &self,
+        access: &Access,
+        given: &Json,
+        (task, asked): (&Named, &str),
+    ) -> Result<String, Failure> {
         let slug = &task.slug;
-        let asked = text(given, "pull_request").unwrap_or_default();
         // By its link, or its number: one the task doesn't follow is said, and nothing changes.
         let (link, number) = (js::trim(asked).to_owned(), number_of(js::trim(asked)));
         let id = task.id.clone();
@@ -320,7 +323,7 @@ impl Planner {
         stopped.map_err(|error| self.failed(error))?;
         let what = format!("“{}” no longer follows {asked}", task.title);
         let here = format!("stopped following {asked}");
-        self.said_on(access, given, &task, (what, &here)).await?;
+        self.said_on(access, given, task, (what, &here)).await?;
         Ok(format!(
             "{slug} no longer follows {asked}: its reviews, comments and checks aren't heard any more. attach_pull_request follows it again."
         ))
@@ -358,6 +361,11 @@ pub(super) async fn start_anyway(planning: Planning, call: Call) -> Result<Answe
 /// `stop_following`.
 pub(super) async fn stop_following(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let (planner, given) = (planning.get()?, call.input.unwrap_or(Json::Null));
-    let said = planner.stops_following(&call.access, &given).await;
+    let access = &call.access;
+    let task = planner.named(access, text(&given, "task")).await?;
+    let asked = text(&given, "pull_request").unwrap_or_default();
+    let said = planner
+        .stops_following(access, &given, (&task, asked))
+        .await;
     said.map(Answer::Text)
 }

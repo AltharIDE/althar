@@ -45,7 +45,7 @@ pub struct Parts {
 
 /// What makes the tasks of a workspace's projects.
 pub struct Tasks {
-    parts: Parts,
+    pub(super) parts: Parts,
     reads: Reads,
 }
 
@@ -257,7 +257,7 @@ impl Tasks {
         }
     }
 
-    async fn read<T: Send + 'static>(
+    pub(super) async fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&Connection, &str) -> Result<T, ReadError> + Send + 'static,
     ) -> Result<T, ReadError> {

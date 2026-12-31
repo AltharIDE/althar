@@ -228,6 +228,9 @@ export const gitOutcome = (
     })),
   )
 
+/** The files git names with `-z`, which writes each name as it is: without it, one with an accent comes quoted, and is found nowhere. */
+export const namesOf = (said: string) => said.split('\0').filter((name) => name !== '')
+
 /** A git command run with `env` over Althar's own: a commit written as someone (commitIdentity.ts). */
 export const gitWith = (
   env: Readonly<Record<string, string>>,

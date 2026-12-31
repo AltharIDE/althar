@@ -1054,6 +1054,18 @@ describe('a merge here, worked out', () => {
     }),
   )
 
+  it.live('names a file that conflicts as it is, whatever git would quote in it', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      git(root, 'checkout', '-q', '-b', 'task')
+      const head = commit(root, 'été.txt', 'ours\n')
+      git(root, 'checkout', '-q', 'main')
+      commit(root, 'été.txt', 'theirs\n')
+      assert.deepStrictEqual(yield* conflictsOf(root, 'main', head), ['été.txt'])
+      assert.deepStrictEqual(yield* planMerge(root, 'main', head, 'Merge'), { kind: 'conflicts', files: ['été.txt'] })
+    }),
+  )
+
   it.live('finds the files that conflict without moving anything, and none where it merges cleanly', () =>
     Effect.gen(function* () {
       const root = repository()
