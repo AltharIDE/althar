@@ -24,6 +24,9 @@ use crate::failed::Failed;
 pub(in crate::changes) const STOPPED_MIDWAY: &str =
     "Althar stopped while the lead was resolving it.";
 
+/// How one failed whose lead's session was stopped.
+const STOPPED_FIRST: &str = "The lead was stopped before it resolved it.";
+
 /// How a round comes to be looked at.
 #[derive(Clone, Debug, Default)]
 pub(in crate::changes) struct Settling {
@@ -58,6 +61,13 @@ struct Standing {
     uncommitted: Vec<Conflict>,
     /// One's folder is gone, or git couldn't read it.
     unread: bool,
+}
+
+/// Whether the session at work on a round's thread was stopped since it was last asked.
+fn ended_since(connection: &Connection, round: &Round) -> Result<bool, ReadError> {
+    let sql = "SELECT 1 FROM provider_sessions WHERE thread_id = ?1 AND state = 'completed' AND ended_at >= ?2 LIMIT 1";
+    let of = [&round.thread_id, &round.updated_at];
+    Ok(first::<i64>(connection, sql, of, |row| row.get(0))?.is_some())
 }
 
 /// The round a lead whose turn or session ended was asked for, where that is looked at now: not while more waits for it on the
@@ -110,7 +120,7 @@ impl Listening {
             End::SessionEnded(session) => match session.state.as_str() {
                 "superseded" => return Ok(None),
                 // Stopped by the person, it is theirs: it isn't started again to try once more. Gone on its own, it is asked again.
-                "completed" => Settling::stopped("The lead was stopped before it resolved it."),
+                "completed" => Settling::stopped(STOPPED_FIRST),
                 state => Settling {
                     lost: state == "lost",
                     ..Settling::default()
@@ -367,13 +377,24 @@ impl Listening {
         task_id: &str,
         how: Stopped,
     ) -> Result<(), Failed> {
-        let task = task_id.to_owned();
-        let rounds = self.read(move |connection| under_way(connection, &task, None));
+        let (task, stops) = (task_id.to_owned(), how == Stopped::Stopped);
+        let read = self.read(move |connection| {
+            let rounds = under_way(connection, &task, None)?.into_iter();
+            let each = rounds.map(|round| {
+                let ended = stops && ended_since(connection, &round)?;
+                Ok::<_, ReadError>((round, ended))
+            });
+            each.collect::<Result<Vec<_>, _>>()
+        });
         let how = how.as_str();
-        for round in rounds.await? {
+        for (round, ended) in read.await? {
             if round.is_resolving() {
-                let stopped = Settling::stopped(format!("You {how} the lead."));
-                self.settle_round(&round.id, stopped).await?;
+                // Its session's end settles it too, whichever comes first: both say the same.
+                let why = match ended {
+                    true => STOPPED_FIRST.to_owned(),
+                    false => format!("You {how} the lead."),
+                };
+                self.settle_round(&round.id, Settling::stopped(why)).await?;
                 continue;
             }
             let place = self.place_of(&round.task_id, round.url.as_deref()).await?;

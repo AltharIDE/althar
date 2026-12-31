@@ -8,7 +8,7 @@ use althar_kit::background::contained;
 use althar_record::rusqlite::Connection;
 use althar_rt_read::standing::looked_for::{Unsent, here_of};
 use althar_rt_store::ReadError;
-use althar_rt_store::reads::rows;
+use althar_rt_store::reads::{first, rows};
 
 use super::Inner;
 use super::askable::{Askable, Asking};
@@ -189,6 +189,14 @@ impl Listening {
     /// A task's conflicts, looked for now: here, then on its listened pull requests, asked about now, each merged here with its
     /// target fetched again.
     async fn conflicts_now(&self, task_id: &str, force: bool) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let open = self.read(move |connection| {
+            let is = "SELECT 1 FROM tasks WHERE id = ?1 AND state = 'open'";
+            Ok(first(connection, is, [task], |_| Ok(()))?.is_some())
+        });
+        if !open.await? {
+            return Ok(());
+        }
         self.looks_here(task_id, force).await?;
         let now = self.now() as f64;
         let how = How {
@@ -204,7 +212,8 @@ impl Listening {
         Ok(())
     }
 
-    async fn conflicts_of_task(&self, task_id: &str, force: bool) {
+    /// The same, by its rules but where its person asks (`force`).
+    pub(super) async fn conflicts_of_task(&self, task_id: &str, force: bool) {
         let looked = contained(Box::pin(self.conflicts_now(task_id, force))).await;
         if let Some(Err(error)) = looked {
             tracing::warn!(%error, "Could not look for a conflict to resolve");

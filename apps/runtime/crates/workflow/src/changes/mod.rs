@@ -330,6 +330,13 @@ impl Changes {
         (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
     }
 
+    /// Looks now for what a task's branches conflict with, as its lead is to resolve that on its own from now on.
+    pub fn resolves_conflicts(&self, task_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let looking = async move { inner.listening.conflicts_of_task(&task_id, false).await };
+        (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
+    }
+
     /// Looks now for what conflicts in each of a project's open tasks.
     pub fn look_for_conflicts(&self, project_id: String) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);

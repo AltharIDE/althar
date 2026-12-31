@@ -174,7 +174,8 @@ impl Listening {
         let by = sha256_hex(&format!("round\0{}\0{}\0{last}", round.id, ask.attempt));
         let told = Told {
             command_id: format!("cmd_{}", &by[..32]),
-            actor_id: None,
+            // By the person, whose rules have their leads do so.
+            actor_id: Some(self.instance.person_id.clone()),
             thread_id: round.thread_id.clone(),
             about: ("resolving", round.id.clone()),
             attempt: Some(ask.attempt),
