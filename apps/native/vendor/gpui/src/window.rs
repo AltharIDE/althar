@@ -7927,15 +7927,12 @@ impl Window {
     /// what is under it and costs what one does, and those round it, that it covers part of or that are at its corners,
     /// cut.
     fn insert_cut(&mut self, quad: Quad, cut: Quad) {
-        /// Less than this, in pixels, is drawn as quickly cut whole.
-        const WORTH_IT: f32 = 16. * 16.;
         let inside = match quad.corner_radii == Corners::default() {
             true => quad.bounds,
             false => Self::largest_border_interior(&quad),
         };
         let inside = whole_pixels_in(inside);
-        let (wide, tall) = (inside.size.width.0, inside.size.height.0);
-        if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
+        if !worth_splitting(inside.size) {
             self.next_frame.scene.insert_primitive(cut);
             return;
         }
@@ -8045,7 +8042,10 @@ impl Window {
             quad
         };
 
-        if inner_bounds.is_empty() {
+        // A small one costs more in five than whole, and in five its parts, as a loop moves them, are each over another:
+        // one that fades as it moves would have what is under it kept.
+        let small = !plain_border && !worth_splitting(inner_bounds.size);
+        if inner_bounds.is_empty() || small {
             self.next_frame.scene.insert_primitive(strip_quad);
             return;
         }
@@ -12031,6 +12031,13 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         bounds.origin.map(|edge| whole(edge, f32::floor)),
         bounds.bottom_right().map(|edge| whole(edge, f32::ceil)),
     )
+}
+
+/// Whether the middle of a box, as large as `middle`, is worth a plain rectangle of its own: a smaller one is drawn as
+/// quickly with its edges.
+fn worth_splitting(middle: Size<ScaledPixels>) -> bool {
+    let (wide, tall) = (middle.width.0, middle.height.0);
+    wide > 0. && tall > 0. && wide * tall >= 16. * 16.
 }
 
 /// `bounds` less the pixels it covers only part of.

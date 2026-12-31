@@ -1097,6 +1097,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     does from there, as a browser starts an animation once it can show it. It is the display's again once nothing moves, or is
     made up for by a twentieth where something always does. What stalls on its way isn't waited for, and neither a scroll nor a
     timer goes by it.
+254. **A small round box is painted whole** (`gpui`). One with round corners is painted as its middle and four parts round it. Each
+    part of one that a loop moves counts as over the others, so one that fades as it grows had what is under it kept and laid back,
+    two passes of the graphics card each: a grid of 179 squares coming in, as a project's settings start with, was 358 passes a
+    frame. One whose middle is less than 16 pixels by 16 is painted whole.
 
 ### What the patches don't do yet
 
