@@ -16,7 +16,7 @@ use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::{Command, Lanes, Spawner};
 use althar_protocol::pipe::Control;
 use althar_record::Ledger;
-use althar_rt_api::OpenTerminal;
+use althar_rt_api::{Editors, OpenTerminal};
 use althar_rt_place::agents::accounts::copilot::{Clients, CopilotAccounts, CopilotParts};
 use althar_rt_place::agents::accounts::usage::{Sources, UsageSources};
 use althar_rt_place::agents::installs::{Installs, InstallsOptions};
@@ -31,6 +31,7 @@ use futures_util::future::BoxFuture;
 
 use crate::agents_log::agents_log;
 use crate::connections;
+use crate::editors::EditorsHere;
 use crate::environment::Environment;
 use crate::sealing::{Seal, Sealing};
 #[cfg(feature = "testing")]
@@ -62,6 +63,8 @@ pub struct Begun {
     pub services: AgentServices,
     /// What opens a line of theirs in the person's terminal, where that can be done here.
     pub open_terminal: Option<OpenTerminal>,
+    /// The person's editors here.
+    pub editors: Arc<dyn Editors>,
     /// The way out of the runtime they have, which the person's connections share: one keychain, one pool of connections.
     pub outside: connections::Outside,
     /// Where it starts the processes it owns, runs' too: one identity of this runtime's for all they start.
@@ -202,6 +205,7 @@ pub async fn begin(
         folder: environment.profile.join("agent-sync"),
         skills: environment.profile.join("skills"),
     };
+    let editors = Arc::new(EditorsHere::new(computer.clone(), spawner.clone()));
     let base = Base {
         ledger: standing.ledger,
         reads: standing.reads,
@@ -238,6 +242,7 @@ pub async fn begin(
         services: services?,
         computer_name,
         open_terminal: (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner)),
+        editors,
         outside,
         processes,
     })
@@ -246,14 +251,28 @@ pub async fn begin(
 impl AgentsGiven {
     /// Whether the agents are this computer's, and not a harness's.
     #[cfg(feature = "testing")]
-    fn are_real(&self) -> bool {
+    pub fn are_real(&self) -> bool {
         self.fakes.is_none()
     }
 
     /// Whether the agents are this computer's: in this build they always are.
     #[cfg(not(feature = "testing"))]
-    fn are_real(&self) -> bool {
+    pub fn are_real(&self) -> bool {
         true
+    }
+
+    /// The root a harness's phones' attestations end in, in Google's place.
+    #[cfg(feature = "testing")]
+    pub fn attestation_root(&self) -> Option<Vec<u8>> {
+        use base64::Engine as _;
+        let root = self.fakes.as_ref()?.attestation_root.as_ref()?;
+        base64::engine::general_purpose::STANDARD.decode(root).ok()
+    }
+
+    /// None: in this build a phone's attestation ends in its platform's own.
+    #[cfg(not(feature = "testing"))]
+    pub fn attestation_root(&self) -> Option<Vec<u8>> {
+        None
     }
 
     /// What the person calls this computer: on a Mac, the name System Settings gives it, else its host name, as elsewhere.
@@ -328,7 +347,7 @@ fn here(registry: &Registry, installs: &Installs) -> Vec<Agent> {
 }
 
 /// Whether a program of the person's took what it was given. It is theirs: Althar stopping leaves it running.
-async fn took(spawner: &dyn Spawner, command: Command) -> bool {
+pub(crate) async fn took(spawner: &dyn Spawner, command: Command) -> bool {
     let started = spawner.start(command.with_env_of_this_process()).left();
     let ended = started.ended().await;
     ended.error.is_none() && ended.code == Some(0)

@@ -55,3 +55,16 @@ export const withoutDone = (ran: Ran, kinds: ReadonlySet<string>): Ran => {
   })
   return { ...ran, tables: { ...ran.tables, work_items: { ...items, rows } } }
 }
+
+/**
+ * A run whose record says nothing of the looks at what a task follows on its host, nor how many there were: what listens to it
+ * looks in its own time, before what is asked or after. The record as one window (`Scenario.recordInAnyOrder`), as its places move up.
+ */
+export const withoutLooks = (ran: Ran): Ran => {
+  const { record_events: record } = ran.tables
+  if (record === undefined) return ran
+  const rows = record.rows
+    .filter((row) => row.type !== 'external_link.seen')
+    .map((row, at) => ({ ...row, sequence: at + 1, ...(row.aggregate_type === 'external_link' ? { aggregate_revision: null } : {}) }))
+  return { ...ran, tables: { ...ran.tables, record_events: { ...record, rows } } }
+}

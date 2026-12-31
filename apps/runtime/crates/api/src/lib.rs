@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_words;
+mod approvals;
 mod automations;
 mod change_words;
 mod changes;
@@ -13,6 +14,7 @@ mod connection_words;
 mod connections;
 mod devices;
 mod drafts;
+mod elsewhere;
 pub mod errors;
 mod folders;
 mod git_words;
@@ -28,6 +30,7 @@ mod plans;
 mod presets;
 mod previews;
 mod projects;
+mod reach_words;
 mod receipts;
 mod repositories;
 pub mod router;
@@ -57,6 +60,7 @@ use std::sync::Arc;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_coordinator::canvases::saves::CanvasSaves;
 use althar_rt_coordinator::drafting::Drafting;
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
@@ -76,7 +80,13 @@ use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
+use althar_rt_reach::approvals::approvers::Approvers;
+use althar_rt_reach::approvals::challenges::ApprovalChallenges;
+use althar_rt_reach::identities::ClientIdentities;
+use althar_rt_reach::pairings::DevicePairings;
+use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::load::MachineLoad;
+use althar_rt_read::storage_sizes::StorageSizes;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
@@ -86,6 +96,7 @@ use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::chats::Chats;
 use althar_rt_workflow::drafts::Drafts;
+use althar_rt_workflow::elsewhere::Elsewhere;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
@@ -124,6 +135,30 @@ impl GrantedFolders {
 /// Opens a terminal of the person's that runs a line, and says whether it did.
 pub type OpenTerminal = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
 
+/// An editor on this computer that a task's files open in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Editor {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+/// What an editor opens on: a folder, then a file in it, by their whole paths, and the file's line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenAt {
+    pub folder: String,
+    pub file: Option<String>,
+    pub line: Option<f64>,
+}
+
+/// The editors on this computer, and the system's file manager, which is always there and isn't among those found.
+pub trait Editors: Send + Sync + 'static {
+    /// Those found, in the order they are offered.
+    fn found(&self) -> BoxFuture<'static, Vec<Editor>>;
+    /// Opens a place in an editor, by its id, or in the file manager, or a file in the app its kind has (`app`); whether it
+    /// opened.
+    fn open(&self, editor: String, at: OpenAt) -> BoxFuture<'static, bool>;
+}
+
 /// What the handlers answer from. One a runtime, behind an `Arc`.
 pub struct Services {
     pub queries: Queries,
@@ -143,6 +178,8 @@ pub struct Services {
     pub coordinator: Coordinator,
     /// What they are drafting now, which the person may hold.
     pub drafting: Drafting,
+    /// The canvases saved in repositories, as they go up.
+    pub canvas_saves: CanvasSaves,
     /// The projects' rules, as they stand.
     pub policies: Policies,
     /// The projects, as what they are made of is read with git and changed.
@@ -153,6 +190,8 @@ pub struct Services {
     pub busy: Busy,
     /// The tasks' plans, until each begins.
     pub plans: Plans,
+    /// What other tools left on this computer, looked at and brought in.
+    pub elsewhere: Elsewhere,
     /// The automations, as they start work by themselves.
     pub automations: Automations,
     /// The runs of plans, as they go on.
@@ -169,6 +208,8 @@ pub struct Services {
     pub setups: Setups,
     /// Finished tasks' folders, removed to free the disk.
     pub cleanup: Cleanup,
+    /// What Althar's places take on disk; none where it isn't told where its logs are.
+    pub storage: Option<StorageSizes>,
     /// Where the person's chats with no project go.
     pub chats: Chats,
     /// The tasks' changes on their code hosts, listened to.
@@ -181,6 +222,15 @@ pub struct Services {
     pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
+    /// The devices that may reach the workspace, each checked again before every call it makes.
+    pub identities: ClientIdentities,
+    /// The codes that pair one, and where phones reach the workspace.
+    pub pairings: DevicePairings,
+    /// The phones that may approve, and the challenges they approve calls by.
+    pub approvers: Approvers,
+    pub approvals: ApprovalChallenges,
+    /// How it is reached from anywhere, through Althar's relay.
+    pub relay: RelayReaches,
     /// The folders granted this launch.
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.
@@ -199,6 +249,8 @@ pub struct Services {
     pub agents: AgentServices,
     /// Where the app can open one here.
     pub open_terminal: Option<OpenTerminal>,
+    /// What a task's files open in.
+    pub editors: Arc<dyn Editors>,
     /// What happens now, told as it does, to whoever listens.
     pub live: Live,
     /// Who is here, and what each looks at.

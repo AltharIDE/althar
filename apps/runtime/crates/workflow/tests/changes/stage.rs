@@ -534,6 +534,7 @@ async fn begin(
             ledger: home.ledger.clone(),
             instance: instance.clone(),
             connections: connections.clone(),
+            git: git.clone(),
             clock: home.clock.shared(),
             agents: Agents::new([]),
             going: Arc::new(NothingGoes),

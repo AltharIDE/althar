@@ -790,7 +790,8 @@
       "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts", "packages/runtime-conformance/scenarios/reviewing.ts"]
     },
     "packages/runtime/tests/store/artifacts/canvasLook.test.ts": {
-      "owed": "Looking at a canvas comes with the canvas's tools (R4)."
+      "rust": ["apps/runtime/crates/coordinator/src/canvases/tests.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/canvases.json"]
     },
     "packages/runtime/tests/store/tools/mcpThread.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
@@ -1813,7 +1814,11 @@
       "owed": "Each of its waits, reminders and refusals a scenario can bring about is held; a merged head fetched from its host, one rewritten there, and a task's worktree on another computer have none."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts", "packages/runtime-conformance/scenarios/pullRequestReads.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ],
       "owed": "A card of changes applied, applied again and discarded, with what its lead is told, and one a lead links its pull requests with; making the others comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
@@ -2515,6 +2520,24 @@
     "packages/runtime/tests/workflow/runs/rounds.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
       "owed": "The team changed before its review begins, as its lead works and once its work is done is held; a review round, one changed or stopped as it runs, and one put on a pull request that is open come with the reviews (R4)."
+    },
+    "packages/runtime/tests/coordinator/canvases/canvasVectors.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/canvases/tests.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/canvases.json"]
+    },
+    "packages/runtime/tests/coordinator/canvases/canvasGit.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/canvases/tests.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/canvases.json"]
+    },
+    "packages/runtime/tests/coordinator/canvases/canvases.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/canvases/tests.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/canvases.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/canvases.ts"],
+      "owed": "Publishing, reading, looking, opening, resolving, archiving and deleting are held, and saving straight to a branch, in a pull request and across a stop. Of the saves, a repository with no commits yet, a submodule, a file made executable, a pull request that didn’t open, a fetch that fails and a design folder past the first 5,000 have no Rust case; nor has a version the artifact store lost a file of. A canvas's own chat isn't held here, and a lead's folder on a worker comes with workers (R5)."
+    },
+    "packages/runtime/tests/read/usage/storageSizes.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/storage_sizes.rs", "apps/runtime/crates/kit/src/files/usage.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/handedBack.ts"]
     }
   }
 }

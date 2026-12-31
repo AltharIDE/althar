@@ -270,6 +270,25 @@
       "one": "0",
       "other": "60000",
       "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
+    },
+    {
+      "at": "database › record_events › * › aggregate_revision",
+      "scenario": "a task’s later commits shipped to its open pull request, and to the next one after it merged, and refused where nothing waits",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch the next pull request goes on is made off to the side and taken in one write: the TypeScript notes on its run what it is about to do and takes that off again, so its run is written once more."
+    },
+    {
+      "at": "database › record_events › * › aggregate_revision",
+      "scenario": "a Ship its host refused, pressed afresh, tried again, and gone on without",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch the next pull request goes on is made off to the side and taken in one write: the TypeScript notes on its run what it is about to do and takes that off again, so its run is written once more."
+    },
+    {
+      "at": "database › record_events › * › actor_id",
+      "scenario": "a Ship as far as merged: turned back while its checks run, carried on after a restart, merged once green",
+      "reason": "A step carried on after a restart is ended by Althar, which carries it on by itself: the TypeScript has the person end it, who did nothing."
     }
   ]
 }

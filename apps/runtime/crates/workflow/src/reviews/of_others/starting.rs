@@ -219,9 +219,9 @@ impl Making {
         // Named in the transaction that makes it, before its card is shown.
         links(writing, &rows.task_id)?;
         let shown = post_card(writing, &self.project_id, &rows.task_id);
-        shown.map_err(ActError::from)?;
+        shown?;
         // Found by the pull request it reviews, as by its title.
-        index_task(writing, &rows.task_id).map_err(ActError::from)?;
+        index_task(writing, &rows.task_id)?;
         let made = Made {
             task_id: &rows.task_id,
             slug: &rows.slug,

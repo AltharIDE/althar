@@ -11,7 +11,7 @@ use althar_kit::errors::ReviewRefusedWhy as Why;
 use althar_rt_store::ActError;
 
 use super::{Refusal, of_host};
-use crate::changes::pushed::git_target;
+use althar_rt_place::connections::git_target;
 
 /// What was fetched: its head, and where its change starts.
 pub(super) struct Fetched {

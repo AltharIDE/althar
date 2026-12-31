@@ -113,7 +113,14 @@ export const yamlScript = (body: string, key: string): string | null => {
       const single = /^'(.*)'$/.exec(rest)
       if (single !== null) return (single[1] ?? '').replaceAll("''", "'")
       const double = /^"(.*)"$/.exec(rest)
-      if (double !== null) return (JSON.parse(`"${double[1] ?? ''}"`) as string).trim() || null
+      if (double !== null) {
+        // One written with an escape only YAML has isn't read: never a guess, and never what hides the other tools' setups.
+        try {
+          return (JSON.parse(`"${double[1] ?? ''}"`) as string).trim() || null
+        } catch {
+          return null
+        }
+      }
       return rest === '' ? null : rest
     }
     const taken: Array<string> = []

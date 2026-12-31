@@ -4,13 +4,7 @@
     {
       "area": "Errands",
       "needs": "The errands’ store and their steps (connections/errands/errands.ts), and Errands.execute, which every tool the person asks for goes through.",
-      "tools": [
-        "keep_errand",
-        "read_errands",
-        "pause_errand",
-        "resume_errand",
-        "cancel_errand"
-      ]
+      "tools": ["keep_errand", "read_errands", "pause_errand", "resume_errand", "cancel_errand"]
     },
     {
       "area": "Pushes, releases and the merge queue",
@@ -98,11 +92,7 @@
     {
       "area": "Helpers",
       "needs": "The agents a lead starts beside it, and their threads.",
-      "tools": [
-        "ask_helper",
-        "start_helper",
-        "stop_helper"
-      ]
+      "tools": ["ask_helper", "start_helper", "stop_helper"]
     },
     {
       "area": "Plans, tasks and what they do next",
@@ -120,18 +110,6 @@
         "open_task_pull_request",
         "push_task_branch",
         "resolve_conflicts"
-      ]
-    },
-    {
-      "area": "Canvases",
-      "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
-      "tools": [
-        "canvas_get",
-        "canvas_publish",
-        "canvas_look",
-        "canvas_open",
-        "canvas_resolve",
-        "canvas_archive"
       ]
     },
     {
@@ -159,9 +137,7 @@
     {
       "area": "This computer’s apps",
       "needs": "The host’s program that drives them, and who holds an app. A call is read here already.",
-      "tools": [
-        "computer"
-      ]
+      "tools": ["computer"]
     }
   ]
 }

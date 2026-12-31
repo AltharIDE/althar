@@ -243,7 +243,7 @@ pub async fn answer(asked: Commanded<AnswerPayload>) -> Answered<()> {
     };
     let answered = asked.services.permissions.answer(Answer {
         envelope: asked.envelope("attention.answer", payload),
-        sender: Some(sender(&asked.caller.identity.role)),
+        sender: Some(asked.answers_from()),
         attention_id: given.attention_id.clone(),
         decision: match given.decision {
             AnswerPayloadDecision::Allow => Decided::Allow,
@@ -319,7 +319,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     };
     let given = QuestionAnswered {
         envelope: asked.envelope("attention.answer_question", payload),
-        sender: Some(sender(&asked.caller.identity.role)),
+        sender: Some(asked.answers_from()),
         attention_id: given.attention_id.clone(),
         answers: given.answers.iter().map(field).collect(),
     };

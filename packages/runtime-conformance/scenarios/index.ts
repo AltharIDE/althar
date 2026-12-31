@@ -1,14 +1,20 @@
 import type { Scenario } from '../src/index'
 import { accounts } from './accounts'
 import { answers } from './answers'
+import { approvals } from './approvals'
+import { devices } from './devices'
 import { drafts } from './drafts'
+import { editors } from './editors'
 import { ends } from './ends'
 import { finishing } from './finishing'
 import { handing } from './handing'
+import { handedBack } from './handedBack'
 import { holds } from './holds'
+import { hosting } from './hosting'
 import { asked } from './asked'
 import { app } from './app'
 import { attaching } from './attaching'
+import { canvases } from './canvases'
 import { computerChats } from './chats'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
@@ -58,12 +64,20 @@ import { teams } from './team'
 import { terminals } from './terminals'
 import { tools } from './tools'
 import { turns } from './turns'
+import { towards } from './towards'
+import { elsewhere } from './elsewhere'
 import { waiting } from './waiting'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
   ...reads,
   ...app,
+  ...handedBack,
+  ...canvases,
+  ...editors,
+  ...hosting,
+  ...towards,
+  ...elsewhere,
   ...settings,
   ...rules,
   ...folders,
@@ -88,6 +102,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...connections,
   ...tools,
   ...commands,
+  ...approvals,
+  ...devices,
   ...waiting,
   ...plans,
   ...steps,
