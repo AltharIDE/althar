@@ -349,14 +349,11 @@ async fn undo_goes_only_from_what_its_change_made_and_leaves_on_nothing_the_pers
         words(undone(&home, &first).await),
         "“Release notes” changed again since this: when it runs and how long a run may work. Undoing it would lose that, so nothing was undone. Change it in Automations."
     );
-    edited(&home, &id, merged).await;
-    assert!(
-        words(undone(&home, &first).await)
-            .starts_with("“Release notes” changed again since this. Undoing it would lose that")
-    );
-    assert_eq!(stands(&home), r#"[["proposed",4,null]]"#);
-    edited(&home, &id, json!({})).await;
-    turned_on(&home, &id, 5).await.unwrap();
+    assert_eq!(stands(&home), r#"[["proposed",3,null]]"#);
+    // Put back by hand as the change left it, nothing of theirs is lost.
+    edited(&home, &id, merged.clone()).await;
+    undone(&home, &first).await.unwrap();
+    assert_eq!(stands(&home), r#"[["on",5,null]]"#);
 
     // Two changes in a row: the second's card marks it against what the person approved, and undone it is the first, which they
     // never did, so it waits, though they turned the second on.
@@ -384,10 +381,11 @@ async fn undo_goes_only_from_what_its_change_made_and_leaves_on_nothing_the_pers
     // Undone, there is nothing left to undo.
     undone(&home, &two).await.unwrap();
     assert_eq!(stands(&home), r#"[["proposed",8,null]]"#);
+    // And the first is as its card left it again, so it goes back too, to what the person approved.
+    undone(&home, &one).await.unwrap();
+    assert_eq!(stands(&home), r#"[["on",9,null]]"#);
 
     // Paused since, it stays so; and off only because it waited, it is on again.
-    edited(&home, &id, json!({})).await;
-    turned_on(&home, &id, 9).await.unwrap();
     changed(&home, &id, 9, json!({ "minutes": 30 }))
         .await
         .unwrap();
@@ -400,4 +398,54 @@ async fn undo_goes_only_from_what_its_change_made_and_leaves_on_nothing_the_pers
         .unwrap();
     undone(&home, &card(&home)).await.unwrap();
     assert_eq!(stands(&home), r#"[["on",13,null]]"#);
+
+    // Nor is one paused since turned on where a later change had it wait.
+    changed(&home, &id, 13, merged.clone()).await.unwrap();
+    let merges = card(&home);
+    turned_on(&home, &id, 14).await.unwrap();
+    paused(&home, &id).await;
+    changed(&home, &id, 14, json!({ "prompt": "Two." }))
+        .await
+        .unwrap();
+    edited(&home, &id, merged).await;
+    undone(&home, &merges).await.unwrap();
+    assert_eq!(stands(&home), r#"[["proposed",17,null]]"#);
+}
+
+#[tokio::test]
+async fn one_an_earlier_althars_coordinator_turned_on_is_approved_as_it_stood_then() {
+    let home = home();
+    let id = proposed(&home, json!({})).await;
+    let by_an_agent = |revision: i64| {
+        let id = id.clone();
+        writes(&home, move |writing| {
+            automations::turn_on(writing, COORDINATOR, &id, None, Some(revision))
+        })
+    };
+    by_an_agent(1).await.unwrap();
+    assert!(!approved(&home, &id, 1));
+    // An earlier Althar's record says only that it was turned on.
+    home.beside
+        .execute_batch(
+            "UPDATE record_events SET payload = '{}' WHERE type = 'automation.turned_on'",
+        )
+        .unwrap();
+    assert!(approved(&home, &id, 1));
+    changed(&home, &id, 1, json!({ "minutes": 30 }))
+        .await
+        .unwrap();
+    undone(&home, &card(&home)).await.unwrap();
+    assert_eq!(stands(&home), r#"[["on",3,null]]"#);
+    assert!(approved(&home, &id, 3));
+    // What it made of it after is still the person's to say yes to.
+    changed(&home, &id, 3, json!({ "prompt": "Merge it all." }))
+        .await
+        .unwrap();
+    by_an_agent(4).await.unwrap();
+    assert!(!approved(&home, &id, 4));
+}
+
+/// Whether the person said yes to one's `revision`.
+fn approved(home: &Home, id: &str, revision: i64) -> bool {
+    automations::is_approved(&home.beside, id, revision).unwrap()
 }

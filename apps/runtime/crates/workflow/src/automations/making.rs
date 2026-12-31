@@ -10,7 +10,7 @@ use althar_rt_store::ActError;
 use althar_rt_store::items::At;
 use althar_rt_store::reads::first;
 
-use super::approval::{approved_before, approved_of};
+use super::approval::{approved_before, paused_since, said_yes_to};
 use super::cards::{self, Shows};
 use super::{By, Definition, becomes, load, refused};
 
@@ -249,28 +249,22 @@ pub fn change_for(
     Ok(Changed { waits })
 }
 
-/// The person's Undo on a card showing an agent's change, only from what that change made: one changed again since is left, and
-/// what of it changed is said, as it would go back unsaid. It leaves on nothing the person hasn't said yes to, and turns on
-/// nothing paused since.
+/// The person's Undo on a card showing an agent's change, only where the automation is what that change made of it: one that is
+/// something else since is left, and what of it differs is said, as it would go back unsaid. It leaves on nothing the person
+/// hasn't said yes to, and turns on nothing paused since.
 pub fn undo(writing: &Writing<'_>, actor_id: &str, item_id: &str) -> Result<(), ActError> {
     let Some(card) = cards::was(writing, item_id)? else {
         return Ok(());
     };
     let row = load(writing, &card.automation_id)?;
     let now = row.definition().and_then(|now| Definition::of(&now));
-    // From before a card said which definition it made: the one it shows, where that is what it still is.
-    let is_same = now.is_some() && now == card.became;
-    let is_as_made = card.made.map_or(is_same, |made| made == row.revision);
-    if !is_as_made {
-        let since = match (&card.became, &now) {
-            (Some(became), Some(now)) => became.differing(now),
-            _ => Vec::new(),
-        };
-        let what = if since.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", listed(&since))
-        };
+    // By what it is, not by how often it changed: back as this change left it, nothing is lost.
+    let since = match (&card.became, &now) {
+        (Some(became), Some(now)) => Some(became.differing(now)),
+        _ => None,
+    };
+    if since.as_ref().is_none_or(|since| !since.is_empty()) {
+        let what = since.map_or_else(String::new, |since| format!(": {}", listed(&since)));
         return Err(refused(format!(
             "“{}” changed again since this{what}. Undoing it would lose that, so nothing was undone. Change it in Automations.",
             row.name
@@ -278,17 +272,23 @@ pub fn undo(writing: &Writing<'_>, actor_id: &str, item_id: &str) -> Result<(), 
     }
     let was = (card.definition)
         .ok_or_else(|| refused(format!("“{}” can't be read; make it again.", row.name)))?;
-    let approved =
-        writing.read(|connection| approved_of(connection, &row.id).map_err(ActError::from))?;
-    let is_theirs = approved.contains(&(row.revision - 1));
-    let stands = match (card.state.as_deref(), row.state.as_str()) {
-        // Off meanwhile, as it waited, it stands where it stood.
+    let made = card.made.unwrap_or(row.revision);
+    let (is_theirs, is_paused_since) = writing.read(|connection| {
+        let is_theirs = said_yes_to(connection, &row.id, &was)?;
+        let is_paused_since = paused_since(connection, &row.id, made)?;
+        Ok::<_, ActError>((is_theirs, is_paused_since))
+    })?;
+    // Off as this change had it wait, rather than another since.
+    let waited = (card.became.as_ref()).is_some_and(|became| became.widens(&was));
+    let stood = card.state.as_deref().filter(|_| waited && !is_paused_since);
+    let stands = match (stood, row.state.as_str()) {
+        // It stands where it stood.
         (Some("on"), "proposed") if is_theirs => Stands::On(writing.timestamp()?),
         (Some("paused"), "proposed") if is_theirs => Stands::PausedByThePerson,
-        // On or paused since, it stays so.
-        (Some("on" | "paused"), _) if is_theirs => on_all_along(writing, &row, &was)?,
-        // The person never said yes to what it was, so it waits for them, wherever it stands.
         (_, "proposed") => Stands::AsItDid,
+        // On or paused since, it stays so.
+        _ if is_theirs => on_all_along(writing, &row, &was)?,
+        // The person never said yes to what it was, so it waits for them, wherever it stands.
         _ => Stands::Proposed,
     };
     define(writing, &row, &was, actor_id, &stands)?;

@@ -17,8 +17,9 @@ const saidOf = Schema.decodeUnknownOption(
 /**
  * The definitions the person said yes to, by number, the latest last: one they made themselves, wrote while it was on or
  * paused, or turned on; and what the coordinator made of one of those where it reached no further, so it didn't wait for
- * them. One the coordinator proposed or widened is none until they turn it on, and turned on for the coordinator, as an
- * earlier Althar did, is none by that.
+ * them. One the coordinator proposed or widened is none until they turn it on. An earlier Althar had the coordinator turn one
+ * on as the person said to, and that was their yes to it as it stood: its record says no definition, which every one since
+ * does.
  */
 export const approvedOf = (automationId: string) =>
   Effect.gen(function* () {
@@ -43,8 +44,25 @@ export const approvedOf = (automationId: string) =>
         number = said?.definition ?? number + 1
         if (said?.state !== undefined) waits = said.state === 'proposed'
       }
-      const yes = event.type !== 'automation.changed' ? theirs : said?.state !== 'proposed' && (theirs ? had || !waits : had && !waits)
+      const before = event.type === 'automation.made' ? said?.on === true : said?.definition === undefined
+      const yes =
+        event.type !== 'automation.changed' ? theirs || before : said?.state !== 'proposed' && (theirs ? had || !waits : had && !waits)
       if (yes && approved.at(-1) !== number) approved.push(number)
     }
     return approved
+  })
+
+/** Whether an automation was paused, by the person or by itself, since the change that made one of its definitions. */
+export const pausedSince = (automationId: string, number: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const events = yield* sql<{ type: string; payload: string }>`
+      SELECT type, payload FROM record_events
+      WHERE aggregate_type = 'automation' AND aggregate_id = ${automationId}
+        AND type IN ('automation.changed', 'automation.paused', 'automation.paused_itself')
+      ORDER BY sequence`
+    const made = events.findLastIndex(
+      (event) => event.type === 'automation.changed' && Option.getOrUndefined(saidOf(event.payload))?.definition === number,
+    )
+    return events.slice(made + 1).some((event) => event.type !== 'automation.changed')
   })

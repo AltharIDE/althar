@@ -473,11 +473,17 @@ pub fn stagger_of(id: &str) -> i64 {
     i64::from(hash) % (seconds + 1) * 1000
 }
 
+/// When a slot's run comes: its time, and the stagger after it. Whatever says or asks when one runs reckons it so, so a page
+/// never promises one the clock lets go.
+pub fn comes_at(slot: Slot, zone: &Zone, stagger: i64) -> i64 {
+    instant_of(slot, zone) + stagger
+}
+
 /// The last slot whose time, and the stagger after it, has come by now.
 pub fn last_come(schedule: &TimedSchedule, now: i64, zone: &Zone, stagger: i64) -> Slot {
     let mut slot = slot_at_or_before(schedule, local_of(now - stagger, zone));
     // A slot a daylight-saving change moved later may not have come yet.
-    while instant_of(slot, zone) + stagger > now {
+    while comes_at(slot, zone, stagger) > now {
         slot = slot_at_or_before(schedule, slot.moved(0, -1));
     }
     slot
@@ -487,7 +493,7 @@ pub fn last_come(schedule: &TimedSchedule, now: i64, zone: &Zone, stagger: i64) 
 pub fn next_to_come(schedule: &TimedSchedule, now: i64, zone: &Zone, stagger: i64) -> Slot {
     let mut slot = slot_after(schedule, local_of(now - stagger, zone));
     // A local time the zone repeats came the first time already.
-    while instant_of(slot, zone) + stagger <= now {
+    while comes_at(slot, zone, stagger) <= now {
         slot = slot_after(schedule, slot);
     }
     slot
