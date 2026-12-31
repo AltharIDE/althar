@@ -197,7 +197,7 @@ jobs:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Built from nothing on each system, on macOS' few cores the slowest.
-    timeout-minutes: 50
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -279,8 +279,8 @@ jobs:
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
 
-  # The harness, and the TypeScript runtime held to itself on every scenario: what it gives twice alike is what the Rust one
-  # is held to.
+  # The harness, and the TypeScript runtime held to itself on some of the scenarios, as many as reach all of the harness:
+  # what it gives twice alike is what the Rust one is held to. The rest are held in `again`, with these.
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
@@ -300,8 +300,10 @@ jobs:
         working-directory: packages/runtime-conformance
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
+        env:
+          ALTHAR_SCENARIOS_PART: '1/5'
 
-  # Every scenario twice more, for what differs only now and then, a third of them on each machine.
+  # Every scenario twice, for what differs only now and then, a fifth of them on each machine.
   again:
     name: Runtimes compared again (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -309,7 +311,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/3', '2/3', '3/3']
+        part: ['1/5', '2/5', '3/5', '4/5', '5/5']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -336,7 +338,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/3', '2/3', '3/3']
+        part: ['1/5', '2/5', '3/5', '4/5', '5/5']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2

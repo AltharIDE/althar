@@ -4,7 +4,8 @@ import type { Step } from './turns'
 
 const lead = { key: 'implement', agentId: 'claude-code', model: null, skipped: false } as const
 
-const DAY = 24 * 60 * 60 * 1000
+const MINUTE = 60 * 1000
+const DAY = 24 * 60 * MINUTE
 
 /** A chat with no project, said to until its lead has answered. */
 const chats = (title: string, keep: string): ReadonlyArray<Step> => [
@@ -47,7 +48,11 @@ export const computerChats: ReadonlyArray<Scenario> = [
       // Quiet for a day: neither goes.
       { do: 'advance', ms: DAY },
       { do: 'tick', loop: 'ComputerChats.archive' },
-      { do: 'advance', ms: 7 * DAY },
+      // Nor a minute short of the week; just past it one is put away, and only then is its folder swept, each round by itself.
+      { do: 'advance', ms: 6 * DAY - MINUTE },
+      { do: 'advance', ms: 2 * MINUTE },
+      { do: 'tick', loop: 'ComputerChats.archive' },
+      { do: 'advance', ms: 5 * MINUTE },
       ...chats('Recent', 'recent'),
       { do: 'tick', loop: 'ComputerChats.archive' },
       ...looked,

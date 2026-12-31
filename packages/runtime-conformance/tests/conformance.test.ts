@@ -13,7 +13,5 @@ const program = underTest()
 
 describe(`the protocol, as the ${program.name} runtime serves it as a process`, () => {
   for (const one of conformance)
-    it.live(one.name, () =>
-      Effect.scoped(Effect.flatMap(processServer(program, 'empty'), (server) => one.run(server))),
-    )
+    it.live(one.name, () => Effect.scoped(Effect.flatMap(processServer(program, 'empty'), (server) => one.run(server))))
 })
