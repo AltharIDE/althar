@@ -414,6 +414,25 @@ The shell change is made. `apps/native/crates/shell/src/runtime/launch.rs` start
 
 **Packaged.** `ALTHAR_PACKAGE_RUNTIME` says which runtime the native app's packages carry (`apps/native/scripts/package/runtimes.ts`): `node`, as every release until the switch; `both`, the Rust beside the bundle, where nothing runs it yet; or `rust`, in the bundle's place, which the app then runs, the bundle, what it alone loads and `node-pty` left out. It is built with the repository's `dist` profile, signed and notarized with the app's other programs, its symbols kept beside theirs, its crates' licences in the notices, and held to the feed's oldest glibc. It goes in `resources/runtime`, from where the adapters' packages are found as the bundle's were (`ALTHAR_PACKAGES`), and Node stays for them, dictation and the computer. `native-package.yml` takes the same by hand: `-f 'inputs[runtime]=rust' -f 'inputs[systems]=["ubuntu-24.04"]'`. A workspace whose person's browser is on another computer starts it with `ALTHAR_LOOPBACK_SIGN_IN=0`, and only the sign-ins by a code are offered.
 
+**The build people have** (`[profile.dist]`, the root `Cargo.toml`), measured on 31 December 2026 on Linux, 4 cores, with
+`apps/runtime/compare/measure.test.ts`: medians of 30 by turns, 4 s at rest on the start-up profile. A `GetThread` of 5,000 items afresh is said as a
+share of the TypeScript's in the same run, as the machine's own pace moved between runs.
+
+| Build | Program | Built in | Ready | First `GetHome` | PSS at rest | `GetThread` |
+|---|---:|---:|---:|---:|---:|---:|
+| A plain release, stripped | 209 MB | 21 min | 45 ms | 71 ms | 81 MB | 0.89 |
+| Thin LTO, one unit | 137 MB | 24 min | 45 ms | 71 ms | 68 MB | 0.90 |
+| Fat LTO, one unit | 128 MB | 34 min | 43 ms | 67 ms | 69 MB | 0.87 |
+| Thin, all for size | 89 MB | 9 min | 49 ms | 77 ms | 62 MB | 1.06 |
+| Fat, all for size | 76 MB | 17 min | 47 ms | 74 ms | 60 MB | 1.01 |
+| Thin, commands for size | 141 MB | 10 min | 51 ms | 78 ms | 74 MB | 0.87 |
+| **Fat, commands for size** | **109 MB** | 18 min | 47 ms | 74 ms | 62 MB | 0.92 |
+| The TypeScript, on Node | | | 592 ms | 700 ms | 156 MB | 1 |
+
+The first three were built beside other work, so their minutes are rough. The last three rows are of a second run, where a thin build was ready in 49 ms and answered in 76 ms. Built for size throughout it is 33 MB smaller
+still, and slower than the TypeScript on a long thread. No other allocator was tried: 24 MB of what it holds is its own data, the rest the program. The app
+gives it Node's glibc tunable (`mmap_threshold`, `launch.rs`) too, which saves 3 MB at rest and costs 3 ms of a start and up to 8 ms of a long thread's work.
+
 For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
 
 ### 2.1 Work that outlives the app
