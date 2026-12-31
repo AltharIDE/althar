@@ -644,8 +644,12 @@
       "owed": "A task put on Scratch and taken off is held; an aside whose lead waits to be a task comes with sessions (R3)."
     },
     "packages/runtime/tests/workflow/tasks/tasks.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
-      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held. Resuming comes with ResumeTask, a review stopped with reviews, and a stop in the middle of a step's end or of publishing has no scenario."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/resuming.ts",
+        "packages/runtime-conformance/scenarios/stopping.ts"
+      ],
+      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held, and each carried on, on its last lead or another. A review stopped or carried on comes with reviews, and a stop in the middle of a step's end or of publishing, with what a lead reports late, has no scenario."
     },
     "packages/runtime/tests/workspace/launches/setups.test.ts": {
       "rust": [
@@ -1398,7 +1402,8 @@
     "packages/runtime/tests/workspace/worktrees/local.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/stays.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
-      "owed": "The checkout taken, asked about, given back and moved to and from is held; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/resuming.ts"],
+      "owed": "The checkout taken, asked about, given back and moved to and from is held, with a task stopped as it waits for one and carried on; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
     },
     "packages/runtime/tests/api/clients/workspaceFolders.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs"],
@@ -1804,7 +1809,7 @@
     "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/runs/kept_answers.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/answers.ts", "packages/runtime-conformance/scenarios/holds.ts"],
-      "owed": "What a restart or a stop leaves waiting for a place, and HandOverHeld. They come with recovery, ResumeTask and HandOverHeld."
+      "owed": "What a restart leaves waiting for a place, and HandOverHeld. They come with recovery and HandOverHeld."
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
@@ -2030,7 +2035,7 @@
     },
     "packages/runtime/tests/coordinator/taskActions.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
-      "owed": "A lead's turn stopped, a plan held, and tasks settled, discarded and opened again are held, with the lines both threads carry; a task at work is stopped too; one folded into another as it is stopped, or carried on, comes with ResumeTask (R4)."
+      "owed": "A lead's turn stopped, a plan held, and tasks settled, discarded and opened again are held, with the lines both threads carry; a task at work is stopped too, and carried on; one folded into another as it is stopped has no scenario."
     },
     "packages/runtime/tests/coordinator/acceptTask.test.ts": {
       "rust": [

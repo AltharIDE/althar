@@ -120,10 +120,13 @@ says whether the computer is online; the harness sets it, and what the computer 
    (`Asks::Person`): `open_task_pull_request`, once it is here, asks for it as `Asks::Itself` in a turn their message didn't start.
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
-   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout` and `StopTask`
-   (`course/stopping.rs`): its run suspended first, then every agent on it stopped, one still starting too. What the person answers stays with its step
+   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout`, `StopTask`
+   (`course/stopping.rs`: its run suspended first, then every agent on it stopped, one still starting too) and `ResumeTask`
+   (`after_stop.rs`): the run on a new attempt, from the step it was cut short in, on its last lead or the one the person picks, with what they
+   said meanwhile; its place or its checkout waited for again; a publish cut short taken up by its Ship. One whose review was cut short, or
+   was being settled, is refused before anything is written, until 5. What the person answers stays with its step
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
-   picked. A step that waits for a place as a restart or a stop left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
+   picked. A step that waits for a place as a restart left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
 
 Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.
