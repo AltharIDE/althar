@@ -7,6 +7,7 @@ use crate::conflicting::opened;
 use crate::ends::{ends, over, session_lost, taken, turn_ended};
 use crate::merged::id;
 use crate::opening::{BRANCH, Ready};
+use crate::push_left::{AT, by_lead};
 use crate::pushing::head;
 use crate::stage::{Stage, TASK, person};
 use crate::waiting::{commit, git};
@@ -216,6 +217,37 @@ async fn what_isn_t_the_merge_alone_or_was_asked_for_by_another_waits_for_the_pe
     assert_eq!(on.up(), on.here());
     assert_eq!(rounds(&on.stage), ["checking 1"]);
     assert!(notice(&on.stage).ends_with("and pushed the merge and its fix to PR #2."));
+}
+
+#[tokio::test]
+async fn what_a_round_left_to_the_person_waits_until_more_comes_on_it() {
+    for again in [true, false] {
+        leaves_to_the_person(again).await;
+    }
+}
+
+async fn leaves_to_the_person(again: bool) {
+    let mut on = asked_once().await;
+    let was = on.up();
+    on.takes_main_in();
+    let in_its_turn = ["commit", "-q", "--amend", "--no-edit", "--date", AT];
+    git(&on.work, &in_its_turn);
+    by_lead(&on.work, "c.txt", "fix");
+    by_lead(&on.work, "d.txt", "other work");
+    done(&on.stage).await;
+    assert!(notice(&on.stage).ends_with("Not pushed to PR #2."));
+    // Another turn that commits nothing.
+    done(&on.stage).await;
+    assert_eq!(on.up(), was);
+    if again {
+        on.stage.starts_again().await;
+        assert_eq!(on.up(), was);
+        return;
+    }
+    // Its lead goes on from there: that goes up as any commit does, on what it is made on.
+    by_lead(&on.work, "e.txt", "more");
+    done(&on.stage).await;
+    assert_eq!(on.up(), on.here());
 }
 
 #[tokio::test]

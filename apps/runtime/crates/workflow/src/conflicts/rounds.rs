@@ -184,6 +184,25 @@ pub fn is_under_way(
     Ok(round.is_some())
 }
 
+/// Whether a round that is over left the pull request's branch at `head` for the person to push: its merge or fix had more with
+/// it than Althar sends, or its lead was stopped or couldn't resolve it. Only that head: what is committed on it since goes as any
+/// commit does.
+pub fn left_to_push(
+    connection: &Connection,
+    (task_id, url): (&str, &str),
+    head: &str,
+) -> Result<bool, ReadError> {
+    let left: Option<i64> = first(
+        connection,
+        "SELECT 1 FROM conflict_resolutions c, json_each(c.ended) e
+            WHERE c.task_id = ?1 AND c.settled_at IS NOT NULL AND (c.pull_request_url = ?2 OR c.state = 'failed')
+              AND c.pushed_head IS NOT ?3 AND e.value ->> '$.head' = ?3 LIMIT 1",
+        (task_id, url, head),
+        |row| row.get(0),
+    )?;
+    Ok(left.is_some())
+}
+
 /// A task's change is the person's from now: they stopped its lead, or pushed to it, or Althar can't see its checks through.
 /// It is no longer in Althar's hands (ADR-040): each of its pull requests says so, for the reads of them.
 pub fn taken(writing: &Writing<'_>, task_id: &str, how: &'static str) -> Result<(), ActError> {

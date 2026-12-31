@@ -27,6 +27,7 @@ use super::heard::{Heard, hear, line, show};
 use super::holding::turn_heads_of;
 use super::kept::asked_of;
 use super::lead::{Idle, Telling, ToLead, checks_sent, withdraw_checks};
+use super::push_left::Goes;
 use super::records::{Link, Snapshot, links_of};
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
@@ -400,7 +401,9 @@ impl Listening {
         // What couldn't be held isn't pushed either: each push looks again.
         let _ = self.hold_turns(task_id, &thread_id, false).await?;
         if pushes {
-            self.push_left(task_id, done == Idle::Late).await?;
+            let late = done == Idle::Late;
+            let why = if late { Goes::Late } else { Goes::Itself };
+            self.push_left(task_id, why).await?;
         }
         Ok(())
     }
