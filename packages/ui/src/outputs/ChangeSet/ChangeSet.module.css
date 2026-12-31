@@ -116,8 +116,27 @@
   text-decoration-color: var(--line-3);
   text-underline-offset: 2px;
 }
-.page:hover {
+button.page {
+  padding: 0;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.page:hover:not(:disabled) {
   color: var(--t-1);
+}
+.page:disabled {
+  color: var(--t-4);
+  cursor: default;
+}
+/* a repository's line, in a task of several: what it needs, and the host's page for its pull request */
+.needs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  color: var(--t-3);
 }
 .note {
   margin: 0;

@@ -289,6 +289,10 @@ export class Terminals extends Context.Service<
       readonly projectId: string
       readonly taskId: string | null
       readonly launchId?: string
+      /** In a project of several, the repository it opens in, by its name or slug: the first without. */
+      readonly repository?: string
+      /** Of the project's own checkout, the working tree that has this branch checked out, a linked one too. */
+      readonly checkedOut?: string
       readonly cols: number
       readonly rows: number
     }): Effect.Effect<ShownTerminal, unknown>
@@ -416,6 +420,8 @@ export class Terminals extends Context.Service<
             projectId: input.projectId,
             taskId: input.taskId,
             ...(input.launchId === undefined ? {} : { launchId: input.launchId }),
+            ...(input.repository === undefined ? {} : { repository: input.repository }),
+            ...(input.checkedOut === undefined ? {} : { checkedOut: input.checkedOut }),
           })
           // Opened twice at once: the first one stands.
           const raced = terminals.get(input.id)

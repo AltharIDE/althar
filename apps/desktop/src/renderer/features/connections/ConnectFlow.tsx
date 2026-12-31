@@ -772,7 +772,7 @@ function MakeBody({
         <>
           {openPage(text.open(host))}
           <ConnectText tone="note">{text.gitlabFilled}</ConnectText>
-          <ConnectSteps items={text.gitlabSteps} />
+          <ConnectSteps items={host === 'gitlab.com' ? text.gitlabSteps : text.gitlabServerSteps(host)} />
           {waitingForToken(watched)}
         </>
       )

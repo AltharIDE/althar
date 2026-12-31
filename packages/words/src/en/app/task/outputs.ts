@@ -36,7 +36,16 @@ const outputs = {
   /** Over what it is: a change, or what another task made. */
   story: (change: boolean) => (change ? 'What changed' : 'What it made'),
   /** Work with no pull request, its host not connected: what connecting it gives, beside the button that does. */
-  connectFirst: (host: string) => `Althar opens its pull request once ${host} is connected.`,
+  connectFirst: (host: string, noun: string, several: boolean) =>
+    `Althar opens and follows ${several ? `their ${noun}s` : `its ${noun}`} once ${host} is connected.`,
+  /** In a task of several, what a repository with no pull request needs before one can open: by its remote. */
+  onlyHere: 'Only on this computer',
+  notPushed: 'Not pushed yet',
+  unpushed: (n: number) => plural(n, { one: '1 commit not pushed', other: `${number(n)} commits not pushed` }),
+  /** Merging here refused for what the person has in their checkout: the ways on, beside why. */
+  openCheckout: 'Open a terminal there',
+  connectInstead: (host: string) => `Connect ${host} instead`,
+  openChangeInstead: (noun: string) => `Open a ${noun} instead`,
   connectShip: (host: string) => `Connect ${host} to ship these commits.`,
   connect: (host: string) => `Connect ${host}`,
   /** Work with no pull request, where Althar can tell no code host for it: why it can only merge here or push, by its remote. */
