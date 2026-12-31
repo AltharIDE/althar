@@ -162,7 +162,7 @@ computer slept, and go by the clock in Rust as each is ported: a draft's deadlin
 worked out, before it is tried again (`read/queries/cardWatcher.ts`), a change to an issue its tracker asked to wait with
 (`workflow/tasks/issueChanges.ts`), and Copilot's sign-in (`agents/accounts/copilot.ts`).
 
-Owed after (c): helpers, running a reviewed pull request's code (`RunIt`), the coordinator's tools, and a task on a worker (R5).
+Owed after (c): helpers, the coordinator's tools, and a task on a worker (R5).
 
 Where the Rust differs from the TypeScript on purpose:
 
@@ -170,6 +170,10 @@ Where the Rust differs from the TypeScript on purpose:
   worktree, so one that gives a folder more than the last did, or replaces the person's own, waits on the card a change to the project's settings waits on. The
   call answers at once, and the files it names come to the lead's folder with the yes, as reading the person's `.env` always asks. One that gives no more is kept
   as the TypeScript keeps it. The TypeScript asks only before it replaces the person's own, and holds the call until they answer.
+- **An outside author's code is trusted fully on the person's press alone** (`run_it`, `crates/coordinator/src/tools/reviewing.rs`): its lead runs it in a turn
+  a message of the person's started, and safely, unless their own setting says fully. The TypeScript lets the lead say how far by itself, having read that author's words.
+- **A pull request's packages are installed with what could reach past it gone first** (`crates/place/src/setups/safely.rs`): links that lead out of the copy, a
+  `.pnpmfile.cjs`, and a yarn or plugins of its own. The TypeScript writes main's registries through a link the pull request brought, and runs the rest.
 - **What a turn held of this computer's apps goes as another turn of its task asks for them** (`crates/coordinator/src/tools/computer.rs`), where the TypeScript
   forgets the turn before if the next asks within a second of its end, and never tells the app it is over.
 - **A card a read showed just so is no news** (`read/src/card_watcher.rs`): the TypeScript says once more, as it was, a card first looked at in this run.

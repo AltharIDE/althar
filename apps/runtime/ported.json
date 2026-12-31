@@ -1480,9 +1480,19 @@
       "owed": "A draft changed, filed, discarded, and one Althar closed while filing or waiting to, are held, with what its lead is told; drafting one comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/reviews/runIt.test.ts": {
-      "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts"],
-      "owed": "What is stopped, and a review that runs nothing, are held; running it, its lead trusted with it, and telling that lead come with reviews and leads (R4)."
+      "rust": ["apps/runtime/crates/runtime/tests/runs.rs", "apps/runtime/crates/place/tests/setups/safely.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts", "packages/runtime-conformance/scenarios/reviewsRun.ts"]
+    },
+    "packages/runtime/tests/workflow/reviews/runItEdges.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/safely.rs", "apps/runtime/crates/place/src/setups/lock_outside.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsRun.ts", "packages/runtime-conformance/scenarios/towards.ts"],
+      "owed": "A copy on another computer, a host whose reviews it doesn't read, and a head with no history in common with its base, are refused or read as there but held by no test."
+    },
+    "packages/runtime/tests/workflow/reviews/reviewInTask.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsRun.ts"]
+    },
+    "packages/runtime/tests/workspace/launches/lockOutside.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/setups/lock_outside.rs"]
     },
     "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
       "rust": [
@@ -2132,7 +2142,7 @@
         "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
       ],
-      "owed": "What a lead may plan, a plan's blockers, a misspelled preset, quick tasks in the person's checkout and artifacts are held; tracker pages, an issue's parts and a review offered come with those tools (R4)."
+      "owed": "What a lead may plan, a plan's blockers, a misspelled preset, quick tasks in the person's checkout and artifacts are held; a review offered too (reviewsRun.ts); tracker pages and an issue's parts come with those tools (R4)."
     },
     "packages/runtime/tests/coordinator/leadsStartTasks.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
@@ -2492,7 +2502,7 @@
     },
     "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts", "packages/runtime-conformance/scenarios/team.ts"],
-      "owed": "A task's lead told things, its failed turn tried again, its context compacted, its title given and its lead changed are held; a review offered comes with that tool, and a held step handed over with HandOverHeld (R4)."
+      "owed": "A task's lead told things, its failed turn tried again, its context compacted, its title given and its lead changed are held; a review offered is in reviewsRun.ts, and a held step handed over comes with HandOverHeld (R4)."
     },
     "packages/runtime/tests/workflow/runs/shownPictures.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],
