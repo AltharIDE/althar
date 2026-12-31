@@ -212,6 +212,12 @@ fn reads_setups_as_each_tools_own_code_does() {
 fn reads_each_tools_store_from_a_copy() {
     for (name, input, output) in cases("stores") {
         let folder = Folder::of(&input);
+        // Two folders whose names differ in case alone are one on a disk that ignores it, as a Mac's: not what it was given.
+        let config = folder.root.join("home/.config");
+        let gives = |name: &str| input.to_string().contains(&format!("/.config/{name}/"));
+        if gives("orca") && gives("Orca") && is_one(&config.join("orca"), &config.join("Orca")) {
+            continue;
+        }
         let stores = read_stores(&folder.places());
         let one = |one: Recorded| {
             let pull = one.pull_request;
@@ -233,6 +239,28 @@ fn reads_each_tools_store_from_a_copy() {
         });
         assert_eq!(folder.said(&read), output, "{name}");
     }
+}
+
+fn is_one(folder: &Path, other: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let file = |path: &Path| {
+        fs::metadata(path)
+            .ok()
+            .map(|there| (there.dev(), there.ino()))
+    };
+    file(folder).is_some() && file(folder) == file(other)
+}
+
+#[test]
+fn reads_a_store_once_whichever_way_its_folder_is_named() {
+    let kept = json!({ "worktreeMeta": { "r::/trees/a": { "displayName": "A" } } }).to_string();
+    let at = "home/.config/orca/profiles/local-default/orca-data.json";
+    let folder = Folder::of(&json!({ "files": { at: kept } }));
+    let config = folder.root.join("home/.config");
+    if !config.join("Orca").exists() {
+        std::os::unix::fs::symlink(config.join("orca"), config.join("Orca")).unwrap();
+    }
+    assert_eq!(read_stores(&folder.places()).worktrees.len(), 1);
 }
 
 #[test]
