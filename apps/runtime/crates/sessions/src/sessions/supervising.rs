@@ -25,6 +25,8 @@ use crate::state::thread::ThreadContext;
 
 /// How long a process that was stopped has to say how it went.
 const EXIT_WITHIN: Duration = Duration::from_secs(3);
+/// How long the turn of an agent that went by itself has to read what it said last.
+const LAST_WORDS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Opens for whoever waits on a session's end as it is let go of, however its end went.
 struct Ended(Arc<Running>);
@@ -78,6 +80,15 @@ impl Core {
         self.permissions.withdraw_all(&running.session_id).await;
         // What it asked the person stays for them: the answer goes to the agent on the thread next.
         self.questions.release(&running.session_id).await;
+        // Gone by itself, what it said last is still being read: its turn reads to its end first, for as long as that takes one
+        // whose output something it started holds open.
+        if request == StopRequest::Lost {
+            tokio::select! {
+                _read = running.delivering.lock() => {}
+                () = running.out_of_room() => {}
+                () = tokio::time::sleep(LAST_WORDS_WITHIN) => {}
+            }
+        }
         let stop = self.let_go(running).await;
         // Its last turn's end is recorded before its own, unless that waits for room on the disk.
         let finished = tokio::select! {

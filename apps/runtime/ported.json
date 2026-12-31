@@ -1482,7 +1482,8 @@
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
-      "owed": "A quick task's branch as its lead first writes, in one repository or several, is held; its turns, rounds, plans and moves come with tasks and sessions (R2, R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/rounds.ts"],
+      "owed": "A quick task's branch as its lead first writes, in one repository or several, is held, and one made a change by its lead, as its first run is under way, done or settled, on a host or none, and its round stopped. A planned task made one where it stands comes with changing its team and shape, a change with a review with reviews, and an aside carried on as a task with that (`carryOnAsTask`)."
     },
     "packages/runtime/tests/workflow/tasks/folderCleanup.test.ts": {
       "rust": [
