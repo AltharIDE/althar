@@ -378,7 +378,8 @@ impl RenderOnce for Popover {
             }));
         }
 
-        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let off = self.entrance.filter(|_| shown).map_or(0., |(_, dy)| dy);
+        let pop = Pop::sampled((id.clone(), "pop"), shown, false, off, window, cx);
         if shown || pop.shown {
             if shown && kept.read(cx).giving_back {
                 kept.update(cx, |kept, _| kept.giving_back = false);
@@ -603,7 +604,7 @@ impl RenderOnce for Popover {
                 None => observed(panel.observe().into_any_element()),
             };
             Anchored::new(anchor, Placing::new(props.placement, props.align), drawn)
-                .scale(pop.scale)
+                .pop(&pop)
                 .grows_from_top_right(origin)
                 .placed(placed)
                 .layer(layer)

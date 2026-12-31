@@ -21,6 +21,7 @@ use crate::{
     IntoElement, LayoutId, PaintScale, Pixels, Point, Render, ScaledPixels, Task, TextStyle,
     TextStyleRefinement, Window,
     key_dispatch::{DispatchNodeId, ReusedSubtree},
+    looped::Carried,
     px,
     scene::Rounding,
     window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
@@ -344,6 +345,8 @@ struct Place {
     text_style: TextStyle,
     rem_size: Pixels,
     paint_scale: PaintScale,
+    /// What moves its hitboxes.
+    carried: Option<Rc<Carried>>,
     opacity: (f32, f32),
     /// Whether it hears the pointer ([`Window::with_pointer_events`]).
     pointer_events: bool,
@@ -626,6 +629,7 @@ impl Place {
             text_style: window.text_style(),
             rem_size: window.rem_size(),
             paint_scale: window.paint_scale(),
+            carried: window.carried.clone(),
             opacity: window.opacities(),
             pointer_events: window.pointer_events,
         }
@@ -1694,6 +1698,7 @@ impl Window {
             masks: mem::replace(&mut self.content_mask_stack, vec![place.content_mask]),
             rounded: mem::replace(&mut self.rounded_mask, place.rounded_mask),
             scale: mem::replace(&mut self.paint_scale, place.paint_scale),
+            carried: mem::replace(&mut self.carried, place.carried.clone()),
             opacity: self.set_opacities(place.opacity),
             pointer_events: mem::replace(&mut self.pointer_events, place.pointer_events),
         }
@@ -1705,6 +1710,7 @@ impl Window {
         (self.cut, self.next_frame.scene.cut) = before.cut;
         self.rounded_mask = before.rounded;
         self.paint_scale = before.scale;
+        self.carried = before.carried;
         self.set_opacities(before.opacity);
         self.pointer_events = before.pointer_events;
     }
@@ -2095,6 +2101,7 @@ struct PlaceBefore {
     cut: (Option<ContentMask<Pixels>>, Option<Bounds<ScaledPixels>>),
     rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     scale: PaintScale,
+    carried: Option<Rc<Carried>>,
     opacity: (f32, f32),
     pointer_events: bool,
 }

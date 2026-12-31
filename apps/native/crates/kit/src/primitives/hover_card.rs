@@ -512,8 +512,7 @@ impl RenderOnce for HoverCard {
         }
 
         let instant = !card_kept.read(cx).delayed;
-        let pop = Pop::sampled((id.clone(), "pop"), shown, instant, window, cx);
-        let (scale, opacity) = (pop.scale, pop.opacity);
+        let pop = Pop::sampled((id.clone(), "pop"), shown, instant, 0., window, cx);
         let (anchor, placed, hovered, pressed_cell) = {
             let kept = kept.read(cx);
             (
@@ -631,7 +630,7 @@ impl RenderOnce for HoverCard {
                 .text_left()
                 // `white-space: normal`, over what stands round what it describes.
                 .whitespace_normal()
-                .opacity(opacity)
+                .opacity(pop.opacity)
                 .when_some(props.width, |card, width| card.w(px(width)))
                 .when(self.tip, |card| {
                     card.flex_row()
@@ -658,7 +657,7 @@ impl RenderOnce for HoverCard {
                 });
                 card.observe()
             })
-            .scale(scale)
+            .pop(&pop)
             .placed(placed)
             .layer(kept.read(cx).layer.clone())
             .inert(!shown)

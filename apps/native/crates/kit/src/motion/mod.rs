@@ -35,6 +35,7 @@ mod moved;
 pub mod named;
 pub mod pace;
 pub mod page_turn;
+mod popped;
 pub mod reorder;
 pub mod size_motion;
 pub mod typed_title;
@@ -43,14 +44,19 @@ mod ended;
 
 pub use ended::{end_all, once_ended};
 pub use moved::{Moved, Transform, moved};
+pub use popped::{Popped, Popping};
 
 use std::time::{Duration, Instant};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, Div, ElementId, Entity, InteractiveElement, MouseButton, Stateful, Window,
+    App, Div, ElementId, Entity, InteractiveElement, IntoElement, LoopMotion, MouseButton, Point,
+    Stateful, Window,
     base::{Transition, transition},
+    point,
 };
+
+use crate::foundations::ByScene;
 
 pub use gpui_kit::{Scaled, scaled};
 
@@ -202,14 +208,17 @@ fn hold<Event>(
 
 /// An overlay as it pops open and shuts (`@keyframes pop` and `shut`): from `--scale-pop` and transparent to its size
 /// over `--enter`, and back over `--exit`, both on `--ease-out`. It pops as it first opens, as a CSS animation runs when
-/// its element appears; one first drawn shut isn't shown. Draw it with [`scaled`] about where it grows from, at
+/// its element appears; one first drawn shut isn't shown. Draw it with [`Pop::draw`] about where it grows from, at
 /// [`Pop::opacity`], while [`Pop::shown`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pop {
     pub scale: f32,
     pub opacity: f32,
     /// Whether it's drawn: until it has shut.
     pub shown: bool,
+    /// What the scene moves it with, once it is painted: it is then drawn as it ends up opened, whole, and moved from there
+    /// to where it is ([`Pop::draw`]). None where it is drawn where it is, anew for each frame.
+    pub moved: Option<Popping>,
 }
 
 /// A frame of a 60 Hz display.
@@ -221,19 +230,24 @@ struct Opening {
     since: Option<Instant>,
     /// The frame it was first drawn shut in.
     shut: Option<Instant>,
+    /// What the scene moves it with, this way.
+    moved: Option<Popping>,
+    by: ByScene,
 }
 
 impl Pop {
     /// Where the overlay `id` is now, open or shutting as `open` says. Call it as the overlay renders.
     pub fn sample(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App) -> Pop {
-        Pop::sampled(id, open, false, window, cx)
+        Pop::sampled(id, open, false, 0., window, cx)
     }
 
-    /// [`Pop::sample`] of one that, `at_once`, is there whole as it opens, with nothing to run (`instant-open`).
+    /// [`Pop::sample`] of one that, `at_once`, is there whole as it opens, with nothing to run (`instant-open`), or that
+    /// comes from `off` its place, down it, as well.
     pub fn sampled(
         id: impl Into<ElementId>,
         open: bool,
         at_once: bool,
+        off: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> Pop {
@@ -242,6 +256,8 @@ impl Pop {
             open,
             since: open.then_some(now),
             shut: None,
+            moved: None,
+            by: ByScene::once(),
         });
         let since = match opening.read(cx) {
             Opening {
@@ -252,6 +268,7 @@ impl Pop {
                     opening.open = open;
                     opening.since = Some(now);
                     opening.shut = None;
+                    opening.moved = None;
                 });
                 Some(now)
             }
@@ -261,19 +278,38 @@ impl Pop {
                 scale: scale_pop(cx),
                 opacity: 0.,
                 shown: false,
+                moved: None,
             };
         };
         let duration = if open { tokens::ENTER } else { tokens::EXIT };
         let elapsed = now.saturating_duration_since(since);
         let done = elapsed >= duration || (open && at_once);
+        let from = scale_pop(cx);
+        let moved = opening.read(cx).moved.clone();
+        if !done && opening.read(cx).by.moves() && !moved.as_ref().is_some_and(Popping::is_settled)
+        {
+            let moved = moved.unwrap_or_else(|| {
+                let by = opening.read(cx).by.clone();
+                let moved = Popping::new(open, since, from, off, by);
+                opening.update(cx, |opening, _| opening.moved = Some(moved.clone()));
+                moved
+            });
+            return Pop {
+                scale: 1.,
+                opacity: 1.,
+                shown: true,
+                moved: Some(moved),
+            };
+        }
         let eased = match done {
             true => 1.,
             false => tokens::EASE_OUT.sample(elapsed.as_secs_f32() / duration.as_secs_f32()),
         };
         // Shut, it is there for the frame that draws it so, and gone the next: a browser says an animation has ended in
         // the frame that ends it, and what hears it takes the overlay away after that. Drawn first long after, it is
-        // gone at once: nothing of it would show.
+        // gone at once: nothing of it would show. The scene has shown that frame itself, where it moved it.
         let shown = match done && !open {
+            true if moved.is_some_and(|moved| moved.is_over()) => false,
             true => {
                 let shut = opening.update(cx, |opening, _| *opening.shut.get_or_insert(now));
                 now <= shut && elapsed < duration + A_FRAME
@@ -288,12 +324,33 @@ impl Pop {
             }
         }
         let openness = if open { eased } else { 1. - eased };
-        let from = scale_pop(cx);
         Pop {
             scale: from + (1. - from) * openness,
             opacity: openness,
             shown,
+            moved: None,
         }
+    }
+
+    /// `child`, which fills where it is laid out, popping about `origin`, a share of its box. Its opacity is `child`'s own to
+    /// draw ([`Pop::opacity`]).
+    pub fn draw(&self, child: impl IntoElement, origin: Point<f32>) -> Popped {
+        Popped::new(child, self.moved.clone(), self.scale, origin)
+    }
+
+    /// `child`, which fades as it does and stays as large.
+    pub fn fade(&self, child: impl IntoElement) -> Popped {
+        let moved = self.moved.as_ref().map(Popping::fading);
+        Popped::new(child, moved, 1., point(0.5, 0.5))
+    }
+
+    /// What the scene moves what grows with it with, and what only fades with it.
+    pub fn moved_by(&self) -> (Option<LoopMotion>, Option<LoopMotion>) {
+        let moved = self.moved.as_ref();
+        (
+            moved.map(|moved| moved.motion().clone()),
+            moved.map(|moved| moved.fading().motion().clone()),
+        )
     }
 
     /// Gone where it is drawn shut and that has been heard ([`hearing_shut`]), as Radix's select has its list: its menus go
@@ -335,7 +392,11 @@ pub fn take_shut() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, rc::Rc, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use althar_tokens as tokens;
     use gpui_kit::{
@@ -455,13 +516,18 @@ mod tests {
     /// An overlay, open as `open` says, as it was last drawn.
     struct Overlay {
         open: Rc<Cell<bool>>,
-        pop: Rc<Cell<Option<Pop>>>,
+        pop: Rc<RefCell<Option<Pop>>>,
     }
 
     impl Render for Overlay {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            self.pop
-                .set(Some(Pop::sample("menu", self.open.get(), window, cx)));
+            let mut pop = Pop::sample("menu", self.open.get(), window, cx);
+            // Where the scene has it by now, where that moves it.
+            if let Some(motion) = pop.moved_by().0 {
+                let pose = motion.at(super::now(cx));
+                (pop.scale, pop.opacity) = (pose.scale.x, pose.opacity);
+            }
+            self.pop.replace(Some(pop));
             div()
         }
     }
@@ -469,12 +535,13 @@ mod tests {
     #[test]
     fn an_overlay_pops_open_and_shuts() {
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
-        let (open, pop) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(None)));
+        let open = Rc::new(Cell::new(true));
+        let pop: Rc<RefCell<Option<Pop>>> = Rc::default();
         let (_, cx) = app.add_window_view(|_, _| Overlay {
             open: open.clone(),
             pop: pop.clone(),
         });
-        let now = |pop: &Rc<Cell<Option<Pop>>>| pop.get().expect("drawn");
+        let now = |pop: &Rc<RefCell<Option<Pop>>>| pop.borrow().clone().expect("drawn");
 
         // It pops as it first shows: from --scale-pop and transparent, to its size.
         frame(cx);

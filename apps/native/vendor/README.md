@@ -1034,6 +1034,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     around it, what it reads or asks of the window, that it was notified, or that it moved. Beside them, how
     long each step took that isn't the elements' own: the scene put in order, what is kept carried over, the frame handed over.
     Written nowhere else.
+241. **What moves once is moved by the scene** (`gpui`). A menu, a popover or a dialog that opens or shuts, and a CSS animation that
+    runs once, asked for a frame each time, and each laid out and painted the part of the window it is on: 6 to 12 ms a frame. Now
+    `LoopMotion::once` and `Window::paint_moving` paint it once as it ends up, and the scene scales, moves and fades it before each
+    frame shows, as patch 43's loops are: as one, whatever in it is over another, for what is under it is kept and laid back by as
+    much as it is to be faded. `Window::prepaint_moving` has what is hit in it hit where it shows; a press in it has it drawn anew
+    from there on (`is_settled`), as what hears a press may ask where things were drawn. Its view is told as it is over, and
+    draws it as it rests. What can't be moved so (a path, a native view) is said, and fades alone until its view draws it anew.
+    `leaving` parts (patch 219) are faded so too with `by_scene`, and go from where the scene showed them (`moved_by`), under what
+    is over them from their first frame on.
 
 ### What the patches don't do yet
 

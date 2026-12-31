@@ -924,13 +924,13 @@ impl WindowView {
             Going::WorkspacesProblem(why) => self.set_workspaces(true, Some(why), cx),
             Going::Load => {
                 if let Some(end) = self.bar_end() {
-                    end.read(cx).open_load();
+                    end.update(cx, |end, cx| end.open_load(cx));
                 }
             }
             Going::PlaceDictation => self.place_dictation(cx),
             Going::Usage => {
                 if let Some(end) = self.bar_end() {
-                    end.read(cx).open_usage();
+                    end.update(cx, |end, cx| end.open_usage(cx));
                 }
             }
             Going::Report(about) => self.report(about, cx),
@@ -2151,8 +2151,8 @@ impl WindowView {
             && !modifiers.alt
             && self.starting().is_none()
         {
-            if let Some(end) = self.bar_end() {
-                end.read(cx).close_quick();
+            if let Some(end) = self.bar_end().cloned() {
+                end.update(cx, |end, cx| end.close_quick(cx));
             }
             self.going(Going::OpenSettings(None), cx);
             return true;
@@ -2164,8 +2164,8 @@ impl WindowView {
             && let Some(end) = self.bar_end().cloned()
         {
             match keystroke.key.as_str() {
-                "," => end.read(cx).toggle_quick(),
-                "u" => end.read(cx).toggle_usage(),
+                "," => end.update(cx, |end, cx| end.toggle_quick(cx)),
+                "u" => end.update(cx, |end, cx| end.toggle_usage(cx)),
                 _ => return self.bar_key(keystroke, cx),
             }
             return true;

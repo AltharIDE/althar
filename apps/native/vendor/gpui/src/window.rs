@@ -27,7 +27,9 @@ use crate::{
     Task, TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
     TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
     WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
-    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
+    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility,
+    looped::Carried,
+    point,
     prelude::*,
     px, rems,
     scene::{Fade, Ink},
@@ -866,6 +868,8 @@ pub struct Hitbox {
     pub behavior: HitboxBehavior,
     /// The paint scale the hitbox is drawn at: the pointer is mapped back through it.
     pub paint_scale: PaintScale,
+    /// What the scene moves it with ([`Window::prepaint_moving`]).
+    pub(crate) carried: Option<Rc<Carried>>,
 }
 
 /// Where a hitbox stands in its frame.
@@ -894,6 +898,23 @@ impl HitboxPlace {
 }
 
 impl Hitbox {
+    /// Whether it is at `position` in the window, where the scene shows it now.
+    fn is_at(&self, position: Point<Pixels>) -> bool {
+        let carried = (self.carried.as_ref()).map_or(position, |carried| carried.unmap(position));
+        self.is_drawn_at(carried)
+    }
+
+    /// Whether it is, where it rests.
+    fn is_drawn_at(&self, position: Point<Pixels>) -> bool {
+        let position = match self.paint_scale.is_identity() {
+            true => position,
+            false => self.paint_scale.unmap_point(position),
+        };
+        self.bounds
+            .intersect(&self.content_mask.bounds)
+            .contains(&position)
+    }
+
     /// Checks if the hitbox is currently hovered: whether the pointer is over it, a key pressed since
     /// or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this is typically
     /// what you want when determining whether to handle mouse events or paint hover styles.
@@ -1332,13 +1353,7 @@ impl Frame {
             if place.passes {
                 continue;
             }
-            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            let position = if hitbox.paint_scale.is_identity() {
-                position
-            } else {
-                hitbox.paint_scale.unmap_point(position)
-            };
-            if !bounds.contains(&position) {
+            if !hitbox.is_at(position) {
                 continue;
             }
             if wheel_alone && !place.scrolls {
@@ -1758,6 +1773,8 @@ pub struct Window {
     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
     painted_opacity: f32,
     pub(crate) paint_scale: PaintScale,
+    /// What the scene moves the hitboxes prepainted now with.
+    pub(crate) carried: Option<Rc<Carried>>,
     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
     paint_shift: Option<Point<Pixels>>,
@@ -3402,6 +3419,7 @@ impl Window {
             pointer_events: true,
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
+            carried: None,
             paint_shift: None,
             paint_on_pixel: false,
             sprite_rotation: TransformationMatrix::unit(),
@@ -4415,10 +4433,71 @@ impl Window {
         origin: Point<Pixels>,
         paint: impl FnOnce(&mut Self),
     ) -> bool {
+        let painted = self.painted_loop(motion, bounds, origin);
+        self.next_frame.scene.start_loop(painted);
+        self.paint_unmasked(paint);
+        self.next_frame.scene.end_loop()
+    }
+
+    /// Prepaints what [`Self::paint_moving`] is to paint, moved by `motion` about `origin`: what is hit in it is hit where the
+    /// window shows it. Of its pose, what it moves in shares of its box and turns isn't followed.
+    pub fn prepaint_moving<R>(
+        &mut self,
+        motion: &LoopMotion,
+        origin: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let origin = self.paint_scale.map_point(origin);
+        let around = self.carried.take();
+        self.carried = Some(Rc::new(Carried {
+            motion: motion.clone(),
+            origin,
+            around: around.clone(),
+        }));
+        let result = f(self);
+        self.carried = around;
+        result
+    }
+
+    /// Paints `paint`, what fills `bounds` as it ends up, and has the scene move it there once, as `motion` says
+    /// ([`LoopMotion::once`]) about `origin`, and fade it as one: no view is drawn again for it, but the one that paints it
+    /// once it is over. Pressed, it is that view's to draw anew where it is by then ([`LoopMotion::is_settled`]). False if the
+    /// scene can't move all of it, which then stands where it ends up, only faded, and is that view's to draw anew too.
+    pub fn paint_moving(
+        &mut self,
+        motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        paint: impl FnOnce(&mut Self),
+    ) -> bool {
+        motion.painted_by(self.current_view());
+        let painted = self.painted_loop(motion, bounds, origin);
+        // In what is turned, or drawn as a whole, nothing fades as one.
+        let takes = self.next_frame.scene.takes_opacity();
+        match takes {
+            true => self.next_frame.scene.start_moving(painted),
+            false => self.next_frame.scene.start_loop(painted),
+        }
+        self.paint_unmasked(paint);
+        match takes {
+            true => self.next_frame.scene.end_moving(),
+            false => {
+                self.next_frame.scene.end_loop();
+                false
+            }
+        }
+    }
+
+    fn painted_loop(
+        &self,
+        motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+    ) -> PaintedLoop {
         self.invalidator.debug_assert_paint();
         let scale_factor = self.scale_factor();
         let zoom = self.paint_scale.scale;
-        let painted = PaintedLoop {
+        PaintedLoop {
             motion: motion.clone(),
             bounds: Bounds::from_corners(
                 self.drawn_scale().map_point(bounds.origin),
@@ -4428,16 +4507,41 @@ impl Window {
             origin: self.drawn_scale().map_point(origin).scale(scale_factor),
             scale: scale_factor * zoom,
             mask: self.snapped_content_mask().bounds,
-        };
-        self.next_frame.scene.start_loop(painted);
-        // What clips it is where it was, and isn't moved with it: what it paints is clipped by what is in it alone.
+        }
+    }
+
+    /// Paints what the scene moves. What clips it is where it was, and isn't moved with it: what it paints is clipped by
+    /// what is in it alone.
+    fn paint_unmasked(&mut self, paint: impl FnOnce(&mut Self)) {
         const FAR: Pixels = px(100_000.);
         self.content_mask_stack.push(ContentMask {
             bounds: Bounds::new(point(-FAR, -FAR), size(FAR * 2., FAR * 2.)),
         });
         paint(self);
         self.content_mask_stack.pop();
-        self.next_frame.scene.end_loop()
+    }
+
+    /// What is pressed at `position` in something the scene moves once is drawn where it is now, and is its view's to draw
+    /// from then on: what hears a press reads where it was drawn. What is beside it, though it ends up there, is.
+    fn settle_moving(&mut self, position: Point<Pixels>, cx: &mut App) {
+        let mut settled = false;
+        let at = (self.rendered_frame.hitboxes.iter()).filter_map(|hitbox| {
+            let carried = hitbox.carried.as_ref()?;
+            (hitbox.is_at(position) || hitbox.is_drawn_at(position)).then(|| carried.clone())
+        });
+        for carried in at.collect::<SmallVec<[Rc<Carried>; 4]>>() {
+            for motion in carried.going() {
+                settled = true;
+                if let Some(view) = motion.settle() {
+                    cx.notify(view);
+                }
+            }
+        }
+        if settled {
+            self.draw_what_changed();
+            self.draw(cx).clear(cx);
+            self.needs_present.set(true);
+        }
     }
 
     pub(crate) fn advance_scene_animations(&mut self, _: &App) {
@@ -4452,6 +4556,16 @@ impl Window {
         let now = clock.now();
         self.rendered_frame.scene.advance_animations(now - *since);
         self.rendered_frame.scene.advance_loops(now);
+        let over: SmallVec<[_; 2]> = (self.rendered_frame.scene.moving_once())
+            .filter_map(|motion| motion.shows(now))
+            .collect();
+        for view in over {
+            // Shown where it ends: what comes after that is the next frame's.
+            self.on_next_frame(move |window, cx| match view {
+                Some(view) => cx.notify(view),
+                None => window.draw_what_changed(),
+            });
+        }
         now
     }
 
@@ -4464,6 +4578,8 @@ impl Window {
         let callbacks = self.next_frame_callbacks.take();
         let count = callbacks.len();
         self.call_for_next_frame(callbacks, cx);
+        // It is shown with what the scene moves where that is by then.
+        self.advance_scene_animations(cx);
         count
     }
 
@@ -4655,6 +4771,15 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_paths(&self) -> usize {
         self.rendered_frame.scene.paths.len()
+    }
+
+    /// How opaque each copy of what is under something that fades as one is laid back over it, in the most recently rendered
+    /// frame's scene.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn laid_back(&self) -> Vec<f32> {
+        (self.rendered_frame.scene.strips.iter())
+            .map(|strip| strip.opacity)
+            .collect()
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
@@ -6155,7 +6280,7 @@ impl Window {
         let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
         for deferred_draw_ix in traversal_order {
             let deferred_draw = &mut deferred_draws[deferred_draw_ix];
-            if painted_to.is_some_and(|painted| painted < deferred_draw.priority) {
+            if painted_to.is_none_or(|painted| painted < deferred_draw.priority) {
                 self.paint_left_behind(Some(deferred_draw.priority), cx);
             }
             painted_to = Some(deferred_draw.priority);
@@ -7063,7 +7188,7 @@ impl Window {
         // It fades as one where the scene can have it so; else, and where none of it shows, each thing in it does.
         let grouped = (opacity > 0. && opacity != 1.)
             && self.invalidator.is_painting()
-            && self.next_frame.scene.takes_groups();
+            && self.next_frame.scene.takes_opacity();
         let result = if grouped {
             self.next_frame
                 .scene
@@ -8742,6 +8867,7 @@ impl Window {
             content_mask,
             behavior,
             paint_scale: self.paint_scale,
+            carried: self.carried.clone(),
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         self.next_frame.hitbox_places.push(HitboxPlace {
@@ -9162,6 +9288,12 @@ impl Window {
             | PlatformInput::MouseExited(_)
             | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
             _ => self.settle(cx),
+        }
+        match &event {
+            PlatformInput::MouseDown(down) => self.settle_moving(down.position, cx),
+            PlatformInput::MouseUp(up) => self.settle_moving(up.position, cx),
+            PlatformInput::Touch(touch) => self.settle_moving(touch.position, cx),
+            _ => {}
         }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {

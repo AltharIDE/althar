@@ -1,0 +1,1356 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 00:18:56 +0000
+Subject: [PATCH] What moves once is moved by the scene
+
+A menu or a dialog that opens laid out and painted the page it is on for each of its frames. A motion that ends
+(`LoopMotion::once`) is painted once now and moved by the scene as what loops is, fading as one whatever in it is over
+another; its view is drawn again as it is over. What is hit in it is hit where it shows, and pressed on its way it is drawn
+anew from there. A part that leaves a copy of itself has the scene fade that too, where its maker says so.
+---
+ gpui/src/kept.rs    |   7 +
+ gpui/src/leaving.rs | 134 ++++++++++++--
+ gpui/src/looped.rs  | 420 ++++++++++++++++++++++++++++++++++++++++++--
+ gpui/src/scene.rs   | 111 ++++++++++--
+ gpui/src/window.rs  | 162 +++++++++++++++--
+ 5 files changed, 775 insertions(+), 59 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 6a1dbcb..742919c 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -21,6 +21,7 @@ use crate::{
+     IntoElement, LayoutId, PaintScale, Pixels, Point, Render, ScaledPixels, Task, TextStyle,
+     TextStyleRefinement, Window,
+     key_dispatch::{DispatchNodeId, ReusedSubtree},
++    looped::Carried,
+     px,
+     scene::Rounding,
+     window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
+@@ -344,6 +345,8 @@ struct Place {
+     text_style: TextStyle,
+     rem_size: Pixels,
+     paint_scale: PaintScale,
++    /// What moves its hitboxes.
++    carried: Option<Rc<Carried>>,
+     opacity: (f32, f32),
+     /// Whether it hears the pointer ([`Window::with_pointer_events`]).
+     pointer_events: bool,
+@@ -626,6 +629,7 @@ impl Place {
+             text_style: window.text_style(),
+             rem_size: window.rem_size(),
+             paint_scale: window.paint_scale(),
++            carried: window.carried.clone(),
+             opacity: window.opacities(),
+             pointer_events: window.pointer_events,
+         }
+@@ -1694,6 +1698,7 @@ impl Window {
+             masks: mem::replace(&mut self.content_mask_stack, vec![place.content_mask]),
+             rounded: mem::replace(&mut self.rounded_mask, place.rounded_mask),
+             scale: mem::replace(&mut self.paint_scale, place.paint_scale),
++            carried: mem::replace(&mut self.carried, place.carried.clone()),
+             opacity: self.set_opacities(place.opacity),
+             pointer_events: mem::replace(&mut self.pointer_events, place.pointer_events),
+         }
+@@ -1705,6 +1710,7 @@ impl Window {
+         (self.cut, self.next_frame.scene.cut) = before.cut;
+         self.rounded_mask = before.rounded;
+         self.paint_scale = before.scale;
++        self.carried = before.carried;
+         self.set_opacities(before.opacity);
+         self.pointer_events = before.pointer_events;
+     }
+@@ -2095,6 +2101,7 @@ struct PlaceBefore {
+     cut: (Option<ContentMask<Pixels>>, Option<Bounds<ScaledPixels>>),
+     rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+     scale: PaintScale,
++    carried: Option<Rc<Carried>>,
+     opacity: (f32, f32),
+     pointer_events: bool,
+ }
+diff --git a/gpui/src/leaving.rs b/gpui/src/leaving.rs
+index 6f399f3..51dca34 100644
+--- a/gpui/src/leaving.rs
++++ b/gpui/src/leaving.rs
+@@ -12,8 +12,8 @@
+ 
+ use crate::{
+     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+-    LayoutId, Pixels, Point, RenderImageParams, ScaledPixels, TransformationMatrix, Window,
+-    scene::Scene, size,
++    LayoutId, LoopMotion, LoopPose, PaintedLoop, Pixels, Point, RenderImageParams, ScaledPixels,
++    TransformationMatrix, Window, scene::Scene, size,
+ };
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+@@ -35,6 +35,12 @@ pub struct Leaves {
+     pub part: &'static str,
+     /// How opaque and how large it is painted now: it goes from there.
+     pub shows: (f32, f32),
++    /// What moves it, as it is painted, to that ([`Window::paint_moving`]), where something does: it goes from where the
++    /// window last showed it.
++    pub moved_by: Option<LoopMotion>,
++    /// Whether the scene fades it as it goes, where it can, and nothing is drawn for that ([`Window::left_behind`] then
++    /// says how it showed as the window was last drawn).
++    pub by_scene: bool,
+     /// How large it is by its end, about its middle.
+     pub shrinks_to: f32,
+     /// The priority it is drawn over the window at ([`crate::Deferred::with_priority`]): what is over that stays over it.
+@@ -83,6 +89,26 @@ struct Going {
+     since: Instant,
+     /// Whether the frame being painted has it.
+     painted: bool,
++    /// What the scene fades it by: none where it is drawn anew for each frame.
++    motion: Option<LoopMotion>,
++}
++
++impl Going {
++    /// How opaque and how large it is, of how it was painted, once so much of its time has passed.
++    fn at(how: &Leaves, from: (f32, f32), passed: f32) -> (f32, f32) {
++        let gone = (how.eases)(passed).clamp(0., 1.);
++        let (opacity, scale) = from;
++        (
++            opacity * (1. - gone),
++            scale + (how.shrinks_to - scale) * gone,
++        )
++    }
++
++    /// That, of what is painted already as it showed then.
++    fn of_painted(how: &Leaves, (opacity, scale): (f32, f32)) -> (f32, f32) {
++        let of = |now: f32, painted: f32| if painted > 0. { now / painted } else { 1. };
++        (of(opacity, how.shows.0).min(1.), of(scale, how.shows.1))
++    }
+ }
+ 
+ /// The window's parts that leave copies, by when they came, and the copies still fading.
+@@ -272,13 +298,33 @@ impl Window {
+                 },
+                 _ => (mark.how.shows, true),
+             };
++            let from = match &mark.how.moved_by {
++                Some(motion) => {
++                    let (pose, (opacity, scale)) = (motion.shown(), mark.how.shows);
++                    (opacity * pose.opacity, scale * pose.scale.x)
++                }
++                None => from,
++            };
+             if !replaced && seen {
++                let motion = mark.how.by_scene.then(|| {
++                    let how = mark.how.clone();
++                    LoopMotion::once(how.lasts, now, move |passed| {
++                        let at = Going::at(&how, from, passed);
++                        let (opacity, scale) = Going::of_painted(&how, at);
++                        LoopPose {
++                            opacity,
++                            scale: Point::new(scale, scale),
++                            ..LoopPose::default()
++                        }
++                    })
++                });
+                 going.push(Going {
+                     from,
+                     mark: mark.clone(),
+                     still: was.still(range.clone()),
+                     since: now,
+                     painted: false,
++                    motion,
+                 });
+             }
+             left.push(mark.of);
+@@ -298,19 +344,29 @@ impl Window {
+             one.painted = true;
+             let how = &one.mark.how;
+             let passed = now.saturating_duration_since(one.since);
+-            let gone = (how.eases)(passed.as_secs_f32() / how.lasts.as_secs_f32()).clamp(0., 1.);
+-            let (opacity, scale) = one.from;
+-            let opacity = opacity * (1. - gone);
+-            let scale = scale + (how.shrinks_to - scale) * gone;
+-            // It is painted already as it showed then.
+-            let of = |now: f32, painted: f32| if painted > 0. { now / painted } else { 1. };
+-            let as_painted = of(opacity, how.shows.0).min(1.);
+-            let middle = one.mark.bounds.center().scale(scale_factor);
+-            self.next_frame.scene.paint_still(
+-                &one.still,
+-                as_painted,
+-                about(middle, of(scale, how.shows.1)),
+-            );
++            let passed = passed.as_secs_f32() / how.lasts.as_secs_f32();
++            let (opacity, scale) = Going::at(how, one.from, passed);
++            let bounds = one.mark.bounds.scale(scale_factor);
++            let middle = bounds.center();
++            if let Some(motion) = &one.motion {
++                let window = self.viewport_size.scale(scale_factor);
++                let painted = PaintedLoop {
++                    motion: motion.clone(),
++                    bounds,
++                    origin: middle,
++                    scale: scale_factor,
++                    mask: Bounds::new(Point::default(), window),
++                };
++                // What the scene can't move is drawn anew from the next frame on.
++                if !self.next_frame.scene.move_still(&one.still, painted) {
++                    one.motion = None;
++                }
++            } else {
++                let (opacity, scale) = Going::of_painted(how, (opacity, scale));
++                self.next_frame
++                    .scene
++                    .paint_still(&one.still, opacity, about(middle, scale));
++            }
+             self.next_frame
+                 .painted_images
+                 .extend_from_slice(&one.mark.images);
+@@ -326,7 +382,7 @@ impl Window {
+ 
+     /// Has another frame drawn while a copy is left, of what the last one drew.
+     pub(crate) fn go_on_leaving(&mut self) {
+-        if !self.departures.going.is_empty() {
++        if self.departures.going.iter().any(|one| one.motion.is_none()) {
+             self.on_next_frame(|window, _| window.draw_what_changed());
+         }
+     }
+@@ -362,12 +418,18 @@ mod tests {
+         modals_drawn: Rc<Cell<usize>>,
+     }
+ 
++    thread_local! {
++        static BY_SCENE: Cell<bool> = const { Cell::new(false) };
++    }
++
+     fn how() -> Leaves {
+         Leaves {
+             lasts: LASTS,
+             eases: |passed| passed,
+             part: "box",
+             shows: (1., 1.),
++            moved_by: None,
++            by_scene: BY_SCENE.get(),
+             shrinks_to: 0.5,
+             priority: MODAL,
+             about: Rc::new(()),
+@@ -502,6 +564,46 @@ mod tests {
+         assert_eq!(cx.update(|window, _| window.left_behind().len()), 0);
+     }
+ 
++    /// Faded by the scene, it goes as it does drawn anew for each frame, and the window is drawn for its end alone.
++    #[gpui::test]
++    fn the_scene_fades_what_goes(cx: &mut TestAppContext) {
++        let (asked, cx) = page(&[0xff0000], cx);
++        ask(&asked, &[0x0000ff], cx);
++        BY_SCENE.set(true);
++        ask(&asked, &[], cx);
++        ask(&asked, &[0xff0000], cx);
++        after(Duration::from_millis(16), cx);
++        ask(&asked, &[], cx);
++        let shows = |cx: &mut VisualTestContext| {
++            cx.update(|window, cx| {
++                window.simulate_next_frame(cx);
++                let drew = window.invalidator.is_dirty();
++                if drew {
++                    window.draw(cx).clear(cx);
++                }
++                window.advance_scene(cx);
++                drew
++            })
++        };
++        assert!(!shows(cx));
++        for eighths in 1..8 {
++            cx.executor().advance_clock(LASTS / 8);
++            assert!(!shows(cx), "drawn {eighths} eighths on");
++            let drawn = boxes(cx);
++            let left = 1. - eighths as f32 / 8.;
++            let (of, opacity, wide) = drawn[1];
++            assert_eq!((of, drawn.len()), (0xff0000, 3), "{drawn:?}");
++            assert!((opacity - left).abs() < 0.01, "{drawn:?}");
++            assert!((wide - 50. - 50. * left).abs() < 0.5, "{drawn:?}");
++        }
++        cx.executor().advance_clock(LASTS / 8);
++        // Shown gone, and then let go of.
++        assert!(!shows(cx) && shows(cx) && !shows(cx));
++        assert!(cx.update(|window, _| window.departures.going.is_empty()));
++        assert_eq!(boxes(cx).len(), 2);
++        BY_SCENE.set(false);
++    }
++
+     /// Neither what is under it nor its place is drawn for it, and it isn't drawn for ever.
+     #[gpui::test]
+     fn a_frame_it_fades_in_draws_nothing_else_anew(cx: &mut TestAppContext) {
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index 1180e8d..d9eb48c 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -8,15 +8,24 @@
+ //! A loop may be in another, and a fade between them ([`Window::with_paint_fade`](crate::Window::with_paint_fade)): a
+ //! light passing over words is their copy, seen through a window that moves while the copy moves back as far. What a scene
+ //! can't pose (a path, a surface, a native view, a box turned) is said, and stays as it rests: its caller then draws it anew itself.
+-
+-use std::{fmt, rc::Rc, time::Duration};
++//!
++//! What moves once and rests ([`LoopMotion::once`]), a menu that opens, is moved so too
++//! ([`Window::paint_moving`](crate::Window::paint_moving)): it fades as one, whatever in it is over another, and what is
++//! pressed in it is pressed where it is by then. As it ends the view that painted it is drawn again, for what comes after.
++
++use std::{
++    cell::{Cell, OnceCell},
++    fmt,
++    rc::Rc,
++    time::Duration,
++};
+ 
+ use smallvec::SmallVec;
+ 
+ use gpui_scheduler::Instant;
+ 
+ use crate::{
+-    Bounds, Point, Primitive, Radians, RoundedClip, Rounding, ScaledPixels, Size,
++    Bounds, EntityId, Pixels, Point, Primitive, Radians, RoundedClip, Rounding, ScaledPixels, Size,
+     TransformationMatrix, point,
+ };
+ 
+@@ -58,27 +67,136 @@ struct Motion {
+     pose: Box<dyn Fn(f32) -> LoopPose>,
+     /// Its pose at each of a round's [`STEPS`], what it covers read from them.
+     poses: Vec<LoopPose>,
++    /// Those of them what it covers is read from.
++    reaches: Vec<LoopPose>,
++    /// Of one that moves once and rests.
++    once: Option<Once>,
+     /// Whether nothing of it shows while it rests.
+     hidden: bool,
+ }
+ 
++/// How far one that moves once has come.
++struct Once {
++    /// Where the window last showed it.
++    shown: Cell<LoopPose>,
++    /// Whether it is drawn anew from now on, for something was pressed in it.
++    settled: Cell<bool>,
++    /// The view that painted it, and whether that was told that it has ended.
++    view: OnceCell<EntityId>,
++    told: Cell<bool>,
++}
++
++/// Those of `poses` that what is moved so reaches no further than: the two ends of its way, where it is only scaled.
++fn reaches(poses: &[LoopPose]) -> Vec<LoopPose> {
++    let still = point(0., 0.);
++    if (poses.iter()).any(|pose| pose.shift != still || pose.share != still || pose.turn.0 != 0.) {
++        return poses.to_vec();
++    }
++    let end = |of: fn(f32, f32) -> f32| {
++        let scales = poses.iter().map(|pose| pose.scale);
++        let scale = scales.reduce(|one, other| point(of(one.x, other.x), of(one.y, other.y)));
++        LoopPose {
++            scale: scale.unwrap_or(point(1., 1.)),
++            ..LoopPose::default()
++        }
++    };
++    vec![end(f32::min), end(f32::max)]
++}
++
+ /// A round's poses kept: where it is still and what it covers are read from them.
+ const STEPS: usize = 64;
+ 
+ impl LoopMotion {
+     /// `pose` gives it at each share of a round, from 0 to 1, a round taking `round` from `since`.
+     pub fn new(round: Duration, since: Instant, pose: impl Fn(f32) -> LoopPose + 'static) -> Self {
+-        let poses = (0..=STEPS).map(|step| pose(step as f32 / STEPS as f32));
++        let poses: Vec<_> = (0..=STEPS)
++            .map(|step| pose(step as f32 / STEPS as f32))
++            .collect();
+         Self(Rc::new(Motion {
+             round: round.max(Duration::from_millis(1)),
+             since,
+             every: Duration::ZERO,
+-            poses: poses.collect(),
++            reaches: reaches(&poses),
++            poses,
+             pose: Box::new(pose),
++            once: None,
+             hidden: false,
+         }))
+     }
+ 
++    /// What moves once, over `length` from `since`, and rests where that ends: `pose` gives it at each share of it, from 0
++    /// to 1. For [`Window::paint_moving`](crate::Window::paint_moving).
++    pub fn once(
++        length: Duration,
++        since: Instant,
++        pose: impl Fn(f32) -> LoopPose + 'static,
++    ) -> Self {
++        let once = Once {
++            shown: Cell::new(pose(0.)),
++            settled: Cell::default(),
++            view: OnceCell::new(),
++            told: Cell::default(),
++        };
++        let motion = Rc::try_unwrap(Self::new(length, since, pose).0)
++            .unwrap_or_else(|_| unreachable!("not shared yet"));
++        Self(Rc::new(Motion {
++            once: Some(once),
++            ..motion
++        }))
++    }
++
++    /// Whether what moves once is where it ends by `now`.
++    pub fn is_over(&self, now: Instant) -> bool {
++        self.0.once.is_some() && now.saturating_duration_since(self.0.since) >= self.0.round
++    }
++
++    /// Whether whoever paints what moves once is to draw it anew for each frame from now on: something was pressed in it.
++    pub fn is_settled(&self) -> bool {
++        self.0.once.as_ref().is_some_and(|once| once.settled.get())
++    }
++
++    /// Whether the window has shown what moves once where it ends.
++    pub fn has_ended(&self) -> bool {
++        self.0.once.as_ref().is_some_and(|once| once.told.get())
++    }
++
++    /// Where the window last showed what moves once.
++    pub fn shown(&self) -> LoopPose {
++        (self.0.once.as_ref()).map_or(LoopPose::default(), |once| once.shown.get())
++    }
++
++    /// Whether it is one that moves once ([`Self::once`]).
++    pub fn is_once(&self) -> bool {
++        self.0.once.is_some()
++    }
++
++    /// Whether the scene moves what moves once still.
++    pub(crate) fn goes(&self) -> bool {
++        (self.0.once.as_ref()).is_some_and(|once| !once.told.get() && !once.settled.get())
++    }
++
++    /// `view` painted it, and is told once it is over.
++    pub(crate) fn painted_by(&self, view: EntityId) {
++        if let Some(once) = &self.0.once {
++            let _ = once.view.set(view);
++        }
++    }
++
++    /// The view that paints it is to do so anew from now on.
++    pub(crate) fn settle(&self) -> Option<EntityId> {
++        let once = self.0.once.as_ref()?;
++        (!once.settled.replace(true))
++            .then(|| once.view.get().copied())
++            .flatten()
++    }
++
++    /// The window shows it at `now`: the first time it is over, the view to tell, which what no view paints has none of.
++    pub(crate) fn shows(&self, now: Instant) -> Option<Option<EntityId>> {
++        let once = self.0.once.as_ref()?;
++        once.shown.set(self.at(now));
++        (self.is_over(now) && !once.told.replace(true)).then(|| once.view.get().copied())
++    }
++
+     /// Nothing of it shows as it rests, where the scene has yet to move it or can't: one of several that show in turn,
+     /// but the first.
+     pub fn hidden_at_rest(self) -> Self {
+@@ -96,7 +214,11 @@ impl LoopMotion {
+     }
+ 
+     fn progress(&self, now: Instant) -> f32 {
+-        let ran = now.saturating_duration_since(self.0.since).as_nanos() % self.0.round.as_nanos();
++        let ran = now.saturating_duration_since(self.0.since).as_nanos();
++        let ran = match self.0.once {
++            Some(_) => ran.min(self.0.round.as_nanos()),
++            None => ran % self.0.round.as_nanos(),
++        };
+         (ran as f64 / self.0.round.as_nanos() as f64) as f32
+     }
+ 
+@@ -105,8 +227,14 @@ impl LoopMotion {
+         (self.0.pose)(self.progress(now))
+     }
+ 
+-    /// How long it needs no frame from `now`: to the end of a stretch it is still for, or what [`Self::every`] says.
+-    pub(crate) fn rests(&self, now: Instant) -> Duration {
++    /// How long it needs no frame from `now`: to the end of a stretch it is still for, or what [`Self::every`] says. None
++    /// ever, for one that is over.
++    pub(crate) fn rests(&self, now: Instant) -> Option<Duration> {
++        if let Some(once) = &self.0.once {
++            // Still until it starts.
++            let starts = self.0.since.saturating_duration_since(now);
++            return (!once.told.get()).then_some(self.0.every.max(starts));
++        }
+         let progress = self.progress(now);
+         let step = (progress * STEPS as f32) as usize;
+         let still = |pose: &&LoopPose| **pose == self.0.poses[step.min(STEPS)];
+@@ -118,12 +246,10 @@ impl LoopMotion {
+         // Moving within the step it is in: it is still only once the pose there is the step's.
+         let moving = same == 0 || (self.0.pose)(progress) != self.0.poses[step.min(STEPS)];
+         if moving {
+-            return self.0.every;
++            return Some(self.0.every);
+         }
+-        self.0
+-            .round
+-            .mul_f32((end - progress).max(0.))
+-            .max(self.0.every)
++        let still = self.0.round.mul_f32((end - progress).max(0.));
++        Some(still.max(self.0.every))
+     }
+ 
+     pub(crate) fn turns(&self) -> bool {
+@@ -145,6 +271,39 @@ impl PartialEq for LoopMotion {
+     }
+ }
+ 
++/// What moves the hitboxes that are prepainted now ([`Window::prepaint_moving`](crate::Window::prepaint_moving)).
++#[derive(Clone, Debug, PartialEq)]
++pub(crate) struct Carried {
++    pub(crate) motion: LoopMotion,
++    /// What it is scaled about, in the window.
++    pub(crate) origin: Point<Pixels>,
++    /// What moves that.
++    pub(crate) around: Option<Rc<Carried>>,
++}
++
++impl Carried {
++    /// The point that is shown at `at`.
++    pub(crate) fn unmap(&self, at: Point<Pixels>) -> Point<Pixels> {
++        let at = (self.around.as_ref()).map_or(at, |around| around.unmap(at));
++        let pose = self.motion.shown();
++        let back = |at: Pixels, origin: Pixels, shift: f32, scale: f32| match scale {
++            0. => at,
++            scale => origin + (at - Pixels(shift) - origin) * (1. / scale),
++        };
++        point(
++            back(at.x, self.origin.x, pose.shift.x, pose.scale.x),
++            back(at.y, self.origin.y, pose.shift.y, pose.scale.y),
++        )
++    }
++
++    /// Each that moves it still, the innermost first.
++    pub(crate) fn going(&self) -> impl Iterator<Item = &LoopMotion> {
++        std::iter::successors(Some(self), |one| one.around.as_deref())
++            .map(|one| &one.motion)
++            .filter(|motion| motion.goes())
++    }
++}
++
+ /// A loop as it was painted: its box and what clips it, in device pixels.
+ #[derive(Clone, Debug)]
+ pub(crate) struct PaintedLoop {
+@@ -168,6 +327,8 @@ pub(crate) struct SceneLoop {
+     pub(crate) moves: bool,
+     /// How many primitives are in it.
+     pub(crate) painted: usize,
++    /// Whether the group it is in fades it, as one ([`Scene::start_moving`](crate::Scene::start_moving)).
++    pub(crate) as_one: bool,
+ }
+ 
+ /// What a loop painted, as it rests, and where it is among the scene's own of its kind.
+@@ -201,7 +362,11 @@ pub(crate) struct Placed {
+ 
+ impl SceneLoop {
+     pub(crate) fn at(&self, now: Instant) -> Placed {
+-        self.place.placed(&self.motion.at(now))
++        let mut pose = self.motion.at(now);
++        if self.as_one && pose.opacity > 0. {
++            pose.opacity = 1.;
++        }
++        self.place.placed(&pose)
+     }
+ 
+     /// Whether the scene can move it.
+@@ -274,7 +439,7 @@ pub(crate) fn covered(
+         if depth <= down_to || bounds.is_empty() {
+             break;
+         }
+-        let mut poses = one.motion.0.poses.iter().map(|pose| {
++        let mut poses = one.motion.0.reaches.iter().map(|pose| {
+             let placed = one.place.placed(pose);
+             placed.matrix.transform_bounds(bounds)
+         });
+@@ -578,6 +743,231 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// A panel that opens over a page, by the scene or drawn anew for each frame: what it is on, a box in it that is over it,
++    /// and what is pressed. `path`: with something in it the scene can't move.
++    struct Opens {
++        motion: LoopMotion,
++        by_scene: bool,
++        path: bool,
++        drawn: usize,
++        pressed: Rc<std::cell::RefCell<Vec<Point<Pixels>>>>,
++    }
++
++    const LASTS: Duration = Duration::from_millis(200);
++
++    fn grows(at: f32) -> LoopPose {
++        LoopPose {
++            scale: point(0.5 + at / 2., 0.5 + at / 2.),
++            opacity: at,
++            ..LoopPose::default()
++        }
++    }
++
++    impl Render for Opens {
++        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++            self.drawn += 1;
++            let now = cx.background_executor().now();
++            let by_scene = self.by_scene && !self.motion.is_settled() && !self.motion.is_over(now);
++            if !by_scene && !self.motion.is_over(now) {
++                window.request_animation_frame();
++            }
++            let (motion, path, pressed) = (self.motion.clone(), self.path, self.pressed.clone());
++            let before = motion.clone();
++            let panel = canvas(
++                move |bounds, window, _| {
++                    let hit = |window: &mut Window| {
++                        window.insert_hitbox(bounds, crate::HitboxBehavior::Normal)
++                    };
++                    let origin = bounds.origin;
++                    match by_scene {
++                        true => window.prepaint_moving(&before, origin, hit),
++                        false => window.with_paint_scale(before.at(now).scale.x, origin, hit),
++                    }
++                },
++                move |bounds, hitbox, window, _| {
++                    let origin = bounds.origin;
++                    let paint = |window: &mut Window| {
++                        window.paint_quad(fill(bounds, rgb(0xff0000)));
++                        let inner =
++                            Bounds::new(origin + point(px(10.), px(10.)), size(px(40.), px(20.)));
++                        window.paint_quad(fill(inner, rgb(0x0000ff)));
++                        if path {
++                            let mut path = crate::PathBuilder::fill();
++                            path.move_to(bounds.origin);
++                            path.line_to(bounds.top_right());
++                            path.line_to(bounds.bottom_right());
++                            window.paint_path(path.build().unwrap(), rgb(0x00ff00));
++                        }
++                    };
++                    if by_scene {
++                        window.paint_moving(&motion, bounds, origin, paint);
++                    } else {
++                        let pose = motion.at(now);
++                        window.with_paint_scale(pose.scale.x, origin, |window| {
++                            window.with_element_opacity(Some(pose.opacity), paint)
++                        });
++                    }
++                    window.on_mouse_event(
++                        move |event: &crate::MouseDownEvent, phase, window, _| {
++                            if phase == crate::DispatchPhase::Bubble && hitbox.is_hovered(window) {
++                                pressed.borrow_mut().push(event.position);
++                            }
++                        },
++                    );
++                },
++            );
++            div()
++                .size_full()
++                .bg(rgb(0xffffff))
++                .child(div().w(px(30.)).h(px(200.)).absolute().bg(rgb(0x00ffff)))
++                .child(panel.absolute().top_0().left_0().w(px(100.)).h(px(100.)))
++        }
++    }
++
++    fn opens(by_scene: bool, path: bool, cx: &mut TestAppContext) -> crate::WindowHandle<Opens> {
++        let motion = LoopMotion::once(LASTS, cx.executor().now(), grows);
++        let window = cx.add_window(|_, _| Opens {
++            motion,
++            by_scene,
++            path,
++            drawn: 0,
++            pressed: Rc::default(),
++        });
++        cx.run_until_parked();
++        window
++    }
++
++    /// Each colour's boxes as they show, taken together, for drawn anew one between pixels is drawn in parts; and how opaque
++    /// what is under the panel is laid back over it.
++    fn shown(window: crate::WindowHandle<Opens>, cx: &mut TestAppContext) -> Vec<[f32; 5]> {
++        let update = |_: &mut Opens, window: &mut Window, cx: &mut Context<Opens>| {
++            window.advance_scene(cx);
++            let scene = &window.rendered_frame.scene;
++            let mut all: Vec<(Hsla, Bounds<ScaledPixels>)> = Vec::new();
++            for quad in &scene.quads {
++                let ink = quad.background.as_solid().unwrap_or_default();
++                let at = quad.bounds.intersect(&quad.content_mask.bounds);
++                match all.iter_mut().find(|(of, _)| *of == ink) {
++                    Some((_, whole)) => *whole = whole.union(&at),
++                    None => all.push((ink, at)),
++                }
++            }
++            // Drawn at nothing, a panel isn't there at all.
++            let boxes = all.into_iter().filter(|(ink, _)| ink.a > 0.);
++            let boxes = boxes
++                .map(|(ink, at)| [at.left().0, at.top().0, at.right().0, at.bottom().0, ink.a]);
++            let strips = scene.strips.iter();
++            boxes
++                .chain(strips.map(|strip| [0., 0., 0., 0., strip.opacity]))
++                .collect()
++        };
++        window.update(cx, update).unwrap()
++    }
++
++    fn frame(window: crate::WindowHandle<Opens>, cx: &mut TestAppContext) {
++        window
++            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
++            .unwrap();
++        cx.run_until_parked();
++    }
++
++    /// Drawn once, it shows what drawing it anew does, in each frame of its way, and is drawn again only as that is over.
++    #[crate::test]
++    fn what_moves_once_shows_what_drawing_it_anew_does(cx: &mut TestAppContext) {
++        let all = [true, false].map(|by_scene| {
++            let window = opens(by_scene, false, cx);
++            let before = window.update(cx, |opens, _, _| opens.drawn).unwrap();
++            let frames: Vec<_> = (0..20)
++                .map(|_| {
++                    cx.executor().advance_clock(Duration::from_millis(9));
++                    frame(window, cx);
++                    shown(window, cx)
++                })
++                .collect();
++            let drawn = window.update(cx, |opens, _, _| opens.drawn).unwrap() - before;
++            assert_eq!(drawn, if by_scene { 0 } else { 20 });
++            // Shown where it ends, it is drawn once more, and then nothing is.
++            for _ in 0..5 {
++                cx.executor().advance_clock(Duration::from_millis(9));
++                frame(window, cx);
++                shown(window, cx);
++            }
++            let after = window.update(cx, |opens, window, cx| {
++                assert_eq!(window.advance_scene(cx), None);
++                opens.drawn - before - drawn
++            });
++            assert!(!by_scene || after.unwrap() == 1);
++            assert!(
++                window
++                    .update(cx, |_, window, _| window
++                        .rendered_frame
++                        .scene
++                        .strips
++                        .is_empty())
++                    .unwrap()
++            );
++            frames
++        });
++        let [moved, anew] = all;
++        for (at, (moved, anew)) in moved.iter().zip(&anew).enumerate() {
++            assert_eq!(moved.len(), anew.len(), "frame {at}: {moved:?}\n{anew:?}");
++            for (moved, anew) in moved.iter().zip(anew) {
++                let apart = |side: usize| (moved[side] - anew[side]).abs();
++                // A box drawn anew says the whole pixels it comes to.
++                let same = (0..4).all(|side| apart(side) <= 1.) && apart(4) < 0.01;
++                assert!(same, "frame {at}: {moved:?}\n{anew:?}");
++            }
++        }
++    }
++
++    /// Pressed on its way, it is where it shows that counts, and it goes on from there drawn anew.
++    #[crate::test]
++    fn what_moves_once_is_pressed_where_it_shows(cx: &mut TestAppContext) {
++        use crate::AppContext as _;
++        let press = |window: crate::WindowHandle<Opens>, at: f32, cx: &mut TestAppContext| {
++            let down = crate::MouseDownEvent {
++                button: crate::MouseButton::Left,
++                position: point(px(at), px(at)),
++                click_count: 1,
++                ..Default::default()
++            };
++            let sent = cx.update_window(window.into(), |_, window, cx| {
++                window.dispatch_event(crate::PlatformInput::MouseDown(down), cx);
++            });
++            sent.unwrap();
++            let read = |opens: &mut Opens, _: &mut Window, _: &mut Context<Opens>| {
++                (opens.pressed.borrow().len(), opens.motion.is_settled())
++            };
++            window.update(cx, read).unwrap()
++        };
++        // Half way it is 75 px wide.
++        for (at, hit, settled) in [(70., 1, true), (80., 0, true), (120., 0, false)] {
++            let window = opens(true, false, cx);
++            cx.executor().advance_clock(LASTS / 2);
++            frame(window, cx);
++            shown(window, cx);
++            assert_eq!(press(window, at, cx), (hit, settled), "pressed at {at}");
++            let before = shown(window, cx);
++            assert!(before.iter().any(|quad| quad[2] == 150.), "{before:?}");
++        }
++        // Over, nothing has to be settled.
++        let window = opens(true, false, cx);
++        cx.executor().advance_clock(LASTS);
++        frame(window, cx);
++        shown(window, cx);
++        assert_eq!(press(window, 95., cx), (1, false));
++    }
++
++    /// What the scene can't move is said to be, and doesn't show whole as it starts.
++    #[crate::test]
++    fn what_cant_be_moved_once_is_only_faded(cx: &mut TestAppContext) {
++        let window = opens(true, true, cx);
++        let strips: Vec<_> = (shown(window, cx).into_iter())
++            .filter(|quad| quad[2] == 0.)
++            .collect();
++        assert_eq!(strips, [[0., 0., 0., 0., 1.]]);
++    }
++
+     #[test]
+     fn a_turned_pose_turns_about_its_origin() {
+         let painted = PaintedLoop {
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 4fea7fe..ab311a8 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -11,7 +11,7 @@ use crate::{
+     Size, TimedTransformation,
+     bounds_tree::BoundsTree,
+     leaving::LeavingMark,
+-    looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
++    looped::{Cut, LoopMotion, Looped, PaintedLoop, SceneLoop, covered, posed},
+     point, size,
+ };
+ use gpui_scheduler::Instant;
+@@ -120,6 +120,8 @@ pub struct Scene {
+     pub kept: usize,
+     /// What the backdrops that lay such a copy back draw ([`BackdropKind::LayBack`]).
+     pub strips: Vec<BackdropStrip>,
++    /// Those of them of a group that something fades as it is shown, and what.
++    fading_strips: Vec<(usize, LoopMotion)>,
+ }
+ 
+ /// See [`Scene::paints_through`].
+@@ -130,6 +132,8 @@ pub(crate) struct PaintedThrough {
+     ink: Option<Ink>,
+     drained: f32,
+     clip: Option<RoundedClip>,
++    /// How many loops it is in: what is painted in one is kept as that moves it.
++    loops: usize,
+ }
+ 
+ impl PaintedThrough {
+@@ -138,6 +142,7 @@ impl PaintedThrough {
+         self.turn == other.turn
+             && self.fades == other.fades
+             && self.ink == other.ink
++            && self.loops == other.loops
+             && self.drained == other.drained
+             && match (&self.clip, &other.clip) {
+                 (Some(one), Some(other)) => {
+@@ -157,6 +162,8 @@ impl PaintedThrough {
+ pub(crate) struct FadedGroup {
+     opacity: f32,
+     fade: Option<Fade>,
++    /// What fades it once it is painted ([`Scene::start_moving`]): the loop in it, or the group where it fades as one.
++    motion: Option<LoopMotion>,
+     /// What it covers, where one thing in it is over another: known once it is painted.
+     overlap: Option<Bounds<ScaledPixels>>,
+ }
+@@ -387,6 +394,7 @@ impl Scene {
+         self.again = false;
+         self.kept = 0;
+         self.strips.clear();
++        self.fading_strips.clear();
+     }
+ 
+     /// Whether it had to be put together again as it was finished: most often the next one has to be too.
+@@ -400,15 +408,52 @@ impl Scene {
+         self.loop_stack.is_empty() && self.layer_stack.is_empty() && self.turn.is_none()
+     }
+ 
++    /// Whether what is painted now can be as opaque as something says as one: in what moves once too, which is always
++    /// somewhere on its way.
++    pub(crate) fn takes_opacity(&self) -> bool {
++        (self.loop_stack.iter()).all(|one| self.loops[*one].motion.is_once())
++            && self.layer_stack.is_empty()
++            && self.turn.is_none()
++    }
++
++    /// Starts what `painted` moves once, until [`Self::end_moving`]: it fades as one, by its pose.
++    pub(crate) fn start_moving(&mut self, painted: PaintedLoop) {
++        self.group(FadedGroup {
++            opacity: 1.,
++            fade: None,
++            motion: Some(painted.motion.clone()),
++            overlap: None,
++        });
++        self.start_loop(painted);
++    }
++
++    /// Ends it, and whether the scene can move all of it.
++    pub(crate) fn end_moving(&mut self) -> bool {
++        let moves = self.end_loop();
++        self.end_group();
++        moves
++    }
++
++    /// What moves once in what was painted, and isn't over.
++    pub(crate) fn moving_once(&self) -> impl Iterator<Item = &LoopMotion> {
++        (self.loops.iter())
++            .map(|one| &one.motion)
++            .filter(|motion| motion.goes())
++    }
++
+     /// Starts what fades as one, until [`Self::end_group`]: where nothing in it is over another, each thing is drawn as
+     /// opaque as it is there. Else what is under it is kept, it is drawn whole, and what was under it is laid back over it,
+     /// as opaque as it isn't; where that is one colour, by that colour, and nothing is kept.
+     pub(crate) fn start_group(&mut self, opacity: f32, fade: Option<Fade>) {
+-        let faded = FadedGroup {
++        self.group(FadedGroup {
+             opacity,
+             fade,
++            motion: None,
+             overlap: None,
+-        };
++        });
++    }
++
++    fn group(&mut self, faded: FadedGroup) {
+         self.groups.push(Group {
+             faded: faded.clone(),
+             at: self.paint_operations.len(),
+@@ -422,7 +467,12 @@ impl Scene {
+         let Some(group) = self.groups.pop() else {
+             return;
+         };
+-        let overlap = self.overlap_since(group.at);
++        let (covered, overlaps) = self.covered_since(group.at);
++        // What the scene can't move once stands as it rests: the group alone fades it.
++        let moves = group.faded.motion.is_none()
++            || !(self.paint_operations[group.at..].iter())
++                .any(|operation| matches!(operation, PaintOperation::EndLoop { moves: false }));
++        let overlap = covered.filter(|_| overlaps || !moves);
+         if let Some(PaintOperation::StartGroup(faded)) = self.paint_operations.get_mut(group.at) {
+             faded.overlap = overlap;
+         }
+@@ -430,9 +480,9 @@ impl Scene {
+         self.paint_operations.push(PaintOperation::EndGroup);
+     }
+ 
+-    /// What was painted since the operation `at` covers, where one thing of it is over another. Glyphs side by side,
++    /// What was painted since the operation `at` covers, and whether one thing of it is over another. Glyphs side by side,
+     /// which overlap by a hair, aren't.
+-    fn overlap_since(&self, at: usize) -> Option<Bounds<ScaledPixels>> {
++    fn covered_since(&self, at: usize) -> (Option<Bounds<ScaledPixels>>, bool) {
+         /// Past so many boxes, one is taken to be over another.
+         const MANY: usize = 128;
+         let mut boxes: Vec<Bounds<ScaledPixels>> = Vec::new();
+@@ -458,7 +508,7 @@ impl Scene {
+             };
+             // It shows through all that is drawn before it.
+             if kind == PrimitiveKind::NativeView {
+-                return None;
++                return (None, false);
+             }
+             covered_by_all = Some(covered_by_all.map_or(bounds, |all| all.union(&bounds)));
+             if overlaps {
+@@ -481,13 +531,15 @@ impl Scene {
+                 false => boxes.push(bounds),
+             }
+         }
+-        covered_by_all.filter(|_| overlaps)
++        (covered_by_all, overlaps)
+     }
+ 
+     /// Starts a group as the scene is put together again.
+     fn regroup(&mut self, faded: &FadedGroup) {
+         let under = faded.overlap.map(|bounds| {
+-            if let Some(colour) = self.flat_under(outset_to_pixels(bounds)) {
++            if faded.motion.is_none()
++                && let Some(colour) = self.flat_under(outset_to_pixels(bounds))
++            {
+                 return Under::Flat(colour);
+             }
+             let kept = self.kept as u32;
+@@ -510,6 +562,14 @@ impl Scene {
+             return;
+         };
+         let bounds = outset_to_pixels(bounds);
++        if let (Some(motion), Under::Copy(group)) = (&faded.motion, under) {
++            let from = self.strips.len();
++            let opacity = 1. - motion.shown().opacity;
++            self.strips.push(BackdropStrip { bounds, opacity });
++            self.fading_strips.push((from, motion.clone()));
++            let (from, to) = (from as u32, from as u32 + 1);
++            return self.insert_backdrop(BackdropKind::LayBack { group, from, to }, bounds);
++        }
+         let strips = match &faded.fade {
+             None => vec![(bounds, faded.opacity)],
+             Some(fade) => fade.all_strips(bounds, Fade::STEP),
+@@ -736,7 +796,7 @@ impl Scene {
+         });
+         let loops = (self.loops.iter())
+             .filter(|one| one.painted > 0 && self.loops[one.root].moves)
+-            .map(|one| one.motion.rests(now));
++            .filter_map(|one| one.motion.rests(now));
+         sprites.chain(loops).min()
+     }
+ 
+@@ -750,7 +810,11 @@ impl Scene {
+         self.paint_operations
+             .push(PaintOperation::StartLoop(painted.clone()));
+         let index = self.loops.len();
++        let as_one = (self.groups.last()).is_some_and(|group| {
++            group.faded.overlap.is_some() && group.faded.motion.as_ref() == Some(&painted.motion)
++        });
+         self.loops.push(SceneLoop {
++            as_one,
+             motion: painted.motion.clone(),
+             place: painted,
+             parent: self.loop_stack.last().copied(),
+@@ -799,6 +863,9 @@ impl Scene {
+                 *place = one;
+             }
+         }
++        for (at, motion) in &self.fading_strips {
++            self.strips[*at].opacity = 1. - motion.at(now).opacity;
++        }
+         if self.looped.is_empty() {
+             return;
+         }
+@@ -873,10 +940,13 @@ impl Scene {
+             | PaintOperation::EndLoop { .. }
+             | PaintOperation::StartLeaving
+             | PaintOperation::EndLeaving(_) => None,
++            PaintOperation::StartGroup(faded) => Some(PaintOperation::StartGroup(FadedGroup {
++                motion: None,
++                ..faded.clone()
++            })),
+             PaintOperation::StartLayer
+             | PaintOperation::EndLayer
+             | PaintOperation::Stack(_)
+-            | PaintOperation::StartGroup(_)
+             | PaintOperation::EndGroup => Some(operation.clone()),
+         });
+         Scene {
+@@ -899,6 +969,13 @@ impl Scene {
+         self.end_group();
+     }
+ 
++    /// Paints `still` as one, moved and faded by `painted` from then on: whether the scene can.
++    pub(crate) fn move_still(&mut self, still: &Scene, painted: PaintedLoop) -> bool {
++        self.start_moving(painted);
++        self.replay_operations(0..still.len(), still);
++        self.end_moving()
++    }
++
+     pub(crate) fn mark_stack(&mut self, mark: StackMark) {
+         self.paint_operations.push(PaintOperation::Stack(mark));
+     }
+@@ -1237,6 +1314,7 @@ impl Scene {
+             ink: self.ink.clone(),
+             drained: self.drained,
+             clip: self.clip,
++            loops: self.loop_stack.len(),
+         }
+     }
+ 
+@@ -1248,6 +1326,7 @@ impl Scene {
+             ink: std::mem::replace(&mut self.ink, through.ink),
+             drained: std::mem::replace(&mut self.drained, through.drained),
+             clip: std::mem::replace(&mut self.clip, through.clip),
++            loops: self.loop_stack.len(),
+         }
+     }
+ 
+@@ -1404,7 +1483,10 @@ impl Scene {
+                 }
+                 PaintOperation::StartGroup(faded) => match self.regrouping {
+                     true => self.regroup(faded),
+-                    false => self.start_group(faded.opacity, faded.fade.clone()),
++                    false => self.group(FadedGroup {
++                        overlap: None,
++                        ..faded.clone()
++                    }),
+                 },
+                 PaintOperation::EndGroup => match self.regrouping {
+                     true => self.end_regrouped(),
+@@ -3349,7 +3431,10 @@ impl PaintedPath {
+     }
+ 
+     /// What its shape comes to as a number, which `read` says of it, once.
+-    pub(crate) fn shape_number(&self, read: impl FnOnce((&[PathTile], &[PathCurve])) -> u64) -> u64 {
++    pub(crate) fn shape_number(
++        &self,
++        read: impl FnOnce((&[PathTile], &[PathCurve])) -> u64,
++    ) -> u64 {
+         self.tiles.number(|| read(self.shape()))
+     }
+ 
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 2e07a83..34f404f 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -27,7 +27,9 @@ use crate::{
+     Task, TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
+     TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
+     WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
+-    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
++    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility,
++    looped::Carried,
++    point,
+     prelude::*,
+     px, rems,
+     scene::{Fade, Ink},
+@@ -866,6 +868,8 @@ pub struct Hitbox {
+     pub behavior: HitboxBehavior,
+     /// The paint scale the hitbox is drawn at: the pointer is mapped back through it.
+     pub paint_scale: PaintScale,
++    /// What the scene moves it with ([`Window::prepaint_moving`]).
++    pub(crate) carried: Option<Rc<Carried>>,
+ }
+ 
+ /// Where a hitbox stands in its frame.
+@@ -894,6 +898,23 @@ impl HitboxPlace {
+ }
+ 
+ impl Hitbox {
++    /// Whether it is at `position` in the window, where the scene shows it now.
++    fn is_at(&self, position: Point<Pixels>) -> bool {
++        let carried = (self.carried.as_ref()).map_or(position, |carried| carried.unmap(position));
++        self.is_drawn_at(carried)
++    }
++
++    /// Whether it is, where it rests.
++    fn is_drawn_at(&self, position: Point<Pixels>) -> bool {
++        let position = match self.paint_scale.is_identity() {
++            true => position,
++            false => self.paint_scale.unmap_point(position),
++        };
++        self.bounds
++            .intersect(&self.content_mask.bounds)
++            .contains(&position)
++    }
++
+     /// Checks if the hitbox is currently hovered: whether the pointer is over it, a key pressed since
+     /// or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this is typically
+     /// what you want when determining whether to handle mouse events or paint hover styles.
+@@ -1332,13 +1353,7 @@ impl Frame {
+             if place.passes {
+                 continue;
+             }
+-            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+-            let position = if hitbox.paint_scale.is_identity() {
+-                position
+-            } else {
+-                hitbox.paint_scale.unmap_point(position)
+-            };
+-            if !bounds.contains(&position) {
++            if !hitbox.is_at(position) {
+                 continue;
+             }
+             if wheel_alone && !place.scrolls {
+@@ -1758,6 +1773,8 @@ pub struct Window {
+     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
+     painted_opacity: f32,
+     pub(crate) paint_scale: PaintScale,
++    /// What the scene moves the hitboxes prepainted now with.
++    pub(crate) carried: Option<Rc<Carried>>,
+     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
+     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
+     paint_shift: Option<Point<Pixels>>,
+@@ -3402,6 +3419,7 @@ impl Window {
+             pointer_events: true,
+             painted_opacity: 1.0,
+             paint_scale: PaintScale::default(),
++            carried: None,
+             paint_shift: None,
+             paint_on_pixel: false,
+             sprite_rotation: TransformationMatrix::unit(),
+@@ -4415,10 +4433,71 @@ impl Window {
+         origin: Point<Pixels>,
+         paint: impl FnOnce(&mut Self),
+     ) -> bool {
++        let painted = self.painted_loop(motion, bounds, origin);
++        self.next_frame.scene.start_loop(painted);
++        self.paint_unmasked(paint);
++        self.next_frame.scene.end_loop()
++    }
++
++    /// Prepaints what [`Self::paint_moving`] is to paint, moved by `motion` about `origin`: what is hit in it is hit where the
++    /// window shows it. Of its pose, what it moves in shares of its box and turns isn't followed.
++    pub fn prepaint_moving<R>(
++        &mut self,
++        motion: &LoopMotion,
++        origin: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        let origin = self.paint_scale.map_point(origin);
++        let around = self.carried.take();
++        self.carried = Some(Rc::new(Carried {
++            motion: motion.clone(),
++            origin,
++            around: around.clone(),
++        }));
++        let result = f(self);
++        self.carried = around;
++        result
++    }
++
++    /// Paints `paint`, what fills `bounds` as it ends up, and has the scene move it there once, as `motion` says
++    /// ([`LoopMotion::once`]) about `origin`, and fade it as one: no view is drawn again for it, but the one that paints it
++    /// once it is over. Pressed, it is that view's to draw anew where it is by then ([`LoopMotion::is_settled`]). False if the
++    /// scene can't move all of it, which then stands where it ends up, only faded, and is that view's to draw anew too.
++    pub fn paint_moving(
++        &mut self,
++        motion: &LoopMotion,
++        bounds: Bounds<Pixels>,
++        origin: Point<Pixels>,
++        paint: impl FnOnce(&mut Self),
++    ) -> bool {
++        motion.painted_by(self.current_view());
++        let painted = self.painted_loop(motion, bounds, origin);
++        // In what is turned, or drawn as a whole, nothing fades as one.
++        let takes = self.next_frame.scene.takes_opacity();
++        match takes {
++            true => self.next_frame.scene.start_moving(painted),
++            false => self.next_frame.scene.start_loop(painted),
++        }
++        self.paint_unmasked(paint);
++        match takes {
++            true => self.next_frame.scene.end_moving(),
++            false => {
++                self.next_frame.scene.end_loop();
++                false
++            }
++        }
++    }
++
++    fn painted_loop(
++        &self,
++        motion: &LoopMotion,
++        bounds: Bounds<Pixels>,
++        origin: Point<Pixels>,
++    ) -> PaintedLoop {
+         self.invalidator.debug_assert_paint();
+         let scale_factor = self.scale_factor();
+         let zoom = self.paint_scale.scale;
+-        let painted = PaintedLoop {
++        PaintedLoop {
+             motion: motion.clone(),
+             bounds: Bounds::from_corners(
+                 self.drawn_scale().map_point(bounds.origin),
+@@ -4428,16 +4507,41 @@ impl Window {
+             origin: self.drawn_scale().map_point(origin).scale(scale_factor),
+             scale: scale_factor * zoom,
+             mask: self.snapped_content_mask().bounds,
+-        };
+-        self.next_frame.scene.start_loop(painted);
+-        // What clips it is where it was, and isn't moved with it: what it paints is clipped by what is in it alone.
++        }
++    }
++
++    /// Paints what the scene moves. What clips it is where it was, and isn't moved with it: what it paints is clipped by
++    /// what is in it alone.
++    fn paint_unmasked(&mut self, paint: impl FnOnce(&mut Self)) {
+         const FAR: Pixels = px(100_000.);
+         self.content_mask_stack.push(ContentMask {
+             bounds: Bounds::new(point(-FAR, -FAR), size(FAR * 2., FAR * 2.)),
+         });
+         paint(self);
+         self.content_mask_stack.pop();
+-        self.next_frame.scene.end_loop()
++    }
++
++    /// What is pressed at `position` in something the scene moves once is drawn where it is now, and is its view's to draw
++    /// from then on: what hears a press reads where it was drawn. What is beside it, though it ends up there, is.
++    fn settle_moving(&mut self, position: Point<Pixels>, cx: &mut App) {
++        let mut settled = false;
++        let at = (self.rendered_frame.hitboxes.iter()).filter_map(|hitbox| {
++            let carried = hitbox.carried.as_ref()?;
++            (hitbox.is_at(position) || hitbox.is_drawn_at(position)).then(|| carried.clone())
++        });
++        for carried in at.collect::<SmallVec<[Rc<Carried>; 4]>>() {
++            for motion in carried.going() {
++                settled = true;
++                if let Some(view) = motion.settle() {
++                    cx.notify(view);
++                }
++            }
++        }
++        if settled {
++            self.draw_what_changed();
++            self.draw(cx).clear(cx);
++            self.needs_present.set(true);
++        }
+     }
+ 
+     pub(crate) fn advance_scene_animations(&mut self, _: &App) {
+@@ -4452,6 +4556,16 @@ impl Window {
+         let now = clock.now();
+         self.rendered_frame.scene.advance_animations(now - *since);
+         self.rendered_frame.scene.advance_loops(now);
++        let over: SmallVec<[_; 2]> = (self.rendered_frame.scene.moving_once())
++            .filter_map(|motion| motion.shows(now))
++            .collect();
++        for view in over {
++            // Shown where it ends: what comes after that is the next frame's.
++            self.on_next_frame(move |window, cx| match view {
++                Some(view) => cx.notify(view),
++                None => window.draw_what_changed(),
++            });
++        }
+         now
+     }
+ 
+@@ -4464,6 +4578,8 @@ impl Window {
+         let callbacks = self.next_frame_callbacks.take();
+         let count = callbacks.len();
+         self.call_for_next_frame(callbacks, cx);
++        // It is shown with what the scene moves where that is by then.
++        self.advance_scene_animations(cx);
+         count
+     }
+ 
+@@ -4657,6 +4773,15 @@ impl Window {
+         self.rendered_frame.scene.paths.len()
+     }
+ 
++    /// How opaque each copy of what is under something that fades as one is laid back over it, in the most recently rendered
++    /// frame's scene.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn laid_back(&self) -> Vec<f32> {
++        (self.rendered_frame.scene.strips.iter())
++            .map(|strip| strip.opacity)
++            .collect()
++    }
++
+     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
+     /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
+     /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
+@@ -6155,7 +6280,7 @@ impl Window {
+         let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
+         for deferred_draw_ix in traversal_order {
+             let deferred_draw = &mut deferred_draws[deferred_draw_ix];
+-            if painted_to.is_some_and(|painted| painted < deferred_draw.priority) {
++            if painted_to.is_none_or(|painted| painted < deferred_draw.priority) {
+                 self.paint_left_behind(Some(deferred_draw.priority), cx);
+             }
+             painted_to = Some(deferred_draw.priority);
+@@ -7063,7 +7188,7 @@ impl Window {
+         // It fades as one where the scene can have it so; else, and where none of it shows, each thing in it does.
+         let grouped = (opacity > 0. && opacity != 1.)
+             && self.invalidator.is_painting()
+-            && self.next_frame.scene.takes_groups();
++            && self.next_frame.scene.takes_opacity();
+         let result = if grouped {
+             self.next_frame
+                 .scene
+@@ -8742,6 +8867,7 @@ impl Window {
+             content_mask,
+             behavior,
+             paint_scale: self.paint_scale,
++            carried: self.carried.clone(),
+         };
+         self.next_frame.hitboxes.push(hitbox.clone());
+         self.next_frame.hitbox_places.push(HitboxPlace {
+@@ -9163,6 +9289,12 @@ impl Window {
+             | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
+             _ => self.settle(cx),
+         }
++        match &event {
++            PlatformInput::MouseDown(down) => self.settle_moving(down.position, cx),
++            PlatformInput::MouseUp(up) => self.settle_moving(up.position, cx),
++            PlatformInput::Touch(touch) => self.settle_moving(touch.position, cx),
++            _ => {}
++        }
+         self.press_came(&event, cx);
+         if self.middle_scroll_hears(&event, cx) {
+             #[cfg(feature = "profiler")]

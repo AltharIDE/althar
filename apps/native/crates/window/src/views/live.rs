@@ -81,6 +81,10 @@ impl Drop for Live {
 pub use crate::data::Holds;
 use crate::data::agent_renames::AgentRenames;
 
+/// Has a view drawn again now: told by what is pressed in it where what that changes is the view's alone
+/// ([`Scope::apart`]), which it hears of a turn later.
+pub type Redraws = Rc<dyn Fn(&mut App)>;
+
 /// The scope a view's models run on: the workspace's runtime, and a change of any of them notifies the view, once for
 /// however many came before it next draws. The task it gives runs while the view holds it.
 pub fn scope<V: 'static>(workspace: &Workspace, cx: &mut Context<V>) -> (Scope, Task<()>) {

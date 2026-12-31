@@ -23,6 +23,7 @@ use gpui_kit::{
 use crate::primitives::handlers::On;
 use crate::{
     aria::HasPopup,
+    motion::{Pop, Popping},
     primitives::{ActionButton, Button, IconButton, LinkButton},
 };
 use serde::Deserialize;
@@ -442,6 +443,7 @@ pub struct Anchored {
     placing: Placing,
     clip: Option<Bounds<Pixels>>,
     scale: f32,
+    moved: Option<Popping>,
     grows_from: Option<f32>,
     placed: Rc<Cell<Option<Placed>>>,
     layer: Option<Layer>,
@@ -461,6 +463,7 @@ impl Anchored {
             placing,
             clip: boundary(),
             scale: 1.,
+            moved: None,
             grows_from: None,
             placed: Rc::new(Cell::new(None)),
             layer: None,
@@ -475,9 +478,10 @@ impl Anchored {
         self
     }
 
-    /// Drawn at `scale` about where it grows from.
-    pub fn scale(mut self, scale: f32) -> Anchored {
-        self.scale = scale;
+    /// Popping about where it grows from.
+    pub fn pop(mut self, pop: &Pop) -> Anchored {
+        self.scale = pop.scale;
+        self.moved = pop.moved.clone();
         self
     }
 
@@ -694,7 +698,7 @@ impl Element for Anchored {
         let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
-            window.with_paint_scale(scale, origin, |window| {
+            let prepaint = |window: &mut Window| {
                 // What the overlay covers is its own: the page under it takes no pointer.
                 let covered = (!self.inert).then(|| {
                     window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse)
@@ -706,7 +710,11 @@ impl Element for Anchored {
                         window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
                     })
                 })
-            })
+            };
+            match &self.moved {
+                Some(moved) => moved.prepaint(origin, window, prepaint),
+                None => window.with_paint_scale(scale, origin, prepaint),
+            }
         });
         Some(placed)
     }
@@ -730,8 +738,17 @@ impl Element for Anchored {
         let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
-            window.with_paint_corner(placed.rect.bounds().origin, |window| {
-                window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            let bounds = placed.rect.bounds();
+            window.with_paint_corner(bounds.origin, |window| {
+                let child = &mut self.child;
+                match &self.moved {
+                    Some(moved) => {
+                        moved.paint(bounds, origin, window, |window| child.paint(window, cx))
+                    }
+                    None => {
+                        window.with_paint_scale(scale, origin, |window| child.paint(window, cx))
+                    }
+                }
             })
         });
     }
