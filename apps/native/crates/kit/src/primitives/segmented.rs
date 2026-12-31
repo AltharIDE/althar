@@ -834,10 +834,7 @@ mod tests {
             .expect("the last option");
         click(settings.bounds.center(), cx);
         assert_eq!(*value.borrow(), "settings");
-        let (chosen, parts) = (
-            draws.get(),
-            cx.update(|window, _| window.kept_counts().0),
-        );
+        let (chosen, parts) = (draws.get(), cx.update(|window, _| window.kept_counts().0));
         for _ in 0..4 {
             cx.executor().advance_clock(tokens::SLIDE / 8);
             cx.run_until_parked();

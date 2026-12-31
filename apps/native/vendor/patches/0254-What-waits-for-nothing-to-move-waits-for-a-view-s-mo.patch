@@ -200,10 +200,10 @@ index ffc1723..e5e8ae0 100644
      #[gpui::test]
      fn what_a_box_holds_goes_under_the_round_corners_around_it(cx: &mut TestAppContext) {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c06c441..32b4ef0 100644
+index 225007d..b37dc03 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -4318,6 +4318,7 @@ impl Window {
+@@ -4316,6 +4316,7 @@ impl Window {
      /// method directly for decorative motion, check [`App::reduce_motion`]
      /// and skip the frame request when it is set.
      pub fn request_animation_frame(&self) {

@@ -85,10 +85,10 @@ index 8bea9ea..b23c691 100644
      /// shape, drawn over more and so after it, though painted before, is left as it is.
      #[crate::test]
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 1c4280c..c06c441 100644
+index 94b00bb..225007d 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -7927,15 +7927,12 @@ impl Window {
+@@ -7923,15 +7923,12 @@ impl Window {
      /// what is under it and costs what one does, and those round it, that it covers part of or that are at its corners,
      /// cut.
      fn insert_cut(&mut self, quad: Quad, cut: Quad) {
@@ -105,7 +105,7 @@ index 1c4280c..c06c441 100644
              self.next_frame.scene.insert_primitive(cut);
              return;
          }
-@@ -8045,7 +8042,10 @@ impl Window {
+@@ -8041,7 +8038,10 @@ impl Window {
              quad
          };
  
@@ -117,7 +117,7 @@ index 1c4280c..c06c441 100644
              self.next_frame.scene.insert_primitive(strip_quad);
              return;
          }
-@@ -12033,6 +12033,13 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+@@ -12019,6 +12019,13 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
      )
  }
  

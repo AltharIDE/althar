@@ -609,7 +609,9 @@ impl RenderOnce for NextLine {
     /// a frame at a time, and none of the board around it.
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let id = ElementId::from((self.id.clone(), "part"));
-        css::kept(id, css::Anew, move |window, cx| self.clone().drawn(window, cx))
+        css::kept(id, css::Anew, move |window, cx| {
+            self.clone().drawn(window, cx)
+        })
     }
 }
 
@@ -1438,7 +1440,11 @@ mod tests {
         let rows = |cx: &mut gpui_kit::VisualTestContext| {
             let nodes = cx.update(|window, _| althar_kit::observe::nodes(window));
             (nodes.iter())
-                .filter(|one| one.node.label().is_some_and(|name| name.starts_with("Open t")))
+                .filter(|one| {
+                    one.node
+                        .label()
+                        .is_some_and(|name| name.starts_with("Open t"))
+                })
                 .count()
         };
         let first = rows(cx);
