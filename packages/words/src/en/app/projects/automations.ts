@@ -32,6 +32,11 @@ const automationWords = {
   paused: 'Paused',
   allPaused: 'All paused',
   on: 'On',
+  /* One that ran once, its time come. */
+  finished: 'Finished',
+  runAgain: 'Run again',
+  holdsFinished: 'Finished: this holds only for a run you start.',
+  passed: 'That time has passed. Pick another to turn it on.',
   /** On, and running as something happens: at a card's right, and under its name on its page. */
   watching: 'Watching',
   runningSince: (when: string) => `Running since ${when}`,

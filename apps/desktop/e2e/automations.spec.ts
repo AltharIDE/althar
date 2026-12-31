@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { budget } from '@althar/testing/budget'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
@@ -12,8 +13,8 @@ import { launch, openFirstProject, say } from './support'
  * for one, which proposes it on a card; turning it on there; finding it on
  * the project's Automations view, and on its own page, with its limits and
  * its runs; making one by hand; running it now, its run on its page until
- * it made something, and its task opened from there; and pausing it. The
- * screenshots are this change's own evidence (test-results/automations-*.png),
+ * it made something, and its task opened from there; pausing it; and setting
+ * it to run once. The screenshots are this change's own evidence (test-results/automations-*.png),
  * at 1x.
  */
 
@@ -94,6 +95,19 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
     await page.getByRole('switch', { name: 'On' }).click()
     await expect(page.getByText('Paused', { exact: true }).first()).toBeVisible()
     await expect(page.getByRole('switch', { name: 'On' })).not.toBeChecked()
+
+    // Set to run once: the picker starts tomorrow, at the schedule's time, and turned on it says when that is.
+    await page.getByRole('button', { name: /Every weekday at 9:00/ }).click()
+    await page.getByRole('menuitem', { name: 'Once…' }).click()
+    await page.getByLabel('Time', { exact: true }).fill('08:00')
+    await page.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('button', { name: /^Once, on \w+ \d+ \w+( \d{4})? at 8:00$/ })).toBeVisible()
+    // Pressed before the page has read the change back, the switch is refused once and the page read again: pressed until it takes.
+    const on = page.getByRole('switch', { name: 'On' })
+    await expect(async () => {
+      if (!(await on.isChecked())) await on.click()
+      await expect(page.getByText(/^Runs next tomorrow at 8:0\d$/)).toBeVisible({ timeout: budget.small })
+    }).toPass({ timeout: budget.medium })
   } finally {
     await electronApp.close()
   }

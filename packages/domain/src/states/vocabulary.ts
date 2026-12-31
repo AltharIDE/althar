@@ -310,9 +310,10 @@ export type ReviewDraftState = typeof ReviewDraftState.Type
 /**
  * Where an automation stands (docs/plans/automations.md): proposed, waiting
  * for the person to turn it on, which a change they didn't make puts it back
- * to; on; paused, by the person or by itself; or deleted.
+ * to; on; paused, by the person or by itself; finished, once the one time it was
+ * to run has come; or deleted.
  */
-export const AutomationState = Schema.Literals(['proposed', 'on', 'paused', 'deleted'])
+export const AutomationState = Schema.Literals(['proposed', 'on', 'paused', 'finished', 'deleted'])
 export type AutomationState = typeof AutomationState.Type
 
 /** Who paused an automation: the person, or the automation itself, once its runs kept failing. */

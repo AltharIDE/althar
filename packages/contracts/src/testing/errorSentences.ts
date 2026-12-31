@@ -129,6 +129,7 @@ const GONE: ReadonlyArray<readonly [what: Gone | undefined, said: string]> = [
 
 /** The codes whose words need no fact, and what a released client read of each. */
 const BARE = {
+  SchedulePassed: 'That time has passed. Pick one still to come.',
   SessionRunning: 'An agent is already working on this task.',
   NoSession: 'The task isn’t running.',
   RetryRefused: 'There is no failed turn or lost connection to try again.',

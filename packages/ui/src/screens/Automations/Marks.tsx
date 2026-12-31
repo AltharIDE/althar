@@ -42,22 +42,25 @@ const TONES: Readonly<Record<AutomationTone, string | undefined>> = {
   quiet: undefined,
 }
 
-/** Its mark in a round chip: what starts it (a clock for a schedule); paused, the pause; a live dot while a run runs. */
+/** Its mark in a round chip: what starts it (a clock for a schedule); paused, the pause; finished, a check; a live dot while a run runs. */
 export function AutomationChip({
   tone,
   paused,
+  finished = false,
   trigger = 'time',
   size = 28,
 }: {
   tone: AutomationTone
   paused: boolean
+  /** It ran once, and is done. */
+  finished?: boolean
   trigger?: AutomationTrigger
   size?: number
 }) {
   const glyph = size >= 36 ? 16 : 13
   return (
     <span className={cx(s.chip, TONES[tone])} style={{ width: size, height: size }} aria-hidden="true">
-      <Icon name={paused ? 'hold' : TRIGGER_MARKS[trigger]} size={glyph} />
+      <Icon name={paused ? 'hold' : finished && tone !== 'live' ? 'check' : TRIGGER_MARKS[trigger]} size={glyph} />
       {tone === 'live' && (
         <span className={s.chipDot}>
           <LiveDot pulse />

@@ -12,7 +12,7 @@
 -- automation_occurrence_cause: schedule, now
 -- automation_occurrence_state: starting, running, made, nothing, failed, missed, skipped
 -- automation_paused_by: person, itself
--- automation_state: proposed, on, paused, deleted
+-- automation_state: proposed, on, paused, deleted, finished
 -- brought_kind: worktree, setup, conversation
 -- change_set_state: open, published, abandoned
 -- change_target: upstream, fork, upstream_branch
