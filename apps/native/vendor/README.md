@@ -1072,6 +1072,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     corner around it cut some of it: the file tree, in a dialog, was drawn again for each frame of its scroll. What is cut as it
     is drawn is cut by those corners too now, which stay where they are as it goes. A test holds each step of a scroll to what is
     drawn anew there.
+247. **A hitbox for a test that needs one** (`gpui`, `gpui-base`). `Hitbox::placeholder`, for tests alone: a hitbox knows what the
+    scene moves it with since patch 241, which nothing outside `gpui` can say, so `gpui-base`'s tests can't write one out.
 
 ### What the patches don't do yet
 

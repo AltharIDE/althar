@@ -872,6 +872,21 @@ pub struct Hitbox {
     pub(crate) carried: Option<Rc<Carried>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Hitbox {
+    /// One of what `content_mask` shows of `bounds`, in no window: for a test of what takes one, wherever it is.
+    pub fn placeholder(bounds: Bounds<Pixels>, content_mask: ContentMask<Pixels>) -> Self {
+        Self {
+            id: HitboxId::placeholder(),
+            bounds,
+            content_mask,
+            behavior: HitboxBehavior::Normal,
+            paint_scale: PaintScale::default(),
+            carried: None,
+        }
+    }
+}
+
 /// Where a hitbox stands in its frame.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HitboxPlace {
