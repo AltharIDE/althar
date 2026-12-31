@@ -1,21 +1,24 @@
 //! A card kept is no older than its task (packages/runtime/tests/read/queries/keptCards.test.ts, `is no older than its
 //! task where that settles between the watcher's read of the task and of its card`): here a task's row and its card are read
 //! in one transaction, so none is made of two rows, and one written for an older row stands for the task no more.
+//!
+//! And what a read showed of one between two looks of the watcher's is made good (`cardSeen`, read/queries/cards.ts).
 
 use std::sync::Arc;
 
-use althar_domain::{MovePolicy, SeededRandom, TaskState};
+use althar_domain::{AggregateType, MovePolicy, SeededRandom, TaskState};
 use althar_git::environment::Environment;
 use althar_git::{Git, Parts};
-use althar_kit::background::AfterOpen;
+use althar_kit::background::{AfterOpen, Background, Queue, Scope};
 use althar_kit::clock::SystemClock;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::ledger::Statement;
 use althar_record::states::Move;
 use althar_record::states::tasks::{move_task, new_task};
-use althar_record::{Ledger, Making, Options, Store, WriteError, set, sql};
+use althar_record::{Change, Ledger, Making, Options, Store, WriteError, set, sql};
 use althar_rt_read::board::board;
+use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading};
 use althar_rt_store::{Artifacts, Config, Instance, Lane, Reads};
 use serde_json::{Value, json};
@@ -128,6 +131,31 @@ impl Home {
         settled.await.unwrap();
     }
 
+    /// The task is called so from now on, and the feed says it changed.
+    async fn titled(&self, title: &'static str) {
+        let titled = self.ledger.write(None, move |writing| {
+            writing.run(sql!("UPDATE tasks SET title = ?1"), [title])?;
+            let (project, task) = (one("proj"), one("task"));
+            writing.notify(&Change {
+                project_id: Some(&project),
+                aggregate_type: AggregateType::Task,
+                aggregate_id: &task,
+                revision: 2,
+            })?;
+            Ok::<_, WriteError>(())
+        });
+        titled.await.unwrap();
+    }
+
+    /// How many times the feed said its card changed.
+    async fn said(&self) -> i64 {
+        let read = (self.queries).read_cards(Lane::Interactive, |connection, _| {
+            let said = "SELECT count(*) FROM change_log WHERE aggregate_type = 'card'";
+            Ok(connection.query_row(said, [], |row| row.get(0))?)
+        });
+        read.await.unwrap()
+    }
+
     async fn card(&self) -> Value {
         let read = (self.queries).read_cards(Lane::Interactive, |connection, reading| {
             board(connection, reading, &one("proj"))
@@ -163,4 +191,37 @@ async fn stands_for_its_task_only_while_its_row_is_the_one_it_was_made_of() {
         );
         home.keeps(&open).await;
     }
+}
+
+#[tokio::test]
+async fn is_said_again_where_a_read_showed_it_otherwise_than_the_watcher_last_said() {
+    let home = Home::new().await;
+    let (background, scope) = (Background::new(SystemClock::shared()), Scope::new());
+    let grown = Queue::sliding(1);
+    let (queries, ledger) = (home.queries.clone(), home.ledger.clone());
+    watch_cards(&background, &scope, queries, ledger, grown.clone(), 0);
+    background.settled().await;
+    home.titled("Add a retry").await;
+    grown.offer(());
+    background.settled().await;
+    let before = home.said().await;
+    // It moves, a window reads it so, and it is as it was again before the watcher looks.
+    home.titled("Retry twice").await;
+    assert_eq!(home.card().await["title"], "Retry twice");
+    home.titled("Add a retry").await;
+    grown.offer(());
+    background.settled().await;
+    assert!(
+        home.said().await > before,
+        "the window that read it otherwise hears of it again"
+    );
+    assert_eq!(home.card().await["title"], "Add a retry");
+    // Nothing read it otherwise since: moved and back again, it is no news.
+    let before = home.said().await;
+    home.titled("Retry twice").await;
+    home.titled("Add a retry").await;
+    grown.offer(());
+    background.settled().await;
+    assert_eq!(home.said().await, before);
+    scope.close().await;
 }

@@ -186,9 +186,7 @@ impl<'a> Cards<'a> {
         let out = self.work_out(row, details)?;
         let turns_at = (out.as_ref()).filter(|_| details).and_then(Out::turns_at);
         let view = Value::Array(out.into_iter().map(|out| out.card).collect());
-        if !details {
-            looked.shown(&row.id, &view.to_string(), self.now);
-        }
+        looked.shown(&row.id, &view.to_string(), self.now);
         let cards: Vec<BoardTask> = with_nulls(&view)
             .map_err(|error| ReadError::unreadable(format!("the card of {}", row.id), error))?;
         Ok((cards.into_iter().next(), turns_at))

@@ -3,14 +3,14 @@
 //! said `card` changes once, so a window reads its boards, the home and the coordinator's cards again on that alone. A card
 //! that came out different is written for the board's reads (`board_card_views`) in the transaction that says so.
 //!
-//! It also looks again at what a read showed as it was before anything of it was looked at here ([`crate::looked`]), and at
-//! what time alone moves, as a wait that is over: said only where it came out otherwise than was shown.
+//! It also looks again at what a read showed as it was before anything of it was looked at here, or otherwise than it last
+//! had it ([`crate::looked`]), and at what time alone moves, as a wait that is over: said only where it came out otherwise
+//! than was shown.
 //!
 //! Its reads are the store's readers', woken once what the ledger wrote is committed. A card whose read fails is tried
 //! again in a while, and how far the cards are written (`board_cards_as_of`) stays before what moved it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
 use std::time::Duration;
 
 use althar_domain::AggregateType;
@@ -25,6 +25,7 @@ use serde_json::Value;
 use crate::calls::{CallRow, call_rows};
 use crate::cards::Cards;
 use crate::json::parse;
+use crate::looked::Views;
 use crate::moved::{Moving, cards_as_of, moving, others_moved, tasks_moved};
 use crate::objects::waiting;
 use crate::{Queries, feed};
@@ -65,8 +66,8 @@ struct Failing {
 enum Why {
     /// A change moved it: said, unless it came out as it was last said.
     Moved { project_id: String },
-    /// A read showed it so: said where it is otherwise.
-    Shown(Arc<str>),
+    /// A read showed it, as `looked` has it: said where it is otherwise.
+    Shown,
     /// Time, or what other tasks do, may have moved it: said where it came out otherwise than it was written.
     Time,
     /// A preset or its project's rules moved it, or it moved before this runtime opened: no change says so of it, nor does
@@ -246,8 +247,8 @@ impl Watcher {
         }
         let looked = self.queries.reading.looked.clone();
         let (shown, mut more) = looked.to_look_at(LOOKED_AT);
-        for (id, view) in shown {
-            work.entry(id).or_insert(Why::Shown(view));
+        for id in shown {
+            work.entry(id).or_insert(Why::Shown);
         }
         let timed = self
             .until
@@ -291,6 +292,11 @@ impl Watcher {
             })
             .await?;
         let (work, more) = self.work(&found, now);
+        // What reads showed of each, before it is worked out: what one shows meanwhile is for the next round.
+        let looked = self.queries.reading.looked.clone();
+        let read: HashMap<String, Views> = (work.iter())
+            .map(|(id, _)| (id.clone(), looked.shown_of(id)))
+            .collect();
         let shown: Vec<_> = stream::iter(work.into_iter().map(|(id, why)| {
             let queries = self.queries.clone();
             async move {
@@ -323,11 +329,14 @@ impl Watcher {
                 }
             };
             let last = self.said.get(&id);
-            let as_shown = matches!(why, Why::Shown(_));
+            let as_shown = matches!(why, Why::Shown);
+            let otherwise = |view: &str| read[&id].iter().any(|before| !same(before, view));
             let is_said = match (&why, &shown) {
-                (Why::Moved { .. }, Some(shown)) => last != Some(&shown.whole),
+                (Why::Moved { .. }, Some(shown)) => {
+                    last != Some(&shown.whole) || otherwise(&shown.view)
+                }
                 (Why::Moved { .. }, None) => true,
-                (Why::Shown(before), Some(shown)) => !same(before, &shown.view),
+                (Why::Shown, Some(shown)) => otherwise(&shown.view),
                 (Why::Time, Some(shown)) => shown.before.as_ref() != Some(&shown.view),
                 (Why::Quiet, _) | (_, None) => false,
             };
@@ -394,7 +403,6 @@ impl Watcher {
                 None => self.said.remove(&id),
             };
         }
-        let looked = &self.queries.reading.looked;
         for (id, shown) in &out {
             let view = shown.as_ref().map(|shown| shown.view.as_str());
             let to = shown.as_ref().map_or(found.to, |shown| shown.to);
@@ -403,7 +411,7 @@ impl Watcher {
                 .as_ref()
                 .filter(|shown| !shown.among)
                 .and_then(|shown| shown.until);
-            looked.worked_out(id, view, (to, now), settled, turns_at);
+            looked.worked_out(id, view, &read[id], (to, now), settled, turns_at);
         }
         self.after = found.to;
         Ok(more)
