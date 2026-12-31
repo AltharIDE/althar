@@ -28,6 +28,8 @@ pub struct Environment {
     pub connections: ConnectionsGiven,
     /// Where phones reach this computer.
     pub phones: PhonesGiven,
+    /// Whether the person's Althar account is on.
+    pub accounts: bool,
 }
 
 /// A variable the runtime can't start without.
@@ -55,6 +57,7 @@ impl Environment {
             agents: AgentsGiven::read(&variable),
             connections: ConnectionsGiven::read(&variable),
             phones: phones_given(&variable),
+            accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
         })
     }
 

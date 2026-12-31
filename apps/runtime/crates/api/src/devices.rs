@@ -4,21 +4,24 @@
 use althar_protocol::Caller;
 use althar_protocol::rules::{Workspace, is_admin};
 use althar_rt_reach::identities::Registration;
+use althar_rt_reach::relay::reaches::Reach;
 use althar_rt_read::feed;
 use althar_rt_store::Instance;
 use althar_wire::API_VERSION;
 use althar_wire::generated::calls::CALLS;
 use althar_wire::generated::{
     ClientRole, ConnectionInfo, GetPairingStatusPayload, IssueDevicePairingPayload,
-    IssueDevicePairingSuccess, PairingCodeMade, PairingStatus, PhoneAccess,
-    RegisterClientDevicePayload, RegisteredClient, RevokeClientDevicePayload,
-    RevokeConnectionDevicePayload, SetPhoneAccessPayload,
+    IssueDevicePairingSuccess, NewRelayKeyPayload, PairingCodeMade, PairingStatus, PhoneAccess,
+    RegisterClientDevicePayload, RegisteredClient, RelayReach, ReportUnreachedPayload,
+    RevokeClientDevicePayload, RevokeConnectionDevicePayload, SetPhoneAccessPayload,
+    SetRelayReachPayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
 
 use crate::commanded::Commanded;
 use crate::errors::{reach_failed, read_failed};
+use crate::reach_words::relay_problem;
 use crate::{Asked, lane};
 
 /// How each kind of object the feed sends is worked out (`PROJECTIONS`, packages/runtime/src/read/queries/objects.ts):
@@ -136,4 +139,40 @@ pub async fn revoke_connection_device(
     revoked
         .await
         .map_err(reach_failed("RevokeConnectionDevice"))
+}
+
+fn told(reach: Reach) -> RelayReach {
+    RelayReach {
+        switchable: reach.switchable,
+        on: reach.standing.on,
+        state: reach.standing.state,
+        why: reach.standing.why,
+        problem: reach.standing.problem.as_ref().map(relay_problem),
+        missed: reach.missed,
+        extra: Default::default(),
+    }
+}
+
+/// `GetRelayReach`.
+pub async fn get_relay_reach((services, _, _): Asked<NoPayload>) -> Answered<RelayReach> {
+    Ok(told(services.relay.read()))
+}
+
+/// `SetRelayReach`.
+pub async fn set_relay_reach(asked: Commanded<SetRelayReachPayload>) -> Answered<RelayReach> {
+    let reach = asked.services.relay.set(asked.payload.on).await;
+    reach.map(told).map_err(reach_failed("SetRelayReach"))
+}
+
+/// `NewRelayKey`.
+pub async fn new_relay_key(asked: Commanded<NewRelayKeyPayload>) -> Answered<RelayReach> {
+    let reach = asked.services.relay.new_key().await;
+    reach.map(told).map_err(reach_failed("NewRelayKey"))
+}
+
+/// `ReportUnreached`.
+pub async fn report_unreached(asked: Commanded<ReportUnreachedPayload>) -> Answered<()> {
+    let device_id = &asked.caller.identity.device_id;
+    let missed = asked.services.relay.missed(device_id, asked.payload.at);
+    missed.await.map_err(reach_failed("ReportUnreached"))
 }

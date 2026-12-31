@@ -37,6 +37,8 @@ export interface ProcessRuntime {
   readonly under: Effect.Effect<void, Error>
   /** Tells it whether the computer is online, as the app does. */
   readonly online: (online: boolean) => Effect.Effect<void>
+  /** Tells it whether the person's Althar account is on, as the app does. */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
   /** Where its clock stands. */
   readonly now: () => string
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
@@ -106,6 +108,8 @@ export const processRuntime = ({
             ALTHAR_APP_VERSION: '0.0.0-test',
             ALTHAR_LOCALE_IN_USE: 'en',
             ALTHAR_ACCOUNTS: '0',
+            // Never Althar's own cloud, whatever is turned on: nothing answers there.
+            ALTHAR_CLOUD_ORIGIN: 'http://127.0.0.1:9',
             ALTHAR_DEVELOPMENT: '1',
             ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
             ALTHAR_FAKE_AGENTS: '1',
@@ -195,6 +199,7 @@ export const processRuntime = ({
       settled,
       under: settling(waiting),
       online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),
+      accounts: (on) => Effect.sync(() => channels.control.post({ type: 'accounts', on })),
       now: () => new Date(now).toISOString(),
       crash: Effect.suspend(() => {
         child.kill('SIGKILL')

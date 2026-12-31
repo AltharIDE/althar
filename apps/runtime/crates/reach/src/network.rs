@@ -19,6 +19,7 @@ use hyper::{Method, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::ServerConfig;
 use serde_json::json;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
@@ -227,6 +228,8 @@ impl NetworkListener {
                                 name: None,
                                 through: None,
                                 place: Some(place),
+                                cut: None,
+                                over: None,
                             };
                             let answered = connection(doorway.clone(), tls, socket, visitor);
                             background.run("a device's connection", &connections, |_| answered);
@@ -281,20 +284,32 @@ impl NetworkListener {
     }
 }
 
-/// Answers one connection's requests, until it closes or becomes the API's.
-async fn connection<D: Door>(
-    doorway: Arc<Doorway<D>>,
+/// One connection to the listener: its TLS, then its requests.
+async fn connection(
+    doorway: Arc<Doorway<OwnNetwork>>,
     tls: TlsAcceptor,
     socket: TcpStream,
     visitor: Visitor,
 ) {
     let _ = socket.set_nodelay(true);
-    let Ok(Ok(socket)) = tokio::time::timeout(WITHIN, tls.accept(socket)).await else {
-        return;
-    };
-    let (visitor, asked) = (Arc::new(visitor), AtomicU32::new(0));
+    if let Ok(Ok(socket)) = tokio::time::timeout(WITHIN, tls.accept(socket)).await {
+        requests(doorway, Arc::new(visitor), socket, REQUESTS_EACH).await;
+    }
+}
+
+/// Answers one connection's requests, `most` of them, until it closes or becomes the API's.
+pub(crate) async fn requests<D, S>(
+    doorway: Arc<Doorway<D>>,
+    visitor: Arc<Visitor>,
+    socket: S,
+    most: u32,
+) where
+    D: Door,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let asked = AtomicU32::new(0);
     let answers = service_fn(|request| {
-        let last = asked.fetch_add(1, Ordering::Relaxed) + 1 >= REQUESTS_EACH;
+        let last = asked.fetch_add(1, Ordering::Relaxed) + 1 >= most;
         let (doorway, visitor) = (&doorway, &visitor);
         async move {
             let mut answer = doorway.respond(visitor, request).await.ok_or(LetGo)?;

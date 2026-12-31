@@ -31,9 +31,12 @@ use hyper::header::{
 use hyper::http::request::Parts;
 use hyper::upgrade::OnUpgrade;
 use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::encoded::is_id;
 use crate::identities::{Challenge, ClientIdentities};
@@ -83,6 +86,10 @@ pub struct Visitor {
     pub through: Option<Box<dyn Fn() + Send + Sync>>,
     /// Its connection's place at the door, held until that is over, the API's too.
     pub place: Option<OwnedSemaphorePermit>,
+    /// Cuts its connection, the API's too, where its door may.
+    pub cut: Option<CancellationToken>,
+    /// Its connection is over once this goes, the API's too.
+    pub over: Option<DropGuard>,
 }
 
 /// One way in, by what it does its own way.
@@ -271,9 +278,13 @@ impl<D: Door> Doorway<D> {
         mut request: Request<Body>,
     ) -> Option<Answer> {
         if asks_to_upgrade(request.headers()) {
-            let upgrade = hyper::upgrade::on(&mut request);
+            let mut upgrade = Some(hyper::upgrade::on(&mut request));
             let (head, _) = request.into_parts();
-            return Some(self.upgrade(visitor, &head, upgrade).await);
+            let answer = self.upgrade(visitor, &head, &mut upgrade).await;
+            if let Some(refused) = upgrade {
+                self.finish(visitor.clone(), refused);
+            }
+            return Some(answer);
         }
         let (head, body) = request.into_parts();
         if !self.door.addressed(visitor, &head.headers) {
@@ -301,6 +312,24 @@ impl<D: Door> Doorway<D> {
         }
     }
 
+    /// Sees the last of an answer go, where a connection wasn't to become something else: `hyper` gives the connection over
+    /// all the same, the answer perhaps still on its way, and never ends it.
+    fn finish(&self, visitor: Arc<Visitor>, refused: OnUpgrade) {
+        let finishing = async move {
+            let _held = visitor;
+            let ending = async {
+                if let Ok(connection) = refused.await {
+                    // Gone already, where it can't be ended.
+                    let _ = TokioIo::new(connection).shutdown().await;
+                }
+            };
+            // The computer's own time, as the network is.
+            let _ = tokio::time::timeout(WITHIN, ending).await;
+        };
+        let background = &self.on.background;
+        background.run("a device turned away", &self.on.scope, |_| finishing);
+    }
+
     fn admits(&self, visitor: &Visitor) -> bool {
         self.limits
             .admits(&visitor.client, self.on.clock.now_millis())
@@ -315,7 +344,12 @@ impl<D: Door> Doorway<D> {
     }
 
     /// Takes a device onto the API, or turns it down with a status, so a phone can tell a refusal from a lost network.
-    async fn upgrade(&self, visitor: &Arc<Visitor>, head: &Parts, upgrade: OnUpgrade) -> Answer {
+    async fn upgrade(
+        &self,
+        visitor: &Arc<Visitor>,
+        head: &Parts,
+        upgrade: &mut Option<OnUpgrade>,
+    ) -> Answer {
         if !self.door.addressed(visitor, &head.headers) {
             return refused(StatusCode::FORBIDDEN);
         }
@@ -344,6 +378,9 @@ impl<D: Door> Doorway<D> {
         if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
             return answer;
         }
+        let Some(upgrade) = upgrade.take() else {
+            return refused(full);
+        };
         let first =
             json!({ "type": "Authenticated", "identity": identity, "apiVersion": API_VERSION });
         let (serves, clock) = (self.on.serves.clone(), self.on.clock.clone());
@@ -356,10 +393,17 @@ impl<D: Door> Doorway<D> {
             if let Some(through) = &visitor.through {
                 through();
             }
-            web_socket::carry(upgraded, clock, first, |incoming, outgoing| {
+            let carried = web_socket::carry(upgraded, clock, first, |incoming, outgoing| {
                 serves.serve(identity, incoming, outgoing)
-            })
-            .await;
+            });
+            match &visitor.cut {
+                None => carried.await,
+                Some(cut) => tokio::select! {
+                    biased;
+                    () = cut.cancelled() => {}
+                    () = carried => {}
+                },
+            }
         };
         self.on
             .background

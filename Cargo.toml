@@ -44,6 +44,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false }
 # Networks: HTTP, WebSockets, gRPC with the workers, TLS.
 base64 = "=0.22.1"
 bytes = "=1.12.2"
+h2 = "=0.4.20"
 http = "=1.5.0"
 http-body-util = "=0.1.5"
 hyper = "=1.12.0"

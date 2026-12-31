@@ -1,68 +1,28 @@
 //! The devices and the codes that pair one (packages/runtime/tests/api/clients/{clientIdentities,devicePairings}.test.ts):
 //! what a proof, a claim and a code are good for, and how many there may be.
 
+#[path = "support/home.rs"]
+mod support;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use althar_domain::{MovePolicy, SeededRandom};
-use althar_kit::clock::SteppedClock;
-use althar_record::{Ledger, Making, Options, Store, set};
 use althar_rt_reach::ReachError;
 use althar_rt_reach::certificates::{Served, self_signed};
-use althar_rt_reach::identities::{Challenge, ClientIdentities, Registration};
-use althar_rt_reach::pairings::{Claim, DevicePairings, PhoneReach};
-use althar_rt_store::{Instance, Reads};
+use althar_rt_reach::identities::{Challenge, Registration};
+use althar_rt_reach::pairings::{Claim, PhoneReach};
 use althar_wire::generated::{ClientRole, PairingStatus, RegisteredClient, RegisteredClientRole};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::digest::{SHA256, digest};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
+use support::{Home, NOW, home_of};
 
-const NOW: i64 = 1_796_115_600_000;
-const AT: &str = "2026-12-01T09:00:00.000Z";
 const MINUTE: Duration = Duration::from_secs(60);
 
-struct Home {
-    clock: SteppedClock,
-    identities: ClientIdentities,
-    pairings: DevicePairings,
-    _folder: tempfile::TempDir,
-}
-
 async fn home() -> Home {
-    let folder = tempfile::tempdir().unwrap();
-    let store = Store::open(Options::file(folder.path().join("a.sqlite"))).unwrap();
-    let clock = SteppedClock::at(NOW);
-    let shared = clock.shared();
-    let making = Making::random_by(
-        Arc::new(move || shared.now_millis()),
-        MovePolicy::refusing(),
-        SeededRandom::new(1),
-    );
-    let ledger = Ledger::new(store.clone(), making, || {});
-    let id = |prefix: &str| format!("{prefix}_{:032}", 1);
-    let instance = Instance {
-        workspace_id: id("home"),
-        device_id: id("dev"),
-        person_id: id("act"),
-        system_id: id("act"),
-        coordinator_id: id("act"),
-    };
-    let (device, person) = (instance.device_id.clone(), instance.person_id.clone());
-    let made = ledger.write(None, move |writing| {
-        writing.insert(&set!("devices"; "id" => device, "name" => "Mac".to_owned(), "created_at" => AT.to_owned()))?;
-        writing.insert(&set!("actors"; "id" => person, "kind" => "person".to_owned(), "display_name" => "You".to_owned(), "created_at" => AT.to_owned()))
-    });
-    made.await.unwrap();
-    let identities = ClientIdentities::new(ledger, Reads::new(store), instance, clock.shared());
-    let pairings = DevicePairings::new(identities.clone(), clock.shared(), None);
-    Home {
-        clock,
-        identities,
-        pairings,
-        _folder: folder,
-    }
+    home_of(&format!("home_{:032}", 1)).await
 }
 
 fn key(seed: u8) -> Ed25519KeyPair {

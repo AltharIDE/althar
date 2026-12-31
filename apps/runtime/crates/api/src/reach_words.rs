@@ -5,7 +5,28 @@ use althar_kit::errors::{
     ApprovalRefusedWhy, ApproverRefusedWhy, ConnectionRefusedWhy, DeviceRefusedWhy,
     ErrorCode as Code, ForbiddenWhy, PairingRefusedWhy, PhonesRefusedWhy, RelayRefusedWhy,
 };
+use althar_rt_reach::relay::reaches::Problem;
 use althar_words::words;
+
+/// What stands in the relay's way, in a line.
+pub fn relay_problem(problem: &Problem) -> String {
+    let words = words();
+    let relay = words.main.processes.relay;
+    let workspace = words.errors.workspace;
+    let said = match problem {
+        Problem::CloudUnreached => relay.cloud_unreached,
+        Problem::RelayUnreached => relay.relay_unreached,
+        Problem::Refused => relay.refused,
+        Problem::AnotherAccount => relay.another_account,
+        Problem::TooManyComputers => relay.too_many_computers,
+        Problem::TooManyKeys => relay.too_many_keys,
+        Problem::KeysPaused => relay.keys_paused,
+        Problem::Certificate => workspace.phones_refused.certificate,
+        Problem::Key => workspace.relay_refused.key,
+        Problem::Said(words) => words,
+    };
+    said.to_owned()
+}
 
 /// The words of such a code; none for any other, or for one only this workspace has the words of.
 pub fn code_words(code: &Code) -> Option<String> {

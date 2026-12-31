@@ -3,8 +3,9 @@
 
 use std::ffi::OsString;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use althar_kit::background::Queue;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::{Authority, Behind, Connection, Ended, Workspace, serve_frames};
 use althar_rt_api::errors::client_refused;
@@ -12,6 +13,8 @@ use althar_rt_api::{Api, Services};
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::phones::PhonesGiven;
+use althar_rt_reach::relay::here::{CloudAnswer, CloudRefused, RelayCloud};
+use althar_rt_reach::relay::reaches::Allowed;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use futures_util::future::BoxFuture;
 
@@ -105,6 +108,48 @@ impl ServesApi for Serving {
                 tracing::warn!(why, "A device's connection broke the protocol");
             }
         })
+    }
+}
+
+/// Whether the person's Althar account is on, as the app's feature flag says: off, nothing reaches the cloud, nor the relay,
+/// which is behind it. Cloning it shares it.
+#[derive(Clone, Debug, Default)]
+pub struct Accounts(Arc<AtomicBool>);
+
+impl Accounts {
+    pub fn turn(&self, on: bool) {
+        self.0.store(on, Ordering::Release);
+    }
+
+    /// Whether the relay may be switched, asked as a switch's turn comes.
+    pub fn allow(&self) -> Allowed {
+        let on = self.0.clone();
+        Arc::new(move || on.load(Ordering::Acquire))
+    }
+}
+
+/// Althar Cloud, until the person's account is served here: nobody is signed in, and it is asked nothing.
+pub struct NobodySignedIn;
+
+impl RelayCloud for NobodySignedIn {
+    fn who(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(None))
+    }
+
+    fn session(&self) -> BoxFuture<'_, u64> {
+        Box::pin(std::future::ready(0))
+    }
+
+    fn register_key<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, CloudAnswer> {
+        Box::pin(std::future::ready(Err(CloudRefused::default())))
+    }
+
+    fn pass<'a>(&'a self, _: &'a str) -> BoxFuture<'a, CloudAnswer> {
+        Box::pin(std::future::ready(Err(CloudRefused::default())))
+    }
+
+    fn changes(&self) -> Queue<()> {
+        Queue::sliding(1)
     }
 }
 

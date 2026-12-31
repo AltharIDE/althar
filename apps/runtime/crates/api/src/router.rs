@@ -201,6 +201,10 @@ served! {
     ) => devices::register_client_device;
     command RevokeClientDevice => devices::revoke_client_device;
     command RevokeConnectionDevice => devices::revoke_connection_device;
+    answer GetRelayReach => devices::get_relay_reach;
+    command SetRelayReach gives("switchable", "on", "state", "why", "problem", "missed", "deviceId", "name", "at") => devices::set_relay_reach;
+    command NewRelayKey gives("switchable", "on", "state", "why", "problem", "missed", "deviceId", "name", "at") => devices::new_relay_key;
+    command ReportUnreached => devices::report_unreached;
     command SetInstructions => settings::set_instructions;
     command SetCoAuthor => settings::set_co_author;
     command SetReviewSeal => settings::set_review_seal;

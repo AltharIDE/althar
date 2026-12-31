@@ -17,12 +17,16 @@ althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
 althar-protocol = { path = "../protocol" }
 althar-record = { path = "../record" }
+# The link to Althar's relay stands on the relay's own frames, names and streams (docs/plans/native/runtime.md, 1.9).
+althar-relay = { path = "../../../relay" }
 althar-rt-store = { path = "../store" }
+althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 bytes.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 getrandom.workspace = true
+h2.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
@@ -44,5 +48,8 @@ url.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]
+# What the relay's own tests share, compiled into ours too, stands on these.
+http.workspace = true
+tracing-subscriber = { workspace = true, features = ["ansi", "fmt", "std"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

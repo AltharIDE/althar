@@ -85,21 +85,23 @@ const nameOf = (step: Step) =>
                   ? step.online
                     ? 'online'
                     : 'offline'
-                  : 'pair' in step
-                    ? `${step.pair} pairs`
-                    : 'knock' in step
-                      ? `knocks at ${step.knock.path}`
-                      : 'cut' in step
-                        ? `${step.cut} cut`
-                        : 'answered' in step
-                          ? `${step.answered} answered`
-                          : 'starts' in step
-                            ? `starts ${step.starts}`
-                            : 'recorded' in step
-                              ? `${step.recorded.last} recorded`
-                              : 'there' in step
-                                ? 'there'
-                                : step.do
+                  : 'accounts' in step
+                    ? `accounts ${step.accounts ? 'on' : 'off'}`
+                    : 'pair' in step
+                      ? `${step.pair} pairs`
+                      : 'knock' in step
+                        ? `knocks at ${step.knock.path}`
+                        : 'cut' in step
+                          ? `${step.cut} cut`
+                          : 'answered' in step
+                            ? `${step.answered} answered`
+                            : 'starts' in step
+                              ? `starts ${step.starts}`
+                              : 'recorded' in step
+                                ? `${step.recorded.last} recorded`
+                                : 'there' in step
+                                  ? 'there'
+                                  : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -399,6 +401,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('online' in step) {
             yield* runtime.online(step.online)
+            return { answer: null }
+          }
+          if ('accounts' in step) {
+            yield* runtime.accounts(step.accounts)
             return { answer: null }
           }
           if ('answered' in step) {

@@ -47,6 +47,8 @@ use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::network::Listens;
 use althar_rt_reach::pairings::DevicePairings;
 use althar_rt_reach::phones::{Phones, PhonesTls};
+use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
+use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::load::{self, MachineLoad, ThisComputer};
 use althar_rt_read::{Queries, Reading, feed, finder};
@@ -85,7 +87,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
-use crate::reach::Serving;
+use crate::reach::{NobodySignedIn, Serving};
 use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
@@ -124,6 +126,8 @@ pub struct Runtime {
     serving: Arc<Serving>,
     /// The listener phones come in by, while they are let in.
     phones: Arc<Phones>,
+    /// Its link to Althar's relay, while the person wants one.
+    relay: RelayHere,
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
@@ -159,6 +163,7 @@ impl Runtime {
             Ok(opened) => opened?,
             Err(failed) => std::panic::resume_unwind(failed.into_panic()),
         };
+
         let reads = Reads::new(store.clone());
         let Ground {
             clock,
@@ -166,6 +171,7 @@ impl Runtime {
             machine,
             pressure,
             connectivity,
+            accounts,
             ..
         } = ground;
         let (grown, growing) = watch::channel(0);
@@ -752,6 +758,7 @@ impl Runtime {
             merge_line,
             identities: identities.clone(),
             pairings: DevicePairings::new(identities.clone(), background.clock().clone(), None),
+            relay: RelayReaches::new(identities.clone(), accounts.allow()),
             folders,
             going,
             launches,
@@ -779,6 +786,7 @@ impl Runtime {
             grown: growing,
         };
         let pairings = services.pairings.clone();
+        let reaches = services.relay.clone();
         let serving = Arc::new(Serving::new(services, launch.id.clone()));
         let listens = Listens {
             identities,
@@ -790,11 +798,26 @@ impl Runtime {
         let given = environment.phones.clone();
         let tls = PhonesTls::new(&environment.profile, given, background.clock().clone());
         let version = environment.app_version.clone();
-        let phones = Phones::begin(listens, Arc::new(tls), version, scope.child()).await;
+        let tls = Arc::new(tls);
+        let relayed = RelayParts {
+            profile: environment.profile.clone(),
+            on: listens.clone(),
+            cloud: Arc::new(NobodySignedIn),
+            tls: tls.clone(),
+            software: format!("Althar {version}"),
+            workers: None,
+            reaches,
+            over: Default::default(),
+            scope: scope.child(),
+        };
+        let phones = Phones::begin(listens, tls, version, scope.child()).await;
+        let relay = RelayHere::begin(relayed).await;
+        phones.beside(relay.clone());
         phones.keeps_its_certificate();
         Ok(Self {
             serving,
             phones,
+            relay,
             launch,
             ledger,
             follow_ups,
@@ -845,7 +868,7 @@ impl Runtime {
     /// scope closes, which would leave them nothing to be recorded by.
     pub async fn quit(&self) {
         // No device comes in any more, nor asks anything.
-        self.phones.end().await;
+        tokio::join!(self.phones.end(), self.relay.end());
         // First, so what they free starts nothing.
         self.serving.api.0.busy.closes();
         self.sessions.stop_all().await;

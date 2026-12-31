@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use crate::agents::AppSealer;
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
+use crate::reach::Accounts;
 use crate::runtime::{Runtime, StartError};
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
@@ -47,6 +48,7 @@ struct Told {
 pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: Instant) -> Ending {
     #[cfg(feature = "testing")]
     let mut ground = ground;
+    ground.accounts.turn(environment.accounts);
     let Pipe {
         mut said,
         mut clients,
@@ -74,6 +76,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         opener,
         sealing,
         told: Told::default(),
+        accounts: ground.accounts.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
         clients: scope.child(),
@@ -178,6 +181,8 @@ struct Host {
     /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
     told: Told,
+    /// Whether the person's Althar account is on, as the app says (`accounts`).
+    accounts: Accounts,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
@@ -280,6 +285,11 @@ impl Host {
                     if let Some(runtime) = &self.runtime {
                         runtime.load().meter(on);
                     }
+                }
+            }
+            Some("accounts") => {
+                if let Some(on) = on("on") {
+                    self.accounts.turn(on);
                 }
             }
             Some("sealed") => self.sealing.answer(message),
@@ -392,6 +402,7 @@ mod tests {
             agents: Default::default(),
             connections: Default::default(),
             phones: Default::default(),
+            accounts: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

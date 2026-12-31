@@ -93,6 +93,8 @@ export type Step =
   | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
+  /** The app says whether the person's Althar account is on, as its feature flag does: off as each launch starts; then a settle. */
+  | { readonly accounts: boolean }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string>; readonly during?: true }
   /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */

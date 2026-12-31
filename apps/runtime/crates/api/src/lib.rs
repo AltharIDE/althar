@@ -79,6 +79,7 @@ use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::pairings::DevicePairings;
+use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::load::MachineLoad;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
@@ -185,6 +186,8 @@ pub struct Services {
     pub identities: ClientIdentities,
     /// The codes that pair one, and where phones reach the workspace.
     pub pairings: DevicePairings,
+    /// How it is reached from anywhere, through Althar's relay.
+    pub relay: RelayReaches,
     /// The folders granted this launch.
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.

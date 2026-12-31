@@ -22,6 +22,7 @@ use crate::certificates::{
     new_authority, self_signed,
 };
 use crate::network::{Listens, NetworkListener, NetworkOptions, NotListening};
+use crate::relay::here::RelayHere;
 use crate::{ReachError, refused};
 
 /// The port phones reach this computer on, unless it is named.
@@ -231,7 +232,9 @@ impl KeptTls {
 }
 
 /// Does work that waits on the disk off the threads that answer.
-async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     // Not background work: what asks waits for it.
     match tokio::task::spawn_blocking(work).await {
         Ok(done) => Some(done),
@@ -242,7 +245,7 @@ async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -
     }
 }
 
-async fn read_json(path: PathBuf) -> Option<Value> {
+pub(crate) async fn read_json(path: PathBuf) -> Option<Value> {
     on_disk(move || {
         let held = read_private(&path, MOST_KEPT).ok().flatten()?;
         serde_json::from_slice(&held).ok()
@@ -343,6 +346,8 @@ pub struct Phones {
     scope: Scope,
     /// The switch and the certificate served one at a time, so neither opens a listener the other has just shut.
     state: Mutex<State>,
+    /// What else serves the same certificate.
+    relay: std::sync::OnceLock<RelayHere>,
 }
 
 impl Phones {
@@ -362,6 +367,7 @@ impl Phones {
             version,
             scope,
             state: Mutex::default(),
+            relay: std::sync::OnceLock::new(),
         });
         let switched = Arc::downgrade(&phones);
         let switch = move |on| {
@@ -464,6 +470,12 @@ impl Phones {
         self.start(&mut state).await
     }
 
+    /// Gives the relay's door each certificate made again too.
+    pub fn beside(&self, relay: RelayHere) {
+        // Once, as the runtime starts.
+        let _ = self.relay.set(relay);
+    }
+
     /// Looks whether the certificate is due every so often, and gives it to what serves it.
     pub fn keeps_its_certificate(self: &Arc<Self>) {
         let phones = self.clone();
@@ -478,7 +490,13 @@ impl Phones {
                             return;
                         }
                         let looked = match phones.tls.here().await {
-                            Ok(current) => phones.serves(&current).await,
+                            Ok(current) => {
+                                let served = phones.serves(&current).await;
+                                if let Some(relay) = phones.relay.get() {
+                                    relay.serves(&current).await;
+                                }
+                                served
+                            }
                             Err(error) => Err(error),
                         };
                         if let Err(error) = looked {
