@@ -92,6 +92,14 @@ impl<A> Handlers<A> {
         self
     }
 
+    /// Does what the tool of `key` does, as a session let in with it: none where it isn't one that answers.
+    pub async fn done(&self, key: &str, call: Call) -> Option<Result<Answer, Failure>> {
+        match self.by_key.get(key)? {
+            Handler::Does(does) => Some(does(call).await),
+            Handler::AskedFor(_) => None,
+        }
+    }
+
     /// The keys of the tools handled.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.by_key.keys().map(String::as_str)

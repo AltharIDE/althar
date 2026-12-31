@@ -32,6 +32,7 @@ mod recovering;
 pub mod reshaping;
 mod resuming;
 mod retiring;
+mod reviewing;
 pub mod rounds;
 mod service;
 mod skipping;
@@ -46,7 +47,7 @@ mod turnstile;
 pub mod untouched;
 mod waiting;
 mod watching;
-mod worktrees;
+pub(crate) mod worktrees;
 
 pub use beginning::TurnsBegin;
 pub(crate) use retiring::retire_run;

@@ -33,6 +33,8 @@ describe('the fake service', () => {
       fake.close(change.number)
       const [closed] = (yield* fake.listChanges(repository, { state: 'closed', limit: 5 })).changes
       assert.isFalse('conflicts' in (closed ?? {}))
+      // It says when it closed.
+      assert.strictEqual(closed?.endedAt, closed?.updatedAt)
     }),
   )
 

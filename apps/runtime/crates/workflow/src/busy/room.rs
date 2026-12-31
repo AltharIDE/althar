@@ -210,7 +210,6 @@ pub(super) fn has_room(
         agent: agent.clone(),
         order: asked,
         how: None,
-        settles: false,
         since: LAST.to_owned(),
         session_id: None,
     });

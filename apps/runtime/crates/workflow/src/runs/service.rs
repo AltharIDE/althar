@@ -24,7 +24,7 @@ use althar_rt_sessions::sessions::start_words::sentence;
 use althar_rt_sessions::stalls::{Stalls, Steps};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+use althar_rt_store::{ActError, Artifacts, Instance, Lane, ReadError, Reads};
 use althar_wire::generated::UsageLimit;
 
 use super::admission::Admitting;
@@ -51,6 +51,8 @@ pub struct Parts {
     /// What a step waits on outside is read through these.
     pub connections: Connections,
     pub git: Git,
+    /// What a lead showed, for its reviewer.
+    pub artifacts: Artifacts,
     /// Whether the computer is online, and whether an agent's service answers.
     pub services: Services,
     /// What becomes of a lead on no step whose account ran out.
@@ -82,6 +84,7 @@ pub(super) struct Inner {
     pub policies: Policies,
     pub connections: Connections,
     pub git: Git,
+    pub artifacts: Artifacts,
     pub services: Services,
     pub out_of_usage_elsewhere: OutOfUsage,
     pub checkouts: Checkouts,
@@ -136,6 +139,7 @@ impl Runs {
             policies: parts.policies,
             connections: parts.connections,
             git: parts.git,
+            artifacts: parts.artifacts,
             services: parts.services,
             out_of_usage_elsewhere: parts.out_of_usage,
             checkouts: parts.checkouts,
@@ -154,6 +158,7 @@ impl Runs {
     /// Starts the steps and the answers that wait for a place as each gets one, and looks at those held for a checkout, a reset or a cause on
     /// this computer, from here on.
     pub fn begin(&self) {
+        self.0.changes.reviewed_by(Arc::new(self.called()));
         self.starts_steps();
         self.starts_answers();
         self.looks_at_held();

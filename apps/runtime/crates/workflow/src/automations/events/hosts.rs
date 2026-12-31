@@ -124,6 +124,7 @@ pub(super) async fn on_hosts(
         match read(around, &on, &kept, (event, at)).await {
             Ok(found) => {
                 sighted.sightings.extend(found.sightings);
+                sighted.read.extend(found.read);
                 sighted.is_whole &= found.is_whole;
             }
             Err(unread) => {

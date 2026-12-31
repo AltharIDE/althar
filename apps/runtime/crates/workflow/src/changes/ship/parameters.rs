@@ -126,7 +126,7 @@ fn texts(kept: Option<&Json>) -> Option<Vec<String>> {
 }
 
 /// Text by a name of its own: a folder, or an address.
-fn by_folder(kept: Option<&Json>) -> Option<Heads> {
+pub(super) fn by_folder(kept: Option<&Json>) -> Option<Heads> {
     let all = kept?.fields()?.iter();
     let of = |(folder, head): &(String, Json)| match head {
         Json::Text(head) => Some((folder.clone(), head.clone())),

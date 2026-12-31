@@ -1,6 +1,8 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
 import { folders as hosted, models } from './pushes'
+import { finds, fixed, half, passes, settles, under as underReview, works } from './reviewing'
+import { reading } from './reviewsCut'
 import { compared as SHIPS } from './shipping'
 import type { Step } from './turns'
 
@@ -37,11 +39,11 @@ const letIn = (note: string): Step =>
     },
   })
 
-/** The project's coordinator, on the agent its task's lead is on, runs out of its usage. */
-const runsOut: ReadonlyArray<Step> = [
+/** The project's coordinator, on the agent its task's lead or reviewer is on, runs out of its usage. */
+const runsOut = (agentId: 'claude-code' | 'codex' = 'claude-code'): ReadonlyArray<Step> => [
   // Known by name as the coordinator hears who leads.
   { ...models, during: true } as Step,
-  { call: 'StartSession', with: { threadId: '$project.coordinatorThreadId', agentId: 'claude-code' }, during: true },
+  { call: 'StartSession', with: { threadId: '$project.coordinatorThreadId', agentId }, during: true },
   {
     call: 'Send',
     with: { threadId: '$project.coordinatorThreadId', body: 'What are amounts in?', disposition: 'after_current' },
@@ -243,7 +245,7 @@ export const recovering: ReadonlyArray<Scenario> = [
       ...under(['ledger']),
       ...reads('Rounding.'),
       { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'ask' }, during: true },
-      ...runsOut,
+      ...runsOut(),
       { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'move' }, during: true },
       quit,
       ...reads('Going on with it.'),
@@ -261,7 +263,7 @@ export const recovering: ReadonlyArray<Scenario> = [
       ...under(['ledger']),
       ...reads('Rounding.'),
       { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'wait' }, during: true },
-      ...runsOut,
+      ...runsOut(),
       quit,
       ...goesOn(2),
       ...looked,
@@ -331,5 +333,57 @@ export const recovering: ReadonlyArray<Scenario> = [
       ...goesOn(4),
       ...looked,
     ],
+  },
+  {
+    ...books,
+    name: 'a review at work as Althar is quit: read again by its reviewer, once it is back',
+    turns: { lead: [works], reviewer: [reading, passes('Each amount is rounded as it says.')] },
+    steps: [...underReview, ...goesOn(6), ...looked, quit, ...goesOn(6), ...looked],
+  },
+  {
+    ...books,
+    name: 'a review Althar crashes on twice, soon after it was carried on: the person is asked, and has it read again',
+    turns: { lead: [works], reviewer: [reading, reading, passes('It holds.')] },
+    steps: [
+      ...underReview,
+      ...goesOn(6),
+      // Its reviewer is at it again by itself as Althar starts.
+      { ...crash, during: true },
+      ...goesOn(4),
+      ...looked,
+      crash,
+      ...goesOn(2),
+      ...looked,
+      answers({ kind: 'retry', agentId: 'codex' }),
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    ...books,
+    name: 'a review at work as Althar is quit, its reviewer out of usage since: another agent reads it',
+    turns: { coordinator: [[{ fail: 'usage-limit' }]], lead: [works], reviewer: [reading, passes('It holds.')] },
+    steps: [
+      ...underReview,
+      ...goesOn(6),
+      { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'ask' }, during: true },
+      ...runsOut('codex'),
+      { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'move' }, during: true },
+      quit,
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    ...books,
+    name: 'a check of the fixes at work as Althar is quit: made again with what the lead settled before it',
+    turns: { lead: [works, settles('two.ts', [fixed])], reviewer: [finds(half), reading, passes('The fix holds.')] },
+    steps: [...underReview, ...goesOn(12), ...looked, quit, ...goesOn(6), ...looked],
+  },
+  {
+    ...books,
+    name: 'a review its lead settles as Althar is quit: settled by its lead once it is back, told what is open',
+    turns: { lead: [works, at('Looking at what it found.'), settles('one.ts', [fixed])], reviewer: [finds(half)] },
+    steps: [...underReview, ...goesOn(8), ...looked, quit, ...goesOn(8), ...looked],
   },
 ]

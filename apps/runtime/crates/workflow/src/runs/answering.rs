@@ -2,6 +2,8 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): their call closes with it, and its step goes on as they said, once its lead
 //! has a place. Never half applied: where carrying on fails before the step is under way, the call is open again.
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, AttentionState, NodeAttemptState, kinds};
 use althar_kit::errors::ErrorCode;
 use althar_kit::js::date_parse;
@@ -22,7 +24,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::capacity::out_step;
-use super::carrying::{Carrying, Picked, StepAnswer, not_carried};
+use super::carrying::{Carrying, Picked, StepAnswer};
 use super::record::{Run, current_run};
 use super::service::{Inner, Runs};
 use super::stuck_info::{StepKind, StuckInfo};
@@ -174,14 +176,8 @@ fn answers(
         }
         return Err(ErrorCode::AttentionClosed.into());
     }
-    let run = writing.read(|connection| {
-        let run = current_run(connection, &call.task)?;
-        let gives_up = *said == StuckSaid::Goes(StepAnswer::Abandon);
-        match not_carried(call.info.step(), gives_up).filter(|_| run.is_some()) {
-            Some(owed) => Err(owed),
-            None => Ok::<_, ActError>(run),
-        }
-    })?;
+    let run =
+        writing.read(|connection| current_run(connection, &call.task).map_err(ActError::from))?;
     // Only a reset that is known can be waited for.
     if *said == StuckSaid::Waits && resets_at(&call.info).is_none() {
         return Err(ErrorCode::NothingToWaitFor.into());
@@ -377,12 +373,17 @@ impl Inner {
     /// this computer: without one, the step is held with the answer, and carries on as answered once one frees, after a
     /// restart too. Giving it up takes none.
     pub(super) async fn carries_on_placed(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,
         carrying: Carrying,
     ) -> Result<(), SessionError> {
+        // As the person answered: at once.
+        let carrying = Carrying {
+            by: Order::Person,
+            ..carrying
+        };
         let leads = matches!(info.step(), StepKind::Implement | StepKind::Settle);
         let Some(attempt) = attempt_id.filter(|_| leads && carrying.answer != StepAnswer::Abandon)
         else {
@@ -396,7 +397,6 @@ impl Inner {
         };
         let (of, waits, admits) = (run.clone(), attempt.to_owned(), self.own());
         let placed = self.write(move |writing| {
-            // As the person answered: at once.
             let asked = Entering {
                 order: Order::Person,
                 ..Entering::first(&of.task)
@@ -419,7 +419,7 @@ impl Inner {
     /// A step a usage limit stopped, held until the reset as the person said: at it, the same agent carries it on, as for a
     /// project that waits. A reset already past by the answer carries it on now.
     async fn waits_for_reset(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,

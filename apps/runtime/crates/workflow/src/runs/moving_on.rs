@@ -2,6 +2,8 @@
 //! docs/architecture/05): where the project moves on and an agent is free, the step goes to it, as when the person hands it
 //! over; otherwise it waits, or asks ([`Inner::waits_or_asks`]).
 
+use std::sync::Arc;
+
 use althar_record::fields;
 use althar_rt_place::agents::accounts::limits::words::{Taker, Then, out_words};
 use althar_rt_place::agents::accounts::limits::{Choice, Out, Pick, Ranking, Takeover};
@@ -20,7 +22,7 @@ impl Inner {
     /// A step's agent is out of usage. One the person turned off is never waited for, nor asked about: its work moves on
     /// whatever the project's rule says.
     pub(super) async fn out_of_usage(
-        &self,
+        self: &Arc<Self>,
         on: &OnStep,
         (agent_id, account_id): (&str, Option<&str>),
     ) -> Result<(), SessionError> {

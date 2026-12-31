@@ -13,23 +13,6 @@
       ]
     },
     {
-      "area": "The code host",
-      "needs": "The connectors to GitHub, GitLab and Bitbucket, and the links kept of pull requests.",
-      "tools": [
-        "rerun_check (lead)",
-        "hand_checks_to_person",
-        "reply_on_pull_request (lead)",
-        "edit_pull_request (lead)",
-        "rerun_check (coordinator)",
-        "mark_ready",
-        "close_pull_request",
-        "reopen_pull_request",
-        "update_branch",
-        "reply_on_pull_request (coordinator)",
-        "edit_pull_request (coordinator)"
-      ]
-    },
-    {
       "area": "Pushes, releases and the merge queue",
       "needs": "The connectors, git’s pushes under the rules, and the merge line’s store. A lead’s push asks the person while its run has yet to publish (`step_owes`, changes/plan_ending.rs), as changeLeadTools.ts does.",
       "tools": [
@@ -106,7 +89,6 @@
       "tools": [
         "draft_review",
         "run_it",
-        "report_review",
         "review_pull_request",
         "offer_review",
         "skip_review",

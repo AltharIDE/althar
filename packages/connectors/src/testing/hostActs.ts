@@ -31,6 +31,8 @@ export type HostAct =
   /** How a commit's checks stand, whoever's commit it is. */
   | { readonly act: 'checksAt'; readonly sha: string; readonly state: 'passed' | 'failed' | 'running' }
   | ({ readonly act: 'conflict'; readonly yes: boolean } & On)
+  /** Its target branch moves on, so its branch is behind; in `conflicts`, both changed the same. */
+  | ({ readonly act: 'behind'; readonly conflicts?: ReadonlyArray<string> } & On)
   | ({ readonly act: 'push'; readonly head?: string } & On)
   | ({ readonly act: 'merge' | 'close' | 'reopen' | 'ready' | 'draft' | 'enqueue' } & On)
   | ({ readonly act: 'dequeue'; readonly why: NonNullable<ChangeRequest['leftQueue']> } & On)
@@ -48,6 +50,9 @@ export type HostAct =
   | { readonly act: 'queues' }
   /** They require these checks from now on. */
   | { readonly act: 'requires'; readonly checks: ReadonlyArray<string> }
+  /** Calls to `method` wait, as a slow host's do, until `letGo`. */
+  | { readonly act: 'hold'; readonly method: string }
+  | { readonly act: 'letGo' }
   /** The next call to `method` fails. */
   | {
       readonly act: 'fail'
@@ -74,6 +79,8 @@ const done = (host: FakeControls, one: HostAct): void => {
       return host.checksAt(one.sha, one.state)
     case 'conflict':
       return host.conflict(one.number, one.yes)
+    case 'behind':
+      return host.fallBehind(one.number, one.conflicts)
     case 'push':
       return void host.pushTo(one.number, one.head)
     case 'merge':
@@ -98,6 +105,10 @@ const done = (host: FakeControls, one: HostAct): void => {
       return host.mergeQueue()
     case 'requires':
       return host.requires(one.checks)
+    case 'hold':
+      return host.hold(one.method)
+    case 'letGo':
+      return host.letGo()
     case 'fail':
       return host.failNext(one.method, one.reason, one.retryAt, one.status, {
         ...(one.message === undefined ? {} : { message: one.message }),

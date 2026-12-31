@@ -6,6 +6,8 @@
 //! first admitted, so those that were working go before what waited behind them; publishing, which is Althar's own, takes none.
 //! A Ship's publishing is carried on by itself (`changes/ship/recovery.rs`).
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, NodeAttemptState};
 use althar_record::fields;
 use althar_record::rusqlite::Connection;
@@ -333,12 +335,24 @@ impl Inner {
         self.say(run, restarted_words(node, self.after_crash)).await
     }
 
-    /// Carries on a lead's step a restart stopped, now it has a place: on the lead as it last was, told to carry on. One out of
-    /// usage goes the way a limit takes it, held or handed on; one that can't start needs the person.
-    pub(super) async fn carries_on_restarted(&self, on: &OnStep) -> Result<(), ActError> {
-        let lead = self.last_lead(&on.run).await?;
-        let asked = on.asks(Some(&lead.agent_id), "restarted", None);
-        let out = (self.limits().out(&lead.agent_id, Some(&on.run.project))).await?;
+    /// Carries on a step a restart stopped, now it has a place: a lead's on the lead as it last was, told to carry on, and a
+    /// review's round again on the reviewer it `ran_on`. One out of usage goes the way a limit takes it, held or handed on; one
+    /// that can't start needs the person.
+    pub(super) async fn carries_on_restarted(
+        self: &Arc<Self>,
+        on: &OnStep,
+        ran_on: Option<Planned>,
+    ) -> Result<(), ActError> {
+        let its = match on.step {
+            StepKind::Review => ran_on,
+            _ => None,
+        };
+        let on_it = match its {
+            Some(reviewer) => reviewer,
+            None => self.last_lead(&on.run).await?,
+        };
+        let asked = on.asks(Some(&on_it.agent_id), "restarted", None);
+        let out = (self.limits().out(&on_it.agent_id, Some(&on.run.project))).await?;
         let carried = match out {
             Some(out) => {
                 let account = (out.agent_id.as_str(), Some(out.account_id.as_str()));
@@ -348,7 +362,7 @@ impl Inner {
                 self.says_restarted(&on.run, &on.attempt.node).await?;
                 let payload =
                     fields! { "threadId" => &on.run.thread, "restarted" => &on.attempt.id };
-                self.tried_again(on, &asked, (lead, payload)).await
+                self.tried_again(on, &asked, (on_it, payload)).await
             }
         };
         match carried {

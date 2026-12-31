@@ -4,13 +4,15 @@
 use std::collections::HashSet;
 
 use althar_connectors::model::ChangeRequest;
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::{Writing, fields};
+use althar_record::{Ledger, Writing, fields};
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, ReadError};
 
 use super::heard::{Heard, hear};
 use super::reaching::Pushing;
+use super::records::Link;
 use super::turns::Listening;
 use crate::failed::Failed;
 
@@ -46,6 +48,39 @@ fn updates_of(connection: &Connection, link_id: &str) -> Result<Vec<Update>, Rea
             })
         },
     )
+}
+
+/// Keeps an update Althar made of a pull request's branch on each task's link to it (`keepUpdate`): from its head, merging what
+/// it goes into at `base`, where that was read, to the head its host said, none where it lands in the background. So the
+/// merge it made counts as Althar's, not someone else's push.
+pub(crate) async fn keep_update(
+    (ledger, system_id): (&Ledger, &str),
+    (project_id, url): (&str, &str),
+    (from, base, head): (&str, Option<&str>, Option<&str>),
+) {
+    let (project, url) = (project_id.to_owned(), url.to_owned());
+    let base_said = base.unwrap_or_default();
+    let id = format!("updated:{from}:{base_said}:{}", head.unwrap_or_default());
+    let or_null = |said: Option<&str>| said.map_or(Json::Null, Json::from);
+    let update = fields! { "from" => from, "base" => or_null(base), "head" => or_null(head) };
+    let system = system_id.to_owned();
+    let keeping = move |writing: &Writing<'_>| {
+        let links = writing.read(|connection| {
+            let columns = Link::COLUMNS;
+            let links = format!(
+                "SELECT {columns} FROM external_links WHERE project_id = ?1 AND url = ?2 AND kind = 'change'"
+            );
+            Ok::<_, ActError>(rows(connection, &links, [&project, &url], Link::from)?)
+        })?;
+        let heard = Heard::new("branch_updated", id, update);
+        for link in links {
+            hear(writing, &system, &link, &heard, None)?;
+        }
+        Ok::<_, ActError>(())
+    };
+    if let Err(error) = ledger.write(None, keeping).await {
+        tracing::warn!(%error, "Could not keep that Althar brought a branch up to date");
+    }
 }
 
 impl Listening {

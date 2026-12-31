@@ -30,10 +30,11 @@ mod joining;
 pub mod keeping;
 mod kept;
 pub mod lead;
+pub(crate) mod lead_acts;
 pub(crate) mod lead_reads;
 pub mod lead_stopped;
 mod leaving_out;
-mod left_by;
+pub(crate) mod left_by;
 pub mod local_merge;
 mod look;
 mod look_here;
@@ -53,8 +54,9 @@ pub mod pushed;
 mod pushing;
 mod reaching;
 pub mod records;
-mod redescribing;
+pub(crate) mod redescribing;
 mod reruns;
+pub(crate) mod retitling;
 mod review_record;
 pub mod review_shown;
 mod rounds;
@@ -69,7 +71,7 @@ mod upstream;
 mod voices;
 mod waiting;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use althar_git::Git;
@@ -103,6 +105,7 @@ use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::{Anew, refusal_of};
 use self::ship::Ships;
+use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
 use crate::failed::Failed;
 use crate::outward::Outside;
@@ -155,6 +158,8 @@ struct Inner {
     following: Following,
     wake: Queue<Option<String>>,
     ships: Ships,
+    /// What has a Ship's work read before it goes up, which is made after.
+    reviews: OnceLock<Arc<dyn Reviews>>,
 }
 
 impl Changes {
@@ -214,6 +219,7 @@ impl Changes {
             following,
             wake: Queue::sliding(16),
             ships: Ships::default(),
+            reviews: OnceLock::new(),
         }))
     }
 

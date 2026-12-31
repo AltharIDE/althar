@@ -65,8 +65,6 @@ pub struct Waiter {
     pub order: Order,
     /// How a step starts once it has its place, where it is one.
     pub how: Option<String>,
-    /// Its lead's, settling what a review found.
-    pub settles: bool,
     pub since: String,
     /// The session that waits to give a turn, which only what runs here knows: none for one a restart left on its thread.
     pub session_id: Option<String>,
@@ -175,7 +173,6 @@ fn kept(connection: &Connection, project: Option<&str>) -> Result<Vec<Waiter>, R
             project_id: row.get(6)?,
             order,
             how: starts,
-            settles: whose == 3,
             since: since.unwrap_or_default(),
             session_id: None,
         })

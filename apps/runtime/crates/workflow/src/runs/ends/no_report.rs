@@ -17,13 +17,11 @@ use althar_rt_store::{ActError, ReadError};
 use super::super::capacity::{OnStep, out_step, planned_of};
 use super::super::carrying::{Carrying, Picked, StepAnswer};
 use super::super::record::Planned;
+use super::super::reviewing::NO_REPORT;
 use super::super::service::Runs;
 use super::super::steps::is_open;
 use super::super::stuck_info::StepKind;
 use super::reads::RanIn;
-
-/// The fact that a step's agent ended without its report, which model it was, and who the step went to.
-const NO_REPORT: &str = "node_attempt.no_report";
 
 fn handed_before(connection: &Connection, node: &str) -> Result<bool, ReadError> {
     let handed = first(
@@ -128,10 +126,7 @@ impl Runs {
             }
             _ => None,
         };
-        // A review or publishing handed on ends its attempt, and what was missed is kept with that end, as only a hand-over
-        // that ended it went through: with the reviews. A lead's step goes on in its attempt, so it is kept here.
-        let ending = next.is_some() && !matches!(on.step, StepKind::Implement | StepKind::Settle);
-        let missed = agent_id.as_ref().filter(|_| !ending).map(|agent_id| {
+        let missed = agent_id.as_ref().map(|agent_id| {
             fields! {
                 "agentId" => agent_id,
                 "model" => model.clone(),
@@ -140,6 +135,13 @@ impl Runs {
                 "handedModel" => next.as_ref().and_then(|next| next.model.clone()),
             }
         });
+        // A review handed on ends its attempt, and what was missed is kept with that end, as only a hand-over that ended it went
+        // through. A lead's step goes on in its attempt, so it is kept here.
+        let ending = next.is_some() && !matches!(on.step, StepKind::Implement | StepKind::Settle);
+        let (missed, with_end) = match ending {
+            true => (None, missed),
+            false => (missed, None),
+        };
         let said = match (&failed, &next) {
             (Some(failed), Some(next)) => {
                 let limits = inner.limits();
@@ -192,6 +194,7 @@ impl Runs {
         let carrying = Carrying {
             model: Some(next.model),
             said: Some((said, stalled)),
+            missed: with_end,
             ..Carrying::of(
                 StepAnswer::Retry(onto),
                 inner.sends_by(payload).await?,

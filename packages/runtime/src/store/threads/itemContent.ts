@@ -216,6 +216,8 @@ const Notice = Schema.Struct({
 /** What a step reported: its summary, a review's verdict and findings, what a lead built and showed. */
 const StepResult = Schema.Struct({
   step: Text,
+  /** For a review: which it is, whose findings its report opens. */
+  attemptId: Text,
   round: Count,
   summary: Text,
   /** For a lead's step: its pull request's title, as it gave one. */

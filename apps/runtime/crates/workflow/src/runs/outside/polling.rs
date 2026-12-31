@@ -2,6 +2,8 @@
 //! packages/runtime/src/workflow/runs/recovery.ts), only while its wait is still the one read. What a code host is asked is
 //! asked outside any transaction, and what comes of it is kept only where nothing took the wait back meanwhile.
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, NodeAttemptState};
 use althar_kit::js::{date_parse, slice_to};
 use althar_record::json::Json;
@@ -162,7 +164,7 @@ enum Taken {
 impl Inner {
     /// Looks at what a step waits on: whether it goes on, waits on, or needs the person.
     pub(in crate::runs) async fn looks_at_outside(
-        &self,
+        self: &Arc<Self>,
         held: &Outside,
     ) -> Result<(), SessionError> {
         let Some(run) = self.current(&held.task_id).await? else {
@@ -293,7 +295,7 @@ impl Inner {
 
     /// A step whose wait is over goes on, its lead told what changed, once it has a place among the agents at work here.
     async fn goes_on_after(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         (held, reason): (&Outside, &str),
         (info, over): (&StuckInfo, String),

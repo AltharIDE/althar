@@ -8,17 +8,23 @@ use std::sync::{Arc, OnceLock};
 use althar_git::Git;
 use althar_kit::clock::SharedClock;
 use althar_kit::errors::ErrorCode;
+use althar_record::Ledger;
 use althar_record::json::Json;
 use althar_rt_place::code_hosts::pull_request_list::{Sought, find_pull_requests};
 use althar_rt_place::code_hosts::read_checks::{ChecksAsked, LogAsked, named_pull};
 use althar_rt_place::connections::Connections;
 use althar_rt_store::{ActError, Instance, Reads};
 use althar_tools::access::Access;
+use althar_tools::catalog::Role;
 use althar_tools::failure::{Failure, Fault};
 use althar_tools::json::written;
 use althar_tools::registry::{Answer, Call, Handlers};
 
+use super::acting::Pull;
 use super::places::Projects;
+use super::writing::Replying;
+use crate::changes::lead_acts::Meant;
+use crate::changes::retitling::{Edit, Retitled};
 use crate::changes::{Changes, refusal_of};
 use crate::drafts::Drafts;
 use crate::failed::Failed;
@@ -27,6 +33,7 @@ use crate::failed::Failed;
 pub struct Parts {
     pub changes: Changes,
     pub drafts: Drafts,
+    pub ledger: Ledger,
     pub reads: Reads,
     pub instance: Instance,
     pub connections: Connections,
@@ -72,6 +79,73 @@ impl Asked {
     }
 }
 
+impl Asked {
+    /// The pull request a coordinator names, and the person's message for their word.
+    fn pull<'a>(&'a self, named: &'a str) -> Pull<'a> {
+        Pull {
+            named,
+            message: self.text("message"),
+        }
+    }
+
+    fn retitled(&self) -> Retitled<'_> {
+        Retitled {
+            title: self.text("title"),
+            body: self.text("description"),
+        }
+    }
+}
+
+impl Tools {
+    async fn replies(&self, asked: &Asked) -> Result<String, Failed> {
+        let named = named_pull(&asked.given);
+        let by = self.changes.signer(&asked.access.session_id).await?;
+        let replying = Replying {
+            body: asked.text("body").unwrap_or_default(),
+            thread_id: asked.text("thread_id"),
+            by: by.as_deref(),
+        };
+        if asked.access.role != Role::Coordinator {
+            let task = asked.task()?;
+            let meant = self.changes.meant(task, named.as_deref(), "").await?;
+            if let Meant::Its(url) = meant {
+                let url = url.as_deref();
+                return self.changes.reply_for_lead(task, url, replying).await;
+            }
+        }
+        let named = named.unwrap_or_default();
+        let agents = self.changes.agent_names();
+        let to = asked.pull(&named);
+        self.projects
+            .reply(&asked.access, to, (replying, &agents))
+            .await
+    }
+
+    async fn edits(&self, asked: &Asked) -> Result<String, Failed> {
+        let (named, given) = (named_pull(&asked.given), asked.retitled());
+        if asked.access.role != Role::Coordinator {
+            const OTHERS: &str = ", or another of the project's by its link or number";
+            let task = asked.task()?;
+            let meant = self.changes.meant(task, named.as_deref(), OTHERS).await?;
+            if let Meant::Its(url) = meant {
+                let edit = Edit {
+                    task_id: task,
+                    url: url.as_deref(),
+                    given,
+                    by: &self.projects.instance.system_id,
+                };
+                return self.changes.edit(edit).await;
+            }
+        }
+        let named = named.unwrap_or_default();
+        let agents = self.changes.agent_names();
+        let of = (&self.changes, &agents[..]);
+        self.projects
+            .edit(&asked.access, asked.pull(&named), given, of)
+            .await
+    }
+}
+
 impl PullRequestTools {
     /// The runtime has all of it.
     pub fn stand_on(&self, parts: Parts) {
@@ -79,6 +153,7 @@ impl PullRequestTools {
             changes: parts.changes,
             drafts: parts.drafts,
             projects: Projects {
+                ledger: parts.ledger,
                 reads: parts.reads,
                 instance: parts.instance,
                 connections: parts.connections,
@@ -132,7 +207,10 @@ fn told(says: fn(Failed) -> Fault, error: Failed) -> Failure {
 
 /// The tools done here, with what each answers.
 pub fn handlers<A>(tools: &PullRequestTools) -> Handlers<A> {
-    leads(tools).and(coordinators(tools))
+    leads(tools)
+        .and(leads_acts(tools))
+        .and(coordinators(tools))
+        .and(coordinators_acts(tools))
 }
 
 /// A lead's, of its task's own.
@@ -193,6 +271,7 @@ fn coordinators<A>(tools: &PullRequestTools) -> Handlers<A> {
                 .clone()
                 .done(call, |tools: Tools, asked: Asked| async move {
                     let Projects {
+                        ledger: _,
                         reads,
                         instance,
                         connections,
@@ -236,6 +315,124 @@ fn coordinators<A>(tools: &PullRequestTools) -> Handlers<A> {
                 .done(call, |tools: Tools, asked: Asked| async move {
                     let of = (asked.text("repository"), asked.text("branch"));
                     tools.projects.read_base_checks(asked.project(), of).await
+                })
+        })
+}
+
+/// What a lead does, to its task's own, and, for a reply or an edit, to any of the project's.
+fn leads_acts<A>(tools: &PullRequestTools) -> Handlers<A> {
+    let [reruns, hands, replies, edits] = std::array::from_fn(|_| tools.clone());
+    Handlers::default()
+        .with("rerun_check (lead)", move |call| {
+            reruns
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let (task, named) = (asked.task()?, named_pull(&asked.given));
+                    let check = asked.text("check");
+                    tools
+                        .changes
+                        .rerun_for_lead(task, named.as_deref(), check)
+                        .await
+                })
+        })
+        .with("hand_checks_to_person", move |call| {
+            hands
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let (task, named) = (asked.task()?, named_pull(&asked.given));
+                    let said = (asked.text("why").unwrap_or_default(), asked.text("fix"));
+                    tools
+                        .changes
+                        .hand_checks(task, named.as_deref(), said)
+                        .await
+                })
+        })
+        .with("reply_on_pull_request (lead)", move |call| {
+            replies
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    tools.replies(&asked).await
+                })
+        })
+        .with("edit_pull_request (lead)", move |call| {
+            edits
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    tools.edits(&asked).await
+                })
+        })
+}
+
+/// What the coordinator does, to any of the project's.
+fn coordinators_acts<A>(tools: &PullRequestTools) -> Handlers<A> {
+    let [reruns, readies, closes, reopens, updates, replies, edits] =
+        std::array::from_fn(|_| tools.clone());
+    Handlers::default()
+        .with("rerun_check (coordinator)", move |call| {
+            reruns
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given);
+                    let of = (asked.text("repository"), asked.text("check"));
+                    tools
+                        .projects
+                        .rerun(asked.project(), named.as_deref(), of)
+                        .await
+                })
+        })
+        .with("mark_ready", move |call| {
+            readies
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given).unwrap_or_default();
+                    tools
+                        .projects
+                        .mark_ready(&asked.access, asked.pull(&named))
+                        .await
+                })
+        })
+        .with("close_pull_request", move |call| {
+            closes
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given).unwrap_or_default();
+                    tools
+                        .projects
+                        .close(&asked.access, asked.pull(&named))
+                        .await
+                })
+        })
+        .with("reopen_pull_request", move |call| {
+            reopens
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given).unwrap_or_default();
+                    tools
+                        .projects
+                        .reopen(&asked.access, asked.pull(&named))
+                        .await
+                })
+        })
+        .with("update_branch", move |call| {
+            updates
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given).unwrap_or_default();
+                    tools.projects.update_branch(asked.project(), &named).await
+                })
+        })
+        .with("reply_on_pull_request (coordinator)", move |call| {
+            replies
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    tools.replies(&asked).await
+                })
+        })
+        .with("edit_pull_request (coordinator)", move |call| {
+            edits
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    tools.edits(&asked).await
                 })
         })
 }

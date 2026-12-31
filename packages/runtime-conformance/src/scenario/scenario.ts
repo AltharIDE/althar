@@ -6,6 +6,7 @@ import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
+import type { AppAsk } from '../process/processRuntime'
 import type { Seed } from '../process/seeds'
 import type { Changed, Put, Recorded, Refusing } from './tables'
 
@@ -73,12 +74,14 @@ export type Step =
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too; or writes it turns down from here. */
   | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
+  /** The app's main process asks for itself what no window does, or takes what it was told since it last did: the answer. */
+  | { readonly app: AppAsk | 'told'; readonly keep?: string; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string>; readonly during?: true }
-  /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
-  | { readonly relaunch: 'quit' | 'crash' }
+  /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle, or, `during`, what it carries on by itself goes on past it. */
+  | { readonly relaunch: 'quit' | 'crash'; readonly during?: true }
 
 export interface Scenario {
   readonly name: string
@@ -88,7 +91,7 @@ export interface Scenario {
   readonly repositories?: ReadonlyArray<string>
   /** Folders made for it, by name, in the order given: under a folder of the run's, or, one that starts with `~`, under its home. */
   readonly folders?: Readonly<Record<string, Folder>>
-  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept. */
+  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept, or a finding its turn's prompt names, `$found.0`. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true

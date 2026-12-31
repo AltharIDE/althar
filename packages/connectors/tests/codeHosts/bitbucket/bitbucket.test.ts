@@ -2254,8 +2254,10 @@ describe('Bitbucket listing pull requests', () => {
         2,
       )
       // Without words or drafts to keep to, it asks for no more than the limit.
-      const plain = center([['GET', /\/pull-requests\?/, { json: page([pr()]) }]])
+      const over = pr({ state: 'DECLINED', closedDate: 1359075920000 })
+      const plain = center([['GET', /\/pull-requests\?/, { json: page([over]) }]])
       const one = yield* plain.host.listChanges(prj, { state: 'closed', limit: 30 })
+      assert.strictEqual(one.changes[0]?.endedAt, new Date(1359075920000).toISOString())
       assert.deepInclude(Object.fromEntries(new URL(plain.sent[0]?.url ?? '').searchParams), { state: 'DECLINED', limit: '30' })
       assert.isFalse(one.more)
     }),

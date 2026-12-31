@@ -3,10 +3,12 @@
 //! fails, or Althar stopping, loses neither their words nor who they picked.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use althar_record::json::{Json, sha256_hex};
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, fields};
+use althar_rt_read::standing::line::queue::Order;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Sender;
 use althar_rt_store::ActError;
@@ -23,6 +25,8 @@ pub(super) struct KeptAnswer {
     info: StuckInfo,
     answer: StepAnswer,
     sender: Option<Sender>,
+    /// Whose doing it is that the step carries on: the person's answer, or a step under way they handed on.
+    by: Order,
 }
 
 impl KeptAnswer {
@@ -31,6 +35,10 @@ impl KeptAnswer {
             info: StuckInfo::read(place.get("info")?.clone()),
             answer: StepAnswer::read(place.get("answer")?)?,
             sender: place.get("sender").and_then(Sender::read),
+            by: match place.text_of("how") {
+                Some("answered") => Order::Person,
+                _ => Order::Underway,
+            },
         })
     }
 }
@@ -162,6 +170,7 @@ impl Inner {
             info,
             answer,
             sender,
+            ..
         } = KeptAnswer::read(&waited.place).filter(|_| waited.is_answered())?;
         if matches!(answer, StepAnswer::Tell { .. }) {
             let envelope = self.answered_by(attempt_id, &waited.since);
@@ -201,7 +210,7 @@ impl Inner {
 
     /// Carries on a step the person answered for, now it has the place it waited for.
     pub(super) async fn carries_on_answered(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         attempt_id: &str,
         (kept, since): (KeptAnswer, &str),
@@ -210,9 +219,13 @@ impl Inner {
             info,
             answer,
             sender,
+            by,
         } = kept;
         let envelope = self.answered_by(attempt_id, since);
-        let carrying = Carrying::of(answer.clone(), envelope, sender);
+        let carrying = Carrying {
+            by,
+            ..Carrying::of(answer.clone(), envelope, sender)
+        };
         let carried = self.carries_on(run, Some(attempt_id), &info, carrying.clone());
         let Err(error) = carried.await else {
             return Ok(());

@@ -298,6 +298,15 @@ impl FollowUps {
         }));
     }
 
+    /// Ends every reaction, one under way too, as the runtime quits: what ends from here on, and what they weren't done with,
+    /// stays owed, for the next launch to give again. Before its agents stop, so nothing takes the stop for theirs.
+    pub async fn close(&self) {
+        let reactions = std::mem::take(&mut *locked(&self.shared.reactions));
+        for reaction in reactions {
+            reaction.scope.close().await;
+        }
+    }
+
     /// Work a reaction hands to a task of its own, started by `name` in `scope`: what follows from the end `given` it is
     /// done once this ends too. Outside a reaction, it is a fork by name and no more ([`Background::fork`]).
     pub fn later<F, E>(

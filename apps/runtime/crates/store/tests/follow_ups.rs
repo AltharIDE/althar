@@ -387,6 +387,46 @@ async fn owed_by_a_launch_that_stopped_is_given_again_first_in_order_and_once() 
     third.stop().await;
 }
 
+#[tokio::test]
+async fn what_ends_as_the_runtime_quits_is_owed_to_the_next_launch() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.sqlite");
+    let takes = [EndKind::TurnEnded];
+    let by = |_: &End, _: Option<&str>| -> &'static [&'static str] { &["Test.reacts"] };
+    let (first, heard) = (followed(&file, 1, by).await, Heard::default());
+    let held = Arc::new(Latch::default());
+    listen(&first, "Test.reacts", &takes, &heard, &held);
+    first.follow_ups.resume().await;
+    first.end(turn("t1")).await;
+    // One it was at is cut off, and one that ends after is given to nothing.
+    first.follow_ups.close().await;
+    held.open();
+    first.end(turn("t2")).await;
+    first.background.settled().await;
+    assert!(
+        !heard
+            .all()
+            .iter()
+            .any(|said| said.ends_with("over") || said.starts_with("t2"))
+    );
+    assert_eq!(first.kept().await, ["t1 claimed 1", "t2 claimed 1"]);
+    first.stop().await;
+
+    let (second, heard) = (followed(&file, 2, by).await, Heard::default());
+    listen(&second, "Test.reacts", &takes, &heard, &opened());
+    second.follow_ups.resume().await;
+    second.background.settled().await;
+    let again = [
+        "t1 again begins",
+        "t1 again over",
+        "t2 again begins",
+        "t2 again over",
+    ];
+    assert_eq!(heard.all(), again);
+    assert_eq!(second.kept().await, ["t1 done 2", "t2 done 2"]);
+    second.stop().await;
+}
+
 /// The person's words are followed by one reaction and turns' ends by two, as far as the next test goes.
 fn by_two(end: &End, _: Option<&str>) -> &'static [&'static str] {
     match end.kind() {

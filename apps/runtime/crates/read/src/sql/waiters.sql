@@ -1,8 +1,8 @@
 -- What waits for a place, a project's or, without one, everything's, from each of its sources (packages/runtime/src/workflow): a step held for one
 -- (runs/runs.ts), an answer kept until its agent can carry on (there too), a conflict round (conflicts/changeConflicts.ts),
--- and a turn that waited when Althar stopped (busy/busy.ts). `whose` is 1 for its reviewer's, 2 for a helper's and 3 for its lead's as it settles a review; `subject` is the attempt, the question, the round or the
+-- and a turn that waited when Althar stopped (busy/busy.ts). `whose` is 1 for its reviewer's and 2 for a helper's; `subject` is the attempt, the question, the round or the
 -- thread that waits.
-SELECT 'step' AS kind, r.task_id, CASE n.node_key WHEN 'review' THEN 1 WHEN 'settle' THEN 3 ELSE 0 END AS whose, NULL AS asked, a.output AS waits,
+SELECT 'step' AS kind, r.task_id, n.node_key = 'review' AS whose, NULL AS asked, a.output AS waits,
   a.id AS subject, k.project_id,
   3 AS source, a.rowid AS nth
 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id

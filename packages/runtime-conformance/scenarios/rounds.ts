@@ -178,6 +178,28 @@ export const rounds: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a quick task’s round its lead is at as Althar is quit, nothing new made yet: carried on, not ended',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      coordinator: [starts('ledger')],
+      lead: [looks, [change(), { say: 'It is a change.' }, { steered: 'takes' }], [{ say: 'Going on with it.' }, { steered: 'takes' }]],
+    },
+    leftAtWork: true,
+    steps: [
+      ...opened,
+      ...quick,
+      ...says('I looked around.'),
+      ...goesOn(4),
+      tells('Make it a change.'),
+      ...says('It is a change.'),
+      { relaunch: 'quit', during: true },
+      ...says('Going on with it.'),
+      ...looked,
+    ],
+  },
+  {
     name: 'a quick task on a host made a change once it is done: its round opens its pull request, a draft',
     seed: 'fresh',
     compared: APART,

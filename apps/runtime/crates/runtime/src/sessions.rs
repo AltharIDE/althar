@@ -37,6 +37,7 @@ use althar_rt_sessions::sessions::ports::{FoldersReady, Times};
 use althar_rt_sessions::sessions::{self, Sessions};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
 use althar_rt_sessions::turns::undo::TurnUndo;
+use althar_rt_store::evidence::for_review;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::reserve::{Reserve, TRY_EVERY};
@@ -106,6 +107,8 @@ struct Needs {
     later: Later,
     agents: AgentServices,
     copies: Arc<Copies>,
+    reads: Reads,
+    artifacts: Artifacts,
 }
 
 impl BriefNeeds for Needs {
@@ -120,9 +123,14 @@ impl BriefNeeds for Needs {
         })
     }
 
-    /// Its evidence is its reviews' to write, which aren't here: no reviewer runs either.
-    fn evidence<'a>(&'a self, _: &'a str, _: &'a str, _: bool) -> BoxFuture<'a, String> {
-        Box::pin(async { String::new() })
+    fn evidence<'a>(&'a self, lead: &'a str, folder: &'a str, away: bool) -> BoxFuture<'a, String> {
+        Box::pin(async move {
+            let given = for_review::given(&self.reads, &self.artifacts, lead, (folder, away));
+            given.await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "Could not hand a reviewer the lead's evidence");
+                String::new()
+            })
+        })
     }
 
     fn while_held<'a>(
@@ -222,6 +230,8 @@ pub async fn open(
         later: later.clone(),
         agents: agents.clone(),
         copies: copies.clone(),
+        reads: reads.clone(),
+        artifacts: Artifacts::new(environment.artifacts()),
     };
     let signed = Signed {
         connections,

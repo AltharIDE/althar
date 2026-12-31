@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
 
 use althar_connectors::checks::access::AccessInput;
 use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
@@ -14,11 +15,15 @@ use althar_connectors::http::{Fetch, NoReply, Request, Response};
 use althar_connectors::model::Product;
 use althar_connectors::products::{Hosted, ProductInfo, info_of};
 use althar_connectors::testing::{FakeIssue, FakeService, FakeServiceOptions, HostActs, WaitsFor};
+use althar_kit::clock::{Clock as _, SystemClock};
 use althar_rt_place::connections::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, Connectors, Makes, Offered,
 };
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
+
+/// How soon a call held is looked at again.
+const HELD: Duration = Duration::from_millis(20);
 
 /// Where it is.
 const HOST: &str = "https://github.test";
@@ -52,12 +57,20 @@ impl FakeCodeHost {
     pub fn connectors(&self) -> Connectors {
         let itself: Arc<OnceLock<Weak<FakeService>>> = Arc::default();
         let waits_for = self.acts.clone().map(|path| {
-            let (acts, itself) = (HostActs::from(path), itself.clone());
-            let waits: WaitsFor = Arc::new(move |_| {
-                if let Some(host) = itself.get().and_then(Weak::upgrade) {
-                    acts.take(&host);
+            let (acts, itself) = (Arc::new(HostActs::from(path)), itself.clone());
+            let waits: WaitsFor = Arc::new(move |method| {
+                let host = itself.get().and_then(Weak::upgrade);
+                if let Some(host) = &host {
+                    acts.take(host);
                 }
-                Box::pin(async {})
+                let (acts, method) = (acts.clone(), method.to_owned());
+                // Held, as by a slow host: what is done on it meanwhile is read again until it lets go.
+                Box::pin(async move {
+                    while let Some(host) = host.as_ref().filter(|host| host.is_held(&method)) {
+                        SystemClock.sleep(HELD).await;
+                        acts.take(host);
+                    }
+                })
             });
             waits
         });

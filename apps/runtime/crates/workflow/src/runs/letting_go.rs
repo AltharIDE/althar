@@ -16,6 +16,7 @@ use super::answering::Answering;
 use super::carrying::{Picked, StepAnswer};
 use super::quiet::{Back, Why, back_where_it_was, round_of};
 use super::record::Run;
+use super::reviewing::NO_REPORT;
 use super::service::{Inner, Runs};
 use super::steps::is_open;
 use super::stuck_info::StepKind;
@@ -24,7 +25,10 @@ use super::stuck_info::StepKind;
 const AT_WORK: &str = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
 
 /// Where a round of work started, as its first step keeps it; none for a run of a plan.
-fn round_start(connection: &Connection, run: &Run) -> Result<Option<(Back, Json)>, ReadError> {
+pub(super) fn round_start(
+    connection: &Connection,
+    run: &Run,
+) -> Result<Option<(Back, Json)>, ReadError> {
     if run.plan.is_some() {
         return Ok(None);
     }
@@ -35,12 +39,13 @@ fn round_start(connection: &Connection, run: &Run) -> Result<Option<(Back, Json)
 }
 
 /// Ends an attempt as `actor` said; false where it ended meanwhile, or was cut short with its run. A call of no attempt has
-/// none to end.
-fn ends_attempt(
+/// none to end. A hand-over that ends it records first what its agent `missed`, by Althar, so only one that went through does.
+pub(super) fn ends_attempt(
     writing: &Writing<'_>,
     (run, actor): (&Run, &str),
     attempt: Option<&str>,
     (to, output): (NodeAttemptState, Json),
+    missed: Option<(&str, Json)>,
 ) -> Result<bool, ActError> {
     let Some(attempt) = attempt else {
         return Ok(true);
@@ -72,6 +77,9 @@ fn ends_attempt(
         NodeAttemptState::Failed => "node_attempt.failed",
         _ => "node_attempt.cancelled",
     };
+    if let Some((system, missed)) = missed {
+        run.record(writing, system, of, (NO_REPORT, missed))?;
+    }
     run.record(writing, actor, of, (kind, output))?;
     Ok(true)
 }
@@ -91,7 +99,7 @@ impl Runs {
         let person = inner.instance.person_id.clone();
         let ended = inner.write(move |writing| {
             let ends = (NodeAttemptState::Failed, fields! { "again" => true });
-            ends_attempt(writing, (&of, &person), attempt.as_deref(), ends)
+            ends_attempt(writing, (&of, &person), attempt.as_deref(), ends, None)
         });
         match ended.await? {
             true => Box::pin(self.conclude(run)).await,
@@ -123,7 +131,7 @@ impl Runs {
                 true => (NodeAttemptState::Cancelled, fields! { "skipped" => true }),
                 false => (NodeAttemptState::Failed, fields! { "again" => true }),
             };
-            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends)? {
+            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends, None)? {
                 return Ok(false);
             }
             if goes_on {
@@ -202,7 +210,7 @@ impl Inner {
         let (system, actor) = (self.instance.system_id.clone(), actor.to_owned());
         let given_up = self.write(move |writing| {
             let ends = (NodeAttemptState::Cancelled, fields! { "abandoned" => true });
-            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends)? {
+            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends, None)? {
                 return Ok(None);
             }
             let settled = match round {
