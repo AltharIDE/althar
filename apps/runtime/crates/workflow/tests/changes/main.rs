@@ -14,6 +14,7 @@ mod conflicting;
 mod describing;
 mod ends;
 mod holds;
+mod issue_ties;
 mod joining;
 mod leaving_out;
 mod line;

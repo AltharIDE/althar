@@ -11,6 +11,7 @@ mod changing;
 mod drafting;
 mod goals;
 mod in_place;
+mod issues;
 mod leads;
 mod models;
 mod notes;
@@ -59,6 +60,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
     let [drafts, proposes, starts, draws, renames, sets] =
         std::array::from_fn(|_| planning.clone());
+    let [parts_of, adds] = std::array::from_fn(|_| planning.clone());
     let [changes, passes, retries, compacts, tunes, releads] =
         std::array::from_fn(|_| planning.clone());
     Handlers::default()
@@ -89,6 +91,12 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .with("compact_lead", move |call| {
             leads::compact_lead(compacts.clone(), call)
+        })
+        .with("set_part_of_issue", move |call| {
+            issues::set_part_of_issue(parts_of.clone(), call)
+        })
+        .with("add_issue", move |call| {
+            issues::add_issue(adds.clone(), call)
         })
         .with("change_lead", move |call| {
             releading::change_lead(releads.clone(), call)

@@ -16,6 +16,7 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{AltharCall, keep_althar_call};
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::drafts::tools::{self as filing, IssueTools};
 use althar_rt_workflow::errands::taking::ToDo;
 use althar_rt_workflow::errands::tools::{self as keeping, ErrandTools};
 use althar_rt_workflow::failed::Failed;
@@ -159,12 +160,13 @@ pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 /// `pulls` has what they stand on, on a port of their own, until `scope` closes.
 pub async fn serve(
     queries: &Queries,
-    (parts, planning, run, pulls, errands): (
+    (parts, planning, run, pulls, errands, issues): (
         &doing::Parts,
         &Planning,
         &RunTools,
         &PullRequestTools,
         &ErrandTools,
+        &IssueTools,
     ),
     agents: &AgentServices,
     background: &Background,
@@ -175,7 +177,8 @@ pub async fn serve(
         .and(doing::handlers(parts, planning))
         .and(running::handlers(run))
         .and(pulling::handlers(pulls))
-        .and(keeping::handlers(errands));
+        .and(keeping::handlers(errands))
+        .and(filing::handlers(issues));
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;

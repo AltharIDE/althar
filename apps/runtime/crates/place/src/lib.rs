@@ -7,6 +7,7 @@ pub mod errands;
 pub mod going;
 pub mod host_places;
 pub mod instructions;
+pub mod issues;
 pub mod launches;
 pub mod policy;
 pub mod preset_brief;

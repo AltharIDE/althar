@@ -22,6 +22,7 @@ import { automations } from './automations'
 import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
+import { issues } from './issues'
 import { keeps } from './keeps'
 import { leads } from './leads'
 import { made } from './made'
@@ -78,6 +79,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...shipping,
   ...drafts,
   ...errands,
+  ...issues,
   ...stacks,
   ...mergeLine,
   ...marks,

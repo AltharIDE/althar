@@ -63,6 +63,7 @@ use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
+use althar_rt_workflow::drafts::tools::IssueTools;
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::errands::{Errands, tools::ErrandTools};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
@@ -343,7 +344,7 @@ impl Runtime {
         };
         // The tools that plan stand on what is made below.
         let (planner, run_tools) = (Planning::default(), RunTools::default());
-        let pull_tools = PullRequestTools::default();
+        let (pull_tools, issue_tools) = (PullRequestTools::default(), IssueTools::default());
         let errands = Arc::new(Errands::new(
             ledger.clone(),
             launch.instance.clone(),
@@ -356,7 +357,14 @@ impl Runtime {
         };
         let served = tools::serve(
             &queries,
-            (&doing, &planner, &run_tools, &pull_tools, &errand_tools),
+            (
+                &doing,
+                &planner,
+                &run_tools,
+                &pull_tools,
+                &errand_tools,
+                &issue_tools,
+            ),
             &agents.services,
             background,
             scope,
@@ -614,6 +622,7 @@ impl Runtime {
             clock: background.clock().clone(),
             says: tools::change_worded,
         });
+        issue_tools.stand_on(drafts.clone(), tools::change_worded);
         run_tools.stand_on(runs::tools::Parts {
             runs: runs.clone(),
             keeper: Keeper {

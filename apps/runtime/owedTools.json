@@ -20,21 +20,6 @@
       ]
     },
     {
-      "area": "Issues and their trackers",
-      "needs": "The connectors to the trackers, and the store of issue drafts and changes.",
-      "tools": [
-        "read_issue (lead)",
-        "change_issue",
-        "change_issues",
-        "comment_on_issue",
-        "read_issue (coordinator)",
-        "find_issues",
-        "draft_issue",
-        "set_part_of_issue",
-        "add_issue"
-      ]
-    },
-    {
       "area": "Integrations",
       "needs": "The connectors’ own calls, whose limits and secrets are the connections’ (coordinator/tools/integrationTools.ts).",
       "tools": [
