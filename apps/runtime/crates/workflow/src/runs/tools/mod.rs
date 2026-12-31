@@ -13,9 +13,9 @@ mod settling;
 mod showing;
 mod waiting;
 
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use althar_kit::files::TaskRoot;
 use althar_kit::js::is_space;
 use althar_record::Writing;
 use althar_record::json::Json;
@@ -39,7 +39,7 @@ pub struct Parts {
     /// What keeps the pictures a lead hands.
     pub keeper: Keeper,
     /// Where tasks' worktrees and the coordinators' copies are.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     /// The runtime's words for what fails under one.
     pub says: Says,
 }
@@ -148,7 +148,7 @@ pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
 struct Tools {
     runs: Arc<Inner>,
     keeper: Keeper,
-    worktree_root: PathBuf,
+    worktree_root: TaskRoot,
     says: Says,
     /// The descriptions given in a call sent back.
     before: Arc<GivenBefore>,

@@ -4,11 +4,11 @@
 //! them again under a turn that reads them.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::background::{Background, Latch, Scope};
 use althar_kit::clock::SharedClock;
+use althar_kit::files::TaskRoot;
 use althar_kit::time::{Zone, local_time_words};
 use althar_rt_place::worktrees::coordinator_folder::{
     CoordinatorFolder, RepositoryCopy, coordinator_folder, coordinator_place,
@@ -39,7 +39,7 @@ pub struct Parts {
     pub copies: Arc<Copies>,
     pub reads: Reads,
     pub device_id: String,
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     /// Althar's own sign-ins, where the person's git can't reach a host.
     pub signed_in: Option<Arc<dyn SignIns>>,
     pub background: Background,
@@ -117,7 +117,8 @@ impl FreshCopies {
         let place = move |connection: &_| coordinator_place(connection, &device, &project);
         let place = parts.reads.run(Lane::Interactive, place).await?;
         let signed_in = parts.signed_in.as_deref();
-        let folder = coordinator_folder(&parts.copies, &parts.worktree_root, &place, signed_in);
+        let root = parts.worktree_root.now();
+        let folder = coordinator_folder(&parts.copies, &root, &place, signed_in);
         let folder = folder.await.map_err(ReadError::from)?;
         let now = self.clock().now_millis();
         self.with(project_id, |kept| {

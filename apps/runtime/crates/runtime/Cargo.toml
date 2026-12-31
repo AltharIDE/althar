@@ -73,4 +73,4 @@ tempfile.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "process", "test-util"] }
