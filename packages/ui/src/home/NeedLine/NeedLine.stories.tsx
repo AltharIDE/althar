@@ -344,3 +344,26 @@ export const AllStates: Story = {
     />
   ),
 }
+
+/** A trusted review bot found more after the pull request's rounds ran out: why, in a line, and the person's two answers. */
+export const BotFindingsHeld: Story = {
+  render: () => (
+    <NeedList style={{ maxWidth: 820 }}>
+      <NeedLine
+        kind={READY.kind}
+        project={READY.project}
+        title={READY.title}
+        brief="CodeRabbit has found more after 3 rounds. Let the lead take another, or leave them."
+        onOpen={fn()}
+        actions={
+          <>
+            <Button size="small" variant="signal">
+              Let the lead take another
+            </Button>
+            <Button size="small">Leave them</Button>
+          </>
+        }
+      />
+    </NeedList>
+  ),
+}

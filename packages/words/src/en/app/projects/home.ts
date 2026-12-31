@@ -76,6 +76,13 @@ const needs = {
   findings: (n: number) => (n === 0 ? 'no findings' : plural(n, { one: '1 finding', other: `${number(n)} findings` })),
   /** Who is stuck, where its agent has no name. */
   theAgent: 'The agent',
+  /** What a trusted review bot found after its pull request's rounds ran out: the person's answers, and what the line says once chosen. */
+  botHold: {
+    again: 'Let the lead take another',
+    leave: 'Leave them',
+    sent: 'Sent to the lead.',
+    left: 'Left.',
+  },
 }
 
 /** The composer on the home (features/home/HomeAsk.tsx). */
