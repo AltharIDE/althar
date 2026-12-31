@@ -76,10 +76,13 @@ use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
+use althar_rt_workflow::drafts::tools::IssueTools;
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::elsewhere::{self, Elsewhere};
+use althar_rt_workflow::errands::{Errands, tools::ErrandTools};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
-use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
+use althar_rt_workflow::integrations::{self, IntegrationTools};
+use althar_rt_workflow::line::{self, MergeLine};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
@@ -95,6 +98,7 @@ use crate::connections;
 use crate::environment::{Environment, opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
+use crate::hearing::Threads;
 use crate::leads::Leads;
 use crate::reach::{NobodySignedIn, Serving, attestations};
 use crate::running::LEADS_RUN;
@@ -384,10 +388,29 @@ impl Runtime {
         };
         // The tools that plan stand on what is made below.
         let (planner, run_tools) = (Planning::default(), RunTools::default());
-        let pull_tools = PullRequestTools::default();
+        let (pull_tools, issue_tools) = (PullRequestTools::default(), IssueTools::default());
+        let integration_tools = IntegrationTools::default();
+        let errands = Arc::new(Errands::new(
+            ledger.clone(),
+            launch.instance.clone(),
+            launch.id.clone(),
+            background.clock().clone(),
+        ));
+        let errand_tools = ErrandTools {
+            errands: errands.clone(),
+            says: tools::change_worded,
+        };
         let served = tools::serve(
             &queries,
-            (&doing, &planner, &run_tools, &pull_tools),
+            (
+                &doing,
+                &planner,
+                &run_tools,
+                &pull_tools,
+                &errand_tools,
+                &issue_tools,
+                &integration_tools,
+            ),
             &agents.services,
             background,
             scope,
@@ -646,6 +669,18 @@ impl Runtime {
             clock: background.clock().clone(),
             says: tools::change_worded,
         });
+        issue_tools.stand_on(drafts.clone(), tools::change_worded);
+        integration_tools.stand_on(integrations::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            drafts: drafts.clone(),
+            files: sessions.files().clone(),
+            errands: errand_tools.clone(),
+            says: tools::change_worded,
+        });
         run_tools.stand_on(runs::tools::Parts {
             runs: runs.clone(),
             keeper: Keeper {
@@ -790,13 +825,18 @@ impl Runtime {
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            launch_id: launch.id.clone(),
+            errands,
             connections: connections.clone(),
             git: queries.git.clone(),
             clock: background.clock().clone(),
             changes: changes.clone(),
-            // Nor does one hear how its merge goes: that waits for the tools it merges with.
-            hears: Arc::new(NobodyHears),
+            hears: Arc::new(Threads {
+                coordinator: coordinator.clone(),
+                sessions: sessions.clone(),
+                instance: launch.instance.clone(),
+                ledger: ledger.clone(),
+                reads: reads.clone(),
+            }),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),

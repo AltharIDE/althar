@@ -60,7 +60,8 @@ impl Row {
         writing.read(|connection| Self::read(connection, id))
     }
 
-    fn read(connection: &Connection, id: &str) -> Result<Self, ActError> {
+    /// The same, off a reader.
+    pub fn read(connection: &Connection, id: &str) -> Result<Self, ActError> {
         let found = first(connection, ROW, [id], |row| {
             let its = Self {
                 id: row.get(0)?,
@@ -133,7 +134,7 @@ impl Row {
     }
 
     /// The card its item shows.
-    fn card(&self) -> Content {
+    pub fn card(&self) -> Content {
         let product = Product::from_text(&self.product);
         let one = product
             .and_then(tracker_capabilities)
@@ -161,7 +162,7 @@ impl Row {
     }
 
     /// Says what became of it, and shows it as it now stands: it then.
-    fn became(
+    pub fn became(
         &self,
         writing: &Writing<'_>,
         actor_id: &str,
@@ -229,7 +230,7 @@ pub struct IssueEdit {
 }
 
 /// Labels as a person means them: trimmed, without blanks, each once.
-fn labels_of(labels: &[String]) -> Vec<String> {
+pub(super) fn labels_of(labels: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for label in labels.iter().map(|label| trim(label)) {
         if !label.is_empty() && !kept.iter().any(|one| one == label) {

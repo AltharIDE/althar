@@ -42,17 +42,22 @@ pub fn quoted(text: &str) -> String {
 }
 
 /// The most of a description an agent is given, in characters: the pull request's page has the rest.
-const DESCRIPTION_LENGTH: usize = 12_000;
+pub const DESCRIPTION_LENGTH: usize = 12_000;
 
 /// A pull request's description, in its author's words, for an agent: cut where it is long. None where it has none.
 pub fn description_words(body: &str) -> Option<String> {
+    description_cut(body, DESCRIPTION_LENGTH)
+}
+
+/// The same, cut at `most` characters.
+pub fn description_cut(body: &str, most: usize) -> Option<String> {
     let text = trim(body);
     let length = length(text);
     if length == 0 {
         return None;
     }
-    let cut = length > DESCRIPTION_LENGTH;
-    let mut shown = slice_to(text, DESCRIPTION_LENGTH);
+    let cut = length > most;
+    let mut shown = slice_to(text, most);
     if cut {
         shown.push('…');
     }
@@ -61,7 +66,7 @@ pub fn description_words(body: &str) -> Option<String> {
         quoted(&shown)
     );
     if cut {
-        let (most, length) = (in_thousands(DESCRIPTION_LENGTH), in_thousands(length));
+        let (most, length) = (in_thousands(most), in_thousands(length));
         words.push_str(&format!(
             "\n\nCut at {most} of its {length} characters: its page has the rest."
         ));

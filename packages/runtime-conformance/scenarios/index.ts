@@ -6,6 +6,7 @@ import { devices } from './devices'
 import { drafts } from './drafts'
 import { editors } from './editors'
 import { ends } from './ends'
+import { errands } from './errands'
 import { finishing } from './finishing'
 import { handing } from './handing'
 import { handedBack } from './handedBack'
@@ -28,6 +29,8 @@ import { automations } from './automations'
 import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
+import { integrations } from './integrations'
+import { issues } from './issues'
 import { keeps } from './keeps'
 import { leads } from './leads'
 import { made } from './made'
@@ -94,6 +97,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...attaching,
   ...shipping,
   ...drafts,
+  ...errands,
+  ...issues,
+  ...integrations,
   ...stacks,
   ...mergeLine,
   ...marks,

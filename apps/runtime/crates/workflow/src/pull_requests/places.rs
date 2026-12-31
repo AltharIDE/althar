@@ -28,7 +28,7 @@ patterns! {
 
 /// What finding one stands on. Cloning it shares it.
 #[derive(Clone)]
-pub(super) struct Projects {
+pub(crate) struct Projects {
     pub ledger: Ledger,
     pub reads: Reads,
     pub instance: Instance,
@@ -38,7 +38,7 @@ pub(super) struct Projects {
 
 /// A repository of a project's.
 #[derive(Clone, Debug)]
-pub(super) struct Binding {
+pub(crate) struct Binding {
     /// As the project calls it.
     pub name: String,
     /// Its remotes as the project keeps them.
@@ -60,7 +60,7 @@ impl Binding {
 }
 
 /// Where one a link or a number names is.
-pub(super) struct Place {
+pub(crate) struct Place {
     pub host: Arc<dyn CodeHost>,
     /// Its repository's path on the host.
     pub path: Vec<String>,
@@ -71,7 +71,7 @@ pub(super) struct Place {
 
 /// Why none is meant by a name, or can't be reached.
 #[derive(Debug)]
-pub(super) enum Unplaced {
+pub(crate) enum Unplaced {
     LinkUnconnected,
     NotAPullRequest,
     /// It is on this repository, which isn't the project's.

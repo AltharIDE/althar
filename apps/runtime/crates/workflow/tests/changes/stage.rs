@@ -48,6 +48,7 @@ use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::drafts::{self, Drafts};
+use althar_rt_workflow::errands::Errands;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::pull_requests::tools::{self, PullRequestTools};
@@ -641,10 +642,16 @@ async fn begin(
         clock: home.clock.shared(),
         says: |failed| Fault::of("Failed", &failed.says()),
     });
+    let errands = Errands::new(
+        home.ledger.clone(),
+        instance.clone(),
+        launch_id,
+        home.clock.shared(),
+    );
     let line = MergeLine::new(line::Parts {
         ledger: home.ledger.clone(),
         instance,
-        launch_id,
+        errands: Arc::new(errands),
         connections,
         git,
         clock: home.clock.shared(),

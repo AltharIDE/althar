@@ -98,15 +98,6 @@
       "what": "A plan that reviews someone's pull request."
     },
     {
-      "of": [
-        "StartTask",
-        "CreateTask"
-      ],
-      "part": "reading an issue from its tracker",
-      "waits": "Reading an issue from its tracker",
-      "what": "With an issue; draft_task and start_task with one too, by an agent."
-    },
-    {
       "of": [],
       "part": "a task started on an open pull request",
       "waits": "The code host’s tools (`attach_pull_request`)",
