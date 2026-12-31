@@ -675,6 +675,7 @@ impl Runtime {
         // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
         mend_stranded_ships(&ledger, &launch.instance, false).await;
         changes.carry_ships_on(launch.after_crash);
+        busy.launched();
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;

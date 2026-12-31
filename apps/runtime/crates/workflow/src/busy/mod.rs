@@ -155,14 +155,20 @@ impl Busy {
         self.0.mind.closes();
     }
 
-    /// Follows what frees a place and looks at the queue, from now on: the launch is up, and what a restart stopped waits
-    /// again. Never before, or a look that knew only some of what waits would give a place out of turn.
+    /// Follows what frees a place, from now on; the queue is looked at from [`Self::launched`].
     pub fn begin(&self, background: &Background, scope: &Scope, live: &Live, ends: &FollowUps) {
         let _ = (self.0.begun).set((background.clone(), scope.child()));
         self.0.follows(ends, scope);
         self.0.hears(background, scope, live);
         self.0.samples(background, scope);
-        self.0.looks(background, scope);
+    }
+
+    /// Looks at the queue from here on: the launch is up, all that starts work with it, and what a restart stopped waits again.
+    /// Never before, or a look that knew only some of what waits would give a place out of turn.
+    pub fn launched(&self) {
+        if let Some((background, scope)) = self.0.begun.get() {
+            self.0.looks(background, scope);
+        }
     }
 
     /// The places as they stand.
