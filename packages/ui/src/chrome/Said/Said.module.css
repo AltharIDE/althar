@@ -1,0 +1,36 @@
+/* a line at the window's foot, over what is there, clear of the pointer */
+.said {
+  position: fixed;
+  z-index: var(--z-tip);
+  bottom: 20px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  background: var(--float);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--lift-pop);
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--t-1);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: said var(--enter) var(--ease-out);
+}
+.said[data-failed] {
+  color: var(--danger);
+}
+@keyframes said {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .said {
+    animation: none;
+  }
+}

@@ -14,6 +14,7 @@ const meta = {
     onNewProject: fn(),
     onProject: fn(),
     onTryAgain: fn(),
+    onBoard: fn(),
   },
   decorators: [(Story) => <div style={{ minHeight: 420 }}>{Story()}</div>],
 } satisfies Meta<typeof LinkRefused>
@@ -86,3 +87,34 @@ export const FailedLooking: Story = {
     await expect(args.onTryAgain).not.toHaveBeenCalled()
   },
 }
+
+/** A link to a task Althar doesn't have, where the project is here: its board is the way on. */
+export const TaskGone: Story = {
+  args: { refusal: { kind: 'task-gone', board: { id: 'p1', name: 'kestrel', seed: 'proj_kestrel', ink: ProjectInk.Teal } } },
+  play: async ({ args }) => {
+    const page = within(document.body)
+    await expect(await page.findByRole('dialog', { name: 'This task isn’t in Althar' })).toBeInTheDocument()
+    await userEvent.click(page.getByRole('button', { name: 'Open the board' }))
+    await expect(args.onBoard).toHaveBeenCalledWith('p1')
+  },
+}
+
+/** A link to a task no home has, where a home runs an older release that can't look a task up: it may be on that home. */
+export const TaskGoneUnsearched: Story = {
+  args: {
+    refusal: { kind: 'task-gone', board: { id: 'p1', name: 'kestrel', seed: 'proj_kestrel', ink: ProjectInk.Teal }, unsearched: true },
+  },
+}
+
+/** A link to a task no home has, where one couldn't be looked on: it may be there, and Try again looks again. */
+export const TaskGoneUnreached: Story = {
+  args: {
+    refusal: { kind: 'task-gone', board: { id: 'p1', name: 'kestrel', seed: 'proj_kestrel', ink: ProjectInk.Teal }, unreached: true },
+  },
+}
+
+/** A link to a task whose project isn't here either: only Close. */
+export const TaskGoneNoBoard: Story = { args: { refusal: { kind: 'task-gone', board: null } } }
+
+/** A link to a task that holds more than its task and project, or that isn't a task's at all. */
+export const TaskUnread: Story = { args: { refusal: { kind: 'task-unread' } } }

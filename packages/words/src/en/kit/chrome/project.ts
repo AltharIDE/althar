@@ -346,6 +346,15 @@ interface LinkRefusedText {
   /** A link longer than it may be: its task, mostly, and, rarely, its project or the whole link. */
   tooLong: (most: number) => string
   command: string
+  /** A task the link names that Althar doesn't have: deleted, or on a home this computer isn't connected to. */
+  taskGone: string
+  taskGoneWhat: string
+  /** A home Althar is connected to couldn't be looked on, so the task may be on it. */
+  taskGoneUnreached: string
+  /** A home runs an older Althar that can't look a task up by its link, so the task may be on it. */
+  taskGoneUnsearched: string
+  taskUnreadWhat: string
+  board: string
   close: string
   newProject: string
   tryAgain: string
@@ -361,6 +370,13 @@ const linkRefused: LinkRefusedText = {
   tooLong: (most) =>
     `It’s longer than a link can be: a task may be at most ${number(most)} characters. Copy the text into the project’s composer instead.`,
   command: 'Its task starts with a command, which a link can’t give. Copy the text into the project’s composer instead.',
+  taskGone: 'This task isn’t in Althar',
+  taskGoneWhat: 'It may have been deleted, or it may be on a computer this one isn’t connected to.',
+  taskGoneUnreached: 'Althar couldn’t look on every computer it’s connected to, so the task may be on one of them.',
+  taskGoneUnsearched:
+    'A computer Althar is connected to runs an older version that can’t look up a task from a link, so the task may be on it. Update Althar there, then open the link again.',
+  taskUnreadWhat: 'A link to a task holds its task and its project, and nothing else.',
+  board: 'Open the board',
   close: 'Close',
   newProject: 'New project',
   tryAgain: 'Try again',

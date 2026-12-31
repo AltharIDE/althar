@@ -43,6 +43,8 @@ interface TaskMenuText {
   /** Opening the folder, in the editor named. */
   open: (editor: string) => string
   rename: string
+  /** Copies a link that opens Althar on the task (althar://task). */
+  copyLink: string
   startNow: string
   /** Takes its plan out of the line, or stops its countdown, until it is started. */
   hold: string
@@ -87,6 +89,7 @@ const taskMenu: TaskMenuText = {
   label: 'This task',
   open: (editor) => `Open in ${editor}`,
   rename: 'Rename',
+  copyLink: 'Copy link',
   startNow: 'Start now',
   hold: 'Hold',
   changeTeam: 'Change the team…',

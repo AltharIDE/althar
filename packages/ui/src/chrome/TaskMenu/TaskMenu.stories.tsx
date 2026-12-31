@@ -26,6 +26,16 @@ type Story = StoryObj<typeof meta>
 export const Closed: Story = {}
 /** While it works, waits on you, or waits out a limit: stop it, or abandon it. */
 export const Working: Story = { args: { defaultOpen: true } }
+/** Any task can hand its link on: Copy link, which the window says it did at once. */
+export const CopyingItsLink: Story = {
+  args: { onRename: fn(), onCopyLink: fn(), defaultOpen: true },
+  play: async ({ args }) => {
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Copy link' }))
+    await expect(args.onCopyLink).toHaveBeenCalledOnce()
+  },
+}
+
+export const CopyingItsLinkDark: Story = { ...CopyingItsLink, globals: { theme: 'dark' } }
 /** A task at work: its team still changes, as a task that hasn't begun does. */
 export const ChangingTheTeam: Story = { args: { onChangeTeam: fn(), defaultOpen: true } }
 

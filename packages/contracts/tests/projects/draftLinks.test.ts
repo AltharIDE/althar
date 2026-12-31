@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { DRAFT_LINK_PROJECT, DRAFT_LINK_TEXT, draftLinkIn, draftLinkOf } from '../../src/projects/draftLinks'
+import {
+  appLinkIn,
+  DRAFT_LINK_PROJECT,
+  DRAFT_LINK_TEXT,
+  draftLinkIn,
+  draftLinkOf,
+  TASK_LINK_LENGTH,
+  taskLinkIn,
+  taskLinkOf,
+} from '../../src/projects/draftLinks'
 
 describe('a link that drafts a task', () => {
   it('reads the project and the task, escaped as a browser or a script escapes them', () => {
@@ -65,5 +74,61 @@ describe('a link that drafts a task', () => {
     // Counted as a person counts them: an emoji is one character, however it is escaped.
     expect(draftLinkIn(draftLinkOf('p', '😀'.repeat(DRAFT_LINK_TEXT)))).toMatchObject({ kind: 'draft' })
     expect(draftLinkIn(draftLinkOf('p', '😀'.repeat(DRAFT_LINK_TEXT + 1)))).toEqual({ kind: 'refused', why: 'too-long' })
+  })
+})
+
+const TASK = `task_${'a1'.repeat(16)}`
+const PROJECT = `proj_${'0f'.repeat(16)}`
+
+describe('a link that opens a task', () => {
+  it('reads the task and its project, as the link Copy link makes', () => {
+    expect(taskLinkIn(taskLinkOf(TASK, PROJECT))).toEqual({ kind: 'task', task: TASK, project: PROJECT })
+    expect(taskLinkIn(`althar://task?id=${TASK}&project=${PROJECT}`)).toEqual({ kind: 'task', task: TASK, project: PROJECT })
+    expect(taskLinkIn(` ALTHAR://task/?project=${PROJECT}&id=${TASK} `)).toEqual({ kind: 'task', task: TASK, project: PROJECT })
+    // Its project is only the way on where the task isn't found, so a link without one still opens the task.
+    expect(taskLinkIn(`althar://task?id=${TASK}`)).toEqual({ kind: 'task', task: TASK, project: null })
+    expect(appLinkIn(taskLinkOf(TASK, PROJECT))).toEqual({ kind: 'task', task: TASK, project: PROJECT })
+    expect(appLinkIn('althar://new?project=p&text=t')).toEqual({ kind: 'draft', project: 'p', text: 't' })
+  })
+
+  it('leaves any other address alone: another scheme, the phone’s pairing link, a draft, a page', () => {
+    for (const other of [
+      `https://althar.ai/task?id=${TASK}`,
+      `http://task?id=${TASK}`,
+      'althar://pair#1.abc',
+      `althar://tasks?id=${TASK}`,
+      `althar://task/other?id=${TASK}`,
+      `althar://new?project=${PROJECT}`,
+    ])
+      expect(taskLinkIn(other)).toBeNull()
+    expect(taskLinkIn('not a link')).toBeNull()
+    expect(appLinkIn('althar://pair#1.abc')).toBeNull()
+  })
+
+  it('refuses a link with anything in it but the two ids, said once', () => {
+    const unreadable = { kind: 'task-refused', why: 'unreadable' }
+    for (const given of [
+      `althar://task?id=${TASK}&project=${PROJECT}&text=Fix%20it`,
+      `althar://task?id=${TASK}&project=${PROJECT}&start=now`,
+      `althar://task?id=${TASK}&id=${TASK}`,
+      `althar://task?id=${TASK}#comment`,
+      'althar://task',
+      'althar://task?project=' + PROJECT,
+      'althar://task?id=task_1',
+      `althar://task?id=${TASK}x`,
+      `althar://task?id=${TASK.toUpperCase()}`,
+      `althar://task?id=${TASK}&project=acme/api`,
+      `althar://task?id=${PROJECT}`,
+      `althar://task?id=%E2%80%AE${TASK}`,
+    ])
+      expect(taskLinkIn(given), given).toEqual(unreadable)
+  })
+
+  it('refuses a link longer than two ids need, before reading it', () => {
+    expect(taskLinkIn(`althar://task?id=${TASK}&project=${PROJECT}&${'x'.repeat(TASK_LINK_LENGTH)}=1`)).toEqual({
+      kind: 'task-refused',
+      why: 'too-long',
+    })
+    expect(taskLinkIn(`althar://task?id=${TASK}&project=${PROJECT}`)!.kind).toBe('task')
   })
 })
