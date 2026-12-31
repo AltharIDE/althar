@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 
 import * as plainHttp from '../../src/http/http'
 import * as plainReviews from '../../src/codeHosts/hostReviews'
+import { ConnectorFailed } from '../../src/http/errors'
 import { stubFetch, type Route } from '../stub'
 import { makeHttp, postHostReview, reviewCommitMatches } from '../held'
 
@@ -53,6 +54,11 @@ const gitLabNoteRoutes = (): ReadonlyArray<Route> => {
       },
     ],
   ]
+}
+/** One nothing keeps for the Rust: its calls are answered by the test's own hand. */
+const plainly = (product: (typeof fixtures)[number]['product'], routes: ReadonlyArray<Route>) => {
+  const stub = stubFetch(routes)
+  return { ...stub, http: plainHttp.makeHttp({ product, fetch: stub.fetch, authorization: Effect.succeed('Bearer test-token') }) }
 }
 const client = (product: (typeof fixtures)[number]['product'], routes: ReadonlyArray<Route>) => {
   const stub = stubFetch(routes)
@@ -289,6 +295,50 @@ describe('posting reviews on GitLab and Bitbucket', () => {
           ['POST', bulkPublish],
         ],
       )
+    }),
+  )
+  it.effect('says part of a review was posted where a write’s answer was too large to read, and not where a read’s was', () =>
+    Effect.gen(function* () {
+      for (const f of fixtures) {
+        const failing = (tooLarge: (method: string, url: string) => boolean) => {
+          const { http } = plainly(f.product, [
+            ['GET', f.base, { json: f.head }],
+            ...(f.product === 'gitlab' ? gitLabNoteRoutes() : []),
+            ['DELETE', /draft_notes/, { status: 204 }],
+            ['POST', /comments$/, { json: { id: 7 } }],
+          ])
+          const limited: Pick<typeof http, 'json'> = {
+            json: (schema, method, url, body) =>
+              tooLarge(method, url)
+                ? Effect.fail(new ConnectorFailed({ product: f.product, reason: 'invalid_response', message: 'Too large.', sizeLimit: 9 }))
+                : http.json(schema, method, url, body),
+          }
+          const review = { event: 'comment', body: 'Review', commit: head, comments: [] } as const
+          return Effect.flip(plainReviews.postHostReview(f.product, limited, f.base, review, me))
+        }
+        const unread = yield* failing((method) => method === 'GET')
+        assert.deepStrictEqual([unread.message, unread.sizeLimit], ['Too large.', 9])
+        const unsure = yield* failing((method, url) => method === 'POST' && url !== drafts)
+        assert.include(unsure.message, 'Part of this review was posted')
+      }
+      // Its drafts are staged, and its change then can't be read: they are taken back, and none of it was posted.
+      const f = fixtures[0]
+      let reads = 0
+      const { http, sent } = plainly('gitlab', [
+        ['GET', f.base, { json: f.head }],
+        ['DELETE', /draft_notes/, { status: 204 }],
+        ...gitLabNoteRoutes(),
+      ])
+      const later: Pick<typeof http, 'json'> = {
+        json: (schema, method, url, body) =>
+          url === f.base && ++reads === 2
+            ? Effect.fail(new ConnectorFailed({ product: 'gitlab', reason: 'invalid_response', message: 'Too large.', sizeLimit: 9 }))
+            : http.json(schema, method, url, body),
+      }
+      const review = { event: 'comment', body: 'Review', commit: head, comments: [] } as const
+      const unread = yield* Effect.flip(plainReviews.postHostReview('gitlab', later, f.base, review, me))
+      assert.strictEqual(unread.message, 'Too large.')
+      assert.strictEqual(sent.at(-1)?.method, 'DELETE')
     }),
   )
   it.effect('treats a GitLab draft that disappeared before publishing as possibly already posted', () =>
