@@ -103,6 +103,21 @@ const DEFAULT_BRANCHES = new Set(['main', 'master', 'trunk', 'develop'])
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
 
+/** Whether an address names its host, `https://host/path` or `//host/path`, and isn't only a path there. */
+const WHOLE = /^(?:[a-z][a-z\d+.-]*:)?[\\/]{2}/i
+
+/**
+ * The path of an API call's address, as its words may be shown and kept: never its sign-in, query or fragment, which may hold
+ * a secret. One that can't be parsed has only what comes after any sign-in.
+ */
+const pathIn = (address: string): string => {
+  if (!WHOLE.test(address)) return address.replace(/[?#].*$/s, '')
+  const parsed = URL.parse(address, 'https://host')
+  if (parsed !== null) return parsed.pathname
+  const [, path = ''] = /^[^\\/?#]*([^?#]*)/.exec(address.replace(WHOLE, '').replace(/^.*@/s, '')) ?? []
+  return path
+}
+
 /** A general call (`graphql`, `api`) read by what it sends: a mutation's name, or a method and path. */
 const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> | undefined => {
   const query = stringOf(input, ['query', 'mutation'])
@@ -114,8 +129,9 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   const path = stringOf(input, ['path', 'endpoint', 'url']) ?? ''
   if (method === undefined) return undefined
   if (method === 'GET' || method === 'HEAD') return []
-  const words = wordsInName(path)
-  return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
+  // A merge its query asks for is one too, though only the path's words are said.
+  const merges = wordsInName(path).includes('merge')
+  return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(merges ? ['merge'] : []), ...wordsInName(pathIn(path))]
 }
 
 /** The fields that say where an API call goes: its address, or the host it goes to. */
@@ -125,14 +141,8 @@ const ADDRESSES = ['path', 'endpoint', 'url', 'base_url', 'baseUrl', 'host', 'ho
 const hostsOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> =>
   ADDRESSES.flatMap((key) => {
     const address = stringOf(input, [key]) ?? ''
-    const whole = /^[a-z][a-z\d+.-]*:\/\//i.test(address)
-      ? address
-      : address.startsWith('//')
-        ? `https:${address}`
-        : key.toLowerCase().startsWith('host') && address !== ''
-          ? `https://${address}`
-          : undefined
-    const host = whole === undefined ? '' : (URL.parse(whole)?.host ?? '')
+    const whole = WHOLE.test(address) ? address : key.startsWith('host') && address !== '' ? `https://${address}` : undefined
+    const host = whole === undefined ? '' : (URL.parse(whole, 'https://host')?.host ?? '')
     return host === '' ? [] : [host]
   })
 
@@ -144,7 +154,7 @@ const placeOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string
   const paths = ADDRESSES.flatMap((key) => {
     const [, path] =
       /(?:^|\/)((?:repos\/[\w.-]+\/[\w.-]+|projects\/[\w.%-]+)(?:\/(?:pulls|issues|merge_requests)\/\d+)?)(?:[/?#]|$)/.exec(
-        stringOf(input, [key])?.replace(/[?#].*$/s, '') ?? '',
+        pathIn(stringOf(input, [key]) ?? ''),
       ) ?? []
     return path === undefined ? [] : [path]
   })
@@ -168,21 +178,9 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
   const act = actOf(call, rawInput)
   if (READS.has(wordsInName(call.tool)[0] ?? '')) return act
   const route: Array<string> = []
-  /** One that can't be undone, by each of the names it goes by where it was read, and with where it goes. */
-  const lastingOf = (acts: ReadonlyArray<McpAct>, input: unknown): McpAct | undefined => {
-    const lasting = acts.find(({ kind }) => kind !== undefined)
-    if (lasting === undefined) return undefined
-    const given = record(mcpArgumentsOf(input))
-    // By itself, only a call to a host says where it goes: any other goes to its server.
-    const goes =
-      route.length > 0
-        ? `It’s passed on to ${[route.join(', then '), ...placeOf(given)].join(', ')}.`
-        : hostsOf(given).length > 0
-          ? `It goes to ${placeOf(given).join(', ')}.`
-          : undefined
-    const rules = [...new Set(acts.flatMap(ruleOf))]
-    return { ...lasting, server: call.server, tool: call.tool, rules, ...(goes === undefined ? {} : { goes }) }
-  }
+  // Everything it is read as, by the gateway's own name and by each it passes on to: any of them may be kept by a rule of its own.
+  const acts = [act]
+  const given = [rawInput]
   let input = rawInput
   for (let passed = mcpCallInInput(input); passed !== undefined; passed = mcpCallInInput(input)) {
     // The first may be the call itself, as Codex's bridge gives it.
@@ -190,12 +188,24 @@ export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
     if (!itself) route.push(`${passed.server}: ${passed.tool}`)
     // By the gateway's own name too, as a general one says what it does by what it is given.
     const its = actOf(passed, input)
-    const lasting = lastingOf([actOf(call, input), its], input)
-    if (lasting !== undefined) return lasting
-    if (!itself && !its.acts) return act
+    acts.push(actOf(call, input), its)
+    given.push(input)
+    if (!itself && !its.acts) break
     input = mcpArgumentsOf(input)
   }
-  return lastingOf([act], rawInput) ?? act
+  const lasting = acts.find(({ kind }) => kind !== undefined)
+  if (lasting === undefined) return act
+  const inputs = given.map((one) => record(mcpArgumentsOf(one)))
+  const places = [...new Set(inputs.flatMap(placeOf))]
+  // By itself, only a call to a host says where it goes: any other goes to its server.
+  const goes =
+    route.length > 0
+      ? `It’s passed on to ${[route.join(', then '), ...places].join(', ')}.`
+      : inputs.some((one) => hostsOf(one).length > 0)
+        ? `It goes to ${places.join(', ')}.`
+        : undefined
+  const rules = [...new Set(acts.flatMap(ruleOf))]
+  return { ...lasting, server: call.server, tool: call.tool, rules, ...(goes === undefined ? {} : { goes }) }
 }
 
 /** What a call does by its own name, and what it is given. */

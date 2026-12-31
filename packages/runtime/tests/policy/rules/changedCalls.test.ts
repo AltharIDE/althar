@@ -650,6 +650,12 @@ describe('a call its agent named in more than one way', () => {
     assert.include(both, 'It named “a b.md”, “a \\u{20}b.md”.')
   })
 
+  it('refuses one given a web address as a path, which may hold a sign-in, and shows a file’s', () => {
+    const said = (path: string) => saidWhole(request({ changed: true, saidAs: [list], rawInput: { path } }))
+    assert.include(said('/work/kestrel/notes.md'), '/work/kestrel/notes.md')
+    for (const scheme of ['https:', '']) assert.isUndefined(said(`${scheme}//someone:synthetic@git.example/repos/a/b`))
+  })
+
   it('refuses one whose call was given something beside its arguments, though those are empty', () => {
     const input = { server: 'notes', tool: 'list', arguments: {} }
     const said = (beside: object) => [

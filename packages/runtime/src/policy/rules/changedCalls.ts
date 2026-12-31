@@ -60,6 +60,9 @@ const namesIt = (key: string, value: unknown) =>
   (typeof value === 'string' || typeof value === 'number') &&
   NAMING.some(([keys, written]) => keys.includes(key) && written.test(String(value)))
 
+/** A web address given as a path: it may hold a sign-in or a token, as a file's path doesn't. */
+const ADDRESS = /^\s*(?:[a-z][a-z\d+.-]*:)?[\\/]{2}/i
+
 /**
  * Whether a card may say all an input holds: only what the store keeps of any call (`essentials`: its command and paths), and
  * what names the thing it acts on. The rest, such as a file's contents or a post's words, may hold a secret.
@@ -68,7 +71,9 @@ const showable = (request: PermissionRequest, input: unknown): boolean => {
   const held = givenIn(request, input)
   if (saysBeside(request, input) || typeof held !== 'object' || held === null || Array.isArray(held)) return false
   const kept = essentials(held).input
-  return Object.entries(held).every(([key, value]) => namesIt(key, value) || isDeepStrictEqual(kept[key], value))
+  return Object.entries(held).every(
+    ([key, value]) => namesIt(key, value) || (isDeepStrictEqual(kept[key], value) && !ADDRESS.test(String(value))),
+  )
 }
 
 /**

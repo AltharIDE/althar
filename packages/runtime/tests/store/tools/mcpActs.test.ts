@@ -130,6 +130,41 @@ describe('MCP calls', () => {
     for (const passed of [true, false]) assert.notInclude(staysOf(at('git.one.example'), passed), 'synthetic')
   })
 
+  it('says nothing of an address but its host and path, on the whole card, in its reason and in what is kept of the call', () => {
+    const at = (host: string) =>
+      `https://synthetic-user:synthetic-pass@${host}/api/v4/projects/1/repository/branches/old?token=synthetic-query#synthetic-fragment`
+    // One no parser takes, for its port, among them.
+    for (const url of [at('git.one.example'), at('git.one.example:port'), at('git.one.example').slice('https:'.length)])
+      for (const key of ['url', 'path', 'endpoint'])
+        for (const method of ['DELETE', 'POST'])
+          for (const passed of [true, false]) {
+            const given = { method, [key]: url }
+            const rawInput = passed ? { server: 'web', tool: 'api', arguments: given } : given
+            const request = { ...call('Call it', rawInput), mcp: { server: 'gateway', tool: 'api' } }
+            const [card, verdict, act] = [irreversibleOf(request, everything), decide(request, everything), mcpActOf(request.mcp, rawInput)]
+            assert.strictEqual(verdict.verdict, method === 'DELETE' ? 'ask' : 'allow')
+            if (method === 'DELETE') assert.include(card?.verb, 'projects 1 repository branches old')
+            assert.notInclude(JSON.stringify([card, verdict, act]), 'synthetic')
+          }
+    // A merge its query asks for is still one.
+    const asked = mcpActOf({ server: 'web', tool: 'api' }, { method: 'POST', path: '/changes/7?action=merge' })
+    assert.strictEqual(asked.kind, 'publish')
+  })
+
+  it('keeps a call by the rules of its gateway’s own act and of what it passes on alike, however its bridge gives it', () => {
+    const given = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/7/merge', server: 'git', tool: 'force_push_branch' }
+    const pair = { server: 'gateway', tool: 'api' }
+    for (const rawInput of [given, { ...pair, arguments: given }]) {
+      const act = mcpActOf(pair, rawInput)
+      assert.deepStrictEqual([act.verb, act.rules], ['Merge', ['deploy', 'force-push']])
+      assert.include(act.goes, 'It’s passed on to git: force_push_branch')
+      for (const never of ['force-push', 'deploy'] as const) {
+        const rules = { ...everything, project: { ...MVP_RULES, mode: 'allow' as const, never: [never] } }
+        assert.strictEqual(decide({ ...call('Call it', rawInput), mcp: pair }, rules).verdict, 'deny')
+      }
+    }
+  })
+
   it('keeps a call a gateway passes on by the rule it is kept by when asked for directly', () => {
     const verdictOf = (never: 'force-push' | 'delete-branch', tool: string, passed: boolean) => {
       const given = { branch: 'feature' }
