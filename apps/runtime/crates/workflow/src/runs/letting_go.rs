@@ -24,7 +24,10 @@ use super::stuck_info::StepKind;
 const AT_WORK: &str = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
 
 /// Where a round of work started, as its first step keeps it; none for a run of a plan.
-pub(super) fn round_start(connection: &Connection, run: &Run) -> Result<Option<(Back, Json)>, ReadError> {
+pub(super) fn round_start(
+    connection: &Connection,
+    run: &Run,
+) -> Result<Option<(Back, Json)>, ReadError> {
     if run.plan.is_some() {
         return Ok(None);
     }

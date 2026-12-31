@@ -117,7 +117,8 @@ fn not_kept(Refusal(words): Refusal) -> ActError {
 
 /// The tools done here, with what each answers.
 pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
-    let [ends, goal, collection, asks, waits, shows, reviews] = std::array::from_fn(|_| tools.clone());
+    let [ends, goal, collection, asks, waits, shows, reviews] =
+        std::array::from_fn(|_| tools.clone());
     Handlers::default()
         .with("finish_step", move |call| {
             ends.clone().done(call, Tools::finish_step)

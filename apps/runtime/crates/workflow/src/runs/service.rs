@@ -149,6 +149,7 @@ impl Runs {
     /// Starts the steps that wait for a place as each gets one, and looks at those held for a checkout, a reset or a cause on
     /// this computer, from here on.
     pub fn begin(&self) {
+        self.0.changes.reviewed_by(Arc::new(self.called()));
         self.starts_steps();
         self.looks_at_held();
         self.carries_on_held();

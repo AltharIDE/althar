@@ -114,8 +114,7 @@ impl Tools {
         let (thread, task) = (access.thread_id.clone(), access.task_id.clone());
         let read = self.read(move |connection| {
             let key = "SELECT node_key FROM threads WHERE id = ?1";
-            let key: Option<Option<String>> =
-                first(connection, key, [&thread], |row| row.get(0))?;
+            let key: Option<Option<String>> = first(connection, key, [&thread], |row| row.get(0))?;
             if key.flatten().as_deref() == Some(MERGE_REVIEW) {
                 return Err(ReadError::Owed("the review after a merge"));
             }
@@ -177,25 +176,35 @@ impl Tools {
                 "summary" => summary,
                 "findings" => findings.len() as i64,
             };
-            its.ended(writing, &system, &attempt, (NodeAttemptState::Succeeded, output))?;
+            its.ended(
+                writing,
+                &system,
+                &attempt,
+                (NodeAttemptState::Succeeded, output),
+            )?;
             let on: Option<(String, Option<String>)> = writing.read(|connection| {
                 let on = "SELECT agent_id, model FROM provider_sessions WHERE id = ?1";
-                let on = first(connection, on, [&session], |row| Ok((row.get(0)?, row.get(1)?)));
+                let on = first(connection, on, [&session], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                });
                 on.map_err(ActError::from)
             })?;
             let (agent, model) = on.unzip();
-            its.say(writing, &content!(StepResult;
-                "step" => "review",
-                // Which review this is, so its report opens its own findings, whatever ran after.
-                "attemptId" => attempt.id.as_str(),
-                "round" => round,
-                "verdict" => verdict,
-                "summary" => summary,
-                "findings" => Json::List(findings.iter().map(Finding::json).collect()),
-                "instructions" if instructions,
-                "agentId" => agent,
-                "model" if model.flatten(),
-            ))?;
+            its.say(
+                writing,
+                &content!(StepResult;
+                    "step" => "review",
+                    // Which review this is, so its report opens its own findings, whatever ran after.
+                    "attemptId" => attempt.id.as_str(),
+                    "round" => round,
+                    "verdict" => verdict,
+                    "summary" => summary,
+                    "findings" => Json::List(findings.iter().map(Finding::json).collect()),
+                    "instructions" if instructions,
+                    "agentId" => agent,
+                    "model" if model.flatten(),
+                ),
+            )?;
             Ok(Some(recorded))
         });
         let Some(recorded) = recorded.await? else {

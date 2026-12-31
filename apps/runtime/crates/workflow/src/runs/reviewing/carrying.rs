@@ -57,10 +57,7 @@ impl Inner {
         let gives_up = carrying.answer == StepAnswer::Abandon;
         let handed = carrying.answer.picked().cloned();
         let ends = match gives_up {
-            true => (
-                NodeAttemptState::Cancelled,
-                fields! { "skipped" => true },
-            ),
+            true => (NodeAttemptState::Cancelled, fields! { "skipped" => true }),
             false => {
                 let to = handed.as_ref().map(|picked| picked.agent_id.as_str());
                 let to = to.or(info.agent_id());
@@ -108,7 +105,8 @@ impl Inner {
                 HandedOn::Limit => About::Limit,
                 HandedOn::Stall { .. } => About::Stall,
             };
-            self.say(run, out_said(said, about, handed.is_none() || !same)).await?;
+            self.say(run, out_said(said, about, handed.is_none() || !same))
+                .await?;
         }
         let round = info.round();
         let reviewing = Reviewing {
@@ -165,7 +163,10 @@ impl Inner {
         let planned = run.steps()?.review;
         let its = Planned::of(step);
         let planned = planned.filter(|planned| {
-            steers && its.as_ref().is_some_and(|its| its.agent_id == planned.agent_id)
+            steers
+                && its
+                    .as_ref()
+                    .is_some_and(|its| its.agent_id == planned.agent_id)
         });
         let mut instead: Option<Instead> = None;
         if let Some(planned) = &planned {
@@ -180,7 +181,9 @@ impl Inner {
             _ => step.clone(),
         };
         let Some(step) = Planned::of(&step) else {
-            return Err(ReadError::unreadable("a review that waited for a place", "no agent").into());
+            return Err(
+                ReadError::unreadable("a review that waited for a place", "no agent").into(),
+            );
         };
         let on = Round {
             round,

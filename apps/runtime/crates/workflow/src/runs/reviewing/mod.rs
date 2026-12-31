@@ -29,7 +29,9 @@ use super::carrying::Picked;
 use super::record::{Planned, Run};
 use super::service::{Inner, Runs};
 use super::stuck_info::{On, StepKind, StuckInfo};
+use super::watching::Called;
 use crate::busy::{Entering, Follows};
+use crate::changes::ship::reviewing::Reviews;
 
 /// How a round of review comes.
 #[derive(Clone, Debug, Default)]
@@ -78,6 +80,19 @@ fn step_on(plan: (&Json, &Planned), instead: Option<&Instead>, picked: Option<&P
         }
     }
     step
+}
+
+impl Reviews for Called {
+    /// Althar's step on its way to the code host: read, settled, and then the Ship goes on.
+    fn review(&self, run: Run) -> BoxFuture<'static, Result<(), ActError>> {
+        let runs = self.runs();
+        Box::pin(async move {
+            let Some(Runs(inner)) = runs else {
+                return Ok(());
+            };
+            inner.reviews(&run, 0, Reviewing::default()).await.map(drop)
+        })
+    }
 }
 
 impl Inner {

@@ -105,10 +105,6 @@ impl Inner {
                         continue;
                     }
                     tracing::warn!(error = %failed, "Could not ship the next change");
-                    // Only an agent could carry them on, which this runtime has none of yet: they stay to ship.
-                    if matches!(&failed, Failed::Act(ActError::Read(ReadError::Owed(_)))) {
-                        return;
-                    }
                     let why = match working {
                         true => "The task was still at work. Ship it once that is done.".to_owned(),
                         false => format!("{} Ship it again.", inner.said(failed)),

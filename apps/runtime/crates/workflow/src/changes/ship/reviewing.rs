@@ -3,22 +3,25 @@
 //! check needs to read it, and the commits a Ship sends once its lead's last fixes are taken as they are.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use althar_kit::js::{patterns, slice_to};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::sql;
+use althar_rt_read::standing::built_nothing;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, ReadError};
+use althar_rt_store::{ActError, Lane, ReadError};
+use futures_util::future::BoxFuture;
 
-use super::parameters::by_folder;
+use super::parameters::{by_folder, has_review};
 use super::pressing::texts;
 use super::records::Run;
-use crate::changes::Changes;
 use crate::changes::aside::lines;
 use crate::changes::review_shown::Tiny;
 use crate::changes::shipping::Heads;
 use crate::changes::turns::Listening;
+use crate::changes::{Changes, Inner};
 use crate::failed::Failed;
 use crate::runs::worktrees::{Tree, worktrees_of};
 
@@ -83,10 +86,7 @@ fn last_read(
         )?;
         copies.push((tree, read.flatten()));
     }
-    Ok(Some(LastRead {
-        named,
-        copies,
-    }))
+    Ok(Some(LastRead { named, copies }))
 }
 
 /// A worktree a Ship's reviewer reads, and what came to it since.
@@ -365,5 +365,49 @@ impl Changes {
             }
         }
         Ok(shipped.words(&parts))
+    }
+}
+
+/// What has an agent read a Ship's work before it goes up: the runs, which are made after the changes they send.
+pub trait Reviews: Send + Sync {
+    /// Has the Ship's reviewer read it, whose end carries it on.
+    fn review(&self, run: Run) -> BoxFuture<'static, Result<(), ActError>>;
+}
+
+impl Changes {
+    /// What has a Ship's work read before it goes up, told once it is made.
+    pub(crate) fn reviewed_by(&self, reviews: Arc<dyn Reviews>) {
+        let _ = self.0.reviews.set(reviews);
+    }
+}
+
+impl Inner {
+    /// Begins a Ship just admitted, with its task's lock held: its run back where its reviewer reads it first, for
+    /// [`Self::reviews`] once the lock is let go, as what the review leads to takes it again. With nothing to read, or no one to
+    /// read it, it goes up at once.
+    pub(super) async fn begins(self: &Arc<Self>, run: Run) -> Option<Run> {
+        let (its, task) = (run.clone(), run.task.clone());
+        let queries = &self.listening.queries;
+        let reads = queries.read_afresh(Lane::Interactive, move |connection, reading| {
+            let reviewed = has_review(&its.plan(connection)?);
+            // What can't be read may be something to review.
+            Ok(reviewed && !built_nothing(connection, reading, &task).unwrap_or(false))
+        });
+        if reads.await.unwrap_or(true) {
+            return Some(run);
+        }
+        self.concludes(&run, None).await;
+        None
+    }
+
+    pub(super) async fn reviews(&self, run: Run) {
+        let Some(reviews) = self.reviews.get() else {
+            return;
+        };
+        if let Err(error) = reviews.review(run).await
+            && self.cut().is_ok()
+        {
+            tracing::warn!(%error, "Could not have a Ship reviewed");
+        }
     }
 }

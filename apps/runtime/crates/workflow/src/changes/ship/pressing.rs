@@ -4,6 +4,7 @@
 //!
 //! One whose review comes first needs its reviewer, so it is refused, as owed, before anything of it begins.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use althar_domain::{AggregateType, RunState, TaskState, kinds};
@@ -14,7 +15,6 @@ use althar_record::states::Move;
 use althar_record::states::tasks::move_task;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::worktrees::first_write::unbranched;
-use althar_rt_read::standing::built_nothing;
 use althar_rt_read::thread;
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::cards::touch_card;
@@ -22,8 +22,9 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::again::ship_waits;
-use super::parameters::{has_review, plan_of, reviews_before, route_json};
+use super::parameters::{plan_of, reviews_before, route_json};
 use super::records::{Run, current_run};
+use super::recovery::Answering;
 use crate::changes::guarded::nothing_went_up;
 use crate::changes::holding::{is_held, kept_open};
 use crate::changes::open_change::is_coming;
@@ -60,6 +61,8 @@ pub(super) struct Asked {
     pub at: Heads,
     /// The person's own press, which may take the committed work of a stopped run, without resuming it.
     pub pressed: bool,
+    /// The call on a Ship that couldn't go up, which the person answers by this one in its place.
+    pub answers: Option<Arc<Answering>>,
 }
 
 pub(super) fn refused(why: ShipRefusal) -> ActError {
@@ -246,6 +249,8 @@ struct Admitting {
     last: Last,
     /// The last run is stopped, and this takes its place.
     replaces: bool,
+    /// The call on that run the person answers by this.
+    answers: Option<Arc<Answering>>,
     parameters: Json,
 }
 
@@ -266,6 +271,9 @@ impl Admitting {
         })?;
         if !still {
             return Err(refused(ShipRefusal::Working));
+        }
+        if let Some(answering) = &self.answers {
+            answering.closes(writing)?;
         }
         let run = writing.id::<kinds::Run>()?;
         if self.replaces {
@@ -423,18 +431,6 @@ impl Listening {
                 }
             }
         }
-        // Its review reads first, by an agent: with nothing to read, or no one to, it goes up at once.
-        if has_review(&parameters) {
-            let task = task_id.to_owned();
-            let built = self
-                .queries
-                .read_afresh(Lane::Interactive, move |connection, reading| {
-                    built_nothing(connection, reading, &task)
-                });
-            if !built.await? {
-                return Err(ActError::owed("the review before a Ship").into());
-            }
-        }
         let from = self.review_marks(task_id, only.as_deref()).await?;
         // What each change was at as the person pressed: one that ships after another goes no further than that.
         let shipped: Option<Vec<String>> = only.is_some().then(|| groups.concat());
@@ -478,6 +474,7 @@ impl Listening {
             policy,
             last,
             replaces,
+            answers: asked.answers.clone(),
             parameters,
         };
         self.ledger

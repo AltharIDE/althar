@@ -81,13 +81,15 @@ pub(in crate::runs) fn review_thread(
     connection: &Connection,
     task_id: &str,
 ) -> Result<Option<String>, ReadError> {
-    let thread = "SELECT id FROM threads WHERE task_id = ?1 AND kind = 'step' AND node_key = 'review'";
+    let thread =
+        "SELECT id FROM threads WHERE task_id = ?1 AND kind = 'step' AND node_key = 'review'";
     first(connection, thread, [task_id], |row| row.get(0))
 }
 
 /// The same, made where its first review starts.
 fn thread_of(writing: &Writing<'_>, run: &Run) -> Result<String, ActError> {
-    let there = writing.read(|connection| review_thread(connection, &run.task).map_err(ActError::from));
+    let there =
+        writing.read(|connection| review_thread(connection, &run.task).map_err(ActError::from));
     if let Some(thread) = there? {
         return Ok(thread);
     }
@@ -146,9 +148,7 @@ fn check_of_fixes(settled: &str, before: Option<&str>, shown: &str) -> String {
     });
     let shown = match shown {
         "" => String::new(),
-        shown => format!(
-            "\n\nAs it stands now, in place of what you were told before:\n\n{shown}"
-        ),
+        shown => format!("\n\nAs it stands now, in place of what you were told before:\n\n{shown}"),
     };
     format!(
         "A check of the fixes, not another review. The lead settled your findings:\n\n{settled}\n\nYour copy now holds the settled work{}. Read only the fixes, against your findings, and say whether each is settled: pass where they all are. Reopen only a finding a fix didn't settle, saying which and why, and don't raise again what the lead set aside unless you have new evidence. Don't review the rest of the change again.{shown}",

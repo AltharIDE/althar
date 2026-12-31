@@ -66,7 +66,7 @@ mod upstream;
 mod voices;
 mod waiting;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use althar_git::Git;
@@ -99,6 +99,7 @@ use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::Anew;
 use self::ship::Ships;
+use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
 use crate::failed::Failed;
 use crate::outward::Outside;
@@ -151,6 +152,8 @@ struct Inner {
     following: Following,
     wake: Queue<Option<String>>,
     ships: Ships,
+    /// What has a Ship's work read before it goes up, which is made after.
+    reviews: OnceLock<Arc<dyn Reviews>>,
 }
 
 impl Changes {
@@ -203,6 +206,7 @@ impl Changes {
             following,
             wake: Queue::sliding(16),
             ships: Ships::default(),
+            reviews: OnceLock::new(),
         }))
     }
 

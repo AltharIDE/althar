@@ -174,7 +174,10 @@ impl Tools {
         let attempt = attempt_id.to_owned();
         let keeps = self.write(move |writing| {
             let set = set!("node_attempts"; "output" => output.text());
-            writing.change(&attempt, &set).map(drop).map_err(ActError::from)
+            writing
+                .change(&attempt, &set)
+                .map(drop)
+                .map_err(ActError::from)
         });
         keeps.await
     }

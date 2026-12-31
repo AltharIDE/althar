@@ -145,9 +145,8 @@ fn answers(
     if call.state != "open" {
         return Err(ErrorCode::AttentionClosed.into());
     }
-    let run = writing.read(|connection| {
-        current_run(connection, &call.task).map_err(ActError::from)
-    })?;
+    let run =
+        writing.read(|connection| current_run(connection, &call.task).map_err(ActError::from))?;
     // Only a reset that is known can be waited for.
     if *said == StuckSaid::Waits && resets_at(&call.info).is_none() {
         return Err(ErrorCode::NothingToWaitFor.into());

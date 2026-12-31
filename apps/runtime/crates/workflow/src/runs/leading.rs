@@ -25,8 +25,8 @@ use super::after_stop::{RESUME, lead_kept};
 use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
 use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
-use super::reviewing::open_findings;
 use super::resuming::{Failing, Resuming};
+use super::reviewing::open_findings;
 use super::service::{Inner, Runs};
 use super::steps::Started;
 use super::stuck_info::{On, StepKind, StuckInfo};
@@ -60,7 +60,10 @@ fn last_session(
 }
 
 /// What a session runs on.
-pub(super) fn session_on(connection: &Connection, session: &str) -> Result<Option<Planned>, ReadError> {
+pub(super) fn session_on(
+    connection: &Connection,
+    session: &str,
+) -> Result<Option<Planned>, ReadError> {
     first(
         connection,
         "SELECT agent_id, model, effort FROM provider_sessions WHERE id = ?1",
@@ -518,7 +521,10 @@ impl Inner {
 
 /// Whether a step that starts so is started here yet.
 fn can_start(how: &str) -> bool {
-    matches!(how, "start" | "next" | "answered" | "handed" | "reset" | RESUME)
+    matches!(
+        how,
+        "start" | "next" | "answered" | "handed" | "reset" | RESUME
+    )
 }
 
 impl Inner {
@@ -583,7 +589,8 @@ fn still_waits(
             row.get(4)?,
         ))
     })?;
-    let Some(((output, node, key, iteration, config), run)) = still.zip(current_run(connection, task)?)
+    let Some(((output, node, key, iteration, config), run)) =
+        still.zip(current_run(connection, task)?)
     else {
         return Ok(None);
     };

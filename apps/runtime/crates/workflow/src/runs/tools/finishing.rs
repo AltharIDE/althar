@@ -473,7 +473,9 @@ impl Tools {
         let settling = now.key == "settle";
         let changes = &self.runs.changes;
         // A round of work that made nothing new ends with its summary, and the task is back where it was.
-        let round = (run.plan.is_none() && !settling).then(|| round_of(&now.input)).flatten();
+        let round = (run.plan.is_none() && !settling)
+            .then(|| round_of(&now.input))
+            .flatten();
         let quiet = match &round {
             Some((_, start)) => !changes.made_since(&run.task, start).await?,
             None => false,

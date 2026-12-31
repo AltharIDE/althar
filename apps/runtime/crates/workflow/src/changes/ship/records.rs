@@ -45,7 +45,8 @@ impl Run {
             return Ok(None);
         };
         let admitted = ship.heads.as_ref();
-        let admitted = admitted.map(|heads| heads.iter().map(|(folder, _)| folder.clone()).collect());
+        let admitted =
+            admitted.map(|heads| heads.iter().map(|(folder, _)| folder.clone()).collect());
         Ok(admitted.or(ship.only))
     }
 
