@@ -138,6 +138,7 @@
     "sentPictures",
     "setupProject",
     "setups",
+    "shipRoute",
     "shownPictures",
     "signedOut",
     "smallChangeTeam",
@@ -149,6 +150,7 @@
     "stopped",
     "switching",
     "tables",
+    "taskFolderPlace",
     "terminal",
     "terminalBar",
     "threadNavigator",
@@ -224,12 +226,8 @@
       "why": "Workers and workspaces on another computer aren't in Rust yet (R5)."
     },
     {
-      "specs": ["taskFolderPlace"],
-      "why": "Another place chosen for new tasks' folders counts only after a restart: the app's `task-root` isn't heard."
-    },
-    {
       "specs": ["thisComputer"],
-      "why": "A change of the system's proxy while Althar runs isn't followed: the app's `proxy` isn't heard."
+      "why": "It signs in to the person's Althar account, which isn't in Rust yet (owed.json, the Cloud calls), to see which proxy the runtime goes by."
     },
     {
       "specs": ["crashes"],
@@ -238,10 +236,6 @@
     {
       "specs": ["rules"],
       "why": "The coordinator doesn't judge a permission yet: every one is the person's."
-    },
-    {
-      "specs": ["shipRoute"],
-      "why": "The fake code host's: it never learns of a push and says `head-1` for good, so a Ship to merged goes on only where a look at the pull request lands between its push and its merge, which the Rust runtime is too quick for. Mended by a fake that follows pushes, in both languages."
     },
     {
       "specs": [
