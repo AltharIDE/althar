@@ -1,5 +1,5 @@
 import type { Scenario } from '../src/index'
-import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
+import { goesOn, looked, MADE, onHost, reports, stillSays, tells, under } from './finishing'
 import { folders as hosted, models } from './pushes'
 import { finds, fixed, half, passes, settles, under as underReview, works } from './reviewing'
 import { reading } from './reviewsCut'
@@ -189,14 +189,15 @@ export const recovering: ReadonlyArray<Scenario> = [
             call: 'wait_for',
             input: { reason: 'The figures are out at two past.', conditions: [{ kind: 'time', at: '2026-12-01T09:02:00.000Z' }] },
           },
-          { say: 'I wait for the figures.' },
+          stillSays('I wait for the figures.'),
         ],
         ends,
       ],
     },
     steps: [
       ...under(['ledger']),
-      // Looked at for the first time, a second after its turn by the computer's own clock: the clock here waits for it.
+      // Its turn over, the clock moves, and the wait is looked at.
+      says('Waiting: The figures are out'),
       ...goesOn(1),
       says('"lastCheck":"2026'),
       quit,
