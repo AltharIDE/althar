@@ -201,6 +201,8 @@ impl Inner {
         asked: Asked,
     ) -> Result<(), Failed> {
         let inner = self.clone();
+        // One pressed is part of the answer to that; one that follows a lead's turn answers nothing.
+        let answering = Cause::answered();
         let (tell, told) = oneshot::channel();
         let shipping = async move {
             let task = task_id.clone();
@@ -212,7 +214,7 @@ impl Inner {
                 }
                 let actor = cause.actor_id.clone();
                 let admitting = its.listening.admits(&task, &actor, &asked);
-                let pressed = match cause.clone().over(admitting).await {
+                let pressed = match Cause::over_where(answering.clone(), admitting).await {
                     Ok(pressed) => pressed,
                     Err(failed) => {
                         let _ = tell.send(Err(failed));
@@ -221,7 +223,8 @@ impl Inner {
                 };
                 match pressed {
                     Pressed::Sent(far) => {
-                        let _ = tell.send(cause.over(its.goes_on(&task, &far)).await);
+                        let going = its.goes_on(&task, &far);
+                        let _ = tell.send(Cause::over_where(answering, going).await);
                         None
                     }
                     Pressed::Admitted(run) => {

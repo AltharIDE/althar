@@ -1,8 +1,8 @@
 //! What the person says of work before it goes out, of the `plans`, `reviews`, `changes`, `models` and `tasks` areas
 //! (packages/runtime/src/api): a plan held, and one task's own say over its project's rules.
 
-use althar_record::fields;
 use althar_record::json::Json;
+use althar_record::{Cause, fields};
 use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_read::thread::end_of;
 use althar_rt_store::Lane;
@@ -153,17 +153,17 @@ pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>
 /// request.
 pub async fn fix_after_merge(asked: Commanded<FixAfterMergePayload>) -> Answered<()> {
     let (services, given) = (&asked.services, &asked.payload);
-    let (changes, cause, task_id) = (
-        services.changes.clone(),
-        asked.cause(),
-        given.task_id.clone(),
-    );
-    let its = cause.clone();
-    let ships = cause.over(async move {
-        if let Err(error) = Box::pin(changes.ship(its, task_id, None, None)).await {
+    let (changes, task_id) = (services.changes.clone(), given.task_id.clone());
+    // The person's, and no part of answering them: it ships long after this is over.
+    let theirs = Cause {
+        command_id: None,
+        ..asked.cause()
+    };
+    let ships = async move {
+        if let Err(error) = Box::pin(changes.ship(theirs, task_id, None, None)).await {
             tracing::warn!(%error, "Could not ship a fix after a merge");
         }
-    });
+    };
     let fixing =
         (services.merge_reviews).fix(&given.task_id, given.url.as_deref(), Box::pin(ships));
     Box::pin(fixing).await.map_err(asked.failed())

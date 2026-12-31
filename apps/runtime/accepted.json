@@ -86,6 +86,13 @@
       "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after."
     },
     {
+      "at": "database › * › * › aggregate_revision",
+      "scenario": "a review after a merge whose findings the lead fixes: the fix goes out as the next pull request",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after, which is one more revision of the run."
+    },
+    {
       "at": "feed › * advance.logs.home_*",
       "scenario": "a coordinator that reads settings, and changes those that let agents do no more",
       "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."

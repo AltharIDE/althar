@@ -87,7 +87,7 @@ export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
     folders,
     compared,
     turns: { lead: [works, fixes], reviewer: [finds(half)] },
-    steps: [...opened, merges, ...goesOn(8), ...looked, press('FixAfterMerge'), ...goesOn(12), ...looked],
+    steps: [...opened, merges, ...goesOn(8), ...looked, press('FixAfterMerge'), ...goesOn(3), ...looked],
   },
   {
     name: 'a review after a merge that found nothing major: kept in the thread, nothing waiting on the person',
@@ -106,12 +106,20 @@ export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
     steps: [...opened, rules('all'), merges, ...goesOn(8), ...looked],
   },
   {
-    name: 'a merge that owes no review: its project’s rule says none, and a word of the person’s own over it',
+    name: 'a merge that owes no review: its project’s rule says none, and the person took back their word over it',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: { lead: [works] },
+    steps: [...opened, rules('none'), ...looked, says('none'), ...looked, says(null), merges, ...goesOn(6), ...looked],
+  },
+  {
+    name: 'a review after a merge the person asked for, whatever its project’s rule says',
     seed: 'opened',
     folders,
     compared,
     turns: { lead: [works], reviewer: [passes('It holds.')] },
-    steps: [...opened, rules('none'), ...looked, says('none'), says(null), merges, ...goesOn(6), ...looked],
+    steps: [...opened, rules('none'), merges, ...goesOn(8), ...looked],
   },
   {
     name: 'a reviewer after a merge that never reports: reminded once, and then its review stops',

@@ -77,9 +77,9 @@
         "StopSession",
         "CompactContext"
       ],
-      "part": "the sessions of a task's helpers and of its review after a merge",
-      "waits": "Helpers, and the review after a merge",
-      "what": "On a thread of a task that neither its lead nor its reviewer is on."
+      "part": "the sessions of a task's helpers",
+      "waits": "Helpers",
+      "what": "On a thread of a task that neither its lead nor a reviewer of it is on."
     },
     {
       "of": [
@@ -159,36 +159,6 @@
       "part": "sending to a pull request",
       "waits": "Posting to a pull request",
       "what": "Screenshots turned on where a pull request is open."
-    },
-    {
-      "of": [
-        "SetReviewAfterMerge"
-      ],
-      "part": "a merge heard under what was said before",
-      "waits": "The review after a merge",
-      "what": "After a merge already heard."
-    },
-    {
-      "of": [
-        "SetReviewAfterMerge"
-      ],
-      "part": "a plan reviewed after its merge instead",
-      "waits": "The review after a merge",
-      "what": "For a plan reviewed before it merges."
-    },
-    {
-      "of": [
-        "Merge"
-      ],
-      "part": "the review after Merge now",
-      "waits": "The review after a merge",
-      "what": "Merge now, where a review is owed after."
-    },
-    {
-      "of": [],
-      "part": "the review after a merge",
-      "waits": "The review after a merge",
-      "what": "Nothing of a call: `report_review` of a reviewer the TypeScript runtime had read what merged, told it isn't done yet."
     },
     {
       "of": [
