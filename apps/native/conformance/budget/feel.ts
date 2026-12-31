@@ -379,8 +379,8 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       await hand.go(address)
       await rest()
       await shot(what.replaceAll(' ', '-'))
-      const x = what === 'a board alone' ? (await found(/^Up next$/)).x : width * 0.6
-      await flicked(what, x, height * 0.6)
+      // Over the lane that holds more than shows: the others have nothing to scroll.
+      await flicked(what, width * (what === 'a board alone' ? 0.15 : 0.6), height * 0.6)
     }
     await flicked('a board alone, sideways', width * 0.6, height * 0.6, ' across')
     await open({ thread: thread(long) })
@@ -401,11 +401,13 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await flicked('a long thread', width / 2, height / 2, '', -1)
     await open({ project })
     await rest()
-    // Over the lane that holds more than shows: the others have nothing to scroll.
-    const lane = await found(/^Up next$/)
-    await flicked('a full board', lane.x, height / 2)
+    // Over Needs you, which holds more than shows. So does Up next, but so narrow, a row there is less high as it is pointed
+    // at, in either app: out from under a pointer at its foot, it is pointed at in every other frame, for ever.
+    const edge = await found(/^Width of the conversation$/)
+    const lane = edge.x + (width - edge.x) * 0.68
+    await flicked('a full board', lane, height / 2)
     // As a hand's pointer does that isn't quite still.
-    await flicked('a full board, the pointer moving', lane.x, height / 2, ' wandering')
+    await flicked('a full board, the pointer moving', lane, height / 2, ' wandering')
     // A dozen times and more: each is few frames, and one slow one among them would be the figure.
     await moved('the finder opening and shutting', Array.from({ length: 4 }, () => ['key ctrl+k', 'key Escape']).flat())
   }

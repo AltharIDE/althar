@@ -1254,10 +1254,8 @@ impl Window {
         if self.keeping.is_alone(facts.record) {
             // Drawn already, alone, and not as it has to be.
             (self.keeping.alone).retain(|alone| alone.part.record != facts.record);
-            let nodes = facts.nodes(&|_| false);
-            if let Some(engine) = &mut self.layout_engine {
-                engine.let_go(&nodes);
-            }
+            // But for those in it that were too: whoever draws what they are in may take them as they are, with their nodes.
+            self.let_go_around(facts);
         }
         facts.begin(self);
         facts.last.borrow_mut().id = Some(self.element_id_stack.global_id());
@@ -5440,5 +5438,86 @@ lines"
         cx.simulate_mouse_down(over, crate::MouseButton::Left, crate::Modifiers::default());
         assert!(taken().len() + resized.len() >= 30);
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+
+    /// A line in a lane, and in it a row with a part of its own. The row is another for each lane drawn, as one that is given
+    /// what the lane made is.
+    struct Laned {
+        top: Pixels,
+        line: Entity<usize>,
+        next: Entity<usize>,
+    }
+
+    #[derive(Clone)]
+    struct Given(Rc<()>);
+
+    impl PartialEq for Given {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.0, &other.0)
+        }
+    }
+
+    impl Render for Laned {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (line, next) = (self.line.clone(), self.next.clone());
+            let lane = kept("lane", (), move |_, _: &mut App| {
+                let (line, next, given) = (line.clone(), next.clone(), Given(Rc::new(())));
+                div().child(kept("line", given.clone(), move |_, cx: &mut App| {
+                    let next = next.clone();
+                    let row = kept("row", given.clone(), move |_, _: &mut App| {
+                        let next = next.clone();
+                        div().p_1().child(kept("next", (), move |_, cx: &mut App| {
+                            let said = format!("next {}", next.read(cx));
+                            div().child(div().child(said))
+                        }))
+                    });
+                    let said = format!("line {}", line.read(cx));
+                    div().child(div().child(said)).child(row)
+                }))
+            });
+            div().size_full().pt(self.top).child(lane)
+        }
+    }
+
+    /// What was drawn alone in a part that has to be drawn anew after all, for one around that moved, is taken as it was drawn
+    /// and still has the nodes it was laid out by: freed, they were another's in the next frame, and a text was painted that
+    /// was never measured.
+    #[gpui::test]
+    fn what_is_taken_as_it_was_drawn_alone_keeps_its_layout(cx: &mut TestAppContext) {
+        let (line, next) = (cx.new(|_| 0), cx.new(|_| 0));
+        let given = (line.clone(), next.clone());
+        let (view, cx) = cx.add_window_view(|_, _| Laned {
+            top: px(0.),
+            line: given.0,
+            next: given.1,
+        });
+        cx.run_until_parked();
+        for step in 1..6 {
+            cx.update(|_, cx| {
+                line.update(cx, |line, cx| {
+                    *line += 1;
+                    cx.notify();
+                });
+                next.update(cx, |next, cx| {
+                    *next += 1;
+                    cx.notify();
+                });
+                view.update(cx, |view, cx| {
+                    view.top = px(10. * step as f32);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            let (stale, lost) = cx.update(|window, cx| {
+                let engine = window.layout_engine.as_ref().expect("not laid out now");
+                let lost = engine.has_lost_nodes();
+                (window.stale_in_frame(cx), lost)
+            });
+            assert!(
+                !lost,
+                "step {step}: what is shown is laid out by a node let go of"
+            );
+            assert_eq!(stale, None, "step {step}");
+        }
     }
 }

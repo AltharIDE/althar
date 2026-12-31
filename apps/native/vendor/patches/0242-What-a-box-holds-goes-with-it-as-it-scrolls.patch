@@ -12,13 +12,14 @@ wheel is heard, as what travels is. What a loop moves, and what fades as one, ca
  gpui/src/elements/mod.rs        |   4 +-
  gpui/src/elements/scrollbars.rs |  10 +
  gpui/src/gpui.rs                |   2 +-
- gpui/src/kept.rs                | 892 +++++++++++++++++++++++++++++++-
+ gpui/src/kept.rs                | 979 +++++++++++++++++++++++++++++++-
  gpui/src/leaving.rs             |   1 +
  gpui/src/looped.rs              |  19 +
  gpui/src/path_winding.rs        |  26 +
  gpui/src/scene.rs               |  95 +++-
+ gpui/src/taffy.rs               |   7 +
  gpui/src/window.rs              |  46 +-
- 10 files changed, 1179 insertions(+), 59 deletions(-)
+ 11 files changed, 1269 insertions(+), 63 deletions(-)
 
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
 index b4b0b06..dae6434 100644
@@ -364,7 +365,7 @@ index 4284bca..b09f77a 100644
  pub use leaving::{Leaves, Leaving, LeftBehind, leaving};
  pub use letters::Letters;
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index 742919c..bba6dfa 100644
+index 742919c..db89743 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
 @@ -20,6 +20,7 @@ use crate::{
@@ -630,7 +631,20 @@ index 742919c..bba6dfa 100644
          let nodes = facts.nodes(&skip);
          if !(self.layout_engine.as_mut()).is_some_and(|engine| engine.keep(&nodes)) {
              return false;
-@@ -1157,7 +1307,7 @@ impl Window {
+@@ -1104,10 +1254,8 @@ impl Window {
+         if self.keeping.is_alone(facts.record) {
+             // Drawn already, alone, and not as it has to be.
+             (self.keeping.alone).retain(|alone| alone.part.record != facts.record);
+-            let nodes = facts.nodes(&|_| false);
+-            if let Some(engine) = &mut self.layout_engine {
+-                engine.let_go(&nodes);
+-            }
++            // But for those in it that were too: whoever draws what they are in may take them as they are, with their nodes.
++            self.let_go_around(facts);
+         }
+         facts.begin(self);
+         facts.last.borrow_mut().id = Some(self.element_id_stack.global_id());
+@@ -1157,7 +1305,7 @@ impl Window {
          let moved = facts.moved_from.take();
          let past = self
              .is_moving(facts, moved, cx)
@@ -639,7 +653,7 @@ index 742919c..bba6dfa 100644
          let around = past.map(|past| self.draw_past_the_cut(past));
          self.prepaint_recorded(facts, cx, |window, cx| {
              window.within_surroundings(facts, cx, |window, cx| {
-@@ -1202,22 +1352,38 @@ impl Window {
+@@ -1202,22 +1350,38 @@ impl Window {
  
      /// Paints a part drawn anew.
      pub(crate) fn paint_part(&mut self, facts: &Rc<Facts>, element: &mut AnyElement, cx: &mut App) {
@@ -685,7 +699,7 @@ index 742919c..bba6dfa 100644
          }
          let end = self.paint_index();
          if let Some(record) = self.next_frame.records.get_mut(facts.record) {
-@@ -1237,13 +1403,13 @@ impl Window {
+@@ -1237,13 +1401,13 @@ impl Window {
      }
  
      /// Where a part that travels is drawn, of which the content mask shows.
@@ -701,7 +715,7 @@ index 742919c..bba6dfa 100644
          }
      }
  
-@@ -1270,6 +1436,392 @@ impl Window {
+@@ -1270,6 +1434,392 @@ impl Window {
          }
      }
  
@@ -1094,7 +1108,7 @@ index 742919c..bba6dfa 100644
      /// How the part `facts`, drawn from the last frame, goes to `place`; none where it has to be drawn there.
      fn travel_to(&self, facts: &Rc<Facts>, place: &Place) -> Option<Travel> {
          if !facts.travels.get()
-@@ -1467,10 +2019,7 @@ impl Window {
+@@ -1467,10 +2017,7 @@ impl Window {
          };
          let painted = by * place.paint_scale.scale;
          let mut inside = SmallVec::<[RecordId; 8]>::new();
@@ -1106,7 +1120,7 @@ index 742919c..bba6dfa 100644
              inside.push(part.record);
              let mut last = part.last.borrow_mut();
              if let Some(place) = &mut last.place {
-@@ -1495,6 +2044,17 @@ impl Window {
+@@ -1495,6 +2042,17 @@ impl Window {
          drop(last);
      }
  
@@ -1124,7 +1138,7 @@ index 742919c..bba6dfa 100644
      /// Something that travels has: it is drawn where it is once it rests.
      fn has_moved(&mut self, cx: &mut App) {
          self.keeping.travelled_at = Some(cx.background_executor().clock_now());
-@@ -1513,6 +2073,8 @@ impl Window {
+@@ -1513,6 +2071,8 @@ impl Window {
                          return false;
                      }
                      window.keeping.resting = None;
@@ -1133,7 +1147,7 @@ index 742919c..bba6dfa 100644
                      if window.lands() {
                          window.draw_what_changed();
                      }
-@@ -1599,6 +2161,19 @@ impl Window {
+@@ -1599,6 +2159,19 @@ impl Window {
      /// Draws `part`, in a part copied around it, and asks for its layout where it was: false where it is laid out `apart`,
      /// and what is laid out there with it doesn't stand as it did.
      fn draw_alone(&mut self, part: &Rc<Facts>, apart: bool, cx: &mut App) -> bool {
@@ -1153,7 +1167,7 @@ index 742919c..bba6dfa 100644
          let (was, place) = {
              let last = part.last.borrow();
              let was = last.layout.expect("it was laid out");
-@@ -1614,6 +2189,10 @@ impl Window {
+@@ -1614,6 +2187,10 @@ impl Window {
              )
          });
          let stood = engine.stood(was);
@@ -1164,7 +1178,7 @@ index 742919c..bba6dfa 100644
          let (element, layout) =
              self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
          // Notified, it is heard only if the frame read it: no element of what is around it says so.
-@@ -1622,6 +2201,7 @@ impl Window {
+@@ -1622,6 +2199,7 @@ impl Window {
              part: part.clone(),
              place,
              element: Some(element),
@@ -1172,7 +1186,7 @@ index 742919c..bba6dfa 100644
              prepainted: false,
          });
          if was != layout
-@@ -1807,8 +2387,15 @@ impl Window {
+@@ -1807,8 +2385,15 @@ impl Window {
          let Some(alone) = self.keeping.alone.iter_mut().find(alone) else {
              return;
          };
@@ -1189,7 +1203,7 @@ index 742919c..bba6dfa 100644
          let Some(mut element) = alone.element.take() else {
              return;
          };
-@@ -1893,9 +2480,11 @@ impl Window {
+@@ -1893,9 +2478,11 @@ impl Window {
              return;
          };
          let part = alone.part.clone();
@@ -1203,7 +1217,7 @@ index 742919c..bba6dfa 100644
          let (painted, opened) = {
              let last = part.last.borrow();
              (last.painted.clone(), last.opened.1)
-@@ -1910,13 +2499,38 @@ impl Window {
+@@ -1910,13 +2497,38 @@ impl Window {
              let opacity = window.set_opacities(painted.opacity);
              let through = window.next_frame.scene.paint_through(painted.through);
              let rotation = window.set_rotation(painted.rotation);
@@ -1244,7 +1258,7 @@ index 742919c..bba6dfa 100644
      }
  
      /// Whether the pointer is over `hitbox` was asked, and answered.
-@@ -2057,7 +2671,8 @@ impl Window {
+@@ -2057,7 +2669,8 @@ impl Window {
          };
          let travelled = facts.last.borrow_mut().travelled.take();
          let travel = travelled.map(|travel| Travel {
@@ -1254,7 +1268,7 @@ index 742919c..bba6dfa 100644
              ..travel
          });
          let around = self.keeping.travel;
-@@ -3777,6 +4392,237 @@ mod tests {
+@@ -3777,6 +4390,237 @@ mod tests {
          }
      }
  
@@ -1492,6 +1506,92 @@ index 742919c..bba6dfa 100644
      #[gpui::test]
      fn a_click_lands_on_what_is_shown_however_the_row_came_there(cx: &mut TestAppContext) {
          let (rows, cx) = travels(cx, 1.);
+@@ -4595,4 +5439,85 @@ lines"
+         assert!(taken().len() + resized.len() >= 30);
+         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
++
++    /// A line in a lane, and in it a row with a part of its own. The row is another for each lane drawn, as one that is given
++    /// what the lane made is.
++    struct Laned {
++        top: Pixels,
++        line: Entity<usize>,
++        next: Entity<usize>,
++    }
++
++    #[derive(Clone)]
++    struct Given(Rc<()>);
++
++    impl PartialEq for Given {
++        fn eq(&self, other: &Self) -> bool {
++            Rc::ptr_eq(&self.0, &other.0)
++        }
++    }
++
++    impl Render for Laned {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let (line, next) = (self.line.clone(), self.next.clone());
++            let lane = kept("lane", (), move |_, _: &mut App| {
++                let (line, next, given) = (line.clone(), next.clone(), Given(Rc::new(())));
++                div().child(kept("line", given.clone(), move |_, cx: &mut App| {
++                    let next = next.clone();
++                    let row = kept("row", given.clone(), move |_, _: &mut App| {
++                        let next = next.clone();
++                        div().p_1().child(kept("next", (), move |_, cx: &mut App| {
++                            let said = format!("next {}", next.read(cx));
++                            div().child(div().child(said))
++                        }))
++                    });
++                    let said = format!("line {}", line.read(cx));
++                    div().child(div().child(said)).child(row)
++                }))
++            });
++            div().size_full().pt(self.top).child(lane)
++        }
++    }
++
++    /// What was drawn alone in a part that has to be drawn anew after all, for one around that moved, is taken as it was drawn
++    /// and still has the nodes it was laid out by: freed, they were another's in the next frame, and a text was painted that
++    /// was never measured.
++    #[gpui::test]
++    fn what_is_taken_as_it_was_drawn_alone_keeps_its_layout(cx: &mut TestAppContext) {
++        let (line, next) = (cx.new(|_| 0), cx.new(|_| 0));
++        let given = (line.clone(), next.clone());
++        let (view, cx) = cx.add_window_view(|_, _| Laned {
++            top: px(0.),
++            line: given.0,
++            next: given.1,
++        });
++        cx.run_until_parked();
++        for step in 1..6 {
++            cx.update(|_, cx| {
++                line.update(cx, |line, cx| {
++                    *line += 1;
++                    cx.notify();
++                });
++                next.update(cx, |next, cx| {
++                    *next += 1;
++                    cx.notify();
++                });
++                view.update(cx, |view, cx| {
++                    view.top = px(10. * step as f32);
++                    cx.notify();
++                });
++            });
++            cx.run_until_parked();
++            let (stale, lost) = cx.update(|window, cx| {
++                let engine = window.layout_engine.as_ref().expect("not laid out now");
++                let lost = engine.has_lost_nodes();
++                (window.stale_in_frame(cx), lost)
++            });
++            assert!(
++                !lost,
++                "step {step}: what is shown is laid out by a node let go of"
++            );
++            assert_eq!(stale, None, "step {step}");
++        }
++    }
+ }
 diff --git a/gpui/src/leaving.rs b/gpui/src/leaving.rs
 index 51dca34..8012bf9 100644
 --- a/gpui/src/leaving.rs
@@ -1737,6 +1837,24 @@ index ab311a8..9628e9e 100644
          };
          bounds.origin += by;
          mask.bounds.origin += by;
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index ef97345..4c9281a 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -236,6 +236,13 @@ impl TaffyLayoutEngine {
+         self.cache.scale_factor = Some(scale_factor);
+     }
+ 
++    /// Whether a node that was let go of still stands in another.
++    #[cfg(test)]
++    pub(crate) fn has_lost_nodes(&self) -> bool {
++        let mut free = self.cache.free_nodes.iter();
++        free.any(|&id| self.taffy.parent(id).is_some())
++    }
++
+     #[cfg(test)]
+     pub(crate) fn node_count(&self) -> usize {
+         self.taffy.total_node_count()
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
 index 265f2b3..1b7af09 100644
 --- a/gpui/src/window.rs

@@ -1053,7 +1053,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     window as it scrolls, as a sticky head, says where that is (`prepaint_stuck`) and is put there; or says only that it does
     (`sticks_here`), and all of it is then drawn anew for each frame. What loops, a path, a spinner and a group that fades can be
     put elsewhere too. And the wheel over a box at its end, or with nothing to scroll, draws nothing: a board as wide as its
-    lanes was drawn for every turn of it.
+    lanes was drawn for every turn of it. And a part drawn alone in one that has to be drawn anew after all, for what holds
+    that moved, keeps the layout nodes it is taken with: they were freed with the rest and given to something else in the next frame,
+    which then painted a text never measured and ended the app.
 
 ### What the patches don't do yet
 
