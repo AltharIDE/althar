@@ -45,9 +45,9 @@
         "StopSession",
         "CompactContext"
       ],
-      "part": "the sessions of a task's helpers and of its review after a merge",
-      "waits": "Helpers, and the review after a merge",
-      "what": "On a thread of a task that neither its lead nor its reviewer is on."
+      "part": "the sessions of a task's review after a merge",
+      "waits": "The review after a merge",
+      "what": "On the thread of a review of a task's change once it merged."
     },
     {
       "of": [
@@ -78,14 +78,6 @@
       "part": "a review put on a task whose pull request is open",
       "waits": "A reviewer's session, a review that reads a pull request's head",
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
-    },
-    {
-      "of": [
-        "MarkTaskDone"
-      ],
-      "part": "taking back an aside that waits for its checkout",
-      "waits": "The runs",
-      "what": "An aside that still waits for its checkout."
     },
     {
       "of": [

@@ -1,6 +1,6 @@
 //! Where an agent may run in this runtime so far (`MayRun`): on a project's coordinator's thread, on a task's own, where its
-//! lead works, and on its review's. What follows from the turns of its helpers and of a review after its merge is a later
-//! wave's, so nothing starts on their threads and nothing is said to them: the TypeScript's runtime has them until then.
+//! lead works, on its review's and on its helpers'. What follows from the turns of a review after its merge is a later wave's,
+//! so nothing starts on its thread and nothing is said to it: the TypeScript's runtime has it until then.
 
 use althar_rt_read::Connection;
 use althar_rt_sessions::sessions::ports::{MayRun, runs_here};
@@ -11,7 +11,7 @@ use futures_util::future::BoxFuture;
 /// both are left for a runtime whose leads run.
 pub const LEADS_RUN: bool = true;
 
-/// The coordinators, and the tasks' leads and reviewers.
+/// The coordinators, and the tasks' leads, reviewers and helpers.
 pub struct Leading(pub Reads);
 
 impl MayRun for Leading {
@@ -24,7 +24,7 @@ impl MayRun for Leading {
             });
             if !here.await? {
                 return Err(ActError::owed(
-                    "the sessions of a task's helpers and of its review after a merge",
+                    "the sessions of a task's review after a merge",
                 ));
             }
             Ok(())

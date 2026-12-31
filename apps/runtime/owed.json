@@ -13,7 +13,6 @@
     "ReadWorkerSnapshotChunk",
     "ReleaseWorkerSnapshot",
     "RunIt",
-    "StopHelper",
     "TrustBot"
   ]
 }
