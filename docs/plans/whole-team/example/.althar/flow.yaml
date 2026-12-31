@@ -1,0 +1,40 @@
+# The stages of this project's features, read from the default branch
+# (ADR-110). This file states the default five in full, every default
+# written out; a project with no flow.yaml gets exactly these. The
+# reference is in ../README.md.
+
+specs: specs/
+
+stages:
+  - id: spec
+    owner: product
+    artefact: spec.md
+    done: merged            # spec.md merged on the default branch
+    next: design
+
+  - id: design
+    owner: design
+    artefact: design/       # a folder: done once a file in it has merged
+    done: merged
+    next: build
+
+  - id: build
+    owner: engineering
+    artefact: build.md
+    done: pull-requests     # build.md and every pull request in the set merged
+    next: ship
+
+  - id: ship
+    owner: devops
+    artefact: ops.md
+    done: merged            # ops.md merged; the rollout is shown, not waited on
+    next: operate
+
+  - id: operate
+    owner: devops
+                            # no artefact: there is nothing to merge
+    done: never             # ongoing, the feature's last stage; no next
+
+roles:
+  - id: data                # a custom role (ADR-109)
+    like: engineering       # starts from engineering's lens
