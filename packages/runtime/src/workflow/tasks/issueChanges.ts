@@ -21,6 +21,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../connections/connections'
+import { changeForTracker, forHost } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import { taskShown } from '../../store/artifacts/evidence'
 import { NotFound, OutwardUncertain } from '../../kit/errors/errors'
@@ -35,6 +36,7 @@ import { fact, type Move, move, timestamp } from '../../store/records/records'
 import { Sessions } from '../../sessions/sessions'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
+import { Agents } from '../../store/instance/config'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 
@@ -401,11 +403,12 @@ export class IssueChanges extends Context.Service<
     ): Effect.Effect<void>
   }
 >()('@althar/runtime/IssueChanges') {
-  static readonly layer: Layer.Layer<IssueChanges, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<IssueChanges, never, Agents | Store> = Layer.effect(
     IssueChanges,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
+      const agentNames = (yield* Agents).list.map((entry) => entry.definition.name)
       const connections = yield* Connections
       const sessions = yield* Sessions
       const issues = yield* Issues
@@ -570,7 +573,11 @@ export class IssueChanges extends Context.Service<
           return changesId
         })
 
-      /** What applying does to one issue: its change, its comment or its link, as an outward action with its receipt. */
+      /**
+       * What applying does to one issue: its change, its comment or its link,
+       * as an outward action with its receipt. Its words are cleaned here, as
+       * they go out, whoever proposed them and however long the card waited.
+       */
       const applyEntry = (row: Row, entry: Entry, index: number) =>
         Effect.gen(function* () {
           const adapters = yield* connections.adapters(entry.connectionId)
@@ -592,7 +599,7 @@ export class IssueChanges extends Context.Service<
               // Twice would post it twice.
               retryable: false,
               perform: Effect.as(
-                Effect.flatMap(tracker.issue(entry.ref), (issue) => tracker.comment(issue, entry.comment ?? '')),
+                Effect.flatMap(tracker.issue(entry.ref), (issue) => tracker.comment(issue, forHost(entry.comment ?? '', agentNames))),
                 true,
               ),
               encode: () => true,
@@ -609,7 +616,9 @@ export class IssueChanges extends Context.Service<
               request: { url: entry.link.url },
               retryable: true,
               perform: Effect.as(
-                Effect.flatMap(tracker.issue(entry.ref), (issue) => tracker.link(issue, entry.link ?? { url: '', title: '' })),
+                Effect.flatMap(tracker.issue(entry.ref), (issue) =>
+                  tracker.link(issue, { url: entry.link?.url ?? '', title: forHost(entry.link?.title ?? '', agentNames) }),
+                ),
                 true,
               ),
               encode: () => true,
@@ -626,7 +635,7 @@ export class IssueChanges extends Context.Service<
             // Made twice, a change changes nothing more.
             retryable: true,
             perform: Effect.flatMap(tracker.issue(entry.ref), (issue) =>
-              Effect.map(tracker.update(issue, entry.change), (after) => ({ status: after.status })),
+              Effect.map(tracker.update(issue, changeForTracker(issue, entry.change, agentNames)), (after) => ({ status: after.status })),
             ),
             encode: (answer: { readonly status: Issue['status'] }) => answer,
             decode: (kept) => kept as { readonly status: Issue['status'] },
