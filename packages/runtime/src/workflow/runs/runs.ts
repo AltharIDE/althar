@@ -2480,7 +2480,8 @@ export class Runs extends Context.Service<
           // Its agent turned off since counts as spent: the round starts afresh where its work goes now (`route`).
           const spent =
             Option.isSome(running) &&
-            (Option.isSome(yield* limits.outAccount(running.value.accountId)) || (yield* isAgentOff(running.value.agentId)))
+            (Option.isSome(yield* limits.outAccount(running.value.accountId, { model: yield* modelOf(running.value.sessionId) })) ||
+              (yield* isAgentOff(running.value.agentId)))
           const elsewhere = (session: { readonly agentId: string; readonly accountId: string }) =>
             session.agentId !== step.agentId || (accountId !== undefined && session.accountId !== accountId)
           if (Option.isSome(running) && (spent || elsewhere(running.value))) yield* Effect.ignore(sessions.stop(threadId))
@@ -2705,7 +2706,8 @@ export class Runs extends Context.Service<
           // So does one on an agent the person turned off since: it hands over, through `route`, to where its work goes now.
           const spent =
             Option.isSome(live) &&
-            (Option.isSome(yield* limits.outAccount(live.value.accountId)) || (yield* isAgentOff(live.value.agentId)))
+            (Option.isSome(yield* limits.outAccount(live.value.accountId, { model: yield* modelOf(live.value.sessionId) })) ||
+              (yield* isAgentOff(live.value.agentId)))
           // Auto weighs a lead kept on its step's model too, not only one starting afresh: the plan's usage may cross over while it runs.
           const planModel = agentId === undefined && implement !== undefined ? (implement.model ?? null) : null
           const moved =
@@ -2802,7 +2804,7 @@ export class Runs extends Context.Service<
        */
       const standInForPlan = (run: RunRow, planned: PlanStep) =>
         Effect.gen(function* () {
-          const out = yield* limits.out(planned.agentId, run.projectId)
+          const out = yield* limits.out(planned.agentId, run.projectId, { model: planned.model ?? null })
           if (Option.isSome(out))
             return {
               agentId: planned.agentId,

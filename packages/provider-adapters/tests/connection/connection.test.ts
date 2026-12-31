@@ -22,6 +22,7 @@ import {
   WHY,
 } from '../../src/testing'
 import { agents } from '../../src/registry/registry'
+import { vibeAccountRead } from '../../src/usage/usage'
 import { type ContractSubject, type Decide, text, withConnection } from '../contract'
 
 // An agent with no refusal that carries its turn on beyond those it offers, so a refusal of its file edit stops its turn
@@ -1039,6 +1040,56 @@ describe('AgentConnection', () => {
           }),
         ),
       )
+  })
+
+  describe('what a session says its account has used', () => {
+    const sessionUsage = { method: '_account/read', read: vibeAccountRead }
+    const after = (account?: (sessionId: string) => unknown) =>
+      withConnection(
+        { ...fake, transport: () => ({ _tag: 'InProcess', agent: fakeAgent(account === undefined ? {} : { account }) }), sessionUsage },
+        (connection) =>
+          Effect.gen(function* () {
+            const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+            const heard = yield* Effect.forkChild(
+              Stream.runCollect(session.events.pipe(Stream.take(1), Stream.interruptWhen(Effect.sleep('500 millis')))),
+            )
+            yield* Effect.yieldNow
+            const events = yield* Stream.runCollect(session.prompt('hello'))
+            assert.strictEqual(events.at(-1)?._tag, 'TurnEnded')
+            return { heard: yield* Fiber.join(heard), sessionId: session.sessionId }
+          }),
+      )
+
+    it.live('is asked of the open session as its turn ends, and said between turns', () =>
+      Effect.gen(function* () {
+        const asked: string[] = []
+        const { heard, sessionId } = yield* after((id) => {
+          asked.push(id)
+          return { status: 'ready', budget: { usage_percentage: 40, reset_at: '2026-11-01T00:00:00Z', payg_enabled: false } }
+        })
+        assert.deepStrictEqual(asked, [sessionId])
+        assert.deepStrictEqual(heard, [
+          {
+            _tag: 'SessionUsage',
+            read: { kind: 'windows', windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }] },
+          },
+        ])
+      }),
+    )
+
+    it.live('says it has none, or that it couldn’t say, and fails no turn', () =>
+      Effect.gen(function* () {
+        const said = (kind: 'none' | 'unknown'): SessionEvent[] => [{ _tag: 'SessionUsage', read: { kind } }]
+        assert.deepStrictEqual((yield* after(() => ({ status: 'ready', plan: { kind: 'api' }, budget: null }))).heard, said('none'))
+        // One with no such request, then one whose account wasn't read.
+        assert.deepStrictEqual((yield* after()).heard, said('unknown'))
+        assert.deepStrictEqual((yield* after(() => ({ status: 'unavailable', budget: null }))).heard, said('unknown'))
+        const [failed] = (yield* after(() => {
+          throw new Error('Mistral answered 503')
+        })).heard
+        assert.strictEqual(failed?._tag === 'SessionUsage' ? failed.read.kind : undefined, 'failed')
+      }),
+    )
   })
 
   describe('failures the agent reports', () => {

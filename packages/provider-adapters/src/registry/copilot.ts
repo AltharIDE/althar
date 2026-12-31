@@ -27,7 +27,7 @@ export const copilotDefinition: AgentDefinition<'copilot-direct'> = {
     'GitHub must allow Althar’s OAuth application and Copilot model access for the account.',
     'Copilot’s inference endpoints are a compatibility integration and may change independently of Althar.',
     'Commands ask Althar’s permission; the native agent does not supply an OS sandbox.',
-    'Copilot plan limits are recognized from request failures.',
+    'Copilot’s monthly allowance is read from GitHub and shown; a limit is recognized from request failures.',
   ],
-  strategy: { compacts: false, usage: 'plan' },
+  strategy: { compacts: false, usage: 'connection' },
 }

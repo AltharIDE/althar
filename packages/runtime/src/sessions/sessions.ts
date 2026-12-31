@@ -60,7 +60,7 @@ import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
 import { Permissions } from '../policy/permissions/permissions'
-import { PlanUsage } from '../agents/accounts/planUsage'
+import { PlanUsage, saidOf } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { answerQueued, Questions } from '../policy/permissions/questions'
@@ -104,6 +104,7 @@ import {
   summaryOf,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
+import { providerOfTurn, sessionOut } from './turns/turnProvider'
 import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
@@ -563,12 +564,14 @@ export class Sessions extends Context.Service<
         }).pipe(Effect.orElseSucceed(() => undefined))
 
       const heardPlan = (running: Running, event: SessionEvent) => {
-        const windows = event._tag === 'PlanWindows' ? event.windows : event._tag === 'ContextUsage' ? event.planWindows : undefined
+        const said = saidOf(event)
         return Effect.andThen(
           Effect.andThen(heardServer(event), heardCost(running, event)),
-          windows === undefined
+          said === undefined
             ? Effect.void
-            : Effect.asVoid(Effect.forkIn(planUsage.heard(running.account.id, running.entry.definition.id, windows), sessionsScope)),
+            : Effect.asVoid(
+                Effect.forkIn(planUsage.heard(running.account.id, running.entry.definition.id, said, running.signIn), sessionsScope),
+              ),
         )
       }
       const toolServer = yield* ToolServer
@@ -1569,6 +1572,7 @@ export class Sessions extends Context.Service<
         setups,
         shownWhereRead,
         signedIn: signedRemote(yield* Effect.serviceOption(Connections)),
+        signInsEnded: planUsage.signInsEnded,
         leaveOff: (running) => leaveOne(running, true),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
@@ -1579,7 +1583,7 @@ export class Sessions extends Context.Service<
       })
 
       /** A usage limit belongs to the account the session runs on (docs/architecture/03, ADR-012), not the agent. */
-      const accountLimited = (running: Running, resetsAt: string | undefined) =>
+      const accountLimited = (running: Running, resetsAt: string | undefined, signInsEnded: number) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const agentId = running.entry.definition.id
@@ -1590,8 +1594,11 @@ export class Sessions extends Context.Service<
             yield* planUsage
               .refresh([accountId], true)
               .pipe(Effect.catch((error) => Effect.logWarning('Could not refresh usage after a limit', error)))
-          yield* sql.withTransaction(
+          const provider = yield* providerOfTurn(running)
+          const recorded = yield* sql.withTransaction(
             Effect.gen(function* () {
+              // Signed out or in again since the turn began, the account isn't out: the sign-in it ran on was.
+              if ((yield* planUsage.signInsEnded(accountId)) !== signInsEnded) return false
               const [known] = yield* sql<{
                 id: string
               }>`SELECT id FROM principals WHERE account_id = ${accountId} ORDER BY observed_at DESC LIMIT 1`
@@ -1604,7 +1611,9 @@ export class Sessions extends Context.Service<
                 id,
                 principalId,
                 state: 'limited',
-                windows: JSON.stringify([{ kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }) }]),
+                windows: JSON.stringify([
+                  { kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }), ...(provider === undefined ? {} : { provider }) },
+                ]),
                 source: 'error',
                 observedAt: yield* timestamp,
               })}`
@@ -1617,8 +1626,11 @@ export class Sessions extends Context.Service<
                 payload: { agentId, accountId, resetsAt },
                 actorId: instance.systemId,
               })
+              return true
             }),
           )
+          // Plan usage says it is out at once, and until when, whether or not its usage can be read.
+          if (recorded) yield* planUsage.retell
         })
 
       const { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff } =
@@ -1661,6 +1673,7 @@ export class Sessions extends Context.Service<
             }),
           quietFor,
           signInFault: planUsage.signInFault,
+          signInNow: planUsage.signInNow,
           run,
           runtimeConfig,
           sessionFact,
@@ -2442,7 +2455,9 @@ export class Sessions extends Context.Service<
           if (given.agentId === agentId && (model === undefined || model === given.model)) return undefined
           if (kept !== undefined) return kept
           if (why === 'stall') return { ...given, until: null, why, ...(attemptId === undefined ? {} : { attemptId }) } satisfies StandIn
-          const out = yield* given.accountId === null ? limits.out(given.agentId, projectId) : limits.outAccount(given.accountId)
+          const out = yield* given.accountId === null
+            ? limits.out(given.agentId, projectId, given)
+            : limits.outAccount(given.accountId, given)
           if (Option.isSome(out)) return { ...given, until: out.value.until } satisfies StandIn
           // Handed on while only nearly out, it isn't out at all: it is back once its window resets, not at once.
           const low = yield* limits.nearlyOut(given.agentId, projectId, given.model ?? undefined)
@@ -3321,7 +3336,7 @@ export class Sessions extends Context.Service<
                   if (canCompactWhileIdle(one)) {
                     // A full coordinator stays awake through the cache window so it can compact before retiring.
                     if (!idleCompactionDue(one, now, compactionIdle)) return
-                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* sessionOut(limits, one))) {
                       yield* Queue.offer(one.wake, undefined)
                       return
                     }

@@ -22,7 +22,7 @@ export interface PlanWindow {
    * since, or that the provider gave no time. Absent: `until`.
    */
   resets?: string
-  /** The same in full, for hover: "Resets Fri 09:00 · in 2h 10m", "Reset at 14:00 · not checked since". */
+  /** The same in full, on hover or a press: "Resets Fri 09:00 · in 2h 10m", "Reset at 14:00 · not checked since". */
   resetsTitle?: string
   /** What stands where the bar would, for a window that has reset: "not checked since". */
   note?: string
@@ -30,6 +30,8 @@ export interface PlanWindow {
   elapsed?: number
   /** It has reset since it was read: how much of it is used no one has said yet, so no figure or bar, and never an empty limit. */
   unread?: boolean
+  /** From before it ran out, or, `false`, what ran out itself, said since the last reading: drawn quieter or not, whatever its account is. */
+  quiet?: boolean
 }
 
 export interface PlanAccount {
@@ -42,8 +44,10 @@ export interface PlanAccount {
   fault: string | null
   /** Its windows are the last good reading, which a read since failed to renew: drawn quieter, with how old they are. */
   stale?: boolean
-  /** Its sign-in has gone: no work starts on it until it is signed in again, and its windows are the last read. */
+  /** Its sign-in has gone: no work starts on it until it is signed in again. */
   signedOut?: boolean
+  /** Why nothing reads its usage, where nothing does: on hover, never a line of its own. */
+  noReading?: string
   windows: readonly PlanWindow[]
 }
 
@@ -66,9 +70,8 @@ export interface PlanAgent {
   /** Why every account's numbers are missing or old, where it is the same for all: said once, above them, and not under each. */
   fault?: string
   /**
-   * Why no work can start on it, though numbers of its accounts are saved:
-   * Signed out. Its figure then counts for nothing: it is said in place of
-   * one, and the gauge and the peek's level go by the agents that can run.
+   * Why no work can start on it: Signed out. It has no figure: this is said
+   * in place of one, and the gauge and the peek's level go by the agents that can run.
    */
   stopped?: string
   /**
@@ -81,16 +84,20 @@ export interface PlanAgent {
   /**
    * Its plan is signed in and can run, but nothing reads how much of it is
    * left (OpenCode Go without an OpenCode Console sign-in): Connected. Said
-   * in place of a figure, with why in the detail.
+   * in place of a figure, with why on hover.
    */
   connected?: string
+  /** No reading says how much of it is left, though it may be known to be out: shown only when asked for, and never the gauge's figure. */
+  unmetered?: boolean
   /** A sign-in that stops it is put right from the row: a button beside it, which the peek's `onSignIn` answers. */
   signIn?: boolean
 }
 
 /** The agent with least room that work can start on, of those with a figure: the figure that counts. */
 export const firstRunning = (agents: readonly PlanAgent[]): PlanAgent | undefined =>
-  agents.find((agent) => agent.stopped === undefined && agent.unread === undefined && agent.connected === undefined)
+  agents.find(
+    (agent) => agent.stopped === undefined && agent.unread === undefined && agent.connected === undefined && agent.unmetered !== true,
+  )
 
 /** Under this share left, the gauge is in full ink. */
 export const SAY_UNDER = 10

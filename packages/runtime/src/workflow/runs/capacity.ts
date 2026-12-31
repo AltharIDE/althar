@@ -138,10 +138,10 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
    * the project turned that on (ADR-012), and another of its accounts the
    * project allows can run.
    */
-  const nextAccount = (agentId: string, projectId: ProjectId) =>
+  const nextAccount = (agentId: string, projectId: ProjectId, model: string | null) =>
     Effect.gen(function* () {
       if (!(yield* limits.rotates(projectId))) return false
-      return Option.isNone(yield* limits.out(agentId, projectId))
+      return Option.isNone(yield* limits.out(agentId, projectId, { model }))
     })
 
   /**
@@ -204,7 +204,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         ...(worker === undefined ? {} : { accepts }),
       })
       if (way.kind === 'elsewhere') return undefined
-      const out = yield* limits.out(planned.agentId, run.projectId)
+      const out = yield* limits.out(planned.agentId, run.projectId, { model: planned.model ?? null })
       const low = Option.isSome(out)
         ? Option.none<Room>()
         : yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
@@ -250,7 +250,10 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       // Turned off, its step goes elsewhere as it starts (Limits' `route`): never held for its reset, on a worker either.
       if (yield* isAgentOff(planned.agentId)) return false
       const moveOn = (yield* usageLimitOfRun(run)) === 'move'
-      const out = moveOn && worker !== undefined ? Option.getOrNull(yield* limits.out(planned.agentId, run.projectId)) : null
+      const out =
+        moveOn && worker !== undefined
+          ? Option.getOrNull(yield* limits.out(planned.agentId, run.projectId, { model: planned.model ?? null }))
+          : null
       const low =
         moveOn && worker !== undefined
           ? yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
@@ -304,7 +307,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       if ((yield* workerChoice(run, step)) !== undefined) return Option.none<{ accountId: string; said: string }>()
       const room = yield* limits.room(accountId, model ?? undefined)
       if (Option.isNone(room) || room.value.leftPercent >= NEARLY_OUT) return Option.none<{ accountId: string; said: string }>()
-      if (Option.isSome(yield* limits.outAccount(accountId)) || !(yield* limits.rotates(run.projectId)))
+      if (Option.isSome(yield* limits.outAccount(accountId, { model })) || !(yield* limits.rotates(run.projectId)))
         return Option.none<{ accountId: string; said: string }>()
       const next = yield* limits.pick({ agentId, projectId: run.projectId, threadId, ...(model === null ? {} : { model }) })
       const theirs = yield* limits.room(next.id, model ?? undefined)
@@ -354,7 +357,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           implement !== undefined &&
           live.value.agentId !== implement.agentId &&
           (yield* workerChoice(run, 'settle'))?.accepts({ agentId: implement.agentId, model: implement.model ?? null }) !== false &&
-          Option.isNone(yield* limits.out(implement.agentId, run.projectId)) &&
+          Option.isNone(yield* limits.out(implement.agentId, run.projectId, { model: implement.model ?? null })) &&
           Option.isNone(yield* limits.nearlyOut(implement.agentId, run.projectId, implement.model ?? undefined))
         ) {
           return {
@@ -390,7 +393,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       if ((yield* usageLimitOfRun(run)) === 'move') return Option.none<Room>()
       // Turned off, its step goes elsewhere as it starts (Limits' `route`): never held for its reset.
       if (yield* isAgentOff(planned.agentId)) return Option.none<Room>()
-      if (Option.isSome(yield* limits.out(planned.agentId, run.projectId))) return Option.none<Room>()
+      if (Option.isSome(yield* limits.out(planned.agentId, run.projectId, { model: planned.model ?? null }))) return Option.none<Room>()
       return yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
     })
 
@@ -473,7 +476,11 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const outOfUsage = (on: LimitedStep, agentId: string, accountId: string | null) =>
     Effect.gen(function* () {
       const currentModel = yield* modelOnStep(on.run.taskId, on.step, agentId)
-      const out = Option.getOrNull(yield* accountId === null ? limits.out(agentId, on.run.projectId) : limits.outAccount(accountId))
+      const out = Option.getOrNull(
+        yield* accountId === null
+          ? limits.out(agentId, on.run.projectId, { model: currentModel })
+          : limits.outAccount(accountId, { model: currentModel }),
+      )
       // An agent the person turned off is never waited for, nor asked about: its work moves on whatever the project's rule says.
       const off = yield* isAgentOff(agentId)
       if (off || (yield* usageLimitOfRun(on.run)) === 'move') {
@@ -486,7 +493,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         for (;;) {
           const worker = yield* workerChoice(on.run, on.step)
           const next =
-            !off && worker === undefined && (yield* nextAccount(agentId, on.run.projectId))
+            !off && worker === undefined && (yield* nextAccount(agentId, on.run.projectId, currentModel))
               ? { agentId, model: currentModel, ownWork: false }
               : yield* limits.free({
                   besides: [agentId],
@@ -662,7 +669,11 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         ? []
         : yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${live.value.sessionId}`
       const currentModel = session?.model ?? (yield* limits.modelFor({ agentId, projectId: thread.projectId }))
-      const out = Option.getOrNull(yield* accountId === null ? limits.out(agentId, thread.projectId) : limits.outAccount(accountId))
+      const out = Option.getOrNull(
+        yield* accountId === null
+          ? limits.out(agentId, thread.projectId, { model: currentModel })
+          : limits.outAccount(accountId, { model: currentModel }),
+      )
       const resetsAt = out?.resetsAt ?? null
       const fromNamed = yield* limits.named(agentId, currentModel, accountId)
       const from = whoWords(fromNamed)
@@ -673,7 +684,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         for (;;) {
           const worker = thread.taskId === null ? undefined : yield* workerChoiceFor(dependencies.workers, thread.projectId, thread.taskId)
           const next =
-            !off && worker === undefined && (yield* nextAccount(agentId, thread.projectId))
+            !off && worker === undefined && (yield* nextAccount(agentId, thread.projectId, currentModel))
               ? { agentId, model: currentModel }
               : yield* limits.free({
                   besides: [agentId],

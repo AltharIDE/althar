@@ -52,6 +52,7 @@ import type { Setups } from '../../workspace/launches/setups'
 import { addItem, compactedSpan, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
+import { sessionOut } from './turnProvider'
 import type { BackgroundService } from '../../kit/background/background'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './undo'
 
@@ -89,6 +90,8 @@ export interface SessionTurnsDependencies {
   readonly accountLimited: (
     running: Running,
     resetsAt: string | undefined,
+    /** `signInsEnded` as the turn began. */
+    signInsEnded: number,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly applyLead: (running: Running) => Effect.Effect<void, never, Store>
   readonly asideState: (
@@ -179,6 +182,8 @@ export interface SessionTurnsDependencies {
   readonly setups: Setups['Service']
   /** Althar's own way to a remote of a repository, signed in, where a connection reaches its host: the coordinator's copies are fetched by it where the person's git can't reach the host. */
   readonly signedIn: SignedIn
+  /** How many of the account's sign-ins have ended this run (`PlanUsage.signInsEnded`). */
+  readonly signInsEnded: (accountId: string) => Effect.Effect<number>
   readonly shownWhereRead: (
     running: Running,
     deliveryId: string,
@@ -726,6 +731,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             )
           : null
       const turnId = yield* newId(Ids.turnDelivery)
+      // Whose limit it is, should it reach one: that of the sign-in it begins on.
+      const signInsEnded = yield* dependencies.signInsEnded(running.account.id)
       const words = promptFor(inputs, briefed, withRecords(becameWork))
       // What the goal's brief says of the latest message: the person's only where they sent it, from the window or a paired device.
       const latest = inputs.filter((input) => input.state === 'queued').at(-1)
@@ -1399,7 +1406,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }
       const resetsAt =
         Option.isSome(failure) && failure.value._tag === 'AgentRequestFailed' ? failure.value.resetsAt : ended?.failure?.resetsAt
-      if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt)
+      if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt, signInsEnded)
       // The person stopped it: the thread says so where it stopped.
       if (state === 'interrupted' && running.stoppedBy === 'person')
         yield* addItem(
@@ -1536,7 +1543,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   const compactWhileIdle = (running: Running) =>
     Effect.gen(function* () {
-      if (!(yield* idleDue(running)) || Option.isSome(yield* limits.outAccount(running.account.id))) return false
+      if (!(yield* idleDue(running)) || Option.isSome(yield* sessionOut(limits, running))) return false
       return yield* deliver(running, true)
     })
 
@@ -1583,7 +1590,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (running.deliveryHeld === 'usage_limit') {
           // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work goes.
           const off = yield* run(isAgentOff(running.entry.definition.id))
-          const out = off ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
+          const out = off ? Option.none<Out>() : yield* run(sessionOut(limits, running))
           if (Option.isSome(out)) {
             yield* heldForUsage(running, out.value)
             yield* Effect.sleep(
@@ -1651,9 +1658,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }),
         )
         const out =
-          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
-            ? Option.none()
-            : yield* run(limits.outAccount(running.account.id))
+          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id))) ? Option.none() : yield* run(sessionOut(limits, running))
         if (Option.isSome(out)) {
           running.deliveryHeld = 'usage_limit'
           yield* heldForUsage(running, out.value)

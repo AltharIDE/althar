@@ -140,6 +140,8 @@ export interface SessionConnectionsDependencies {
   readonly setups: Setups['Service']
   /** Whether the account's usage was last read as needing its sign-in again (PlanUsage). */
   readonly signInFault: (accountId: string) => Effect.Effect<boolean>
+  /** Which of the account's sign-ins it is on now (PlanUsage), for what a session started on it says of its usage. */
+  readonly signInNow: (accountId: string) => Effect.Effect<number>
   readonly skillsConfig: RuntimeOptions['skills']
   readonly stopGrace: Duration.Duration
   readonly stopTrees: (running: Running, trees: ReadonlyArray<ReadonlyArray<number>>) => Effect.Effect<void>
@@ -249,6 +251,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     sessionsSql,
     setups,
     signInFault,
+    signInNow,
     skillsConfig,
     stopGrace,
     stopTrees,
@@ -475,6 +478,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { definition } = entry
+      // Read before its agent starts, which reads the sign-in itself.
+      const signIn = yield* signInNow(account.id)
       // A review's lead only reads, as the coordinator and a reviewer do, and loads nothing of the repository's own settings,
       // hooks or plugins (the pull request's to write); offline, for a pull request from outside the project.
       const reads = onlyReads(thread)
@@ -952,6 +957,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ),
             permissions: definition.permissions,
             ...(definition.failsInText === undefined ? {} : { failsInText: definition.failsInText }),
+            ...(definition.sessionUsage === undefined ? {} : { sessionUsage: definition.sessionUsage }),
             // The lead and the coordinator may ask the person; a reviewer is given no way to, and decides for itself.
             ...(thread.role === 'reviewer'
               ? {}
@@ -1229,6 +1235,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         sessionId,
         entry,
         account,
+        signIn,
         thread,
         connection,
         agent,
@@ -1524,7 +1531,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     const stoppedFirst = stoppedStart(connected.entry.definition.id)
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
+      const { sessionId, entry, account, signIn, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } =
+        connected
       // How long it took to start, from its row to now: what its first turn counts as starting or handing over.
       const [made] = yield* sql<{ startedAt: string }>`SELECT started_at FROM provider_sessions WHERE id = ${sessionId}`
       const opened = made === undefined ? 0 : Math.max(0, (yield* Clock.currentTimeMillis) - Date.parse(made.startedAt))
@@ -1561,6 +1569,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         sessionId,
         entry,
         account,
+        signIn,
         thread,
         agent,
         connection,

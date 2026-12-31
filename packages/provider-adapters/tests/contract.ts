@@ -10,7 +10,7 @@ import {
 } from '../src/connection/agentConnection'
 import type { SessionEvent } from '../src/connection/events'
 import { type FieldAnswer, type Question, type QuestionAnswer, questionContent } from '../src/connection/questions'
-import type { PermissionMeanings } from '../src/registry/registry'
+import type { AgentDefinition, PermissionMeanings } from '../src/registry/registry'
 
 /*
  * The adapter contract (docs/architecture/03), written once and run against
@@ -35,6 +35,8 @@ export interface ContractSubject {
   readonly permissions?: PermissionMeanings
   /** The words that open a failure it says as a message (the registry's `failsInText`). */
   readonly failsInText?: string
+  /** What it answers of its account at a turn's end (the registry's `sessionUsage`). */
+  readonly sessionUsage?: AgentDefinition['sessionUsage']
   readonly model: { readonly optionId: string; readonly switchTo: string }
   readonly prompts: { readonly short: string; readonly long: string; readonly command: string; readonly question: string }
   /** How it asks the person something: in a form Althar answers, or in its own words, as a reply. */
@@ -68,6 +70,7 @@ export const withConnection = <A, E>(
           ),
         ...(subject.permissions === undefined ? {} : { permissions: subject.permissions }),
         ...(subject.failsInText === undefined ? {} : { failsInText: subject.failsInText }),
+        ...(subject.sessionUsage === undefined ? {} : { sessionUsage: subject.sessionUsage }),
         ...(onQuestion === undefined ? {} : { onQuestion }),
       })
       return yield* use(connection, permissions)

@@ -26,7 +26,8 @@ import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, ty
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
-import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
+import type { SessionUsageRead } from '../usage/usage'
+import { type AgentDefinition, type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
 /*
  * One connection to one agent over ACP (docs/architecture/03). It negotiates
@@ -368,6 +369,8 @@ export interface ConnectOptions {
   readonly permissions?: PermissionMeanings
   /** The words that open a failure it says as a message rather than an error: the registry's `failsInText`. */
   readonly failsInText?: string
+  /** What it answers of the account a session runs on, asked as each turn ends: the registry's `sessionUsage`. */
+  readonly sessionUsage?: AgentDefinition['sessionUsage']
   /**
    * Answers a question the agent asks the person. Without it the agent is
    * offered no way to ask (no form elicitation), so it asks in what it says
@@ -1114,6 +1117,30 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         /** Why the agent's work on its worker didn't come back as its last turn ended: said once, until it does. */
         let unsynced: string | undefined
 
+        const sessionUsage = options.sessionUsage
+        /**
+         * Asks what the session's account has used, which spends nothing, and says what it answered, or that it couldn't: what
+         * was heard before is old then. An agent that has gone answered nothing of the account; one with no such request can't say.
+         */
+        const askUsage = (usage: NonNullable<AgentDefinition['sessionUsage']>) =>
+          call(usage.method, (signal) =>
+            connection.agent.request<unknown>(usage.method, { sessionId }, { cancellationSignal: signal }),
+          ).pipe(
+            Effect.timeout(Duration.seconds(15)),
+            Effect.map((answer) => usage.read(answer)),
+            Effect.catch((error): Effect.Effect<SessionUsageRead | undefined> =>
+              Effect.succeed(
+                error._tag === 'AgentExited'
+                  ? undefined
+                  : error._tag === 'AgentRequestFailed' && error.failure === 'invalid_request'
+                    ? { kind: 'unknown' }
+                    : { kind: 'failed', message: error._tag === 'TimeoutError' ? `${usage.method} didn’t answer in time.` : error.message },
+              ),
+            ),
+            Effect.flatMap((read) => (read === undefined ? Effect.void : deliver({ _tag: 'SessionUsage', read }))),
+            Effect.ignoreCause,
+          )
+
         /** Explain pending refusals before ending the turn. ACP's permission response has no portable reason field. */
         const stopped = (turn: Turn, response: acp.PromptResponse) =>
           Effect.gen(function* () {
@@ -1191,6 +1218,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                 yield* Queue.end(turn.queue)
               }),
             )
+            // Beside the turn, never holding its end.
+            if (sessionUsage !== undefined) yield* Effect.forkScoped(askUsage(sessionUsage))
           })
 
         /* One reader for the session's life. It reads everything, so a turn always reads to its own end. */

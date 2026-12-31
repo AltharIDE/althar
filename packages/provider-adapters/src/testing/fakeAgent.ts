@@ -318,6 +318,8 @@ export interface FakeAgentOptions {
   readonly sessionAsked?: (params: acp.NewSessionRequest) => void
   /** Hold `initialize` open, the first thing a connection asks, to exercise the same cleanup. */
   readonly beforeInitialize?: () => Promise<void>
+  /** What it answers of the account a session runs on, as Vibe's `_account/read` does; refused without it. */
+  readonly account?: (sessionId: string) => unknown
   /** A scripted response to a permission judgment, with the actual session settings exposed to the test. */
   readonly judgment?: (input: {
     readonly prompt: string
@@ -2219,6 +2221,10 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return { stopped: true }
       },
     )
+    .onRequest('_account/read', { parse: (params) => params as { readonly sessionId: string } }, ({ params }): Record<string, unknown> => {
+      if (options.account === undefined) throw acp.RequestError.methodNotFound('_account/read')
+      return options.account(params.sessionId) as Record<string, unknown>
+    })
     .onRequest(steeringMethod, { parse: (params) => params as SteerRequest }, async ({ params }): Promise<SteerResponse> => {
       // As claude-agent-acp takes them, asked for `promptRequired`: into the turn it is at, or, at none, not at all.
       const session = sessionOf(params.sessionId)

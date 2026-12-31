@@ -96,6 +96,17 @@ export type UsageRead =
   | { readonly kind: 'failed'; readonly message: string }
 
 /**
+ * What an agent answered, asked what the account of a session it has open has used (the registry's `sessionUsage`): every
+ * window it has now, so one it no longer names is gone; `none` where it said the account has no allowance, so none it had
+ * before counts; `unknown` where its answer doesn't say whether it has one; or that it failed, in its own words, for the log.
+ */
+export type SessionUsageRead =
+  | { readonly kind: 'windows'; readonly windows: ReadonlyArray<UsageWindow> }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'failed'; readonly message: string }
+
+/**
  * What a reading that failed says in Plan usage: one short line, in fixed words. Never the provider's answer, an address, a
  * status or an error's own words: those go to the log only.
  */
@@ -167,6 +178,14 @@ const codexWindow = (raw: unknown, label: string | undefined): UsageWindow | nul
  * classified by its length. A spend limit (`individualLimit`, a team plan's
  * cap) has no stated length and is `other`.
  */
+/** What Codex says of a limit reached that none of its windows carries: the workspace's credits, or its spend limit. */
+const CODEX_REACHED: Readonly<Record<string, string>> = {
+  workspace_owner_credits_depleted: 'Workspace credits',
+  workspace_member_credits_depleted: 'Workspace credits',
+  workspace_owner_usage_limit_reached: 'Spend limit',
+  workspace_member_usage_limit_reached: 'Spend limit',
+}
+
 const codexSnapshotWindows = (snapshot: Record<string, unknown>, extra: boolean): UsageWindow[] => {
   const name =
     typeof snapshot.limitName === 'string' ? snapshot.limitName : typeof snapshot.limitId === 'string' ? snapshot.limitId : undefined
@@ -185,6 +204,17 @@ const codexSnapshotWindows = (snapshot: Record<string, unknown>, extra: boolean)
       usedPercent: 100 - spend.remainingPercent,
       ...(resetsAt === undefined ? {} : { resetsAt }),
     })
+  }
+  // Codex says a limit is reached apart from its windows, which may still show room (0.180.0's schema): that one is all
+  // used, with no reset it names. An ordinary `rate_limit_reached` is a window's, which says so itself.
+  const reached =
+    (typeof snapshot.rateLimitReachedType === 'string' ? CODEX_REACHED[snapshot.rateLimitReachedType] : undefined) ??
+    (snapshot.spendControlReached === true ? 'Spend limit' : undefined)
+  if (reached !== undefined && !windows.some((window) => window.label === reached && window.usedPercent >= 100)) {
+    const at = windows.findIndex((window) => window.label === reached)
+    const known = windows[at]
+    if (known === undefined) windows.push({ kind: 'other', label: reached, usedPercent: 100 })
+    else windows[at] = { ...known, usedPercent: 100 }
   }
   return windows
 }
@@ -245,24 +275,94 @@ export interface CopilotQuotaSnapshot {
   readonly resetDate?: string
 }
 
-/** What `account.getQuota` answers (`AccountGetQuotaResult`): each quota by its kind, `chat`, `completions` and `premium_interactions`. */
+/** One allowance as its SDK gives them since 1.1 (`QuotaMeter`): its share left, its reset and how long its window is, where known. */
+export interface CopilotQuotaMeter {
+  readonly id: string
+  /** 0 to 100, or null where it isn't known or there is no limit. */
+  readonly percentRemaining: number | null
+  readonly resetsAt?: string
+  readonly unlimited: boolean
+  readonly windowDisplayName?: string
+  /** ISO 8601: `PT5H`, `P1W`, `P1M`. */
+  readonly windowDuration?: string
+}
+
+/**
+ * What `account.getQuota` answers (`AccountGetQuotaResult`): its allowances as `meters`, from the servers that send them,
+ * and each monthly quota by its kind, `chat`, `completions` and `premium_interactions`, which they still send, deprecated.
+ */
 export interface CopilotQuota {
+  readonly meters?: ReadonlyArray<CopilotQuotaMeter>
   readonly quotaSnapshots: Readonly<Record<string, CopilotQuotaSnapshot | undefined>>
 }
 
-/** How far ahead of its reading Copilot's reset date must be to be one. */
-const COPILOT_RESET_AHEAD = 60 * 60_000
+/** How long an ISO 8601 duration of one unit is, in minutes, as a meter gives its window; undefined for any other. */
+const durationMinutes = (duration: unknown): number | undefined => {
+  const said = typeof duration === 'string' ? /^P(?:(\d+)([DWM])|T(\d+)([HM]))$/.exec(duration) : null
+  if (said === null) return undefined
+  const [, days, day, hours, hour] = said
+  if (days !== undefined) return Number(days) * { D: 1, W: 7, M: 30 }[day as 'D' | 'W' | 'M'] * 24 * 60
+  return Number(hours) * (hour === 'H' ? 60 : 1)
+}
 
 /**
- * What `account.getQuota` answered, as the account's usage: its premium requests, which a Copilot CLI turn draws on, as
- * the month they reset after. The share used is from the requests made of those the plan gives, or else from the share
+ * A reset Copilot gives, where it is one still to come at `now`, when its answer came. Its SDK's server may give instead when
+ * it fetched the quota, or 1970 (github/copilot-sdk#2619): it runs on this computer, by the same clock, so never later than that.
+ */
+const copilotReset = (raw: unknown, now: Date): string | undefined => {
+  if (raw === null || raw === undefined) return undefined
+  const at = typeof raw === 'string' ? Date.parse(raw) : Number.NaN
+  if (Number.isNaN(at)) throw new Unrecognized('a reset date that is no date')
+  // Kept, one that isn't ahead would count the window as reset the moment it was read.
+  return at > now.getTime() ? new Date(at).toISOString() : undefined
+}
+
+/** The meters a turn doesn't draw on: completions are the editor's. */
+const COPILOT_ELSEWHERE = new Set(['completions'])
+
+/**
+ * The windows in Copilot's meters: each allowance with a known share, by its window's length. One with no limit, or whose
+ * share isn't known, is no window; a list with none says nothing of being out.
+ */
+const copilotMeters = (meters: ReadonlyArray<unknown>, now: Date): UsageWindow[] =>
+  meters.flatMap((raw): UsageWindow[] => {
+    const meter = record(raw)
+    if (meter === null || typeof meter.id !== 'string') throw new Unrecognized('a meter that is none')
+    if (COPILOT_ELSEWHERE.has(meter.id) || meter.unlimited === true || meter.percentRemaining === null) return []
+    if (typeof meter.percentRemaining !== 'number' || !Number.isFinite(meter.percentRemaining))
+      throw new Unrecognized('a meter without a share left')
+    const minutes = durationMinutes(meter.windowDuration)
+    // Its premium requests are a month's, though a server may not say how long.
+    const kind = minutes === undefined && meter.id === 'premium_interactions' ? 'monthly' : windowKind(minutes)
+    const label =
+      kind === 'other' && typeof meter.windowDisplayName === 'string' ? meter.windowDisplayName : meter.id === 'chat' ? 'Chat' : undefined
+    const resetsAt = copilotReset(meter.resetsAt, now)
+    return [
+      {
+        kind,
+        ...(label === undefined ? {} : { label }),
+        usedPercent: Math.min(100, Math.max(0, 100 - meter.percentRemaining)),
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+        soft: true,
+      },
+    ]
+  })
+
+/**
+ * What `account.getQuota` answered, as the account's usage: its meters, from a server that sends any; else its premium
+ * requests, which a Copilot CLI turn draws on, as the month they reset after. The share used is from the requests made of those the plan gives, or else from the share
  * left. A plan with no limit on them, or none given, has no window: `none`. An answer that isn't the shape its SDK's
  * types give is a fault that says so. Built from those types and not yet seen against a real account, and Copilot works
  * on past them, so the month is shown and never steers work (`soft`).
  */
 export const copilotUsage = (result: unknown, now: Date): UsageRead => {
   try {
-    const snapshots = record(record(result)?.quotaSnapshots)
+    const answer = record(result)
+    if (Array.isArray(answer?.meters) && answer.meters.length > 0) {
+      const windows = copilotMeters(answer.meters, now)
+      return windows.length === 0 ? { kind: 'none' } : { kind: 'usage', usage: { windows, source: 'agent', observedAt: now.toISOString() } }
+    }
+    const snapshots = record(answer?.quotaSnapshots)
     if (snapshots === null) throw new Unrecognized('no quota snapshots')
     const raw = snapshots.premium_interactions
     if (raw === null || raw === undefined) return { kind: 'none' }
@@ -279,14 +379,7 @@ export const copilotUsage = (result: unknown, now: Date): UsageRead => {
           ? 100 - left
           : undefined
     if (share === undefined) throw new Unrecognized('a quota without a use')
-    let resetsAt: string | undefined
-    if (quota.resetDate !== null && quota.resetDate !== undefined) {
-      const at = typeof quota.resetDate === 'string' ? Date.parse(quota.resetDate) : Number.NaN
-      if (Number.isNaN(at)) throw new Unrecognized('a reset date that is no date')
-      // Copilot's server gives when it fetched the quota here, not when it resets (github/copilot-sdk#2619), or 1970: kept,
-      // the month would count as reset the moment it was read. Only a date still well ahead is a reset.
-      if (at > now.getTime() + COPILOT_RESET_AHEAD) resetsAt = new Date(at).toISOString()
-    }
+    const resetsAt = copilotReset(quota.resetDate, now)
     return {
       kind: 'usage',
       usage: {
@@ -302,6 +395,123 @@ export const copilotUsage = (result: unknown, now: Date): UsageRead => {
       return { kind: 'failed', message: `Copilot answered with something Althar does not know (${error.message}).` }
     throw error
   }
+}
+
+/** A month of Copilot's as GitHub's own user answer gives it: the share left, of a plan with an allowance. */
+const githubQuota = (raw: unknown, label: string | undefined, resetsAt: string | undefined): UsageWindow[] => {
+  if (raw === null || raw === undefined) return []
+  const quota = record(raw)
+  if (quota === null) throw new Unrecognized('a quota that is no object')
+  const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const given = number(quota.entitlement)
+  const remaining = number(quota.quota_remaining) ?? number(quota.remaining)
+  let left: number | undefined
+  // No limit of its own, unless an organization's budget behind it has run out, which only `has_quota` says.
+  if (quota.unlimited === true) {
+    if (quota.has_quota !== false) return []
+    left = 0
+  } else {
+    // Nothing given is no allowance, never one all used.
+    if (given === 0) return []
+    left = number(quota.percent_remaining) ?? (given !== undefined && remaining !== undefined ? (remaining / given) * 100 : undefined)
+  }
+  if (left === undefined) throw new Unrecognized('a quota without a use')
+  return [
+    {
+      kind: 'monthly',
+      ...(label === undefined ? {} : { label }),
+      usedPercent: Math.min(100, Math.max(0, 100 - left)),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      soft: true,
+    },
+  ]
+}
+
+/**
+ * What GitHub answers of a Copilot account (`/copilot_internal/user`), as its usage: the month's premium requests, and its
+ * chat where the plan limits it, as Copilot Free does (`limited_user_quotas` of its `monthly_quotas`). Shown and never
+ * steering work (`soft`), as Copilot CLI's: its included models go on past them. Its shape is the SDK's own type of it
+ * (`CopilotUserResponse`, 82226c0).
+ */
+export const copilotUserUsage = (result: unknown, now: Date): UsageRead => {
+  try {
+    const answer = record(result)
+    if (answer === null) throw new Unrecognized('no account')
+    const snapshots = record(answer.quota_snapshots)
+    const free = record(answer.limited_user_quotas)
+    if (snapshots === null && free === null) return { kind: 'none' }
+    const windows: UsageWindow[] = []
+    if (snapshots !== null) {
+      const resetsAt = copilotReset(answer.quota_reset_date_utc ?? answer.quota_reset_date, now)
+      windows.push(...githubQuota(snapshots.premium_interactions, undefined, resetsAt), ...githubQuota(snapshots.chat, 'Chat', resetsAt))
+    } else if (free !== null) {
+      const given = record(answer.monthly_quotas)?.chat
+      if (typeof free.chat === 'number' && typeof given === 'number')
+        windows.push(
+          ...githubQuota({ entitlement: given, remaining: free.chat }, 'Chat', copilotReset(answer.limited_user_reset_date, now)),
+        )
+    }
+    if (windows.length === 0) return { kind: 'none' }
+    const plan = typeof answer.copilot_plan === 'string' && answer.copilot_plan !== '' ? answer.copilot_plan : undefined
+    return {
+      kind: 'usage',
+      usage: { windows, source: 'endpoint', observedAt: now.toISOString(), ...(plan === undefined ? {} : { plan }) },
+    }
+  } catch (error) {
+    if (error instanceof Unrecognized)
+      return { kind: 'failed', message: `GitHub answered with something Althar does not know (${error.message}).` }
+    throw error
+  }
+}
+
+/* Mistral Vibe: `_account/read` over ACP, of a session it has open (vibe/acp/agent.py, 3.2.9). */
+
+/**
+ * The windows in what Vibe answers of the account a session runs on (`AccountView`): the month's Vibe Code allowance, and
+ * the week inside it where Mistral has one. With pay-as-you-go on, use past them is billed, not stopped (`soft`). None
+ * where it names no budget: `vibeAccountRead` says what that means. One given with no reset never steers work (`soft`): only a turn reads it again, so all used it would hold every turn for
+ * good. Where it does stop work, the turn's own error says so.
+ */
+export const vibeAccountWindows = (result: unknown): ReadonlyArray<UsageWindow> => {
+  const budget = record(record(result)?.budget)
+  if (budget === null) return []
+  const window = (kind: WindowKind, used: unknown, resets: unknown): UsageWindow[] => {
+    if (typeof used !== 'number' || !Number.isFinite(used)) return []
+    const at = typeof resets === 'string' ? Date.parse(resets) : Number.NaN
+    return [
+      {
+        kind,
+        usedPercent: Math.min(100, Math.max(0, used)),
+        ...(Number.isNaN(at) ? {} : { resetsAt: new Date(at).toISOString() }),
+        ...(budget.payg_enabled === true || Number.isNaN(at) ? { soft: true } : {}),
+      },
+    ]
+  }
+  const week = (Array.isArray(budget.windows) ? budget.windows : []).map(record).find((one) => one?.name === 'week')
+  return [
+    ...(week === undefined || week === null ? [] : window('weekly', week.usage_percentage, week.resets_at)),
+    ...window('monthly', budget.usage_percentage, budget.reset_at),
+  ]
+}
+
+/** The keys Vibe says have no allowance (`AccountPlanKind`): an API key, billed per use, and a Codestral one. */
+const VIBE_WITHOUT_ALLOWANCE: ReadonlyArray<unknown> = ['api', 'mistral_code']
+
+/**
+ * What Vibe's answer says of the account. With no budget in it, only a `ready` account on a key without the allowance is known
+ * to have none. A plan's budget is left out alike where Mistral's billing couldn't be read and where the plan has none, and
+ * an `unavailable` account wasn't read at all (another provider's model, a refusal, no answer): neither says it is gone.
+ */
+export const vibeAccountRead = (result: unknown): SessionUsageRead => {
+  const windows = vibeAccountWindows(result)
+  if (windows.length > 0) return { kind: 'windows', windows }
+  const account = record(result)
+  if (account?.status === 'unauthorized' || account?.status === 'missing_key')
+    return { kind: 'failed', message: `Vibe is not signed in to Mistral (${account.status}).` }
+  const unbudgeted = account?.budget === null || account?.budget === undefined
+  return account?.status === 'ready' && unbudgeted && VIBE_WITHOUT_ALLOWANCE.includes(record(account.plan)?.kind)
+    ? { kind: 'none' }
+    : { kind: 'unknown' }
 }
 
 export interface ReadUsageOptions {

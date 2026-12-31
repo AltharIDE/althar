@@ -12,8 +12,12 @@ import { TestClock } from 'effect/testing'
 import { SqlClient } from 'effect/sql'
 
 import { AlreadyDelivered, AttentionClosed, NoSession, NotFound, SessionFailed, SessionRunning } from '../../src/kit/errors/errors'
+import { Agents } from '../../src/store/instance/config'
 import { Instance } from '../../src/store/instance/instance'
 import { Live } from '../../src/store/instance/live'
+import { Accounts } from '../../src/agents/accounts/accounts'
+import { PlanUsage } from '../../src/agents/accounts/planUsage'
+import { SignIns } from '../../src/agents/accounts/signIns'
 import { Permissions } from '../../src/policy/permissions/permissions'
 import { Policies } from '../../src/policy/policies'
 import type { PortLook, PortsSeen, Ran } from '../../src/kit/machine/ports'
@@ -23,7 +27,7 @@ import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
 import { DICTATED, errorClassOf, promptFor } from '../../src/sessions/state'
 import { QUIET_FOR, TRAILS_FOR } from '../../src/workspace/launches/leftRunning'
-import { items, onTestClock, repository, runtime, task, turns, until } from '../support/support'
+import { fakeAgents, items, onTestClock, repository, runtime, task, turns, until } from '../support/support'
 
 const say = (threadId: string, body: string, disposition: 'after_current' | 'interrupt_and_continue' = 'after_current', dictated = false) =>
   Effect.gen(function* () {
@@ -1202,6 +1206,102 @@ describe('sessions', () => {
           SELECT a.state AS attention, r.state AS request FROM attention_requests a JOIN permission_requests r ON r.id = a.permission_request_id`
         assert.deepStrictEqual(states, [{ attention: 'withdrawn', request: 'cancelled' }])
         assert.isTrue(Option.isNone(yield* sessions.running(created.threadId)))
+      }).pipe(Effect.provide(runtime())),
+    )
+
+    it.live('records whose limit it was, for an agent that reaches several providers', () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { task: created } = yield* task()
+        yield* begin(created.threadId, 'opencode')
+        yield* say(created.threadId, scenarios.quota)
+        yield* ended(created.threadId, 1)
+        const [status] = yield* sql<{ windows: string }>`SELECT windows FROM account_statuses`
+        assert.deepStrictEqual(JSON.parse(status!.windows), [{ kind: 'usage', resetsAt: '2026-09-29T05:00:00.000Z', provider: 'openai' }])
+      }).pipe(
+        Effect.provide(
+          runtime(
+            ':memory:',
+            {},
+            {
+              agents: Layer.effect(
+                Agents,
+                Effect.gen(function* () {
+                  const { list } = yield* Agents
+                  const providers = { read: () => [], of: () => 'openai' }
+                  const changed = list.map((entry) => ({
+                    ...entry,
+                    definition: { ...entry.definition, signIn: { ...entry.definition.signIn, providers } },
+                  }))
+                  return Agents.of({ list: changed, get: (id) => Effect.succeed(changed.find((entry) => entry.definition.id === id)!) })
+                }),
+              ).pipe(Layer.provide(fakeAgents())),
+            },
+          ),
+        ),
+      ),
+    )
+
+    it.live.each([
+      { meanwhile: 'nothing', kept: true },
+      { meanwhile: 'signed in again', kept: false },
+      { meanwhile: 'signed out', kept: false },
+      // Still signed in as last checked, with Terminal open to sign in: nothing says that anything changed.
+      { meanwhile: 'signing in', kept: true },
+    ] as const)('takes a turn’s limit for the sign-in it began on: $meanwhile meanwhile, kept $kept', ({ meanwhile, kept }) => {
+      let letGo = () => {}
+      const held = new Promise<void>((resolve) => (letGo = resolve))
+      let asked = false
+      return Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        const sql = yield* SqlClient.SqlClient
+        const { task: created } = yield* task()
+        yield* begin(created.threadId, 'claude-code')
+        const [account] = yield* (yield* Accounts).of('claude-code')
+        yield* (yield* SignIns).account(account!, true)
+        yield* say(created.threadId, scenarios.usageLimit)
+        yield* until(
+          Effect.sync(() => asked),
+          (is) => is,
+        )
+        if (meanwhile === 'signed in again') yield* usage.forget(account!.id)
+        if (meanwhile === 'signed out') yield* usage.forget(account!.id, 'signed_out')
+        if (meanwhile === 'signing in') yield* usage.forget(account!.id, 'signing_in')
+        letGo()
+        const [turn] = yield* ended(created.threadId, 1)
+        assert.strictEqual(turn!.state, 'failed')
+        // Stopped, it has written all that followed from its turn.
+        yield* (yield* Sessions).stop(created.threadId)
+        const states = yield* sql<{ state: string }>`SELECT state FROM account_statuses`
+        assert.deepStrictEqual(states, kept ? [{ state: 'limited' }] : [])
+      }).pipe(
+        Effect.provide(
+          runtime(
+            ':memory:',
+            {},
+            {
+              agents: fakeAgents({ promptAsked: (prompt) => (prompt.includes(scenarios.usageLimit) ? ((asked = true), held) : undefined) }),
+            },
+          ),
+        ),
+      )
+    })
+
+    it.live('takes no plan usage from a session once its account signed in again', () =>
+      Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        const { task: created } = yield* task()
+        yield* begin(created.threadId, 'claude-code')
+        const windows = Effect.map(usage.now(), (view) => view.accounts.find((one) => one.agentId === 'claude-code')?.windows.length)
+        yield* say(created.threadId, scenarios.planUsage)
+        yield* until(windows, (count) => count === 2)
+        const [account] = yield* (yield* Accounts).of('claude-code')
+        yield* usage.forget(account!.id)
+        yield* say(created.threadId, scenarios.planUsage)
+        yield* ended(created.threadId, 2)
+        // Heard in turn: once this one is kept, what the session said before it has been taken or dropped.
+        yield* usage.heard(account!.id, 'claude-code', [{ kind: 'monthly', usedPercent: 1 }])
+        assert.strictEqual(yield* windows, 1)
       }).pipe(Effect.provide(runtime())),
     )
 

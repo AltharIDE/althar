@@ -6,6 +6,7 @@ import { PlanGauge } from '@althar/ui/chrome'
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { useSettingsWays } from '../settings/setting/open'
+import { useShowUnmetered } from './unmetered'
 import { usePlan } from './usePlan'
 
 /**
@@ -21,6 +22,7 @@ export function PlanBar({ open, onOpenChange }: { readonly open: boolean; readon
   const cache = useQueryClient()
   const { agents } = usePlan()
   const ways = useSettingsWays()
+  const [showUnmetered, setShowUnmetered] = useShowUnmetered()
   useEffect(() => {
     if (!open) return
     client.getPlanUsage({ refresh: true }).then(
@@ -40,6 +42,8 @@ export function PlanBar({ open, onOpenChange }: { readonly open: boolean; readon
       agents={agents}
       open={open}
       onOpenChange={onOpenChange}
+      showUnmetered={showUnmetered}
+      onShowUnmeteredChange={setShowUnmetered}
       onSignIn={(agentId, accountId) => {
         onOpenChange(false)
         ways.signIn(agentId, accountId)

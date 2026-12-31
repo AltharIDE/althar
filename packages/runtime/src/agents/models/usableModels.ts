@@ -5,7 +5,7 @@ import { Effect, Option } from 'effect'
 import { Accounts } from '../accounts/accounts'
 import { Agents } from '../../store/instance/config'
 import { Installs, isInstalled } from '../installs/installs'
-import { Limits, NEARLY_OUT, type Room, roomWords } from '../accounts/limits'
+import { Limits, NEARLY_OUT, type Out, type Room, roomWords } from '../accounts/limits'
 import { type ModelFact, ModelFacts } from './modelFacts'
 import { missedBy, missedReports, missedWords } from './missedReports'
 import { Models, takesWork } from './models'
@@ -86,7 +86,7 @@ export const usableModels = (projectId?: string) =>
       // Ask only marked accounts again; healthy accounts keep their last reading.
       const marked: string[] = []
       for (const account of yield* accounts.of(agent.id).pipe(Effect.orElseSucceed(() => []))) {
-        if (Option.isSome(yield* limits.outAccount(account.id).pipe(Effect.orElseSucceed(() => Option.none())))) marked.push(account.id)
+        if ((yield* limits.blocks(account.id).pipe(Effect.orElseSucceed(() => []))).length > 0) marked.push(account.id)
       }
       if (marked.length > 0) yield* planUsage.refresh(marked).pipe(Effect.ignore)
       if (yield* isOut) continue
@@ -102,6 +102,9 @@ export const usableModels = (projectId?: string) =>
           .pick({ agentId: agent.id, model: named, ...(projectId === undefined ? {} : { projectId }) })
           .pipe(Effect.option)
         if (Option.isNone(starts)) continue
+        // Its provider ran out, though another of the agent's works (ChatGPT beside OpenCode Go): no way to this model.
+        if (Option.isSome(yield* limits.outAccount(starts.value.id, { model: named }).pipe(Effect.orElseSucceed(() => Option.none<Out>()))))
+          continue
         const account = yield* signIns.account(starts.value)
         if (account.status === 'signed_out') continue
         // An agent with a sign-in for each provider it reaches (OpenCode): this model may go through one that refused it lately.

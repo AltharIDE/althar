@@ -621,6 +621,43 @@
             }
           ]
         },
+        "lapsed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "checksAt": {
+                  "type": "string"
+                },
+                "resetsAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["resetsAt", "checksAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "noReading": {
           "anyOf": [
             {
@@ -635,6 +672,39 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "otherLimits": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "checksAt": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "resetsAt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["provider", "resetsAt", "checksAt"],
+                "type": "object"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -665,6 +735,16 @@
                 "$ref": "#/$defs/UsageWindow"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signedIn": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"

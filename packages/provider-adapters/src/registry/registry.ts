@@ -14,7 +14,7 @@ import { SECRET_PLACES, secretReadRules } from './secrets'
 import { codexHome, codexLogSaid } from '../failures/localCause'
 import { claudeShellFolder } from './shellFolder'
 import { openCodeProviderName, openCodeProviders } from '../usage/usageSources'
-import type { UsageChannel } from '../usage/usage'
+import { type SessionUsageRead, type UsageChannel, vibeAccountRead } from '../usage/usage'
 
 /*
  * Each agent is an entry here, not a code path (docs/architecture/03). The
@@ -439,6 +439,12 @@ export interface AgentDefinition<Id extends string = string> {
    * holds the work as any other agent's does.
    */
   readonly failsInText?: string
+  /**
+   * A request it answers of its own, beyond ACP, that says what the account of a session it has open has used (Vibe's
+   * `_account/read`, given the session's id): asked as each turn ends, spending nothing, and what its answer says
+   * heard as a session's own (`strategy.usage` `sessions`).
+   */
+  readonly sessionUsage?: { readonly method: string; readonly read: (answer: unknown) => SessionUsageRead }
   /** What it does differently, for the support matrix. */
   readonly knownGaps: ReadonlyArray<string>
   /**
@@ -468,10 +474,10 @@ export interface AgentStrategy {
    * plan's endpoint where that can't answer, or, where its plan has none, why it has no reading; `sessions`, what its
    * sessions say as they work, then its plan's endpoint for an account none has spoken for lately (Claude Code);
    * `listing`, its listing of the account's sign-ins, one a provider, each paid its own way, which starts a server of its
-   * own, so it is read only when asked or while the account works (OpenCode); `plan`, its plan's endpoint, or why it has
-   * none.
+   * own, so it is read only when asked or while the account works (OpenCode); `connection`, Althar's own connection to its
+   * provider, with the sign-in Althar keeps (GitHub Copilot); `plan`, its plan's endpoint, or why it has none.
    */
-  readonly usage: 'channel' | 'sessions' | 'listing' | 'plan'
+  readonly usage: 'channel' | 'sessions' | 'listing' | 'connection' | 'plan'
   /**
    * Its own channel starts a server of its own each time it is asked (Copilot's, a large binary that signs in to GitHub
    * each time), so on a timer it is read only while the account works or is out, as a listing is; the window still
@@ -2084,7 +2090,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'No status command, so its sign-in shows only when a session starts; and one account, as its key is shared.',
       'Whether its web search asks under its newer harness is not yet checked.',
     ],
-    strategy: PLAIN_STRATEGY,
+    /* Its month's allowance, and its week, asked of a session at its turn's end: opening one only to ask would start the person's own MCP servers. */
+    sessionUsage: { method: '_account/read', read: vibeAccountRead },
+    strategy: { compacts: false, usage: 'sessions' },
   },
   /*
    * Alibaba's Qwen team's ACP server. In `default` it asks before edits, web
@@ -2144,6 +2152,8 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     skills: null,
     name: 'Google Antigravity',
     source: 'user_installed',
+    /* Its quota comes as a message under this heading, with when it resets, and the turn ends as if done (1.3.0's quota_errors.py). */
+    failsInText: 'Usage Limit Reached\n\n',
     /*
      * Its sign-in in the home's own file rather than the keychain item every
      * server on the computer shares; no browser of its own (Althar opens the

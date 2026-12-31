@@ -351,6 +351,8 @@ export interface Running {
   readonly thread: ThreadContext
   /** The account it runs on (ADR-012). */
   readonly account: Account
+  /** Which of that account's sign-ins it started on (`PlanUsage.signInNow`). */
+  readonly signIn: number
   readonly agent: AgentSession
   readonly connection: AgentConnection
   readonly scope: Scope.Closeable

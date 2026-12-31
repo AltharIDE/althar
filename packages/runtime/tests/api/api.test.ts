@@ -58,6 +58,7 @@ import {
 } from '../../src/kit/errors/errors'
 import { NotConnected } from '../../src/connections/connections'
 import { forgetTold } from '../../src/kit/git/forks'
+import { PlanUsage } from '../../src/agents/accounts/planUsage'
 import { Projects } from '../../src/workspace/projects/projects'
 import * as Runtime from '../../src/runtime'
 import { ALWAYS } from '../../src/policy/rules/sandboxReach'
@@ -72,6 +73,7 @@ import { type Failure, Failures } from '../../src/store/instance/failures'
 import { Secrets } from '../../src/connections/secrets'
 import { ConnectorFailed, products } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
+import { isoAfter } from '@althar/testing'
 import { until } from '@althar/testing/effect'
 
 import { callTool, fakeAgents, fakeConnectors, HOST, hosted, repository, ROOMY, ROOMY_DISK } from '../support/support'
@@ -1565,6 +1567,32 @@ describe('accounts, through the API', () => {
           })
         }),
       ),
+  )
+
+  it.live('keeps the row of an account signed out here, with none of its numbers, beside another that works', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, context } = yield* connected()
+        const main = (yield* client.Status({})).agents.find((agent) => agent.id === 'codex')?.accounts[0]?.id ?? ''
+        const { id: work } = yield* client.AddAccount({ commandId: commandId(), agentId: 'codex', name: 'Work' })
+        const usage = Context.get(context, PlanUsage)
+        const week = [{ kind: 'weekly' as const, usedPercent: 40, resetsAt: isoAfter(3 * 86_400_000) }]
+        for (const id of [main, work]) yield* usage.heard(id, 'codex', week)
+        yield* client.SignOutAccount({ commandId: commandId(), accountId: main })
+        const { accounts } = yield* client.GetPlanUsage({})
+        const shown = (id: string) => {
+          const one = accounts.find((account) => account.accountId === id)
+          return [one?.windows.length, one?.fault?.kind, one?.lapsed]
+        }
+        assert.deepStrictEqual(
+          [shown(main), shown(work)],
+          [
+            [0, 'sign_in_again', true],
+            [1, undefined, undefined],
+          ],
+        )
+      }),
+    ),
   )
 
   it.live('signs the usual folder’s account out, which stays, and says the line to run where the agent didn’t', () =>

@@ -143,6 +143,13 @@ interface PlanPeekText {
   accountSignIn: string
   /** An agent opened that nothing was read of. */
   nothingRead: string
+  /** One opened that a sign-in stops: its numbers went with the sign-in. */
+  signInToRead: string
+  /** Beside an account, among others, that nothing reads the usage of. */
+  noUsage: string
+  /** The foot's button, to show the agents nothing reads the usage of, and to hide them. */
+  showUnmetered: (count: number) => string
+  hideUnmetered: string
   /** The agents with no reading, by name. */
   /** "Copilot, Junie and Vibe". */
   list: (names: readonly string[]) => string
@@ -171,6 +178,10 @@ const planPeek: PlanPeekText = {
   signedOut: 'Signed out',
   accountSignIn: 'Sign in',
   nothingRead: 'No usage read yet.',
+  signInToRead: 'Sign in again to see its usage.',
+  noUsage: 'No usage',
+  showUnmetered: (count) => `Show ${number(count)} without usage`,
+  hideUnmetered: 'Hide those without usage',
   list: (names) => list(names),
   parts: (parts) => list(parts, 'unit'),
 }

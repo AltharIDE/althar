@@ -36,10 +36,15 @@ ul.windows {
   text-align: left;
   transition: background var(--fast) var(--ease);
 }
-.agent:hover {
+/* one with nothing to open: its name where the others', past their chevron */
+.plain {
+  align-items: center;
+  padding-left: 22px;
+}
+.agent:not(.plain):hover {
   background: var(--line);
 }
-.agent:active {
+.agent:not(.plain):active {
   background: var(--line-2);
 }
 /* an agent a sign-in stops: its button beside the row, where the figure would be; the detail below them both */
@@ -84,6 +89,11 @@ ul.windows {
   grid-column: 1 / -1;
   font-size: 11px;
   color: var(--t-3);
+}
+/* the foot's button: the agents nothing reads the usage of, shown or hidden */
+.more {
+  align-self: flex-start;
+  font-size: 11.5px;
 }
 .chev {
   flex: none;
@@ -221,7 +231,7 @@ ul.windows {
 }
 .window {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 30px 64px;
+  grid-template-columns: 64px minmax(0, 1fr) 30px 72px;
   align-items: center;
   column-gap: 8px;
   min-height: 20px;
@@ -244,7 +254,7 @@ ul.windows {
 .window[data-tone='last'] .windowLeft {
   font-weight: 600;
 }
-/* when it resets, at the row's end: the time left, with the exact time on hover */
+/* when it resets, at the row's end: the time left, with the exact time on hover, or under the row once pressed */
 .windowUntil {
   min-width: 0;
   overflow: hidden;
@@ -253,6 +263,25 @@ ul.windows {
   white-space: nowrap;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+button.windowUntil {
+  min-height: 20px;
+  color: inherit;
+  transition: color var(--fast) var(--ease);
+}
+button.windowUntil:hover,
+button.windowUntil[aria-expanded='true'] {
+  color: var(--t-1);
+}
+.windowFull {
+  grid-column: 1 / -1;
+  padding-bottom: 4px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--t-2);
+}
+.windowFull[hidden] {
+  display: none;
 }
 /* reset since it was read: its phrase takes the room beside its label */
 .windowUnread {
@@ -280,7 +309,8 @@ ul.windows {
 
 @media (prefers-reduced-motion: reduce) {
   .agent,
-  .chev {
+  .chev,
+  button.windowUntil {
     transition: none;
   }
 }

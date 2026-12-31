@@ -8,7 +8,8 @@
 > into the architecture docs.
 
 Researched on 15 October 2026 against upstream `main` (`af3023a`), and again
-on 21 October for the agents #266 added. Built (see Stages): every source in
+on 21 October for the agents #266 added; every agent's sources were gone
+through again on 28 December 2026 ([What was gone through](#what-was-gone-through)). Built (see Stages): every source in
 the table below, the usage read and its exception to rule 3
 ([ADR-062](../decisions/agents.md#reading-plan-usage)),
 the limits recognised in each agent's own words, new work steered by the
@@ -55,16 +56,66 @@ Per agent and provider, today:
 |---|---|---|---|
 | Claude Code, plan | (2) `_meta["_claude/rateLimit"]` from sessions Althar runs (patched); (4) `api.anthropic.com/api/oauth/usage` with Claude Code's sign-in (its keychain item for the folder on a Mac, else `.credentials.json`), for any account, at most every 5 minutes | 5 hours, 1 week, a model's week, extra usage | `claude-agent-acp` advertises ACP `quota` |
 | Codex, plan | (3) `codex app-server` with the account's `CODEX_HOME`: `account/rateLimits/read` and `…/updated`. (4) `chatgpt.com/backend-api/wham/usage` only if (3) fails | 5 hours, 1 week, a model's bucket, a spend limit | `codex-acp` ships #524 or `quota` |
-| Kimi Code, plan | (4) `api.kimi.com/coding/v1/usages` with `credentials/kimi-code.json` | 1 week, 5 hours | Kimi reports it over ACP |
+| Kimi Code, plan | (4) `api.kimi.com/coding/v1/usages` with `credentials/kimi-code.json`. Not the international host a person may choose in `config.toml` (`kimi.ai`) | 5 hours, 1 week, 1 month, as shares | Kimi reports it over ACP |
 | Grok Build, plan | (4) `cli-chat-proxy.grok.com/v1/billing?format=credits` with xAI's entry in `auth.json` | a week of credits, a month of spend | Grok reports it over ACP |
-| Copilot CLI | (3) the server its SDK drives, `copilot --headless --stdio` with the account's `COPILOT_HOME`: `account.getQuota`, built from the SDK's types (`@github/copilot-sdk` 1.0.34) and not yet seen against a real account; where it can't answer, none, said calmly as before. Shown, never steered by: Copilot works on past it. On a timer, read only while the account works. Its sign-in is a keychain item another app reading would ask about, so it is never read | premium requests, monthly | n/a |
+| Copilot CLI | (3) the server its SDK drives, `copilot --headless --stdio` with the account's `COPILOT_HOME`: `account.getQuota`, its `meters` where the server sends them, else the older `quotaSnapshots`; an answer with no quota says calmly why there is none; where it can't answer, the last reading stays, as old. Shown, never steered by: Copilot works on past it. On a timer, read only while the account works. Its sign-in is a keychain item another app reading would ask about, so it is never read | premium requests, monthly, and any shorter meter | n/a |
+| GitHub Copilot, connected to by Althar | GitHub's `copilot_internal/user`, asked with the sign-in Althar itself was given and keeps (`Copilot.usage`), so no agent's credential is read. Shown, never steered by | premium requests and, on the free plan, chat, monthly | n/a |
 | Junie | none: its credits only in its own `/stats` | AI credits | an endpoint is confirmed |
-| Mistral Vibe | none: usage only in Mistral's console, behind a browser session | % of the month | Mistral gives keys a usage read |
-| Qwen Code | none: its quota said only when it runs out (Qwen OAuth's free tier ended 15 April 2026) | n/a | Qwen gives a usage read |
-| Antigravity | none: Althar runs its ACP server, not the `agy` CLI whose `/usage` Orca reads | 5 hours, 1 week | the server reports it |
+| Mistral Vibe | (2) `_account/read`, asked of a session Althar has open as each turn ends. Never a session opened to ask: that starts the person's own MCP servers and writes a session. Each answer is all of its windows. One from a key without the allowance (an API key, billed per use, or a Codestral one) clears them. One that doesn't say, as a plan's with no budget, which Vibe answers alike where billing couldn't be read, or none at all, leaves the last reading, as old | 1 week, 1 month | Vibe answers it with no session |
+| Qwen Code | a Qwen subscription: (4) `api.qwen.ai/api/v1/usage` with `subscription_credentials.json`. A Coding or Token plan's key: none, its quota said only when it runs out, with its reset | credits, by the window the plan has | Qwen gives keys a usage read |
+| Antigravity | none: Althar runs its ACP server (1.3.0), which has no usage method. `agy usage` reads the `agy` CLI's own sign-in, which may be another account's, and Google's endpoint takes a `POST` | 5 hours, 1 week | the server reports it |
 | OpenCode Go | OpenCode's own `opencode api --standalone experimental.usage.limits`, in the account's home, through its OpenCode Console sign-in; with Go's key alone, shown connected, unread | 5 hours, 1 week, 1 month | n/a |
 | OpenCode, any other plan sign-in | none: OpenCode keeps them in its own database | as the provider | OpenCode reports plan usage over ACP (#49693) |
 | Any agent, API key | No plan window exists: it says it is a key | n/a | n/a |
+
+### Out, whether or not it can be read
+
+An error says only that a limit was reached, but that much is certain, so it
+is shown. An account a turn found out of usage is Out in the peek until it is
+back, over an older reading that had room and with no reading at all: with
+its reset, or saying that none was given and when it is tried again. Whether
+it is out, and until when, is `Limits`' alone (`limits.ts`); plan usage only
+says it (`AccountUsage.limit`) and keeps nothing of it. Of its windows only one
+all used until that same reset stands in for it: a shorter one used up, or one
+nearly so, comes back sooner.
+
+An OpenCode account reaches several providers, and its reading is of OpenCode
+Go's plan alone. So a limit is recorded with the provider whose model the turn
+ran on: Go's is the row's, another's (ChatGPT's) is said beside Go's figures
+(`AccountUsage.otherLimits`), and only a turn on that provider, or a reading of
+its own plan, shows it is back. Where every provider it is signed in to is out,
+the account is. Which work this stops is the runtime's to place, still by the
+account as a whole.
+
+### Whose numbers they are
+
+Numbers are a sign-in's. Signing an account out, or in again, drops what was
+read of it, in memory and in the store, with any read still under way
+(`PlanUsage.forget`), and with what a session started on the sign-in before
+still says. That it had run out goes too: it was the one before's, as is a limit
+that a turn begun on it reaches later. In Terminal,
+nothing tells Althar that the sign-in changed, so an account whose agent still
+says it is signed in stays out, and one whose agent can't tell (Junie) is tried
+again. An account signed out, here or by itself, keeps its row, to sign in again
+from, and none of its numbers. It is never asked.
+
+### What was gone through
+
+On 28 December 2026, from each agent's source or schema, with no sign-in used
+and no turn run. None was tried against a real account.
+
+| Agent | Looked at | Found |
+|---|---|---|
+| Claude Code | our two sources | as they were |
+| Codex | 0.180.0's app-server schema | as they were; a limit reached, a spend limit and credits run out now count though no window is full |
+| Kimi Code | kimi-code `ad911e3` | shares in place of counts |
+| Grok Build | our source, Orca's reader | a week with no share given is unknown, no longer read as unused: a free account's answer leaves it out |
+| Copilot CLI, GitHub Copilot | copilot-sdk `82226c0`, CodexBar `4fe80b98` | `meters`; GitHub's own answer for Althar's connection |
+| Mistral Vibe | mistral-vibe 3.2.9, run against a local stand-in with a made-up key | `_account/read`. The stand-in counts as self-hosted, so it answered no budget: that shape is from Vibe's source |
+| Qwen Code | qwen-code `46f44cd2` | the subscription's endpoint |
+| OpenCode | `d7366baf`, 1.18.31 | Go only through a Console sign-in. A Console workspace's budgets are money per use, not a plan. A ChatGPT, Copilot or Google sign-in within it: none. 1.x can't list its sign-ins as plans |
+| Antigravity | its ACP server 1.3.0, `agy` 1.6.4 | none |
+| Junie | its errors | none, and no reset when it runs out |
 
 ### The exception to rule 3
 
@@ -139,10 +190,12 @@ something to read.
 - **Its peek**, on a click or Cmd/Ctrl+U (`PlanPeek`): a row per agent, least
   room first, its tightest limit and reset; a row opens in place to every
   account and window, each account a card of its own where there are
-  several, the one work starts on first. An account signed out is on the
-  danger wash with its own Sign in; a read that tries again by itself is
-  said quietly; old numbers are faded and say how old. Agents with no reading
-  share one line at the foot that opens to why. Opening it reads every
+  several, the one work starts on first. What ran out is a row like a window's,
+  with its reset. An account signed out is on the
+  danger wash with its own Sign in, and no numbers; a read that tries again by itself is
+  said quietly; old numbers are faded and say how old. Signed-in agents
+  with no reading are hidden, out or not, and never the gauge's figure: a
+  button at the foot shows them, as the window keeps it, with why on hover. Opening it reads every
   account again, each at most once a minute.
 - **Each model's room in the pickers** (`ModelPick`, All models): the share
   left of the tightest window of the account the work would start on, by the
@@ -199,8 +252,8 @@ Each agent's own words, as `failures.ts` reads them (its tests hold them):
 | Grok Build | "You hit your weekly limit.", "You’ve hit the credit limit for your plan.", "spending cap" | none |
 | Kimi Code | "You've reached your 5-hour / weekly (7-day) / monthly usage limit"; its concurrent-request limit is a short retry | none |
 | Mistral Vibe | -31001 (after its own retries), 402 Payment Required | none |
-| Qwen Code | "Your token-plan 1-week quota has been exhausted. The quota will reset at 07-27 09:25:00 UTC."; its ended free tier asks for another sign-in | a UTC date and time |
-| Antigravity, Gemini's | RESOURCE_EXHAUSTED, "You have exhausted your capacity on this model. Your quota will reset after 19h14m47s.", "Access resets at 3:05 PM PDT" | a length, or a clock time in US zones |
+| Qwen Code | "Your token-plan 1-week quota has been exhausted. The quota will reset at 07-27 09:25:00 UTC.", "… used up your … credits"; its ended free tier asks for another sign-in | a UTC date and time |
+| Antigravity, Gemini's | RESOURCE_EXHAUSTED, "You have exhausted your capacity on this model. Your quota will reset after 19h14m47s.", "Access resets at 3:05 PM PDT"; its ACP server says it as a message, "Usage Limit Reached", the turn ending as if done | a length, a clock time in US zones, or a UTC date and time |
 | OpenCode | `provider.quota` / `provider.free-limit` in the error's data, "… usage limit reached. It will reset in 3 hours 20 minutes." | a length |
 
 ## What is verified and what is claimed
@@ -314,9 +367,11 @@ before building on it):
   listing) and tells the window; the API has `GetPlanUsage`, `GetModelRooms`
   and a `PlanUsage` watch event.
 - **The usage read** (ADR-062): Claude Code's idle accounts, Codex's
-  fallback, Kimi Code and Grok Build, through `usageRead.ts`.
-- **No reading**, said calmly with why: OpenCode's plan sign-ins, Copilot,
-  Junie, Mistral Vibe, Qwen Code and Antigravity (the table above).
+  fallback, Kimi Code, Grok Build and a Qwen subscription, through
+  `usageRead.ts`.
+- **No reading**, said calmly with why: OpenCode's other plan sign-ins,
+  Junie, Qwen Code's plan keys, Antigravity, and Mistral Vibe until its first
+  turn (the table above).
 - **Limits in each agent's own words**, with their reset times (above).
 - **Steering new work** by the windows, and `list_models` saying each
   model's room (above).
@@ -384,7 +439,8 @@ run in parallel.
   opens the plan gauge's peek (Cmd/Ctrl+U) on this build: Claude Code idle (its
   token from the Keychain or `~/.claude/.credentials.json`), a second Claude
   account in its own home (its Keychain entry named for that workspace), Codex's
-  `account/rateLimits/read`, Kimi Code and Grok Build.
+  `account/rateLimits/read`, Kimi Code, Grok Build, both Copilots, Mistral
+  Vibe after a turn, and a Qwen subscription.
 - OpenCode's stored token for a provider may differ from the agent-native
   one (scope, expiry); each provider source needs its own spike.
 - A Codex app-server started for a read must not refresh or write tokens

@@ -228,6 +228,19 @@ export const AccountUsage = Schema.Struct({
    * again. `observedAt` and `fault` still say how old the last reading is and why there is no newer one.
    */
   resetSince: Schema.Boolean,
+  /**
+   * It ran out, as a turn on it said, and isn't back: whatever its windows show, or with none read at all. `resetsAt` is null
+   * where neither the agent nor its windows said when, and it is tried again at `checksAt`.
+   */
+  limit: Schema.optional(Schema.Struct({ resetsAt: Schema.NullOr(Schema.String), checksAt: Schema.String })),
+  /** Other providers through it that ran out, by name, where the agent reaches several (ChatGPT in OpenCode, beside OpenCode Go): the rest still run. */
+  otherLimits: Schema.optional(
+    Schema.Array(Schema.Struct({ provider: Schema.String, resetsAt: Schema.NullOr(Schema.String), checksAt: Schema.String })),
+  ),
+  /** Its plan was read here while it was signed in, and its sign-in has ended since: the numbers are gone with it. */
+  lapsed: Schema.optional(Schema.Boolean),
+  /** Its agent said it is signed in, as last checked: absent where it isn't, or can't say. */
+  signedIn: Schema.optional(Schema.Boolean),
 })
 export type AccountUsage = typeof AccountUsage.Type
 

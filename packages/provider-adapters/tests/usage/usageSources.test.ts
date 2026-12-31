@@ -17,6 +17,7 @@ import {
   endpointSources,
   grokUsageWindows,
   kimiUsageWindows,
+  qwenUsageWindows,
   noReadingOf,
   openCodeCannotList,
   openCodeCredentials,
@@ -105,13 +106,10 @@ describe('every agent’s plan', () => {
     const unread = usagePairs.filter((pair) => pair.pays === 'plan' && pair.sources.every((source) => source.kind === 'none'))
     expect(unread.map((pair) => `${pair.agent}/${pair.provider}`).sort()).toEqual([
       'antigravity/google',
-      'copilot-direct/github',
       'junie/jetbrains',
-      'mistral-vibe/mistral',
       'opencode/github-copilot',
       'opencode/google',
       'opencode/openai',
-      'qwen-code/qwen',
     ])
     for (const pair of unread) expect(noReadingOf(pair), `${pair.agent}/${pair.provider}`).toMatch(/^[A-Z].+\.$/)
   })
@@ -126,6 +124,10 @@ describe('every agent’s plan', () => {
     expect(noReadingOf(planPairOf('copilot')!)).toMatch(/premium requests/)
     expect(kinds('kimi')).toEqual(['endpoint'])
     expect(kinds('grok')).toEqual(['endpoint'])
+    // Each says why where its source gives nothing: another sign-in, a session not yet run, an account with no allowance.
+    expect(kinds('copilot-direct')).toEqual(['connection', 'none'])
+    expect(kinds('mistral-vibe')).toEqual(['acp_extension', 'none'])
+    expect(kinds('qwen-code')).toEqual(['endpoint', 'none'])
   })
 })
 
@@ -135,7 +137,7 @@ describe('the allowlist', () => {
       endpointSources()
         .map((source) => source.id)
         .sort(),
-    ).toEqual(['claude-oauth', 'codex-chatgpt', 'grok-billing', 'kimi-usages'])
+    ).toEqual(['claude-oauth', 'codex-chatgpt', 'grok-billing', 'kimi-usages', 'qwen-subscription'])
     for (const source of endpointSources()) expect(endpointProblem(source), source.id).toBeNull()
     // Anthropic's is on it: the person lifted the ban (ADR-062).
     expect(allowedEndpoints.map((entry) => entry.host)).toContain('api.anthropic.com')
@@ -231,7 +233,10 @@ const reader = (
     keychain: async () => null,
     ...policy,
   })
-  return { read: (sourceId: string, account: UsageAccount, afterLimit = false) => built.read(sourceId, account, now, afterLimit) }
+  return {
+    read: (sourceId: string, account: UsageAccount, afterLimit = false) => built.read(sourceId, account, now, afterLimit),
+    forget: built.forget,
+  }
 }
 
 describe('the usage reader', () => {
@@ -250,6 +255,37 @@ describe('the usage reader', () => {
     expect(seen).toHaveLength(3)
     expect(await r.read('codex-chatgpt', codex(home), true)).toMatchObject({ kind: 'usage', stale: true })
     expect(seen).toHaveLength(3)
+  })
+
+  it('forgets a home whose account changed: asked afresh at once, with nothing of the sign-in before, though a read of it was under way', async () => {
+    const home = fakeHome()
+    let reply: Reply = {}
+    const { seen, fetch } = server(() => reply)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const slow = reader({
+      fetch: async (url, init) => (seen.length === 0 ? fetch(url, init).then((r) => held.then(() => r)) : fetch(url, init)),
+    })
+    const before = slow.read('codex-chatgpt', codex(home))
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    slow.forget(home)
+    reply = { body: { rate_limit: { primary_window: { used_percent: 1, limit_window_seconds: 604_800 } } } }
+    const after = await slow.read('codex-chatgpt', codex(home))
+    release()
+    await before
+    expect(after).toMatchObject({ usage: { windows: [{ kind: 'weekly', usedPercent: 1 }] } })
+    // The one under way came last, and is not what is remembered.
+    expect(await slow.read('codex-chatgpt', codex(home))).toMatchObject({ stale: true, usage: { windows: [{ usedPercent: 1 }] } })
+    // A wait the provider asked the sign-in before for goes too; another home's memory stays.
+    const other = fakeHome()
+    const r = reader({ fetch })
+    reply = { status: 429, retryAfter: '3600' }
+    await r.read('codex-chatgpt', codex(home))
+    await r.read('codex-chatgpt', codex(other))
+    r.forget(home)
+    reply = {}
+    expect(await r.read('codex-chatgpt', codex(home))).toMatchObject({ kind: 'usage', stale: false })
+    expect((await r.read('codex-chatgpt', codex(other))).kind).toBe('fault')
   })
 
   it.each([401, 403, 302, 500])('keeps usage error %i visible with the last windows until a fresh read', async (status) => {
@@ -554,7 +590,7 @@ describe('the usage reader', () => {
     const index = readFileSync(join(SRC, 'index.ts'), 'utf8')
     expect(index).toMatch(/usageReader/)
     expect(index).not.toMatch(/buildUsageReader|UsagePolicy|MIN_INTERVAL/)
-    expect(Object.keys(usageReader)).toEqual(['read'])
+    expect(Object.keys(usageReader)).toEqual(['read', 'forget'])
   })
 })
 
@@ -724,14 +760,62 @@ describe('the providers’ answers', () => {
     expect(() => kimiUsageWindows([])).toThrow()
   })
 
-  it('reads Grok’s week of credits and its month of spend, and a confirmed week with no share as unused', () => {
+  it('reads the limits Kimi Code enforces now, as shares, and none it has taken away', () => {
+    const usages = {
+      limit_5h: { used_ratio: 0.125, reset_time: '2026-10-21T15:00:00Z' },
+      limit_7d: { used_ratio: '0.4', reset_time: '2026-10-26T00:00:00Z' },
+      limit_month_total: { used_ratio: 1.2, reset_time: '2026-11-01T00:00:00Z' },
+      // A part of the month's total: never a window of its own.
+      limit_month_code: { used_ratio: 0.9, reset_time: '2026-11-01T00:00:00Z' },
+    }
+    const [five, week, month] = [
+      { kind: 'five_hour', minutes: 300, usedPercent: 12.5, resetsAt: '2026-10-21T15:00:00.000Z' },
+      { kind: 'weekly', minutes: 10_080, usedPercent: 40, resetsAt: '2026-10-26T00:00:00.000Z' },
+      { kind: 'monthly', minutes: 43_200, usedPercent: 100, resetsAt: '2026-11-01T00:00:00.000Z' },
+    ]
+    expect(kimiUsageWindows({ usages })).toEqual([five, week, month])
+    // The old counts still come: the week it took away is left out, and a shorter window only it says is kept.
+    const counts = {
+      usage: { limit: 100, used: 99 },
+      limits: [{ window: { duration: 300, timeUnit: 'MINUTE' }, detail: { limit: 50, used: 10 } }],
+    }
+    expect(kimiUsageWindows({ ...counts, usages: { limit_5h: usages.limit_5h, limit_month_total: usages.limit_month_total } })).toEqual([
+      five,
+      month,
+    ])
+    expect(kimiUsageWindows({ ...counts, usages: { limit_month_total: usages.limit_month_total } })).toEqual([
+      month,
+      { kind: 'five_hour', minutes: 300, usedPercent: 20 },
+    ])
+    // One it can't read falls back to the counts; with neither, it isn't an answer Althar knows.
+    expect(kimiUsageWindows({ ...counts, usages: { limit_5h: { used_ratio: 'some' } } })).toHaveLength(2)
+    expect(() => kimiUsageWindows({ usages: { limit_month_code: { used_ratio: 0.1 } } })).toThrow('no quota')
+  })
+
+  it('reads a Qwen subscription’s credits, a week’s for the plans whose credits are', () => {
+    // From its own test's shape: whole percents, the reset in epoch ms.
+    expect(qwenUsageWindows({ status: 'ACTIVE', remainingPercent: 72, resetAt: 1_797_748_200_000, memberType: 'plus' })).toEqual([
+      { kind: 'weekly', usedPercent: 28, resetsAt: new Date(1_797_748_200_000).toISOString() },
+    ])
+    expect(qwenUsageWindows({ remainingPercent: 80 })).toEqual([{ kind: 'other', label: 'Credits', usedPercent: 20 }])
+    // Gone, whatever share it rounds to; and nothing said of a share is no reading, never none used.
+    expect(qwenUsageWindows({ memberType: 'pro', remainingPercent: 1, lowCredits: { zeroCredits: true } })).toEqual([
+      { kind: 'weekly', usedPercent: 100 },
+    ])
+    for (const odd of [null, {}, { status: 'PENDING' }, { lowCredits: { warnCredits: true } }, { remainingPercent: 'most' }])
+      expect(() => qwenUsageWindows(odd), JSON.stringify(odd)).toThrow()
+  })
+
+  it('reads Grok’s week of credits and its month of spend, and says nothing of a week with no share given', () => {
     expect(
       grokUsageWindows({
         config: { creditUsagePercent: 72, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-10-27T00:00:00Z' } },
       }),
     ).toEqual([{ kind: 'weekly', usedPercent: 72, resetsAt: '2026-10-27T00:00:00.000Z' }])
-    expect(grokUsageWindows({ currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-10-27T00:00:00Z' } })).toEqual([
-      { kind: 'weekly', usedPercent: 0, resetsAt: '2026-10-27T00:00:00.000Z' },
+    // Only its reset: how much is used is unknown, and a full week left would say an account that ran out is back.
+    expect(() => grokUsageWindows({ currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-10-27T00:00:00Z' } })).toThrow()
+    expect(grokUsageWindows({ creditUsagePercent: 0, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY' } })).toEqual([
+      { kind: 'weekly', usedPercent: 0 },
     ])
     expect(grokUsageWindows({ monthlyLimit: { val: '200' }, used: { val: 50 }, billingPeriodEnd: '2026-11-01T00:00:00Z' })).toEqual([
       { kind: 'monthly', usedPercent: 25, resetsAt: '2026-11-01T00:00:00.000Z' },
@@ -805,6 +889,22 @@ describe('the providers’ answers', () => {
     ).toMatchObject({ kind: 'usage' })
     expect(kimi.seen[0]).toMatchObject({ url: 'https://api.kimi.com/coding/v1/usages' })
     expect(kimi.seen[0]!.headers.Authorization).toBe(`Bearer ${TOKEN}`)
+    const qwenHome = mkdtempSync(join(tmpdir(), 'althar-qwen-'))
+    homes.push(qwenHome)
+    const qwen = server({ body: { remainingPercent: 60, memberType: 'lite' } })
+    const asked = { agent: 'qwen-code', provider: 'qwen', home: qwenHome, named: false } as const
+    // On a key there is no such file: nothing is asked.
+    expect(await reader({ fetch: qwen.fetch }).read('qwen-subscription', asked)).toEqual({ kind: 'none' })
+    writeFileSync(
+      join(qwenHome, 'subscription_credentials.json'),
+      JSON.stringify({ revision: 'r1', tokens: { refresh_token: 'fake-refresh-0000', access_token: TOKEN } }),
+    )
+    expect(await reader({ fetch: qwen.fetch }).read('qwen-subscription', asked)).toMatchObject({
+      usage: { windows: [{ kind: 'weekly', usedPercent: 40 }] },
+    })
+    expect(qwen.seen).toHaveLength(1)
+    expect(qwen.seen[0]).toMatchObject({ url: 'https://api.qwen.ai/api/v1/usage', redirect: 'manual' })
+    expect(qwen.seen[0]!.headers.Authorization).toBe(`Bearer ${TOKEN}`)
   })
 })
 
