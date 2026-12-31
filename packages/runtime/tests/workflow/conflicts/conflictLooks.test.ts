@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -216,17 +216,15 @@ describe('the branch a pull request goes into', () => {
         bases.tipOf({ path: clone, binding: 'b' }, host, {} as Repository, { branch, ref: `origin/${branch}` }, { fresh: false, began }),
       )
     return Effect.gen(function* () {
-      const began = Date.now()
+      const began = bases.begins()
       assert.isTrue(Result.isFailure(yield* tip('main', began)))
       renameSync(`${remote}.away`, remote)
-      assert.isTrue(existsSync(remote))
       assert.isTrue(Result.isFailure(yield* tip('next', began)))
-      yield* Effect.sleep('1100 millis')
-      assert.isTrue(Result.isFailure(yield* tip('next', began)))
-      assert.isTrue(Result.isSuccess(yield* tip('next', Date.now())))
+      // The next sweep asks it again.
+      assert.isTrue(Result.isSuccess(yield* tip('next', bases.begins())))
       // One its remote answers it hasn't is that branch's alone.
-      assert.isTrue(Result.isFailure(yield* tip('nowhere', Date.now())))
-      assert.isTrue(Result.isSuccess(yield* tip('main', Date.now())))
+      assert.isTrue(Result.isFailure(yield* tip('nowhere', bases.begins())))
+      assert.isTrue(Result.isSuccess(yield* tip('main', bases.begins())))
     })
   })
 
@@ -246,7 +244,7 @@ describe('the branch a pull request goes into', () => {
       )
       // What takes the task to itself goes at once: this press waits for no one.
       const changes = yield* Changes
-      yield* changes.publishLeft(taskId).pipe(Effect.timeout('5 seconds'))
+      yield* changes.exclusive(taskId, Effect.void).pipe(Effect.timeout('5 seconds'))
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {

@@ -24,15 +24,17 @@ export interface HowLooked {
   readonly fresh: boolean
   /** Made by the sweep, which doesn't ask the host. */
   readonly sweep?: boolean
-  /** When the look, or the turn or sweep it is part of, began: what was fetched, or couldn't be, since then stands for it. */
+  /** Where the look, or the turn or sweep it is part of, began (`begins`): what was fetched, or couldn't be, since stands for it. */
   readonly began?: number
 }
 
 export const makeBases = (every: number) => {
   /* Where each branch was when last fetched, and when, by its repository's binding and the ref. */
-  const fetched = new Map<string, { readonly at: number; readonly tip: string }>()
-  /* The remotes that couldn't be reached, by their URL, and when that was known. */
-  const unreached = new Map<string, { readonly at: number; readonly failed: GitFailed }>()
+  const fetched = new Map<string, { readonly at: number; readonly nth: number; readonly tip: string }>()
+  /* The remotes that couldn't be reached, by their URL: not tried again for what a look, turn or sweep has still to look at. */
+  const unreached = new Map<string, { readonly nth: number; readonly failed: GitFailed }>()
+  /* How many fetches began: which came since a look did is told by it, not by a clock that may not have moved. */
+  let fetches = 0
   /* The repository of each pull request listened to, by its link, as its host last had it. */
   const repositories = new Map<string, Repository>()
 
@@ -65,14 +67,15 @@ export const makeBases = (every: number) => {
   ) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
-      const began = how.began ?? at
-      const lately = at - every + 1
+      const since = (one: { readonly nth: number }) => how.began !== undefined && one.nth > how.began
+      const lately = (one: { readonly at: number }) => at - one.at < every
       const key = `${folder.binding}:${into.ref}`
       const known = fetched.get(key)
-      if (known !== undefined && known.at >= (how.fresh ? began : lately)) return known.tip
+      if (known !== undefined && (since(known) || (!how.fresh && lately(known)))) return known.tip
       const target = yield* host.pushTarget(repository)
       const couldnt = unreached.get(target.url)
-      if (couldnt !== undefined && couldnt.at >= (how.fresh ? began : Math.min(began, lately))) return yield* couldnt.failed
+      if (couldnt !== undefined && since(couldnt)) return yield* couldnt.failed
+      const nth = ++fetches
       const tip = yield* fetchedInto(
         folder.path,
         target,
@@ -80,19 +83,21 @@ export const makeBases = (every: number) => {
         into.ref.startsWith('refs/') ? into.ref : `refs/remotes/${into.ref}`,
       ).pipe(
         Effect.tapError((failed) =>
-          Effect.map(Clock.currentTimeMillis, (at) => {
-            if (!NO_BRANCH.test(failed.stderr)) unreached.set(target.url, { at, failed })
+          Effect.sync(() => {
+            if (!NO_BRANCH.test(failed.stderr)) unreached.set(target.url, { nth, failed })
           }),
         ),
       )
       unreached.delete(target.url)
-      fetched.set(key, { at, tip })
+      fetched.set(key, { at, nth, tip })
       return tip
     })
 
   return {
     refOf,
     tipOf,
+    /** Where a look, or a turn or sweep of them, begins. */
+    begins: () => fetches,
     /** One moved, as Althar saw: each is fetched again. */
     moved: () => {
       fetched.clear()

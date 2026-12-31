@@ -222,6 +222,10 @@ impl Listening {
             .read(move |connection| listened(connection, task.as_deref()))
             .await?;
         let now = self.now() as f64;
+        let how = How {
+            began: Some(self.looks.bases.begins()),
+            ..How::default()
+        };
         for link in &links {
             {
                 let mut pace = self.pace.now();
@@ -235,7 +239,7 @@ impl Listening {
                 pace.polled_at.insert(link.id.clone(), now);
             }
             // One whose look can't be made at all keeps none of the others from theirs.
-            if contained(Box::pin(self.listen_to(link, now, How::default())))
+            if contained(Box::pin(self.listen_to(link, now, how)))
                 .await
                 .is_none()
             {
@@ -252,7 +256,7 @@ impl Listening {
     /// Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while.
     pub(super) async fn listen_to(&self, link: &Link, now: f64, how: How) {
         let how = How {
-            began: Some(now as i64),
+            began: how.began.or_else(|| Some(self.looks.bases.begins())),
             ..how
         };
         self.fetch_first(link, how).await;

@@ -34,8 +34,9 @@ pub(super) struct How {
     pub fresh: bool,
     /// Made by the sweep, which doesn't ask the host.
     pub sweep: bool,
-    /// When the look, or the turn or sweep it is part of, began: what was fetched, or couldn't be, since then stands for it.
-    pub began: Option<i64>,
+    /// Where the look, or the turn or sweep it is part of, began ([`Bases::begins`]): what was fetched, or couldn't be, since
+    /// stands for it.
+    pub began: Option<u64>,
 }
 
 /// A pull request as its host has it, or last had it.
