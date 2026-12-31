@@ -318,7 +318,10 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
         return movedUnevenly(frames.slice(0, rests + 1), every(one))
       })
     keep(what, seen)
-    if (all.length > 0) row(what, evenly(all, 'ms', seen))
+    // From the press to the first frame seen after it, in both apps by what says when a frame is seen: felt as much as evenness.
+    const began = seen.flatMap(({ showed = [] }) => showed[0]?.at ?? [])
+    const pressed = { 'press to first frame, ms': round(median(began)), 'press to first frame, most, ms': round(worst(began)) }
+    if (all.length > 0) row(what, { ...evenly(all, 'ms', seen), ...pressed })
   }
 
   // Each overlay, menu, dialog, panel and change of place, as answersOf.ts names them: what each frame of the whole of it costs.
