@@ -10,11 +10,13 @@ use althar_kit::files::real_path;
 use althar_rt_place::worktrees::code::{Asked, CodeRoot, CodeRoots, find_code};
 use althar_rt_place::worktrees::coordinator_folder::coordinator_folder_at;
 use althar_rt_place::worktrees::diffs::{base_of, changed_files, file_diff, unchanged_file_diff};
-use althar_rt_place::worktrees::line_comments::{CommentedWorktree, CommentsRow, comments_now};
+use althar_rt_place::worktrees::line_comments::{
+    CommentedWorktree, CommentsRow, MadeOn, comments_now, made_on,
+};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::task_findings::{FindingsRows, FindingsWorktree, placed};
 use althar_rt_store::ReadError;
-use althar_rt_store::reads::{first, rows};
+use althar_rt_store::reads::{Lane, first, rows};
 use althar_wire::generated::{
     CodePlace, CodePlaceKind, CodePlaceRepository, FileDiff, FindCodePayloadMessage,
     FindCodeSuccess, FindCodeSuccessMessage, TaskFindings, TaskLineComments,
@@ -22,8 +24,8 @@ use althar_wire::generated::{
 use futures_util::future::{join_all, try_join_all};
 use rusqlite::Connection;
 
-use crate::Reading;
 use crate::worktrees::{Worktree, removed_diff, worktrees_of};
+use crate::{Queries, Reading};
 
 /// Whether something is at a path.
 pub(crate) async fn is_there(path: &Path) -> bool {
@@ -371,10 +373,36 @@ pub async fn line_comments(
     worktrees: Vec<Worktree>,
     sent: Vec<CommentsRow>,
 ) -> TaskLineComments {
+    comments_now(git, sent, &commented(worktrees).await).await
+}
+
+/// The worktrees whose folders are there, as comments on a diff name their files.
+async fn commented(worktrees: Vec<Worktree>) -> Vec<CommentedWorktree> {
     let worktrees = there(worktrees).await.into_iter();
     let named = worktrees.map(|worktree| CommentedWorktree {
         slug: worktree.slug,
         path: worktree.path,
     });
-    comments_now(git, sent, &named.collect::<Vec<_>>()).await
+    named.collect()
+}
+
+/// What the files that comments on a task's diff about to be sent in a thread are on were, as they are now: nothing of any,
+/// in a thread with no task.
+pub async fn comments_made_on(
+    queries: &Queries,
+    thread_id: &str,
+    paths: &[&str],
+) -> Result<Vec<MadeOn>, ReadError> {
+    let thread = thread_id.to_owned();
+    let read = queries.read(Lane::Interactive, move |connection, reading| {
+        let of = "SELECT task_id FROM threads WHERE id = ?1";
+        let task = first(connection, of, [&thread], |row| {
+            row.get::<_, Option<String>>(0)
+        })?;
+        task.flatten().map_or(Ok(Vec::new()), |task| {
+            worktrees_of(connection, &reading.instance, &task)
+        })
+    });
+    let worktrees = commented(read.await?).await;
+    Ok(made_on(&queries.git, &worktrees, paths).await)
 }

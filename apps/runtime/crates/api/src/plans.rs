@@ -3,6 +3,7 @@
 
 use althar_record::fields;
 use althar_record::json::Json;
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_read::thread::end_of;
 use althar_rt_store::Lane;
@@ -70,18 +71,27 @@ pub async fn apply_preset(asked: Commanded<ApplyPresetPayload>) -> Answered<Stri
     let given = &asked.payload;
     let (services, by) = (&asked.services, &asked.caller.identity.actor_id);
     let plan_id = given.plan_id.clone();
-    // As the project says a task there ends, where the plan is one.
-    let end = services
+    let of = services
         .queries
-        .read_cards(Lane::Interactive, move |connection, reading| {
+        .read(Lane::Interactive, move |connection, _| {
             let of = "SELECT project_id, task_id FROM task_plans WHERE id = ?1";
-            let of: Option<(String, String)> = first(connection, of, [&plan_id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?;
-            of.map(|(project, task)| end_of(connection, reading, (&project, &task)))
-                .transpose()
+            first(connection, of, [&plan_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
         });
-    let end = end.await.map_err(read_failed("ApplyPreset"))?;
+    // As the project says a task there ends, where the plan is one.
+    let end = match of.await.map_err(read_failed("ApplyPreset"))? {
+        None => None,
+        Some((project, task)) => {
+            let its = RemotesOf::Task(task.clone());
+            services.changes.look_at_remotes(its);
+            let queries = &services.queries;
+            let end = queries.read_cards(Lane::Interactive, move |connection, reading| {
+                end_of(connection, reading, (&project, &task))
+            });
+            Some(end.await.map_err(read_failed("ApplyPreset"))?)
+        }
+    };
     let applied = (services.plans).apply_preset(&given.plan_id, by, &given.preset, end);
     applied.await.map_err(asked.failed())
 }

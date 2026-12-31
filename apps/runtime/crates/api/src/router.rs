@@ -343,6 +343,7 @@ served! {
     command ChangeReviewDraft => drafts::change_review_draft;
     command PostReviewDraft => drafts::post_review_draft;
     command DiscardReviewDraft => drafts::discard_review_draft;
+    command TrustBot => project_rules::trust_bot;
     command ChangeIssueDraft => drafts::change_issue_draft;
     command FileIssueDraft => drafts::file_issue_draft;
     command DiscardIssueDraft => drafts::discard_issue_draft;
@@ -362,6 +363,7 @@ served! {
     command RefreshTask => changes::refresh_task;
     command OpenChange => changes::open_change;
     command MarkReady => changes::mark_ready;
+    command PostScreenshots => changes::post_screenshots;
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;
     command Ship => changes::ship;

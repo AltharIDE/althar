@@ -540,23 +540,28 @@
       "owed": "A task's agents at work meanwhile come with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/judgedEdits.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json"],
-      "owed": "The judging session itself comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/judge.rs", "apps/runtime/crates/place/tests/agents/judging.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json"]
     },
     "packages/runtime/tests/policy/permissions/permissionEdges.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/judge.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/judge.rs",
+        "apps/runtime/crates/place/tests/agents/judging.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json", "apps/runtime/crates/place/tests/vectors/judge.json"],
-      "owed": "The judging session itself, its model, its account and its process, comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/judging.ts"],
+      "owed": "A judge's process that fails kept as ending unknown has no case here."
     },
     "packages/runtime/tests/policy/permissions/permissionJudge.test.ts": {
       "rust": [
         "apps/runtime/crates/place/tests/judge.rs",
+        "apps/runtime/crates/place/tests/agents/judging.rs",
         "apps/runtime/crates/place/tests/permissions.rs",
         "apps/runtime/crates/place/tests/permission_edges.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "owed": "The judging session itself, its model, its limits, its time and its process, comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/judging.ts"]
     },
     "packages/runtime/tests/policy/permissions/questions.test.ts": {
       "rust": [
@@ -1709,7 +1714,8 @@
       "owed": "A task's worktree and the default branch are held by the scenario; a project of several repositories has no case here."
     },
     "packages/runtime/tests/connections/codeHosts/lineComments.test.ts": {
-      "owed": "Whether a comment kept still stands against the code is held on the seeded stores (apps/runtime/compare/code.test.ts); no case of its own, and what the lead reads of comments comes with sending (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/onTheHost.ts"],
+      "owed": "Whether a comment kept still stands against the code is held on the seeded stores too (apps/runtime/compare/code.test.ts); no case of its own."
     },
     "packages/runtime/tests/workspace/launches/launches.test.ts": {
       "rust": [
@@ -2219,12 +2225,20 @@
       "vectors": ["apps/runtime/crates/read/tests/vectors/spending.json"]
     },
     "packages/runtime/tests/workflow/pullRequests/screenshotsComment.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
-      "vectors": ["apps/runtime/crates/read/tests/vectors/screenshots.json"],
-      "owed": "What goes up, how many changed and where they stand are held; the comment itself comes with posting it (R4)."
+      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs", "apps/runtime/crates/workflow/src/pull_requests/screenshots_comment.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/screenshots.json", "apps/runtime/crates/workflow/tests/vectors/screenshots.json"]
     },
     "packages/runtime/tests/workflow/pullRequests/pullRequestScreenshots.test.ts": {
-      "owed": "Where a task's screenshots stand on its pull request is held on the cards and heads of threads (apps/runtime/compare/threads.test.ts); posting them, by hand or by the rules, comes with pull requests (R4)."
+      "rust": ["apps/runtime/crates/kit/src/files/fit_picture.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/screenshots.ts"],
+      "owed": "A picture too large for its host made smaller is held as it is made, not as it goes up."
+    },
+    "packages/runtime/tests/workflow/pullRequests/screenshotsVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/pull_requests/screenshots_comment.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/screenshots.json"]
+    },
+    "packages/runtime/tests/kit/files/fitPicture.test.ts": {
+      "rust": ["apps/runtime/crates/kit/src/files/fit_picture.rs"]
     },
     "packages/runtime/tests/workflow/runs/evidenceGallery.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],

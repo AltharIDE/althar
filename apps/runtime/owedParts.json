@@ -88,22 +88,10 @@
       "what": "On a thread of a task that neither its lead nor its reviewer is on."
     },
     {
-      "of": ["Send"],
-      "part": "comments on a task's diff",
-      "waits": "A task's lead",
-      "what": "With comments on lines of a task's diff."
-    },
-    {
       "of": ["StartPlan"],
       "part": "the lead of a review of a pull request",
       "waits": "The reviews of other people's pull requests",
       "what": "A plan that reviews someone's pull request."
-    },
-    {
-      "of": [],
-      "part": "a task started on an open pull request",
-      "waits": "The code host’s tools (`attach_pull_request`)",
-      "what": "draft_task with a pull request: refused before anything is drafted."
     },
     {
       "of": ["ChangeTeam"],
@@ -116,12 +104,6 @@
       "part": "taking back an aside that waits for its checkout",
       "waits": "The runs",
       "what": "An aside that still waits for its checkout."
-    },
-    {
-      "of": ["RenameTask"],
-      "part": "the pull request that takes the task's title",
-      "waits": "Writing a pull request's title on its host",
-      "what": "One with an open pull request, which takes its title."
     },
     {
       "of": ["ReopenTask"],
@@ -140,12 +122,6 @@
       "part": "looking for conflicts to resolve",
       "waits": "The round that resolves conflicts",
       "what": "Resolving conflicts turned on where a task has work now."
-    },
-    {
-      "of": ["SetProjectRules"],
-      "part": "sending to a pull request",
-      "waits": "Posting to a pull request",
-      "what": "Screenshots turned on where a pull request is open."
     },
     {
       "of": ["SetReviewAfterMerge"],
@@ -182,12 +158,6 @@
       "part": "telling a task’s lead",
       "waits": "A task's lead",
       "what": "Nothing of a call: what stands for a lead where there is none (`NobodyLeads`)."
-    },
-    {
-      "of": ["SetRepository"],
-      "part": "asking a code host who can push there",
-      "waits": "Asking a code host who can push there",
-      "what": "Branches sent upstream."
     },
     {
       "of": ["MoveTask"],

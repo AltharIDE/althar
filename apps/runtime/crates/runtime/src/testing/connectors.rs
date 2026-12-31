@@ -19,6 +19,7 @@ use althar_kit::clock::{Clock as _, SystemClock};
 use althar_rt_place::connections::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, Connectors, Makes, Offered,
 };
+use althar_rt_read::TakesPictures;
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
 
@@ -51,6 +52,14 @@ impl FakeCodeHost {
             remote: text("ALTHAR_FAKE_REMOTE_API").or_else(|| text("ALTHAR_FAKE_REMOTE")),
             pictures: text("ALTHAR_FAKE_NO_PICTURES").is_none(),
         })
+    }
+
+    /// Whether its connection takes pictures, for the reads.
+    pub fn takes_pictures(&self) -> TakesPictures {
+        match self.pictures {
+            true => |_, _, _| true,
+            false => |_, _, _| false,
+        }
     }
 
     /// It alone, as what there is to connect to.

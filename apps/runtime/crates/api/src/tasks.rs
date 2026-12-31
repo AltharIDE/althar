@@ -267,9 +267,10 @@ pub async fn drop_move(asked: Commanded<DropMovePayload>) -> Answered<()> {
     dropped.await.map_err(act_failed("DropMove"))
 }
 
-/// `RenameTask`.
+/// `RenameTask`: its open pull requests take the title after, apart, and its thread hears of one that wouldn't.
 pub async fn rename_task(asked: Commanded<RenameTaskPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    let (services, task_id) = (asked.services.clone(), asked.payload.task_id.clone());
+    let renamed = act(asked, |writing, asked| {
         let given = &asked.payload;
         let payload = fields! {
             "taskId" => given.task_id.as_str(),
@@ -277,8 +278,11 @@ pub async fn rename_task(asked: Commanded<RenameTaskPayload>) -> Answered<()> {
         };
         let envelope = asked.envelope("task.rename", payload);
         tasks::rename(writing, &envelope, &given.task_id, &given.title)
-    })
-    .await
+    });
+    if renamed.await? {
+        services.changes.follow_title_later(&task_id);
+    }
+    Ok(())
 }
 
 /// `SeeTask`.

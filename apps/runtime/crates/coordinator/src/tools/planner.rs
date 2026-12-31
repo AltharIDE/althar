@@ -8,6 +8,7 @@ use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_record::json::Json as Kept;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, sql};
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::projects::tasks::{CreatedTask, Tasks};
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
@@ -265,6 +266,7 @@ impl Planner {
         task_id: &str,
     ) -> Result<Option<String>, Failure> {
         let (project, task) = (project_id.to_owned(), task_id.to_owned());
+        (self.moves.changes).look_at_remotes(RemotesOf::Task(task.clone()));
         let read = self
             .queries
             .read_cards(Lane::Background, move |connection, reading| {

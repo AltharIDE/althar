@@ -15,6 +15,7 @@ use althar_kit::machine::spawner::Spawner;
 use althar_record::Ledger;
 use althar_rt_place::connections::{Apps, ClisHere, Connections, Connectors, Parts};
 use althar_rt_place::secrets::Secrets;
+use althar_rt_read::Reading;
 use althar_rt_store::{Instance, Reads};
 use althar_web::Web;
 
@@ -121,6 +122,16 @@ impl ConnectionsGiven {
             after_open: ground.after_open,
         });
         begun.await
+    }
+
+    /// Has the reads know which connections take pictures: the harness's code host has an address of its own.
+    pub fn picture(&self, reading: &mut Reading) {
+        #[cfg(feature = "testing")]
+        if let Some(fake) = &self.fake {
+            reading.takes_pictures = fake.takes_pictures();
+        }
+        #[cfg(not(feature = "testing"))]
+        let _ = reading;
     }
 
     /// Every service, or the harness's code host.

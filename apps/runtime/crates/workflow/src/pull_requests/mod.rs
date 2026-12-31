@@ -7,5 +7,6 @@ mod followed;
 pub(crate) mod places;
 mod reading;
 pub(crate) mod rerunning;
+pub(crate) mod screenshots_comment;
 pub mod tools;
 pub(crate) mod writing;

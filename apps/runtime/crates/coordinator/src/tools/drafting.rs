@@ -21,6 +21,7 @@ use althar_tools::registry::{Answer, Call};
 
 use super::issues::{From, from_words};
 use super::planner::{NotStarted, Planner, Planning, text, turn_of};
+use super::pull_requests::words_or_number;
 use super::whereabouts::Placing;
 
 /// How a task is drafted beside what was written of it.
@@ -215,10 +216,10 @@ impl Planner {
     async fn draft(self, call: Call) -> Result<Answer, Failure> {
         let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
         // Work on a pull request names it; asked only to review one, the person gets a review task.
-        if given.field("pull_request").is_some() {
-            return Err(self.failed(ActError::owed("a task started on an open pull request")));
+        let pull_request = given.field("pull_request").map(words_or_number);
+        if pull_request.is_none() {
+            self.parts.not_a_review(&access).await?;
         }
-        self.parts.not_a_review(&access).await?;
         let placing = Self::placing_of(&given)?;
         let (created, issues) = self.drafting(&access, &given, Kind::default()).await?;
         if let Some(placing) = &placing {
@@ -244,11 +245,27 @@ impl Planner {
         let runs = placing.map_or_else(String::new, |placing| {
             format!(" Its plan runs on {}.", placing.name)
         });
-        Ok(Answer::Text(format!(
-            "Drafted {}{}.{runs} Now propose its plan with propose_plan.",
-            created.slug,
-            from_words(&issues)
-        )))
+        let (slug, from) = (&created.slug, from_words(&issues));
+        let Some(pull_request) = pull_request else {
+            return Ok(Answer::Text(format!(
+                "Drafted {slug}{from}.{runs} Now propose its plan with propose_plan."
+            )));
+        };
+        // A new task has nothing of its own to lose: it starts on the pull request's head.
+        let why = match self.attaching(&created.task_id, pull_request, true).await {
+            Ok(attached) if !attached.asks => None,
+            Ok(_) => Some("its branch could not start from its head".to_owned()),
+            Err(Failure::Refused(why)) => Some(why),
+            Err(error) => return Err(error),
+        };
+        Ok(Answer::Text(match why {
+            None => format!(
+                "Drafted {slug}{from}, on that pull request's head: it follows it, and its work goes there when it publishes, with no new pull request.{runs} Now propose its plan with propose_plan."
+            ),
+            Some(why) => format!(
+                "Drafted {slug}{from}, but it doesn't follow that pull request: {why}{runs} Fix that with attach_pull_request, or propose its plan with propose_plan as it is."
+            ),
+        }))
     }
 }
 

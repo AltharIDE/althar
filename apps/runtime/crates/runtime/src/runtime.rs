@@ -237,7 +237,8 @@ impl Runtime {
             app_version: environment.app_version.clone(),
             machine,
         };
-        let reading = Reading::new(launch.instance.clone(), config, clock);
+        let mut reading = Reading::new(launch.instance.clone(), config, clock);
+        environment.connections.picture(&mut reading);
         finder::index(background, scope, reads.clone(), ledger.clone());
         let commands = ApiCommands::begin(
             ledger.clone(),
@@ -610,6 +611,7 @@ impl Runtime {
         changes.begin();
         changes.follow_ends();
         changes.follow_closes();
+        changes.follow_screenshots();
         changes.sweep();
         let runs = Runs::new(runs::Parts {
             ledger: ledger.clone(),
