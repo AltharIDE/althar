@@ -2,6 +2,8 @@
 //! the keychain said never has the secret in it.
 
 use althar_connectors::errors::{ConnectorFailed, NotSignedIn, Reason, SignInEnded};
+use althar_connectors::products::info_of;
+use althar_kit::errors::{ErrorCode, HostRefusal, last_line};
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
 
@@ -28,6 +30,26 @@ pub struct OtherAccount {
     pub login: String,
     /// Who the connection signs in as.
     pub expected: String,
+}
+
+/// Why a service failed a call, as a window is told: which it was, a token it didn't take as against one it took and limits. What
+/// the service said is in it only for a refusal its words quote: elsewhere that is a request's own error, or a page's body.
+pub fn service_failed(failed: &ConnectorFailed) -> ErrorCode {
+    let said = || Some(last_line(&failed.message).to_owned()).filter(|said| !said.is_empty());
+    let (why, said) = match failed.reason {
+        Reason::Unauthorized => (HostRefusal::Unauthorized, None),
+        Reason::Forbidden => (HostRefusal::Forbidden, said()),
+        Reason::NotFound => (HostRefusal::NotFound, None),
+        Reason::RateLimited => (HostRefusal::RateLimited, None),
+        Reason::Unreachable => (HostRefusal::Unreachable, None),
+        Reason::Rejected => (HostRefusal::Rejected, said()),
+        Reason::InvalidResponse => (HostRefusal::InvalidResponse, None),
+    };
+    ErrorCode::ConnectorFailed {
+        why,
+        service: info_of(failed.product).name.to_owned(),
+        said,
+    }
 }
 
 /// Why something of a connection didn't happen.

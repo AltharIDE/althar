@@ -65,7 +65,13 @@ The owner found it choppy on a Mac, and that was real. What was mended, as measu
 
 - **Gone too:** the automations page redrawing 60 times a second with nothing moving, and the window standing still for up to a second after a scroll.
 - **Electron still shows more frames** while the window is sized over a very full board.
-- **Not known:** how it feels on a real Mac at 120 Hz. A runner has neither.
+- **Less smooth than Electron on a Mac**, the owner found on 30 December, in scrolling and in what moves. Being mended on `claude/native-p3-smooth`, which has a
+  measure of how evenly things move, at 60 Hz and on a runner's virtual display of 120:
+  - Mended there: what moves was drawn for when its frame was begun rather than when it is seen, a trackpad's steps were added as they came, two in one frame and none in the next, and a
+    display of 120 Hz was never asked for all of its frames. A flick's uneven steps on a Mac at 60 Hz went from 14.9 to 4.7 px in a long thread and from 11.2 to 1.7 px on a full board; at
+    120 Hz from 14.3 to 10.3 and from 8.7 to 2.1.
+  - Still to mend: a menu, dialog or the finder draws the page around it again for each frame it opens in, 29 to 38 ms where 120 Hz leaves 8; and some 7% of a long thread's frames end late.
+- **Not known:** how it feels on a real Mac at 120 Hz, under a real trackpad.
 - **On Linux with no graphics card,** two presses were slower than Electron's when last timed, on 25 December: a change of text size (152 ms to
   102) and starting a chat (115 to 49).
 

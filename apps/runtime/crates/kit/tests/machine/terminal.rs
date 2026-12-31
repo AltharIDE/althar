@@ -32,14 +32,15 @@ async fn heard(terminal: &mut Terminal, wanted: &str) -> String {
             let mut piece = [0; 4096];
             let read = terminal.output.read(&mut piece).await.unwrap();
             heard.extend_from_slice(&piece[..read]);
-            let text = String::from_utf8_lossy(&heard);
-            if text.contains(wanted) || read == 0 {
-                return text.into_owned();
+            if read == 0 || String::from_utf8_lossy(&heard).contains(wanted) {
+                return;
             }
         }
     };
-    let said = tokio::time::timeout(WITHIN, reading).await;
-    said.unwrap_or_else(|_| panic!("never said {wanted}"))
+    let in_time = tokio::time::timeout(WITHIN, reading).await.is_ok();
+    let said = String::from_utf8_lossy(&heard).into_owned();
+    assert!(in_time, "never said {wanted:?}, only {said:?}");
+    said
 }
 
 async fn ended(terminal: &mut Terminal) -> Exit {

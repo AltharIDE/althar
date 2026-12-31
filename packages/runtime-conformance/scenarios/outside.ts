@@ -1,0 +1,212 @@
+import type { Scenario } from '../src/index'
+import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
+import { folders as hosted } from './pushes'
+import type { Step } from './turns'
+
+const waits = (
+  reason: string,
+  conditions: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  more: Readonly<Record<string, unknown>> = {},
+) => ({ call: 'wait_for', input: { reason, conditions, ...more } }) as const
+const refused = (...given: Parameters<typeof waits>) => ({ ...waits(...given), refused: true }) as const
+
+const time = (at: string) => ({ kind: 'time', at: `2026-12-01T${at}.000Z` })
+const pull = (number: number, until: string) => ({ kind: 'pull_request', repository: 'api', number, until })
+const checks = (ref: string, until: string) => ({ kind: 'checks', repository: ' kestrel/API ', ref, until })
+
+/** A turn whose step ends with nothing to build. */
+const ends = [reports({ summary: 'It is out.' }), { say: 'Done.' }] as const
+
+const path = ['kestrel', 'api']
+const opens = (title: string) => ({ act: 'open', path, title, author: 'sam' }) as const
+const stands = (number: number, state: 'running' | 'passed' | 'failed') =>
+  ({ act: 'checks', number, checks: [{ name: 'build', state }] }) as const
+
+/** The person's answer to what the wait asks them. */
+const told = (note: string): Step => ({
+  call: 'AnswerStuck',
+  with: { attentionId: '$shown.attention.0.id', answer: { kind: 'tell', note } },
+  during: true,
+})
+
+/** Waits until its thread says so. */
+const says = (words: string): Step => ({ call: 'GetThread', with: { threadId: '$task.threadId' }, until: words, during: true })
+
+/**
+ * Its wait looked at for the first time, a second after its turn, which goes by on the computer's own clock (`SHORT_SLEEP`): the
+ * clock here is moved on no further before that, or how far it had come by then would be a matter of how fast the harness is.
+ */
+const begins: ReadonlyArray<Step> = [...goesOn(1), says('"lastCheck":"2026')]
+
+/** All but the feed: which step hears that first look is a matter of time too. */
+const APART = ['answers ›', 'database ›', 'disk ›']
+
+/** A lead that waits on something outside with its step open: what it may wait on, and what ends the wait. */
+export const outside: ReadonlyArray<Scenario> = [
+  {
+    name: 'a lead that waits for a time, told why where it can’t, and goes on once it comes',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      lead: [
+        [
+          refused(' \n', [time('09:02:00')]),
+          refused('x'.repeat(241), [time('09:02:00')]),
+          refused('Nothing', []),
+          refused('Never', [{ kind: 'weather' }]),
+          refused('The release', [time('09:02:00')], { timeout_seconds: 0 }),
+          refused('The release', [time('09:02:00')], { timeout_seconds: 604_801 }),
+          refused('The release', [time('09:02:00')], { timeout_seconds: 60 }),
+          refused('The release', [time('27:02:00')]),
+          refused('The release', [checks(' ', 'checks_passed')]),
+          refused('The release', [pull(0, 'merged')]),
+          refused('The release', [pull(1, 'merged')]),
+          waits(' The  release\n goes out ', [time('09:02:00'), time('09:20:00')]),
+          waits('Something else', [time('09:03:00')]),
+          { call: 'finish_step', input: { summary: 'Done.' }, refused: true },
+          { say: 'I wait for it.' },
+        ],
+        ends,
+      ],
+    },
+    steps: [...under(['ledger']), ...begins, ...goesOn(11), ...looked, ...goesOn(16), ...looked],
+  },
+  {
+    name: 'a lead that waits for a time and is told something first: its wait is over, and the time starts nothing',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      lead: [
+        [waits('The release', [time('09:03:00')]), { say: 'I wait.' }],
+        [{ say: 'I look at the tax first.' }, { steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...under(['ledger']),
+      ...begins,
+      ...goesOn(5),
+      tells('Look at the tax first.'),
+      ...goesOn(4),
+      ...looked,
+      ...goesOn(30),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead whose wait runs out, which the person is asked about, and their answer starts it again',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [
+        [
+          refused('The fix', [{ ...pull(1, 'merged'), repository: 'ledger' }]),
+          waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }),
+          { say: 'I wait for it.' },
+        ],
+        ends,
+      ],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      ...goesOn(5),
+      ...looked,
+      ...goesOn(14),
+      ...looked,
+      told('It is merged by hand.'),
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead that waits for a pull request to change, another’s checks and a branch’s, all of them, and goes on with the last',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [
+        [
+          waits('Both are through', [pull(1, 'changed'), pull(2, 'checks_complete'), checks('main', 'checks_passed'), time('09:01:00')], {
+            mode: 'all',
+          }),
+          { say: 'I wait for them.' },
+        ],
+        ends,
+      ],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout'), opens('Send receipts'), stands(1, 'running'), stands(2, 'running')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      ...goesOn(7),
+      ...looked,
+      { host: [stands(1, 'passed'), { act: 'comment', number: 1, author: 'sam', body: 'Looks fine.' }] },
+      ...goesOn(8),
+      ...looked,
+      { host: [stands(2, 'failed')] },
+      ...goesOn(8),
+      ...looked,
+      { host: [{ act: 'checksAt', sha: 'main', state: 'passed' }] },
+      ...goesOn(12),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead that waits for a pull request someone closes, which the person is asked about, and one it can’t read',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [
+        [waits('The fix is merged', [pull(1, 'merged')]), { say: 'I wait for it.' }],
+        [refused('Another', [pull(9, 'changed')]), waits('Another', [pull(9, 'merged')]), { say: 'I wait for another.' }],
+      ],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      ...goesOn(7),
+      { host: [{ act: 'close', number: 1 }] },
+      ...goesOn(8),
+      ...looked,
+      told('Wait for the other one.'),
+      ...goesOn(1),
+      says('I wait for another.'),
+      ...goesOn(1),
+      says('cannot read its target'),
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead whose wait can’t be read for a while: it looks again when its host allows, and later each time',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [[waits('The fix is merged', [pull(1, 'merged')]), { say: 'I wait for it.' }], ends],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      ...goesOn(3),
+      { host: [{ act: 'fail', method: 'change', reason: 'rate_limited', message: 'Slow down.', retryAt: '2026-12-01T09:02:00.000Z' }] },
+      ...goesOn(8),
+      ...looked,
+      { host: [{ act: 'merge', number: 1 }] },
+      ...goesOn(22),
+      ...looked,
+    ],
+  },
+]

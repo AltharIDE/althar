@@ -106,9 +106,11 @@ says whether the computer is online; the harness sets it, and what the computer 
    ported and can't be reached until rounds open (6). Left of it: an aside its lead asked to make a task (`carryOnAsTask`), and a review's end, whose
    missed report is kept with its attempt (5). `Runs.followUp` hears both ends (`runs/follow.rs`); the other reactions to them aren't all here.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
-   `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/ship/ending.rs`). Done but for `wait_for`: a lead's
+   `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/ship/ending.rs`). Done: a lead's
    `finish_step` ends its step, keeps its evidence and descriptions, and ends its run as the plan says: ready on its branch, or its pull request
    opened, and where it can't be, the person tries it again or goes on without it (`letting_go.rs`). A plan with a review refuses it until 5.
+   With `wait_for` the lead's step waits on a pull request, a commit's checks or a time with no agent at work (`runs/outside/`): looked at every
+   half minute, later each time where its host can't be read, and carried on as it is over, or the person asked where it can't be.
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
    `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck` and `AnswerCheckout`. What the person answers stays with its step
@@ -630,7 +632,10 @@ Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and regis
     - A second press on the same head, once checks have had time to start, merges without those that never did: it is the person's word.
     - The first head of a pull request that requires no check, with none before it to go by, merges on what has run.
 13. **Owed before R6: the events of a Ship, compared.** The Ship scenarios compare answers, the disk and eight tables, and leave the events out, as two writers of a runtime record theirs in no fixed order between them. They should compare the events without their order across the two writers, rather than leave them out.
-14. **Owed with the workers (R5): what a lead on a worker left.** The Rust `push_left` leaves a task on a worker alone. Once its work is brought back to the copy here, the head it was brought to is taken as looked at (`lookedFromWorker`, `shipping.ts`), or nothing it left goes up; not where it went on top of a commit made here by hand since that look.
+14. **Owed with the workers (R5): what a lead on a worker left.** The Rust `push_left` leaves a task on a worker alone. Once its work is brought back to the copy here, the head it was brought to is taken as looked at (`lookedFromWorker`, `shipping.ts`), or nothing it left goes up; not where it went on top of a commit made here by hand since that look. Nor does a run on a
+    worker, stuck before its publishing kept what it was to send, know that: its work isn't here yet to be kept (`keepSends`, `stepPublishing.ts`), so
+    gone on without, nothing is held for Ship, and tried again, the branch goes as it is by then. The same in both runtimes; to be kept as the work is
+    brought back.
 
 ### Critical files for implementation
 

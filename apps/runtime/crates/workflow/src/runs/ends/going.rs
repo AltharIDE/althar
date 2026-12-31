@@ -14,11 +14,10 @@ use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_store::follow_ups::SessionEnd;
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, ReadError, content};
+use althar_rt_store::{ReadError, content};
 
-use super::super::capacity::{OnStep, last_on};
+use super::super::capacity::OnStep;
 use super::super::carrying::{Carrying, Picked, StepAnswer};
-use super::super::leading::DEFAULT_LEAD;
 use super::super::record::{Planned, Run};
 use super::super::service::Runs;
 use super::super::stuck_info::StepKind;
@@ -183,7 +182,7 @@ impl Runs {
         let inner = &self.0;
         let asked = on.asks(agent.as_deref(), "session_ended", None);
         let again = match (on.step, agent) {
-            (StepKind::Implement | StepKind::Settle, _) => self.last_lead(&on.run).await?,
+            (StepKind::Implement | StepKind::Settle, _) => inner.last_lead(&on.run).await?,
             (_, Some(agent_id)) => Planned {
                 model: inner.model_on_step(&on.run, on.step, &agent_id).await?,
                 agent_id,
@@ -221,20 +220,6 @@ impl Runs {
         let asks = (asked.with("why", "failed_to_start")).with("detail", inner.summarized(error));
         inner.stuck(&on.run, Some(&on.attempt.id), asks).await?;
         Ok(())
-    }
-
-    /// Who led a run's task last, and on what; else its plan's lead.
-    async fn last_lead(&self, run: &Run) -> Result<Planned, ActError> {
-        let thread = run.thread.clone();
-        let last = self.0.read(move |connection| last_on(connection, &thread));
-        if let Some(last) = last.await? {
-            return Ok(last);
-        }
-        Ok(run.steps()?.implement.unwrap_or_else(|| Planned {
-            agent_id: DEFAULT_LEAD.to_owned(),
-            model: None,
-            effort: None,
-        }))
     }
 
     async fn carries_on_lost(&self, ended: &SessionEnd) -> Result<(), SessionError> {

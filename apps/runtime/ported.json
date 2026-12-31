@@ -2395,6 +2395,13 @@
     "packages/runtime/tests/workflow/runs/finishStepEdges.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
       "owed": "A plan with a review comes with reviews."
+    },
+    "packages/runtime/tests/workflow/runs/externalWaits.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/runs/outside/mod.rs", "apps/runtime/crates/store/src/external_waits.rs"]
+    },
+    "packages/runtime/tests/workflow/runs/waitFor.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/outside.ts"],
+      "owed": "A wait stopped with its task, one kept over a restart, and what comes of a host's answer after either come with StopTask and recovery. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
     }
   }
 }
