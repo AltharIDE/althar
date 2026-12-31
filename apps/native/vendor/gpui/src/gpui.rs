@@ -147,6 +147,8 @@ pub use keymap::*;
 pub use leaving::{Leaves, Leaving, LeftBehind, leaving};
 pub use letters::Letters;
 pub(crate) use looped::PaintedLoop;
+#[cfg(any(test, feature = "test-support"))]
+pub use looped::Carrying;
 pub use looped::{LoopMotion, LoopPose};
 pub use panics::{Panicked, carrying_on};
 pub use path_builder::*;

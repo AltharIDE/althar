@@ -72,14 +72,15 @@ impl Popping {
         self.motion.has_ended()
     }
 
-    /// Prepaints what [`Popping::paint`] is to paint.
+    /// Prepaints what [`Popping::paint`] is to paint in `bounds`.
     pub fn prepaint<R>(
         &self,
+        bounds: Bounds<Pixels>,
         origin: Point<Pixels>,
         window: &mut Window,
         prepaint: impl FnOnce(&mut Window) -> R,
     ) -> R {
-        window.prepaint_moving(&self.motion, origin, prepaint)
+        window.prepaint_moving(&self.motion, bounds, origin, prepaint)
     }
 
     /// Paints what fills `bounds`, popping about `origin`.
@@ -165,7 +166,7 @@ impl Element for Popped {
             child.prepaint(window, cx);
         };
         match &self.moved {
-            Some(moved) => moved.prepaint(origin, window, prepaint),
+            Some(moved) => moved.prepaint(bounds, origin, window, prepaint),
             None => window.with_paint_scale(self.scale, origin, prepaint),
         }
     }

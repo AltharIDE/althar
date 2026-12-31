@@ -351,7 +351,7 @@ index 1b5845e..404cf2b 100644
      pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
          let view = window.current_view();
 diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
-index 8245a79..1fa522a 100644
+index 4284bca..8ddbbc8 100644
 --- a/gpui/src/gpui.rs
 +++ b/gpui/src/gpui.rs
 @@ -142,7 +142,7 @@ pub use gpui_util::arc_cow::ArcCow;
@@ -1375,10 +1375,10 @@ index 51dca34..8012bf9 100644
                  // What the scene can't move is drawn anew from the next frame on.
                  if !self.next_frame.scene.move_still(&one.still, painted) {
 diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
-index d9eb48c..1c6c813 100644
+index 7d90441..76f697e 100644
 --- a/gpui/src/looped.rs
 +++ b/gpui/src/looped.rs
-@@ -314,6 +314,24 @@ pub(crate) struct PaintedLoop {
+@@ -352,6 +352,24 @@ pub(crate) struct PaintedLoop {
      pub(crate) scale: f32,
      /// What it paints says only what clips within it, which moves with it: this is added where it has been moved to.
      pub(crate) mask: Bounds<ScaledPixels>,
@@ -1403,7 +1403,7 @@ index d9eb48c..1c6c813 100644
  }
  
  /// One in a scene.
-@@ -982,6 +1000,7 @@ mod tests {
+@@ -1044,6 +1062,7 @@ mod tests {
              origin: point(ScaledPixels(20.), ScaledPixels(20.)),
              scale: 1.,
              mask: Bounds::default(),
@@ -1608,10 +1608,10 @@ index ab311a8..9628e9e 100644
          bounds.origin += by;
          mask.bounds.origin += by;
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 34f404f..6c3cbfb 100644
+index 265f2b3..e5da543 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -4506,7 +4506,11 @@ impl Window {
+@@ -4514,7 +4514,11 @@ impl Window {
              .scale(scale_factor),
              origin: self.drawn_scale().map_point(origin).scale(scale_factor),
              scale: scale_factor * zoom,

@@ -59,7 +59,7 @@ impl ByScene {
 
 /// Whether the scene moves what moves once: not where the gallery holds motion, or draws each frame of it itself.
 pub(crate) fn moves_what_ends() -> bool {
-    !super::loops::held() && !super::loops::sampled()
+    !super::loops::held() && !super::loops::sampled() && !super::loops::each_is_drawn()
 }
 
 /// How the scene moves a loop. Clones are the same.
@@ -321,7 +321,9 @@ impl Element for MovedByScene {
         let origin = self.origin_in(bounds);
         let child = &mut self.child;
         if self.motion.is_once() {
-            window.prepaint_moving(&self.motion, origin, |window| child.prepaint(window, cx));
+            window.prepaint_moving(&self.motion, bounds, origin, |window| {
+                child.prepaint(window, cx);
+            });
         } else {
             child.prepaint(window, cx);
         }

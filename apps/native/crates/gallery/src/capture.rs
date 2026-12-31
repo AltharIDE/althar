@@ -388,6 +388,8 @@ pub fn open_in_tree(
     scale: f32,
 ) -> Result<(AnyWindowHandle, Root)> {
     clock::restart();
+    // One held at its time, and one its play ran, are read as they are drawn.
+    loops::draws_each();
     tree.update(|cx| Theme::set(shown, cx));
     let root = Rc::new(Cell::new(None));
     let window: AnyWindowHandle = tree

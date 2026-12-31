@@ -4439,11 +4439,12 @@ impl Window {
         self.next_frame.scene.end_loop()
     }
 
-    /// Prepaints what [`Self::paint_moving`] is to paint, moved by `motion` about `origin`: what is hit in it is hit where the
-    /// window shows it. Of its pose, what it moves in shares of its box and turns isn't followed.
+    /// Prepaints what [`Self::paint_moving`] is to paint, what fills `bounds` moved by `motion` about `origin`: what is hit in
+    /// it is hit where the window shows it, but for a turn.
     pub fn prepaint_moving<R>(
         &mut self,
         motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
         origin: Point<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
@@ -4452,11 +4453,18 @@ impl Window {
         self.carried = Some(Rc::new(Carried {
             motion: motion.clone(),
             origin,
+            size: self.paint_scale.map_bounds(bounds).size,
             around: around.clone(),
         }));
         let result = f(self);
         self.carried = around;
         result
+    }
+
+    /// What moves what is prepainted now ([`Self::prepaint_moving`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn carrying(&self) -> Option<crate::Carrying> {
+        self.carried.clone().map(crate::Carrying)
     }
 
     /// Paints `paint`, what fills `bounds` as it ends up, and has the scene move it there once, as `motion` says

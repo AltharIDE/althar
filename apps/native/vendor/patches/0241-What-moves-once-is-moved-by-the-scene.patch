@@ -8,13 +8,27 @@ A menu or a dialog that opens laid out and painted the page it is on for each of
 another; its view is drawn again as it is over. What is hit in it is hit where it shows, and pressed on its way it is drawn
 anew from there. A part that leaves a copy of itself has the scene fade that too, where its maker says so.
 ---
+ gpui/src/gpui.rs    |   2 +
  gpui/src/kept.rs    |   7 +
- gpui/src/leaving.rs | 134 ++++++++++++--
- gpui/src/looped.rs  | 420 ++++++++++++++++++++++++++++++++++++++++++--
- gpui/src/scene.rs   | 111 ++++++++++--
- gpui/src/window.rs  | 162 +++++++++++++++--
- 5 files changed, 775 insertions(+), 59 deletions(-)
+ gpui/src/leaving.rs | 134 +++++++++++--
+ gpui/src/looped.rs  | 480 ++++++++++++++++++++++++++++++++++++++++++--
+ gpui/src/scene.rs   | 111 ++++++++--
+ gpui/src/window.rs  | 170 ++++++++++++++--
+ 6 files changed, 846 insertions(+), 58 deletions(-)
 
+diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
+index 8245a79..4284bca 100644
+--- a/gpui/src/gpui.rs
++++ b/gpui/src/gpui.rs
+@@ -147,6 +147,8 @@ pub use keymap::*;
+ pub use leaving::{Leaves, Leaving, LeftBehind, leaving};
+ pub use letters::Letters;
+ pub(crate) use looped::PaintedLoop;
++#[cfg(any(test, feature = "test-support"))]
++pub use looped::Carrying;
+ pub use looped::{LoopMotion, LoopPose};
+ pub use panics::{Panicked, carrying_on};
+ pub use path_builder::*;
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 index 6a1dbcb..742919c 100644
 --- a/gpui/src/kept.rs
@@ -276,20 +290,19 @@ index 6f399f3..51dca34 100644
      #[gpui::test]
      fn a_frame_it_fades_in_draws_nothing_else_anew(cx: &mut TestAppContext) {
 diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
-index 1180e8d..d9eb48c 100644
+index 1180e8d..7d90441 100644
 --- a/gpui/src/looped.rs
 +++ b/gpui/src/looped.rs
 @@ -8,15 +8,24 @@
  //! A loop may be in another, and a fade between them ([`Window::with_paint_fade`](crate::Window::with_paint_fade)): a
  //! light passing over words is their copy, seen through a window that moves while the copy moves back as far. What a scene
  //! can't pose (a path, a surface, a native view, a box turned) is said, and stays as it rests: its caller then draws it anew itself.
--
--use std::{fmt, rc::Rc, time::Duration};
 +//!
 +//! What moves once and rests ([`LoopMotion::once`]), a menu that opens, is moved so too
 +//! ([`Window::paint_moving`](crate::Window::paint_moving)): it fades as one, whatever in it is over another, and what is
 +//! pressed in it is pressed where it is by then. As it ends the view that painted it is drawn again, for what comes after.
-+
+ 
+-use std::{fmt, rc::Rc, time::Duration};
 +use std::{
 +    cell::{Cell, OnceCell},
 +    fmt,
@@ -492,7 +505,7 @@ index 1180e8d..d9eb48c 100644
      }
  
      pub(crate) fn turns(&self) -> bool {
-@@ -145,6 +271,39 @@ impl PartialEq for LoopMotion {
+@@ -145,6 +271,77 @@ impl PartialEq for LoopMotion {
      }
  }
  
@@ -500,25 +513,50 @@ index 1180e8d..d9eb48c 100644
 +#[derive(Clone, Debug, PartialEq)]
 +pub(crate) struct Carried {
 +    pub(crate) motion: LoopMotion,
-+    /// What it is scaled about, in the window.
++    /// What it is scaled about, in the window, and how large it is there.
 +    pub(crate) origin: Point<Pixels>,
++    pub(crate) size: Size<Pixels>,
 +    /// What moves that.
 +    pub(crate) around: Option<Rc<Carried>>,
 +}
 +
 +impl Carried {
++    /// How much it is scaled now, across and down, and how far it is from there: where a point of it is, is `scale` times it
++    /// and that.
++    fn stands(&self) -> (Point<f32>, Point<Pixels>) {
++        let pose = self.motion.shown();
++        let along = |origin: Pixels, side: Pixels, shift: f32, share: f32, scale: f32| {
++            origin - origin * scale + Pixels(shift) + side * share
++        };
++        let (origin, size) = (self.origin, self.size);
++        let by = point(
++            along(origin.x, size.width, pose.shift.x, pose.share.x, pose.scale.x),
++            along(origin.y, size.height, pose.shift.y, pose.share.y, pose.scale.y),
++        );
++        (pose.scale, by)
++    }
++
 +    /// The point that is shown at `at`.
 +    pub(crate) fn unmap(&self, at: Point<Pixels>) -> Point<Pixels> {
 +        let at = (self.around.as_ref()).map_or(at, |around| around.unmap(at));
-+        let pose = self.motion.shown();
-+        let back = |at: Pixels, origin: Pixels, shift: f32, scale: f32| match scale {
++        let (scale, by) = self.stands();
++        let back = |at: Pixels, by: Pixels, scale: f32| match scale {
 +            0. => at,
-+            scale => origin + (at - Pixels(shift) - origin) * (1. / scale),
++            scale => (at - by) / scale,
 +        };
-+        point(
-+            back(at.x, self.origin.x, pose.shift.x, pose.scale.x),
-+            back(at.y, self.origin.y, pose.shift.y, pose.scale.y),
-+        )
++        point(back(at.x, by.x, scale.x), back(at.y, by.y, scale.y))
++    }
++
++    /// Where the window shows what fills `bounds` as it rests.
++    #[cfg(any(test, feature = "test-support"))]
++    fn map(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
++        let (scale, by) = self.stands();
++        let Bounds { origin, size } = bounds;
++        let shown = Bounds {
++            origin: by + point(origin.x * scale.x, origin.y * scale.y),
++            size: crate::size(size.width * scale.x, size.height * scale.y),
++        };
++        (self.around.as_ref()).map_or(shown, |around| around.map(shown))
 +    }
 +
 +    /// Each that moves it still, the innermost first.
@@ -529,10 +567,23 @@ index 1180e8d..d9eb48c 100644
 +    }
 +}
 +
++/// What the scene moves once, for who reads a window as a person sees it ([`Window::carrying`](crate::Window::carrying)).
++#[cfg(any(test, feature = "test-support"))]
++#[derive(Clone, Debug)]
++pub struct Carrying(pub(crate) Rc<Carried>);
++
++#[cfg(any(test, feature = "test-support"))]
++impl Carrying {
++    /// Where the window shows what fills `bounds` as it rests: that, once it is over.
++    pub fn shows(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
++        self.0.map(bounds)
++    }
++}
++
  /// A loop as it was painted: its box and what clips it, in device pixels.
  #[derive(Clone, Debug)]
  pub(crate) struct PaintedLoop {
-@@ -168,6 +327,8 @@ pub(crate) struct SceneLoop {
+@@ -168,6 +365,8 @@ pub(crate) struct SceneLoop {
      pub(crate) moves: bool,
      /// How many primitives are in it.
      pub(crate) painted: usize,
@@ -541,7 +592,7 @@ index 1180e8d..d9eb48c 100644
  }
  
  /// What a loop painted, as it rests, and where it is among the scene's own of its kind.
-@@ -201,7 +362,11 @@ pub(crate) struct Placed {
+@@ -201,7 +400,11 @@ pub(crate) struct Placed {
  
  impl SceneLoop {
      pub(crate) fn at(&self, now: Instant) -> Placed {
@@ -554,7 +605,7 @@ index 1180e8d..d9eb48c 100644
      }
  
      /// Whether the scene can move it.
-@@ -274,7 +439,7 @@ pub(crate) fn covered(
+@@ -274,7 +477,7 @@ pub(crate) fn covered(
          if depth <= down_to || bounds.is_empty() {
              break;
          }
@@ -563,7 +614,7 @@ index 1180e8d..d9eb48c 100644
              let placed = one.place.placed(pose);
              placed.matrix.transform_bounds(bounds)
          });
-@@ -578,6 +743,231 @@ mod tests {
+@@ -578,6 +781,255 @@ mod tests {
              .unwrap();
      }
  
@@ -604,7 +655,7 @@ index 1180e8d..d9eb48c 100644
 +                    };
 +                    let origin = bounds.origin;
 +                    match by_scene {
-+                        true => window.prepaint_moving(&before, origin, hit),
++                        true => window.prepaint_moving(&before, bounds, origin, hit),
 +                        false => window.with_paint_scale(before.at(now).scale.x, origin, hit),
 +                    }
 +                },
@@ -742,6 +793,30 @@ index 1180e8d..d9eb48c 100644
 +                assert!(same, "frame {at}: {moved:?}\n{anew:?}");
 +            }
 +        }
++    }
++
++    /// What is moved by shares of its box, as `translate(-50%, 0)` does while it grows, is pressed where it shows too.
++    #[test]
++    fn what_a_share_of_its_box_moves_is_pressed_where_it_shows() {
++        let start = Instant::now();
++        let motion = LoopMotion::once(LASTS, start, |at| LoopPose {
++            share: point(-0.5, 0.),
++            shift: point(0., 6.),
++            ..grows(at)
++        });
++        let carried = Carried {
++            motion: motion.clone(),
++            origin: point(px(200.), px(50.)),
++            size: size(px(100.), px(40.)),
++            around: None,
++        };
++        // Half way, three quarters as large about there, half its width to the left and 6 px down.
++        motion.shows(start + LASTS / 2);
++        let rests = Bounds::new(point(px(200.), px(50.)), size(px(100.), px(40.)));
++        let shows = Bounds::new(point(px(150.), px(56.)), size(px(75.), px(30.)));
++        assert_eq!(carried.map(rests), shows);
++        assert_eq!(carried.unmap(shows.origin), rests.origin);
++        assert_eq!(carried.unmap(shows.bottom_right()), rests.bottom_right());
 +    }
 +
 +    /// Pressed on its way, it is where it shows that counts, and it goes on from there drawn anew.
@@ -1075,7 +1150,7 @@ index 4fea7fe..ab311a8 100644
      }
  
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 2e07a83..34f404f 100644
+index 2e07a83..265f2b3 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -27,7 +27,9 @@ use crate::{
@@ -1154,7 +1229,7 @@ index 2e07a83..34f404f 100644
              paint_shift: None,
              paint_on_pixel: false,
              sprite_rotation: TransformationMatrix::unit(),
-@@ -4415,10 +4433,71 @@ impl Window {
+@@ -4415,10 +4433,79 @@ impl Window {
          origin: Point<Pixels>,
          paint: impl FnOnce(&mut Self),
      ) -> bool {
@@ -1164,11 +1239,12 @@ index 2e07a83..34f404f 100644
 +        self.next_frame.scene.end_loop()
 +    }
 +
-+    /// Prepaints what [`Self::paint_moving`] is to paint, moved by `motion` about `origin`: what is hit in it is hit where the
-+    /// window shows it. Of its pose, what it moves in shares of its box and turns isn't followed.
++    /// Prepaints what [`Self::paint_moving`] is to paint, what fills `bounds` moved by `motion` about `origin`: what is hit in
++    /// it is hit where the window shows it, but for a turn.
 +    pub fn prepaint_moving<R>(
 +        &mut self,
 +        motion: &LoopMotion,
++        bounds: Bounds<Pixels>,
 +        origin: Point<Pixels>,
 +        f: impl FnOnce(&mut Self) -> R,
 +    ) -> R {
@@ -1177,11 +1253,18 @@ index 2e07a83..34f404f 100644
 +        self.carried = Some(Rc::new(Carried {
 +            motion: motion.clone(),
 +            origin,
++            size: self.paint_scale.map_bounds(bounds).size,
 +            around: around.clone(),
 +        }));
 +        let result = f(self);
 +        self.carried = around;
 +        result
++    }
++
++    /// What moves what is prepainted now ([`Self::prepaint_moving`]).
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn carrying(&self) -> Option<crate::Carrying> {
++        self.carried.clone().map(crate::Carrying)
 +    }
 +
 +    /// Paints `paint`, what fills `bounds` as it ends up, and has the scene move it there once, as `motion` says
@@ -1227,7 +1310,7 @@ index 2e07a83..34f404f 100644
              motion: motion.clone(),
              bounds: Bounds::from_corners(
                  self.drawn_scale().map_point(bounds.origin),
-@@ -4428,16 +4507,41 @@ impl Window {
+@@ -4428,16 +4515,41 @@ impl Window {
              origin: self.drawn_scale().map_point(origin).scale(scale_factor),
              scale: scale_factor * zoom,
              mask: self.snapped_content_mask().bounds,
@@ -1273,7 +1356,7 @@ index 2e07a83..34f404f 100644
      }
  
      pub(crate) fn advance_scene_animations(&mut self, _: &App) {
-@@ -4452,6 +4556,16 @@ impl Window {
+@@ -4452,6 +4564,16 @@ impl Window {
          let now = clock.now();
          self.rendered_frame.scene.advance_animations(now - *since);
          self.rendered_frame.scene.advance_loops(now);
@@ -1290,7 +1373,7 @@ index 2e07a83..34f404f 100644
          now
      }
  
-@@ -4464,6 +4578,8 @@ impl Window {
+@@ -4464,6 +4586,8 @@ impl Window {
          let callbacks = self.next_frame_callbacks.take();
          let count = callbacks.len();
          self.call_for_next_frame(callbacks, cx);
@@ -1299,7 +1382,7 @@ index 2e07a83..34f404f 100644
          count
      }
  
-@@ -4657,6 +4773,15 @@ impl Window {
+@@ -4657,6 +4781,15 @@ impl Window {
          self.rendered_frame.scene.paths.len()
      }
  
@@ -1315,7 +1398,7 @@ index 2e07a83..34f404f 100644
      /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
      /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
      /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
-@@ -6155,7 +6280,7 @@ impl Window {
+@@ -6155,7 +6288,7 @@ impl Window {
          let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
          for deferred_draw_ix in traversal_order {
              let deferred_draw = &mut deferred_draws[deferred_draw_ix];
@@ -1324,7 +1407,7 @@ index 2e07a83..34f404f 100644
                  self.paint_left_behind(Some(deferred_draw.priority), cx);
              }
              painted_to = Some(deferred_draw.priority);
-@@ -7063,7 +7188,7 @@ impl Window {
+@@ -7063,7 +7196,7 @@ impl Window {
          // It fades as one where the scene can have it so; else, and where none of it shows, each thing in it does.
          let grouped = (opacity > 0. && opacity != 1.)
              && self.invalidator.is_painting()
@@ -1333,7 +1416,7 @@ index 2e07a83..34f404f 100644
          let result = if grouped {
              self.next_frame
                  .scene
-@@ -8742,6 +8867,7 @@ impl Window {
+@@ -8742,6 +8875,7 @@ impl Window {
              content_mask,
              behavior,
              paint_scale: self.paint_scale,
@@ -1341,7 +1424,7 @@ index 2e07a83..34f404f 100644
          };
          self.next_frame.hitboxes.push(hitbox.clone());
          self.next_frame.hitbox_places.push(HitboxPlace {
-@@ -9163,6 +9289,12 @@ impl Window {
+@@ -9163,6 +9297,12 @@ impl Window {
              | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
              _ => self.settle(cx),
          }

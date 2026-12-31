@@ -275,25 +275,50 @@ impl PartialEq for LoopMotion {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Carried {
     pub(crate) motion: LoopMotion,
-    /// What it is scaled about, in the window.
+    /// What it is scaled about, in the window, and how large it is there.
     pub(crate) origin: Point<Pixels>,
+    pub(crate) size: Size<Pixels>,
     /// What moves that.
     pub(crate) around: Option<Rc<Carried>>,
 }
 
 impl Carried {
+    /// How much it is scaled now, across and down, and how far it is from there: where a point of it is, is `scale` times it
+    /// and that.
+    fn stands(&self) -> (Point<f32>, Point<Pixels>) {
+        let pose = self.motion.shown();
+        let along = |origin: Pixels, side: Pixels, shift: f32, share: f32, scale: f32| {
+            origin - origin * scale + Pixels(shift) + side * share
+        };
+        let (origin, size) = (self.origin, self.size);
+        let by = point(
+            along(origin.x, size.width, pose.shift.x, pose.share.x, pose.scale.x),
+            along(origin.y, size.height, pose.shift.y, pose.share.y, pose.scale.y),
+        );
+        (pose.scale, by)
+    }
+
     /// The point that is shown at `at`.
     pub(crate) fn unmap(&self, at: Point<Pixels>) -> Point<Pixels> {
         let at = (self.around.as_ref()).map_or(at, |around| around.unmap(at));
-        let pose = self.motion.shown();
-        let back = |at: Pixels, origin: Pixels, shift: f32, scale: f32| match scale {
+        let (scale, by) = self.stands();
+        let back = |at: Pixels, by: Pixels, scale: f32| match scale {
             0. => at,
-            scale => origin + (at - Pixels(shift) - origin) * (1. / scale),
+            scale => (at - by) / scale,
         };
-        point(
-            back(at.x, self.origin.x, pose.shift.x, pose.scale.x),
-            back(at.y, self.origin.y, pose.shift.y, pose.scale.y),
-        )
+        point(back(at.x, by.x, scale.x), back(at.y, by.y, scale.y))
+    }
+
+    /// Where the window shows what fills `bounds` as it rests.
+    #[cfg(any(test, feature = "test-support"))]
+    fn map(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let (scale, by) = self.stands();
+        let Bounds { origin, size } = bounds;
+        let shown = Bounds {
+            origin: by + point(origin.x * scale.x, origin.y * scale.y),
+            size: crate::size(size.width * scale.x, size.height * scale.y),
+        };
+        (self.around.as_ref()).map_or(shown, |around| around.map(shown))
     }
 
     /// Each that moves it still, the innermost first.
@@ -301,6 +326,19 @@ impl Carried {
         std::iter::successors(Some(self), |one| one.around.as_deref())
             .map(|one| &one.motion)
             .filter(|motion| motion.goes())
+    }
+}
+
+/// What the scene moves once, for who reads a window as a person sees it ([`Window::carrying`](crate::Window::carrying)).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct Carrying(pub(crate) Rc<Carried>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Carrying {
+    /// Where the window shows what fills `bounds` as it rests: that, once it is over.
+    pub fn shows(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        self.0.map(bounds)
     }
 }
 
@@ -798,7 +836,7 @@ mod tests {
                     };
                     let origin = bounds.origin;
                     match by_scene {
-                        true => window.prepaint_moving(&before, origin, hit),
+                        true => window.prepaint_moving(&before, bounds, origin, hit),
                         false => window.with_paint_scale(before.at(now).scale.x, origin, hit),
                     }
                 },
@@ -936,6 +974,30 @@ mod tests {
                 assert!(same, "frame {at}: {moved:?}\n{anew:?}");
             }
         }
+    }
+
+    /// What is moved by shares of its box, as `translate(-50%, 0)` does while it grows, is pressed where it shows too.
+    #[test]
+    fn what_a_share_of_its_box_moves_is_pressed_where_it_shows() {
+        let start = Instant::now();
+        let motion = LoopMotion::once(LASTS, start, |at| LoopPose {
+            share: point(-0.5, 0.),
+            shift: point(0., 6.),
+            ..grows(at)
+        });
+        let carried = Carried {
+            motion: motion.clone(),
+            origin: point(px(200.), px(50.)),
+            size: size(px(100.), px(40.)),
+            around: None,
+        };
+        // Half way, three quarters as large about there, half its width to the left and 6 px down.
+        motion.shows(start + LASTS / 2);
+        let rests = Bounds::new(point(px(200.), px(50.)), size(px(100.), px(40.)));
+        let shows = Bounds::new(point(px(150.), px(56.)), size(px(75.), px(30.)));
+        assert_eq!(carried.map(rests), shows);
+        assert_eq!(carried.unmap(shows.origin), rests.origin);
+        assert_eq!(carried.unmap(shows.bottom_right()), rests.bottom_right());
     }
 
     /// Pressed on its way, it is where it shows that counts, and it goes on from there drawn anew.

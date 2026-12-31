@@ -712,7 +712,7 @@ impl Element for Anchored {
                 })
             };
             match &self.moved {
-                Some(moved) => moved.prepaint(origin, window, prepaint),
+                Some(moved) => moved.prepaint(placed.rect.bounds(), origin, window, prepaint),
                 None => window.with_paint_scale(scale, origin, prepaint),
             }
         });
