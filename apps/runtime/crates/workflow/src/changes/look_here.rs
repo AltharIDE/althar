@@ -1,6 +1,5 @@
 //! Open tasks looked at now for what already conflicts (`lookHere`, `resolveNow`, `sweep`, packages/runtime/src/workflow/
-//! changes/changes.ts): as the person asks, and every few turns. The errands reminded of in the same round of the TypeScript's
-//! come with them.
+//! changes/changes.ts): as the person asks, and every few turns, when the errands that wait are reminded of too.
 
 use std::time::Duration;
 
@@ -8,7 +7,7 @@ use althar_kit::background::contained;
 use althar_record::rusqlite::Connection;
 use althar_rt_read::standing::looked_for::{Unsent, here_of};
 use althar_rt_store::ReadError;
-use althar_rt_store::reads::rows;
+use althar_rt_store::reads::{first, rows};
 
 use super::Inner;
 use super::askable::{Askable, Asking};
@@ -16,7 +15,10 @@ use super::conflicts::{BASE_TURNS, How, Stands, couldnt_merge, couldnt_read, no_
 use super::local_merge::conflicts_of;
 use super::merging_here::{Repository, repositories_here};
 use super::records::{Link, links_of};
+use super::resolving::task_on;
 use super::turns::Listening;
+use crate::conflicts::words::Conflict;
+use crate::errands::reminding::remind;
 use crate::failed::Failed;
 
 /// The open tasks of a project, or of every one not archived: those without a folder here too, whose pull requests are looked
@@ -46,7 +48,7 @@ fn open_listened(connection: &Connection) -> Result<Vec<(String, String)>, ReadE
 }
 
 impl Listening {
-    async fn listened_of(&self, task_id: &str) -> Result<Vec<Link>, ReadError> {
+    pub(super) async fn listened_of(&self, task_id: &str) -> Result<Vec<Link>, ReadError> {
         let task = task_id.to_owned();
         let links = self.read(move |connection| links_of(connection, &task));
         let mut links = links.await?;
@@ -55,8 +57,8 @@ impl Listening {
     }
 
     /// A task's conflicts here, for whoever has the task to itself: its repositories without a pull request are merged with
-    /// their default branches without anything moving. Where its lead isn't asked, or a branch can't be looked at here, why not
-    /// is kept for its card.
+    /// their default branches without anything moving, and those that conflict start a round, as pressing Merge would. Where its
+    /// lead isn't asked, or a branch can't be looked at here, why not is kept for its card.
     async fn look_here(&self, task_id: &str, force: bool) -> Result<(), Failed> {
         let asking = Asking {
             force,
@@ -105,9 +107,9 @@ impl Listening {
             if files.is_empty() {
                 self.forget_unsent(of).await?;
             } else if !off {
-                let base = format!("refs/heads/{}", one.base);
-                targets.push(self.git.commit_of(&one.root, &base).await?);
-                found.push((one, about));
+                let conflict = self.conflict_here(one, files).await?;
+                targets.push(conflict.target.clone());
+                found.push((one, about, conflict));
             }
         }
         if found.is_empty() {
@@ -118,12 +120,48 @@ impl Listening {
             targets: Some(&targets),
         };
         let asked = self.askable(task_id, None, asking).await?;
-        for (one, about) in found {
-            let on = (one.worktree.as_path(), one.branch.as_str());
-            self.say_why((task_id, &about), asked.clone(), on, force)
-                .await?;
+        let mut its = Vec::new();
+        for (one, about, conflict) in found {
+            let (of, on) = (
+                (task_id, about.as_str()),
+                (one.worktree.as_path(), one.branch.as_str()),
+            );
+            if self.is_asked(of, asked.clone(), force).await?
+                && self.is_resolvable(of, on, force).await?
+            {
+                its.push(conflict);
+            }
         }
-        Ok(())
+        let task = task_id.to_owned();
+        let task = self
+            .read(move |connection| task_on(connection, &task))
+            .await?;
+        match task.filter(|_| !its.is_empty()) {
+            Some(task) => self.begin_round(task, None, its, None).await,
+            None => Ok(()),
+        }
+    }
+
+    /// What conflicts here in one of the task's repositories, as its lead is asked to resolve it.
+    pub(super) async fn conflict_here(
+        &self,
+        one: &Repository,
+        files: Vec<String>,
+    ) -> Result<Conflict, Failed> {
+        let (base, branch) = (
+            format!("refs/heads/{}", one.base),
+            format!("refs/heads/{}", one.branch),
+        );
+        Ok(Conflict {
+            repository: one.slug.clone(),
+            name: one.name.clone(),
+            branch: one.base.clone(),
+            reference: one.base.clone(),
+            target: self.git.commit_of(&one.root, &base).await?,
+            from: self.git.commit_of(&one.worktree, &branch).await?,
+            pushed: None,
+            files,
+        })
     }
 
     /// The files a repository's branch conflicts in with its default branch here, or why it couldn't be looked at: the branch
@@ -151,6 +189,14 @@ impl Listening {
     /// A task's conflicts, looked for now: here, then on its listened pull requests, asked about now, each merged here with its
     /// target fetched again.
     async fn conflicts_now(&self, task_id: &str, force: bool) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let open = self.read(move |connection| {
+            let is = "SELECT 1 FROM tasks WHERE id = ?1 AND state = 'open'";
+            Ok(first(connection, is, [task], |_| Ok(()))?.is_some())
+        });
+        if !open.await? {
+            return Ok(());
+        }
         self.looks_here(task_id, force).await?;
         let now = self.now() as f64;
         let how = How {
@@ -166,7 +212,8 @@ impl Listening {
         Ok(())
     }
 
-    async fn conflicts_of_task(&self, task_id: &str, force: bool) {
+    /// The same, by its rules but where its person asks (`force`).
+    pub(super) async fn conflicts_of_task(&self, task_id: &str, force: bool) {
         let looked = contained(Box::pin(self.conflicts_now(task_id, force))).await;
         if let Some(Err(error)) = looked {
             tracing::warn!(%error, "Could not look for a conflict to resolve");
@@ -214,28 +261,28 @@ impl Listening {
     }
 
     /// An open pull request merged here with its target as last fetched, or fetched where that was a while ago, without asking
-    /// its host how it stands; whether it is to be asked now, where the sweep finds it.
+    /// its host how it stands, for the sweep.
     pub(super) async fn merged_here(
         &self,
         (link_id, task_id): (&str, &str),
         how: How,
-    ) -> Result<bool, Failed> {
+    ) -> Result<(), Failed> {
         // Read once it has the task's lock: a look that held it meanwhile may have heard more of it.
         let links = self.listened_of(task_id).await?;
         let Some(link) = links.iter().find(|link| link.id == link_id) else {
-            return Ok(false);
+            return Ok(());
         };
         let seen = link.seen()?;
         let (Some(connection), Some(target)) = (&link.connection_id, seen.target()) else {
-            return Ok(false);
+            return Ok(());
         };
         if !seen.is_open() {
-            return Ok(false);
+            return Ok(());
         }
         let looking = Box::pin(async {
             let (_, adapters) = self.connections.adapters(connection).await?;
             let Some(host) = adapters.host else {
-                return Ok(false);
+                return Ok(());
             };
             let repository = host.repository(&seen.repository()).await?;
             let now = Stands {
@@ -244,19 +291,42 @@ impl Listening {
                 conflicts: seen.conflicts(),
                 head: seen.head_sha(),
             };
-            self.look_for_conflict(link, now, (host.as_ref(), &repository), how)
-                .await
+            let through = (host.as_ref(), &repository);
+            self.look_for_conflict(link, now, through, (how, None))
+                .await?;
+            Ok(())
         });
         let looked = self.connections.while_there(connection, looking).await?;
-        looked.unwrap_or(Ok(false))
+        looked.unwrap_or(Ok(()))
     }
 }
 
 impl Inner {
+    /// What the person's errands still wait for, reminded of in the same round.
+    async fn remind_errands(&self) {
+        let listening = &self.listening;
+        let projects = listening.read(|connection| {
+            let projects = "SELECT id FROM projects WHERE archived_at IS NULL";
+            rows(connection, projects, [], |row| row.get::<_, String>(0))
+        });
+        let warn = |error: &dyn std::fmt::Display| {
+            tracing::warn!(%error, "Could not remind of the errands that wait");
+        };
+        let projects = projects.await.inspect_err(|error| warn(error));
+        for project in projects.unwrap_or_default() {
+            let system = &listening.instance.system_id;
+            let reminding = remind(&listening.ledger, system, &project);
+            if let Some(Err(error)) = contained(reminding).await {
+                warn(&error);
+            }
+        }
+    }
+
     /// Every open task looked at for a conflict with its default branch: a listened pull request with what it goes into, a
     /// branch with none with its default branch here.
     pub(super) async fn sweep_conflicts(&self) {
         let listening = &self.listening;
+        self.remind_errands().await;
         let warn = |error: &dyn std::fmt::Display| tracing::warn!(%error, "Could not look for a conflict to resolve");
         let how = How {
             sweep: true,
@@ -270,12 +340,8 @@ impl Inner {
             listening.fetches_first((&link, &task), how).await;
             let looking = Box::pin(listening.merged_here((&link, &task), how));
             let looked = contained(listening.locks.with_lock(&task, looking)).await;
-            match looked {
-                Some(Ok(true)) => {
-                    self.wake.offer(Some(task));
-                }
-                Some(Err(error)) => warn(&error),
-                _ => {}
+            if let Some(Err(error)) = looked {
+                warn(&error);
             }
         }
         let open = listening.read(|connection| open_tasks(connection, None));

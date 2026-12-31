@@ -2,10 +2,9 @@
 //! ADR-066): a branch or a pull request, into the person's repository, with Althar's sign-in. Through the connection to the
 //! repository's host where there is one, its header going to git through the environment, else through the remote as the
 //! person's own git reaches it. A branch lands where `git fetch` would put it (`origin/<branch>`); a fork's pull request,
-//! which has no branch here, at `refs/althar/pull/<n>`, from the host's own ref for it. Nothing is pushed, no branch here
-//! moves, and no checkout changes: only refs and objects.
-//!
-//! What a task's lead asks for with `fetch_from_remote`, tags too, comes with its tools.
+//! which has no branch here, at `refs/althar/pull/<n>`, from the host's own ref for it; a tag, which only a task's lead asks
+//! for (`fetch_from_remote`), where it is one here. Nothing is pushed, no branch here moves, and no checkout changes: only
+//! refs and objects.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -35,10 +34,11 @@ patterns! {
     LINK = any_case(r"^https?:\/\/");
 }
 
-/// What is asked for: a remote's branch by name, or a pull request by its number or link.
+/// What is asked for: a remote's branch or tag by name, or a pull request by its number or link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Branch(String),
+    Tag(String),
     PullRequest(String),
 }
 
@@ -48,14 +48,18 @@ pub struct Pull {
     pub number: i64,
     /// As its host writes it: PR #12, MR !12.
     pub name: String,
+    /// Its title, where its host says it.
+    pub title: Option<String>,
 }
 
 /// What was fetched: the commit, and what it is, in words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetched {
     pub commit: String,
-    /// The ref here it is at now: refs/remotes/origin/feature/x, refs/althar/pull/12.
+    /// The ref here it is at now: refs/remotes/origin/feature/x, refs/tags/v1, refs/althar/pull/12.
     pub at: String,
+    /// The remote it came from, by its name here, or a fork's parent by its path where it is none of them.
+    pub remote: String,
     /// Its branch, where it has one: a pull request's, even a fork's.
     pub branch: Option<String>,
     pub pull_request: Option<Pull>,
@@ -91,6 +95,8 @@ struct Reach {
 struct Spec {
     from: String,
     into: String,
+    /// Whether what is there goes, as `git fetch` moves a remote's branch; not a tag's, which stays as it is where it differs.
+    forced: bool,
 }
 
 /// How many open pull requests a listing reads, newest first.
@@ -109,6 +115,14 @@ fn alike(name: &str, branches: &[Head]) -> Vec<String> {
     };
     let named = branches.iter().filter(like).map(|head| head.name.clone());
     named.take(5).collect()
+}
+
+/// A name as it was asked for, in words.
+fn asked_as(name: &str) -> String {
+    match name {
+        "" => "That".to_owned(),
+        name => format!("“{name}”"),
+    }
 }
 
 fn number_of(which: &str) -> Option<i64> {
@@ -189,6 +203,7 @@ pub struct Fetches {
 /// What a pull request's fetch got.
 struct Pulled {
     at: String,
+    remote: String,
     pull_request: Pull,
     branch: Option<String>,
 }
@@ -270,8 +285,9 @@ impl Fetches {
         reach: &Reach,
         specs: Vec<Spec>,
     ) -> Option<String> {
-        for Spec { from, into } in specs {
-            let spec = [format!("+{from}:{into}")];
+        for Spec { from, into, forced } in specs {
+            let force = if forced { "+" } else { "" };
+            let spec = [format!("{force}{from}:{into}")];
             for source in &reach.sources {
                 if self.git.fetch_specs(repository, source, &spec).await {
                     return Some(into);
@@ -281,24 +297,23 @@ impl Fetches {
         None
     }
 
-    /// Whether a name is one git takes for a branch, never read as an option.
-    async fn is_branch_name(&self, repository: &Path, name: &str) -> bool {
+    /// Whether a name is one git takes for a branch (`heads`) or a tag (`tags`), never read as an option.
+    async fn is_name_of(&self, repository: &Path, kind: &str, name: &str) -> bool {
         if name.is_empty() || name.starts_with('-') || name.starts_with("refs/") {
             return false;
         }
-        let named = format!("refs/heads/{name}");
+        let named = format!("refs/{kind}/{name}");
         let checked = self.git.outcome(repository, ["check-ref-format", &named]);
         checked.await.code == 0
     }
 
-    async fn fetch_branch(&self, repository: &Path, name: &str) -> Result<String, FetchRefused> {
-        if !self.is_branch_name(repository, name).await {
-            let what = if name.is_empty() {
-                "That".to_owned()
-            } else {
-                format!("“{name}”")
-            };
-            return refused(format!("{what} isn't a branch's name."));
+    async fn fetch_branch(
+        &self,
+        repository: &Path,
+        name: &str,
+    ) -> Result<(String, String), FetchRefused> {
+        if !self.is_name_of(repository, "heads", name).await {
+            return refused(format!("{} isn't a branch's name.", asked_as(name)));
         }
         let remotes = self.remotes(repository).await;
         // A fork's branches are its own, and the ones it was forked from upstream's: origin first.
@@ -316,8 +331,14 @@ impl Fetches {
             }
             let into = format!("refs/remotes/{remote}/{name}");
             let from = format!("refs/heads/{name}");
-            let got = self.fetch_first(repository, &reach, vec![Spec { from, into }]);
-            return got.await.ok_or_else(|| unreachable(&reach, name));
+            let spec = Spec {
+                from,
+                into,
+                forced: true,
+            };
+            let got = self.fetch_first(repository, &reach, vec![spec]).await;
+            let got = got.ok_or_else(|| unreachable(&reach, name))?;
+            return Ok((got, reach.remote));
         }
         let Some((reach, heads)) = first else {
             return refused("The repository has no remote to fetch from.");
@@ -335,6 +356,27 @@ impl Fetches {
             "{} has no branch called {name}.{like}",
             reach.remote
         ))
+    }
+
+    async fn fetch_tag(&self, repository: &Path, name: &str) -> Result<String, FetchRefused> {
+        if !self.is_name_of(repository, "tags", name).await {
+            return refused(format!("{} isn't a tag's name.", asked_as(name)));
+        }
+        let Some(reach) = self.reach_of(repository, "origin").await else {
+            return refused("The repository has no remote called origin to fetch from.");
+        };
+        let at = format!("refs/tags/{name}");
+        let spec = Spec {
+            from: at.clone(),
+            into: at,
+            forced: false,
+        };
+        let got = self.fetch_first(repository, &reach, vec![spec]).await;
+        got.ok_or_else(|| {
+            FetchRefused(format!(
+                "Althar couldn't fetch the tag {name} from origin: it has no such tag, a tag of that name here differs, or it couldn't be reached."
+            ))
+        })
     }
 
     /// The pull request's number, where a link to one is given: refused where it is to another repository's.
@@ -430,11 +472,13 @@ impl Fetches {
                 None => format!("refs/remotes/{}/{}", reach.remote, change.source),
                 Some(_) => into.clone(),
             },
+            forced: true,
         });
         let is_own = own.is_some();
         let kept = change_refs(signed, number).into_iter().map(|from| Spec {
             from,
             into: into.clone(),
+            forced: true,
         });
         let specs: Vec<Spec> = own.into_iter().chain(kept).collect();
         let on_fork = || {
@@ -460,16 +504,22 @@ impl Fetches {
             }
             return Err(unreachable(&reach, &name));
         };
+        let (title, branch) = change.map(|change| (change.title, change.source)).unzip();
         Ok(Pulled {
             at,
-            pull_request: Pull { number, name },
-            branch: change.map(|change| change.source),
+            remote: reach.remote,
+            pull_request: Pull {
+                number,
+                name,
+                title,
+            },
+            branch,
         })
     }
 
     /// Fetches what is asked for into the repository, signed in as Althar: what it got, or why not.
     pub async fn fetch(&self, repository: &Path, wanted: &Wanted) -> Result<Fetched, FetchRefused> {
-        let (at, branch, pull_request, label) = match wanted {
+        let ((at, remote), branch, pull_request, label) = match wanted {
             Wanted::PullRequest(which) => {
                 let got = self.fetch_pull(repository, which).await?;
                 let name = &got.pull_request.name;
@@ -477,7 +527,13 @@ impl Fetches {
                     None => name.clone(),
                     Some(branch) => format!("{name} · {branch}"),
                 };
-                (got.at, got.branch, Some(got.pull_request), label)
+                let at = (got.at, got.remote);
+                (at, got.branch, Some(got.pull_request), label)
+            }
+            Wanted::Tag(name) => {
+                let name = js::trim(name).to_owned();
+                let at = self.fetch_tag(repository, &name).await?;
+                ((at, "origin".to_owned()), None, None, name)
             }
             Wanted::Branch(name) => {
                 let name = js::trim(name).to_owned();
@@ -491,6 +547,7 @@ impl Fetches {
         Ok(Fetched {
             commit,
             at,
+            remote,
             branch,
             pull_request,
             label,

@@ -387,6 +387,8 @@ impl Inner {
             Ok(session) => {
                 let on = (session.as_str(), run.thread.as_str());
                 self.begins(run, &attempt.id, on, false).await?;
+                // Its first step has started: the issue it came from moves to In Progress, as the person would move it.
+                self.changes.issues_started(&run.task);
                 self.touched(run).await?;
             }
             Err(error) => {

@@ -1,6 +1,7 @@
 //! The runtime's place layer: agents, policy, connections and the workspace, as far as it is ported.
 
 pub mod agents;
+pub mod cloud;
 pub mod code_hosts;
 pub mod connections;
 pub mod elsewhere;
@@ -8,6 +9,7 @@ pub mod errands;
 pub mod going;
 pub mod host_places;
 pub mod instructions;
+pub mod issues;
 pub mod launches;
 pub mod policy;
 pub mod preset_brief;

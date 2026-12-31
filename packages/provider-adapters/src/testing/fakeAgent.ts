@@ -1,5 +1,17 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -382,6 +394,8 @@ export interface FakeAgentOptions {
    * `[lead:wait]` does, never ends by itself either way: the turn is stopped, or the test opens its hold.
    */
   readonly holds?: Holds
+  /** Where it keeps what outlasts its session: its process, or files where each agent is a process of its own. */
+  readonly keeps?: Keeps
   /**
    * Its connection, asked as each prompt starts: while it is down, every
    * prompt ends as the agents' did when theirs was (`recorded.ts`): offline
@@ -488,6 +502,8 @@ interface SessionState {
   cwd: string
   /** What the test holds it at, if it does. */
   holds: Holds | undefined
+  /** What the agents before it in its worktree left it. */
+  keeps: Keeps
   /** Althar's tools, when the session was given them over HTTP. */
   tools: { readonly url: string; readonly headers: Record<string, string> } | undefined
   /** The role markers the session has been given, in any turn. */
@@ -670,30 +686,54 @@ const EXPLORED = [
   'docs/payments.md',
 ]
 
-/** Worktrees where a lead has stopped answering once: started afresh, it answers. Kept across sessions, as a restart makes a new one. */
-const wedgedIn = new Set<string>()
-
 /**
- * The tools a lead was told in words to call (`[lead:call <tool> <json>]`), by its worktree: each call once, so a lead handed
- * the thread so far, as a new lead is, doesn't call again what the one before it called.
+ * What the agents of one runtime keep of a worktree across their sessions, as a restart makes a new one there:
+ * - `wedged`, a lead has stopped answering once: started afresh, it answers;
+ * - `lost`, a lead's session has been lost once (`[lead:lost-once]`): a fresh session there carries on;
+ * - `gone`, how many more times a lead goes on its own, as `[lead:gone-once]` and `[lead:gone-twice]` say;
+ * - `called`, the tools a lead was told in words to call (`[lead:call <tool> <json>]`): each call once, so a lead handed the
+ *   thread so far, as a new lead is, doesn't call again what the one before it called.
  */
-const calledIn = new Map<string, Set<string>>()
+export interface Kept {
+  readonly wedged?: true
+  readonly lost?: true
+  readonly gone?: number
+  readonly called?: ReadonlyArray<string>
+}
 
-/** Worktrees where a lead's session has been lost once (`[lead:lost-once]`): a fresh session there carries on. */
-const lostIn = new Set<string>()
+/** Where they keep it: in their own process, or in files where each agent is one (`keptIn`). */
+export interface Keeps {
+  readonly of: (worktree: string) => Kept
+  readonly keep: (worktree: string, kept: Kept) => void
+}
 
-/** How many more times a lead goes on its own in each worktree, as `[lead:gone-once]` and `[lead:gone-twice]` say: kept across sessions. */
-const goneLeft = new Map<string, number>()
+const inProcess = new Map<string, Kept>()
+const keptHere: Keeps = {
+  of: (worktree) => inProcess.get(worktree) ?? {},
+  keep: (worktree, kept) => void inProcess.set(worktree, { ...inProcess.get(worktree), ...kept }),
+}
+
+/** What agents that are each a process keep, a file for each worktree in `folder`. */
+export const keptIn = (folder: string): Keeps => {
+  const fileOf = (worktree: string) => join(folder, `${createHash('sha256').update(worktree).digest('hex').slice(0, 32)}.json`)
+  const of = (worktree: string): Kept => {
+    const file = fileOf(worktree)
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Kept) : {}
+  }
+  return {
+    of,
+    keep: (worktree, kept) => {
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(fileOf(worktree), JSON.stringify({ ...of(worktree), ...kept }))
+    },
+  }
+}
 
 const goesOnItsOwn = (session: SessionState) => {
-  if (!goneLeft.has(session.cwd)) {
-    if (session.markers.has('[lead:gone-once]')) goneLeft.set(session.cwd, 1)
-    else if (session.markers.has('[lead:gone-twice]')) goneLeft.set(session.cwd, 2)
-    else return false
-  }
-  const left = goneLeft.get(session.cwd) ?? 0
+  const said = session.markers.has('[lead:gone-once]') ? 1 : session.markers.has('[lead:gone-twice]') ? 2 : 0
+  const left = session.keeps.of(session.cwd).gone ?? said
   if (left === 0) return false
-  goneLeft.set(session.cwd, left - 1)
+  session.keeps.keep(session.cwd, { gone: left - 1 })
   return true
 }
 
@@ -724,16 +764,19 @@ const playStall = async (
   }
   // Its first session in its worktree is lost, as claude-agent-acp drops one whose Claude Code process died, and it answers
   // the prompt as that did on 2 November 2026; the coordinator that plans it only passes the marker on.
-  if (session.markers.has(session.role === 'coordinator' ? '[coordinator:lost-once]' : '[lead:lost-once]') && !lostIn.has(session.cwd)) {
-    lostIn.add(session.cwd)
+  if (
+    session.markers.has(session.role === 'coordinator' ? '[coordinator:lost-once]' : '[lead:lost-once]') &&
+    session.keeps.of(session.cwd).lost !== true
+  ) {
+    session.keeps.keep(session.cwd, { lost: true })
     throw new acp.RequestError(-32002, 'Resource not found', { sessionId: 'lost' })
   }
   if (session.markers.has('[lead:refuse]')) return { stopReason: 'refusal' }
   // The coordinator that plans it only passes the marker on.
   if (session.markers.has('[lead:signed-out]') && session.role !== 'coordinator') throw acp.RequestError.authRequired()
   if (once('[lead:long-once]')) return { stopReason: 'max_tokens' }
-  if (session.markers.has('[lead:wedge-once]') && !wedgedIn.has(session.cwd)) {
-    wedgedIn.add(session.cwd)
+  if (session.markers.has('[lead:wedge-once]') && session.keeps.of(session.cwd).wedged !== true) {
+    session.keeps.keep(session.cwd, { wedged: true })
     return await hang(true)
   }
   if (session.markers.has('[lead:explore]')) {
@@ -1404,12 +1447,12 @@ const playRole = async (
       // with those arguments, as an agent does what the person said, once each, and says what each answered.
       const calls = [...text.matchAll(/\[lead:call ([a-z_]+)(?: (\{.*?\}))?\]/g)]
       if (calls.length > 0) {
-        const done = calledIn.get(session.cwd) ?? new Set<string>()
-        calledIn.set(session.cwd, done)
+        const done = new Set(session.keeps.of(session.cwd).called)
         const answers: Array<string> = []
         for (const [marker, name, args] of calls) {
           if (name === undefined || done.has(marker) || !available.has(name)) continue
           done.add(marker)
+          session.keeps.keep(session.cwd, { called: [...done] })
           answers.push(await call(name, args === undefined ? {} : (JSON.parse(args) as Record<string, unknown>)))
         }
         // With `[lead:wait]` too, it works on after its calls, as a lead does with a helper beside it.
@@ -2144,6 +2187,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         meta: params._meta ?? undefined,
         cwd: params.cwd,
         holds: options.holds,
+        keeps: options.keeps ?? keptHere,
         tools: (() => {
           const server = params.mcpServers.find(
             (candidate) => 'type' in candidate && candidate.type === 'http' && candidate.name === 'althar',

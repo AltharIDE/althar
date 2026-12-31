@@ -7,8 +7,11 @@ use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::model::{ChangeRequest, ChangeState, MergeHow};
 use althar_kit::clock::iso_of_millis;
 use althar_kit::js::patterns;
+use althar_record::json::Json;
 use althar_record::{Writing, fields};
 use althar_rt_place::code_hosts::check_logs::host_name;
+use althar_rt_store::ReadError;
+use althar_tools::access::Access;
 use futures_util::future::BoxFuture;
 
 use super::Line;
@@ -20,8 +23,10 @@ use super::press::stands;
 use super::words::{HELD, PUSHED, UNSENT, astray, queue_words, short, unstopped};
 use crate::changes::merging::LeftOut;
 use crate::errands::seen_in;
-use crate::errands::taking::{Answer, Fresh, NotTaken, Sending, Takes};
-use crate::failed::{Failed, refusal};
+use crate::errands::taking::{
+    Answer, Asked, Fresh, MAY_LAND_FOR, MERGE, NotTaken, Now, Sending, Takes,
+};
+use crate::failed::{Failed, refusal, refused};
 
 patterns! {
     A_QUEUE = any_case(r"queue|train");
@@ -64,6 +69,15 @@ impl Takes for Merging<'_> {
             };
             let merging = async {
                 line.changes.is_here(task_id).await?;
+                if !entry.pressed {
+                    let left = line.changes.left_out_now(task_id, &entry.target).await?;
+                    if let Some(why) = left_out(left, &seen) {
+                        return Err(NotTaken::Refused(why));
+                    }
+                    return line
+                        .merge_step((self.project_id, entry), &seen, sending, back)
+                        .await;
+                }
                 // Its pull request has all its lead left, or it comes back; and its work goes where it is to go.
                 *back = match line.changes.left_out_now(task_id, &entry.target).await? {
                     LeftOut::ForShip => Some(HELD.to_owned()),
@@ -86,7 +100,80 @@ impl Takes for Merging<'_> {
     }
 }
 
+/// Why a merge an agent takes doesn't go: the pull request hasn't all its lead left, or has more than was read of it.
+fn left_out(left: LeftOut, seen: &Look) -> Option<String> {
+    match left {
+        LeftOut::Nothing => None,
+        LeftOut::ForShip => Some("Commits wait for Ship: ship them before merging.".to_owned()),
+        LeftOut::Unsent => Some(format!(
+            "Commits on its task’s branch aren’t on {} yet: they go up before it merges, with its lead’s push_to_pull_request.",
+            seen.name
+        )),
+        LeftOut::SentNow => Some(format!(
+            "Commits on its task’s branch weren’t on {} yet: Althar pushed them now, so it wasn’t merged. Read it again before merging what nobody saw.",
+            seen.name
+        )),
+    }
+}
+
+fn moved_on(name: &str, host: &str) -> String {
+    format!("{name} moved on while {host} merged it, so it wasn’t merged. Read it again.")
+}
+
 impl Line {
+    /// Takes a merge errand's step in an agent's turn, under its project's lock: what it did, or, where it still waits, where it
+    /// stands.
+    pub(super) async fn step_for(&self, access: &Access, entry: &Entry) -> Result<String, Failed> {
+        let project_id = access.project_id.as_str();
+        let mut merging = Merging {
+            line: self,
+            project_id,
+            entry,
+            seen: None,
+            back: None,
+        };
+        let request = Json::parse(&entry.raw);
+        let request = request.map_err(|error| ReadError::unreadable("what a merge asks", error))?;
+        let asked = Asked {
+            tool: MERGE,
+            message: None,
+            errand: Some(entry.errand_id.clone()),
+            step: Some(entry.step_key.clone()),
+            target: entry.target.clone(),
+            head: Some(entry.head.clone()),
+            branch: Some(entry.branch.clone()),
+            request,
+            recurs: false,
+            lands_within: Some(MAY_LAND_FOR),
+        };
+        let taken = self.errands.execute_by(access, asked, &mut merging).await;
+        let failed = match taken {
+            Ok(answer) => return Ok(answer),
+            Err(failed) => failed,
+        };
+        if merging.back.is_some() {
+            // Refused by its host, it gives the branch's slot up.
+            let why = failed.says();
+            if entry.pressed {
+                self.send_back(project_id, entry, &merging.back.unwrap_or_default())
+                    .await?;
+                return Err(refused(why));
+            }
+            self.errands.pause(&entry.errand_id, &why).await?;
+            return Err(refused(format!(
+                "{why} It is out of Althar’s line for {}, so the next goes ahead: say so to the person, and resume_errand puts it back on their word.",
+                entry.branch
+            )));
+        }
+        match merging.seen {
+            Some(seen) if seen.now == Now::Waiting => Ok(format!(
+                "{} Althar wakes you for its next step.",
+                seen.said()
+            )),
+            _ => Err(failed),
+        }
+    }
+
     /// Takes a press's step, under its project's lock: Althar does, in no turn, as the press is the person's word for it.
     pub(super) async fn step(&self, project_id: &str, entry: &Entry) -> Result<(), Failed> {
         let mut merging = Merging {
@@ -276,9 +363,7 @@ impl Line {
                 .await;
             let moved = |now: ChangeRequest| now.head_sha != seen.change.head_sha;
             if now.is_ok_and(moved) {
-                let message = format!(
-                    "{name} moved on while {its} merged it, so it wasn’t merged. Read it again."
-                );
+                let message = moved_on(name, its);
                 return ConnectorFailed { message, ..failed };
             }
         }

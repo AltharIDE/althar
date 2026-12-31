@@ -123,7 +123,7 @@ impl Planner {
             plain: true,
             aside: !by_lead,
         };
-        let created = self.drafting(&access, &given, kind).await?;
+        let (created, _) = self.drafting(&access, &given, kind).await?;
         let (planning, task_id) = (self.planning.clone(), created.task_id.clone());
         let drafted = Drafted {
             created,

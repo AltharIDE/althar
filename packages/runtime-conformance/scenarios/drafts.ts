@@ -37,7 +37,7 @@ const named = (kind: string, digit: string) => `${kind}_${digit.repeat(32)}`
 
 const pull = (number: number) => `https://github.test/kestrel/api/pull/${number}`
 /** A review of someone's pull request, as its lead drafted it in the task's thread. */
-const review = (digit: string, number: number, of = { taskId: '$task.id', threadId: '$task.threadId' }): ReadonlyArray<Put> => {
+export const review = (digit: string, number: number, of = { taskId: '$task.id', threadId: '$task.threadId' }): ReadonlyArray<Put> => {
   const id = named('rdr', digit)
   const said = {
     product: 'github',
@@ -87,12 +87,12 @@ const review = (digit: string, number: number, of = { taskId: '$task.id', thread
     }),
   ]
 }
-const REVIEW = named('rdr', '1')
-const ANOTHER = named('rdr', '2')
+export const REVIEW = named('rdr', '1')
+export const ANOTHER = named('rdr', '2')
 
 /** A task that only reads someone's pull request: it has no folder of its own, and is done once its review is posted. */
-const reader = { taskId: named('task', '7'), threadId: named('thr', '7') }
-const reading: ReadonlyArray<Put> = [
+export const reader = { taskId: named('task', '7'), threadId: named('thr', '7') }
+export const reading: ReadonlyArray<Put> = [
   {
     into: 'tasks',
     row: {

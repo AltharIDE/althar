@@ -1147,6 +1147,7 @@ export class Changes extends Context.Service<
         publishing,
         ranAgain,
         read,
+        leftToPush,
         roundUnderWay,
         redOn,
         runAgainYet,
@@ -1265,6 +1266,7 @@ export class Changes extends Context.Service<
         get reportsWithin(): ChangeShippingDependencies['reportsWithin'] {
           return reportsWithin
         },
+        leftToPush,
         roundUnderWay,
         sayOn,
         scope,
@@ -2140,7 +2142,7 @@ export class Changes extends Context.Service<
                 // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
                 // pull request's head is past what the person saw, and they are told so.
                 yield* backFirst(taskId)
-                yield* pushLeft(taskId)
+                yield* pushLeft(taskId, 'asked')
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
                 for (const { link, snapshot } of stack)
@@ -2311,7 +2313,7 @@ export class Changes extends Context.Service<
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushNow: (where) => Effect.asVoid(background.fork('Changes.pushNow', provide(pushNow(where)), scope)),
-        publishLeft: (taskId) => provide(pushLeft(taskId)).pipe(Effect.ignore),
+        publishLeft: (taskId) => provide(pushLeft(taskId, 'asked')).pipe(Effect.ignore),
       })
     }),
   )

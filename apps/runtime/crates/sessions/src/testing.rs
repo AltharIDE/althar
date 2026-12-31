@@ -20,7 +20,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 use futures_util::future::{BoxFuture, FutureExt};
 
-pub use self::scripted::{Program, scripted};
+pub use self::scripted::{Program, entry_of, scripted};
 use crate::lead_choice::LeadChoice;
 use crate::sessions::errors::SessionFailed;
 use crate::sessions::ports::{

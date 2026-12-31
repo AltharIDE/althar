@@ -10,17 +10,13 @@
       "source": "bundled",
       "launch": {
         "command": "<node>",
-        "args": [
-          "<@agentclientprotocol/claude-agent-acp>/dist/index.js"
-        ],
+        "args": ["<@agentclientprotocol/claude-agent-acp>/dist/index.js"],
         "env": {
           "NODE_USE_ENV_PROXY": "1",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
           "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
         },
-        "inheritEnv": [
-          "CLAUDE_CONFIG_DIR"
-        ]
+        "inheritEnv": ["CLAUDE_CONFIG_DIR"]
       },
       "ownHelpers": {
         "off": true,
@@ -40,10 +36,7 @@
       "signIn": {
         "status": {
           "command": "claude",
-          "args": [
-            "auth",
-            "status"
-          ]
+          "args": ["auth", "status"]
         },
         "read": "loggedInField",
         "paidBy": "claudePaidBy",
@@ -51,25 +44,16 @@
         "login": "claude auth login",
         "inApp": {
           "kind": "claude-login",
-          "ways": [
-            "browser"
-          ],
+          "ways": ["browser"],
           "run": {
             "command": "claude",
-            "args": [
-              "auth",
-              "login",
-              "--claudeai"
-            ]
+            "args": ["auth", "login", "--claudeai"]
           }
         },
         "logout": {
           "run": {
             "command": "claude",
-            "args": [
-              "auth",
-              "logout"
-            ]
+            "args": ["auth", "logout"]
           },
           "line": "claude auth logout"
         }
@@ -83,22 +67,12 @@
           "else": "~/.claude"
         },
         "shared": {
-          "only": [
-            "settings.json",
-            "CLAUDE.md",
-            "agents",
-            "commands",
-            "skills",
-            "plugins",
-            "output-styles"
-          ]
+          "only": ["settings.json", "CLAUDE.md", "agents", "commands", "skills", "plugins", "output-styles"]
         }
       },
       "version": {
         "command": "claude",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "claude",
@@ -185,9 +159,7 @@
         "fits": "claudeFits"
       },
       "permissions": {
-        "rejectAndContinue": [
-          "reject"
-        ],
+        "rejectAndContinue": ["reject"],
         "rejectAndStop": [],
         "allowScopes": {
           "allow-once": "once",
@@ -202,9 +174,7 @@
       "upFront": true,
       "skills": {
         "layout": "claude-plugin",
-        "capabilities": [
-          "subagents"
-        ],
+        "capabilities": ["subagents"],
         "via": {
           "kind": "meta"
         }
@@ -251,16 +221,12 @@
               "else": "~"
             },
             "prefix": ".claude-",
-            "not": [
-              ".claude-code-router"
-            ]
+            "not": [".claude-code-router"]
           }
         ],
         "usualOnDevice": "claude-usual"
       },
-      "projectFolders": [
-        ".claude"
-      ]
+      "projectFolders": [".claude"]
     },
     {
       "id": "codex",
@@ -289,33 +255,23 @@
       "signIn": {
         "status": {
           "command": "codex",
-          "args": [
-            "login",
-            "status"
-          ]
+          "args": ["login", "status"]
         },
         "read": "codex",
         "paidBy": "codex",
         "login": "codex login",
         "inApp": {
           "kind": "codex-app-server",
-          "ways": [
-            "browser",
-            "device"
-          ],
+          "ways": ["browser", "device"],
           "run": {
             "command": "codex",
-            "args": [
-              "app-server"
-            ]
+            "args": ["app-server"]
           }
         },
         "logout": {
           "run": {
             "command": "codex",
-            "args": [
-              "logout"
-            ]
+            "args": ["logout"]
           },
           "line": "codex logout"
         }
@@ -324,9 +280,7 @@
         "kind": "codex-app-server",
         "run": {
           "command": "codex",
-          "args": [
-            "app-server"
-          ]
+          "args": ["app-server"]
         }
       },
       "home": {
@@ -338,20 +292,12 @@
           "else": "~/.codex"
         },
         "shared": {
-          "only": [
-            "config.toml",
-            "AGENTS.md",
-            "skills",
-            "prompts",
-            "rules"
-          ]
+          "only": ["config.toml", "AGENTS.md", "skills", "prompts", "rules"]
         }
       },
       "version": {
         "command": "codex",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "withoutOwnTools": "codexWithoutOwnTools",
       "reviewing": {
@@ -366,12 +312,8 @@
         }
       },
       "permissions": {
-        "rejectAndContinue": [
-          "decline"
-        ],
-        "rejectAndStop": [
-          "cancel"
-        ],
+        "rejectAndContinue": ["decline"],
+        "rejectAndStop": ["cancel"],
         "carryOn": "decline",
         "allowScopes": {
           "allow_once": "once",
@@ -420,20 +362,13 @@
         "skillsSaidBy": "$"
       },
       "skillsKeptIn": "codex",
-      "projectFolders": [
-        ".codex",
-        ".agents"
-      ],
+      "projectFolders": [".codex", ".agents"],
       "on": {
         "darwin": {
           "launch": {
             "command": "<node>",
-            "args": [
-              "<@agentclientprotocol/codex-acp>/dist/index.js"
-            ],
-            "inheritEnv": [
-              "CODEX_HOME"
-            ]
+            "args": ["<@agentclientprotocol/codex-acp>/dist/index.js"],
+            "inheritEnv": ["CODEX_HOME"]
           },
           "cli": {
             "name": "codex",
@@ -448,9 +383,7 @@
                   "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
                   "program": "vendor/aarch64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-apple-darwin/codex-resources/voice"],
                   "bytes": 147801584
                 },
                 "darwin-x64": {
@@ -459,9 +392,7 @@
                   "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
                   "program": "vendor/x86_64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-apple-darwin/codex-resources/voice"],
                   "bytes": 159255419
                 },
                 "linux-arm64": {
@@ -470,9 +401,7 @@
                   "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
                   "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 165824016
                 },
                 "linux-x64": {
@@ -481,9 +410,7 @@
                   "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
                   "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 163489578
                 },
                 "win32-arm64": {
@@ -492,9 +419,7 @@
                   "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
                   "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 160998024
                 },
                 "win32-x64": {
@@ -503,9 +428,7 @@
                   "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
                   "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 173135347
                 }
               }
@@ -517,12 +440,8 @@
         "linux": {
           "launch": {
             "command": "<node>",
-            "args": [
-              "<@agentclientprotocol/codex-acp>/dist/index.js"
-            ],
-            "inheritEnv": [
-              "CODEX_HOME"
-            ]
+            "args": ["<@agentclientprotocol/codex-acp>/dist/index.js"],
+            "inheritEnv": ["CODEX_HOME"]
           },
           "cli": {
             "name": "codex",
@@ -537,9 +456,7 @@
                   "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
                   "program": "vendor/aarch64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-apple-darwin/codex-resources/voice"],
                   "bytes": 147801584
                 },
                 "darwin-x64": {
@@ -548,9 +465,7 @@
                   "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
                   "program": "vendor/x86_64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-apple-darwin/codex-resources/voice"],
                   "bytes": 159255419
                 },
                 "linux-arm64": {
@@ -559,9 +474,7 @@
                   "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
                   "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 165824016
                 },
                 "linux-x64": {
@@ -570,9 +483,7 @@
                   "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
                   "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 163489578
                 },
                 "win32-arm64": {
@@ -581,9 +492,7 @@
                   "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
                   "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 160998024
                 },
                 "win32-x64": {
@@ -592,9 +501,7 @@
                   "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
                   "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 173135347
                 }
               }
@@ -606,14 +513,8 @@
         "flatpak": {
           "launch": {
             "command": "<node>",
-            "args": [
-              "<@agentclientprotocol/codex-acp>/dist/index.js"
-            ],
-            "inheritEnv": [
-              "CODEX_HOME",
-              "CODEX_PATH",
-              "DBUS_SESSION_BUS_ADDRESS"
-            ]
+            "args": ["<@agentclientprotocol/codex-acp>/dist/index.js"],
+            "inheritEnv": ["CODEX_HOME", "CODEX_PATH", "DBUS_SESSION_BUS_ADDRESS"]
           },
           "cli": {
             "name": "codex",
@@ -629,9 +530,7 @@
                   "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
                   "program": "vendor/aarch64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-apple-darwin/codex-resources/voice"],
                   "bytes": 147801584
                 },
                 "darwin-x64": {
@@ -640,9 +539,7 @@
                   "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
                   "program": "vendor/x86_64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-apple-darwin/codex-resources/voice"],
                   "bytes": 159255419
                 },
                 "linux-arm64": {
@@ -651,9 +548,7 @@
                   "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
                   "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 165824016
                 },
                 "linux-x64": {
@@ -662,9 +557,7 @@
                   "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
                   "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 163489578
                 },
                 "win32-arm64": {
@@ -673,9 +566,7 @@
                   "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
                   "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 160998024
                 },
                 "win32-x64": {
@@ -684,9 +575,7 @@
                   "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
                   "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 173135347
                 }
               }
@@ -697,12 +586,8 @@
         "win32": {
           "launch": {
             "command": "<node>",
-            "args": [
-              "<@agentclientprotocol/codex-acp>/dist/index.js"
-            ],
-            "inheritEnv": [
-              "CODEX_HOME"
-            ]
+            "args": ["<@agentclientprotocol/codex-acp>/dist/index.js"],
+            "inheritEnv": ["CODEX_HOME"]
           },
           "cli": {
             "name": "codex",
@@ -717,9 +602,7 @@
                   "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
                   "program": "vendor/aarch64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-apple-darwin/codex-resources/voice"],
                   "bytes": 147801584
                 },
                 "darwin-x64": {
@@ -728,9 +611,7 @@
                   "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
                   "program": "vendor/x86_64-apple-darwin/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-apple-darwin/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-apple-darwin/codex-resources/voice"],
                   "bytes": 159255419
                 },
                 "linux-arm64": {
@@ -739,9 +620,7 @@
                   "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
                   "program": "vendor/aarch64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/aarch64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 165824016
                 },
                 "linux-x64": {
@@ -750,9 +629,7 @@
                   "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
                   "program": "vendor/x86_64-unknown-linux-musl/bin/codex",
-                  "prune": [
-                    "vendor/x86_64-unknown-linux-musl/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-unknown-linux-musl/codex-resources/voice"],
                   "bytes": 163489578
                 },
                 "win32-arm64": {
@@ -761,9 +638,7 @@
                   "integrity": "sha512-Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
                   "program": "vendor/aarch64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/aarch64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/aarch64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 160998024
                 },
                 "win32-x64": {
@@ -772,9 +647,7 @@
                   "integrity": "sha512-d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q==",
                   "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
                   "program": "vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-                  "prune": [
-                    "vendor/x86_64-pc-windows-msvc/codex-resources/voice"
-                  ],
+                  "prune": ["vendor/x86_64-pc-windows-msvc/codex-resources/voice"],
                   "bytes": 173135347
                 }
               }
@@ -812,9 +685,7 @@
         "login": "",
         "inApp": {
           "kind": "copilot-device",
-          "ways": [
-            "browser"
-          ]
+          "ways": ["browser"]
         }
       },
       "home": {
@@ -828,9 +699,7 @@
         }
       },
       "permissions": {
-        "rejectAndContinue": [
-          "reject"
-        ],
+        "rejectAndContinue": ["reject"],
         "rejectAndStop": [],
         "allowScopes": {
           "allow": "once"
@@ -848,9 +717,7 @@
       },
       "skills": {
         "layout": "plain",
-        "capabilities": [
-          "filesystem"
-        ],
+        "capabilities": ["filesystem"],
         "via": {
           "kind": "env",
           "env": "copilotDirect"
@@ -873,16 +740,12 @@
       "source": "user_installed",
       "launch": {
         "command": "opencode",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "env": {
           "OPENCODE_CONFIG_CONTENT": "{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\"},\"agent\":{\"build\":{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\"}},\"plan\":{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\"}}},\"experimental\":{\"continue_loop_on_deny\":true,\"location_idle_timeout\":false}}",
           "OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS": "false"
         },
-        "inheritEnv": [
-          "OPENCODE_CONFIG_DIR"
-        ]
+        "inheritEnv": ["OPENCODE_CONFIG_DIR"]
       },
       "ownHelpers": {
         "off": true,
@@ -903,20 +766,11 @@
       "signIn": {
         "status": {
           "command": "opencode",
-          "args": [
-            "auth",
-            "list",
-            "--standalone",
-            "--format",
-            "json"
-          ]
+          "args": ["auth", "list", "--standalone", "--format", "json"]
         },
         "statusFallback": {
           "command": "opencode",
-          "args": [
-            "auth",
-            "list"
-          ]
+          "args": ["auth", "list"]
         },
         "statusRejected": "opencode",
         "read": "opencode",
@@ -927,9 +781,7 @@
           "read": "openCodeProviders",
           "of": "opencode",
           "name": "openCodeProviderName",
-          "plans": [
-            "opencode-go"
-          ],
+          "plans": ["opencode-go"],
           "always": {
             "opencode": "key",
             "opencode-go": "plan"
@@ -942,22 +794,12 @@
         },
         "credentials": {
           "command": "opencode",
-          "args": [
-            "auth",
-            "list",
-            "--standalone",
-            "--format",
-            "json"
-          ]
+          "args": ["auth", "list", "--standalone", "--format", "json"]
         }
       },
       "usageLimits": {
         "command": "opencode",
-        "args": [
-          "api",
-          "--standalone",
-          "experimental.usage.limits"
-        ]
+        "args": ["api", "--standalone", "experimental.usage.limits"]
       },
       "notStarted": "opencode",
       "home": {
@@ -969,16 +811,12 @@
           "else": "~/.local/share"
         },
         "shared": {
-          "allBut": [
-            "opencode"
-          ]
+          "allBut": ["opencode"]
         }
       },
       "version": {
         "command": "opencode",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "withoutOwnTools": "opencode",
       "skillFolders": "opencode",
@@ -987,9 +825,7 @@
       },
       "skills": {
         "layout": "plain",
-        "capabilities": [
-          "subagents"
-        ],
+        "capabilities": ["subagents"],
         "via": {
           "kind": "env",
           "env": "opencode"
@@ -1016,9 +852,7 @@
         }
       },
       "permissions": {
-        "rejectAndContinue": [
-          "reject"
-        ],
+        "rejectAndContinue": ["reject"],
         "rejectAndStop": [],
         "allowScopes": {
           "once": "once"
@@ -1035,9 +869,7 @@
         "plan": "OpenCode",
         "sharesOthers": true
       },
-      "projectFolders": [
-        ".opencode"
-      ]
+      "projectFolders": [".opencode"]
     },
     {
       "id": "copilot",
@@ -1056,21 +888,12 @@
       "failsInText": "Error: ",
       "launch": {
         "command": "copilot",
-        "args": [
-          "--acp",
-          "--no-auto-update",
-          "--excluded-tools",
-          "task"
-        ],
+        "args": ["--acp", "--no-auto-update", "--excluded-tools", "task"],
         "env": {
           "COPILOT_AUTO_UPDATE": "false",
           "COPILOT_DISABLE_LOGIN_SHELL_ENV": "1"
         },
-        "inheritEnv": [
-          "COPILOT_HOME",
-          "GH_HOST",
-          "COPILOT_GH_HOST"
-        ]
+        "inheritEnv": ["COPILOT_HOME", "GH_HOST", "COPILOT_GH_HOST"]
       },
       "modes": {
         "ask": "https://agentclientprotocol.com/protocol/session-modes#agent",
@@ -1095,20 +918,12 @@
         "kind": "copilot-sdk-server",
         "run": {
           "command": "copilot",
-          "args": [
-            "--headless",
-            "--stdio",
-            "--no-auto-update"
-          ],
+          "args": ["--headless", "--stdio", "--no-auto-update"],
           "env": {
             "COPILOT_AUTO_UPDATE": "false",
             "COPILOT_DISABLE_LOGIN_SHELL_ENV": "1"
           },
-          "inheritEnv": [
-            "COPILOT_HOME",
-            "GH_HOST",
-            "COPILOT_GH_HOST"
-          ]
+          "inheritEnv": ["COPILOT_HOME", "GH_HOST", "COPILOT_GH_HOST"]
         }
       },
       "home": {
@@ -1120,29 +935,20 @@
           "else": "~/.copilot"
         },
         "shared": {
-          "only": [
-            "copilot-instructions.md",
-            "instructions",
-            "agents",
-            "skills"
-          ]
+          "only": ["copilot-instructions.md", "instructions", "agents", "skills"]
         },
         "accounts": "one"
       },
       "permissions": {
         "rejectAndContinue": [],
-        "rejectAndStop": [
-          "reject_once"
-        ],
+        "rejectAndStop": ["reject_once"],
         "allowScopes": {
           "allow_once": "once"
         }
       },
       "version": {
         "command": "copilot",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "copilot",
@@ -1177,10 +983,7 @@
         "usage": "channel",
         "usageWhileWorking": true,
         "signInHost": {
-          "variables": [
-            "COPILOT_GH_HOST",
-            "GH_HOST"
-          ],
+          "variables": ["COPILOT_GH_HOST", "GH_HOST"],
           "flag": "--host"
         }
       }
@@ -1197,17 +1000,13 @@
       "source": "user_installed",
       "launch": {
         "command": "junie",
-        "args": [
-          "--acp=true"
-        ],
+        "args": ["--acp=true"],
         "env": {
           "JUNIE_SKIP_UPDATE_CHECK": "1",
           "JUNIE_CONFIG_DEFAULT_LOCATIONS": "false",
           "JUNIE_MCP_DEFAULT_LOCATIONS": "false"
         },
-        "inheritEnv": [
-          "JUNIE_HOME"
-        ]
+        "inheritEnv": ["JUNIE_HOME"]
       },
       "modes": {
         "ask": "default",
@@ -1237,23 +1036,13 @@
           "else": "~/.junie"
         },
         "shared": {
-          "only": [
-            "AGENTS.md",
-            "skills",
-            "agent-skills",
-            "agents",
-            "commands"
-          ]
+          "only": ["AGENTS.md", "skills", "agent-skills", "agents", "commands"]
         },
         "accounts": "one"
       },
       "permissions": {
-        "rejectAndContinue": [
-          "No"
-        ],
-        "rejectAndStop": [
-          "stop"
-        ],
+        "rejectAndContinue": ["No"],
+        "rejectAndStop": ["stop"],
         "allowScopes": {
           "Yes": "once",
           "continue": "once"
@@ -1261,9 +1050,7 @@
       },
       "version": {
         "command": "junie",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "junie",
@@ -1298,11 +1085,7 @@
       "source": "user_installed",
       "launch": {
         "command": "grok",
-        "args": [
-          "agent",
-          "--no-leader",
-          "stdio"
-        ],
+        "args": ["agent", "--no-leader", "stdio"],
         "env": {
           "GROK_DISABLE_AUTOUPDATER": "1",
           "GROK_SUBAGENTS": "0",
@@ -1311,9 +1094,7 @@
           "GROK_CLAUDE_HOOKS_ENABLED": "0",
           "GROK_CURSOR_HOOKS_ENABLED": "0"
         },
-        "inheritEnv": [
-          "GROK_HOME"
-        ]
+        "inheritEnv": ["GROK_HOME"]
       },
       "modes": {
         "ask": null,
@@ -1328,9 +1109,7 @@
       "signIn": {
         "status": {
           "command": "grok",
-          "args": [
-            "models"
-          ]
+          "args": ["models"]
         },
         "read": "grok",
         "paidBy": "grok",
@@ -1338,9 +1117,7 @@
         "logout": {
           "run": {
             "command": "grok",
-            "args": [
-              "logout"
-            ]
+            "args": ["logout"]
           },
           "line": "grok logout"
         }
@@ -1354,21 +1131,12 @@
           "else": "~/.grok"
         },
         "shared": {
-          "only": [
-            "pager.toml",
-            "skills",
-            "agents",
-            "rules",
-            "workflows"
-          ]
+          "only": ["pager.toml", "skills", "agents", "rules", "workflows"]
         }
       },
       "permissions": {
         "rejectAndContinue": [],
-        "rejectAndStop": [
-          "reject-once",
-          "reject-always"
-        ],
+        "rejectAndStop": ["reject-once", "reject-always"],
         "allowScopes": {
           "allow-once": "once"
         }
@@ -1381,9 +1149,7 @@
       },
       "version": {
         "command": "grok",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "grok",
@@ -1413,15 +1179,11 @@
       "source": "user_installed",
       "launch": {
         "command": "kimi",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "env": {
           "KIMI_CODE_NO_AUTO_UPDATE": "1"
         },
-        "inheritEnv": [
-          "KIMI_CODE_HOME"
-        ]
+        "inheritEnv": ["KIMI_CODE_HOME"]
       },
       "modes": {
         "ask": "default",
@@ -1436,10 +1198,7 @@
       "signIn": {
         "status": {
           "command": "kimi",
-          "args": [
-            "provider",
-            "list"
-          ]
+          "args": ["provider", "list"]
         },
         "read": "kimi",
         "login": "kimi login"
@@ -1453,17 +1212,11 @@
           "else": "~/.kimi-code"
         },
         "shared": {
-          "only": [
-            "tui.toml",
-            "skills",
-            "agents"
-          ]
+          "only": ["tui.toml", "skills", "agents"]
         }
       },
       "permissions": {
-        "rejectAndContinue": [
-          "reject"
-        ],
+        "rejectAndContinue": ["reject"],
         "rejectAndStop": [],
         "allowScopes": {
           "approve_once": "once"
@@ -1471,9 +1224,7 @@
       },
       "version": {
         "command": "kimi",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "kimi",
@@ -1517,9 +1268,7 @@
           "VIBE_ENABLE_UPDATE_CHECKS": "false",
           "VIBE_ENABLE_SUBAGENTS": "false"
         },
-        "inheritEnv": [
-          "VIBE_HOME"
-        ]
+        "inheritEnv": ["VIBE_HOME"]
       },
       "modes": {
         "ask": "ask",
@@ -1546,19 +1295,12 @@
           "else": "~/.vibe"
         },
         "shared": {
-          "only": [
-            "AGENTS.md",
-            "agents",
-            "prompts",
-            "skills"
-          ]
+          "only": ["AGENTS.md", "agents", "prompts", "skills"]
         },
         "accounts": "one"
       },
       "permissions": {
-        "rejectAndContinue": [
-          "reject_once"
-        ],
+        "rejectAndContinue": ["reject_once"],
         "rejectAndStop": [],
         "allowScopes": {
           "allow_once": "once"
@@ -1566,9 +1308,7 @@
       },
       "version": {
         "command": "vibe-acp",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "vibe-acp",
@@ -1598,14 +1338,8 @@
       "source": "user_installed",
       "launch": {
         "command": "qwen",
-        "args": [
-          "--acp",
-          "--approval-mode",
-          "default"
-        ],
-        "inheritEnv": [
-          "QWEN_HOME"
-        ]
+        "args": ["--acp", "--approval-mode", "default"],
+        "inheritEnv": ["QWEN_HOME"]
       },
       "modes": {
         "ask": "default",
@@ -1633,29 +1367,19 @@
           "else": "~/.qwen"
         },
         "shared": {
-          "only": [
-            "QWEN.md",
-            "skills",
-            "agents",
-            "commands",
-            "output-styles"
-          ]
+          "only": ["QWEN.md", "skills", "agents", "commands", "output-styles"]
         }
       },
       "permissions": {
         "rejectAndContinue": [],
-        "rejectAndStop": [
-          "cancel"
-        ],
+        "rejectAndStop": ["cancel"],
         "allowScopes": {
           "proceed_once": "once"
         }
       },
       "version": {
         "command": "qwen",
-        "args": [
-          "--version"
-        ]
+        "args": ["--version"]
       },
       "cli": {
         "name": "qwen",
@@ -1692,9 +1416,7 @@
       "sessionMeta": {
         "always": {
           "agy": {
-            "disabledTools": [
-              "start_subagent"
-            ]
+            "disabledTools": ["start_subagent"]
           }
         }
       },
@@ -1714,9 +1436,7 @@
           "else": "~/.gemini"
         },
         "shared": {
-          "only": [
-            "GEMINI.md"
-          ]
+          "only": ["GEMINI.md"]
         }
       },
       "permissions": {
@@ -1747,9 +1467,7 @@
               "PYTHONUNBUFFERED": "1",
               "BROWSER": "true"
             },
-            "inheritEnv": [
-              "GEMINI_HOME"
-            ],
+            "inheritEnv": ["GEMINI_HOME"],
             "privateTemp": true
           },
           "signIn": {
@@ -1759,9 +1477,7 @@
             "login": "",
             "inApp": {
               "kind": "acp-authenticate",
-              "ways": [
-                "browser"
-              ],
+              "ways": ["browser"],
               "run": {
                 "command": "agy_acp_server.par",
                 "args": [],
@@ -1770,9 +1486,7 @@
                   "PYTHONUNBUFFERED": "1",
                   "BROWSER": "true"
                 },
-                "inheritEnv": [
-                  "GEMINI_HOME"
-                ],
+                "inheritEnv": ["GEMINI_HOME"],
                 "privateTemp": true
               },
               "method": "oauth-personal",
@@ -1843,17 +1557,13 @@
         "linux": {
           "launch": {
             "command": "agy_acp_server.par",
-            "args": [
-              "--uid="
-            ],
+            "args": ["--uid="],
             "env": {
               "AGY_ACP_FORCE_FILE_STORAGE": "1",
               "PYTHONUNBUFFERED": "1",
               "BROWSER": "true"
             },
-            "inheritEnv": [
-              "GEMINI_HOME"
-            ],
+            "inheritEnv": ["GEMINI_HOME"],
             "privateTemp": true
           },
           "signIn": {
@@ -1863,22 +1573,16 @@
             "login": "",
             "inApp": {
               "kind": "acp-authenticate",
-              "ways": [
-                "browser"
-              ],
+              "ways": ["browser"],
               "run": {
                 "command": "agy_acp_server.par",
-                "args": [
-                  "--uid="
-                ],
+                "args": ["--uid="],
                 "env": {
                   "AGY_ACP_FORCE_FILE_STORAGE": "1",
                   "PYTHONUNBUFFERED": "1",
                   "BROWSER": "true"
                 },
-                "inheritEnv": [
-                  "GEMINI_HOME"
-                ],
+                "inheritEnv": ["GEMINI_HOME"],
                 "privateTemp": true
               },
               "method": "oauth-personal",
@@ -1949,17 +1653,13 @@
         "flatpak": {
           "launch": {
             "command": "agy_acp_server.par",
-            "args": [
-              "--uid="
-            ],
+            "args": ["--uid="],
             "env": {
               "AGY_ACP_FORCE_FILE_STORAGE": "1",
               "PYTHONUNBUFFERED": "1",
               "BROWSER": "true"
             },
-            "inheritEnv": [
-              "GEMINI_HOME"
-            ],
+            "inheritEnv": ["GEMINI_HOME"],
             "privateTemp": true
           },
           "signIn": {
@@ -1969,22 +1669,16 @@
             "login": "",
             "inApp": {
               "kind": "acp-authenticate",
-              "ways": [
-                "browser"
-              ],
+              "ways": ["browser"],
               "run": {
                 "command": "agy_acp_server.par",
-                "args": [
-                  "--uid="
-                ],
+                "args": ["--uid="],
                 "env": {
                   "AGY_ACP_FORCE_FILE_STORAGE": "1",
                   "PYTHONUNBUFFERED": "1",
                   "BROWSER": "true"
                 },
-                "inheritEnv": [
-                  "GEMINI_HOME"
-                ],
+                "inheritEnv": ["GEMINI_HOME"],
                 "privateTemp": true
               },
               "method": "oauth-personal",
@@ -2061,9 +1755,7 @@
               "PYTHONUNBUFFERED": "1",
               "BROWSER": "cmd /d /c exit 0 %s"
             },
-            "inheritEnv": [
-              "GEMINI_HOME"
-            ],
+            "inheritEnv": ["GEMINI_HOME"],
             "privateTemp": true
           },
           "signIn": {
@@ -2073,9 +1765,7 @@
             "login": "",
             "inApp": {
               "kind": "acp-authenticate",
-              "ways": [
-                "browser"
-              ],
+              "ways": ["browser"],
               "run": {
                 "command": "agy_acp_server",
                 "args": [],
@@ -2084,9 +1774,7 @@
                   "PYTHONUNBUFFERED": "1",
                   "BROWSER": "cmd /d /c exit 0 %s"
                 },
-                "inheritEnv": [
-                  "GEMINI_HOME"
-                ],
+                "inheritEnv": ["GEMINI_HOME"],
                 "privateTemp": true
               },
               "method": "oauth-personal",
@@ -2169,9 +1857,7 @@
         "id": "cursor",
         "name": "Cursor",
         "command": "cursor-agent",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "mode": "default",
         "readerMode": "plan",
         "guide": "https://cursor.com/docs/cli/acp"
@@ -2180,11 +1866,7 @@
         "id": "gemini",
         "name": "Gemini CLI",
         "command": "gemini",
-        "args": [
-          "--acp",
-          "--approval-mode",
-          "default"
-        ],
+        "args": ["--acp", "--approval-mode", "default"],
         "mode": "default",
         "readerMode": "default",
         "guide": "https://geminicli.com/docs/ide-integration/"
@@ -2193,9 +1875,7 @@
         "id": "goose",
         "name": "Goose",
         "command": "goose",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "mode": "approve",
         "readerMode": "approve",
         "guide": "https://block.github.io/goose/docs/guides/acp/"
@@ -2213,9 +1893,7 @@
         "id": "omp",
         "name": "Oh My Pi",
         "command": "omp",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "env": {
           "PI_NO_PTY": "1"
         },
@@ -2227,10 +1905,7 @@
         "id": "kiro",
         "name": "Kiro",
         "command": "kiro-cli",
-        "args": [
-          "acp",
-          "--agent-engine=v3"
-        ],
+        "args": ["acp", "--agent-engine=v3"],
         "mode": "default",
         "readerMode": "default",
         "guide": "https://kiro.dev/docs/cli/acp/"
@@ -2239,9 +1914,7 @@
         "id": "muse-code",
         "name": "Muse Code",
         "command": "muse",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "env": {
           "MUSE_EXPERIMENTAL_ACP": "on"
         },
@@ -2253,9 +1926,7 @@
         "id": "cline",
         "name": "Cline",
         "command": "cline",
-        "args": [
-          "--acp"
-        ],
+        "args": ["--acp"],
         "mode": "act",
         "readerMode": "act",
         "guide": "https://docs.cline.bot/cline-cli/overview"
@@ -2264,9 +1935,7 @@
         "id": "kilo",
         "name": "Kilo",
         "command": "kilo",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "mode": "build",
         "readerMode": "build",
         "guide": "https://kilo.ai/docs"
@@ -2275,9 +1944,7 @@
         "id": "mastracode",
         "name": "Mastra Code",
         "command": "mastracode",
-        "args": [
-          "--acp"
-        ],
+        "args": ["--acp"],
         "mode": "build",
         "readerMode": "build",
         "guide": "https://mastra.ai/reference/code-sdk/acp-server"
@@ -2286,9 +1953,7 @@
         "id": "hermes",
         "name": "Hermes",
         "command": "hermes",
-        "args": [
-          "acp"
-        ],
+        "args": ["acp"],
         "mode": null,
         "readerMode": null,
         "guide": "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp"
@@ -2297,10 +1962,7 @@
         "id": "letta",
         "name": "Letta",
         "command": "npx",
-        "args": [
-          "--yes",
-          "@letta-ai/letta-acp"
-        ],
+        "args": ["--yes", "@letta-ai/letta-acp"],
         "mode": "standard",
         "readerMode": "standard",
         "modeOption": "permissions",
@@ -2340,25 +2002,12 @@
       ".claude/.credentials.json",
       ".codex/auth.json"
     ],
-    "cliSignIns": [
-      ".config/gh",
-      ".config/glab-cli",
-      ".config/hub"
-    ]
+    "cliSignIns": [".config/gh", ".config/glab-cli", ".config/hub"]
   },
   "plainStrategy": {
     "compacts": false,
     "usage": "plan"
   },
   "refusalMeta": "althar/refusal",
-  "bwrapTry": [
-    "--ro-bind",
-    "/",
-    "/",
-    "--dev",
-    "/dev",
-    "--unshare-user",
-    "--unshare-net",
-    "true"
-  ]
+  "bwrapTry": ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "--unshare-net", "true"]
 }

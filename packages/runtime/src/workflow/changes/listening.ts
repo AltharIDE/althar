@@ -13,7 +13,7 @@ import type {
 } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import { Clock, Duration, Effect, Option, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
@@ -32,7 +32,7 @@ import {
 } from './changeRecords'
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
-import type { FailedChecks } from '../conflicts/conflicts'
+import { Ended, type FailedChecks } from '../conflicts/conflicts'
 import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
@@ -941,6 +941,24 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         return row !== undefined
       })
 
+    const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Ended))
+
+    /**
+     * Whether a round that is over left the pull request's branch at `head` for the person to push: its merge or fix had more
+     * with it than Althar sends, or its lead was stopped or couldn't resolve it. Only that head: what is committed on it since
+     * goes as any commit does.
+     */
+    const leftToPush = (taskId: string, url: string, head: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const over = yield* sql<{ ended: string }>`
+            SELECT ended FROM conflict_resolutions
+            WHERE task_id = ${taskId} AND settled_at IS NOT NULL AND ended IS NOT NULL AND pushed_head IS NOT ${head}
+              AND (pull_request_url = ${url} OR state = 'failed')`
+        const left = yield* Effect.forEach(over, (round) => decodeEnded(round.ended))
+        return left.some((ended) => ended.some((one) => one.head === head))
+      })
+
     /**
      * Whether the checks on this commit ran again after they failed (ADR-041),
      * the latest time: Althar's own once, `rerun:<sha>`, and each the lead
@@ -1175,8 +1193,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      */
     const bringTogether = (link: LinkRow, head: string | null, url: string) =>
       Effect.gen(function* () {
-        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge.
-        if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || head === (yield* sentTo(link.projectId, url))) return
+        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge. Bitbucket Cloud says one short.
+        if (head === null || !/^[0-9a-f]{7,64}$/.test(head) || (yield* sentTo(link.projectId, url))?.startsWith(head)) return
         const folder = yield* worktreeOf(link.taskId, url)
         if (folder === undefined || (yield* onHead(folder.path, head)) || (yield* roundUnderWay(link.taskId))) return
         const sql = yield* SqlClient.SqlClient
@@ -1848,6 +1866,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       publishing,
       ranAgain,
       read,
+      leftToPush,
       roundUnderWay,
       redOn,
       runAgainYet,
