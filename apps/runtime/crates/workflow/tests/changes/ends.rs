@@ -44,6 +44,7 @@ fn session_lost() -> End {
         thread_id: id("thr", 1),
         session_id: id("sess", 1),
         state: "lost".to_owned(),
+        reason: None,
     })
 }
 

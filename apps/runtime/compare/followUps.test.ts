@@ -58,6 +58,7 @@ const ENDS: Readonly<Record<string, End>> = {
     refused: 'It won’t.',
   },
   'a session’s end': { _tag: 'SessionEnded', threadId: 'thr_1', sessionId: 'sess_1', state: 'superseded' },
+  'a session’s end, let go at rest': { _tag: 'SessionEnded', threadId: 'thr_1', sessionId: 'sess_1', state: 'completed', reason: 'idle' },
   'a call taken back': { _tag: 'AttentionClosed', threadId: 'thr_1', attentionId: 'attn_1', outcome: 'withdrawn' },
   'a call set aside, allowed': {
     _tag: 'AttentionClosed',
@@ -91,6 +92,8 @@ const KEPT: ReadonlyArray<readonly [name: string, kind: string, payload: unknown
   ['a null where a key is left out', 'turn_ended', { threadId: 'a', turnId: 'b', state: 'c', failure: null }],
   ['a call set aside with a null', 'call_closed', { threadId: 'a', attentionId: 'b', outcome: 'answered', setAside: null }],
   ['a call closed another way', 'call_closed', { threadId: 'a', attentionId: 'b', outcome: 'expired' }],
+  ['a turn stopped by nobody known', 'turn_ended', { threadId: 'a', turnId: 'b', state: 'interrupted', stoppedBy: 'the moon' }],
+  ['a session stopped for no reason known', 'session_ended', { threadId: 'a', sessionId: 'b', state: 'completed', reason: 'boredom' }],
   ['a start that says neither', 'turn_started', { threadId: 'a', turnId: 'b' }],
   ['a start with a null', 'turn_started', { threadId: 'a', turnId: 'b', byPerson: null }],
   ['an aside with no word of its call', 'aside_made', { threadId: 'a', commandId: 'b' }],

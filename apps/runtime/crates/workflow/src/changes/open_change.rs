@@ -163,6 +163,15 @@ fn refused(why: OpenRefusal) -> Failed {
     no_change(why, Vec::new())
 }
 
+/// Who has a task's pull request opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Asks {
+    /// The person, by their own press: from work that stopped short too.
+    Person,
+    /// A round of work that ended, by itself: only as it ended, and nothing began since.
+    Round,
+}
+
 impl Changes {
     /// Whether an agent is at work on a task, or on its way to it.
     pub(crate) async fn is_at_work(&self, task_id: &str) -> Result<bool, ReadError> {
@@ -183,7 +192,7 @@ impl Listening {
     }
 
     /// Opens the task's pull request, a draft, from what its last run left on its branch.
-    pub(super) async fn open_change(&self, task_id: &str) -> Result<(), Failed> {
+    pub(super) async fn open_change(&self, task_id: &str, asks: Asks) -> Result<(), Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| asked(connection, &device, &task));
         let Some(task) = read.await? else {
@@ -202,7 +211,9 @@ impl Listening {
         // Work under way opens its pull request as it ends; work that stopped short, stopped or failed, opens it now, as a draft:
         // so does a run whose lead's turn was cut short, as the person interrupting it leaves it, with no agent at work on it.
         let last = task.last.filter(|last| match last.state.as_str() {
-            "succeeded" | "suspended" | "failed" | "cancelled" => true,
+            "succeeded" => true,
+            _ if asks == Asks::Round => false,
+            "suspended" | "failed" | "cancelled" => true,
             "running" => !at_work,
             _ => false,
         });

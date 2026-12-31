@@ -153,7 +153,7 @@ pub struct ExternalWait {
     pub mode: Mode,
     /// How many of the person's words the lead had read as it began to wait: words since then take the wait back.
     #[serde(default, deserialize_with = "said")]
-    pub instruction_count: Option<i64>,
+    pub words_read: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub since: Timestamp,
     #[serde(deserialize_with = "time")]
@@ -175,7 +175,7 @@ impl ExternalWait {
             "reason" => &self.reason,
             "conditions" => Json::List(conditions.collect()),
             "mode" => self.mode.as_str(),
-            "instructionCount" if self.instruction_count,
+            "wordsRead" if self.words_read,
             "since" => self.since.as_str(),
             "deadline" => self.deadline.as_str(),
             "nextCheck" => self.next_check.as_str(),
@@ -230,13 +230,10 @@ mod tests {
         };
         let time = r#"{"target":{"kind":"time","at":"2026-12-02T09:00:00.000Z"},"seen":null}"#;
         let pull = r#"{"target":{"kind":"pull_request","repository":"a/b","number":4,"until":"merged","connectionId":"c","path":["a","b"]},"seen":"x","met":true}"#;
-        let count = |text: &str| external_wait_of(Some(text)).map(|wait| wait.instruction_count);
-        assert_eq!(
-            count(&wait(r#""instructionCount":3,"#, time)),
-            Some(Some(3))
-        );
+        let count = |text: &str| external_wait_of(Some(text)).map(|wait| wait.words_read);
+        assert_eq!(count(&wait(r#""wordsRead":3,"#, time)), Some(Some(3)));
         assert_eq!(count(&wait("", &format!("{time},{pull}"))), Some(None));
-        assert_eq!(count(&wait(r#""instructionCount":null,"#, time)), None);
+        assert_eq!(count(&wait(r#""wordsRead":null,"#, time)), None);
         assert_eq!(count(&wait("", "")), None);
         assert_eq!(
             count(&wait(
@@ -255,7 +252,7 @@ mod tests {
             r#"{"reason":"the release","conditions":[{"target":{"kind":"pull_request","repository":"api","number":4,"until":"merged","#,
             r#""connectionId":"c","path":["a","b"]},"seen":"x","met":true},{"target":{"kind":"checks","repository":"api","ref":"main","#,
             r#""until":"checks_passed","connectionId":"c","path":["a","b"]},"seen":null},{"target":{"kind":"time","at":"2026-12-02T09:00:00.000Z"},"#,
-            r#""seen":null}],"mode":"all","instructionCount":3,"since":"2026-12-01T09:00:00.000Z","deadline":"2026-12-02T09:00:00.000Z","#,
+            r#""seen":null}],"mode":"all","wordsRead":3,"since":"2026-12-01T09:00:00.000Z","deadline":"2026-12-02T09:00:00.000Z","#,
             r#""nextCheck":"2026-12-01T09:05:00.000Z","lastCheck":null,"failures":2,"error":"Away."}"#
         );
         let read = external_wait_of(Some(&format!(r#"{{"externalWait":{kept}}}"#))).unwrap();

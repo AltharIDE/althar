@@ -89,6 +89,7 @@ pub use self::attach::Attached;
 use self::attach::Attaches;
 use self::lead::Lead;
 use self::merging::After;
+use self::open_change::Asks;
 pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
@@ -298,14 +299,14 @@ impl Changes {
 
     /// Opens the task's pull request, or its next, after its last merged or closed: a draft.
     pub async fn open_change(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
-        self.asked(cause, "Runs.publish", task_id, Inner::opens_change)
-            .await
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Person);
+        self.asked(cause, "Runs.publish", task_id, opens).await
     }
 
     /// The same as a run ends with commits past its last, by itself.
     pub async fn open_next(&self, task_id: String) -> Result<(), Failed> {
-        self.in_turn("Runs.publish", task_id, Inner::opens_change)
-            .await
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Round);
+        self.in_turn("Runs.publish", task_id, opens).await
     }
 
     /// Publishes what a run committed as its plan ends, for the run's step that does. What it opened is asked about once the run
@@ -642,8 +643,8 @@ fn cut_short() -> Failed {
 
 impl Inner {
     /// Opens a task's pull request, and has it asked about at once.
-    async fn opens_change(self: Arc<Self>, task_id: String) -> Result<(), Failed> {
-        self.listening.open_change(&task_id).await?;
+    async fn opens_change(self: Arc<Self>, task_id: String, asks: Asks) -> Result<(), Failed> {
+        self.listening.open_change(&task_id, asks).await?;
         self.wake.offer(Some(task_id));
         Ok(())
     }
