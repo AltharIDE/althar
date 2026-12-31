@@ -45,6 +45,10 @@ pub trait Screen: Send + Sync {
     /// The program in front, as the system names it; none where that can't be said, as on Windows
     /// ([`programs_in`]).
     fn front(&self) -> Option<String>;
+    /// The shell's own name, where it runs elsewhere and only its terminal knows it.
+    fn shell(&self) -> Option<String> {
+        None
+    }
 }
 
 /// How a shell ended.

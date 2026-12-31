@@ -45,6 +45,8 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
+use althar_rt_place::workers::opening::Openings;
+use althar_rt_place::workers::tells::{self, Tells};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -512,6 +514,24 @@ impl Runtime {
             reads.clone(),
             &launch.instance,
         );
+        // What the workers' side asks of the tasks here, given once: until then none of a task's folder opens on a worker.
+        let sources = Sources {
+            git: queries.git.clone(),
+            connections: connections.clone(),
+        };
+        let openings = Openings {
+            execution: workers.clone(),
+            setups: setups.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            tool_port: tools_port,
+        };
+        workers.task_folders(Arc::new(Tells::new(tells::Parts {
+            ledger: ledger.clone(),
+            sources: sources.clone(),
+            openings: openings.clone(),
+        })));
+        workers.workspace_tools(tools_port);
         let launches = Launches::begin(launches::Parts {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -524,6 +544,7 @@ impl Runtime {
             folders: task_folders.clone(),
             setups: setups.clone(),
             fetches: fetches.clone(),
+            openings: openings.clone(),
             after_open: after_open.clone(),
             background: background.clone(),
             scope: scope.child(),
@@ -964,10 +985,6 @@ impl Runtime {
             background.clock().clone(),
             verifier,
         );
-        let sources = Sources {
-            git: queries.git.clone(),
-            connections: connections.clone(),
-        };
         let device_id = launch.instance.device_id.clone();
         let worker_fetches = WorkerFetches::new(
             workers.clone(),

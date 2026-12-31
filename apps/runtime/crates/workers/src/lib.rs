@@ -16,6 +16,7 @@ pub mod listener;
 pub mod network;
 pub mod operator;
 pub mod peer;
+pub mod placement;
 pub mod port;
 pub mod protocol;
 pub mod relay;

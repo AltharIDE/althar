@@ -87,22 +87,6 @@
     },
     {
       "of": [
-        "RunProject"
-      ],
-      "part": "a run on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
-    },
-    {
-      "of": [
-        "OpenTerminal"
-      ],
-      "part": "a terminal on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
-    },
-    {
-      "of": [
         "ReadFilePiece"
       ],
       "part": "a file of a task on a worker",

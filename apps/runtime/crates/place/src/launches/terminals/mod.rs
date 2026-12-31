@@ -13,6 +13,7 @@ mod kept;
 mod line;
 mod shell;
 mod terminal;
+mod there;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -39,6 +40,7 @@ pub use kept::{KEPT, Kept};
 pub use line::Line;
 pub use shell::{PersonsShell, env_of, is_shell, name_of, shell_of};
 pub use terminal::{Attached, Chunk, ShownTerminal};
+pub use there::There;
 
 use terminal::{Facts, Held, Terminal};
 
@@ -77,13 +79,14 @@ impl OpensTerminals for Computers {
 }
 
 /// Where a terminal opens.
-#[derive(Clone, Debug)]
 pub struct Opens {
     pub path: PathBuf,
     /// Where that is, in words: the run's, the task's title, or the repository's name.
     pub at: String,
     /// What its shell is told beside what it inherits: in a task's own worktree, the stack its folder names.
     pub env: Variables,
+    /// On its task's worker, in the task's folder there, whose worktree here is `path`.
+    pub there: Option<There>,
 }
 
 /// Says where terminals open: the runs, or a test.
@@ -211,15 +214,33 @@ impl Terminals {
             return Ok(there.shown());
         }
         let parts = &self.0.parts;
-        // Its folder can't go between being found and the shell being among those that close with it.
-        let (mut begun, whose) = (None, asked.clone());
-        let begins = async { begun = Some(self.begun(asked).await) };
-        parts
-            .places
-            .while_folders_stay(&whose, Box::pin(begins))
-            .await;
-        let Some(terminal) = begun.transpose()? else {
-            return Err(ReadError::unreadable("a terminal", "nothing began it").into());
+        // One of no task has no folder that goes; and on a worker nothing is held: it opens there in minutes, which its
+        // lead's start would wait for.
+        let place = parts.places.place(&asked).await?;
+        let terminal = if asked.task_id.is_none() || place.there.is_some() {
+            self.begun(asked, place).await?
+        } else {
+            // Its folder can't go between being found and the shell being among those that close with it: found again
+            // where it went since.
+            let (mut begun, whose) = (None, asked.clone());
+            let begins = async {
+                let path = place.path.clone();
+                let is_here = on_disk(move || path.exists()).await.unwrap_or(false);
+                let place = match is_here {
+                    true => Ok(place),
+                    false => parts.places.place(&asked).await,
+                };
+                begun = Some(match place {
+                    Ok(place) => self.begun(asked, place).await,
+                    Err(error) => Err(error),
+                });
+            };
+            parts
+                .places
+                .while_folders_stay(&whose, Box::pin(begins))
+                .await;
+            let nothing = || ReadError::unreadable("a terminal", "nothing began it");
+            begun.unwrap_or_else(|| Err(nothing().into()))?
         };
         // Removing a project also closes its terminals. If that happened while this one was opening and wasn't among them
         // yet, it is closed here.
@@ -236,10 +257,9 @@ impl Terminals {
         Ok(terminal.shown())
     }
 
-    /// Finds where one opens and starts its shell there: from then it is among those open.
-    async fn begun(&self, asked: ToOpen) -> Result<Arc<Terminal>, ActError> {
+    /// Starts one's shell where it opens: from then it is among those open.
+    async fn begun(&self, asked: ToOpen, place: Opens) -> Result<Arc<Terminal>, ActError> {
         let parts = &self.0.parts;
-        let place = parts.places.place(&asked).await?;
         let platform = Platform::here();
         let shell = shell_of(platform, &parts.env, |path| Path::new(path).exists());
         let env = env_of(&parts.env, platform).with(&place.env);
@@ -253,12 +273,21 @@ impl Terminals {
             cols: asked.cols,
             rows: asked.rows,
         };
-        let opens = parts.opens.clone();
-        let opened = on_disk(move || opens.open(&starts)).await?;
-        let opened = opened.map_err(|why| ReadError::Refused {
-            by: "Error",
-            words: format!("Althar couldn't start {}: {why}", base_of(&shell.file)),
-        })?;
+        let refused = |words: String| ReadError::Refused { by: "Error", words };
+        let is_there = place.there.is_some();
+        let opened = if let Some(there) = place.there {
+            let opened = there.opens(asked.cols, asked.rows, &parts.scope).await;
+            opened.map_err(refused)?
+        } else {
+            let opens = parts.opens.clone();
+            let opened = on_disk(move || opens.open(&starts)).await?;
+            opened.map_err(|why| {
+                refused(format!(
+                    "Althar couldn't start {}: {why}",
+                    base_of(&shell.file)
+                ))
+            })?
+        };
         let now = parts.background.clock().now_millis();
         let facts = Facts {
             id: asked.id,
@@ -270,6 +299,7 @@ impl Terminals {
             shell: shell.file,
             started_at: iso_of_millis(now),
             pid: opened.pid,
+            is_there,
         };
         // From here what holds it has it closed, whatever becomes of its opening.
         let (terminal, held) = Terminal::new(facts, opened);
@@ -403,25 +433,24 @@ impl Terminals {
     async fn look(&self) {
         let all = locked(&self.0.open).clone();
         let opens = &self.0.parts.opens;
-        let changed: Vec<_> = if opens.says_front() {
-            all.into_iter().filter(|one| one.look()).collect()
-        } else {
-            // Read only where one moved: it lists every process, too much to do at every look.
-            let due: Vec<_> = all.into_iter().filter(|one| one.is_due()).collect();
-            if due.is_empty() {
-                return;
-            }
+        let says = opens.says_front();
+        let (says, asked): (Vec<_>, Vec<_>) =
+            (all.into_iter()).partition(|one| says || one.facts.is_there);
+        let mut changed: Vec<_> = says.into_iter().filter(|one| one.look()).collect();
+        // Read only where one moved: it lists every process, too much to do at every look.
+        let due: Vec<_> = asked.into_iter().filter(|one| one.is_due()).collect();
+        if !due.is_empty() {
             let shells: Vec<u32> = due.iter().map(|one| one.facts.pid).collect();
             let opens = opens.clone();
-            let Ok(Some(mut programs)) = on_disk(move || opens.programs_in(&shells)).await else {
-                return;
-            };
-            let mut found = |one: &Arc<Terminal>| {
-                let program = programs.remove(&one.facts.pid);
-                one.found(program.unwrap_or_default())
-            };
-            due.into_iter().filter(|one| found(one)).collect()
-        };
+            let programs = on_disk(move || opens.programs_in(&shells)).await;
+            if let Ok(Some(mut programs)) = programs {
+                let mut found = |one: &Arc<Terminal>| {
+                    let program = programs.remove(&one.facts.pid);
+                    one.found(program.unwrap_or_default())
+                };
+                changed.extend(due.into_iter().filter(|one| found(one)));
+            }
+        }
         let projects: BTreeSet<_> = changed.iter().map(|one| &one.facts.project_id).collect();
         for project in projects {
             self.0.told.tell(project);
