@@ -44,6 +44,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false }
 # Networks: HTTP, WebSockets, gRPC with the workers, TLS.
 base64 = "=0.22.1"
 bytes = "=1.12.2"
+h2 = "=0.4.20"
 http = "=1.5.0"
 http-body-util = "=0.1.5"
 hyper = "=1.12.0"
@@ -57,6 +58,11 @@ rustls = { version = "=0.23.46", default-features = false }
 # The certificates this computer trusts, a company's own among them, as Node's `--use-system-ca` trusts them; the native
 # app's own pin.
 rustls-native-certs = "=0.8.5"
+# The certificates a workspace makes itself for the devices that reach it, and reading them: `rcgen` as the relay's tests
+# have it, `x509-parser` as `rcgen` does, and `time` as both say when one ends.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
+time = { version = "=0.3.55", default-features = false }
+x509-parser = { version = "=0.18.1", features = ["verify"] }
 # A file's name in git, which is its SHA-1: a skill's files are checked against the commit they came from.
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }

@@ -136,6 +136,7 @@ async fn served<R: Router<Caller>>(
         },
         admin_listener: true,
         behind,
+        authority: None,
     };
     tokio::spawn(serve(server_reader, server_writer, connection, router));
     let (reader, writer) = tokio::io::split(client);

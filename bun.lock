@@ -403,6 +403,7 @@
         "@althar/connectors": "workspace:*",
         "@althar/contracts": "workspace:*",
         "@althar/provider-adapters": "workspace:*",
+        "@althar/transport-node": "workspace:*",
         "effect": "4.1.7",
       },
       "devDependencies": {

@@ -4,7 +4,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
@@ -13,12 +12,12 @@ use althar_git::{Git, Parts};
 use althar_kit::background::{AfterOpen, Background, Queue, Scope};
 use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::Lanes;
+use althar_protocol::Ended;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
-use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::errors::change_said;
-use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
+use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
@@ -44,6 +43,14 @@ use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
+use althar_rt_reach::approvals::approvers::Approvers;
+use althar_rt_reach::approvals::challenges::ApprovalChallenges;
+use althar_rt_reach::identities::ClientIdentities;
+use althar_rt_reach::network::Listens;
+use althar_rt_reach::pairings::DevicePairings;
+use althar_rt_reach::phones::{Phones, PhonesTls};
+use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
+use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::load::{self, MachineLoad, ThisComputer};
 use althar_rt_read::{Queries, Reading, feed, finder};
@@ -82,6 +89,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
+use crate::reach::{NobodySignedIn, Serving, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
@@ -117,7 +125,11 @@ pub enum StartError {
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
 pub struct Runtime {
-    api: Arc<Api>,
+    serving: Arc<Serving>,
+    /// The listener phones come in by, while they are let in.
+    phones: Arc<Phones>,
+    /// Its link to Althar's relay, while the person wants one.
+    relay: RelayHere,
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
@@ -125,12 +137,9 @@ pub struct Runtime {
     failures: Failures,
     /// The port its agents' tools are served on.
     tools_port: u16,
-    behind: Behind,
     /// Woken as the store grows, for what tells the app of itself (`host_answers.rs`): the tasks that are over, and usage data.
     settles: Queue<()>,
     used: Queue<()>,
-    /// How many connections it has served, each one's id its count.
-    connected: AtomicU64,
     /// Worktrees whose link to their repository broke, mended while it runs.
     _mends: Mends,
 }
@@ -159,6 +168,7 @@ impl Runtime {
             Ok(opened) => opened?,
             Err(failed) => std::panic::resume_unwind(failed.into_panic()),
         };
+
         let reads = Reads::new(store.clone());
         let Ground {
             clock,
@@ -166,6 +176,7 @@ impl Runtime {
             machine,
             pressure,
             connectivity,
+            accounts,
             ..
         } = ground;
         let (grown, growing) = watch::channel(0);
@@ -197,6 +208,12 @@ impl Runtime {
             }
         });
         let launch = Launch::begin(&ledger, &environment.app_version, &name()).await?;
+        let identities = ClientIdentities::new(
+            ledger.clone(),
+            reads.clone(),
+            launch.instance.clone(),
+            clock.clone(),
+        );
         let config = Config {
             worktree_root: environment.worktrees.clone(),
             artifacts: Artifacts::new(environment.artifacts()),
@@ -275,6 +292,7 @@ impl Runtime {
             Arc::new(agents.outside.web.clone()),
         );
         let given = &environment.connections;
+        let web = agents.outside.web.clone();
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
         let questions = Questions::new(
@@ -736,6 +754,14 @@ impl Runtime {
         automations.begin(scope);
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
+        let verifier = attestations(environment, &web, background, scope);
+        let approvers = Approvers::new(
+            ledger.clone(),
+            reads.clone(),
+            launch.instance.clone(),
+            background.clock().clone(),
+            verifier,
+        );
         let services = Services {
             queries,
             projects,
@@ -754,6 +780,15 @@ impl Runtime {
             changes,
             drafts,
             merge_line,
+            identities: identities.clone(),
+            pairings: DevicePairings::new(identities.clone(), background.clock().clone(), None),
+            approvals: ApprovalChallenges::new(
+                approvers.clone(),
+                reads.clone(),
+                background.clock().clone(),
+            ),
+            approvers,
+            relay: RelayReaches::new(identities.clone(), accounts.allow()),
             folders,
             going,
             launches,
@@ -780,18 +815,47 @@ impl Runtime {
             watches: scope.child(),
             grown: growing,
         };
+        let pairings = services.pairings.clone();
+        let reaches = services.relay.clone();
+        let serving = Arc::new(Serving::new(services, launch.id.clone()));
+        let listens = Listens {
+            identities,
+            pairings,
+            serves: serving.clone(),
+            clock: background.clock().clone(),
+            background: background.clone(),
+        };
+        let given = environment.phones.clone();
+        let tls = PhonesTls::new(&environment.profile, given, background.clock().clone());
+        let version = environment.app_version.clone();
+        let tls = Arc::new(tls);
+        let relayed = RelayParts {
+            profile: environment.profile.clone(),
+            on: listens.clone(),
+            cloud: Arc::new(NobodySignedIn),
+            tls: tls.clone(),
+            software: format!("Althar {version}"),
+            workers: None,
+            reaches,
+            over: Default::default(),
+            scope: scope.child(),
+        };
+        let phones = Phones::begin(listens, tls, version, scope.child()).await;
+        let relay = RelayHere::begin(relayed).await;
+        phones.beside(relay.clone());
+        phones.keeps_its_certificate();
         Ok(Self {
-            api: Arc::new(Api(Arc::new(services))),
+            serving,
+            phones,
+            relay,
             launch,
             ledger,
             follow_ups,
             sessions,
             failures,
             tools_port,
-            behind: Behind::default(),
             settles,
             used,
-            connected: AtomicU64::new(0),
             _mends: mends,
         })
     }
@@ -808,7 +872,7 @@ impl Runtime {
 
     /// What its clients are served from.
     pub(crate) fn services(&self) -> &Services {
-        &self.api.0
+        &self.serving.api.0
     }
 
     /// The store's readers.
@@ -837,12 +901,12 @@ impl Runtime {
     /// The projects of the workspace.
     #[cfg(feature = "testing")]
     pub(crate) fn projects(&self) -> &Projects {
-        &self.api.0.projects
+        &self.serving.api.0.projects
     }
 
     /// How hard the computer works, read on its own while the app says the meter is on.
     pub fn load(&self) -> &MachineLoad {
-        &self.api.0.load
+        &self.serving.api.0.load
     }
 
     /// What follows from what ends in it, owed and given by name.
@@ -863,8 +927,10 @@ impl Runtime {
     /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
     /// scope closes, which would leave them nothing to be recorded by.
     pub async fn quit(&self) {
+        // No device comes in any more, nor asks anything.
+        tokio::join!(self.phones.end(), self.relay.end());
         // First, so what they free starts nothing.
-        self.api.0.busy.closes();
+        self.serving.api.0.busy.closes();
         self.sessions.stop_all().await;
     }
 
@@ -890,32 +956,14 @@ impl Runtime {
         }
     }
 
-    /// The API over a connection, until it closes, as `identity` may use it.
+    /// The API over one of the app's connections, until it closes, as `identity` may use it.
     pub fn serve(
         &self,
         identity: ClientIdentity,
         incoming: impl Incoming,
         outgoing: impl Outgoing,
     ) -> impl Future<Output = Ended> {
-        // Its own for this launch and no other, for what it says of where it is to go with it.
-        let count = self.connected.fetch_add(1, Ordering::Relaxed);
-        let id: Arc<str> = format!("{}:{count}", self.launch.id).into();
-        let here = self.api.0.presence.connected(id.clone());
-        let connection = Connection {
-            id,
-            identity,
-            workspace: Workspace {
-                person_id: self.instance().person_id.clone(),
-                device_id: self.instance().device_id.clone(),
-            },
-            admin_listener: true,
-            behind: self.behind.clone(),
-        };
-        let served = serve_frames(incoming, outgoing, connection, self.api.clone());
-        async move {
-            let _here = here;
-            served.await
-        }
+        self.serving.serve(identity, incoming, outgoing, true)
     }
 }
 

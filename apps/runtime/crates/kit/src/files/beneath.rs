@@ -76,6 +76,12 @@ pub(super) fn links_of(path: &Path) -> std::io::Result<(Option<(u64, u64)>, u64)
     system::links_of(path)
 }
 
+/// Which file is open, as [`links_of`] says one.
+#[cfg(windows)]
+pub(super) fn which(file: &File) -> Option<(u64, u64)> {
+    system::identity_of(file).map(|found| (found.device, found.file))
+}
+
 /// Opens a file beneath a folder, by the names on the way to it. None where there is no such file there, or it can't be
 /// told to be: never what a link leads to, and never waited on, as a pipe would be.
 pub fn open_beneath(anchor: &Anchor, pieces: &[&OsStr]) -> Option<File> {

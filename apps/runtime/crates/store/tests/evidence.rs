@@ -110,6 +110,9 @@ async fn for_a_reviewer(store: &Json, input: &Json) -> Json {
     let away = input.get("away") == Some(&Json::Bool(true));
     let showed = showed(&home.beside, THREAD).unwrap();
     let said = showed.written(&home.artifacts, &folder, away).unwrap();
+    // Windows' paths, as the TypeScript's were written.
+    let said = said.replace(&*home.folder.to_string_lossy(), "$FOLDER");
+    let said = said.replace(r"$FOLDER\evidence\", "$FOLDER/evidence/");
     let mut files: Vec<_> = std::fs::read_dir(&folder)
         .map(|files| files.map(|file| file.unwrap().path()).collect())
         .unwrap_or_default();

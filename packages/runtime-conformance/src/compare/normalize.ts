@@ -17,7 +17,7 @@ const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32}|(?<=\.althar\/attachments\/)[0-9a-f
 
 /** A temporary folder's own ending (`mkdtemp`), and the port a server of Althar's was given. */
 const TEMPORARY = /(<run>\/tmp\/[\w.-]*-)[A-Za-z0-9]{6}\b/g
-const PORT = /\b(127\.0\.0\.1|localhost):\d+/g
+const PORT = /\b(127\.0\.0\.1|localhost|althar\.local):\d+/g
 
 /**
  * Whether a field says where something is in the workspace's order of changes: a cursor, the places its logs stand at, an
@@ -114,9 +114,20 @@ const LOAD = new Set(['cpu', 'memory', 'memoryUsed', 'swap', 'althar', 'history'
  */
 export const isApart = (field: string, value: unknown, of: object) =>
   isOrder(field, value) ||
+  isUnguessable(field, of) ||
+  // A challenge's digest of its payload, which is beside it and compared: it may hold an id made in another order.
+  (field === 'payloadDigest' && 'facts' in of) ||
   field === 'disk' ||
   (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
   (field === 'worked' && Number(value) % 60_000 !== 0)
+
+/**
+ * What a pairing code made is random in: a bearer, its link and its hash. What it says is compared as a device reads it (devices.ts).
+ */
+const CODE = new Set(['code', 'link', 'tokenHash'])
+/** What of an answer nobody could guess, a key made as the run began or a challenge's: only that it is there is compared. */
+const isUnguessable = (field: string, of: object) =>
+  (CODE.has(field) && 'tokenHash' in of && 'link' in of) || (field === 'nonce' && 'expiresAt' in of)
 
 type Fields = (value: object) => ReadonlyArray<[string, unknown]>
 
