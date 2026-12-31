@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 import type { ByHand } from '../src/process/home'
-import { folders, started } from './pushes'
+import { folders, instructed, started } from './pushes'
 import { goesBy, type Step } from './turns'
 
 type Input = Readonly<Record<string, unknown>>
@@ -166,6 +166,30 @@ export const reviewsOfOthers: ReadonlyArray<Scenario> = [
       said('And the rest'),
       goesBy,
       board,
+    ],
+  },
+  {
+    name: 'a review put away and its copy of the pull request removed: opened again, it comes back at the head its lead read',
+    seed: 'fresh',
+    folders: instructed,
+    turns: { coordinator: [[asks(1), { say: 'Planned.' }]], lead: [reviews({ verdict: 'approve', comments: [] })] },
+    steps: [
+      connects,
+      ...opened,
+      ...theirs(1, 'Send back'),
+      said('Review it'),
+      goesBy,
+      ...starts,
+      ...looked(),
+      { call: 'AbandonTask', with: { taskId: '$board.tasks.0.taskId' }, during: true },
+      goesBy,
+      { byHand: [{ erase: '$worktrees/api/review-1-send-back/api' }] },
+      // Pushed to since: the copy is of what was read.
+      { byHand: changes(1, 'Send back, twice') },
+      toMain,
+      { call: 'ReopenTask', with: { taskId: '$board.tasks.0.taskId' } },
+      goesBy,
+      ...looked(),
     ],
   },
   {

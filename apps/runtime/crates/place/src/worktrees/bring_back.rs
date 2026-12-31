@@ -27,6 +27,7 @@ use super::first_write::make_scratch;
 use super::on_disk;
 use super::restored::{restore_detached_worktree, restore_worktree};
 use super::room::Room;
+use crate::reviewing::{copy_reviewed, review_in};
 
 /// Where a removed folder's last commit is kept, by its folder: what its changes are read from while it is gone, and what it
 /// comes back from.
@@ -69,6 +70,8 @@ struct Removed {
     project_id: String,
     path: PathBuf,
     writes: bool,
+    /// Whose pull request a copy to read is of, by its link, where the record says.
+    reviewing: Option<String>,
     branch: Option<String>,
     branched: bool,
     base_commit: Option<String>,
@@ -99,7 +102,8 @@ fn removed(
         "SELECT w.id, w.state = 'cleaned' AS cleaned, w.project_id, w.path, w.access = 'write' AS writes, w.branch, w.branched_at IS NOT NULL AS branched,
         w.base_commit, l.path AS repository, w.made_by IS NOT NULL AS made_elsewhere, p.slug AS project_slug, k.slug AS task_slug, b.slug AS binding_slug,
         (w.state = 'ready' AND w.cleaned_at IS NULL AND w.made_by IS NULL AND w.branched_at IS NULL
-          AND EXISTS (SELECT 1 FROM brought_in i WHERE i.task_id = w.task_id AND i.kind = 'conversation')) AS unmade
+          AND EXISTS (SELECT 1 FROM brought_in i WHERE i.task_id = w.task_id AND i.kind = 'conversation')) AS unmade,
+        w.reviewing
       FROM folders w
       JOIN tasks k ON k.id = w.task_id
       JOIN projects p ON p.id = w.project_id
@@ -117,6 +121,7 @@ fn removed(
                 project_id: row.get(2)?,
                 path: row.get::<_, String>(3)?.into(),
                 writes: row.get(4)?,
+                reviewing: row.get("reviewing")?,
                 branch: row.get(5)?,
                 branched: row.get(6)?,
                 base_commit: row.get(7)?,
@@ -224,7 +229,7 @@ impl Folders {
         }
         let said = all.iter().any(|one| !one.of.unmade);
         for one in all {
-            self.put_back(&one).await?;
+            self.put_back(task_id, &one).await?;
             let actor_id = actor_id.to_owned();
             let write = move |writing: &Writing<'_>| record(writing, &one, &actor_id);
             self.ledger.write(None, write).await?;
@@ -253,7 +258,7 @@ impl Folders {
     }
 
     /// Has git put one back, where it isn't there already.
-    async fn put_back(&self, coming: &Coming) -> Result<(), ActError> {
+    async fn put_back(&self, task_id: &str, coming: &Coming) -> Result<(), ActError> {
         let one = &coming.of;
         let path = one.path.clone();
         if on_disk(move || path.exists()).await != Some(false) {
@@ -265,8 +270,16 @@ impl Folders {
             };
         }
         if !one.writes {
-            // A review's copy of the pull request, fetched from its host again (connections/codeHosts/reviewing.ts).
-            return Err(ActError::owed("a pull request’s copy brought back"));
+            // A review's copy of the pull request, at the head its lead read: fetched already, and kept in the repository.
+            let (task, url) = (task_id.to_owned(), one.reviewing.clone());
+            let read = move |connection: &Connection| review_in(connection, &task, url.as_deref());
+            let review = self.reads.run(Lane::Interactive, read).await?;
+            let review = review
+                .ok_or_else(|| refused(TaskRefusal::BranchGone))?
+                .reviewed;
+            let commits = (review.head.as_str(), review.base_commit.as_str());
+            return copy_reviewed((&self.git, &self.room), &one.repository, &one.path, commits)
+                .await;
         }
         // Removed by Althar, or detached in a folder another tool made and has since removed: its last commit was kept.
         let kept = if one.cleaned || one.made_elsewhere {
@@ -303,14 +316,20 @@ impl Folders {
 }
 
 /// Records one put back. It is set up again, as a new one is: until it is, its task is said to be bringing its folder back,
-/// and nothing removes it again. One deleted by hand is marked gone as of now, as one removed is, for both.
+/// and nothing removes it again. One deleted by hand is marked gone as of now, as one removed is, for both. A review's copy has
+/// nothing to set up.
 fn record(writing: &Writing<'_>, coming: &Coming, actor_id: &str) -> Result<(), ActError> {
     let one = &coming.of;
     let path = one.path.to_string_lossy().into_owned();
     let from = coming.from.as_deref().map(Path::to_string_lossy);
-    let mut set = set!("folders"; "state" => "ready".to_owned(), "setup" => None::<String>);
-    if !(one.cleaned || one.unmade) {
-        set = set.with("cleaned_at", writing.timestamp()?);
+    let mut set = set!("folders"; "state" => "ready".to_owned());
+    if !one.writes {
+        set = set.with("cleaned_at", None::<String>);
+    } else {
+        set = set.with("setup", None::<String>);
+        if !(one.cleaned || one.unmade) {
+            set = set.with("cleaned_at", writing.timestamp()?);
+        }
     }
     if from.is_some() {
         set = set

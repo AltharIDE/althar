@@ -130,14 +130,6 @@
     },
     {
       "of": [
-        "ReopenTask"
-      ],
-      "part": "a pull request’s copy brought back",
-      "waits": "The reviews of other people's pull requests",
-      "what": "A review whose copy of the pull request was removed."
-    },
-    {
-      "of": [
         "SetTaskResolveConflicts"
       ],
       "part": "a lead resolving what conflicts now",

@@ -13,6 +13,7 @@ use althar_record::states::links::seen;
 use althar_record::states::tasks::new_task;
 use althar_record::{Envelope, Fact, WriteError, Writing, fields, set};
 use althar_rt_place::projects::names::{free_slug, slugify};
+use althar_rt_place::reviewing::copy_reviewed;
 use althar_rt_place::settings::switches;
 use althar_rt_store::cards::post_card;
 use althar_rt_store::items::{At, add_item};
@@ -532,17 +533,8 @@ impl Inner {
         path: &Path,
         fetched: &Fetched,
     ) -> Result<(), ActError> {
-        let room = self.room.for_folder(&self.git, path, here, &fetched.head);
-        room.await.map_err(ActError::Refused)?;
-        let refs = [
-            ("refs/althar/review/head", fetched.head.as_str()),
-            ("refs/althar/review/base", fetched.base_commit.as_str()),
-        ];
-        let copied = self
-            .git
-            .add_read_copy(here, path, &fetched.head, &refs)
-            .await;
-        copied.map_err(|failed| ActError::Read(failed.into()))
+        let commits = (fetched.head.as_str(), fetched.base_commit.as_str());
+        copy_reviewed((&self.git, &self.room), here, path, commits).await
     }
 }
 

@@ -8,6 +8,11 @@ export const folders = {
   // What the harness's GitHub keeps of it: where a push there goes.
   kestrel: { git: 'started' },
 } as const
+/** The same, with the repository's own instructions for its reviewers. */
+export const instructed = {
+  ...folders,
+  api: { ...folders.api, files: { ...folders.api.files, 'REVIEW.md': 'Every migration needs a down step.\n' } },
+} as const
 export const at = '2026-12-01T09:00:00.000Z'
 const worktree = '$worktrees/api/retry-checkout/api'
 

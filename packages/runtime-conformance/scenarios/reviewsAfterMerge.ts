@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, onHost, reports } from './finishing'
-import { commits, folders } from './pushes'
+import { commits, folders, instructed } from './pushes'
 import { finds, half, lead, passes, reviewer } from './reviewing'
 import { APART } from './reviewsCut'
 import { compared as shipped } from './shipping'
@@ -81,7 +81,7 @@ export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
   {
     name: 'a task whose work is read once it merged, and passes',
     seed: 'opened',
-    folders,
+    folders: instructed,
     compared,
     turns: { lead: [works], reviewer: [passes('Each amount is rounded as it says.')] },
     steps: [...opened, ...looked, merges, ...goesOn(8), ...looked, says('none', { refused: true })],
