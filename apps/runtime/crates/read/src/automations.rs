@@ -22,6 +22,7 @@ use crate::{Reading, feed};
 pub use words::in_line;
 
 /// An automation as it is now, by the definition it has.
+#[derive(Clone)]
 pub struct Automation {
     pub id: String,
     pub project_id: String,
@@ -31,6 +32,8 @@ pub struct Automation {
     /// Which of its definitions it has, by number.
     pub revision: i64,
     pub posts_reviews: bool,
+    /// Since when it has been on as it is: only what comes after runs it.
+    pub since: Option<String>,
     pub name: String,
     prompt: String,
     parts: String,
@@ -62,6 +65,18 @@ impl Automation {
         first(connection, &sql, [automation_id], Self::read)
     }
 
+    /// Those on, on this computer, of projects still there, the oldest first.
+    pub fn on_device(connection: &Connection, device_id: &str) -> Result<Vec<Self>, ReadError> {
+        let sql = format!(
+            "SELECT {COLUMNS}
+            FROM automations a JOIN automation_definitions d ON d.automation_id = a.id AND d.number = a.definition
+            JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL
+            WHERE a.state = 'on' AND a.device_id = ?1
+            ORDER BY a.created_at, a.rowid"
+        );
+        rows(connection, &sql, [device_id], Self::read)
+    }
+
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
@@ -71,6 +86,7 @@ impl Automation {
             pause_reason: row.get(5)?,
             revision: row.get(6)?,
             posts_reviews: row.get::<_, i64>(7)? == 1,
+            since: row.get(8)?,
             name: row.get(9)?,
             prompt: row.get(10)?,
             parts: row.get(11)?,

@@ -665,7 +665,7 @@
         "apps/runtime/crates/rules/tests/vectors/automationWords.json",
         "apps/runtime/crates/workflow/tests/vectors/automations.json"
       ],
-      "owed": "What the rules decide, which change waits for the person and how a definition is kept are held: a run's title, its brief and its signature come with automations' runs (R4)."
+      "owed": "What the rules decide, which change waits for the person and how a definition is kept are held: a run's signature comes with what an automation posts (R4)."
     },
     "packages/persistence-sqlite/tests/writes/canonicalJson.test.ts": {
       "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
@@ -2323,12 +2323,15 @@
     },
     "packages/runtime/tests/workflow/tasks/automationVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/automations.rs"],
-      "vectors": ["apps/runtime/crates/workflow/tests/vectors/automations.json"]
+      "vectors": [
+        "apps/runtime/crates/workflow/tests/vectors/automations.json",
+        "apps/runtime/crates/workflow/tests/vectors/automationRuns.json"
+      ]
     },
     "packages/runtime/tests/workflow/tasks/automations.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/automations.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/automations.ts"],
-      "owed": "Automations made, proposed, changed, undone, turned on as the person saw them, paused and deleted are held, and their cards: what starts one, and its runs, come next (R4)."
+      "rust": ["apps/runtime/crates/workflow/tests/automations.rs", "apps/runtime/crates/runtime/tests/automations.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/automations.ts", "packages/runtime-conformance/scenarios/automationRuns.ts"],
+      "owed": "The reviews an automation starts, and what runs one as something happens (R4)."
     },
     "packages/runtime/tests/workflow/runs/strandedVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/stranded.rs"],

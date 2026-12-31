@@ -12,7 +12,8 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
 use super::cards::{self, Asks, Shows};
-use super::{Definition, becomes, is_approved, load, refused, unseen};
+use super::running::misses_what_came;
+use super::{becomes, defined, is_approved, load, unseen};
 
 /// Moves one to where it stands now.
 fn stand(
@@ -69,12 +70,33 @@ pub fn pause(writing: &Writing<'_>, actor_id: &str, automation_id: &str) -> Resu
     if !matches!(row.state.as_str(), "on" | "paused") {
         return Ok(());
     }
+    misses_what_came(writing, &row)?;
     let paused = set!("automations";
         "state" => "paused".to_owned(),
         "paused_by" => "person".to_owned(),
         "pause_reason" => None::<String>,
     );
     stand(writing, actor_id, &row, paused, "automation.paused")
+}
+
+/// Pauses one that is on by itself, saying why: the person turns it on again.
+pub(super) fn pause_itself(
+    writing: &Writing<'_>,
+    system_id: &str,
+    automation_id: &str,
+    why: &str,
+) -> Result<(), ActError> {
+    let row = load(writing, automation_id)?;
+    if row.state != "on" {
+        return Ok(());
+    }
+    misses_what_came(writing, &row)?;
+    let paused = set!("automations";
+        "state" => "paused".to_owned(),
+        "paused_by" => "itself".to_owned(),
+        "pause_reason" => why.to_owned(),
+    );
+    stand(writing, system_id, &row, paused, "automation.paused_itself")
 }
 
 /// Deletes one: its tasks and its history stay.
@@ -123,12 +145,25 @@ pub fn set_all_paused(writing: &Writing<'_>, paused: bool) -> Result<(), ActErro
     Ok(())
 }
 
-/// Asks the person on a card to turn on again one that is paused, as they approved it: the card says only its name and when it
-/// runs, so what they haven't said yes to waits on a card that shows it whole.
-pub fn ask_to_resume(writing: &Writing<'_>, at: &At, automation_id: &str) -> Result<(), ActError> {
+/// What an agent asks the person to do of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// Turn on again one that is paused.
+    Resume,
+    /// Run it once now.
+    Run,
+}
+
+/// Asks the person on a card, of one as they approved it: the card says only its name and when it runs, so what they haven't
+/// said yes to waits on a card that shows it whole.
+pub fn ask(
+    writing: &Writing<'_>,
+    at: &At,
+    automation_id: &str,
+    asked: Asked,
+) -> Result<(), ActError> {
     let row = load(writing, automation_id)?;
-    let definition = Definition::of(&row.defined()?)
-        .ok_or_else(|| refused(format!("“{}” can't be read; make it again.", row.name)))?;
+    let definition = defined(&row)?;
     let approved = writing.read(|connection| {
         is_approved(connection, &row.id, row.revision).map_err(ActError::from)
     })?;
@@ -136,7 +171,10 @@ pub fn ask_to_resume(writing: &Writing<'_>, at: &At, automation_id: &str) -> Res
         return Err(unseen(&row.name));
     }
     let shows = Shows {
-        asks: Some("resume"),
+        asks: Some(match asked {
+            Asked::Resume => "resume",
+            Asked::Run => "run",
+        }),
         ..Shows::default()
     };
     cards::add(writing, at, &row.id, (&definition, row.revision), &shows)

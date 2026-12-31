@@ -2,6 +2,8 @@
 //! order, and no other (`AutomationDefinition`, packages/contracts/src/automations; `partsOf`, packages/runtime/src/
 //! workspace/tasks/automated.ts).
 
+use althar_kit::time::TimedSchedule;
+use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_read::automations::{definition, in_line};
 use serde_json::Value;
@@ -19,6 +21,9 @@ const PULL_REQUEST_EVENTS: [&str; 11] = [
     "pullRequestMerged",
     "pullRequestClosed",
 ];
+
+/// How long a run may work, where its automation can't be read.
+pub(super) const MINUTES: f64 = 45.0;
 
 /// What each part of a definition is, in a sentence that says it changed (`PARTS`).
 const PARTS: [(&str, &str); 9] = [
@@ -99,8 +104,69 @@ impl Definition {
     }
 
     /// Whether it runs at a time, rather than as something happens.
-    fn is_timed(&self) -> bool {
+    pub(super) fn is_timed(&self) -> bool {
         matches!(self.every(), "week" | "hour")
+    }
+
+    /// Its times, where it runs at one.
+    pub(super) fn timed(&self) -> Option<TimedSchedule> {
+        let schedule = self.0.get("schedule").filter(|_| self.is_timed())?;
+        serde_json::from_str(&schedule.text()).ok()
+    }
+
+    fn work(&self) -> Option<&Json> {
+        self.0.get("work")
+    }
+
+    /// Whether each run is a task from its prompt, rather than reviews of pull requests.
+    pub(super) fn is_task(&self) -> bool {
+        self.work().and_then(|work| work.text_of("kind")) == Some("task")
+    }
+
+    /// Who does each run's work.
+    pub(super) fn lead(&self) -> Step {
+        Step::of(self.0.get("lead").unwrap_or(&Json::Null))
+    }
+
+    /// Who reviews it; none where nobody does.
+    pub(super) fn review(&self) -> Option<Step> {
+        let review = self.work()?.get("review")?;
+        (*review != Json::Null).then(|| Step::of(review))
+    }
+
+    /// What each run ends in: none where nothing of it leaves this computer.
+    pub(super) fn end(&self) -> Option<&str> {
+        self.work()?.text_of("end")
+    }
+
+    pub(super) fn allows_everything(&self) -> bool {
+        self.0.get("allowEverything") == Some(&Json::Bool(true))
+    }
+
+    /// Whether a time it missed, as the computer slept, is let go rather than run once it can.
+    pub(super) fn skips_late(&self) -> bool {
+        self.0.text_of("late") == Some("skip")
+    }
+
+    /// How long a run may work.
+    pub(super) fn minutes(&self) -> f64 {
+        match self.0.get("minutes") {
+            Some(Json::Number(minutes)) => *minutes,
+            _ => MINUTES,
+        }
+    }
+
+    /// The same with others at its work, as a run goes to another plan.
+    pub(super) fn on(&self, lead: &Step, review: Option<&Step>) -> Self {
+        let mut one = self.0.clone();
+        if let Some(kept) = one.get_mut("lead") {
+            *kept = lead.json();
+        }
+        let reviews = one.get_mut("work").and_then(|work| work.get_mut("review"));
+        if let (Some(kept), Some(review)) = (reviews, review) {
+            *kept = review.json();
+        }
+        Self(one)
     }
 
     /// Whether a run of it can be a review, where it is to be one: a time finds pull requests, and an event gives it one only
@@ -172,7 +238,34 @@ fn schedule(given: &Value) -> Json {
     Json::Fields(fields)
 }
 
-/// Who does a run's work.
+/// Who does a run's work, or reviews it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Step {
+    pub(super) agent_id: String,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+}
+
+impl Step {
+    fn of(kept: &Json) -> Self {
+        let said = |name| kept.text_of(name).map(str::to_owned);
+        Self {
+            agent_id: said("agentId").unwrap_or_default(),
+            model: said("model"),
+            effort: said("effort"),
+        }
+    }
+
+    fn json(&self) -> Json {
+        fields! {
+            "agentId" => self.agent_id.as_str(),
+            "model" => self.model.clone(),
+            "effort" => self.effort.clone(),
+        }
+    }
+}
+
+/// Who does a run's work, as a definition keeps it.
 fn step(given: &Value) -> Json {
     Json::Fields(picked(given, &["agentId", "model", "effort"]))
 }

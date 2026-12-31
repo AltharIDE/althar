@@ -3,16 +3,17 @@ import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 import { Option, Schema } from 'effect'
 
-import { widens } from '../../../src/workflow/tasks/automations'
+import { briefOf, titleOf, widens } from '../../../src/workflow/tasks/automations'
 import { partsOf } from '../../../src/workspace/tasks/automated'
 
 /*
  * What an automation is, for the Rust to read, keep and compare as the TypeScript does
  * (apps/runtime/crates/workflow/tests/automations.rs): which definitions its schema takes, how each is kept and when it
- * says it runs, and which change of one waits for the person to turn it on again.
+ * says it runs, which change of one waits for the person to turn it on again, and what a run's task is called and its lead told.
  */
 
 const FILE = new URL('../../../../../apps/runtime/crates/workflow/tests/vectors/automations.json', import.meta.url)
+const RUNS = new URL('../../../../../apps/runtime/crates/workflow/tests/vectors/automationRuns.json', import.meta.url)
 
 const decoded = Schema.decodeUnknownOption(AutomationDefinition)
 
@@ -114,4 +115,36 @@ describe('the vectors the Rust reads', () => {
     })
   for (const [name, schedule] of Object.entries(SCHEDULES)) held(name, { schedule })
   for (const [name, change] of Object.entries(CHANGES)) held(name, change)
+})
+
+describe('the vectors of its runs the Rust reads', () => {
+  const { vector, kept } = vectors(RUNS)
+  afterAll(kept)
+
+  const held = (name: string, more: object, due: string, zone: string, lateBy = 0) =>
+    it(name, () => {
+      const given = { ...NIGHTLY, ...more }
+      const definition = Option.getOrThrow(decoded(given))
+      const [from, at] = [Date.parse(due), Date.parse(due) + lateBy]
+      vector(
+        name,
+        { given, due: from, at, zone },
+        { title: titleOf(definition.name, from, zone), brief: briefOf(definition, from, at, zone) },
+      )
+    })
+  const long = 'Every Friday, write the release notes from what merged this week'
+  held('a night’s, on time', {}, '2026-10-21T01:00:00Z', 'Europe/London')
+  held('five minutes late, which is on time', {}, '2026-10-21T01:00:00Z', 'Europe/London', 5 * 60_000)
+  held('seven hours late', {}, '2026-10-21T01:00:00Z', 'Europe/London', 7 * 3_600_000)
+  held('late over midnight, on the last of September', {}, '2026-09-30T22:58:00Z', 'Europe/London', 10 * 60_000)
+  held('late as the clocks go forward', {}, '2026-03-29T00:55:00Z', 'Europe/London', 10 * 60_000)
+  held('late as the clocks go back', {}, '2026-10-25T00:55:00Z', 'Europe/London', 10 * 60_000)
+  held('the last of February, where it is tomorrow already', {}, '2024-02-29T20:00:00Z', 'Asia/Tokyo')
+  held('the last day of a year', {}, '2025-12-31T09:00:00Z', 'UTC')
+  held('asking first', { allowEverything: false, prompt: '  Look around.\n' }, '2026-06-02T09:07:00Z', 'America/New_York')
+  held('a name cut at a word', { name: long.slice(0, 60) }, '2026-10-23T15:00:00Z', 'UTC')
+  held('a name of one long word', { name: 'x'.repeat(60) }, '2026-10-23T15:00:00Z', 'UTC')
+  held('a name cut inside a pair', { name: `${'x'.repeat(50)}😀😀😀` }, '2026-10-03T15:00:00Z', 'UTC')
+  held('a name that just fits', { name: 'x'.repeat(52) }, '2026-10-23T15:00:00Z', 'UTC')
+  held('each hour', { schedule: { every: 'hour', minute: 5 } }, '2026-05-01T00:05:00Z', 'UTC')
 })

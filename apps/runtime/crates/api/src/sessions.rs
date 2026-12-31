@@ -260,14 +260,14 @@ pub async fn answer(asked: Commanded<AnswerPayload>) -> Answered<()> {
 /// What a question is on: whose thread, the automation it asks for, and whether it still waits.
 struct AskedOn {
     coordinators: bool,
-    automation: bool,
+    automation: Option<String>,
     open: bool,
 }
 
 async fn asked_on(services: &Services, attention_id: &str) -> Result<Option<AskedOn>, ReadError> {
     let id = attention_id.to_owned();
     let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId') IS NOT NULL, q.state = 'open'
+        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId'), q.state = 'open'
             FROM attention_requests q LEFT JOIN threads t ON t.id = q.thread_id WHERE q.id = ?1";
         first(connection, on, [&id], |row| {
             Ok(AskedOn {
@@ -298,7 +298,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     }
     // Althar asked, not the coordinator: "run it" runs the automation, which takes the question back; any other answer closes
     // it. A call already closed starts nothing.
-    if on.automation {
+    if let Some(automation_id) = &on.automation {
         if !on.open {
             return Ok(());
         }
@@ -306,7 +306,8 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
             next.values.iter().any(|value| value == "run")
         };
         if given.answers.get("next").is_some_and(runs) {
-            return Err(asked.failed()(ActError::owed("running an automation")));
+            let running = Box::pin(services.automations.run_as_approved(automation_id));
+            return running.await.map_err(asked.failed());
         }
     }
     let answers = serde_json::to_string(&given.answers).unwrap_or_default();
@@ -332,7 +333,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     let Question::ToTell(mut tell) = answered else {
         return Ok(());
     };
-    if on.automation {
+    if on.automation.is_some() {
         return Ok(());
     }
     // The coordinator that asked has gone: the answer is told to the one on its thread next.

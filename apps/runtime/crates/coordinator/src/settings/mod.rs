@@ -36,6 +36,7 @@ use althar_rt_place::projects::setting::SettingStep;
 use althar_rt_read::Queries;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::{ActError, Instance, Lane, ReadError};
+use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
@@ -66,6 +67,7 @@ pub struct Parts {
     pub sessions: Sessions,
     pub busy: Busy,
     pub cleanup: Cleanup,
+    pub automations: Automations,
 }
 
 /// The settings, as agents have them. Cloning it shares it.
@@ -608,6 +610,9 @@ impl Settings {
         }
         if after.folders {
             parts.cleanup.sweep_now();
+        }
+        if after.automations {
+            parts.automations.changed();
         }
     }
 }

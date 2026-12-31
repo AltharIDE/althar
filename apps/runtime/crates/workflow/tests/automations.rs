@@ -7,11 +7,13 @@ mod support;
 
 use std::time::Duration;
 
+use althar_kit::time::Zone;
 use althar_record::Writing;
 use althar_record::json::Json;
 use althar_rt_store::items::At;
 use althar_rt_store::{ActError, ReadError};
-use althar_rt_workflow::automations::{self, By, Definition, Seen};
+use althar_rt_workflow::automations::running::{brief_of, title_of};
+use althar_rt_workflow::automations::{self, Asked, By, Definition, Seen};
 use serde_json::{Value, json};
 
 use support::home::{Home, PERSON, PROJECT, THREAD};
@@ -47,6 +49,28 @@ fn a_definition_is_read_kept_said_and_compared_as_the_typescript_does() {
             output.pretty(),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_run_is_called_and_its_lead_told_as_the_typescript_says_it() {
+    for Vector {
+        name,
+        input,
+        output,
+    } in vectors("automationRuns.json")
+    {
+        let given = definition(input.get("given").unwrap()).unwrap();
+        let at = |name: &str| match input.get(name) {
+            Some(Json::Number(at)) => *at as i64,
+            _ => panic!("no {name}"),
+        };
+        let zone = Zone::named(input.text_of("zone").unwrap());
+        let run = althar_record::fields! {
+            "title" => title_of(given.name(), at("due"), &zone),
+            "brief" => brief_of(&given, at("due"), at("at"), &zone),
+        };
+        assert_eq!(run.pretty(), output.pretty(), "{name}");
     }
 }
 
@@ -152,7 +176,7 @@ async fn edited(home: &Home, id: &str, more: Value) {
 async fn asks_to_resume(home: &Home, id: &str) -> Result<(), ActError> {
     let id = id.to_owned();
     writes(home, move |writing| {
-        automations::ask_to_resume(writing, &At::of(PROJECT, THREAD), &id)
+        automations::ask(writing, &At::of(PROJECT, THREAD), &id, Asked::Resume)
     })
     .await
 }
