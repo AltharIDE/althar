@@ -7,12 +7,13 @@
 mod again;
 mod ending;
 mod marks;
-mod parameters;
+pub(crate) mod parameters;
 pub mod pressing;
 mod queue;
 mod records;
 pub mod recovery;
 mod rerouting;
+pub(crate) mod skipping;
 mod standing;
 mod stops;
 mod unread;

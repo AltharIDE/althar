@@ -17,6 +17,7 @@ mod placing;
 mod proposing;
 mod record;
 mod starting;
+pub mod team_words;
 mod theirs;
 pub mod up_next;
 
@@ -240,15 +241,20 @@ impl Inner {
     fn may_lead(&self, agent_id: &str) -> Result<(), ActError> {
         match self.limits.base().agents.find(agent_id) {
             Some(_) => Ok(()),
-            None => Err(ErrorCode::ReviewRefused {
-                why: ReviewRefusedWhy::NoAgent,
-                name: None,
-                state: None,
-                path: None,
-                repositories: None,
-                said: None,
-            }
-            .into()),
+            None => Err(no_agent()),
         }
     }
+}
+
+/// A review given to an agent Althar doesn't have.
+pub(crate) fn no_agent() -> ActError {
+    ErrorCode::ReviewRefused {
+        why: ReviewRefusedWhy::NoAgent,
+        name: None,
+        state: None,
+        path: None,
+        repositories: None,
+        said: None,
+    }
+    .into()
 }

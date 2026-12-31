@@ -20,6 +20,7 @@ use super::{Core, locked};
 use crate::goals::runnable_goal;
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::{StandIn, StandsInWhy, stand_in_of, when_back};
+use crate::team_lead::HeldLead;
 
 /// A lead picked for a thread: what it doesn't name stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -94,6 +95,11 @@ impl Sessions {
         changing.join().await.done().unwrap_or(Ok(None))
     }
 
+    /// The session on a thread, with who is to lead it next, for who leads its task ([`crate::team_lead::team_leads_of`]).
+    pub fn held_lead(&self, thread_id: &str) -> Option<HeldLead> {
+        self.0.held_lead(thread_id)
+    }
+
     /// Has the lead a session stands in for take its thread back from its next turn: whether it does.
     pub async fn give_back(&self, thread_id: &str, session_id: &str) -> Result<bool, ActError> {
         self.0.give_back(thread_id, session_id).await
@@ -131,6 +137,15 @@ impl Sessions {
 }
 
 impl Core {
+    pub(super) fn held_lead(&self, thread_id: &str) -> Option<HeldLead> {
+        let running = self.on(thread_id)?;
+        let next_lead = running.now().moves.next_lead.clone();
+        Some(HeldLead {
+            session_id: running.session_id.clone(),
+            next_lead,
+        })
+    }
+
     /// Whether a session holds its thread.
     pub(super) fn is_on(&self, running: &Arc<Running>) -> bool {
         (self.on(running.thread_id())).is_some_and(|on| Arc::ptr_eq(&on, running))

@@ -42,6 +42,7 @@ mod starting;
 mod stuck;
 mod task_folders;
 mod tasks;
+mod teams;
 mod terminals;
 mod threads;
 mod tool_words;

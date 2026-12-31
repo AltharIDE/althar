@@ -2,8 +2,8 @@
 //! packages/runtime/src/coordinator/coordinator.ts): renamed for what it does now, reviewed by the model named or by none, and
 //! ending in a pull request, a draft or one ready for review.
 //!
-//! One that isn't a quick task any more, planned or with a pull request, takes its review and its ending where it stands, which
-//! is refused, as owed, until a task's team and its shape can be changed.
+//! One that isn't a quick task any more, a prototype, a change made one before or one with a pull request, takes its review and
+//! its ending where it stands ([`super::in_place`]).
 
 use althar_domain::{AggregateType, kinds};
 use althar_kit::js;
@@ -31,11 +31,11 @@ const REVIEWER: &str = "make_it_a_change's review";
 
 /// A task its lead may make a change.
 #[derive(Clone)]
-struct Task {
-    id: String,
-    title: String,
-    project: String,
-    thread: String,
+pub(super) struct Task {
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    pub thread: String,
 }
 
 /// A task as its lead asks to make it a change.
@@ -43,7 +43,7 @@ enum Asking {
     /// A quick task still: its plan stays on this computer, and it has no pull request.
     Quick(Task),
     /// Planned, made a change before, or with a pull request.
-    Planned,
+    Planned(Task),
     /// It can't be one: why, in words.
     Never(&'static str),
 }
@@ -73,27 +73,31 @@ fn asking(connection: &Connection, task_id: &str) -> Result<Asking, ReadError> {
         Some((_, (false, true))) => Asking::Never(
             "This task reviews someone else’s pull request: it has no work of its own to make a change of. To fix what it found here, add_part takes a worktree for it.",
         ),
-        Some(_) => Asking::Planned,
+        Some((task, _)) => Asking::Planned(task),
     })
 }
 
 /// What the change is, as its lead said it and as its project allows.
-struct Change {
-    title: String,
-    review: Option<Step>,
+pub(super) struct Change {
+    pub title: String,
+    pub review: Option<Step>,
     /// How it ends; nothing for its branch here, where its repository is on no host Althar knows.
-    end: Option<String>,
+    pub end: Option<String>,
     /// Its reviewer's model, as people know it.
-    named: Option<String>,
+    pub named: Option<String>,
 }
 
 impl Change {
-    /// Its line in the task's thread: Althar's own housekeeping, kept with the lead's work.
-    fn line(&self) -> String {
-        let who = match &self.named {
+    pub fn who(&self) -> String {
+        match &self.named {
             None => "with no review".to_owned(),
             Some(named) => format!("reviewed by {named}"),
-        };
+        }
+    }
+
+    /// Its line in the task's thread: Althar's own housekeeping, kept with the lead's work.
+    fn line(&self) -> String {
+        let who = self.who();
         let ends = match self.end.as_deref() {
             None => "it ends on its branch".to_owned(),
             Some("ready") => "it opens a pull request ready for review when it’s done".to_owned(),
@@ -150,7 +154,7 @@ fn made(
     // Read again where it is written: made a change meanwhile, it isn't made twice.
     match read_now(writing, &task.id)? {
         Asking::Quick(_) => {}
-        Asking::Planned => {
+        Asking::Planned(_) => {
             let meanwhile =
                 "This task was made a change meanwhile: call make_it_a_change again.".to_owned();
             return Err(NotStarted::Refused(meanwhile));
@@ -203,13 +207,8 @@ fn made(
 }
 
 impl Planner {
-    /// What its lead asks for, its title one it can have, its reviewer one that can be used, and its ending where it is hosted.
-    async fn asked_for(
-        &self,
-        access: &Access,
-        given: &Json,
-        task: &Task,
-    ) -> Result<Change, Failure> {
+    /// The title a change is given: what it does, in a few words.
+    pub(super) fn titled(&self, given: &Json) -> Result<String, Failure> {
         let title = js::trim(text(given, "title").unwrap_or_default()).to_owned();
         if title.is_empty() {
             return Err(Failure::Refused(
@@ -222,6 +221,17 @@ impl Planner {
                 js::length(&title)
             )));
         }
+        Ok(title)
+    }
+
+    /// What its lead asks for, its title one it can have, its reviewer one that can be used, and its ending where it is hosted.
+    pub(super) async fn asked_for(
+        &self,
+        access: &Access,
+        given: &Json,
+        task: &Task,
+    ) -> Result<Change, Failure> {
+        let title = self.titled(given)?;
         let review = match given.field("review") {
             None | Some(Json::Null) => None,
             Some(review) => {
@@ -266,11 +276,7 @@ impl Planner {
         let id = access.task_id.clone().unwrap_or_default();
         let task = match self.read(move |connection| asking(connection, &id)).await? {
             Asking::Quick(task) => task,
-            Asking::Planned => {
-                return Err(self.failed(ActError::owed(
-                    "a planned task given its review and its ending where it stands",
-                )));
-            }
+            Asking::Planned(task) => return self.changes_in_place(&access, &given, &task).await,
             Asking::Never(why) => return Err(Failure::Refused(why.to_owned())),
         };
         let asked = self.asked_for(&access, &given, &task).await?;
