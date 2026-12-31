@@ -2,14 +2,18 @@
 //! `main/diagnostics/logs.ts` logs them): the engine says how long each took (`Window::on_took`), what took long is kept
 //! by the window's model (`Frames`), and a few go to the log at a time. A press is said with its event and the role of what
 //! it was on, never a name, which a person may have written.
+//!
+//! And how evenly it scrolled and moved, a line a minute for each screen it did on (`Evenness`): what a person's own display
+//! made of it, which no measure of ours sees.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use althar_shell::diagnostics::logs::{Field, MainLog};
+use althar_window::shared::window::evenness::{self, Even, Evenness, Kind, SAID_EVERY};
 use althar_window::shared::window::frames::{Entry, EntryType, Frames, SlowFrames, SlowKind};
-use gpui_kit::{App, Took, Window};
+use gpui_kit::{App, Pixels, Point, Showed, Took, Window};
 
 /// What the engine said took long, as the model reads it.
 fn entry_of(took: Took) -> Entry {
@@ -66,15 +70,73 @@ fn logged(log: &MainLog, window: u64, said: &SlowFrames) {
     }
 }
 
-/// Says in main.log what takes long in this window from now on.
+/// How evenly the window moved, a line each.
+fn moved(log: &MainLog, window: u64, said: &[Even]) {
+    for even in said {
+        let kind = match even.kind {
+            Kind::Scroll => "scroll",
+            Kind::Motion => "motion",
+        };
+        let mut fields: Vec<(&str, Field)> =
+            vec![("screen", even.screen.into()), ("kind", kind.into())];
+        if let Some(hz) = even.hz {
+            fields.push(("hz", hz.into()));
+        }
+        let [half, most, longest] = even.ms;
+        fields.extend([
+            ("times", even.times.into()),
+            ("frames", even.frames.into()),
+            ("missed", even.missed.into()),
+            ("ms_p50", half.into()),
+            ("ms_p95", most.into()),
+            ("ms_max", longest.into()),
+            ("window_id", window.into()),
+        ]);
+        log.info("How evenly the window moved", &fields);
+    }
+}
+
+/// What the engine said of a frame, as the model reads it: `scrolled`, how far all that scrolls had gone in the one before.
+fn frame_of(showed: &Showed, scrolled: Point<Pixels>) -> evenness::Frame {
+    evenness::Frame {
+        began: showed.began,
+        handed: showed.handed,
+        waited: showed.waited,
+        display: showed.display.map(|display| (display.at, display.every)),
+        scrolled: showed.scrolled != scrolled,
+    }
+}
+
+/// Says in main.log what takes long in this window from now on, and how evenly it moves.
 pub fn watch(log: MainLog, window: &mut Window, cx: &App) {
     let id = window.window_handle().window_id().as_u64();
-    let frames = Rc::new(RefCell::new(Frames::new(move |said| {
-        logged(&log, id, &said)
+    let frames = Rc::new(RefCell::new(Frames::new({
+        let log = log.clone();
+        move |said| logged(&log, id, &said)
     })));
     let cx = cx.to_async();
-    #[cfg(feature = "test-hooks")]
-    window.on_shown(crate::hooks::felt::showed);
+    let (evenness, later, log) = (
+        Rc::new(RefCell::new(Evenness::default())),
+        cx.clone(),
+        log.clone(),
+    );
+    let scrolled = Cell::new(Point::default());
+    window.on_shown(move |showed| {
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::felt::showed(showed);
+        let frame = frame_of(&showed, scrolled.replace(showed.scrolled));
+        if !(evenness.borrow_mut()).showed(evenness::screen_of_window(id), frame) {
+            return;
+        }
+        let (evenness, log) = (evenness.clone(), log.clone());
+        let timer = later.background_executor().timer(SAID_EVERY);
+        (later.foreground_executor())
+            .spawn(async move {
+                timer.await;
+                moved(&log, id, &evenness.borrow_mut().say());
+            })
+            .detach();
+    });
     window.on_took(move |took| {
         #[cfg(feature = "test-hooks")]
         if let Took::Frame(_) = took {
@@ -108,6 +170,27 @@ pub fn watch(log: MainLog, window: &mut Window, cx: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_how_evenly_it_moved_and_on_which_kind_of_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = MainLog::open(dir.path());
+        let even = Even {
+            screen: "board",
+            kind: Kind::Scroll,
+            hz: Some(120),
+            times: 3,
+            frames: 400,
+            missed: 12,
+            ms: [2.5, 6.1, 14.],
+        };
+        moved(&log, 7, &[even]);
+        log.file.flush(Duration::from_secs(5));
+        let text = std::fs::read_to_string(dir.path().join("main.log")).unwrap();
+        assert!(text.contains(
+            "level=INFO message=\"How evenly the window moved\" screen=board kind=scroll hz=120 times=3 frames=400 missed=12 ms_p50=2.5 ms_p95=6.1 ms_max=14 window_id=7"
+        ), "{text}");
+    }
 
     #[test]
     fn says_what_took_long_in_electrons_words_a_press_once_at_its_longest_and_nothing_that_was_quick()

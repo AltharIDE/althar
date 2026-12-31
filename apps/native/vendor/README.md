@@ -1043,6 +1043,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     draws it as it rests. What can't be moved so (a path, a native view) is said, and fades alone until its view draws it anew.
     `leaving` parts (patch 219) are faded so too with `by_scene`, and go from where the scene showed them (`moved_by`), under what
     is over them from their first frame on.
+242. **What a box holds goes with it as it scrolls** (`gpui`). A box that scrolls has the part it is in drawn anew for each frame of
+    that: the board's four lanes were asked for, compared and laid out as one lane went by, 3 to 8 ms a frame. With `slides`, what
+    it holds is a stretch of the last frame, as a part that travels is (patch 107's kept parts), put where it is scrolled to by
+    whole device pixels, and only its scrollbars are drawn. It is drawn 2,000 px past what shows of it, a quarter of a second
+    after it first is, and again where it is once it rests or anything but the wheel is heard. What keeps to a place in the
+    window as it scrolls, as a sticky head, says where that is (`prepaint_stuck`) and is put there; or says only that it does
+    (`sticks_here`), and all of it is then drawn anew for each frame. What loops, a path, a spinner and a group that fades can be
+    put elsewhere too. And the wheel over a box at its end, or with nothing to scroll, draws nothing: a board as wide as its
+    lanes was drawn for every turn of it.
 
 ### What the patches don't do yet
 

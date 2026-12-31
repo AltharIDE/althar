@@ -4506,7 +4506,11 @@ impl Window {
             .scale(scale_factor),
             origin: self.drawn_scale().map_point(origin).scale(scale_factor),
             scale: scale_factor * zoom,
-            mask: self.snapped_content_mask().bounds,
+            mask: match self.next_frame.scene.cut {
+                Some(cut) => self.snapped_content_mask().bounds.intersect(&cut),
+                None => self.snapped_content_mask().bounds,
+            },
+            loose: self.snapped_content_mask().bounds,
         }
     }
 

@@ -379,7 +379,8 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       await hand.go(address)
       await rest()
       await shot(what.replaceAll(' ', '-'))
-      await flicked(what, width * 0.6, height * 0.6)
+      const x = what === 'a board alone' ? (await found(/^Up next$/)).x : width * 0.6
+      await flicked(what, x, height * 0.6)
     }
     await flicked('a board alone, sideways', width * 0.6, height * 0.6, ' across')
     await open({ thread: thread(long) })
@@ -400,8 +401,9 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await flicked('a long thread', width / 2, height / 2, '', -1)
     await open({ project })
     await rest()
-    const edge = await found(/^Width of the conversation$/)
-    await flicked('a full board', (edge.x + width) / 2, height / 2)
+    // Over the lane that holds more than shows: the others have nothing to scroll.
+    const lane = await found(/^Up next$/)
+    await flicked('a full board', lane.x, height / 2)
     // A dozen times and more: each is few frames, and one slow one among them would be the figure.
     await moved('the finder opening and shutting', Array.from({ length: 4 }, () => ['key ctrl+k', 'key Escape']).flat())
   }

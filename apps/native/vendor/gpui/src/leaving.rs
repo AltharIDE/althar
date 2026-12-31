@@ -356,6 +356,7 @@ impl Window {
                     origin: middle,
                     scale: scale_factor,
                     mask: Bounds::new(Point::default(), window),
+                    loose: Bounds::new(Point::default(), window),
                 };
                 // What the scene can't move is drawn anew from the next frame on.
                 if !self.next_frame.scene.move_still(&one.still, painted) {

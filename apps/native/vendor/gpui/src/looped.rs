@@ -314,6 +314,24 @@ pub(crate) struct PaintedLoop {
     pub(crate) scale: f32,
     /// What it paints says only what clips within it, which moves with it: this is added where it has been moved to.
     pub(crate) mask: Bounds<ScaledPixels>,
+    /// The same but for what of it shows where it is drawn past that, to be put elsewhere
+    /// ([`Scene::replay_moved`](crate::Scene::replay_moved)).
+    pub(crate) loose: Bounds<ScaledPixels>,
+}
+
+impl PaintedLoop {
+    /// The same `by` from where it was, cut to `cut`.
+    pub(crate) fn moved(&self, by: Point<ScaledPixels>, cut: Bounds<ScaledPixels>) -> Self {
+        let loose = self.loose + by;
+        PaintedLoop {
+            motion: self.motion.clone(),
+            bounds: self.bounds + by,
+            origin: self.origin + by,
+            scale: self.scale,
+            mask: loose.intersect(&cut),
+            loose,
+        }
+    }
 }
 
 /// One in a scene.
@@ -982,6 +1000,7 @@ mod tests {
             origin: point(ScaledPixels(20.), ScaledPixels(20.)),
             scale: 1.,
             mask: Bounds::default(),
+            loose: Bounds::default(),
         };
         let quarter = painted.placed(&LoopPose {
             turn: Radians(std::f32::consts::FRAC_PI_2),

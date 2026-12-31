@@ -662,6 +662,13 @@ impl Scene {
             _ => return false,
         };
         if bounds.is_empty() {
+            // Out of sight where it is, what a loop moves can come into it with that.
+            if let PaintOperation::Looped(looped) = &operation {
+                let place = &self.loops[self.loops[looped.within].root].place;
+                if place.loose != place.mask {
+                    self.paint_operations.push(operation);
+                }
+            }
             return false;
         }
         if self.put_together_once {
@@ -779,7 +786,8 @@ impl Scene {
         sprite.animation = sprite.animation.with(self.animations.len() as u32);
         let opacity = self.fading().map_or(1., |(opacity, _)| opacity);
         animation.base_color = sprite.color.opacity(opacity);
-        if self.try_insert_primitive(sprite.into()) {
+        // Out of sight where it is painted, it can come into it ([`Self::cut`]).
+        if self.try_insert_primitive(sprite.into()) || self.cut.is_some() {
             self.animations.push(animation);
         }
     }
@@ -788,7 +796,8 @@ impl Scene {
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
     pub(crate) fn animation_frame_interval(&self, now: Instant) -> Option<Duration> {
-        let sprites = self.animations.iter().map(|animation| {
+        let shown = |animation: &&SpriteAnimation| animation.sprite_index != usize::MAX;
+        let sprites = self.animations.iter().filter(shown).map(|animation| {
             animation
                 .transformation
                 .min_frame_interval()
@@ -1137,10 +1146,7 @@ impl Scene {
     /// Inserts what the loop `within` moves. What fades it is where the loops that fade is in have it, and it is cut to
     /// every strip of that it comes to.
     fn insert_in_loop(&mut self, primitive: Primitive, within: usize) -> bool {
-        let primitive = match self.cut {
-            Some(to) => primitive.within(to),
-            None => primitive,
-        };
+        // Cut to what shows of the loop where it is drawn past that ([`Self::cut`]), as that is.
         let looped = Looped {
             primitive,
             within,
@@ -1407,22 +1413,24 @@ impl Scene {
                 PaintOperation::Cut(primitive, _) => primitive,
                 PaintOperation::StartLayer
                 | PaintOperation::EndLayer
-                | PaintOperation::Stack(_) => return true,
+                | PaintOperation::Stack(_)
+                | PaintOperation::StartLoop(_)
+                | PaintOperation::Looped(_)
+                | PaintOperation::EndLoop { .. }
+                | PaintOperation::EndGroup => return true,
+                // Faded along a stretch of the window, it isn't followed.
+                PaintOperation::StartGroup(faded) => return faded.fade.is_none(),
                 _ => return false,
             };
             match primitive {
-                Primitive::MonochromeSprite(sprite) => {
-                    self.animations.get(sprite.animation.index()).is_none()
-                }
-                Primitive::Shadow(_)
+                Primitive::MonochromeSprite(_)
+                | Primitive::Shadow(_)
+                | Primitive::Path(_)
                 | Primitive::Quad(_)
                 | Primitive::Underline(_)
                 | Primitive::SubpixelSprite(_)
                 | Primitive::PolychromeSprite(_) => true,
-                Primitive::Backdrop(_)
-                | Primitive::Path(_)
-                | Primitive::Surface(_)
-                | Primitive::NativeView(_) => false,
+                Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => false,
             }
         })
     }
@@ -1438,11 +1446,55 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Cut(primitive, _) => {
-                    self.keep(PaintOperation::Cut(primitive.clone().moved(by), cut));
+                    let moved = primitive.clone().moved(by);
+                    if let Primitive::MonochromeSprite(sprite) = &moved
+                        && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
+                    {
+                        let to = |by: ScaledPixels| Pixels(by.0 / animation.scale_factor);
+                        let mut sprite = *sprite;
+                        sprite.animation = sprite.animation.with(self.animations.len() as u32);
+                        self.animations.push(SpriteAnimation {
+                            center: animation.center + by.map(to),
+                            sprite_index: usize::MAX,
+                            ..*animation
+                        });
+                        self.keep(PaintOperation::Cut(sprite.into(), cut));
+                    } else {
+                        self.keep(PaintOperation::Cut(moved, cut));
+                    }
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
                 PaintOperation::Stack(mark) => self.mark_stack(*mark),
+                PaintOperation::StartLoop(painted) => self.start_loop(painted.moved(by, cut)),
+                PaintOperation::Looped(looped) => {
+                    if let Some(within) = self.loop_stack.last() {
+                        let within = *within;
+                        let mut looped = Looped {
+                            primitive: looped.primitive.clone().moved(by),
+                            within,
+                            ..looped.clone()
+                        };
+                        for one in &mut looped.cuts {
+                            one.bounds = one.bounds + by;
+                        }
+                        if let Some(clip) = &mut looped.clip {
+                            clip.rounding.bounds = clip.rounding.bounds + by;
+                        }
+                        self.insert_looped(looped);
+                    }
+                }
+                PaintOperation::EndLoop { moves } => {
+                    if !moves {
+                        self.hold_loops();
+                    }
+                    self.end_loop();
+                }
+                PaintOperation::StartGroup(faded) => self.group(FadedGroup {
+                    overlap: None,
+                    ..faded.clone()
+                }),
+                PaintOperation::EndGroup => self.end_group(),
                 _ => debug_assert!(false, "it can't be moved"),
             }
         }
@@ -2096,7 +2148,16 @@ impl Primitive {
             Primitive::PolychromeSprite(it) => {
                 (&mut it.bounds, &mut it.content_mask, &mut it.rounding)
             }
-            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return self,
+            Primitive::Path(it) => {
+                it.tiles = Rc::new(it.tiles.moved(by));
+                it.paint.bounds.origin += by;
+                (
+                    &mut it.bounds,
+                    &mut it.paint.content_mask,
+                    &mut it.paint.rounding,
+                )
+            }
+            Primitive::Surface(_) | Primitive::NativeView(_) => return self,
         };
         bounds.origin += by;
         mask.bounds.origin += by;

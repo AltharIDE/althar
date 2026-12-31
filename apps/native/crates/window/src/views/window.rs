@@ -85,6 +85,7 @@ use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::conversation::live_thread::Composing;
 use crate::shared::dictation::dictation;
 use crate::shared::dictation::view::DictationOver;
+use crate::shared::window::evenness;
 use crate::shared::window::pending_view::{page_pending, thread_pending, workspace_pending};
 use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::device;
@@ -2261,6 +2262,10 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
         loops::drawn_by(window);
+        evenness::looks_at(
+            window.window_handle().window_id().as_u64(),
+            self.navigator.shown().map(|_| self.navigator.asked()),
+        );
         #[cfg(feature = "test-hooks")]
         if !self.broke {
             super::breaking::window();
