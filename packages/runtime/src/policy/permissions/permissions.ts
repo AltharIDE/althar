@@ -792,8 +792,9 @@ export class Permissions extends Context.Service<
                       kind: request.kind,
                       command: commandOf(request),
                       paths: pathsOf(request),
-                      // All a contradicted call was said to be, on its card alone.
-                      reason: request.changed === true ? [verdict.reason, saidWhole(request)].join(' ') : verdict.reason,
+                      reason: verdict.reason,
+                      // All a contradicted call was said to be: for its card alone, as a notification says the reason.
+                      ...(request.changed === true ? { said: saidWhole(request) } : {}),
                       held: verdict.held,
                       // What its card says, where the rules read it as what can't be undone (ADR-097).
                       irreversible: irreversibleOf(request, ruleContext),

@@ -42,11 +42,13 @@ import { fact } from '../../../src/store/records/records'
 import { addItem, transcript } from '../../../src/store/threads/threads'
 import { words } from '../../../src/store/words/words'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { homeWith } from '../../support/agentHome'
 import { commandId, served, socketClient, windowClient } from '../../support/socket'
 import {
   callTool,
   callToolAtOnce,
   fakeAgents,
+  sessionsAsked,
   fakeConnectors,
   HOST,
   hosted,
@@ -471,6 +473,33 @@ describe('reviewing someone else’s pull request', () => {
       assert.isFalse(plans.some(({ parameters }) => parameters.includes('"codex"')))
     }).pipe(
       Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agents })))),
+    )
+  })
+
+  it.live('starts its lead with none of the person’s MCP servers, though ticked for leads', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    const homeDir = homeWith({ codex: { mcp_servers: { context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp'] } } } })
+    const agentConfigs = { homeDir, folder: mkdtempSync(join(tmpdir(), 'althar-agent-sync-')), env: {} }
+    return Effect.gen(function* () {
+      const { projectId } = yield* project(at.working)
+      const before = sessionsAsked.length
+      const lead = { agentId: 'claude-code', model: null }
+      yield* (yield* Reviews).start({ envelope: yield* Runtime.envelope('review.start', {}), projectId, pullRequest: '#1', lead })
+      const [asked] = yield* until(
+        Effect.sync(() => sessionsAsked.slice(before)),
+        (all) => all.length > 0,
+      )
+      assert.deepStrictEqual(
+        asked?.params.mcpServers.map(({ name }) => name),
+        ['althar'],
+      )
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agentConfigs }))),
+      ),
     )
   })
 

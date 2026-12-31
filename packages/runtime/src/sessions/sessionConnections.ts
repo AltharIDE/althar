@@ -974,8 +974,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           // The person's own servers ticked for this role, whichever of their agents' settings they were found in (ADR-097).
           // A repository's own `.mcp.json` is given only where the repository is the person's: an outside author's never loads its MCP config.
+          // A reviewer and a review's lead get none, ticked or not: not every agent asks before it calls a server's tool.
           const configured = yield* serversFor(
-            toolRoleOf(thread),
+            byReaderRules ? null : toolRoleOf(thread),
             thread.projectId,
             connection.info.mcp.http,
             !(thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'),

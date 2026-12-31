@@ -358,8 +358,10 @@ goes to the judge. How the judge works:
   of them is refused. A role that only reads is always refused it. Any other
   is refused it once, told to make it again as a new call, and where that one
   contradicts itself too the person gets a card with every name, kind, input
-  and path it was said to have. A call that is more than a card can say, or
-  that may be two things that can't be undone (two commands, two tools, or one
+  and path it was said to have; a notification says none of it. A call that is
+  more than a card can say, that was given what the store keeps of no call (a
+  file's contents, a post's words, anything but its command, its paths and the
+  name of what it acts on), or that may be two things that can't be undone (two commands, two tools, or one
   tool given two inputs), is refused rather than shown in part. Filling in
   what was missing of a call here, or saying it more precisely, is no
   contradiction, and such a call is judged by what its request says. How many

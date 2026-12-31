@@ -41,7 +41,7 @@ type Story = StoryObj<typeof meta>
 export const Usual: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByText(/^Reviewers are refused every tool of a server, even one that only reads\./)).toBeVisible()
+    await expect(canvas.getByText(/^Althar gives reviewers no server, even one that only reads\./)).toBeVisible()
     await userEvent.click(canvas.getByRole('switch', { name: 'Reviewers get linear' }))
     await expect(args.onRoles).toHaveBeenCalledWith(['lead', 'coordinator'])
     await userEvent.click(canvas.getByRole('button', { name: 'fnt' }))

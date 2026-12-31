@@ -2,11 +2,14 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type McpCall, mcpArgumentsOf, type PermissionRequest } from '@althar/provider-adapters'
 
+import { essentials } from '../../store/tools/toolCalls'
+
 /*
  * A call its agent said two things of (the adapters' `callSaid.ts`), no telling which is true. The rules read it as each of
  * them (`readAsSaid`), and refuse what they refuse of any. A role that only reads is refused it. Any other is refused it once
  * and told to make it again (`permissions/contradicted.ts`), and only a call that contradicts itself then too is the person's
- * to decide, on a card that says all of it (`saidWhole`), or none is shown.
+ * to decide, on a card that says all of it (`saidWhole`), or none is shown. A card is kept in the store, so one given more
+ * than the store keeps of a call (a file's contents, a post's words, a credential) is refused too.
  */
 
 /** The most a card says of what a call was said to be: past it the call is refused, as a card that hides some of it can't be answered. */
@@ -30,25 +33,52 @@ export const inputsOf = (request: PermissionRequest): ReadonlyArray<unknown> => 
   return given.filter((input, at) => given.findIndex((other) => isDeepStrictEqual(other, input)) === at)
 }
 
+/** The fields that say which change, issue, branch or repository a call acts on, or how much it reads, and how each is written: never free words. */
+const NAMING: ReadonlyArray<readonly [keys: ReadonlyArray<string>, written: RegExp]> = [
+  [['pull_number', 'pullNumber', 'pr_number', 'prNumber', 'issue_number', 'issueNumber', 'number', 'iid'], /^\d{1,12}$/],
+  [['identifier', 'issueId', 'issue_id', 'issueKey', 'key', 'id'], /^[A-Z][A-Z0-9]{1,9}-\d{1,9}$/],
+  [['owner', 'repo', 'repository', 'branch', 'base', 'base_branch', 'into', 'head', 'ref', 'tag', 'tag_name'], /^[\w./-]{1,100}$/],
+  [['page', 'per_page', 'offset', 'limit', 'line', 'timeout'], /^\d{1,7}$/],
+  [['method'], /^(?:GET|HEAD|POST|PUT|PATCH|DELETE)$/i],
+]
+
+const namesIt = (key: string, value: unknown) =>
+  (typeof value === 'string' || typeof value === 'number') &&
+  NAMING.some(([keys, written]) => keys.includes(key) && written.test(String(value)))
+
+/**
+ * Whether a card may say all an input holds: only what the store keeps of any call (`essentials`: its command and paths), and
+ * what names the thing it acts on. The rest, such as a file's contents or a post's words, may hold a secret.
+ */
+const showable = (input: unknown): boolean => {
+  const held = mcpArgumentsOf(input)
+  if (typeof held !== 'object' || held === null || Array.isArray(held)) return false
+  // A call given as `{ server, tool, arguments }` says nothing beside them.
+  if (held !== input && Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))) return false
+  const kept = essentials(held).input
+  return Object.entries(held).every(([key, value]) => namesIt(key, value) || isDeepStrictEqual(kept[key], value))
+}
+
 /**
  * All a contradicted call was said to be, for the person who decides it: every name, a server's tools first, and every kind,
- * input and path. Undefined where that is more than a card can say, as nothing of it may be left out.
+ * input and path. Undefined where that is more than a card can say, or may (`showable`), as nothing of it may be left out.
  */
 export const saidWhole = (request: PermissionRequest): string | undefined => {
   const each = <T>(all: ReadonlyArray<T>) => [...new Set(all)]
   const saidAs = request.saidAs ?? []
   const named = [...saidAs.filter(({ call }) => call !== undefined), ...saidAs.filter(({ call }) => call === undefined)]
-  const names = each(named.map(({ words }) => `“${plain(words)}”`))
+  const called = each(named.map(({ words }) => `“${plain(words)}”`))
   const kinds = each([...(request.saidKinds ?? []), request.kind])
-  const inputs = inputsOf(request).map((input) => plain(JSON.stringify(input)))
+  const given = inputsOf(request)
+  const inputs = given.map((input) => plain(JSON.stringify(input)))
   const paths = each([...request.paths, ...(request.saidPaths ?? [])].map(plain))
   const said = [
-    ...(names.length === 0 ? [] : [`It was called ${names.join(', ')}.`]),
+    ...(called.length === 0 ? [] : [`It was called ${called.join(', ')}.`]),
     ...(kinds.length < 2 ? [] : [`Its kinds: ${kinds.join(', ')}.`]),
     ...(inputs.length === 0 ? [] : [`It was given ${inputs.join(', then ')}.`]),
     ...(paths.length === 0 ? [] : [`It named ${paths.join(', ')}.`]),
   ].join(' ')
-  return request.saidMore === true || said.length > SHOWN ? undefined : said
+  return request.saidMore === true || said.length > SHOWN || !given.every(showable) ? undefined : said
 }
 
 /** Why a contradicted call asks, before all it was said to be. */
@@ -59,7 +89,7 @@ export const CHANGED_CALL =
 export const MAKE_AGAIN =
   'You changed what you say this call is, so Althar can’t tell what it does. Make it again as a new call, saying the same of it from start to end. If that one changes too, the person is asked.'
 
-/** Why a call said to be more than a card can say is refused: the person could be shown only some of it. */
+/** Why a call said to be more than a card can or may say is refused: the person could be shown only some of it. */
 export const SAID_TOO_MUCH =
   'You said more of what this call is than Althar can show the person. Make it again as a new call, saying the same of it from start to end.'
 

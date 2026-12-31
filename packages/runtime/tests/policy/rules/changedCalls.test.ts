@@ -77,6 +77,11 @@ describe('a call its agent named in more than one way', () => {
     const verdict = decide(requestSaid(...said), context)
     assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone', JSON.stringify(said))
   }
+  /** Refused for what it was given, which a card may not say. */
+  const unshown = (said: Parameters<typeof requestSaid>[1]) => {
+    const verdict = decide(requestSaid('meta', said), context)
+    assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more of what this call is than Althar can show', JSON.stringify(said))
+  }
   const claude = (toolName: string) => ({ claudeCode: { toolName } })
 
   it('reads a tool its title names as that tool, in each form an agent titles one by', () => {
@@ -313,7 +318,7 @@ describe('a call its agent named in more than one way', () => {
       assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone')
     }
     // The same variables, in another order, are the same post.
-    assert.isDefined(cardSaid('meta', [posts(first), posts({ input: { body: 'Inert', subjectId: 'one' } }), notes({}), {}]))
+    unshown([posts(first), posts({ input: { body: 'Inert', subjectId: 'one' } }), notes({}), {}])
     // Written as it streams, before anything is asked, it is one.
     assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
     // Another thing to delete, in a message that names no tool, may be the deletion's, by whatever name it is given.
@@ -329,11 +334,16 @@ describe('a call its agent named in more than one way', () => {
         tool('merge_pull_request', { repo: 'one', pull_number: 7 }),
         {},
       ],
-      [mutates('addComment'), notes({}), mutates('addComment'), {}],
-      [review('create'), notes({}), review('create'), {}],
       [tool('delete_branch', { branch: 'a' }), notes({}), tool('delete_branch', { branch: 'a' }), {}],
       [tool('delete_branch', {}), tool('delete_branch', { repo: 'one', branch: 'a' }), notes({}), {}],
+      [command('npm publish'), notes({}), {}],
+    ])
+      assert.isDefined(cardSaid('meta', said))
+    // Nor is it two, and still refused, where it was given what no card may say.
+    for (const said of [
+      [mutates('addComment'), notes({}), mutates('addComment'), {}],
       [removes('a'), notes({}), removes('a'), {}],
+      [review('create'), notes({}), review('create'), {}],
       [
         tool('delete_branch', { branch: 'a', repo: { slug: 'one', owner: 'kestrel' } }),
         notes({}),
@@ -341,10 +351,9 @@ describe('a call its agent named in more than one way', () => {
         {},
       ],
       [tool('pull_request_review_write', {}), review('create'), notes({}), {}],
-      [command('npm publish'), notes({}), {}],
       [comment, tool('api', { method: 'GET', path: '/user' }), notes({}), {}],
     ])
-      assert.isDefined(cardSaid('meta', said))
+      unshown(said)
   })
 
   it('reads a command given word by word with each word whole', () => {

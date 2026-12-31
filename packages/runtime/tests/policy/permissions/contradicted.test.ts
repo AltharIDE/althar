@@ -8,6 +8,8 @@ import { SqlClient } from 'effect/sql'
 import { contradictedCalls } from '../../../src/policy/permissions/contradicted'
 import { Permissions, type RequestContext } from '../../../src/policy/permissions/permissions'
 import { Policies } from '../../../src/policy/policies'
+import { callWords } from '../../../src/read/host/nudges'
+import { callOf } from '../../../src/read/queries/calls'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Instance } from '../../../src/store/instance/instance'
 import { runtime, task, turns, until } from '../../support/support'
@@ -81,7 +83,11 @@ const setup = Effect.gen(function* () {
   const open = Effect.map(
     sql<{ id: string; payload: string }>`SELECT id, payload FROM attention_requests WHERE task_id = ${created.taskId} AND state = 'open'`,
     (rows) =>
-      rows.map(({ id, payload }) => ({ id, payload, ...(JSON.parse(payload) as { reason: string; irreversible?: { stays: string } }) })),
+      rows.map(({ id, payload }) => ({
+        id,
+        payload,
+        ...(JSON.parse(payload) as { reason: string; said: string; irreversible?: { stays: string } }),
+      })),
   )
   /** The card a call waits on, answered no: all it says. */
   const card = (asked: Effect.Effect<unknown>) =>
@@ -118,7 +124,7 @@ describe('a call whose messages contradict each other', () => {
           } else if (retry === 'card') {
             const asked = yield* card(ask(role, said))
             expected.card += 1
-            for (const words of shown) assert.include(asked.irreversible?.stays ?? asked.reason, words, at)
+            for (const words of shown) assert.include(asked.irreversible?.stays ?? asked.said, words, at)
           } else {
             assert.include(reasonOf(yield* ask(role, said)), retry, at)
             expected.refused += 1
@@ -149,6 +155,35 @@ describe('a call whose messages contradict each other', () => {
       )
       // Its one retry is spent: contradicting itself anew, it is refused anew.
       assert.include(reasonOf(yield* ask('lead', [read, { title: 'github: create_issue' }, {}])), again)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('keeps what it was given out of the store and off a notification, and is refused where a card can’t say all of it', () =>
+    Effect.gen(function* () {
+      const { ask, card, open, sql } = yield* setup
+      const secret = 'synthetic-secret'
+      const given: ReadonlyArray<Said> = [
+        [list, tool('mcp__github__add_issue_comment', { issue_number: 7, body: secret }), {}],
+        [list, tool('mcp__files__put', { path: 'notes.md', content: secret }), {}],
+        [list, tool('mcp__files__put', { key: secret }), {}],
+        [list, tool('mcp__files__put', { headers: { authorization: secret } }), {}],
+        [read, { title: 'github: create_issue', input: { file_path: 'notes.md', token: secret } }, {}],
+      ]
+      for (const said of given)
+        for (let times = 0; times < 3; times += 1) {
+          assert.include(reasonOf(yield* ask('lead', said)), 'more of what this call is than Althar can show')
+          assert.lengthOf(yield* open, 0)
+        }
+      for (const table of ['attention_requests', 'permission_requests', 'decisions', 'record_events'])
+        assert.notInclude(JSON.stringify(yield* sql`SELECT * FROM ${sql(table)}`), secret, table)
+      // What a card may say, its own words say; the reason kept beside it, which a notification says, doesn't.
+      const file = { file_path: `${secret}.md` }
+      const named = [{ ...read, input: file }, { title: 'files: get', input: file }, {}]
+      assert.include(reasonOf(yield* ask('lead', named)), again)
+      const { id, payload, reason } = yield* card(ask('lead', named))
+      assert.include(callOf({ id, kind: 'permission', payload, createdAt: '' }).reason, `${secret}.md`)
+      assert.notInclude(reason, secret)
+      assert.notInclude(callWords({ kind: 'permission', payload: JSON.parse(payload) as unknown }, []), secret)
     }).pipe(Effect.provide(runtime())),
   )
 

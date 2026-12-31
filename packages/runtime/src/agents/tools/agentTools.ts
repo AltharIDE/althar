@@ -971,9 +971,10 @@ export const expandedSpec = (spec: ServerSpec): ServerSpec => {
  * session gets exactly these, beside Althar's own, whichever agent it runs.
  * Then the project's repositories' own, those the person turned on for the
  * role, read from the project's own checkouts; `ownRepository` false gives
- * none of them, for a review of a pull request from outside the project.
+ * none of them, for a review of a pull request from outside the project. A role that only reads, null here, is given none,
+ * whatever is ticked: what a tool does is known only to its server.
  */
-export const serversFor = (role: ToolRole, projectId: string, http: boolean, ownRepository = true) =>
+export const serversFor = (role: ToolRole | null, projectId: string, http: boolean, ownRepository = true) =>
   Effect.gen(function* () {
     const config = yield* RuntimeConfig
     if (config.agentConfigs === undefined) return []
@@ -991,7 +992,7 @@ export const serversFor = (role: ToolRole, projectId: string, http: boolean, own
       const server = sessionServer(spec)
       const program = server?.type === 'stdio' ? programOf(server.command) : undefined
       if (program !== undefined) programs.push(program)
-      if (server !== undefined && its.includes(role) && (server.type === 'stdio' || http)) given.push(server)
+      if (server !== undefined && role !== null && its.includes(role) && (server.type === 'stdio' || http)) given.push(server)
     }
     for (const agent of SYNCED_AGENTS)
       for (const spec of agentServers(agent, home).servers) {
