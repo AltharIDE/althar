@@ -26,7 +26,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { wirePositions } from '../../../src/read/queries/feed'
 import * as Runtime from '../../../src/runtime'
 import { Secrets } from '../../../src/connections/secrets'
-import { callTool, fakeAgents, fakeConnectors, HOST, repository, ROOMY, until } from '../../support/support'
+import { callTool, fakeAgents, fakeConnectors, HOST, repository, ROOMY, settle, until } from '../../support/support'
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 const options = {
@@ -74,6 +74,17 @@ const changeOf = (projectId: string | undefined, aggregateId: string, aggregateT
       aggregateId,
       aggregateRevision: 1,
     }),
+  )
+
+/**
+ * Each project's own calls said by the card watcher, as it says them the first time a change of no task comes in a
+ * project since Althar started (cardWatcher.ts): a `card` on the project's log, which lands whenever the watcher's round
+ * comes. Settled before a test reads where the logs stand, it takes none of the places the test counts after.
+ */
+const callsSaid = (...projects: ReadonlyArray<string>) =>
+  Effect.andThen(
+    Effect.forEach(projects, (projectId) => changeOf(projectId, `said_${projectId}`), { discard: true }),
+    settle(),
   )
 
 /** Where `positions` stand in each log, by the log. */
@@ -602,6 +613,7 @@ describe('the authenticated private API', () => {
         )
         assert.strictEqual(other.reason, 'SnapshotRequired')
         const a = yield* project('Alpha')
+        yield* callsSaid(a)
         yield* changeOf(a, 'x_a1')
         const { positions, identity } = yield* api.GetConnectionInfo({})
         const home = identity.workspaceId
@@ -636,6 +648,7 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      yield* callsSaid(a, b)
       // Where each log stood as the window read: the workspace's own and each project's.
       const { positions } = yield* api.ListProjects()
       assert.isDefined(positions)
@@ -682,6 +695,7 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
       const [a, b, c] = [yield* project('Alpha'), yield* project('Beta'), yield* project('Gamma')]
+      yield* callsSaid(a, b, c)
       for (const id of ['x_1', 'x_2', 'x_3']) yield* changeOf(a, id)
       for (const id of ['x_c1', 'x_c2', 'x_c3']) yield* changeOf(c, id)
       const { positions, identity } = yield* api.GetConnectionInfo({})
@@ -734,6 +748,7 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      yield* callsSaid(a, b)
       const { positions } = yield* api.GetConnectionInfo({})
       const at = placesOf(positions)
       const heard = yield* hearing(api.WatchFrom({ positions }))
@@ -797,8 +812,11 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const queries = yield* Queries
       const api = yield* overSocket
-      const home = (yield* api.GetConnectionInfo({})).identity.workspaceId
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      yield* callsSaid(a, b)
+      const { positions, identity } = yield* api.GetConnectionInfo({})
+      const home = identity.workspaceId
+      const at = placesOf(positions)
       yield* changeOf(a, 'x_1')
       yield* changeOf(b, 'x_2')
       const archive = (id: string) =>
@@ -812,12 +830,12 @@ describe('the authenticated private API', () => {
         places.map((place) => place.log),
         ['', a],
       )
-      assert.strictEqual(places.find((place) => place.log === a)?.sequence, 1)
+      assert.strictEqual(places.find((place) => place.log === a)?.sequence, at(a) + 1)
       // Watching from them, the client hears a go, on its log; b's, which it doesn't hold, is only followed.
       const heard = yield* hearing(api.WatchFrom({ positions: wirePositions(home, places) }))
-      assert.deepStrictEqual(yield* heard.next(1), [['changed', a, 2, a]])
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', a, at(a) + 2, a]])
       yield* changeOf(b, 'x_3')
-      assert.deepStrictEqual(yield* heard.next(1), [['changed', b, 3, 'x_3']])
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', b, at(b) + 3, 'x_3']])
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
@@ -845,6 +863,7 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      yield* callsSaid(a, b)
       const { positions, identity } = yield* api.GetConnectionInfo({})
       const home = identity.workspaceId
       const at = placesOf(positions)
