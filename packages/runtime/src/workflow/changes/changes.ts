@@ -1634,7 +1634,7 @@ export class Changes extends Context.Service<
       )
 
       /* Listening: each listened change is asked about when its time comes, sooner when its task asks, later when its service says to wait. */
-      const waitUntil = new Map<string, number>()
+      const waitUntil = new Map<string, { readonly at: number; readonly limited: boolean }>()
       const wake = yield* Queue.sliding<string | null>(16)
       const wakeNow = (taskId: string | null) => void Queue.offerUnsafe(wake, taskId)
 
@@ -1651,7 +1651,7 @@ export class Changes extends Context.Service<
           const began = yield* bases.begins
           for (const link of due) {
             if (only === null) {
-              if ((waitUntil.get(link.id) ?? 0) > now) continue
+              if ((waitUntil.get(link.id)?.at ?? 0) > now) continue
               // A pull request first seen this launch counts as busy until it has been quiet a while.
               if (!newsAt.has(link.taskId)) newsAt.set(link.taskId, now)
               const unknown = unknownFor.get(link.id) ?? 0
@@ -1674,8 +1674,13 @@ export class Changes extends Context.Service<
           }
         })
 
-      /** Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. */
+      /**
+       * Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. Told
+       * to wait, it isn't asked before, whoever asks: not as the person looks at its task, nor as what opened it is done.
+       */
       const listenTo = (link: LinkRow, now: number, how: HowLooked) => {
+        const waits = waitUntil.get(link.id)
+        if (waits?.limited === true && waits.at > now) return Effect.succeed(false)
         const looking = locked(link.taskId)(
           Effect.gen(function* () {
             // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
@@ -1689,9 +1694,9 @@ export class Changes extends Context.Service<
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const error = Option.getOrUndefined(Cause.findErrorOption(cause))
-              if (error instanceof ConnectorFailed && error.reason === 'rate_limited' && error.retryAt !== undefined)
-                waitUntil.set(link.id, Date.parse(error.retryAt))
-              else waitUntil.set(link.id, now + Duration.toMillis(every) * 4)
+              const limited = error instanceof ConnectorFailed && error.reason === 'rate_limited'
+              const until = limited && error.retryAt !== undefined ? Date.parse(error.retryAt) : now + Duration.toMillis(every) * 4
+              waitUntil.set(link.id, { at: until, limited })
               if (!(error instanceof ConnectorFailed) || error.reason === 'invalid_response')
                 yield* Effect.logWarning('Could not listen to a pull request', cause)
               return false

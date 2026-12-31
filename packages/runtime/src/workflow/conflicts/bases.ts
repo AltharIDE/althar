@@ -44,6 +44,8 @@ export const makeBases = (every: number) => {
   const unreached = new Map<string, { readonly nth: number; readonly failed: GitFailed }>()
   /* How many fetches began: which came since a look did is told by it, not by a clock that may not have moved. */
   let fetches = 0
+  /* How many had begun when a branch last moved, as Althar saw: what one of those brings is from before it moved, so it isn't kept. */
+  let before = 0
   /* The repository of each pull request listened to, by its link, as its host last had it. */
   const repositories = new Map<string, Repository>()
 
@@ -93,12 +95,13 @@ export const makeBases = (every: number) => {
       ).pipe(
         Effect.tapError((failed) =>
           Effect.sync(() => {
-            if (!NO_BRANCH.test(failed.stderr)) unreached.set(target.url, { nth, failed })
+            if (nth > before && !NO_BRANCH.test(failed.stderr)) unreached.set(target.url, { nth, failed })
           }),
         ),
       )
       unreached.delete(target.url)
-      fetched.set(key, { at, nth, tip })
+      // Of two at once, the later one's stands, whichever ended first.
+      if (nth > before && nth > (fetched.get(key)?.nth ?? 0)) fetched.set(key, { at, nth, tip })
       return tip
     })
 
@@ -107,8 +110,9 @@ export const makeBases = (every: number) => {
     tipOf,
     /** Where a look, or a turn or sweep of them, begins. */
     begins: Effect.map(Clock.currentTimeMillis, (at): Began => ({ at, nth: fetches })),
-    /** One moved, as Althar saw: each is fetched again. */
+    /** One moved, as Althar saw: each is fetched again, one whose fetch is under way too. */
     moved: () => {
+      before = fetches
       fetched.clear()
       unreached.clear()
     },

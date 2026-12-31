@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 
-import type { CodeHost } from '@althar/connectors'
+import type { CodeHost, Issue, IssueChange } from '@althar/connectors'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -225,7 +225,7 @@ export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>) 
   return !any || kept.length === 0 ? text : kept.join('\n')
 }
 
-/** What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential. */
+/** What an agent wrote for a pull request, a review or an issue, as its service gets it: without the agents' credit lines, or what looks like a credential. */
 export const forHost = (text: string, agents: ReadonlyArray<string>) => redactInProse(withoutAgentCredit(text, agents))
 
 /**
@@ -243,6 +243,13 @@ export const setAnew = (read: string, body: string) => {
   const anew = redactInProse(now.slice(start, now.length - end).join('\n\n'))
   return [...now.slice(0, start), ...(start + end === now.length ? [] : [anew]), ...now.slice(now.length - end)].join('\n\n')
 }
+
+/** A change an agent asks of an issue, as its tracker gets it: its title and description as `forHost` has them, what was read of that description as it was. */
+export const changeForTracker = (issue: Pick<Issue, 'body'>, change: IssueChange, agents: ReadonlyArray<string>): IssueChange => ({
+  ...change,
+  ...(change.title === undefined ? {} : { title: forHost(change.title, agents) }),
+  ...(change.description === undefined ? {} : { description: setAnew(issue.body, withoutAgentCredit(change.description, agents)) }),
+})
 
 /**
  * A code host whose pull requests go without what looks like a credential. What Althar and its agents say there goes to a
