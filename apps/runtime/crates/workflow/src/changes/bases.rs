@@ -29,6 +29,22 @@ struct Fetched {
     tip: String,
 }
 
+impl Fetched {
+    /// Whether it stands for a look so made: fetched since it began, or lately then (`within`), where that will do. The look may
+    /// have waited for its task since, which makes it none the older: it was fetched before the wait so as not to be in it.
+    fn stands(&self, how: How, within: f64) -> bool {
+        let lately = ((how.began.at - self.at) as f64) < within;
+        self.nth > how.began.nth || (!how.fresh && lately)
+    }
+}
+
+/// When a look began, and how many fetches had by then.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Began {
+    at: i64,
+    nth: u64,
+}
+
 #[derive(Default)]
 struct Kept {
     /// By the repository's binding and the ref.
@@ -47,11 +63,6 @@ pub(super) struct Bases(Mutex<Kept>);
 impl Bases {
     fn with<T>(&self, of: impl FnOnce(&mut Kept) -> T) -> T {
         of(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// Where a look, or a turn or sweep of them, begins.
-    pub fn begins(&self) -> u64 {
-        self.with(|kept| kept.fetches)
     }
 
     /// One moved, as Althar saw: each is fetched again.
@@ -105,6 +116,17 @@ impl Listening {
         }
     }
 
+    /// A look that begins now, or a turn or sweep of them.
+    pub(super) fn begins(&self) -> How {
+        let (at, nth) = (self.now(), self.looks.bases.with(|kept| kept.fetches));
+        How {
+            force: false,
+            fresh: false,
+            sweep: false,
+            began: Began { at, nth },
+        }
+    }
+
     /// Where the branch a pull request goes into is, fetched where it was a while ago, or not since the look began where
     /// `fresh`.
     pub(super) async fn base_tip(
@@ -115,13 +137,13 @@ impl Listening {
         how: How,
     ) -> Result<String, Failed> {
         let at = self.now();
-        let since = |nth: u64| how.began.is_some_and(|began| nth > began);
+        let since = |nth: u64| nth > how.began.nth;
         let into = self.target_ref(clone.path, repository, branch).await;
         let key = (clone.binding.to_owned(), into);
         let known = |kept: &mut Kept| {
-            let is_lately = |known: &Fetched| ((at - known.at) as f64) < self.every * BASE_TURNS;
-            let stands = |known: &&Fetched| since(known.nth) || (!how.fresh && is_lately(known));
-            let known = kept.fetched.get(&key).filter(stands);
+            let within = self.every * BASE_TURNS;
+            let known = kept.fetched.get(&key);
+            let known = known.filter(|known| known.stands(how, within));
             known.map(|known| known.tip.clone())
         };
         if let Some(tip) = self.looks.bases.with(known) {
@@ -156,5 +178,30 @@ impl Listening {
             }
         });
         Ok(fetched?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_fetched_lately_as_a_look_began_stands_for_it_however_long_it_waited() {
+        let how = |at, fresh| How {
+            force: false,
+            fresh,
+            sweep: false,
+            began: Began { at, nth: 3 },
+        };
+        let fetched = |at, nth| Fetched {
+            at,
+            nth,
+            tip: String::new(),
+        };
+        assert!(fetched(1_000, 3).stands(how(1_099, false), 100.0));
+        assert!(!fetched(1_000, 3).stands(how(1_100, false), 100.0));
+        // Asked for afresh, only what was fetched since it began.
+        assert!(!fetched(1_000, 3).stands(how(1_000, true), 100.0));
+        assert!(fetched(1_000, 4).stands(how(1_000, true), 100.0));
     }
 }

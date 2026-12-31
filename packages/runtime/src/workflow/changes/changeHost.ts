@@ -46,7 +46,7 @@ import { destinationOf, strays } from './destinations'
 import { onItsBranch } from './itsBranch'
 import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
-import type { HowLooked } from '../conflicts/bases'
+import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
 import { type Memory, forHost } from '../../connections/codeHosts/credit'
@@ -204,6 +204,8 @@ export interface ChangeHostDependencies {
     above: { readonly id: string; readonly path: string },
     depth?: number,
   ) => Effect.Effect<string | null, unknown, Store>
+  readonly bases: Bases
+  readonly fetchFirst: (link: LinkRow, how: HowLooked) => Effect.Effect<void, never, Store>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly releaseHolds: (taskId: string, why: 'left', only: ReadonlyArray<string>) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
@@ -1086,11 +1088,14 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    */
   const landing = (taskId: string, linkId: string) =>
     Effect.gen(function* () {
+      const began = yield* dependencies.bases.begins
       for (let turn = 0; turn < LANDING_TURNS; turn++) {
         yield* Effect.sleep(LANDING_EVERY)
         const [now] = (yield* linksOf(taskId)).filter((candidate) => candidate.id === linkId)
         if (now === undefined || (yield* decodeSnapshot(now.snapshot)).state !== 'open') return
-        yield* locked(taskId)(dependencies.poll(now)).pipe(
+        const how = { force: false, fresh: false, began }
+        yield* dependencies.fetchFirst(now, how)
+        yield* locked(taskId)(dependencies.poll(now, how)).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)),
         )
       }

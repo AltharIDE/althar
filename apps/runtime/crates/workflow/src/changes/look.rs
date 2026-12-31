@@ -97,7 +97,7 @@ impl Queueing {
 impl Listening {
     /// One turn of listening to a change. Whether anything happened on it, so a quiet one is asked less often.
     pub(super) async fn look(&self, asked: &Link) -> Result<bool, Failed> {
-        self.look_so(asked, How::default()).await
+        self.look_so(asked, self.begins()).await
     }
 
     /// The same, a conflict looked for as `how` says.

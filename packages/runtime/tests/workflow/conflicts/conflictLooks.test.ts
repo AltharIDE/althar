@@ -9,17 +9,20 @@ import type { CodeHost, Repository } from '@althar/connectors'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { fetchedInto } from '../../../src/kit/git/git'
 import { Changes } from '../../../src/workflow/changes/changes'
-import { makeBases } from '../../../src/workflow/conflicts/bases'
+import { type Began, makeBases } from '../../../src/workflow/conflicts/bases'
 import { makeUnsentConflicts } from '../../../src/workflow/conflicts/unsentConflicts'
 import { hosted, repository, settle, tick, until } from '../../support/support'
 import {
+  FAILED,
   PASSED,
   ask,
   cards,
   git,
+  given,
   hostOf,
   moveHostMainOn,
   moveMainOn,
@@ -175,6 +178,30 @@ describe('why a conflict wasn’t asked of its lead', () => {
 })
 
 describe('the branch a pull request goes into', () => {
+  it.live('is merged as its host has it, though it moved as the host was asked', () => {
+    const { working, bare } = hosted()
+    let moves = false
+    let broken = false
+    const github = hostOf(bare, () => (broken ? FAILED : PASSED), undefined, {
+      // Asked, its host has main moved on and the checks failing, both since what was fetched before.
+      says: () => {
+        if (!moves) return undefined
+        moves = false
+        broken = true
+        moveHostMainOn(working, bare)
+        return undefined
+      },
+    })
+    return Effect.gen(function* () {
+      const { projectId, threadId } = yield* opened(working, '[lead:resolve]')
+      moves = true
+      yield* (yield* Changes).resolveNow({ projectId })
+      // One ask for both: not the checks first, as of a pull request that merges cleanly.
+      yield* titled(threadId, 'PR #1 conflicts with main, in change.txt, and test failed.')
+      assert.isFalse((yield* given(threadId)).some((body) => body.startsWith('Checks failed')))
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
   const commit = (cwd: string, file: string) => {
     writeFileSync(join(cwd, file), `${file}\n`)
     git(cwd, 'add', '.')
@@ -212,20 +239,41 @@ describe('the branch a pull request goes into', () => {
     renameSync(remote, `${remote}.away`)
     const host = { pushTarget: () => Effect.succeed({ url: remote, header: null }) } as unknown as CodeHost
     const bases = makeBases(1_000)
-    const tip = (branch: string, began: number) =>
+    const tip = (branch: string, began: Began) =>
       Effect.result(
         bases.tipOf({ path: clone, binding: 'b' }, host, {} as Repository, { branch, ref: `origin/${branch}` }, { fresh: false, began }),
       )
     return Effect.gen(function* () {
-      const began = bases.begins()
+      const began = yield* bases.begins
       assert.isTrue(Result.isFailure(yield* tip('main', began)))
       renameSync(`${remote}.away`, remote)
       assert.isTrue(Result.isFailure(yield* tip('next', began)))
       // The next sweep asks it again.
-      assert.isTrue(Result.isSuccess(yield* tip('next', bases.begins())))
+      assert.isTrue(Result.isSuccess(yield* tip('next', yield* bases.begins)))
       // One its remote answers it hasn't is that branch's alone.
-      assert.isTrue(Result.isFailure(yield* tip('nowhere', bases.begins())))
-      assert.isTrue(Result.isSuccess(yield* tip('main', bases.begins())))
+      assert.isTrue(Result.isFailure(yield* tip('nowhere', yield* bases.begins)))
+      assert.isTrue(Result.isSuccess(yield* tip('main', yield* bases.begins)))
+    })
+  })
+
+  it.effect('stands for a look as it was when the look began, however long that waited for its task', () => {
+    const root = mkdtempSync(join(tmpdir(), 'althar-waited-'))
+    const [clone, remote] = [made(root, 'clone'), made(root, 'remote')]
+    let asked = 0
+    const host = { pushTarget: () => Effect.sync(() => ((asked += 1), { url: remote, header: null })) } as unknown as CodeHost
+    const bases = makeBases(1_000)
+    const tip = (began: Began) =>
+      bases.tipOf({ path: clone, binding: 'b' }, host, {} as Repository, { branch: 'main', ref: 'origin/main' }, { fresh: false, began })
+    return Effect.gen(function* () {
+      yield* tip(yield* bases.begins)
+      yield* TestClock.adjust('900 millis')
+      const began = yield* bases.begins
+      yield* tip(began)
+      yield* TestClock.adjust('1 hour')
+      yield* tip(began)
+      assert.strictEqual(asked, 1)
+      yield* tip(yield* bases.begins)
+      assert.strictEqual(asked, 2)
     })
   })
 
