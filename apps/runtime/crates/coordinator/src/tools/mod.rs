@@ -20,14 +20,18 @@ mod issues;
 mod leads;
 mod models;
 mod notes;
+mod offering;
 mod pages;
+mod parts;
 pub mod planner;
 mod proposing;
 mod pull_requests;
 mod releading;
+mod reviewing;
 mod running;
 mod settings;
 mod setups;
+mod shipping;
 mod starting;
 mod tuning;
 mod whereabouts;
@@ -124,6 +128,8 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
             models::list_models(usable.clone(), call)
         })
         .and(steering(planning))
+        .and(reviews(planning))
+        .and(parts_and_work(planning))
         .and(folders(planning))
         .and(of_the_app(planning))
         .and(settings(planning))
@@ -186,6 +192,22 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         .with("change_settings", move |call| {
             settings::change_settings(changes.clone(), call)
         })
+}
+
+/// The reviews of others' pull requests, and those a task is offered.
+fn reviews<A>(planning: &Planning) -> Handlers<A> {
+    let [starts, adds, offers, runs] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("review_pull_request", move |call| {
+            reviewing::review_pull_request(starts.clone(), call)
+        })
+        .with("add_review", move |call| {
+            reviewing::add_review(adds.clone(), call)
+        })
+        .with("offer_review", move |call| {
+            offering::offer_review(offers.clone(), call)
+        })
+        .with("run_it", move |call| reviewing::run_it(runs.clone(), call))
 }
 
 /// The agents a lead starts beside it.
@@ -266,6 +288,47 @@ fn steering<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("stop_following", move |call| {
             buttons::stop_following(unfollows.clone(), call)
+        })
+}
+
+/// A task's parts, and its work on its way out.
+fn parts_and_work<A>(planning: &Planning) -> Handlers<A> {
+    let [starts, joins, adds, changes, removes, points] = std::array::from_fn(|_| planning.clone());
+    let [pushes, ships, finds, opens, sends, resolves] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("start_change", move |call| {
+            parts::start_change(starts.clone(), call)
+        })
+        .with("join_changes", move |call| {
+            shipping::join_changes(joins.clone(), call)
+        })
+        .with("add_part", move |call| parts::add_part(adds.clone(), call))
+        .with("change_part", move |call| {
+            parts::change_part(changes.clone(), call)
+        })
+        .with("remove_part", move |call| {
+            parts::remove_part(removes.clone(), call)
+        })
+        .with("work_toward", move |call| {
+            shipping::work_toward(points.clone(), call)
+        })
+        .with("push_task", move |call| {
+            shipping::push_task(pushes.clone(), call)
+        })
+        .with("ship_task", move |call| {
+            shipping::ship_task(ships.clone(), call)
+        })
+        .with("find_base_again", move |call| {
+            shipping::find_base_again(finds.clone(), call)
+        })
+        .with("open_task_pull_request", move |call| {
+            shipping::open_task_pull_request(opens.clone(), call)
+        })
+        .with("push_task_branch", move |call| {
+            shipping::push_task_branch(sends.clone(), call)
+        })
+        .with("resolve_conflicts", move |call| {
+            shipping::resolve_conflicts(resolves.clone(), call)
         })
 }
 

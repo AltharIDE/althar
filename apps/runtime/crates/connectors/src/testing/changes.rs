@@ -17,6 +17,49 @@ impl FakeService {
         read.or_else(|| change.head_sha.clone())
     }
 
+    /// Puts each open change where its branch was pushed since the last call, with no checks on it yet, as on a real host.
+    pub(super) fn see_pushes(&self, state: &mut State) {
+        let (Some(branch_at), Some(push_url)) = (&self.options.branch_at, &self.options.push_url)
+        else {
+            return;
+        };
+        let open = state
+            .changes
+            .iter()
+            .filter(|change| change.state == ChangeState::Open);
+        let open: Vec<_> = open
+            .map(|change| {
+                (
+                    number_of(change.number),
+                    change.source.clone(),
+                    change.head_sha.clone(),
+                )
+            })
+            .collect();
+        for (number, source, head) in open {
+            let about = state.about(number);
+            let own = format!("head-{number}");
+            let its = head.as_deref() == Some(&own) || head.is_some() && head == about.pushed_at;
+            let (fork, repository) = (about.fork.clone(), about.repository.clone());
+            let path = fork.or_else(|| state.repositories.path_of(&repository));
+            let Some(path) = path.filter(|path| its && !path.is_empty()) else {
+                continue;
+            };
+            let Some(pushed) = branch_at(&push_url(&path), &source) else {
+                continue;
+            };
+            let about = state.about(number);
+            let was = about.pushed_at.replace(pushed.clone());
+            if was.is_some_and(|was| was != pushed) {
+                about.checks.clear();
+            }
+            let change = (state.changes.iter_mut()).find(|one| number_of(one.number) == number);
+            if let Some(change) = change {
+                change.head_sha = Some(pushed);
+            }
+        }
+    }
+
     /// A change a call is on.
     pub(super) fn here(
         &self,
@@ -85,11 +128,13 @@ impl FakeService {
             author: Some(self.me()),
             ..blank(repository, number, state.now())
         };
-        state.keep_change(repository, opened.clone());
+        state.keep_change(repository, opened);
         if let Some(from) = &change.from {
             state.about(number).fork = Some(from.path.clone());
         }
-        state.answered(self.product, "openChange", opened)
+        self.see_pushes(&mut state);
+        let stands = self.here(&state, number)?;
+        state.answered(self.product, "openChange", stands)
     }
 
     pub(super) async fn change(

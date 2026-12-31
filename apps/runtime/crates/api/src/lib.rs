@@ -55,6 +55,7 @@ mod threads;
 mod tool_words;
 mod tools;
 mod work_words;
+mod workers;
 mod workspace;
 
 use std::path::PathBuf;
@@ -92,10 +93,12 @@ use althar_rt_reach::pairings::DevicePairings;
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::load::MachineLoad;
 use althar_rt_read::storage_sizes::StorageSizes;
+use althar_rt_read::workers::WorkerLists;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
+use althar_rt_workers::execution::Execution;
 use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
@@ -105,6 +108,8 @@ use althar_rt_workflow::elsewhere::Elsewhere;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
+use althar_rt_workflow::reviews::after_merge::MergeReviews;
+use althar_rt_workflow::reviews::of_others::Reviews;
 use althar_rt_workflow::runs::Runs;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
@@ -220,12 +225,20 @@ pub struct Services {
     pub chats: Chats,
     /// The tasks' changes on their code hosts, listened to.
     pub changes: Changes,
+    /// The reviews of what merged with none.
+    pub merge_reviews: MergeReviews,
+    /// The reviews of others' pull requests.
+    pub reviews: Reviews,
     /// What agents drafted that goes outside on the person's word.
     pub drafts: Drafts,
     /// Merges the person asked for, each waiting for its checks and its turn.
     pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
+    /// The workspace's workers, whether or not it takes any yet.
+    pub workers: Execution,
+    /// Them as its windows list them.
+    pub worker_lists: WorkerLists,
     /// The devices that may reach the workspace, each checked again before every call it makes.
     pub identities: ClientIdentities,
     /// The codes that pair one, and where phones reach the workspace.

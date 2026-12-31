@@ -211,7 +211,6 @@ impl Said {
 pub fn fixing(facts: &Facts<'_>, task_id: &str) -> Result<Fixing, ReadError> {
     let mut all = Fixing::default();
     for one in fixing_each(facts, task_id)? {
-        // One waiting still waits for a session that runs, and none does here.
         let untold = one.unreached && one.untold;
         all.running |= one.running;
         all.with_lead |= one.open && one.failing && !untold;
@@ -520,9 +519,9 @@ fn failing_words(failing: &[&str]) -> String {
 /// What became of the messages that told its lead its checks failed.
 #[derive(Default)]
 struct Reached {
-    /// A turn took one up.
+    /// A turn took one up, or will: it waits for a session that runs.
     taken_up: bool,
-    /// The thread one waits on.
+    /// The thread one waits on, where no session runs there: it is told once one does.
     waits_on: Option<String>,
 }
 
@@ -538,9 +537,15 @@ fn reached(facts: &Facts<'_>, link: &Link, failed_at: &str) -> Result<Reached, R
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let mut waits = sent.iter().filter(|(_, state)| state == "queued");
+    let waits_on = waits.next().map(|(thread, _)| thread.clone());
+    // One that waits for a session that runs has reached it: its next turn takes it up, however long this one goes on.
+    let running = waits_on.as_ref().is_some_and(|thread| {
+        let sessions = facts.minding.now().sessions();
+        sessions.iter().any(|on| on.thread_id == *thread)
+    });
     Ok(Reached {
-        taken_up: sent.iter().any(|(_, state)| state == "delivered"),
-        waits_on: waits.next().map(|(thread, _)| thread.clone()),
+        taken_up: running || sent.iter().any(|(_, state)| state == "delivered"),
+        waits_on: waits_on.filter(|_| !running),
     })
 }
 

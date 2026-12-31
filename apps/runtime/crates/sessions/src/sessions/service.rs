@@ -313,20 +313,22 @@ impl Sessions {
         }
     }
 
-    /// Lets go of a session at rest, which what is said to it next starts again. By work of its own, so a caller that gives up
-    /// never leaves it half stopped.
-    pub async fn retire_idle(&self, thread_id: &str, session_id: &str) {
+    /// Lets go of a session at rest, as one whose worker is waited for or a helper's: whether it went. What is said to it next
+    /// starts it again. By work of its own, so a caller that gives up never leaves it half stopped.
+    pub async fn retire_idle(&self, thread_id: &str, session_id: &str) -> bool {
         let (core, thread, session) = (self.0.clone(), thread_id.to_owned(), session_id.to_owned());
         let retiring = async move {
-            if let Err(error) = core.retires_idle(&thread, &session).await {
+            let retired = core.retires_idle(&thread, &session).await;
+            retired.unwrap_or_else(|error| {
                 tracing::warn!(%error, "Could not let an idle session go");
-            }
+                false
+            })
         };
         let work = self
             .0
             .background
             .fork("Sessions.retireIdle", &self.0.closing, retiring);
-        work.join().await;
+        matches!(work.join().await, Exit::Done(true))
     }
 
     /// The person's start that failed before its session was recorded, as where the model asked for isn't offered: said in the

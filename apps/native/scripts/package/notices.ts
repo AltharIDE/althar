@@ -66,13 +66,16 @@ interface Metadata {
   }
 }
 
-/** The programs a package has, whose crates are in it. */
-const PROGRAMS = ['althar-native', 'althar-web-helper']
+/** The programs a package has, whose crates are in it, by the workspace each is built in: the runtime in Rust's is the repository's. */
+const PROGRAMS: Readonly<Record<string, readonly string[]>> = {
+  [native]: ['althar-native', 'althar-web-helper'],
+  [root]: ['althar-runtime'],
+}
 
-const metadata = (...args: string[]) =>
+const metadata = (workspace: string, ...args: string[]) =>
   JSON.parse(
     execFileSync('cargo', ['metadata', '--locked', '--format-version', '1', ...args], {
-      cwd: native,
+      cwd: workspace,
       encoding: 'utf8',
       maxBuffer: 1 << 28,
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -93,14 +96,15 @@ const sourceOf = (crate: Crate) =>
     ? `https://github.com/AltharIDE/althar/tree/main/apps/native/vendor/${crate.name}, changed by Althar as the patches beside it say`
     : `https://crates.io/crates/${crate.name}/${crate.version}`
 
-/** The crates linked into the programs for a system: what they build with, and what only makes code, isn't in them. */
-const linked = (triple: string) => {
-  const { packages, workspace_members: members, resolve: resolved } = metadata('--filter-platform', triple)
+/** The crates linked into a workspace's programs for a system: what they build with, and what only makes code, isn't in them. */
+const linked = (triple: string, workspace: string) => {
+  const { packages, workspace_members: members, resolve: resolved } = metadata(workspace, '--filter-platform', triple)
+  const programs = PROGRAMS[workspace] ?? []
   const crates = new Map(packages.map((crate) => [crate.id, crate]))
   const needs = new Map(resolved.nodes.map((node) => [node.id, node.deps]))
   const found = new Set<string>()
-  const next = members.filter((id) => PROGRAMS.includes(crates.get(id)?.name ?? ''))
-  if (next.length !== PROGRAMS.length) throw new Error(`The workspace lacks one of ${PROGRAMS.join(', ')}`)
+  const next = members.filter((id) => programs.includes(crates.get(id)?.name ?? ''))
+  if (next.length !== programs.length) throw new Error(`The workspace lacks one of ${programs.join(', ')}`)
   for (let id = next.pop(); id !== undefined; id = next.pop()) {
     if (found.has(id)) continue
     found.add(id)
@@ -114,8 +118,10 @@ const linked = (triple: string) => {
 /** An author as a manifest writes one, `Name <mail> (site)`, by name alone. */
 const nameOf = (author: string) => author.split(/[<(]/, 1)[0]!.trim()
 
-export const crateNotices = (triple: string): readonly Notice[] =>
-  linked(triple).map((crate) => {
+/** The crates in a package's programs for a system, with the runtime in Rust's where it carries it; one both have, once. */
+export const crateNotices = (triple: string, runtime = false): readonly Notice[] => {
+  const all = [...linked(triple, native), ...(runtime ? linked(triple, root) : [])]
+  return [...new Map(all.map((crate) => [`${crate.name} ${crate.version}`, crate])).values()].map((crate) => {
     const licences = licencesOf(crate.license ?? '')
     if (licences === undefined)
       throw new Error(`The crate ${crate.name} ${crate.version} is licensed ${crate.license ?? 'under nothing it says'}`)
@@ -132,6 +138,7 @@ export const crateNotices = (triple: string): readonly Notice[] =>
       ...(by.includes('MPL-2.0') || crate.source === null ? { source: sourceOf(crate) } : {}),
     }
   })
+}
 
 /* ---- What comes another way ---- */
 
@@ -173,9 +180,9 @@ const nativeOthers = (): readonly Notice[] => [
 /* ---- The file ---- */
 
 /** Writes the notices of a package beside what it carries: `resources` as staged, its bundles' maps in `dist`. */
-export const writeNotices = (resources: string, dist: readonly string[], platform: string, arch: string) => {
+export const writeNotices = (resources: string, dist: readonly string[], platform: string, arch: string, runtime = false) => {
   const npm = [...new Set([...installed(resources), ...bundled(dist)])].map(npmNotice)
-  const crates = crateNotices(tripleOf(platform, arch))
+  const crates = crateNotices(tripleOf(platform, arch), runtime)
   writeFileSync(
     join(resources, NOTICES),
     written([...crates, ...npm, documents(join(resources, 'viewer/assets')), ...others(), ...nativeOthers()]),
@@ -213,7 +220,7 @@ export const wrongs = (): readonly string[] => {
 }
 
 const update = () => {
-  const crates = metadata()
+  const crates = metadata(native)
     .packages.filter((crate) => !ours(crate))
     .map((crate) => [`${crate.name} ${crate.version}`, crate.license ?? ''] as const)
   writeFileSync(ledger, `${JSON.stringify(Object.fromEntries(crates.sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`)

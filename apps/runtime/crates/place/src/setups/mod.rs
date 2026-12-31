@@ -9,7 +9,10 @@ pub mod again;
 mod clones;
 mod from_checkout;
 mod lines;
+pub mod lock_outside;
+pub mod on_worker;
 pub mod recording;
+mod safely;
 mod setting_up;
 mod teardown;
 pub mod told;
@@ -38,6 +41,7 @@ use crate::projects::setup::{Recorded, recorded_of};
 use clones::Stop;
 use from_checkout::{Taken, clone_packages, copy_into};
 use lines::Line;
+pub use safely::Installed;
 use setting_up::SettingUp;
 pub use teardown::Torn;
 use words::{line_of, shown_of};
@@ -341,6 +345,7 @@ impl Inner {
                     // A task's own folder names its stack; the coordinator's copies and the person's checkout keep
                     // Compose's own name.
                     task_folder: unset.worktree.parent().filter(|_| keeps),
+                    env: &[],
                 };
                 match self.run_line(asked, stops).await? {
                     Some(ran) => Some(ran),

@@ -327,6 +327,22 @@ describe('changing a part', () => {
       })
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  it.live('takes their checkout off a commit of their own, on no branch, and puts it back there', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      git(working, 'switch', '-q', '--detach')
+      git(working, 'commit', '-q', '--allow-empty', '-m', 'A try of mine')
+      const head = git(working, 'rev-parse', 'HEAD')
+      const move = (to: 'worktree' | 'checkout') => callTool(task.lead, 'change_part', { part: 'folder', to, why: 'To try it.' })
+      assert.strictEqual(yield* move('checkout'), `${task.slug} works Local, in the person’s checkout now; its lead starts afresh there.`)
+      assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), task.branch)
+      yield* move('worktree')
+      assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
+      assert.strictEqual(git(working, 'rev-parse', 'HEAD'), head)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
 })
 
 describe('removing a part', () => {

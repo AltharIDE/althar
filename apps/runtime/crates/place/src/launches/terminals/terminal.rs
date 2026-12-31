@@ -78,6 +78,8 @@ pub(super) struct Facts {
     pub shell: String,
     pub started_at: String,
     pub pid: u32,
+    /// It runs on its task's worker, whose terminal says what runs in front.
+    pub is_there: bool,
 }
 
 /// A terminal.
@@ -260,7 +262,8 @@ impl Terminal {
 
     pub fn shown(&self) -> ShownTerminal {
         let now = self.now();
-        let Facts { shell, .. } = &self.facts;
+        let theirs = now.screen.as_ref().and_then(|screen| screen.shell());
+        let shell = theirs.as_ref().unwrap_or(&self.facts.shell);
         ShownTerminal {
             id: self.facts.id.clone(),
             project_id: self.facts.project_id.clone(),

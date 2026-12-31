@@ -39,12 +39,17 @@ pub(crate) struct Projects {
 /// A repository of a project's.
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
+    pub id: String,
+    /// As its folders are called, and its project's.
+    pub slug: String,
+    pub project_slug: String,
     /// As the project calls it.
     pub name: String,
     /// Its remotes as the project keeps them.
     remotes: Vec<String>,
     change_target: Option<String>,
-    path: Option<PathBuf>,
+    /// Where it is on this computer.
+    pub path: Option<PathBuf>,
 }
 
 impl Binding {
@@ -55,12 +60,17 @@ impl Binding {
             remotes: serde_json::from_str(&remotes).unwrap_or_default(),
             change_target: row.get(2)?,
             path: row.get::<_, Option<String>>(3)?.map(PathBuf::from),
+            id: row.get(4)?,
+            slug: row.get(5)?,
+            project_slug: row.get(6)?,
         })
     }
 }
 
 /// Where one a link or a number names is.
 pub(crate) struct Place {
+    /// The connection that reaches it.
+    pub connection_id: String,
     pub host: Arc<dyn CodeHost>,
     /// Its repository's path on the host.
     pub path: Vec<String>,
@@ -169,15 +179,13 @@ impl Projects {
         let (device, project) = (self.instance.device_id.clone(), project_id.to_owned());
         let read = move |connection: &Connection| {
             let (join, archived) = match here {
-                true => (
-                    "JOIN",
-                    "JOIN projects p ON p.id = b.project_id AND p.archived_at IS NULL",
-                ),
+                true => ("JOIN", "AND p.archived_at IS NULL"),
                 false => ("LEFT JOIN", ""),
             };
             let all = format!(
-                "SELECT b.display_name, b.remote_fingerprints, b.change_target, l.path FROM repository_bindings b
-                {join} repository_locations l ON l.binding_id = b.id AND l.device_id = ?1 {archived}
+                "SELECT b.display_name, b.remote_fingerprints, b.change_target, l.path, b.id, b.slug, p.slug FROM repository_bindings b
+                {join} repository_locations l ON l.binding_id = b.id AND l.device_id = ?1
+                JOIN projects p ON p.id = b.project_id {archived}
                 WHERE b.project_id = ?2 AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid"
             );
             rows(connection, &all, [&device, &project], Binding::read)
@@ -266,6 +274,7 @@ impl Projects {
             let at = self.named_by(&bindings, (&host, &lower));
             let at = at.await?.ok_or(Unplaced::OtherRepository(whole))?;
             return Ok(Place {
+                connection_id: linked.connection_id,
                 host: of,
                 path,
                 number,
@@ -282,6 +291,7 @@ impl Projects {
         }
         let Hosted { at, found } = hosted.pop().ok_or(Unplaced::RepositoryUnconnected)?;
         Ok(Place {
+            connection_id: found.connection_id,
             host: found.host,
             path: found.path,
             number: Num(number),

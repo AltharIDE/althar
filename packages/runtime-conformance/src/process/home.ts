@@ -187,7 +187,6 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     ALTHAR_CHOSEN_WORKTREES: '',
     ALTHAR_LOGS: inside('logs'),
     ALTHAR_FAKE_HOST_ACTS: inside('host-acts'),
-    ALTHAR_FAKE_NO_PICTURES: '1',
     // Where a push to the fake code host goes: a scenario that pushes makes a repository of this name.
     ALTHAR_FAKE_REMOTE: join(inside('folders'), 'kestrel'),
   }

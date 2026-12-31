@@ -50,7 +50,7 @@ impl Here {
         };
         let opens = Opens {
             profile: folder("profile"),
-            worktrees: folder("worktrees"),
+            worktrees: folder("worktrees").into(),
             workspace_id: workspace_id(),
             background: Background::new(clock),
             release: None,
@@ -385,7 +385,7 @@ async fn an_operators_certificates_are_served_and_it_adds_no_worker_itself() {
 async fn what_isnt_an_operators_own_private_certificates_is_refused() {
     let here = Here::new();
     let operator = Operator::at(here.root.path());
-    let checkout = here.opens.worktrees.join("key.pem");
+    let checkout = here.opens.worktrees.now().join("key.pem");
     write_private(&checkout, operator.authority.serves.key.as_bytes()).unwrap();
     let other = KeyPair::generate().unwrap().serialize_pem();
     let other = operator.keeps("other.key", &other);
@@ -477,7 +477,7 @@ async fn an_operators_relay_carries_its_workers_one_after_another_and_the_port_i
     let here = Here::new();
     let operator = Operator::at(here.root.path());
     let now = SystemClock.now_millis();
-    let made = Operator::at(&here.opens.worktrees);
+    let made = Operator::at(&here.opens.worktrees.now());
     let relays = althar_rt_reach::certificates::new_authority("relay", now).unwrap();
     let hosts = ["localhost".to_owned()];
     let lasting = althar_rt_reach::certificates::Lasting::Long;

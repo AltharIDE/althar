@@ -165,6 +165,7 @@ impl Two {
         changes
             .push(person(), TASK.to_owned(), seen, Some(url))
             .await
+            .map(drop)
     }
 }
 

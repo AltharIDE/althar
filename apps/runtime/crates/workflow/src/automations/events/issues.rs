@@ -121,6 +121,8 @@ async fn news(
             continue;
         }
         sightings.push(Sighting {
+            named: String::new(),
+            since: None,
             key,
             url: issue.url.clone(),
             title: format!("{} {}", issue.key, issue.title),

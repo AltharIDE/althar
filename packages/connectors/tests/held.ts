@@ -315,6 +315,10 @@ export const always = <T>(says: T) => Object.assign((): T => says, { says })
 /** Where a push goes, each repository in a folder of its own path within one. */
 export const pushedTo = (says: string) => Object.assign((path: ReadonlyArray<string>) => `${says}/${path.join('/')}.git`, { says })
 
+/** Where each branch is where pushes go, by the repository's address and the branch's name. */
+export const branches = (says: Readonly<Record<string, string>>) =>
+  Object.assign((url: string, branch: string) => says[`${url} ${branch}`] ?? null, { says })
+
 /** What of its options a case keeps: neither the network nor what is asked for on each call, but what a function says in full. */
 const optionsOf = (options: object) =>
   Object.fromEntries(

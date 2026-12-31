@@ -18,7 +18,7 @@ pub mod on_board;
 pub(crate) mod on_git;
 mod on_it;
 mod parts;
-mod pictures;
+pub(crate) mod pictures;
 mod pull_page;
 pub(crate) mod reviews;
 mod runs;
@@ -39,6 +39,7 @@ use crate::Reading;
 pub use branches::Folder;
 pub use checks::{FIX_ROUNDS, FixingOn, Hands, OTHERS_WAIT, STUCK_AFTER, pushed_unread};
 pub use on_git::IN_TARGET;
+pub use reviews::offer as review_offered;
 pub use runs::{BeforeStart, before_start, waiting};
 pub use unshipped::{AfterLast, LEFT_OUT, Shipping, after_last, commits_in};
 

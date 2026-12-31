@@ -13,15 +13,17 @@ use althar_rt_place::policy::conventions::{
     Conventions, TitleIssue, conventions_at, rule_of, title_for,
 };
 use althar_rt_place::policy::names::NameKind;
-use althar_rt_store::ActError;
+use althar_rt_store::items::{At, add_item};
+use althar_rt_store::reads::first;
 use althar_rt_store::redact::redact_in_prose;
 use althar_rt_store::task_title::{TITLE_LENGTH, retitle_task};
+use althar_rt_store::{ActError, content};
 
 use super::Changes;
 use super::opening::{IssueLink, is_there, issues_of};
 use super::reaching::Reached;
-use super::records::{same_path, word_of};
-use super::redescribing::is_unsure;
+use super::records::{Snapshot, links_of, same_path, word_of};
+use super::redescribing::{is_unsure, refusal_of};
 use super::turns::Listening;
 use crate::failed::Failed;
 
@@ -78,7 +80,141 @@ impl Changes {
     }
 }
 
+/// What came of a task's new title on each of its pull requests: those that took it, and those that kept theirs.
+#[derive(Default)]
+struct Followed {
+    said: Vec<String>,
+    kept: Vec<String>,
+}
+
+impl Changes {
+    /// A task's open pull requests take its title, those Althar opened, by the project's naming; what came of each, in words.
+    pub async fn follow_title(&self, task_id: &str) -> Vec<String> {
+        let listening = &self.0.listening;
+        let following = Box::pin(listening.follows_title(task_id));
+        match listening.locks.with_lock(task_id, following).await {
+            Ok(Followed { said, kept }) => said.into_iter().chain(kept).collect(),
+            Err(error) => {
+                tracing::warn!(%error, "A task’s pull request did not follow its title");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The same, apart: what a host refused goes in the task's thread, where the person renamed it. One at a time on a task, each
+    /// with its title as it is then, so of two renames the last one's stands on the host.
+    pub fn follow_title_later(&self, task_id: &str) {
+        let (inner, task_id) = (self.0.clone(), task_id.to_owned());
+        let listening = &self.0.listening;
+        let following = async move {
+            if let Err(error) = inner.listening.says_kept(task_id).await {
+                tracing::warn!(%error, "A task’s pull request did not follow its title");
+            }
+        };
+        (listening.background).fork("Changes.followTitle", &listening.scope, following);
+    }
+}
+
 impl Listening {
+    async fn says_kept(&self, task_id: String) -> Result<(), Failed> {
+        let following = Box::pin(self.follows_title(&task_id));
+        let Followed { kept, .. } = self.locks.with_lock(&task_id, following).await?;
+        if kept.is_empty() {
+            return Ok(());
+        }
+        let saying = move |writing: &Writing<'_>| {
+            let thread = writing.read(|connection| {
+                let thread = "SELECT project_id, id FROM threads WHERE task_id = ?1 AND kind = 'task' LIMIT 1";
+                let found: Option<(String, String)> = first(connection, thread, [&task_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+                Ok::<_, ActError>(found)
+            })?;
+            let Some((project_id, thread_id)) = thread else {
+                return Ok(());
+            };
+            for line in kept {
+                let notice = content!(Notice; "source" => "runtime", "severity" => "warning", "title" => line);
+                add_item(writing, &At::of(&project_id, &thread_id), &notice)?;
+            }
+            Ok::<_, ActError>(())
+        };
+        Ok(self.ledger.write(None, saying).await?)
+    }
+
+    async fn follows_title(&self, task_id: &str) -> Result<Followed, Failed> {
+        let task = task_id.to_owned();
+        let read = self.read(move |connection| {
+            let title = "SELECT title FROM tasks WHERE id = ?1";
+            let title: Option<String> = first(connection, title, [&task], |row| row.get(0))?;
+            Ok((title, links_of(connection, &task)?))
+        });
+        let (title, links) = read.await?;
+        let mut followed = Followed::default();
+        let Some(title) = title else {
+            return Ok(followed);
+        };
+        for link in links {
+            // One a task follows that someone else opened keeps the title its author gave it: only an edit asked for changes it.
+            let seen = link.seen().ok();
+            let its = |seen: &Snapshot| seen.is_open() && !seen.is("attached");
+            let Some(seen) = seen.filter(its).filter(|_| link.connection_id.is_some()) else {
+                continue;
+            };
+            let name = seen.name();
+            match Box::pin(self.takes_title(task_id, seen.url(), &title)).await {
+                Ok(None) => {}
+                Ok(Some(title)) => {
+                    followed
+                        .said
+                        .push(format!("{name} is called “{title}” now."));
+                }
+                Err(error) if is_unsure(&error) => followed.kept.push(format!(
+                    "Althar couldn’t tell whether {name} took the task’s title: its host’s answer was lost. Look at it before saying either way."
+                )),
+                Err(error) => {
+                    let why = refusal_of(&error);
+                    let why = why.unwrap_or_else(|| "Althar couldn’t reach it.".to_owned());
+                    followed.kept.push(format!("{name} kept its title: {why}"));
+                }
+            }
+        }
+        Ok(followed)
+    }
+
+    /// The title an open one has now, where it had another.
+    async fn takes_title(
+        &self,
+        task_id: &str,
+        url: &str,
+        words: &str,
+    ) -> Result<Option<String>, Failed> {
+        let on = self.current(task_id, Some(url)).await?;
+        let now = (on.host).change(&on.repository, on.seen.number(), false);
+        let now = now.await?;
+        if now.state != ChangeState::Open {
+            return Ok(None);
+        }
+        let task = task_id.to_owned();
+        let issues = self.read(move |connection| issues_of(connection, &task));
+        let issue = issues.await?.into_iter().next();
+        let conventions = match self.worktree_of(task_id, on.seen.url()).await? {
+            Some(folder) => Some(conventions_at(&self.git, &folder.path, "HEAD").await),
+            None => None,
+        };
+        let titled = self.title_on(&on, words, (conventions.as_ref(), issue.as_ref()));
+        let title = titled.await?;
+        if title == now.title {
+            return Ok(None);
+        }
+        let edit = ChangeEdit {
+            title: Some(title.clone()),
+            ..ChangeEdit::default()
+        };
+        self.edit_on_host(&on, &now, &edit).await?;
+        Ok(Some(title))
+    }
+
     async fn edits(&self, edit: Edit<'_>) -> Result<String, Failed> {
         let Retitled { title, body } = edit.given;
         if title.is_none() && body.is_none() {

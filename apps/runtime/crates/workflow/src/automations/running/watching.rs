@@ -18,7 +18,7 @@ use super::occurrences::Went;
 use super::starting::Before;
 use crate::changes::lead_stopped::{Stopped, StoppedOf};
 
-const REVIEW_STOPPED: &str = "Its review was stopped before its lead drafted one.";
+pub(super) const REVIEW_STOPPED: &str = "Its review was stopped before its lead drafted one.";
 
 /// When the computer slept, as far as this launch saw: no agent works meanwhile, and nobody answers one.
 #[derive(Default)]

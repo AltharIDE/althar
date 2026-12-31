@@ -27,16 +27,15 @@ use std::sync::Arc;
 
 use althar_kit::errors::{ErrorCode, ReviewRefusedWhy};
 use althar_record::Ledger;
-use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::usage::PlanUsage;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_store::failures::Failures;
 use althar_rt_store::{ActError, Instance, Lane, Reads};
-use futures_util::future::BoxFuture;
 
 use crate::busy::Busy;
+use crate::reviews::of_others::Reviews;
 use crate::runs::Runs;
 use crate::runs::checkouts::Checkouts;
 
@@ -47,40 +46,6 @@ pub use placing::{Choice, On, unplaced};
 pub use proposing::{AsPreset, Proposal};
 use theirs::Which;
 pub use theirs::{Theirs, held_for_them};
-
-/// Who leads the reviews of others' pull requests (packages/runtime/src/workflow/reviews/reviews.ts): a plan that is one
-/// starts its lead in its thread rather than a run.
-pub trait ReviewLeads: Send + Sync {
-    /// Whether one can be led here, asked before its plan is accepted.
-    fn ready(&self) -> Result<(), ActError>;
-
-    /// Starts its lead, on the plan's one step.
-    fn lead<'a>(
-        &'a self,
-        task_id: &'a str,
-        step: &'a Json,
-        actor_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), ActError>>;
-}
-
-/// Reviews of others' pull requests aren't led here yet: such a plan is refused, and stays as it is.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoReviews;
-
-impl ReviewLeads for NoReviews {
-    fn ready(&self) -> Result<(), ActError> {
-        Err(ActError::owed("the lead of a review of a pull request"))
-    }
-
-    fn lead<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a Json,
-        _: &'a str,
-    ) -> BoxFuture<'a, Result<(), ActError>> {
-        Box::pin(async { self.ready() })
-    }
-}
 
 /// What plans are made and started with.
 pub struct Parts {
@@ -94,7 +59,8 @@ pub struct Parts {
     /// Up next, which the person orders.
     pub busy: Busy,
     pub runs: Runs,
-    pub reviews: Arc<dyn ReviewLeads>,
+    /// Whose lead a plan that is one starts in its thread, rather than a run.
+    pub reviews: Reviews,
     /// Told of one that couldn't start as its time came.
     pub failures: Failures,
     /// Woken as the record grows while a plan waits for another task.
@@ -115,7 +81,7 @@ struct Inner {
     plan_usage: PlanUsage,
     busy: Busy,
     runs: Runs,
-    reviews: Arc<dyn ReviewLeads>,
+    reviews: Reviews,
     failures: Failures,
     grown: Grown,
 }

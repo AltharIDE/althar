@@ -56,6 +56,7 @@ SELECT k.project_id, t.id AS thread_id, k.title, k.slug, k.state, k.settled_at, 
   -- When its last agent went: for a moment after, with nothing that says why, the next is on its way (DEV-173).
   (SELECT max(s.ended_at) FROM provider_sessions s JOIN threads h ON h.id = s.thread_id WHERE h.task_id = k.id)
     AS last_ended,
+  (SELECT s.id FROM threads s WHERE s.task_id = k.id AND s.kind = 'step' AND s.node_key = 'review' LIMIT 1) AS review,
   -- Whether its lead has had a turn yet: before its first, no agent has worked on it.
   (SELECT count(*) FROM turn_deliveries d WHERE d.thread_id = t.id) AS turns,
   -- Its folder being set up (Setups.ts): whether by the setup kept for its repository (1), else the install its

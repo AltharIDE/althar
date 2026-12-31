@@ -295,6 +295,20 @@ it.live('tells its workers its names for them at Althar’s relay with each hear
   ),
 )
 
+it.live('enrolls nothing for a key that isn’t one', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = workerTestDirectory()
+      const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
+      mkdirSync(paths.profile, { mode: 0o700 })
+      const listener = yield* openWorkers(paths, workspaceId)
+      assert.throws(() => listener.managed!.enroll({ publicKey: Buffer.from('no key'), name: 'box', ssh: null }))
+      // Else it would be listed for good, with nothing to connect as it.
+      assert.deepStrictEqual(listener.workers(), [])
+    }),
+  ),
+)
+
 it.live('enrolls a machine without SSH with a one-time code, once, and again for a lost reply', () =>
   Effect.scoped(
     Effect.gen(function* () {

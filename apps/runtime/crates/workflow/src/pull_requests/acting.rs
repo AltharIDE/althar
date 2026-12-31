@@ -102,7 +102,7 @@ fn ask_author(target: &str) -> String {
 
 /// Which pull request a call names, and the person's message it names for their word.
 #[derive(Clone, Copy)]
-pub(super) struct Pull<'a> {
+pub(crate) struct Pull<'a> {
     pub named: &'a str,
     pub message: Option<&'a str>,
 }

@@ -219,7 +219,7 @@ describe('what an agent is told of the project’s tasks, as the Rust says it', 
         agent('task_c', { helper: 'thr_helper' }),
         { ...agent('task_nameless'), kept: true, reason: 'background' },
       ]
-      const cases = Array.from({ length: 96 }, (_, index) => ({
+      const cases = Array.from({ length: 128 }, (_, index) => ({
         nth: nth([0, 1, 4, null], index),
         offline: index % 11 === 0,
         atOnce: nth([1, 2, 3], index),
@@ -229,6 +229,18 @@ describe('what an agent is told of the project’s tasks, as the Rust says it', 
         automated: nth([[], ['task_waits'], ['task_a'], ['task_waits', 'task_a', 'task_b']], Math.floor(index / 4)),
         left: nth([[], [left], [{ ...left, name: 'The dev server' }, left, { ...left, ended: { at: '', code: 0 } }]], index),
         slugs: { task_a: 'add-a-retry', task_b: 'the-server', task_c: 'help' },
+        // The worker it waits for, in the last of them: its number, whether it updates, and what an older release holds.
+        ...(index < 96
+          ? {}
+          : {
+              worker: {
+                running: nth([[], ['task_a'], ['task_a', 'task_c']], index),
+                atOnce: nth([1, 2], index),
+                sideBySide: index % 3 !== 0,
+                ...(index % 7 === 0 ? { updating: true } : {}),
+                ...(index % 3 === 0 ? { holds: nth(['task_c', null, 'task_waits', 'task_nameless'], index) } : {}),
+              },
+            }),
       }))
       const base = {} as Busy['Service']
       for (const [index, given] of cases.entries()) {
@@ -242,17 +254,21 @@ describe('what an agent is told of the project’s tasks, as the Rust says it', 
               atOnce: given.atOnce,
               configured: given.configured,
               offline: given.offline,
-              holders: given.holders,
+              holders: given.worker === undefined ? given.holders : given.holders.map((holder) => ({ ...holder, workerId: 'wrk_a' })),
             }),
             line: () => Effect.succeed({ continuing: [], tasks: line, order: line, reordered: false }),
-            waitsForWorker: Effect.succeed(new Map()),
-            workers: Effect.succeed(new Map()),
+            waitsForWorker: Effect.succeed(new Map(given.worker === undefined ? [] : [['task_waits', 'wrk_a']])),
+            workers: Effect.succeed(
+              new Map(given.worker === undefined ? [] : [['wrk_a', { ...given.worker, atOnce: { count: given.worker.atOnce } }]]),
+            ),
             held: Effect.succeed(new Map(given.held === null ? [] : [['task_waits', given.held]])),
           } as unknown as Busy['Service']),
           Effect.provideService(Sessions, {
             running: () => Effect.succeed(Option.some({ background: given.left })),
           } as unknown as Sessions['Service']),
-          Effect.provideService(RuntimeConfig, {} as RuntimeConfig['Service']),
+          Effect.provideService(RuntimeConfig, {
+            workers: { enrolled: () => [{ workerId: 'wrk_a', name: 'The big one' }] },
+          } as unknown as RuntimeConfig['Service']),
           Effect.provideService(
             SqlClient.SqlClient,
             store([

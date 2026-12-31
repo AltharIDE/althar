@@ -25,7 +25,7 @@ use crate::{
     drafts, elsewhere, folders, goals, home, keeps, launches, live_lane, marks, models, places,
     plans, presets, previews, projects, repositories, rules as project_rules, runs, search,
     sending, sessions, settings, skills, starting, stuck, task_folders, tasks, teams, terminals,
-    threads, tools, workspace,
+    threads, tools, workers, workspace,
 };
 
 /// The API, as far as it is served.
@@ -350,6 +350,8 @@ served! {
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
     command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
     command SetReviewAfterMerge => plans::set_review_after_merge;
+    command FixAfterMerge => plans::fix_after_merge;
+    command LeaveAfterMerge => plans::leave_after_merge;
     command StartPlan => plans::start_plan;
     command HoldPlan => plans::hold_plan;
     command PlacePlan => plans::place_plan;
@@ -362,6 +364,7 @@ served! {
     command ChangeReviewDraft => drafts::change_review_draft;
     command PostReviewDraft => drafts::post_review_draft;
     command DiscardReviewDraft => drafts::discard_review_draft;
+    command TrustBot => project_rules::trust_bot;
     command ChangeIssueDraft => drafts::change_issue_draft;
     command FileIssueDraft => drafts::file_issue_draft;
     command DiscardIssueDraft => drafts::discard_issue_draft;
@@ -381,6 +384,7 @@ served! {
     command RefreshTask => changes::refresh_task;
     command OpenChange => changes::open_change;
     command MarkReady => changes::mark_ready;
+    command PostScreenshots => changes::post_screenshots;
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;
     command Ship => changes::ship;
@@ -407,6 +411,17 @@ served! {
     command MoveInLine => places::move_in_line;
     command StartAnyway => places::start_anyway;
     command SetAgentsAtOnce => places::set_agents_at_once;
+    answer GetWorkers => workers::get_workers;
+    answer ListProjectWorkers => workers::list_project_workers;
+    command AddWorker gives(
+        "workspaceId", "workerId", "authority", "certificate", "serverName", "port", "addresses", "relays"
+    ) => workers::add_worker;
+    answer CreateWorkerCode => workers::create_worker_code;
+    command RemoveWorker => workers::remove_worker;
+    command UpdateWorker => workers::update_worker;
+    command CancelWorkerUpdate => workers::cancel_worker_update;
+    command SetWorkerAgentsAtOnce => workers::set_worker_agents_at_once;
+    command SetWorkerProjects => workers::set_worker_projects;
     command SetToolInProject => settings::set_tool_in_project;
     answer GetAgentTools => tools::get_agent_tools;
     answer GetServerDetail => tools::get_server_detail;
@@ -484,6 +499,7 @@ served! {
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command StopBackground => runs::stop_background;
+    command RunIt => runs::run_it;
     command StopRunning => runs::stop_running;
     command ClearBackground => runs::clear_background;
     answer ReadBackgroundOutput => runs::read_background_output;

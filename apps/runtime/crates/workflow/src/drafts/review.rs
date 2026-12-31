@@ -32,13 +32,13 @@ use crate::failed::Failed;
 
 /// A comment on a line of the change, as its draft keeps it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Comment {
-    id: String,
-    path: String,
-    line: u32,
-    body: String,
-    severity: String,
-    kept: bool,
+pub(super) struct Comment {
+    pub id: String,
+    pub path: String,
+    pub line: u32,
+    pub body: String,
+    pub severity: String,
+    pub kept: bool,
 }
 
 /// One of the repository's own instructions its lead was given as it drafted it.
@@ -164,7 +164,7 @@ impl Row {
     }
 
     /// The card its item shows, with whether its pull request came from a fork.
-    fn card(&self, fork: bool) -> Content {
+    pub fn card(&self, fork: bool) -> Content {
         let posted = match (self.state, &self.review_url, &self.decided_at) {
             (State::Posted, Some(url), Some(at)) => {
                 Some(fields! { "url" => url.as_str(), "at" => at.as_str() })
@@ -370,7 +370,7 @@ fn typed_of(writing: &Writing<'_>, draft_id: &str) -> Result<Typed, ActError> {
     writing.read(|connection| Typed::of(connection, of, draft_id).map_err(ActError::from))
 }
 
-fn written(comments: &[Comment]) -> String {
+pub(super) fn written(comments: &[Comment]) -> String {
     serde_json::to_string(comments).unwrap_or_default()
 }
 

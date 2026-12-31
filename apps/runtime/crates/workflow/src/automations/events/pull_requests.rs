@@ -17,7 +17,7 @@ use super::{Event, Every, FIRST_PAGES, Found, LookAt, ReadThrough, Sighting, sho
 const PAGES: usize = 3;
 
 /// How many a listing gives at once.
-const LISTED: usize = 100;
+pub(super) const LISTED: usize = 100;
 
 /// Pull requests whose checks a look reads where their listing doesn't say how they stand.
 const READ_CHECKS: usize = 20;
@@ -37,7 +37,7 @@ pub(super) struct Place<'a> {
 }
 
 /// A listing read on from its last, a few pages at most, newest first; whether it was read to its end.
-async fn listed(
+pub(super) async fn listed(
     place: &Place<'_>,
     query: ChangeQuery,
     pages: usize,
@@ -103,6 +103,8 @@ impl Place<'_> {
         Sighting {
             key: format!("{}{version}", self.key_of(one)),
             url: one.change.url.clone(),
+            named: format!("#{}", one.change.number.0),
+            since: None,
             title: format!("{} {}", self.called(one), one.change.title),
             head: one.change.head_sha.clone(),
             at: one.change.updated_at.clone(),

@@ -25,6 +25,11 @@ const settling = [{ say: 'Looking at what it found.' }, { steered: 'takes' }] as
 /** All but the feed: which step hears a turn begin is a matter of how long starting an agent takes. */
 export const APART = ['answers ›', 'database ›', 'disk ›']
 
+/** No review's session can start. */
+const noReviewer: Step = {
+  beside: [{ refuses: 'INSERT', of: 'provider_sessions', when: `(SELECT node_key FROM threads WHERE id = NEW.thread_id) = 'review'` }],
+}
+
 const still = { ...half, claim: 'A negative amount still goes up.' }
 
 /** Its review done, its fixes checked, and a finding still open: the person's to decide. */
@@ -111,7 +116,14 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     folders: MADE,
     turns: {
       lead: [works],
-      reviewer: [[{ say: 'It looks right.' }], [{ say: 'As I said.' }], [{ say: 'So it does.' }], [{ say: 'Yes.' }], passes('It holds.')],
+      reviewer: [
+        [{ say: 'It looks right.' }],
+        [{ say: 'As I said.' }],
+        [{ say: 'So it does.' }],
+        [{ say: 'Yes.' }],
+        // The person's words come after its brief: it is still at it as they do.
+        [{ writes: 'I looked at it once more.', every: 150 }, ...passes('It holds.')],
+      ],
     },
     steps: [...under, ...goesOn(20), ...looked, answers({ kind: 'tell', note: 'Report it.' }), ...goesOn(6), ...looked],
   },
@@ -140,16 +152,34 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     turns: { lead: [works], reviewer: [passes('It holds.')] },
     steps: [
       ...under.slice(0, -1),
-      {
-        beside: [
-          { refuses: 'INSERT', of: 'provider_sessions', when: `(SELECT node_key FROM threads WHERE id = NEW.thread_id) = 'review'` },
-        ],
-      },
+      noReviewer,
       ...under.slice(-1),
       ...goesOn(6),
       ...looked,
       { beside: [{ takes: 'provider_sessions' }] },
       answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a review whose agent can’t start on what the person picked: tried again, it keeps the model, but for its account, removed since',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [
+      { call: 'AddAccount', with: { agentId: 'codex', name: 'Work' }, keep: 'work' },
+      ...under.slice(0, -1),
+      noReviewer,
+      ...under.slice(-1),
+      ...goesOn(6),
+      ...looked,
+      answers({ kind: 'retry', agentId: 'codex', accountId: '$work.id', model: 'small', effort: 'high' }),
+      ...goesOn(1),
+      ...looked,
+      { call: 'RemoveAccount', with: { accountId: '$work.id', anyway: true }, during: true },
+      { beside: [{ takes: 'provider_sessions' }] },
+      answers({ kind: 'retry', agentId: 'codex' }),
       ...goesOn(6),
       ...looked,
     ],
