@@ -181,10 +181,14 @@ impl Runtime {
         let (instance, told) = (self.instance().clone(), control.clone());
         background.run("UsageData.record", scope, |looping| async move {
             looping.claim(&grown);
-            let mut cursor = reads
-                .run(Lane::Background, usage_data::latest)
-                .await
-                .unwrap_or(0);
+            // Where it can't tell where the record stood, it says nothing: what an earlier launch recorded is never said.
+            let mut cursor = match reads.run(Lane::Background, usage_data::latest).await {
+                Ok(latest) => latest,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not read where the record stands for usage data");
+                    return;
+                }
+            };
             while looping.listen(&grown).await.is_ok() {
                 // Gathered for a moment, so a burst is read once: from the change that woke it, its round.
                 let round = looping.round(async {
