@@ -1077,6 +1077,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 248. **What is over the window is painted in the words it is laid out in** (`gpui`). A dialog, a menu and what else is put over the
     window were painted with no text style set, though laid out with the one around them. A list in one, drawn alone in that style,
     seemed to be painted otherwise each time it scrolled, and was drawn a second and a third time for the frame.
+249. **What is out of sight isn't drawn as its layout moves it** (`gpui`). As a lane of a board folds, or a card goes to one that
+    wasn't there, the lanes beside it move, and each row in them was drawn again for each frame, the most of them out of sight.
+    Moved by their layout or by a motion of their list, those are now as they were drawn until they come into sight or all of it
+    rests, as when a window is sized (`hides_at`): in a box that is drawn ahead of its scroll too, which
+    is drawn anew as a scroll would bring one into sight that is as large as it no longer is. What travels is drawn ahead yet: it scrolls by its layout.
 
 ### What the patches don't do yet
 
