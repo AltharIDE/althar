@@ -193,10 +193,12 @@ export const enrolledName = (platform: WorkerExecutionPlatform | undefined, work
  * acceptance and a draft's launch on one answer.
  */
 export const withLoads = (workers: ReadonlyArray<ProjectWorker>, loads: ReadonlyMap<string, WorkerLoad>): ReadonlyArray<ProjectWorker> =>
-  workers.map((worker) => {
+  workers.flatMap((worker) => {
     const load = loads.get(worker.workerId)
-    if (worker.sideBySide !== true || load === undefined) return worker
-    return { ...worker, busy: worker.busy || load.full, load: { running: load.running.length, atOnce: load.atOnce.count } }
+    // Being removed, it is as good as gone: nothing is placed on it (workflow/runs/workerRemoval.ts).
+    if (load?.leaving === true) return []
+    if (worker.sideBySide !== true || load === undefined) return [worker]
+    return [{ ...worker, busy: worker.busy || load.full, load: { running: load.running.length, atOnce: load.atOnce.count } }]
   })
 
 /**

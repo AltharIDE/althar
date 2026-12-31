@@ -108,7 +108,6 @@ interface ComputersText {
   connected: (connected: number, all: number) => string
   noWorkers: string
   remove: (name: string) => string
-  removeLater: string
   /** Under Remove, for one gone offline during a task. */
   removeStranded: string
   /** Where this connection can't take workers out, as a window on a device paired over the network can't: who can. */
@@ -120,6 +119,21 @@ interface ComputersText {
   /** For one of those offline now: when it does, and the line that does it there now. */
   removeOffline: (home: string) => string
   removeConfirm: string
+  /** Where its tasks' leads are at work there: the removal stops them first. */
+  removeStop: string
+  /** The tasks planned or placed on it, which move back first. */
+  removeTasks: (workspace: string) => string
+  /** Their leads at work there, stopped first. */
+  removeWorking: (workspace: string) => string
+  /** Off a worker that is offline, as its last turn there left them. */
+  removeTasksOffline: string
+  /** Where each of those tasks stands on it. */
+  removeTaskOn: { planned: string; placed: string; working: string }
+  /** While the tasks that move back are found out: Remove waits for them. */
+  removeTasksReading: string
+  /** They couldn't be found out: Remove waits until they are. */
+  removeTasksFailed: string
+  removeTasksRetry: string
   cancel: string
   addTitle: (home: string) => string
   addNote: string
@@ -236,7 +250,6 @@ const computers: ComputersText = {
   connected: (connected, all) => `${number(connected)} of ${number(all)} connected`,
   noWorkers: 'None',
   remove: (name) => `Remove ${name}`,
-  removeLater: 'You can remove it once no task has anything open there.',
   removeStranded: 'It went offline during a task. Start it again so it can stop that work, then remove it.',
   removeElsewhere: (home) => `From a paired device, this window can’t remove workers. A window on ${home} itself, or over SSH, can.`,
   removeTitle: (name) => `Remove ${name}?`,
@@ -245,6 +258,14 @@ const computers: ComputersText = {
     `It gets no more tasks from ${home}, and takes itself off its computer: its service, its checkouts and its releases. Its agents stay signed in there. To bring it back, add it again.`,
   removeOffline: (home) => `It’s offline, so it does that once it next reaches ${home}. To do it now, run this on it:`,
   removeConfirm: 'Remove',
+  removeStop: 'Stop its work and remove',
+  removeTasks: (workspace) => `Its tasks move to ${workspace} first:`,
+  removeWorking: (workspace) => `The leads at work there stop first, and pick up on ${workspace} where they left off.`,
+  removeTasksOffline: 'It’s offline, so they move as its last turn there left them.',
+  removeTaskOn: { planned: 'Planned', placed: 'Placed', working: 'At work' },
+  removeTasksReading: 'Finding the tasks that move with it…',
+  removeTasksFailed: 'Couldn’t find which tasks move with it, so it can’t be removed yet.',
+  removeTasksRetry: 'Try again',
   cancel: 'Cancel',
   addTitle: (home) => `Add a worker to ${home}`,
   addNote:

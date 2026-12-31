@@ -1,14 +1,24 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { type AgentStatus, type WorkspaceWorker, type WorkspaceWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
+import {
+  type AgentStatus,
+  type WorkspaceWorker,
+  type WorkspaceWorkers,
+  refusedAs,
+  type WorkerCapacity,
+  workerName,
+  type WorkerTask,
+} from '@althar/contracts'
 import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
-import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
+import type { ComputerWorker, WorkerRemovedView, WorkerSignInView } from '@althar/ui/setup'
 import { words } from '@althar/words'
 
-import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../workspaces/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent, WorkerUninstall, WorkersHost } from '../../../workspaces/workers'
 
+import { workspaceLacksCall, messageOf } from '../../data/client'
+import { usePress } from '../../data/press'
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../models/agents'
@@ -22,7 +32,8 @@ import { ago } from '../words/time'
  * it can run and the projects it may work on. Read every three seconds while
  * one of them shows and the window is in view, and never otherwise; each
  * shares the one reading. Removing one takes it off the list at once, before
- * the runtime says so, and puts it back if it can't be removed.
+ * the runtime says so, and keeps it off over every read until one no longer
+ * lists it; it comes back only if it can't be removed.
  */
 
 /** How often they are read again while they show. */
@@ -50,34 +61,170 @@ export const useWorkersRead = (shown: boolean) => {
   })
 }
 
-export interface RemoveWorkerModel {
-  readonly remove: (workerId: string) => void
-  /** The last worker couldn't be removed: what the runtime said. */
-  readonly failed: string | null
+/** The tasks on a worker as far as they are known: being read, couldn't be read, or read. */
+export type WorkerTasksRead =
+  | { readonly state: 'reading' }
+  | { readonly state: 'failed' }
+  | { readonly state: 'read'; readonly tasks: ReadonlyArray<WorkerTask> }
+
+/**
+ * The tasks planned or placed on a worker, read while its sheet is open, for its Remove to name: none where no worker is
+ * open, or from a workspace too old to say, whose removal moves none. `retry` reads them again.
+ */
+export const useWorkerTasks = (workerId: string | null): { readonly tasks: WorkerTasksRead | undefined; readonly retry: () => void } => {
+  const { client } = useServices()
+  const lacks = workspaceLacksCall(client, 'GetWorkerTasks')
+  const read = useQuery({
+    queryKey: keys.workerTasks(workerId ?? ''),
+    queryFn: () => client.getWorkerTasks({ workerId: workerId ?? '' }),
+    enabled: workerId !== null && !lacks,
+    staleTime: 0,
+    retry: false,
+  })
+  const { refetch } = read
+  const retry = useCallback(() => void refetch(), [refetch])
+  const tasks: WorkerTasksRead | undefined =
+    workerId === null || lacks
+      ? undefined
+      : read.isFetching
+        ? { state: 'reading' }
+        : // A refresh that failed says so over what an earlier read found: tasks may have been put on it since.
+          read.isError
+          ? { state: 'failed' }
+          : read.data !== undefined
+            ? { state: 'read', tasks: read.data.tasks }
+            : { state: 'reading' }
+  return { tasks, retry }
 }
 
-/** Takes a worker out of the workspace: off the list at once, back on it with why where the runtime refuses. */
-export const useRemoveWorker = (): RemoveWorkerModel => {
+/**
+ * A worker taken out of the workspace, and what came of it taking itself off its computer: `asking` while that is found out
+ * over SSH; `later` where this window can't ask, as one with no SSH address or a window on a paired device can't, and it
+ * does so once it next reaches its workspace; else as found (`WorkerUninstall`).
+ */
+export interface RemovedWorker {
+  readonly workerId: string
+  readonly name: string
+  readonly uninstall: { readonly kind: 'asking' } | { readonly kind: 'later' } | WorkerUninstall
+}
+
+export interface RemoveWorkerModel {
+  /** Takes it out, its tasks moving back first; `stopWork`, its tasks' leads at work there stopped first. */
+  readonly remove: (worker: WorkspaceWorker, stopWork: boolean) => void
+  /** The workers kept off the list: each being removed, or removed and still listed by the reads. */
+  readonly hidden: ReadonlySet<string>
+  /** Lets go of each removed worker a read no longer lists. */
+  readonly confirmed: (workers: ReadonlyArray<WorkspaceWorker>) => void
+  /** The last worker couldn't be removed: what the runtime said. */
+  readonly failed: string | null
+  /** The worker whose removal was refused as its tasks' leads are at work there: its Remove offers to stop that work. */
+  readonly working: string | null
+  /** The workers taken out since this opened, and what came of their uninstalls, until each is put away. */
+  readonly removed: ReadonlyArray<RemovedWorker>
+  readonly dismiss: (workerId: string) => void
+}
+
+/**
+ * Takes a worker out of the workspace: off the list at once, held off it over every read while the runtime brings its
+ * tasks back, which takes a while, and once it is out until a read no longer lists it; back on it with why where the runtime
+ * refuses. Once it is out, what came of it taking itself off its computer is found out over SSH (`uninstall`), where
+ * this window may reach it.
+ */
+export const useRemoveWorker = (host?: Pick<WorkersHost, 'uninstall'>): RemoveWorkerModel => {
   const { client, cache } = useServices()
+  const press = usePress()
   const [failed, setFailed] = useState<string | null>(null)
-  const remove = useCallback(
-    (workerId: string) => {
-      setFailed(null)
-      void cache.cancelQueries({ queryKey: keys.workers })
-      cache.setQueryData<WorkspaceWorkers>(keys.workers, (was) =>
-        was === undefined ? was : { ...was, workers: was.workers.filter((one) => one.workerId !== workerId) },
-      )
-      client.removeWorker({ workerId }).then(
-        () => undefined,
-        (error: unknown) => {
-          void cache.refetchQueries({ queryKey: keys.workers })
-          setFailed(error instanceof Error ? error.message : text.removeFailed)
-        },
-      )
-    },
-    [cache, client],
+  const [refusedAtWork, setRefusedAtWork] = useState<string | null>(null)
+  const [removed, setRemoved] = useState<ReadonlyArray<RemovedWorker>>([])
+  // Each worker kept off the list, by its id: `removing` until the runtime answers, `removed` until a read agrees.
+  const [gone, setGone] = useState<ReadonlyMap<string, 'removing' | 'removed'>>(new Map())
+  const goneAs = useCallback(
+    (workerId: string, as: 'removing' | 'removed' | null) =>
+      setGone((was) => {
+        const next = new Map(was)
+        if (as === null) next.delete(workerId)
+        else next.set(workerId, as)
+        return next
+      }),
+    [],
   )
-  return { remove, failed }
+  const found = useCallback(
+    (workerId: string, result: RemovedWorker['uninstall']) =>
+      setRemoved((was) => was.map((one) => (one.workerId === workerId ? { ...one, uninstall: result } : one))),
+    [],
+  )
+  const remove = useCallback(
+    (worker: WorkspaceWorker, stopWork: boolean) => {
+      const { workerId } = worker
+      // Only one its workspace set up takes itself off its computer; asked over SSH where this window may reach it. Its workspace
+      // keeps the SSH address it set it up at, connected or not; what it runs, only as it connects.
+      const managed = worker.anyProject === true || worker.ssh !== undefined
+      const ssh = host === undefined || !managed ? undefined : worker.ssh
+      void press({
+        show: () => {
+          goneAs(workerId, 'removing')
+          setFailed(null)
+          setRefusedAtWork(null)
+          if (managed)
+            setRemoved((was) => [
+              ...was.filter((one) => one.workerId !== workerId),
+              { workerId, name: workerName(worker), uninstall: { kind: ssh === undefined ? 'later' : 'asking' } },
+            ])
+        },
+        // Offline as its dialog showed it, the person was told its tasks move as its last turn there left them.
+        send: () =>
+          client.removeWorker({ workerId, ...(stopWork ? { stopWork: true } : {}), ...(worker.connected ? {} : { fromLastTurn: true }) }),
+        kept: () => {
+          goneAs(workerId, 'removed')
+          void cache.refetchQueries({ queryKey: keys.workers })
+          if (ssh === undefined || host === undefined) return
+          host.uninstall(ssh, workerId).then(
+            (result) => found(workerId, result),
+            () => found(workerId, { kind: 'unknown' }),
+          )
+        },
+        back: (error) => {
+          goneAs(workerId, null)
+          void cache.refetchQueries({ queryKey: keys.workers })
+          setRemoved((was) => was.filter((one) => one.workerId !== workerId))
+          if (refusedAs(error, 'WorkerRemoveRefused', 'working')) setRefusedAtWork(workerId)
+          setFailed(messageOf(error))
+        },
+      })
+    },
+    [cache, client, found, goneAs, host, press],
+  )
+  const dismiss = useCallback((workerId: string) => setRemoved((was) => was.filter((one) => one.workerId !== workerId)), [])
+  const confirmed = useCallback(
+    (workers: ReadonlyArray<WorkspaceWorker>) =>
+      setGone((was) => {
+        const still = [...was].filter(([workerId, as]) => as === 'removing' || workers.some((one) => one.workerId === workerId))
+        return still.length === was.size ? was : new Map(still)
+      }),
+    [],
+  )
+  const hidden = useMemo(() => new Set(gone.keys()), [gone])
+  return { remove, hidden, confirmed, failed, working: refusedAtWork, removed, dismiss }
+}
+
+/** A removed worker's strip, as Computers shows it, from what came of its uninstall. */
+export const removedViewOf = ({ workerId, name, uninstall }: RemovedWorker): WorkerRemovedView => {
+  const at = { id: workerId, name }
+  switch (uninstall.kind) {
+    case 'asking':
+    case 'later':
+    case 'elsewhere':
+    case 'off':
+    case 'unknown':
+      return { ...at, state: uninstall.kind }
+    case 'done':
+      return {
+        ...at,
+        state: uninstall.stays.length === 0 ? 'gone' : 'stays',
+        ...(uninstall.stays.length === 0 ? {} : { stays: uninstall.stays }),
+        ...(uninstall.rule ? { rule: true } : {}),
+      }
+  }
 }
 
 /**

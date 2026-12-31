@@ -11,7 +11,7 @@ import { backoff, keptGoing } from '../../store/instance/failures'
 import type { Accounts } from '../../agents/accounts/accounts'
 import { Busy } from '../busy/busy'
 import { type Agents, RuntimeConfig } from '../../store/instance/config'
-import { withLoads } from '../../workspace/workers/workspaceWorkers'
+import { enrolledName, withLoads } from '../../workspace/workers/workspaceWorkers'
 import { placementRefused, planRefusal, workerRefusalOf, type Placement } from '../../workspace/workers/taskPlaces'
 import type { Installs } from '../../agents/installs/installs'
 import type { Limits } from '../../agents/accounts/limits'
@@ -265,7 +265,22 @@ export class Plans extends Context.Service<
       /** Whether a plan still counts down. */
       const counting = (plan: PlanRow) => plan.state === 'proposed' && plan.startsAt !== null
 
-      const propose: Plans['Service']['propose'] = (input) =>
+      /**
+       * Proposed to run on a worker by its id, picked a while before, as the coordinator picks one by name: refused where it
+       * is no longer enrolled or is being removed (workflow/runs/workerRemoval.ts), and else counted as on its way there
+       * until it is written, so a removal of it meanwhile waits for it and finds it.
+       */
+      const propose: Plans['Service']['propose'] = (input) => {
+        const runsOn = input.runsOn
+        if (runsOn === undefined || runsOn === null || runsOn === 'auto') return proposing(input)
+        const gone = placementRefused({ why: 'gone', name: enrolledName(config.workers, runsOn) })
+        return Effect.suspend(() => {
+          const enrolled = config.workers?.enrolled?.()
+          return enrolled != null && !enrolled.some((one) => one.workerId === runsOn) ? gone : busy.arriving(runsOn, proposing(input), gone)
+        })
+      }
+
+      const proposing: Plans['Service']['propose'] = (input) =>
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
@@ -472,16 +487,22 @@ export class Plans extends Context.Service<
           }
           // The plan as it was when its place turned it down, so only that version of it is held.
           let tried: number | undefined
-          const accepting = transition(
-            planId,
-            (plan) => (due ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at : plan.state === 'proposed'),
-            () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
-            'task_plan.accepted',
-            actorId,
-            (plan) => {
-              tried = plan.revision
-              return placeOn(workerId)(plan)
-            },
+          // Its worker picked and written in one step, counted as on its way there all the while, so a removal of the worker it
+          // picks waits for it to be written and finds it (Busy's `arriving`); one already being removed isn't picked.
+          const accepting = busy.arriving(
+            null,
+            transition(
+              planId,
+              (plan) => (due ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at : plan.state === 'proposed'),
+              () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
+              'task_plan.accepted',
+              actorId,
+              (plan) => {
+                tried = plan.revision
+                return placeOn(workerId)(plan)
+              },
+            ),
+            Effect.succeed(false),
           )
           // Due on a worker that can't take it now, it is held for the person, its card saying why, rather than tried again.
           const accepted = yield* due
@@ -567,7 +588,20 @@ export class Plans extends Context.Service<
           return true
         })
 
+      /**
+       * A worker being removed takes nothing more: its tasks are on their way home (workflow/runs/workerRemoval.ts). Put on
+       * it by name, refused; else counted as on its way to its worker until it is written, so a removal waits for it.
+       */
       const place = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number, lead?: { readonly model: string }) =>
+        runsOn === null
+          ? placing(planId, runsOn, actorId, chosenAt, lead)
+          : busy.arriving(
+              runsOn === 'auto' ? null : runsOn,
+              placing(planId, runsOn, actorId, chosenAt, lead),
+              placementRefused({ why: 'gone', name: enrolledName(config.workers, runsOn) }),
+            )
+
+      const placing = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number, lead?: { readonly model: string }) =>
         Effect.gen(function* () {
           const later = (plan: PlanRow) => {
             const before = parametersOf(plan).runsOnChosenAt
