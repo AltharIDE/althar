@@ -1,12 +1,18 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Exit, Fiber, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { Busy } from '../../../src/workflow/busy/busy'
 import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
 import { commandId, privateSocketClient, refusal, served, socketClient } from '../../support/socket'
-import { notices, runtime, task, turns, until } from '../../support/support'
+import { notices, onTestClock, runtime, task, turns, until } from '../../support/support'
 
 const over = (row: { readonly state: string }) => row.state !== 'pending' && row.state !== 'delivered'
 const say = (threadId: string, body: string, quiet = false, note = false) =>
@@ -260,6 +266,120 @@ describe('replacement ownership', () => {
       assert.strictEqual(Option.getOrThrow(yield* sessions.running(created.threadId)).sessionId, original)
     }).pipe(Effect.provide(runtime(':memory:', {}, { each: { opencode: { beforeNewSession: () => holdStartup ?? Promise.resolve() } } })))
   })
+})
+
+/** Holds git at a file of the task's worktree as its files are kept, until let go: a big repository's snapshot, or a slow disk's. */
+const heldSnapshot = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [folder] = yield* sql<{ path: string }>`
+      SELECT f.path FROM folders f JOIN threads t ON t.task_id = f.task_id WHERE t.id = ${threadId} AND f.access = 'write'`
+    const path = folder?.path ?? ''
+    const marks = mkdtempSync(join(tmpdir(), 'althar-held-')).replaceAll('\\', '/')
+    const git = (...args: Array<string>) => execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim()
+    git('config', 'filter.held.clean', `sh -c 'touch "${marks}/held"; while [ ! -e "${marks}/go" ]; do sleep 0.05; done; cat'`)
+    const attributes = resolve(path, git('rev-parse', '--git-path', 'info/attributes'))
+    mkdirSync(dirname(attributes), { recursive: true })
+    writeFileSync(attributes, 'held.txt filter=held\n')
+    writeFileSync(join(path, 'held.txt'), 'New work\n')
+    return {
+      held: until(
+        Effect.sync(() => existsSync(join(marks, 'held'))),
+        (held) => held,
+      ),
+      letGo: Effect.sync(() => writeFileSync(join(marks, 'go'), '')),
+    }
+  })
+
+describe('a turn whose files are still being kept as it starts', () => {
+  const lasting = 'Keep thinking. [answers-after:300s]'
+
+  it.effect('is stopped for what the person sends now once its prompt is out, and the next turn says it', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const { task: created } = yield* task()
+        const { threadId } = created
+        yield* sessions.start({ threadId, agentId: 'codex' })
+        yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+        const snapshot = yield* heldSnapshot(threadId)
+        yield* say(threadId, lasting)
+        yield* snapshot.held
+        const body = 'Use the retry helper.'
+        yield* sessions.send({
+          envelope: yield* Runtime.envelope('thread.send', { threadId, body }),
+          threadId,
+          body,
+          sender: { kind: 'window' },
+          disposition: 'interrupt_and_continue',
+        })
+        // Longer than anything waits for a prompt to go out.
+        yield* TestClock.adjust(Duration.seconds(6))
+        yield* snapshot.letGo
+        const rows = yield* until(turns(threadId), (all) => all.length === 3 && all.every(over))
+        assert.deepStrictEqual(
+          rows.slice(1).map((one) => one.state),
+          ['interrupted', 'completed'],
+        )
+        assert.include(rows[2]?.prompt ?? '', body)
+      }).pipe(Effect.provide(runtime(':memory:'))),
+    ),
+  )
+
+  it.effect('goes on where what is said meanwhile waits for it to end, though what it carries was sent now', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const { task: created } = yield* task()
+        const { threadId } = created
+        yield* sessions.start({ threadId, agentId: 'codex' })
+        yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+        const snapshot = yield* heldSnapshot(threadId)
+        for (const [body, disposition] of [
+          ['Use the retry helper. [answers-after:2s]', 'interrupt_and_continue'],
+          ['Then run the linter.', 'after_current'],
+        ] as const) {
+          yield* sessions.send({
+            envelope: yield* Runtime.envelope('thread.send', { threadId, body }),
+            threadId,
+            body,
+            sender: { kind: 'window' },
+            disposition,
+          })
+          // The first is in the turn being readied before the second is said.
+          yield* snapshot.held
+          yield* TestClock.adjust(Duration.seconds(1))
+        }
+        yield* snapshot.letGo
+        const rows = yield* until(turns(threadId), (all) => all.length === 3 && all.every(over))
+        assert.deepStrictEqual(
+          rows.slice(1).map((one) => one.state),
+          ['completed', 'completed'],
+        )
+        assert.include(rows[2]?.prompt ?? '', 'Then run the linter.')
+      }).pipe(Effect.provide(runtime(':memory:'))),
+    ),
+  )
+
+  it.effect('is stopped by Stop once its prompt is out', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const { task: created } = yield* task()
+        const { threadId } = created
+        yield* sessions.start({ threadId, agentId: 'codex' })
+        yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+        const snapshot = yield* heldSnapshot(threadId)
+        yield* say(threadId, lasting)
+        yield* snapshot.held
+        yield* sessions.interrupt(threadId, 'person', true)
+        yield* TestClock.adjust(Duration.seconds(6))
+        yield* snapshot.letGo
+        const rows = yield* until(turns(threadId), (all) => all.length === 2 && all.every(over))
+        assert.strictEqual(rows[1]?.state, 'interrupted')
+      }).pipe(Effect.provide(runtime(':memory:'))),
+    ),
+  )
 })
 
 describe('Stop after dispatch', () => {

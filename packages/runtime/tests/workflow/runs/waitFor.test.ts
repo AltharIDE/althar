@@ -90,10 +90,20 @@ const planned = (path: string) =>
     return { ...task, projectId: project.projectId as ProjectId, access }
   })
 
+// Idle once a turn has ended and none is under way: a turn claimed is under way before its agent is (its worktrees' files
+// are kept first, sessions/turns/undo.ts), so not running alone isn't idle.
 const idle = (threadId: string) =>
   Effect.gen(function* () {
     const sessions = yield* Sessions
-    yield* until(sessions.running(threadId), (one) => Option.isSome(one) && !one.value.turnRunning)
+    const sql = yield* SqlClient.SqlClient
+    yield* until(
+      Effect.zip(
+        sessions.running(threadId),
+        sql<{ open: number; ended: number }>`
+          SELECT count(*) FILTER (WHERE ended_at IS NULL) AS open, count(ended_at) AS ended FROM turn_deliveries WHERE thread_id = ${threadId}`,
+      ),
+      ([one, [turns]]) => Option.isSome(one) && !one.value.turnRunning && turns?.open === 0 && (turns?.ended ?? 0) > 0,
+    )
   })
 
 const ready = (projectId: ProjectId, taskId: string) =>

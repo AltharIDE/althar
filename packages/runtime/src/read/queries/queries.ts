@@ -1,6 +1,7 @@
 import type {
   AgentCommands,
   BoardSnapshot,
+  ChangedSince,
   CodeFound,
   CollectionAsk,
   CollectionChanges,
@@ -9,6 +10,9 @@ import type {
   CodePlace,
   CodeText,
   CoordinatorSnapshot,
+  DiffFrom,
+  DiffLook,
+  DiffRanges,
   DocumentText,
   FeedObject,
   FilePiece,
@@ -46,6 +50,7 @@ import { boardReads } from './board'
 import { cardReads } from './cards'
 import { watchCards } from './cardWatcher'
 import { codeReads } from './code'
+import { diffRangeReads } from './diffRanges'
 import { collectionReads } from './collections'
 import { type LogHead, type LogPlace, type ThreadChange, feedReads } from './feed'
 import { fileReads } from './files'
@@ -120,6 +125,15 @@ export class Queries extends Context.Service<
     tableRows(threadId: string, path: string): Effect.Effect<{ readonly rows: number }, SqlError.SqlError | NotFound | TableRefused>
     /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, as a finding may name. */
     fileDiff(taskId: string, path: string, untouched?: boolean): Effect.Effect<FileDiff, unknown>
+    /** One file a task changed since a point it offers (diffRanges), to its worktree now (decisions: desktop-app § A diff since you looked). */
+    fileSince(taskId: string, path: string, from: Exclude<DiffFrom, { kind: 'base' }>): Effect.Effect<FileDiff, unknown>
+    /** The files a task changed from a point to its worktree now, and how many it changed only before; from its base, all of them. */
+    changedSince(taskId: string, from: DiffFrom | undefined): Effect.Effect<ChangedSince, unknown>
+    /**
+     * The points a task's diff can be measured from besides its base: since the person last looked, and since each
+     * round; with `looked`, since that look (null, none), as the diff open now is measured from the look before it.
+     */
+    diffRanges(taskId: string, looked?: DiffLook | null): Effect.Effect<DiffRanges, unknown>
     /** What the reviews of a task's latest run found, each where it is in the change now and what became of it. */
     findings(taskId: string, review?: string): Effect.Effect<TaskFindings, unknown>
     /** The comments the person sent on a task's diff, each where its lines are now and whether a commit since changed them (decisions: desktop-app § Comments on the diff). */
@@ -233,6 +247,7 @@ export class Queries extends Context.Service<
         ...items,
         ...code,
         ...fileReads(kit, code.codeRoots),
+        ...diffRangeReads(kit),
         card: cards.card,
         ...boardReads(kit, cards),
         ...home,

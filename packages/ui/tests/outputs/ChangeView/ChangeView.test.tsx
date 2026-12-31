@@ -211,6 +211,62 @@ describe('a markdown file in the change', () => {
   })
 })
 
+describe('a diff since a point', () => {
+  const LINES = [
+    { kind: DiffLineKind.Hunk, text: '@@ -1,2 +1,2 @@' },
+    { kind: DiffLineKind.Removed, old: 1, text: 'const wait = 100' },
+    { kind: DiffLineKind.Added, new: 1, text: 'const wait = 250' },
+    { kind: DiffLineKind.Context, old: 2, new: 2, text: 'export { wait }' },
+  ] as const
+  const since = { value: 'seen', seen: { when: '14:02' }, when: '14:02', earlier: 3, onChange: vi.fn() }
+
+  it('takes a comment on the file as it is now, but not on lines only taken out, numbered as the file was then', () => {
+    const onComment = vi.fn()
+    open({ view: { state: 'ready', lines: [...LINES] }, onComment, range: since })
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on removed line 1' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 1' }))
+    expect(screen.getByRole('textbox', { name: 'Comment on line 1' })).toBeInTheDocument()
+  })
+
+  it('puts a comment made on the whole change on lines it took out above the file, its numbers being the base’s', () => {
+    open({
+      view: { state: 'ready', lines: [...LINES] },
+      range: since,
+      comments: [
+        {
+          id: 'item_1:1',
+          path: 'src/refunds/router.ts',
+          side: 'old',
+          start: 1,
+          end: 1,
+          under: 0,
+          code: [{ kind: 'removed', text: 'const wait = 100' }],
+          note: 'Keep the old wait.',
+          state: 'sent',
+          line: 1,
+        },
+      ],
+    })
+    expect(screen.getByText('On lines the whole change took out.')).toBeInTheDocument()
+    expect(screen.getByText('Keep the old wait.')).toBeInTheDocument()
+  })
+
+  it('says nothing changed since then, and opens the whole change from there', () => {
+    const onChange = vi.fn()
+    open({ files: [], selected: null, range: { ...since, onChange } })
+    expect(screen.getByText('Nothing changed since then.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '3 more changed earlier' }))
+    expect(onChange).toHaveBeenCalledWith('base')
+  })
+
+  it('offers no choice where there is only the base, and says why where it was asked', () => {
+    open({ range: { value: 'base', onChange: vi.fn() } })
+    expect(screen.queryByRole('button', { name: 'since the base' })).not.toBeInTheDocument()
+    expect(screen.getByText('2 files')).toBeInTheDocument()
+  })
+})
+
 describe('a comment being written on a file’s lines', () => {
   const lineOf = (text: string, at: number) => ({ kind: DiffLineKind.Added, text, new: at }) as const
   const read = (...texts: string[]) => ({ state: 'ready' as const, lines: texts.map((text, at) => lineOf(text, at + 1)) })
@@ -256,6 +312,40 @@ describe('a comment being written on a file’s lines', () => {
     expect(field()?.value).toBe('Rename it')
     fireEvent.keyDown(field() as HTMLElement, { key: 'Enter' })
     expect(onComment).toHaveBeenCalledWith(expect.objectContaining({ note: 'Rename it', start: 2, code: [{ kind: 'added', text: 'b' }] }))
+  })
+
+  it('stands over a diff since a point where it is on lines the whole change took out, by the numbers they have in the base', () => {
+    const onComment = vi.fn()
+    const taken = (old: number) => ({
+      state: 'ready' as const,
+      lines: [
+        { kind: DiffLineKind.Removed, old, text: 'gone' },
+        { kind: DiffLineKind.Added, new: 1, text: 'here' },
+      ] as const,
+    })
+    const shown = (value: string, view: ChangeViewProps['view']) => (
+      <ChangeView
+        branch="b"
+        files={FILES}
+        selected="src/refunds/router.ts"
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        onComment={onComment}
+        range={{ value, seen: { when: '14:02' }, when: '14:02', onChange: vi.fn() }}
+        view={view}
+      />
+    )
+    const { rerender } = render(shown('base', taken(4)))
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on removed line 4' }))
+    const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment on removed line 4' })
+    fireEvent.change(box(), { target: { value: 'Keep it' } })
+    rerender(shown('seen', taken(9)))
+    expect(box().value).toBe('Keep it')
+    // The same line there, numbered as the file was then, takes no comment and doesn't move the one being written.
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on removed line 9' }))
+    expect(box().value).toBe('Keep it')
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(onComment).toHaveBeenCalledWith(expect.objectContaining({ note: 'Keep it', side: 'old', start: 4, end: 4 }))
   })
 
   it('goes with its words to the lines it is taken to, and starts empty once put away', () => {

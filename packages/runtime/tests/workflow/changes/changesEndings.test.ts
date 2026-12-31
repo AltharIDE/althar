@@ -18,7 +18,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { HOST, hosted, items, promptsGot, pushLog, repository, until } from '../../support/support'
+import { HOST, hosted, items, promptsGot, pushLog, repository, turns, until } from '../../support/support'
 
 import { runtimeWith, connect, ask, cards, git, withoutReview } from '../../support/changesSupport'
 
@@ -577,6 +577,8 @@ describe('a task that ends in a pull request', () => {
         Effect.map(queries.thread(created.threadId), (snapshot) => snapshot.attention),
         (attention) => attention.length === 1,
       )
+      // Its lead's last turn over, its files kept as it ended: one still ending is at work, and going on is refused then.
+      yield* until(turns(created.threadId), (rows) => rows.every((row) => !['pending', 'delivered'].includes(row.state)))
       yield* runs.answerStuck({
         envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
         attentionId: call?.id ?? '',
@@ -625,6 +627,8 @@ describe('a task that ends in a pull request', () => {
         threadId: created.threadId,
         body: 'Log each retry too. [lead:hang]',
       })
+      // The person's own turn under way, not the plan's still keeping its files as it ends.
+      yield* until(turns(created.threadId), (rows) => rows.length >= 2 && rows.at(-1)?.state === 'delivered')
       yield* until(
         Effect.map(sessions.running(created.threadId), (one) => Option.exists(one, (running) => running.turnRunning)),
         (running) => running,

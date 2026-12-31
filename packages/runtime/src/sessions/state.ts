@@ -387,8 +387,9 @@ export interface Running {
   /** What follows from the end of the turn ending now, owed and not given yet (store/records/followUps.ts). */
   owed?: Owed | undefined
   /**
-   * Told once the prompt of the turn running has reached the agent, which may stop it: between `turnRunning` and that
-   * moment there is nothing for an interrupt to stop.
+   * Told once the prompt of the turn has reached the agent, which may stop it: set as the turn is claimed, before what
+   * readies it and `turnRunning`, and null once it is over. Until it is told there is nothing for an interrupt to stop, so
+   * one waits for it.
    */
   promptSent: Deferred.Deferred<void> | null
   /**

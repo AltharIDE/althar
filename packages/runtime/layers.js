@@ -31,8 +31,8 @@ export const layers = {
         'read/**',
         {
           path: 'read/queries/**',
-          cap: 25,
-          why: 'one module per screen’s reads, which Queries puts together behind one service (queries.ts), and what the feed sends of them as objects and collections',
+          cap: 26,
+          why: 'one module per screen’s reads (a task’s diff since a point among them), which Queries puts together behind one service (queries.ts), and what the feed sends of them as objects and collections',
         },
       ],
     },

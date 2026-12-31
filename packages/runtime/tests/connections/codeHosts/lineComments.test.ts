@@ -212,7 +212,11 @@ describe('comments on the diff, from the window', () => {
           const { client, task } = yield* connected
           const { threadId } = task
           yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
-          const started = yield* until(client.GetThread({ threadId }), (thread) => idle(thread) && thread.task.worktree !== null)
+          // Its first turn answered: idle before it starts isn't done with it.
+          const started = yield* until(
+            client.GetThread({ threadId }),
+            (thread) => idle(thread) && thread.task.worktree !== null && replies(thread).length > 0,
+          )
           const worktree = started.task.worktree ?? ''
           // What the lead wrote so far, not committed yet: the person comments on its second and third lines, and on the first.
           writeFileSync(join(worktree, 'notes.md'), 'one\ntwo\nthree\nfour\n')
