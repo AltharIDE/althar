@@ -656,6 +656,12 @@ export const lastRerunAt = (rows: ReadonlyArray<{ readonly at: string; readonly 
 export type PushedBy = 'person' | 'althar' | 'ship' | 'lead'
 
 /**
+ * Why what a lead left goes up: on Althar's own (`itself`), as its turn ended or Althar starts, or `late`, its lead still at work
+ * long after its turn; or as the person `asked`, merging it or having their project's commits pushed from now.
+ */
+export type Goes = 'itself' | 'late' | 'asked'
+
+/**
  * Whether a pull request into `into`, from `branch` of `own`, is from its own repository's default branch: a fork's is what its
  * author offered.
  */

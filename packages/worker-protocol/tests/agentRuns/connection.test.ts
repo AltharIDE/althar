@@ -32,6 +32,7 @@ const capabilities = [
     projectId,
     providerId: 'claude-code',
     folderRuns: true,
+    fileWrites: true,
     keptHelpers: true,
     managedCommands: true,
     managedPreview: true,
@@ -430,6 +431,21 @@ describe('a task’s folder on a worker of version 2', () => {
     slowly(run)
     for (let at = 0; at < 600; at++) shell.resize(80 + (at % 2), 24)
     expect(ended(run)).toEqual([{ code: status.RESOURCE_EXHAUSTED, message: 'The worker is not reading its messages.' }])
+  })
+
+  it('sends a file larger than what may wait unread a frame at a time, as its worker reads it', async () => {
+    const { folder, runId, run } = await openFolder()
+    const reading = slowly(run)
+    const bytes = new Uint8Array(3 * 1024 * 1024)
+    const writing = folder.writeFile!('.althar/canvases/large.json', bytes)
+    await settle()
+    expect(ended(run)).toEqual([])
+    await reading.readAll()
+    const chunks = frames(run).flatMap((frame) => (frame.case === 'filePutChunk' ? [frame.value.data.byteLength] : []))
+    expect(chunks.reduce((sum, one) => sum + one, 0)).toBe(bytes.byteLength)
+    const { file } = last(run, 'filePut').value
+    send(run, { case: 'filePutResult', value: { file: { runId, fileId: file?.fileId ?? '' } } })
+    await writing
   })
 
   it('refuses an answer that takes up more of them than it was asked for', async () => {

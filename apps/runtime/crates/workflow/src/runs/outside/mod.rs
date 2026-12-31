@@ -80,6 +80,11 @@ pub(super) fn checks_ready(checks: &[Check], until: ChecksUntil) -> bool {
     !checks.is_empty() && checks.iter().all(ready)
 }
 
+/// Whether every check of a commit's passed, or is one that says neither.
+pub(crate) fn all_passed(checks: &[Check]) -> bool {
+    checks_ready(checks, ChecksUntil::ChecksPassed)
+}
+
 /// Where a wait stands by what was seen of its conditions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Outcome {

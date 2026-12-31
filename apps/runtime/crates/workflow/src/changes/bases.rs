@@ -133,7 +133,7 @@ impl Listening {
     /// Where the branch a pull request goes into is fetched to. Into the repository a fork came from, it is that remote's, by
     /// whatever name the clone has it; otherwise origin's, as `git fetch` names them. A parent among none of the clone's remotes
     /// has its branch fetched beside them, never into origin's, which is the fork's.
-    async fn target_ref(&self, path: &Path, repository: &Repository, target: &str) -> String {
+    async fn base_ref(&self, path: &Path, repository: &Repository, target: &str) -> String {
         let remotes = self.git.named_remotes(path, Which::Fetch).await;
         let fork = self.git.forks().fork_of(&remotes.unwrap_or_default());
         let named = |path: &[String]| path.join("/").to_lowercase();
@@ -160,6 +160,39 @@ impl Listening {
         }
     }
 
+    /// Where a branch pull requests go into was as last fetched, by its clone's binding and its ref, where that stands for a look
+    /// made so.
+    fn lately(&self, key: &(String, String), how: How) -> Option<String> {
+        self.looks.bases.with(|kept| {
+            let known = kept.fetched.get(key);
+            let known = known.filter(|known| known.stands(how, self.every * BASE_TURNS));
+            known.map(|known| known.tip.clone())
+        })
+    }
+
+    pub(super) async fn base_known(
+        &self,
+        clone: Checkout<'_>,
+        repository: &Repository,
+        branch: &str,
+        how: How,
+    ) -> Option<String> {
+        let into = self.base_ref(clone.path, repository, branch).await;
+        self.lately(&(clone.binding.to_owned(), into), how)
+    }
+
+    /// The ref the lead merges for it: `origin/main`.
+    pub(super) async fn merged_as(
+        &self,
+        path: &Path,
+        repository: &Repository,
+        branch: &str,
+    ) -> String {
+        let into = self.base_ref(path, repository, branch).await;
+        into.strip_prefix("refs/remotes/")
+            .map_or(into.clone(), str::to_owned)
+    }
+
     /// Where the branch a pull request goes into is, fetched where it was a while ago, or not since the look began where
     /// `fresh`.
     pub(super) async fn base_tip(
@@ -171,15 +204,9 @@ impl Listening {
     ) -> Result<String, Failed> {
         let at = self.now();
         let since = |nth: u64| nth > how.began.nth;
-        let into = self.target_ref(clone.path, repository, branch).await;
+        let into = self.base_ref(clone.path, repository, branch).await;
         let key = (clone.binding.to_owned(), into);
-        let known = |kept: &mut Kept| {
-            let within = self.every * BASE_TURNS;
-            let known = kept.fetched.get(&key);
-            let known = known.filter(|known| known.stands(how, within));
-            known.map(|known| known.tip.clone())
-        };
-        if let Some(tip) = self.looks.bases.with(known) {
+        if let Some(tip) = self.lately(&key, how) {
             return Ok(tip);
         }
         let target = git_target(host.push_target(repository).await?);

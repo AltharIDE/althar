@@ -95,7 +95,7 @@ describe("a workspace's owner", () => {
       assert.strictEqual(identity.deviceId, deviceId)
       const api = yield* client(port)
       const info = yield* api.GetConnectionInfo({})
-      assert.deepStrictEqual(info.calls, [...PAIRED_CALLS])
+      assert.deepStrictEqual(info.calls, PAIRED_CALLS.toSorted())
       // The person's word is taken: a task's agents let do everything, as from their window here.
       const projects = yield* api.ListProjects()
       assert.isArray(projects.projects)

@@ -2,38 +2,6 @@
   "about": "The tools agents are listed that the Rust runtime doesn't do yet, by area, each area with what it waits for. A call to one is told so (crates/tools/src/server/calls.rs). It only shrinks: crates/read/tests/owed_tools.rs holds it to the handlers there are.",
   "owed": [
     {
-      "area": "Pushes, releases and the merge queue",
-      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store. A lead’s push asks the person while its run has yet to publish (`step_owes`, changes/plan_ending.rs), as changeLeadTools.ts does.",
-      "tools": [
-        "push_to_pull_request",
-        "push_tag (lead)",
-        "push_tag (coordinator)",
-        "create_branch",
-        "open_pull_request",
-        "read_release",
-        "approve_release_run",
-        "publish_release",
-        "rerun_failed_jobs",
-        "read_release_steps",
-        "merge_pull_request",
-        "leave_queue"
-      ]
-    },
-    {
-      "area": "Worktrees and what runs in them",
-      "needs": "Git’s work on a worktree’s folder, the launches and what they print, and a page to take a picture of.",
-      "tools": [
-        "install_dependencies",
-        "record_setup",
-        "fetch_from_remote",
-        "screenshot",
-        "run_project",
-        "stop_project",
-        "set_run_command",
-        "keep_run"
-      ]
-    },
-    {
       "area": "Reviews",
       "needs": "The review drafts’ store and the runs of reviews.",
       "tools": [
@@ -69,33 +37,6 @@
         "push_task_branch",
         "resolve_conflicts"
       ]
-    },
-    {
-      "area": "The page beside a conversation",
-      "needs": "The desktop app’s end of it, over the host port. What each call asks of the page is read here already.",
-      "tools": [
-        "page_state",
-        "page_open",
-        "page_move",
-        "page_viewport",
-        "page_snapshot",
-        "page_screenshot",
-        "page_logs",
-        "page_click",
-        "page_hover",
-        "page_type",
-        "page_press",
-        "page_scroll",
-        "page_select",
-        "page_wait",
-        "page_evaluate",
-        "page_dialog"
-      ]
-    },
-    {
-      "area": "This computer’s apps",
-      "needs": "The host’s program that drives them, and who holds an app. A call is read here already.",
-      "tools": ["computer"]
     }
   ]
 }

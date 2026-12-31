@@ -131,7 +131,8 @@ pub async fn hold_draft(asked: Commanded<HoldDraftPayload>) -> Answered<()> {
 pub async fn set_task_resolve_conflicts(
     asked: Commanded<SetTaskResolveConflictsPayload>,
 ) -> Answered<()> {
-    act(asked, |writing, asked| {
+    let (services, task) = (asked.services.clone(), asked.payload.task_id.clone());
+    let acting = act(asked, |writing, asked| {
         let given = &asked.payload;
         let (task_id, resolves) = (given.task_id.as_str(), given.resolve_conflicts);
         let payload = fields! {
@@ -144,8 +145,11 @@ pub async fn set_task_resolve_conflicts(
             actor_id: &asked.caller.identity.actor_id,
         };
         choices::resolve_conflicts(writing, &by, &envelope, task_id, resolves)
-    })
-    .await
+    });
+    if acting.await? {
+        services.changes.resolves_conflicts(task.to_string());
+    }
+    Ok(())
 }
 
 /// `SetReviewAfterMerge`.

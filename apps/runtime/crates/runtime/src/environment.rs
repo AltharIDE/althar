@@ -10,9 +10,11 @@ use serde_json::Value;
 use crate::agents::AgentsGiven;
 use crate::connections::ConnectionsGiven;
 use crate::reach::phones_given;
+#[cfg(feature = "testing")]
+use crate::testing::specs::Specs;
 
 /// The environment as the runtime read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Environment {
     /// The profile's folder.
     pub profile: PathBuf,
@@ -30,8 +32,13 @@ pub struct Environment {
     pub phones: PhonesGiven,
     /// Whether the person's Althar account is on.
     pub accounts: bool,
+    /// Where Althar Cloud is, where that isn't its own address: a developer's, or a harness's.
+    pub cloud_origin: Option<String>,
     /// Whether this Althar is one being developed, which takes a phone app that is too.
     pub development: bool,
+    /// What an end-to-end spec sets of it.
+    #[cfg(feature = "testing")]
+    pub specs: Specs,
 }
 
 /// A variable the runtime can't start without.
@@ -60,7 +67,10 @@ impl Environment {
             connections: ConnectionsGiven::read(&variable),
             phones: phones_given(&variable),
             accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
+            cloud_origin: set("ALTHAR_CLOUD_ORIGIN").and_then(|origin| origin.into_string().ok()),
             development: set("ALTHAR_DEVELOPMENT").is_some_and(|on| on == "1"),
+            #[cfg(feature = "testing")]
+            specs: Specs::read(&|name| set(name)?.into_string().ok()),
         })
     }
 
@@ -93,6 +103,15 @@ pub fn last_opened_by(profile: &Path) -> Option<String> {
     let kept: Value = serde_json::from_slice(&kept).ok()?;
     let version = kept.get("version")?.as_str()?;
     is_version(version).then(|| version.to_owned())
+}
+
+/// Kept as the store has opened (`openedBy`). A build with no version of its own (0.0.0) says nothing.
+pub fn opened_by(profile: &Path, version: &str) -> std::io::Result<()> {
+    if version == "0.0.0" || last_opened_by(profile).as_deref() == Some(version) {
+        return Ok(());
+    }
+    let said = format!("{}\n", serde_json::json!({ "version": version }));
+    std::fs::write(profile.join("opened-by.json"), said)
 }
 
 /// `/^\d+\.\d+\.\d+(-[\w.]+)?$/`.
@@ -178,6 +197,11 @@ mod tests {
             last_opened_by(profile.path())
         };
         assert_eq!(last_opened_by(profile.path()), None);
+        opened_by(profile.path(), "0.0.0").unwrap();
+        assert_eq!(last_opened_by(profile.path()), None);
+        opened_by(profile.path(), "0.14.0").unwrap();
+        let said = std::fs::read_to_string(profile.path().join("opened-by.json")).unwrap();
+        assert_eq!(said, "{\"version\":\"0.14.0\"}\n");
         assert_eq!(kept(r#"{"version":"1.2.3"}"#), Some("1.2.3".into()));
         assert_eq!(
             kept(r#"{"version":"1.2.3-beta.1"}"#),

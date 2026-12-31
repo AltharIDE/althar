@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use althar_agents::connection::{PermissionDecision, PermissionRequest};
 use althar_kit::background::{Exit, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope};
@@ -137,6 +138,21 @@ impl Sessions {
     /// The session running on a thread.
     pub fn on(&self, thread_id: &str) -> Option<Arc<Running>> {
         self.0.on(thread_id)
+    }
+
+    /// Asks leave for a command Althar would run for the agent on a thread, under the rules its own go by, as `call` names it:
+    /// none where no session runs there, or its request went with it.
+    pub async fn ask_permission(
+        &self,
+        thread_id: &str,
+        call: String,
+        command: &str,
+    ) -> Option<PermissionDecision> {
+        let running = self.on(thread_id)?;
+        let request = PermissionRequest::for_command(&running.session_id, call, command);
+        (self.0.permissions)
+            .decide(running.request.clone(), request)
+            .await
     }
 
     /// What agents ask the person.

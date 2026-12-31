@@ -58,7 +58,7 @@ pub(super) fn not_done(whether: &str, failed: ConnectorFailed) -> Failed {
 
 /// The task of the project that follows a pull request, the one that opened it or was attached to it: the latest, where several
 /// did.
-fn task_following(
+pub(crate) fn task_following(
     connection: &Connection,
     project_id: &str,
     url: &str,

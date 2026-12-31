@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use althar_agents::connection::Decided;
 use althar_record::Envelope;
 use althar_record::json::Json;
 use althar_record::ledger::pressed;
@@ -9,7 +10,7 @@ use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::Instance;
-use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
+use althar_rt_workflow::changes::lead::{Idle, Lead, Leave, Told};
 use althar_rt_workflow::failed::Failed;
 use futures_util::future::BoxFuture;
 
@@ -42,6 +43,13 @@ impl Lead for Leads {
         Box::pin(async move {
             let thread_id = told.thread_id.as_str();
             let (what, of) = told.about;
+            let mut payload = vec![
+                ("threadId".to_owned(), thread_id.into()),
+                (what.to_owned(), of.into()),
+            ];
+            if let Some(attempt) = told.attempt {
+                payload.push(("attempt".to_owned(), attempt.into()));
+            }
             let envelope = Envelope {
                 command_id: told.command_id,
                 command_type: "thread.send",
@@ -49,10 +57,7 @@ impl Lead for Leads {
                 on_behalf_of: None,
                 device_id: pressed::device().unwrap_or_else(|| self.instance.device_id.clone()),
                 aggregate_id: None,
-                payload: Json::Fields(vec![
-                    ("threadId".to_owned(), thread_id.into()),
-                    (what.to_owned(), of.into()),
-                ]),
+                payload: Json::Fields(payload),
             };
             let message = Message {
                 quiet: true,
@@ -82,5 +87,16 @@ impl Lead for Leads {
 
     fn host_moved(&self, project_id: &str) {
         self.sessions.host_moved(project_id);
+    }
+
+    fn asks_leave(&self, thread_id: String, call: String, command: String) -> BoxFuture<'_, Leave> {
+        Box::pin(async move {
+            let asked = self.sessions.ask_permission(&thread_id, call, &command);
+            match asked.await {
+                None => Leave::Gone,
+                Some(answer) if answer.decision == Decided::Allow => Leave::Given,
+                Some(answer) => Leave::Refused(answer.reason),
+            }
+        })
     }
 }

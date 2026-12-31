@@ -4,13 +4,15 @@
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_rt_read::tools::session;
-use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
+use althar_rt_store::{Lane, ReadError};
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
 
+use super::Errands;
 use super::kept::{Row, errand_of};
 use super::stable;
+use crate::failed::Failed;
 
 /// Where no turn of an agent's is live, nobody asked for anything.
 pub(super) const NO_TURN: &str = "An asked-for tool runs only during a live turn.";
@@ -80,6 +82,17 @@ pub(super) fn said_in(
     let said = "SELECT body FROM user_inputs WHERE id = ?1";
     let said: Option<String> = first(connection, said, [message], |row| row.get(0))?;
     Ok(Ok(said.unwrap_or_default()))
+}
+
+impl Errands {
+    /// The person's words in the message named, of the turn at hand; refused where it gives none.
+    pub(crate) async fn word(&self, access: &Access, message: &str) -> Result<String, Failed> {
+        let (access, message) = (access.clone(), message.to_owned());
+        let read = self.reads.run(Lane::Background, move |connection| {
+            said_in(connection, &access, &message)
+        });
+        read.await?.map_err(|why| Failed::Refused(why.into()))
+    }
 }
 
 /// An errand of the thread that calls, else why it isn't one.

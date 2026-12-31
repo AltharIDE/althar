@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 
 import type { ConnectorFailed } from '../http/errors'
 import type { ChangeRequest, CheckState, Verdict } from '../model/model'
+import type { FakeGate, FakeReleaseControls } from './fakeReleases'
 import type { FakeControls } from './fakeService'
 
 /*
@@ -52,6 +53,22 @@ export type HostAct =
   | { readonly act: 'queues' }
   /** They require these checks from now on. */
   | { readonly act: 'requires'; readonly checks: ReadonlyArray<string> }
+  /** A branch's head moves, as a push or a merge moves it. */
+  | { readonly act: 'moveBranch'; readonly path: ReadonlyArray<string>; readonly branch: string; readonly commit: string }
+  /** Someone else tags a commit. */
+  | { readonly act: 'tag'; readonly path: ReadonlyArray<string>; readonly name: string; readonly commit: string }
+  /** CI starts a run on a branch or a tag, waiting on its gates, else running, unless `state` says; its id is the next, from 1. */
+  | {
+      readonly act: 'startRun'
+      readonly path: ReadonlyArray<string>
+      readonly ref: string
+      readonly name?: string
+      readonly state?: CheckState
+      readonly gates?: ReadonlyArray<FakeGate>
+    }
+  | { readonly act: 'finishRun'; readonly id: string; readonly state: CheckState }
+  /** CI drafts a tag's release, whose id is the next too. */
+  | { readonly act: 'draftRelease'; readonly path: ReadonlyArray<string>; readonly tag: string; readonly files?: ReadonlyArray<string> }
   /** Calls to `method` wait, as a slow host's do, until `letGo`. */
   | { readonly act: 'hold'; readonly method: string }
   | { readonly act: 'letGo' }
@@ -66,8 +83,10 @@ export type HostAct =
       readonly after?: number
     }
 
+type Acted = FakeControls & FakeReleaseControls
+
 /** Does one on the fake. */
-const done = (host: FakeControls, one: HostAct): void => {
+const done = (host: Acted, one: HostAct): void => {
   switch (one.act) {
     case 'open':
       return void host.addPullRequest(one)
@@ -111,6 +130,16 @@ const done = (host: FakeControls, one: HostAct): void => {
       return host.mergeQueue()
     case 'requires':
       return host.requires(one.checks)
+    case 'moveBranch':
+      return host.moveBranch(one.path, one.branch, one.commit)
+    case 'tag':
+      return host.tagByHand(one.path, one.name, one.commit)
+    case 'startRun':
+      return void host.startRun(one.path, one)
+    case 'finishRun':
+      return host.finishRun(one.id, one.state)
+    case 'draftRelease':
+      return void host.draftRelease(one.path, one.tag, one.files)
     case 'hold':
       return host.hold(one.method)
     case 'letGo':
@@ -124,7 +153,7 @@ const done = (host: FakeControls, one: HostAct): void => {
 }
 
 /** Does on the fake what the file at `path` says and hasn't been done, each time it is run. */
-export const actsFrom = (path: string, host: () => FakeControls): (() => void) => {
+export const actsFrom = (path: string, host: () => Acted): (() => void) => {
   let taken = 0
   return () => {
     if (!existsSync(path)) return

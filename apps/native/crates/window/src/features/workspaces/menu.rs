@@ -62,6 +62,17 @@ pub fn others_of(own: &str, overview: Option<&WorkspacesOverview>) -> Vec<AHome>
         .collect()
 }
 
+/// What the windows draw of the overview: where all of them are on one workspace, nothing of its own projects, which its menu
+/// and Home leave out ([`others_of`]) and Manage workspaces alone says (`managed`, where it is open). Those change with every
+/// task that moves, and are no reason to draw a window again.
+pub fn drawn_of(mut overview: WorkspacesOverview, managed: bool) -> WorkspacesOverview {
+    let mut on = overview.windows.keys();
+    if !managed && let (Some(own), None) = (on.next(), on.next()) {
+        overview.projects.remove(own);
+    }
+    overview
+}
+
 /// Whether the window has another workspace to go to: a saved one, or this computer from a workspace's window.
 pub fn goes_elsewhere(own: &str, overview: Option<&WorkspacesOverview>) -> bool {
     own != "local" || overview.is_some_and(|overview| !overview.workspaces.is_empty())

@@ -212,6 +212,8 @@ describe('where a stacked pull request merges', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
+      // Seen as it opened, before it is moved: a slow host's first look would see the move itself.
+      yield* settle()
       github.editByHand(1, { target: 'release' })
       const url = github.changes[0]?.url ?? ''
       const merge = Effect.flatMap(Changes, (changes) => changes.merge(task.taskId, headOf(github, 1), url))

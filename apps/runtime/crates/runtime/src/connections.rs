@@ -1,7 +1,7 @@
 //! What the person can connect to from this computer, given to the service of it (packages/runtime/src/runtime.ts;
 //! `signInsOf`, packages/runtime/src/store/instance/config.ts): every product there is an adapter for, over the network the
-//! agents have, with Althar's own apps at the services, and gh's and glab's sign-ins here. Under test, a harness's code host
-//! stands in for them ([`crate::testing::connectors`]).
+//! agents have, with Althar's own apps at the services, and gh's and glab's sign-ins here. Under test, a fake code host
+//! stands in for them ([`crate::testing::connectors`]), or a fake of each ([`crate::testing::demo`]).
 
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use althar_rt_store::{Instance, Reads};
 use althar_web::Web;
 
 #[cfg(feature = "testing")]
-use crate::testing::connectors::FakeCodeHost;
+use crate::testing::{connectors::FakeCodeHost, demo::Demo};
 
 /// What the app's environment says of the services.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +30,9 @@ pub struct ConnectionsGiven {
     /// The harness's code host, in place of every service.
     #[cfg(feature = "testing")]
     pub fake: Option<FakeCodeHost>,
+    /// Every service, each a fake, on a demo profile.
+    #[cfg(feature = "testing")]
+    pub demo: bool,
 }
 
 /// What the person's connections share with the agents, so there is one keychain and one pool of connections.
@@ -98,6 +101,8 @@ impl ConnectionsGiven {
             },
             #[cfg(feature = "testing")]
             fake: FakeCodeHost::read(&text),
+            #[cfg(feature = "testing")]
+            demo: Demo::is_asked(&text),
         }
     }
 
@@ -137,8 +142,12 @@ impl ConnectionsGiven {
     /// Every service, or the harness's code host.
     fn connectors(&self, outside: &Outside, background: &Background) -> Connectors {
         #[cfg(feature = "testing")]
+        if self.demo {
+            return Demo::new().connectors(&self.apps);
+        }
+        #[cfg(feature = "testing")]
         if let Some(fake) = &self.fake {
-            return fake.connectors();
+            return fake.connectors(&outside.web);
         }
         let clock = background.clock().clone();
         let clis = ClisHere::new(outside.spawner.clone(), outside.env.clone(), clock.clone());

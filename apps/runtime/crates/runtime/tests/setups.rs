@@ -250,3 +250,54 @@ fn what_a_task_kept_to_run_goes_with_its_folder_unless_the_default_branch_runs_i
         [("Lab".to_owned(), why.clone()), ("Port".to_owned(), why)]
     );
 }
+
+#[test]
+fn a_yes_to_a_setup_a_lead_asked_for_records_it_and_brings_its_files_to_that_leads_folder() {
+    let shop = Shop::new();
+    std::fs::write(shop.root.join("repo/.env"), "NAME=made-up-for-a-test\n").unwrap();
+    let setup = json!({ "The repo": { "copy": [".env"], "commands": ["make"], "teardown": [] } });
+    let (before, after) = (
+        json!({ "setup": { "The repo": null } }),
+        json!({ "setup": setup }),
+    );
+    let card = json!({
+        "changeId": null, "section": "project/running", "title": "Running", "project": "Shop",
+        "moves": [{ "key": "setup", "label": "Setup before each task", "before": "", "after": "", "changes": [""], "widens": true }],
+        "by": { "kind": "lead", "taskId": ones("task"), "title": "Pay" }, "loosens": true, "words": null, "why": null,
+        "state": "asked", "said": null,
+    });
+    let item =
+        "INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, content, created_at)
+        VALUES (?1, ?2, ?3, 1, 'setting', ?4, ?5)";
+    let change = "INSERT INTO setting_changes (id, project_id, section, change, before, after, by_kind, by_task_id, thread_id,
+          item_id, loosens, state, created_at, updated_at)
+        VALUES (?1, ?2, 'project/running', ?3, ?4, ?3, 'lead', ?5, ?6, ?7, 1, 'asked', ?8, ?8)";
+    let store = store(&shop.root);
+    let (project, thread) = (ones("proj"), twos("thr"));
+    let values = [&ones("item"), &project, &thread, &card.to_string(), AT];
+    store.execute(item, values).unwrap();
+    let values = [
+        &twos("item"),
+        &project,
+        &after.to_string(),
+        &before.to_string(),
+        &ones("task"),
+        &thread,
+        &ones("item"),
+        AT,
+    ];
+    store.execute(change, values).unwrap();
+    drop(store);
+    let mut app = shop.open();
+    let env = shop.root.join("worktrees/shop/pay/repo/.env");
+    assert!(!env.exists());
+    let answer = json!({ "itemId": ones("item"), "yes": true });
+    app.call("AnswerSettingChange", answer).unwrap();
+    assert_eq!(shop.all("SELECT state FROM setting_changes"), ["done"]);
+    let brought = until("the files came", || std::fs::read_to_string(&env).ok());
+    assert_eq!(brought, "NAME=made-up-for-a-test\n");
+    let kept = shop.all("SELECT recorded_setup FROM repository_bindings");
+    let kept: Value = serde_json::from_str(kept[0].as_str().unwrap()).unwrap();
+    assert_eq!(kept["commands"], json!(["make"]));
+    app.stop();
+}

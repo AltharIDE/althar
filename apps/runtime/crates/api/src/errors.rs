@@ -16,6 +16,7 @@ use althar_kit::errors::{
 };
 use althar_record::WriteError;
 use althar_rt_place::agents::tools::SkillActError;
+use althar_rt_place::cloud::CloudRefusal;
 use althar_rt_place::connections::{ConnectionError, service_failed};
 use althar_rt_place::elsewhere::conversations::Agent;
 use althar_rt_reach::ReachError;
@@ -672,6 +673,12 @@ pub fn reach_failed(tag: &'static str) -> impl Fn(ReachError) -> Failure {
         }
         ReachError::Act(error) => act_failed(tag)(error),
     }
+}
+
+/// What Althar Cloud refused, or couldn't be asked, as the window says it: why in its code.
+pub fn cloud_refused(refusal: CloudRefusal) -> Failure {
+    let CloudRefusal { why, handle } = refusal;
+    Failure::Fail(coded(&Code::CloudRefused { why, handle }))
 }
 
 /// What a client that may ask nothing any more is refused each call with.
