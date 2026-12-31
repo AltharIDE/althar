@@ -263,7 +263,9 @@
 }
 .along {
   display: grid;
-  grid-template-columns: minmax(180px, 240px) repeat(3, minmax(0, 1fr));
+  /* equal columns for CPU, memory and agents, but none narrower than what it holds: CPU's and memory's lines stay whole,
+     agents' longer ones wrap, and the trace gives up room first */
+  grid-template-columns: minmax(180px, 240px) repeat(2, minmax(max-content, 1fr)) minmax(min-content, 1fr);
   column-gap: 30px;
   row-gap: 18px;
   align-items: start;
@@ -271,11 +273,8 @@
 .along > .machine {
   display: contents;
 }
-/* as wide as the wider of memory's figure and its column, so its bar and swap's under it are one length */
+/* fills its column, so memory's bar and swap's under it are one length */
 .along .memory {
-  justify-self: start;
-  width: max-content;
-  min-width: 100%;
   gap: 18px;
 }
 .along .row {
@@ -289,7 +288,7 @@
 }
 @container (width < 720px) {
   .along {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(min-content, 1fr));
   }
   .along > .trace {
     grid-column: 1 / -1;
