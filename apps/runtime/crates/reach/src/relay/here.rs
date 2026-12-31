@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use althar_kit::background::{Queue, Scope};
+use althar_kit::background::{Listening, Scope};
 use althar_kit::errors::{ErrorCode, RelayRefusedWhy};
 use althar_wire::generated::{RelayReachState, RelayStoppedWhy};
 use base64::Engine;
@@ -61,7 +61,7 @@ pub trait RelayCloud: Send + Sync + 'static {
     /// A pass for this computer's current relay key, or its renewal.
     fn pass<'a>(&'a self, workspace_id: &'a str) -> BoxFuture<'a, CloudAnswer>;
     /// A word each time the account here changes, an edit to the person's profile too.
-    fn changes(&self) -> Queue<()>;
+    fn changes(&self) -> Listening<()>;
 }
 
 /// What is kept of the relay.

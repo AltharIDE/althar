@@ -174,7 +174,6 @@ impl Stand {
             machine: machine_in(None),
             pressure: None,
             connectivity: Connectivity::default(),
-            accounts: Default::default(),
             stand: Some(stand),
         })
     }

@@ -98,7 +98,8 @@ impl From<ConnectorFailed> for Unread {
     }
 }
 
-fn bounded(text: String) -> String {
+/// What a tool answers, up to what an agent is given at once.
+pub fn bounded(text: String) -> String {
     if text.len() <= OUTPUT_CAP {
         return text;
     }

@@ -371,7 +371,7 @@ it.live('takes another port where its own is taken, and keeps it for next time',
       // Its own port held by something else, where nothing holds it already.
       const holder = createServer()
       yield* Effect.promise(
-        () => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(WORKER_PORT, '::', () => resolve())),
+        () => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(WORKER_PORT, () => resolve())),
       )
       yield* Effect.addFinalizer(() => Effect.sync(() => holder.close()))
       const listener = yield* openWorkers(paths, workspaceId)
@@ -389,9 +389,7 @@ it.live('listens on another port, for this run, where its kept port is taken at 
       mkdirSync(paths.profile, { mode: 0o700 })
       const first = yield* Effect.scoped(Effect.map(openWorkers(paths, workspaceId), (listener) => listener.port))
       const holder = createServer()
-      yield* Effect.promise(
-        () => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(first, '::', () => resolve())),
-      )
+      yield* Effect.promise(() => new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(first, () => resolve())))
       yield* Effect.addFinalizer(() => Effect.sync(() => holder.close()))
       const later = yield* listenWorkers(paths, workspaceId)
       assert.isDefined(later)

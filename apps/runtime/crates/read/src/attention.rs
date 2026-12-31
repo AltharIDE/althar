@@ -52,43 +52,75 @@ fn standing_calls<'a>(tasks: &[&HomeTask], calls: &[&'a CallRow]) -> Vec<&'a Cal
     calls.iter().filter(stands).copied().collect()
 }
 
-/// How many things wait on the person, each once (`waitingCount(waitingOn(tasks, calls))`): the tasks that wait on a call
-/// or on issues to file, the calls no such task holds, the tasks ready for them, and the plans waiting for a task that
-/// was abandoned.
-pub fn waiting_count(tasks: &[&HomeTask], calls: &[&CallRow]) -> usize {
-    let shown: Vec<&HomeTask> = tasks
-        .iter()
-        .copied()
-        .filter(|task| !is_aside(task))
-        .collect();
+/// Where what waits on the person stands, each thing once (`waitingOn`), as far as it is counted or said.
+pub struct WaitingOn<'a> {
+    /// How many tasks wait on a call of the person's.
+    pub waiting: usize,
+    /// Tasks that wait on nothing but issues their lead drafted, or changes it proposed to their issue.
+    pub issues: Vec<&'a HomeTask>,
+    /// How many calls no waiting task holds: a coordinator's questions, a held plan's.
+    pub alone: usize,
+    /// Work ready for the person: every ready task, but one its host is merging.
+    pub ready: Vec<&'a HomeTask>,
+    /// Plans that wait for a task that was abandoned.
+    pub abandoned: Vec<&'a HomeTask>,
+}
+
+impl WaitingOn<'_> {
+    /// How many things that is, each once (`waitingCount`).
+    pub fn count(&self) -> usize {
+        self.waiting + self.issues.len() + self.alone + self.ready.len() + self.abandoned.len()
+    }
+}
+
+/// Where each task waits on the person, if it does, from its card and the calls that wait. A task said to wait whose call isn't
+/// read yet counts for nothing.
+pub fn waiting_on<'a>(
+    tasks: impl IntoIterator<Item = &'a HomeTask>,
+    calls: &[&CallRow],
+) -> WaitingOn<'a> {
+    let shown: Vec<&HomeTask> = tasks.into_iter().filter(|task| !is_aside(task)).collect();
     let standing = standing_calls(&shown, calls);
     let held: HashSet<&str> = standing
         .iter()
         .filter_map(|call| call.task_id.as_deref())
         .collect();
     let holds = |task: &HomeTask| held.contains(task.task_id.as_str());
-    // Tasks that wait: on a call that stands for them, on issues, or on one not read yet, which counts for nothing.
-    let waits: HashSet<&str> = shown
-        .iter()
+    let waits: Vec<&HomeTask> = (shown.iter().copied())
         .filter(|task| {
             task.phase == TaskPhase::Waiting || (task.phase == TaskPhase::Stopped && holds(task))
         })
-        .map(|task| task.task_id.as_str())
         .collect();
     let asked = |task: &HomeTask| {
         task.issues
             .as_ref()
             .is_some_and(|issues| issues.drafts + issues.changes > 0)
     };
-    let counted = shown.iter().filter(|task| {
-        let waiting = waits.contains(task.task_id.as_str()) && (holds(task) || asked(task));
-        let ready = task.phase == TaskPhase::Ready && !queued_to_merge(task);
-        waiting || ready || blocker_abandoned(task.phase, task.waits_for.as_deref())
+    let folded: HashSet<&str> = waits.iter().map(|task| task.task_id.as_str()).collect();
+    let of = |is: &dyn Fn(&HomeTask) -> bool| -> Vec<&'a HomeTask> {
+        shown.iter().copied().filter(|task| is(task)).collect()
+    };
+    let alone = standing.iter().filter(|call| {
+        !call
+            .task_id
+            .as_deref()
+            .is_some_and(|id| folded.contains(id))
     });
-    let alone = standing
-        .iter()
-        .filter(|call| !call.task_id.as_deref().is_some_and(|id| waits.contains(id)));
-    counted.count() + alone.count()
+    WaitingOn {
+        waiting: waits.iter().filter(|task| holds(task)).count(),
+        alone: alone.count(),
+        ready: of(&|task| task.phase == TaskPhase::Ready && !queued_to_merge(task)),
+        abandoned: of(&|task| blocker_abandoned(task.phase, task.waits_for.as_deref())),
+        issues: (waits.iter().copied())
+            .filter(|task| !holds(task) && asked(task))
+            .collect(),
+    }
+}
+
+/// How many things wait on the person, each once: the tasks that wait on a call or on issues to file, the calls no such task
+/// holds, the tasks ready for them, and the plans waiting for a task that was abandoned.
+pub fn waiting_count(tasks: &[&HomeTask], calls: &[&CallRow]) -> usize {
+    waiting_on(tasks.iter().copied(), calls).count()
 }
 
 /// How many things wait on the person in each project, by its id, as its board counts them (`waitingIn`).

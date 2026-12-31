@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use althar_contract::{FileDiff, LineComment, TaskFinding, ThreadSnapshot};
 use althar_window::features::task::changes::{Changes, Reading, finding_for, line_is_earlier};
+use althar_window::model::moved;
 use althar_window::shared::conversation::Composing;
 use althar_window::state::Saved;
 use serde_json::{Value, json};
@@ -158,6 +159,18 @@ fn reads_nothing_until_it_opens_then_the_first_file_that_was_written() {
     );
     assert_eq!(view.read(), [json!({ "path": "src/a.ts", "taskId": "t1" })]);
     assert!(matches!(view.changes.reading(), Reading::Ready(diff) if Rc::strong_count(&diff) > 0));
+}
+
+/// The task's view alone shows it: no other part of the window is drawn again, in the midst of the dialog's opening.
+#[test]
+fn a_diff_read_tells_its_own_view_alone() {
+    let view = view();
+    view.changes.show(None);
+    let (all, told) = (moved(), view.opened.told.get());
+    view.draw();
+    assert!(matches!(view.changes.reading(), Reading::Ready(_)));
+    assert!(view.opened.told.get() > told, "its view is told");
+    assert_eq!(moved(), all, "and no other");
 }
 
 #[test]

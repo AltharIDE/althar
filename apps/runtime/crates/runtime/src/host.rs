@@ -19,12 +19,11 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::agents::AppSealer;
+use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
-use crate::reach::Accounts;
 use crate::runtime::{App, Runtime, StartError};
-use crate::screenshots::Screenshots;
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
 use crate::testing::control::{self, TestControl};
@@ -50,13 +49,14 @@ struct Told {
     load: bool,
     /// The proxies its own requests go by (`proxy`), once the app has said others than it started with.
     proxies: Option<Proxies>,
+    /// Whether the person's Althar account is on (`accounts`), where that is said before the runtime is open.
+    accounts: Option<bool>,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
 pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: Instant) -> Ending {
     #[cfg(feature = "testing")]
     let mut ground = ground;
-    ground.accounts.turn(environment.accounts);
     let Pipe {
         mut said,
         mut clients,
@@ -75,21 +75,21 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
     let sealing = Arc::<Sealing>::default();
-    let screenshots = Arc::new(Screenshots::new(control.clone()));
+    let asking = Asking::new(control.clone(), ground.clock.clone());
     let app = App {
         sealer: Arc::new(AppSealer {
             sealing: sealing.clone(),
             control: control.clone(),
         }),
-        draws: screenshots.clone(),
+        draws: Arc::new(asking.clone()),
+        agents: Arc::new(asking.clone()),
     };
     let mut host = Host {
+        asking: asking.clone(),
         control: control.clone(),
         opener,
         sealing,
-        screenshots,
         told: Told::default(),
-        accounts: ground.accounts.clone(),
         worktrees: environment.worktrees.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
@@ -144,7 +144,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         }
         scope.close().await;
     };
-    heard_to(stopping, &mut said, &host.sealing).await;
+    heard_to(stopping, &mut said, (&host.sealing, &host.asking)).await;
     if let Some(runtime) = host.runtime.take() {
         #[cfg(feature = "testing")]
         if let Some(testing) = &host.testing {
@@ -160,7 +160,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
 async fn heard_to(
     closing: impl Future<Output = ()>,
     said: &mut mpsc::UnboundedReceiver<Value>,
-    sealing: &Sealing,
+    (sealing, asking): (&Sealing, &Asking),
 ) {
     tokio::pin!(closing);
     let mut there = true;
@@ -170,6 +170,7 @@ async fn heard_to(
             () = &mut closing => return,
             message = said.recv(), if there => match message {
                 Some(message) if message["type"] == "sealed" => sealing.answer(&message),
+                Some(message) if is_answer(&message) => asking.answer(&message),
                 Some(_) => {}
                 None => {
                     there = false;
@@ -178,6 +179,12 @@ async fn heard_to(
             },
         }
     }
+}
+
+/// Whether the app answers what an agent asked of it.
+fn is_answer(message: &Value) -> bool {
+    let kind = message["type"].as_str();
+    kind.is_some_and(|kind| ANSWERS.contains(&kind))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -191,11 +198,9 @@ struct Host {
     opener: Opener,
     /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
-    /// Pictures it is asked to take.
-    screenshots: Arc<Screenshots>,
+    /// What agents ask of it.
+    asking: Asking,
     told: Told,
-    /// Whether the person's Althar account is on, as the app says (`accounts`).
-    accounts: Accounts,
     /// Where new tasks' folders go, as the app says the person chose another place, or the default again (`task-root`).
     worktrees: TaskRoot,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
@@ -224,6 +229,9 @@ impl Host {
     ) {
         let runtime = Arc::new(runtime);
         self.runtime = Some(runtime.clone());
+        if let Some(on) = self.told.accounts.take() {
+            runtime.cloud().turn(on);
+        }
         // As the app said while it started.
         runtime.load().meter(self.told.load);
         if let Some(proxies) = &self.told.proxies {
@@ -321,7 +329,10 @@ impl Host {
             }
             Some("accounts") => {
                 if let Some(on) = on("on") {
-                    self.accounts.turn(on);
+                    match &self.runtime {
+                        Some(runtime) => runtime.cloud().turn(on),
+                        None => self.told.accounts = Some(on),
+                    }
                 }
             }
             // The computer's settings changed, as a laptop's do between the office and home.
@@ -341,7 +352,7 @@ impl Host {
                 _ => {}
             },
             Some("sealed") => self.sealing.answer(message),
-            Some("screenshot-taken") => self.screenshots.answer(message),
+            _ if is_answer(message) => self.asking.answer(message),
             Some("allow-folder") => {
                 if let (Some(request), Some(path)) = (request, message["path"].as_str()) {
                     self.allow_folder(request.to_owned(), path.to_owned());
@@ -501,6 +512,7 @@ mod tests {
             proxies: Default::default(),
             phones: Default::default(),
             accounts: Default::default(),
+            cloud_origin: None,
             development: Default::default(),
             #[cfg(feature = "testing")]
             specs: Default::default(),
@@ -596,6 +608,13 @@ mod tests {
         (scope, sealing, told)
     }
 
+    /// An app nobody asks anything of.
+    fn unasked() -> Asking {
+        let (reader, writer) = tokio::io::split(tokio::io::duplex(64).0);
+        let clock = althar_kit::clock::SystemClock::shared();
+        Asking::new(pipe(reader, writer).0.control, clock)
+    }
+
     #[tokio::test]
     async fn hears_what_the_app_sealed_while_it_closes() {
         let (scope, sealing, told) = finishing().await;
@@ -607,7 +626,9 @@ mod tests {
             say.send(json!({ "type": "sealed", "requestId": "seal-0", "value": "sealed!" }))
                 .unwrap();
         };
-        tokio::join!(heard_to(scope.close(), &mut said, &sealing), answers);
+        let asking = unasked();
+        let closing = heard_to(scope.close(), &mut said, (&sealing, &asking));
+        tokio::join!(closing, answers);
         assert_eq!(told.await, Ok(true));
     }
 
@@ -616,7 +637,8 @@ mod tests {
         let (scope, sealing, told) = finishing().await;
         let (say, mut said) = mpsc::unbounded_channel::<Value>();
         drop(say);
-        let closing = heard_to(scope.close(), &mut said, &sealing);
+        let asking = unasked();
+        let closing = heard_to(scope.close(), &mut said, (&sealing, &asking));
         assert!(
             tokio::time::timeout(Duration::from_secs(5), closing)
                 .await

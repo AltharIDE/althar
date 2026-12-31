@@ -78,9 +78,30 @@ impl Settings {
         match made {
             Pressed::Made(after, project_id) => {
                 self.goes_on(&project_id, after).await;
+                self.brings_files(&row);
                 Ok(())
             }
             Pressed::Moved => self.settles(cause, row, MOVED).await,
+        }
+    }
+
+    /// A setup a task's lead asked for, once the person says yes to it, copies the files it names into that task's folder too:
+    /// a later one's are as it is made.
+    fn brings_files(&self, row: &Kept) {
+        let (Some(task_id), "project/running") = (&row.by.task, row.section.as_str()) else {
+            return;
+        };
+        let setup = row.after.get("setup").and_then(Json::fields);
+        let agreed = setup
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(name, setup)| {
+                let copy = making::words(setup.get("copy"));
+                (!copy.is_empty()).then(|| (name.clone(), copy))
+            });
+        let agreed: Vec<_> = agreed.collect();
+        if !agreed.is_empty() {
+            self.0.parts.setups.bring_agreed(task_id, agreed);
         }
     }
 

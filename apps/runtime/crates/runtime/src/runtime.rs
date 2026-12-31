@@ -25,7 +25,10 @@ use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::tools::app::App as AgentsApp;
+use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
+use althar_rt_place::cloud::{self, Accounts, CloudAccount, asking};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::elsewhere::places::Places as ToolPlaces;
@@ -78,10 +81,13 @@ use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
+use althar_rt_workflow::drafts::tools::IssueTools;
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::elsewhere::{self, Elsewhere};
+use althar_rt_workflow::errands::{Errands, tools::ErrandTools};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
-use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
+use althar_rt_workflow::integrations::{self, IntegrationTools};
+use althar_rt_workflow::line::{self, MergeLine};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
@@ -98,8 +104,9 @@ use crate::connections;
 use crate::environment::{Environment, opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
+use crate::hearing::Threads;
 use crate::leads::Leads;
-use crate::reach::{NobodySignedIn, Serving, attestations};
+use crate::reach::{Serving, Signed, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
@@ -139,6 +146,8 @@ pub struct App {
     pub sealer: Arc<dyn Sealer>,
     /// Its window for screenshots.
     pub draws: Arc<dyn Draws>,
+    /// What agents' tools ask of it: pages, and this computer's apps.
+    pub agents: Arc<dyn AgentsApp>,
 }
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
@@ -206,7 +215,6 @@ impl Runtime {
             machine,
             pressure,
             connectivity,
-            accounts,
             ..
         } = ground;
         let (grown, growing) = watch::channel(0);
@@ -227,7 +235,8 @@ impl Runtime {
         let drafts_wake = discards.clone();
         let settles = Queue::sliding(1);
         let used = Queue::sliding(1);
-        let told_wake = [settles.clone(), used.clone()];
+        let nudged = Queue::sliding(1);
+        let told_wake = [settles.clone(), used.clone(), nudged.clone()];
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
@@ -325,6 +334,19 @@ impl Runtime {
         );
         let given = &environment.connections;
         let web = agents.outside.web.clone();
+        let accounts = Accounts::default();
+        accounts.turn(environment.accounts);
+        let cloud = CloudAccount::begin(cloud::Parts {
+            accounts,
+            asks: asking::over(web.clone()),
+            origin: environment.cloud_origin.clone(),
+            device_name: name(),
+            secrets: agents.outside.secrets.clone(),
+            live: live.clone(),
+            open_page: agents.open_page,
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
         let questions = Questions::new(
@@ -391,10 +413,29 @@ impl Runtime {
         };
         // The tools that plan stand on what is made below.
         let (planner, run_tools) = (Planning::default(), RunTools::default());
-        let pull_tools = PullRequestTools::default();
+        let (pull_tools, issue_tools) = (PullRequestTools::default(), IssueTools::default());
+        let integration_tools = IntegrationTools::default();
+        let errands = Arc::new(Errands::new(
+            ledger.clone(),
+            launch.instance.clone(),
+            launch.id.clone(),
+            background.clock().clone(),
+        ));
+        let errand_tools = ErrandTools {
+            errands: errands.clone(),
+            says: tools::change_worded,
+        };
         let served = tools::serve(
             &queries,
-            (&doing, &planner, &run_tools, &pull_tools),
+            (
+                &doing,
+                &planner,
+                &run_tools,
+                &pull_tools,
+                &errand_tools,
+                &issue_tools,
+                &integration_tools,
+            ),
             &agents.services,
             background,
             scope,
@@ -645,15 +686,16 @@ impl Runtime {
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
         runs.begin();
-        pull_tools.stand_on(pull_requests::tools::Parts {
-            changes: changes.clone(),
-            drafts: drafts.clone(),
+        issue_tools.stand_on(drafts.clone(), tools::change_worded);
+        integration_tools.stand_on(integrations::Parts {
             ledger: ledger.clone(),
             reads: reads.clone(),
             instance: launch.instance.clone(),
             connections: connections.clone(),
             git: queries.git.clone(),
-            clock: background.clock().clone(),
+            drafts: drafts.clone(),
+            files: sessions.files().clone(),
+            errands: errand_tools.clone(),
             says: tools::change_worded,
         });
         run_tools.stand_on(runs::tools::Parts {
@@ -740,6 +782,7 @@ impl Runtime {
             answering: Arc::default(),
         };
         let settings = Settings::new(settings::Parts {
+            cloud: cloud.clone(),
             ledger: ledger.clone(),
             queries: queries.clone(),
             instance: launch.instance.clone(),
@@ -753,6 +796,7 @@ impl Runtime {
             busy: busy.clone(),
             cleanup: cleanup.clone(),
             automations: automations.clone(),
+            setups: setups.clone(),
         });
         let moving = sessions.clone();
         let canvas_saves = CanvasSaves::new(saves::Parts {
@@ -785,6 +829,11 @@ impl Runtime {
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
+            setups: setups.clone(),
+            launches: launches.clone(),
+            fetches: fetches.clone(),
+            computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
+            app: asks.agents,
             saves: canvas_saves.clone(),
             draws: asks.draws,
             says_change: tools::change_worded,
@@ -794,16 +843,35 @@ impl Runtime {
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            launch_id: launch.id.clone(),
+            errands: errands.clone(),
             connections: connections.clone(),
             git: queries.git.clone(),
             clock: background.clock().clone(),
             changes: changes.clone(),
-            // Nor does one hear how its merge goes: that waits for the tools it merges with.
-            hears: Arc::new(NobodyHears),
+            hears: Arc::new(Threads {
+                coordinator: coordinator.clone(),
+                sessions: sessions.clone(),
+                instance: launch.instance.clone(),
+                ledger: ledger.clone(),
+                reads: reads.clone(),
+            }),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+        });
+        pull_tools.stand_on(pull_requests::tools::Parts {
+            changes: changes.clone(),
+            drafts: drafts.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            line: merge_line.clone(),
+            errands,
+            worktree_root: environment.worktrees.clone(),
+            says: tools::change_worded,
         });
         merge_line.begin();
         // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
@@ -862,7 +930,12 @@ impl Runtime {
                 background.clock().clone(),
             ),
             approvers,
-            relay: RelayReaches::new(identities.clone(), accounts.allow()),
+            nudges: Default::default(),
+            cloud: cloud.clone(),
+            relay: RelayReaches::new(identities.clone(), {
+                let cloud = cloud.clone();
+                Arc::new(move || cloud.is_on())
+            }),
             folders,
             going,
             launches,
@@ -893,7 +966,9 @@ impl Runtime {
         };
         let pairings = services.pairings.clone();
         let reaches = services.relay.clone();
+        let nudges = services.nudges.clone();
         let serving = Arc::new(Serving::new(services, launch.id.clone()));
+        nudges.begin(serving.api.0.clone(), nudged, scope);
         let listens = Listens {
             identities,
             pairings,
@@ -908,7 +983,7 @@ impl Runtime {
         let relayed = RelayParts {
             profile: environment.profile.clone(),
             on: listens.clone(),
-            cloud: Arc::new(NobodySignedIn),
+            cloud: Arc::new(Signed(cloud)),
             tls: tls.clone(),
             software: format!("Althar {version}"),
             workers: None,
@@ -961,6 +1036,11 @@ impl Runtime {
     /// What its clients are served from.
     pub(crate) fn services(&self) -> &Services {
         &self.serving.api.0
+    }
+
+    /// The person's Althar account.
+    pub(crate) fn cloud(&self) -> &CloudAccount {
+        &self.services().cloud
     }
 
     /// The store's readers.

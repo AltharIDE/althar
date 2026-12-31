@@ -6,7 +6,7 @@
 //!
 //! None of it logs a code, a challenge, a signature or a key.
 
-mod encoded;
+pub mod encoded;
 mod error;
 
 pub mod approvals;

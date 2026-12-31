@@ -10,6 +10,7 @@ pub mod files_named;
 mod going;
 mod kept_runs;
 mod launch;
+pub mod listed;
 mod places;
 pub mod preview;
 pub mod printed;
@@ -256,7 +257,13 @@ impl Launches {
             Ok::<_, WriteError>(at)
         };
         match recorded.await {
-            Ok(at) => launch.now().ended = Some(launch::Ended { at, code: None }),
+            Ok(at) => {
+                launch.now().ended = Some(launch::Ended {
+                    at,
+                    code: None,
+                    signal: None,
+                })
+            }
             Err(error) => {
                 tracing::warn!(%error, "Could not record that a run was stopped");
             }

@@ -1,10 +1,17 @@
 //! What the person asked for that takes more than one turn (ADR-081, task 4; packages/runtime/src/connections/errands/
 //! errands.ts): each kept as an errand of steps with what every one waits for, so it goes on over turns, sessions and restarts.
-//! So far those kept from a press of the person's in the window, whose steps Althar takes itself; keeping, resuming and calling
-//! off an errand from an agent's tools come with those tools.
+//! One is kept from an agent's turn, on the person's message in it, whose own turns take its steps as they come due; or from a
+//! press of theirs in the window, whose steps Althar takes itself.
 
+pub mod changing;
+mod heard;
+pub mod keeping;
 pub mod kept;
+pub mod reminding;
+pub mod settling;
 pub mod taking;
+pub mod tools;
+pub mod watched;
 pub mod word;
 
 use std::collections::BTreeSet;
@@ -12,12 +19,10 @@ use std::collections::BTreeSet;
 use althar_domain::AggregateType;
 use althar_kit::background::KeyedLock;
 use althar_kit::clock::SharedClock;
-use althar_record::json::{Json, sha256_hex};
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Ledger, Writing, fields, set, sql};
-use althar_rt_place::errands::notes::{
-    OfTask, Standing, called_off_note, held_note, kept_note, merges_left,
-};
+use althar_rt_place::errands::notes::{OfTask, Standing, called_off_note, held_note, merges_left};
 use althar_rt_place::errands::step_notes::StepNote;
 use althar_rt_place::errands::step_words::{Plain, SaidStep};
 use althar_rt_read::standing::errands::{TaskWaits, awaits_a_task, task_waits};
@@ -26,6 +31,8 @@ use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads, content};
 
+pub(crate) use self::heard::WAKES_EVERY;
+use self::keeping::Keeping;
 pub use self::kept::{CALLED_OFF, PRESSED, Row, State, Step, ToKeep, Wait, stable};
 use self::kept::{errand_of, steps_of};
 use crate::changes::records::json_of;
@@ -89,62 +96,20 @@ impl Errands {
             }
             let on: BTreeSet<String> = steps.iter().map(|step| step.task_id.clone()).collect();
             let steps: Vec<Json> = steps.iter().map(ToKeep::json).collect();
-            let asked = Json::List(vec![message_id.as_str().into(), Json::List(steps.clone())]);
-            let id = format!("errand_{}", sha256_hex(&stable(&asked)));
-            let there = seen_in(writing, |connection| errand_of(connection, &id))?;
-            if there.is_some() {
-                return Ok::<_, ActError>(Some(id));
+            let (id, new) = Keeping {
+                project_id: &project_id,
+                thread_id: &thread_id,
+                message_id: &message_id,
+                words,
+                steps: &steps,
+                pressed: true,
             }
-            let at = writing.timestamp()?;
-            writing.insert(&set!("errands";
-                "id" => id.clone(),
-                "project_id" => project_id.clone(),
-                "thread_id" => thread_id.clone(),
-                "message_id" => message_id.clone(),
-                "words" => words.to_owned(),
-                "state" => "open".to_owned(),
-                "reason" => None::<String>,
-                "created_at" => at.clone(),
-                "news_at" => at,
-            ))?;
-            for (at, step) in (1_i64..).zip(&steps) {
-                let text = |name: &str| step.text_of(name).map(str::to_owned);
-                let kept = |name: &str| stable(step.get(name).unwrap_or(&Json::Null));
-                writing.insert(&set!("errand_steps";
-                    "errand_id" => id.clone(),
-                    "project_id" => project_id.clone(),
-                    "step_key" => text("key"),
-                    "position" => at,
-                    "tool" => text("tool"),
-                    "task_id" => text("taskId"),
-                    "target" => text("target"),
-                    "says" => text("says"),
-                    "head" => text("head"),
-                    "target_branch" => text("branch"),
-                    "request" => kept("request"),
-                    "waits" => kept("waits"),
-                    "state" => "waiting".to_owned(),
-                ))?;
-            }
-            let payload =
-                fields! { "messageId" => message_id.as_str(), "steps" => Json::List(steps) };
-            let of = (project_id.as_str(), id.as_str(), 1);
-            fact(writing, of, "errand.kept", payload, &system)?;
-            let Some(row) = seen_in(writing, |connection| errand_of(connection, &id))? else {
-                return Ok(None);
-            };
-            let said = said_of(&seen_in(writing, |connection| steps_of(connection, &id))?);
-            // A press says what it keeps, not what the person said: they pressed it.
-            let kept = StepNote {
-                details: None,
-                ..kept_note(words, &said)
-            };
-            say(writing, &row, &kept, true)?;
+            .keep(writing, &system)?;
             // Once more for its card, as the TypeScript's is told.
-            for task_id in on {
-                touch_task(writing, &task_id)?;
+            for task_id in on.iter().filter(|_| new) {
+                touch_task(writing, task_id)?;
             }
-            Ok(Some(id))
+            Ok::<_, ActError>(Some(id))
         };
         self.ledger.write(None, keeping).await
     }
@@ -332,6 +297,39 @@ pub(super) fn move_to(
     (reason, plain): (Option<&str>, Option<&Plain>),
     system_id: &str,
 ) -> Result<(), ActError> {
+    moved(writing, row, (state, reason), system_id)?;
+    let steps = seen_in(writing, |connection| steps_of(connection, &row.id))?;
+    let left: Vec<Step> = steps.into_iter().filter(|step| !step.done).collect();
+    let left = said_of(&left);
+    match state {
+        State::Paused => say(writing, row, &held_note(&left, reason, plain), false),
+        State::Cancelled => {
+            let theirs = reason == Some(CALLED_OFF);
+            say(writing, row, &called_off_note(&left, reason, theirs), false)
+        }
+        State::Open | State::Done => Ok(()),
+    }
+}
+
+/// The same, with a line of its own said in place of the one its state says.
+fn move_saying(
+    writing: &Writing<'_>,
+    row: &Row,
+    to: (State, Option<&str>),
+    note: &StepNote,
+    system_id: &str,
+) -> Result<(), ActError> {
+    moved(writing, row, to, system_id)?;
+    say(writing, row, note, false)
+}
+
+/// An errand's state and why, with its fact.
+fn moved(
+    writing: &Writing<'_>,
+    row: &Row,
+    (state, reason): (State, Option<&str>),
+    system_id: &str,
+) -> Result<(), ActError> {
     let mut set = set!("errands";
         "state" => state.word().to_owned(),
         "reason" => reason.map(str::to_owned),
@@ -355,18 +353,7 @@ pub(super) fn move_to(
     };
     let payload = fields! { "reason" => reason.map_or(Json::Null, Json::from) };
     let of = (row.project_id.as_str(), row.id.as_str(), revision);
-    fact(writing, of, kind, payload, system_id)?;
-    let steps = seen_in(writing, |connection| steps_of(connection, &row.id))?;
-    let left: Vec<Step> = steps.into_iter().filter(|step| !step.done).collect();
-    let left = said_of(&left);
-    match state {
-        State::Paused => say(writing, row, &held_note(&left, reason, plain), false),
-        State::Cancelled => {
-            let theirs = reason == Some(CALLED_OFF);
-            say(writing, row, &called_off_note(&left, reason, theirs), false)
-        }
-        State::Open | State::Done => Ok(()),
-    }
+    fact(writing, of, kind, payload, system_id)
 }
 
 /// An errand's line, in its thread and its tasks'. In its own thread, one of an errand that only merges says what is left to
@@ -379,7 +366,29 @@ pub(super) fn say(
     note: &StepNote,
     quiet: bool,
 ) -> Result<(), ActError> {
-    let (standing, tasks) = seen_in(writing, |connection| {
+    say_in(writing, row, note, quiet)?;
+    let tasks: Vec<(String, String)> = seen_in(writing, |connection| {
+        rows(
+            connection,
+            "SELECT DISTINCT s.task_id, t.id AS thread_id FROM errand_steps s
+                JOIN threads t ON t.task_id = s.task_id AND t.kind = 'task' WHERE s.errand_id = ?1",
+            [&row.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    })?;
+    for (task_id, thread_id) in tasks {
+        if thread_id != row.thread_id {
+            let place = At::of(&row.project_id, &thread_id);
+            add_item(writing, &place, &content_of(note, None))?;
+        }
+        touch_task(writing, &task_id)?;
+    }
+    Ok(())
+}
+
+/// The same, in its own thread alone.
+fn say_in(writing: &Writing<'_>, row: &Row, note: &StepNote, quiet: bool) -> Result<(), ActError> {
+    let standing = seen_in(writing, |connection| {
         let state = errand_of(connection, &row.id)?.map(|now| now.state);
         let gone = state == Some(State::Cancelled);
         let mut standing = Vec::new();
@@ -398,29 +407,14 @@ pub(super) fn say(
                 task,
             });
         }
-        let tasks: Vec<(String, String)> = rows(
-            connection,
-            "SELECT DISTINCT s.task_id, t.id AS thread_id FROM errand_steps s
-                JOIN threads t ON t.task_id = s.task_id AND t.kind = 'task' WHERE s.errand_id = ?1",
-            [&row.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        Ok((standing, tasks))
+        Ok(standing)
     })?;
-    let merges = merges_left(&standing);
-    let errand = merges.map(|merges| {
+    let errand = merges_left(&standing).map(|merges| {
         let merges = merges.iter().map(json_of).collect();
         fields! { "id" => row.id.as_str(), "quiet" => quiet, "merges" => Json::List(merges) }
     });
     let place = At::of(&row.project_id, &row.thread_id);
     add_item(writing, &place, &content_of(note, errand))?;
-    for (task_id, thread_id) in tasks {
-        if thread_id != row.thread_id {
-            let place = At::of(&row.project_id, &thread_id);
-            add_item(writing, &place, &content_of(note, None))?;
-        }
-        touch_task(writing, &task_id)?;
-    }
     Ok(())
 }
 

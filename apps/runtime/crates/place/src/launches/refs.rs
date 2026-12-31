@@ -163,6 +163,7 @@ impl Launches {
         };
         let copied = Copied {
             label: fetched.label.clone(),
+            commit: fetched.commit.clone(),
             again,
         };
         Ok(Ready::ToRun(Box::new(ToRun {

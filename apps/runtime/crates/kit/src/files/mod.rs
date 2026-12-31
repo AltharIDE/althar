@@ -13,10 +13,13 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use beneath::{Anchor, FolderMark, file_id, open_beneath};
+pub use beneath::{Anchor, FolderMark, file_id, names_of, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
 pub use owned::owned_bytes;
-pub use private::{PrivateFileError, read_private, write_private};
+pub use private::{
+    PrivateFileError, create_private, is_alone, private_directory, read_alone, read_private,
+    write_private,
+};
 pub use task_root::{TASK_FOLDERS_MARK, TaskRoot, usable_root};
 pub use usage::{Measured, Size, is_beneath, measure};
 

@@ -36,6 +36,8 @@ pub struct Environment {
     pub phones: PhonesGiven,
     /// Whether the person's Althar account is on.
     pub accounts: bool,
+    /// Where Althar Cloud is, where that isn't its own address: a developer's, or a harness's.
+    pub cloud_origin: Option<String>,
     /// Whether this Althar is one being developed, which takes a phone app that is too.
     pub development: bool,
     /// What an end-to-end spec sets of it.
@@ -69,6 +71,7 @@ impl Environment {
             proxies: Proxies::of(|name| variable(name)?.into_string().ok()),
             phones: phones_given(&variable),
             accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
+            cloud_origin: set("ALTHAR_CLOUD_ORIGIN").and_then(|origin| origin.into_string().ok()),
             development: set("ALTHAR_DEVELOPMENT").is_some_and(|on| on == "1"),
             #[cfg(feature = "testing")]
             specs: Specs::read(&|name| set(name)?.into_string().ok()),

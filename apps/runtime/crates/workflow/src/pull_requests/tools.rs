@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use althar_git::Git;
 use althar_kit::clock::SharedClock;
 use althar_kit::errors::ErrorCode;
+use althar_kit::files::TaskRoot;
 use althar_record::Ledger;
 use althar_record::json::Json;
 use althar_rt_place::code_hosts::pull_request_list::{Sought, find_pull_requests};
@@ -23,11 +24,15 @@ use althar_tools::registry::{Answer, Call, Handlers};
 use super::acting::Pull;
 use super::places::Projects;
 use super::writing::Replying;
+use super::{queueing, releases};
 use crate::changes::lead_acts::Meant;
 use crate::changes::retitling::{Edit, Retitled};
 use crate::changes::{Changes, refusal_of};
 use crate::drafts::Drafts;
+use crate::errands::Errands;
+use crate::errands::taking::ToDo;
 use crate::failed::Failed;
+use crate::line::MergeLine;
 
 /// What the tools for pull requests stand on.
 pub struct Parts {
@@ -39,6 +44,10 @@ pub struct Parts {
     pub connections: Connections,
     pub git: Git,
     pub clock: SharedClock,
+    pub line: MergeLine,
+    pub errands: Arc<Errands>,
+    /// Where the coordinators' copies are.
+    pub worktree_root: TaskRoot,
     /// The runtime's words for what of a change didn't go.
     pub says: fn(Failed) -> Fault,
 }
@@ -49,32 +58,35 @@ pub struct PullRequestTools(Arc<OnceLock<Tools>>);
 
 /// What one call works with. Cloning it shares it.
 #[derive(Clone)]
-struct Tools {
-    changes: Changes,
+pub(super) struct Tools {
+    pub changes: Changes,
     drafts: Drafts,
-    projects: Projects,
+    pub projects: Projects,
     clock: SharedClock,
+    pub line: MergeLine,
+    pub errands: Arc<Errands>,
+    pub worktree_root: TaskRoot,
     says: fn(Failed) -> Fault,
 }
 
 /// A call as its tool takes it: who calls, and what it was given, as the record keeps it.
-struct Asked {
-    access: Access,
-    given: Json,
+pub(super) struct Asked {
+    pub access: Access,
+    pub given: Json,
 }
 
 impl Asked {
-    fn text(&self, name: &str) -> Option<&str> {
+    pub fn text(&self, name: &str) -> Option<&str> {
         self.given.text_of(name)
     }
 
     /// The task its lead calls from.
-    fn task(&self) -> Result<&str, Failed> {
+    pub fn task(&self) -> Result<&str, Failed> {
         let task = self.access.task_id.as_deref();
         task.ok_or(Failed::Refused("This tool is for a task’s lead.".into()))
     }
 
-    fn project(&self) -> &str {
+    pub fn project(&self) -> &str {
         &self.access.project_id
     }
 }
@@ -160,17 +172,29 @@ impl PullRequestTools {
                 git: parts.git,
             },
             clock: parts.clock,
+            line: parts.line,
+            errands: parts.errands,
+            worktree_root: parts.worktree_root,
             says: parts.says,
         };
         // The runtime makes one; a second would change nothing.
         let _ = self.0.set(tools);
     }
 
-    /// What a call does over them.
-    async fn done<F, Fut>(self, call: Call, does: F) -> Result<Answer, Failure>
+    /// What a call does over them, in words.
+    pub(super) async fn done<F, Fut>(self, call: Call, does: F) -> Result<Answer, Failure>
     where
         F: FnOnce(Tools, Asked) -> Fut,
         Fut: Future<Output = Result<String, Failed>>,
+    {
+        self.asks(call, does).await.map(Answer::Text)
+    }
+
+    /// What a call comes to over them.
+    pub(super) async fn asks<T, F, Fut>(self, call: Call, does: F) -> Result<T, Failure>
+    where
+        F: FnOnce(Tools, Asked) -> Fut,
+        Fut: Future<Output = Result<T, Failed>>,
     {
         let Some(tools) = self.0.get().cloned() else {
             let starting = "Althar is still starting. Call it again.";
@@ -184,15 +208,18 @@ impl PullRequestTools {
         };
         let says = tools.says;
         let done = Box::pin(does(tools, asked)).await;
-        done.map(Answer::Text).map_err(|error| told(says, error))
+        done.map_err(|error| told(says, error))
     }
 }
 
 /// Why a call failed: what is the host's or the person's to put right is told as it is, a refusal; anything else as what broke.
 fn told(says: fn(Failed) -> Fault, error: Failed) -> Failure {
-    if let Failed::Refused(words) = error {
-        return Failure::Refused(words.into_owned());
-    }
+    let error = match error {
+        Failed::Refused(words) => return Failure::Refused(words.into_owned()),
+        // As the merge line and the errands refuse, in words only this workspace has.
+        Failed::Act(ActError::Said { words, .. }) => return Failure::Refused(words),
+        error => error,
+    };
     if let Some(words) = refusal_of(&error) {
         return Failure::Refused(words);
     }
@@ -206,11 +233,14 @@ fn told(says: fn(Failed) -> Fault, error: Failed) -> Failure {
 }
 
 /// The tools done here, with what each answers.
-pub fn handlers<A>(tools: &PullRequestTools) -> Handlers<A> {
+pub fn handlers(tools: &PullRequestTools) -> Handlers<ToDo> {
     leads(tools)
         .and(leads_acts(tools))
         .and(coordinators(tools))
         .and(coordinators_acts(tools))
+        .and(releases::tools::handlers(tools))
+        .and(releases::tools::asked_for(tools))
+        .and(queueing::handlers(tools))
 }
 
 /// A lead's, of its task's own.
@@ -321,8 +351,17 @@ fn coordinators<A>(tools: &PullRequestTools) -> Handlers<A> {
 
 /// What a lead does, to its task's own, and, for a reply or an edit, to any of the project's.
 fn leads_acts<A>(tools: &PullRequestTools) -> Handlers<A> {
-    let [reruns, hands, replies, edits] = std::array::from_fn(|_| tools.clone());
+    let [reruns, hands, replies, edits, pushes] = std::array::from_fn(|_| tools.clone());
     Handlers::default()
+        .with("push_to_pull_request", move |call| {
+            pushes
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let named = named_pull(&asked.given);
+                    let task = asked.task()?;
+                    tools.changes.push_for_lead(task, named.as_deref()).await
+                })
+        })
         .with("rerun_check (lead)", move |call| {
             reruns
                 .clone()

@@ -1768,19 +1768,33 @@ impl Window {
         });
     }
 
-    /// Has what a box holds drawn past what shows of it a moment after it was first drawn, for its first scroll to have it.
+    /// Has what a box holds drawn past what shows of it a moment after it was first drawn, for its first scroll to have it:
+    /// once nothing moves, as what it is in as it opens, a frame of which that would be too much for.
     fn readies(&mut self, facts: &Rc<Facts>, cx: &mut App) {
         let (facts, window) = (Rc::downgrade(facts), self.handle);
         cx.spawn(async move |cx| {
-            cx.background_executor().timer(READY).await;
-            let _ = window.update(cx, |_, window, _| {
-                if let Some(facts) = facts.upgrade()
-                    && !facts.travels.replace(true)
-                {
-                    facts.spoil();
-                    window.draw_what_changed();
+            let mut wait = READY;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let done = window.update(cx, |_, window, cx| {
+                    let now = cx.background_executor().clock_now();
+                    let Some(facts) = facts.upgrade() else {
+                        return true;
+                    };
+                    if window.rendered_frame.scene.moves_once(now) {
+                        wait = RESTS;
+                        return false;
+                    }
+                    if !facts.travels.replace(true) {
+                        facts.spoil();
+                        window.draw_what_changed();
+                    }
+                    true
+                });
+                if done.unwrap_or(true) {
+                    return;
                 }
-            });
+            }
         })
         .detach();
     }
@@ -2025,6 +2039,10 @@ impl Window {
                         .map_or(RESTS, |at| now.saturating_duration_since(at));
                     if since < RESTS {
                         wait = RESTS - since;
+                        return false;
+                    }
+                    if window.rendered_frame.scene.moves_once(now) {
+                        wait = RESTS;
                         return false;
                     }
                     wait = NEXT;
@@ -4695,6 +4713,61 @@ mod tests {
         // And so is one that holds what keeps to its place in the window.
         let (view, cx) = lane(true, true, 2., cx);
         assert_eq!(wheel(&view, -40., cx).0, 1);
+    }
+
+    /// Once what it is in has opened: drawn as that moves, it would take a frame of it.
+    #[gpui::test]
+    fn what_a_box_holds_is_drawn_ahead_once_nothing_moves(cx: &mut TestAppContext) {
+        struct Opens {
+            motion: crate::LoopMotion,
+            drawn: Rc<Cell<usize>>,
+        }
+        impl Render for Opens {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let motion = self.motion.clone();
+                let opens = crate::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        window.paint_moving(&motion, bounds, bounds.center(), |window| {
+                            window.paint_quad(crate::fill(bounds, rgb(0x00ff00)));
+                        });
+                    },
+                );
+                let drawn = self.drawn.clone();
+                let list = kept("list", (), move |_, _: &mut App| {
+                    drawn.set(drawn.get() + 1);
+                    let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
+                    let list = div().id("scrolls").size_full().overflow_y_scroll();
+                    list.slides().flex().flex_col().children(rows)
+                });
+                div()
+                    .size_full()
+                    .child(opens.absolute().size(px(20.)))
+                    .child(list)
+            }
+        }
+        let since = cx.executor().now();
+        let drawn = Rc::<Cell<usize>>::default();
+        let into = drawn.clone();
+        let opening = READY * 3;
+        let (_, cx) = cx.add_window_view(|_, _| Opens {
+            motion: crate::LoopMotion::once(opening, since, |at| crate::LoopPose {
+                opacity: at,
+                ..Default::default()
+            }),
+            drawn: into,
+        });
+        cx.run_until_parked();
+        drawn.set(0);
+        cx.executor().advance_clock(READY * 2);
+        cx.run_until_parked();
+        assert_eq!(drawn.get(), 0, "it opens yet");
+        cx.executor().advance_clock(READY * 2);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(READY);
+        cx.run_until_parked();
+        assert_eq!(drawn.get(), 1, "it has opened");
     }
 
     /// The round corners around a box that scrolls stay where they are as what it holds goes, and cut what comes to them.
