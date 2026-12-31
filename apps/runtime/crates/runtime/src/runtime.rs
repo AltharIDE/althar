@@ -29,6 +29,7 @@ use althar_rt_coordinator::settings::{self, Settings};
 use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
+use althar_rt_place::agents::judging::CoordinatorJudges;
 use althar_rt_place::cloud::{self, Accounts, CloudAccount, asking};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
@@ -36,7 +37,6 @@ use althar_rt_place::elsewhere::places::Places as ToolPlaces;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
-use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
 use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
@@ -45,6 +45,8 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
+use althar_rt_place::workers::opening::Openings;
+use althar_rt_place::workers::tells::{self, Tells};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -83,6 +85,7 @@ use althar_rt_workers::execution::Execution;
 use althar_rt_workers::network;
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
+use althar_rt_workflow::changes::ship::kept::KeptShips;
 use althar_rt_workflow::changes::{self, Catalog, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
@@ -267,7 +270,8 @@ impl Runtime {
             app_version: environment.app_version.clone(),
             machine,
         };
-        let reading = Reading::new(launch.instance.clone(), config, clock);
+        let mut reading = Reading::new(launch.instance.clone(), config, clock);
+        environment.connections.picture(&mut reading);
         finder::index(background, scope, reads.clone(), ledger.clone());
         let commands = ApiCommands::begin(
             ledger.clone(),
@@ -385,8 +389,7 @@ impl Runtime {
             instance: launch.instance.clone(),
             live: live.clone(),
             follow_ups: follow_ups.clone(),
-            // No session of this runtime's judges yet: what the coordinator would, the person does.
-            judges: Arc::new(NobodyJudges),
+            judges: Arc::new(CoordinatorJudges::new(&agents.services)),
             git: git.clone(),
             guards: guards.clone(),
             machine: Machine::local(),
@@ -511,6 +514,24 @@ impl Runtime {
             reads.clone(),
             &launch.instance,
         );
+        // What the workers' side asks of the tasks here, given once: until then none of a task's folder opens on a worker.
+        let sources = Sources {
+            git: queries.git.clone(),
+            connections: connections.clone(),
+        };
+        let openings = Openings {
+            execution: workers.clone(),
+            setups: setups.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            tool_port: tools_port,
+        };
+        workers.task_folders(Arc::new(Tells::new(tells::Parts {
+            ledger: ledger.clone(),
+            sources: sources.clone(),
+            openings: openings.clone(),
+        })));
+        workers.workspace_tools(tools_port);
         let launches = Launches::begin(launches::Parts {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -523,6 +544,7 @@ impl Runtime {
             folders: task_folders.clone(),
             setups: setups.clone(),
             fetches: fetches.clone(),
+            openings: openings.clone(),
             after_open: after_open.clone(),
             background: background.clone(),
             scope: scope.child(),
@@ -567,6 +589,7 @@ impl Runtime {
             folders: task_folders.clone(),
             setups: setups.clone(),
         }));
+        let kept_ships = KeptShips::default();
         let course = Arc::new(Course::new(course::Parts {
             ledger: ledger.clone(),
             queries: queries.clone(),
@@ -577,6 +600,7 @@ impl Runtime {
             going: going.clone(),
             follow_ups: follow_ups.clone(),
             live: live.clone(),
+            kept_ships: kept_ships.clone(),
         }));
         let checkouts = Checkouts::new(checkouts::Parts {
             ledger: ledger.clone(),
@@ -669,6 +693,7 @@ impl Runtime {
             after_open: after_open.clone(),
             says: Arc::new(change_said),
             busy: busy.clone(),
+            kept_ships,
         });
         let merge_reviews = MergeReviews::new(after_merge::Parts {
             ledger: ledger.clone(),
@@ -687,6 +712,7 @@ impl Runtime {
         changes.begin();
         changes.follow_ends();
         changes.follow_closes();
+        changes.follow_screenshots();
         changes.sweep();
         let runs = Runs::new(runs::Parts {
             ledger: ledger.clone(),
@@ -960,10 +986,6 @@ impl Runtime {
             background.clock().clone(),
             verifier,
         );
-        let sources = Sources {
-            git: queries.git.clone(),
-            connections: connections.clone(),
-        };
         let device_id = launch.instance.device_id.clone();
         let worker_fetches = WorkerFetches::new(
             workers.clone(),

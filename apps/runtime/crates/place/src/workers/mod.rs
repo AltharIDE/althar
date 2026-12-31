@@ -3,6 +3,8 @@
 
 pub mod fetching;
 pub mod needs;
+pub mod opening;
+pub mod tells;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;

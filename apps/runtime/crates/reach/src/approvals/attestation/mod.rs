@@ -5,7 +5,7 @@
 
 pub mod android;
 pub mod apple;
-mod cbor;
+pub(super) mod cbor;
 mod der;
 pub mod revocations;
 mod x509;
@@ -133,7 +133,7 @@ pub const ALTHAR_APPLE_APP_ID: &str = "59A9XM7G7P.dev.althar.mobile";
 pub const ALTHAR_ANDROID_PACKAGE: &str = "dev.althar.mobile";
 
 /// base64url as Node's own reader takes it: whatever its last bits, and padded or not.
-const LENIENT: GeneralPurpose = GeneralPurpose::new(
+pub(super) const LENIENT: GeneralPurpose = GeneralPurpose::new(
     &URL_SAFE,
     GeneralPurposeConfig::new()
         .with_decode_allow_trailing_bits(true)

@@ -47,6 +47,8 @@ export type HostAct =
       readonly labels?: ReadonlyArray<string>
       readonly assigned?: boolean
     }
+  /** A repository there was forked from another, there too, which the account can push to or not. */
+  | { readonly act: 'fork'; readonly path: ReadonlyArray<string>; readonly of: ReadonlyArray<string>; readonly canPush: boolean }
   /** Its target branches merge through a queue from now on. */
   | { readonly act: 'queues' }
   /** They require these checks from now on. */
@@ -120,6 +122,10 @@ const done = (host: Acted, one: HostAct): void => {
       return host.clockAt(one.at)
     case 'issue':
       return void host.addIssue({ ref: one.ref, title: one.title, assigned: one.assigned ?? false, with: { labels: one.labels ?? [] } })
+    case 'fork':
+      host.addRepository(one.of)
+      host.letPush(one.of, one.canPush)
+      return host.forkFrom(one.path, one.of)
     case 'queues':
       return host.mergeQueue()
     case 'requires':

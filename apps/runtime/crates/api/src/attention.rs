@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use althar_kit::background::{Listeners, Loop, Queue, Scope};
-use althar_rt_read::feed;
 use althar_rt_read::nudges::{Copy, Kind, Needs, Nudge, Works, moved_since, needs, works};
 use althar_rt_read::ready::ReadyKind;
+use althar_rt_read::{Connection, Reading, feed};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::generated::{
     HeardAttention, HeardAttentionNudge, HeardAttentionNudgeCopy, HeardAttentionNudgeKind,
@@ -99,15 +99,28 @@ impl Nudges {
                 return Ok(());
             }
         }
-        let read = queries.read_cards_unseen(Lane::Background, "nudges", |connection, reading| {
+        let is_first = seen.keys.is_none();
+        let read = |connection: &Connection, reading: &Reading| {
             Ok((
                 feed::cursor(connection)?,
                 needs(connection, reading)?,
                 works(connection)?,
             ))
-        });
-        let (cursor, Needs { nudges, count }, works) = read.await?;
-        let is_first = seen.keys.is_none();
+        };
+        // Every card is looked at once as Althar opens. From then the watcher keeps them, and this only reads them.
+        let read = match is_first {
+            true => {
+                queries
+                    .read_cards_like(Lane::Background, "nudges", read)
+                    .await
+            }
+            false => {
+                queries
+                    .read_cards_unseen(Lane::Background, "nudges", read)
+                    .await
+            }
+        };
+        let (cursor, Needs { nudges, count }, works) = read?;
         if let Some(before) = &seen.keys {
             for nudge in nudges.iter().filter(|nudge| !before.contains(&nudge.key)) {
                 self.said.tell(said(services, nudge));

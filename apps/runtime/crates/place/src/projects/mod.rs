@@ -16,6 +16,7 @@ pub mod found;
 pub mod grants;
 pub mod names;
 pub mod new_branch;
+pub mod new_change;
 pub mod new_repository;
 pub mod opening;
 pub mod publishing;

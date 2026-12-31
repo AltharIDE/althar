@@ -22,6 +22,7 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::again::ship_waits;
+use super::kept::Claim;
 use super::parameters::{plan_of, reviews_before, route_json};
 use super::records::{Run, current_run};
 use super::recovery::Answering;
@@ -63,6 +64,8 @@ pub(super) struct Asked {
     pub pressed: bool,
     /// The call on a Ship that couldn't go up, which the person answers by this one in its place.
     pub answers: Option<Arc<Answering>>,
+    /// Its place among those kept for after their lead's turn, which it claims as its work is admitted, or not at all.
+    pub claim: Option<Claim>,
 }
 
 pub(super) fn refused(why: ShipRefusal) -> ActError {
@@ -251,6 +254,7 @@ struct Admitting {
     replaces: bool,
     /// The call on that run the person answers by this.
     answers: Option<Arc<Answering>>,
+    claim: Option<Claim>,
     parameters: Json,
 }
 
@@ -259,6 +263,10 @@ impl Admitting {
     /// over. A stop after it has one Ship to carry on, or to end; before it, none.
     fn admit(&self, writing: &Writing<'_>) -> Result<(), ActError> {
         let (task, project, last) = (&self.task, &self.project, &self.last);
+        // One kept for after its lead's turn, let go meanwhile (the person's Stop): admitted in this write or not at all.
+        if let Some(claim) = &self.claim {
+            claim.claims()?;
+        }
         // Read again where it is written: another run, or work begun meanwhile, admits none.
         let still = writing.read(|connection| {
             let is_coming = is_coming(connection, task)?;
@@ -398,7 +406,7 @@ impl Listening {
         // one that takes the place of a Ship that couldn't go up, so the one before ends with it.
         let over_waiting = replaces && last.state == RunState::Running.as_str();
         if base_only && route.far != "merge" && !over_waiting {
-            self.send_base_only(task_id).await?;
+            self.send_base_only(task_id, asked.claim.as_ref()).await?;
             return Ok(Pressed::Sent(route.far));
         }
         let (groups, left) = self.groups_of(task_id, asked, task.changes > 1).await?;
@@ -475,6 +483,7 @@ impl Listening {
             last,
             replaces,
             answers: asked.answers.clone(),
+            claim: asked.claim.clone(),
             parameters,
         };
         self.ledger

@@ -12,31 +12,15 @@ use althar_rt_store::replied::replied_at;
 use althar_rt_store::task_title::retitle_task;
 
 /// Gives a task another title (`rename`): its slug, its branch and its worktree's folder were made from the first one and
-/// other things find them by it, so only the title changes. Each open pull request Althar opened for it follows, which
-/// takes its host: one that would isn't renamed yet.
+/// other things find them by it, so only the title changes. Whether it did: each open pull request Althar opened for it then
+/// follows ([`crate::changes::Changes::follow_title`]), once this is kept, as that takes its host.
 pub fn rename(
     writing: &Writing<'_>,
     envelope: &Envelope,
     task_id: &str,
     title: &str,
-) -> Result<(), ActError> {
-    let renamed = retitle_task(writing, envelope, task_id, title)?;
-    let follows = writing.read(|connection| {
-        first(
-            connection,
-            "SELECT 1 FROM external_links WHERE task_id = ?1 AND kind = 'change' AND connection_id IS NOT NULL
-          AND coalesce(json_extract(snapshot, '$.state'), 'open') = 'open' AND coalesce(json_extract(snapshot, '$.attached'), 0) = 0",
-            [task_id],
-            |_| Ok(()),
-        )
-        .map_err(ActError::from)
-    })?;
-    if renamed && follows.is_some() {
-        return Err(ActError::owed(
-            "the pull request that takes the task's title",
-        ));
-    }
-    Ok(())
+) -> Result<bool, ActError> {
+    retitle_task(writing, envelope, task_id, title)
 }
 
 /// The person has the task open (`see`). A reply they hadn't seen kept it in Needs you: seen, its card is read again.

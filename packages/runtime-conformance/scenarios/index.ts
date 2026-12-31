@@ -72,6 +72,8 @@ import { stacks } from './stacks'
 import { steps } from './steps'
 import { stopping } from './stopping'
 import { tasks } from './tasks'
+import { taskParts } from './taskParts'
+import { taskWork } from './taskWork'
 import { teams } from './team'
 import { terminals } from './terminals'
 import { tools } from './tools'
@@ -80,6 +82,10 @@ import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { helpers } from './helpers'
 import { waiting } from './waiting'
+import { workerRuns } from './workerRuns'
+import { screenshots } from './screenshots'
+import { onTheHost } from './onTheHost'
+import { judging } from './judging'
 import { workers } from './workers'
 import { worktreeTools } from './worktreeTools'
 
@@ -128,9 +134,13 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...cloud,
   ...commands,
   ...approvals,
+  ...screenshots,
+  ...onTheHost,
+  ...judging,
   ...attention,
   ...devices,
   ...workers,
+  ...workerRuns,
   ...waiting,
   ...plans,
   ...steps,
@@ -155,6 +165,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...setups,
   ...terminals,
   ...tasks,
+  ...taskParts,
+  ...taskWork,
   ...asked,
   ...coordinatorsTools,
   ...coordinatorsLeads,

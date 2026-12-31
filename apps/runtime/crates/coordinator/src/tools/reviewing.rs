@@ -27,7 +27,6 @@ use althar_tools::registry::{Answer, Call};
 use super::drafting::said_in;
 use super::planner::{Child, NotStarted, Planner, Planning, text};
 use super::words::persons_words;
-use crate::moving::is_expected;
 use crate::picks::{Asked as Picking, Pick, Step};
 
 /// What a lead is told of a pull request's code it may not run: how far it is trusted is the person's to say, never its own.
@@ -224,13 +223,7 @@ impl Planner {
             actor_id: &actor_id,
         });
         let added = Box::pin(added).await;
-        let added = added.map_err(|error| match is_expected(&error) {
-            true => {
-                let words = self.words_of(error);
-                Failure::Refused(format!("Nothing changed for {}: {words}", task.slug))
-            }
-            false => self.failed(error),
-        })?;
+        let added = added.map_err(|error| self.unchanged(&task.slug, error))?;
         let (id, slug) = (task.id, task.slug);
         self.write(move |writing| touch_task(writing, &id)).await?;
         let (name, path) = (added.name, added.path);

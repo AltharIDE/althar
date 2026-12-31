@@ -4,6 +4,7 @@
 
 mod beneath;
 mod disk;
+mod fit_picture;
 mod owned;
 mod private;
 mod task_root;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub use beneath::{Anchor, FolderMark, file_id, names_of, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
+pub use fit_picture::fit_picture;
 pub use owned::owned_bytes;
 pub use private::{
     PrivateFileError, create_private, is_alone, private_directory, read_alone, read_private,

@@ -15,6 +15,12 @@ use crate::json::{decoded, is_true, parse};
 use crate::thread::gallery::gallery;
 use crate::thread::screenshots::{Posted, shown_in, standing_of};
 
+/// As each product's adapter says of its connections.
+pub(crate) fn by_product(product: &str, api_url: &str, web_url: &str) -> bool {
+    let hosting = product_info(product).and_then(|info| info.hosting);
+    hosting.is_some_and(|its| (its.pictures)(api_url, web_url))
+}
+
 /// By address.
 pub fn on_changes(facts: &Facts<'_>, task_id: &str) -> Result<HashMap<String, Value>, ReadError> {
     let connection = facts.connection;
@@ -33,8 +39,7 @@ pub fn on_changes(facts: &Facts<'_>, task_id: &str) -> Result<HashMap<String, Va
             };
             let product: String = row.get(4)?;
             let (api, web): (String, String) = (row.get(5)?, row.get(6)?);
-            let hosting = product_info(&product).and_then(|info| info.hosting);
-            Ok((link, hosting.is_some_and(|its| (its.pictures)(&api, &web))))
+            Ok((link, (facts.takes_pictures)(&product, &api, &web)))
         },
     )?;
     let open: Vec<Link> = (found.into_iter())

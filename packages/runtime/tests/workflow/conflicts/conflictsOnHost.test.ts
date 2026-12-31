@@ -157,6 +157,44 @@ describe('a conflict its pull request’s host reports', () => {
     }).pipe(Effect.provide(runtimeWith({ github }, {}, undefined, { script: lead })))
   })
 
+  it.live('never pushes a merge with the markers left in, in a file whose name git would quote', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const at = { path: '' }
+    // It merges main in and commits what git left it, then finds nothing to do as it is asked again.
+    const leavesMarkers = async () => {
+      try {
+        git(at.path, 'merge', '-q', '--no-edit', 'origin/main')
+      } catch {
+        // It conflicts, as it should.
+      }
+      git(at.path, 'commit', '-q', '-am', 'Merge main')
+      return {}
+    }
+    const [, reports] = did
+    const lead = script({
+      lead: [
+        [{ commit: 'été.txt', message: 'Change it' }, ...(reports === undefined ? [] : [reports])],
+        [{ call: 'read_pull_request', input: leavesMarkers }],
+        [{ call: 'read_pull_request', input: {} }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '')
+      at.path = (yield* worktreeOf(taskId)).path
+      const pushed = git(bare, 'rev-parse', 'althar/add-a-retry')
+      writeFileSync(join(working, 'été.txt'), 'theirs\n')
+      git(working, 'add', '.')
+      git(working, 'commit', '-q', '-m', 'Theirs')
+      git(working, 'push', '-q', bare, 'main')
+      yield* titled(threadId, 'The lead couldn’t resolve the conflict with main, in été.txt.')
+      const said = (yield* notices(threadId)).find((notice) => notice.title?.startsWith('The lead couldn’t resolve') === true)
+      assert.include(said?.description ?? '', 'été.txt still has conflict markers in it.')
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), pushed)
+      played(lead)
+    }).pipe(Effect.provide(runtimeWith({ github }, {}, undefined, { script: lead })))
+  })
+
   it.live('is the person’s, with why, where the lead couldn’t be asked', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)

@@ -588,6 +588,9 @@ describe('a round’s words, and what git says of its branch', () => {
       writeFileSync(join(root, 'b.txt'), 'task\nmain\n')
       git(root, 'commit', '-q', '-am', 'Settle b')
       assert.isNull(yield* unresolved(root, conflict))
+      // Where git can't look for them, nothing says there are none.
+      const outside = yield* Effect.flip(unresolved(root, { ...conflict, files: ['../elsewhere.txt'] }))
+      assert.strictEqual(outside._tag, 'GitFailed')
     }),
   )
 

@@ -1,8 +1,17 @@
+import type { Duplex } from 'node:stream'
+
 import { create, fromBinary, type MessageInitShape, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials } from '@grpc/grpc-js'
 
+import { agentPreviewMethod } from '../agentRuns/agentPreviews.ts'
 import { runAgentMethod } from '../agentRuns/agentRuns.ts'
-import { type AgentHomeFrame, AgentHomeFrameSchema, AgentWorkerFrameSchema } from '../index.ts'
+import {
+  type AgentHomeFrame,
+  AgentHomeFrameSchema,
+  AgentPreviewRequestSchema,
+  AgentPreviewResponseSchema,
+  AgentWorkerFrameSchema,
+} from '../index.ts'
 
 /*
  * A worker's side of its agent stream, for a harness: it comes in over TLS with the certificate the workspace signed for its
@@ -20,6 +29,8 @@ export interface WorkerTarget {
 }
 
 type Payload = MessageInitShape<typeof AgentWorkerFrameSchema>['payload']
+/** What a harness's worker says. */
+export type WorkerSays = Payload
 /** What a harness's worker says in its hello. */
 export type WorkerHello = Partial<Extract<Extract<NonNullable<Payload>, { case: 'hello' }>['value'], { $typeName?: never }>>
 /** What its workspace says to it. */
@@ -46,6 +57,29 @@ export const connectWorker = (target: WorkerTarget, hears: (said: HomeSaid) => v
             ),
           ),
         )
+    },
+    /** Carries one of the previews the workspace opened, by its tunnel, to what it is of. */
+    previews: (tunnelId: string, reach: () => Duplex) => {
+      const { path, requestSerialize, responseDeserialize } = agentPreviewMethod
+      const carries = client.makeBidiStreamRequest(path, requestSerialize, responseDeserialize)
+      const says = (payload: MessageInitShape<typeof AgentPreviewRequestSchema>['payload']) =>
+        carries.write(
+          Buffer.from(
+            toBinary(
+              AgentPreviewRequestSchema,
+              create(AgentPreviewRequestSchema, { payload } as MessageInitShape<typeof AgentPreviewRequestSchema>),
+            ),
+          ),
+        )
+      says({ case: 'tunnelId', value: tunnelId })
+      const served = reach()
+      served.on('data', (data: Buffer) => says({ case: 'data', value: data }))
+      served.on('end', () => carries.end())
+      // Nothing answers there: the preview ends with nothing said.
+      served.on('error', () => carries.cancel())
+      carries.on('data', (bytes: Buffer) => served.write(fromBinary(AgentPreviewResponseSchema, bytes).data))
+      carries.on('end', () => served.end())
+      carries.on('error', () => served.destroy())
     },
     leave: () => {
       call.cancel()
