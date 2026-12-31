@@ -228,6 +228,9 @@ in a minute.
 - Whether a pre-release is enough of a gate. No share of people can be tried first without more work.
 - What is bad enough to stop the release: worth writing down before it is out.
 - Whether a web page beside a conversation may go on reaching this computer and its network without asking, as in Electron.
+- Two of the repository's variables, the public ids of Althar's apps, for either runtime. `ALTHAR_TRELLO_CLIENT_ID` isn't set, so Trello has no
+  sign-in in the browser, only a key and a token: it takes an app registered with Trello. `ALTHAR_GITLAB_CLIENT_ID` was pasted with curly quotes
+  round it, which go to GitLab as a part of the id: set it again without them. The other three are set, and Copilot's is in the code.
 
 **What the app does, whenever**
 - Videos and sound in H.264 and AAC, so most `.mp4` and `.m4a` files, don't play: it takes a licence.
