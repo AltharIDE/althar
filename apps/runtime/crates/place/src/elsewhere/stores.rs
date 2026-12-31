@@ -18,6 +18,7 @@ use rusqlite::{Connection, Row};
 
 use super::places::{Places, Roots};
 use super::reading::{entries_in, is_true, iso_of, list, parsed, record, text};
+use crate::worktrees::local::checkout_key;
 
 patterns! {
     PULL_NUMBER = new(r"/(\d+)/?$");
@@ -198,7 +199,12 @@ fn orca_domains(connection: &Connection) -> rusqlite::Result<Vec<(&'static str, 
 /// Orca: its profiles (`orca-profile-index.json`), each with its documents. `worktreeMeta` is keyed `<repoId>::<worktree
 /// path>`.
 fn orca(places: &Places, stores: &mut Stores) {
+    // Its folder's two names are one folder on a disk that ignores case, as a Mac's: read once.
+    let mut read = HashSet::new();
     for data in &places.orca {
+        if !read.insert(checkout_key(data)) {
+            continue;
+        }
         let index = read_json(&data.join("orca-profile-index.json"));
         let mut ids = vec!["local-default".to_owned()];
         for profile in list(index.as_ref().and_then(|index| index.get("profiles"))) {
