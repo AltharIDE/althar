@@ -113,11 +113,11 @@ export const coordinatorsLeads: ReadonlyArray<Scenario> = [
   {
     name: 'a coordinator that passes messages on to a task’s lead, has it compact, and gives the task another title',
     seed: 'opened',
-    // The lead starts as the coordinator still drafts the other task.
+    // The lead starts as the coordinator ends its turn; the other task is drafted first, as a lead already at work is told of it.
     recordInAnyOrder: true,
     turns: {
       coordinator: [
-        [quick('Split the ledger'), drafted('Name the months'), { say: 'On it.' }],
+        [drafted('Name the months'), quick('Split the ledger'), { say: 'On it.' }],
         [
           { call: 'message_lead', input: { task: 'no-such-task', message: 'By month.' }, refused: true },
           { call: 'message_lead', input: { task: 'split-the-ledger', message: 'By month.' } },

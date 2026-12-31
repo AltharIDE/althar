@@ -136,7 +136,7 @@ fn card(row: &ItemRow, mut kept: Value) -> Option<ThreadItem> {
     if row.kind == "automation" {
         content.remove("wasState");
         // Its own rules, as a call's payload is held to them: a card that breaks one doesn't read.
-        for key in ["definition", "was"] {
+        for key in ["definition", "was", "approved"] {
             if let Some(value) = content.get(key).filter(|value| !value.is_null()) {
                 automations::definition(value.clone())?;
             }
