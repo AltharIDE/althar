@@ -6,7 +6,7 @@ mod words;
 
 use althar_kit::clock::iso_of_millis;
 use althar_kit::js::is_space;
-use althar_kit::time::{TimedSchedule, Zone, instant_of, next_to_come, stagger_of};
+use althar_kit::time::{TimedSchedule, Zone, comes_at, next_to_come, stagger_of};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_tools::takes::reads_as_pattern;
@@ -104,7 +104,7 @@ impl Automation {
             .filter(|_| runs)?;
         let (zone, stagger) = (Zone::local(), stagger_of(&self.id));
         let next = next_to_come(&schedule, now, &zone, stagger);
-        Some(iso_of_millis(instant_of(next, &zone) + stagger))
+        Some(iso_of_millis(comes_at(next, &zone, stagger)))
     }
 
     /// Its card (`summaryOf`), with its latest runs.

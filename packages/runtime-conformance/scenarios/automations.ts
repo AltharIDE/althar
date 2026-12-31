@@ -31,6 +31,8 @@ const make = (more: Input = {}, step: Input = {}): Step =>
 const of = (call: string, more: Input = {}, step: Input = {}, id = '$all.automations.0.id'): Step =>
   ({ call, with: { automationId: id, ...more }, ...step }) as Step
 const change = (more: Input, step: Input = {}) => of('ChangeAutomation', { definition: { ...definition, ...more } }, step)
+/** Where one a coordinator makes here is made. */
+const there = { zone: 'UTC' }
 /** What the person presses on an agent's card. */
 const turnsOn = (revision: number, step: Input = {}) => of('TurnOnAutomation', { itemId: '$last.automation', revision }, step)
 const undoes = (step: Input = {}): Step => ({ call: 'UndoAutomationChange', with: { itemId: '$last.automation' }, ...step }) as Step
@@ -235,14 +237,12 @@ export const automations: ReadonlyArray<Scenario> = [
       turnsOn(1),
       said('And merge what is ready.'),
       goesBy,
-      // The person's change since stays, though put back by hand to what the coordinator made of it.
-      change({ prompt: 'Merge everything.', minutes: 20 }),
+      // The person's change since stays; put back by hand to what the coordinator made of it, there is none to lose.
+      change({ ...there, prompt: 'Merge everything.', minutes: 20 }),
       undoes(refused),
-      change({ prompt: 'Merge everything.' }),
-      undoes(refused),
+      change({ ...there, prompt: 'Merge everything.' }),
+      undoes(),
       ...read,
-      change({}),
-      of('TurnOnAutomation', { revision: 5 }),
       said('Take longer.'),
       goesBy,
       ...read,
@@ -251,7 +251,7 @@ export const automations: ReadonlyArray<Scenario> = [
       undoes(),
       undoes(),
       ...read,
-      change({}),
+      change(there),
       of('TurnOnAutomation', { revision: 9 }),
       said('Shorter.'),
       goesBy,
