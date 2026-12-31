@@ -63,8 +63,8 @@ const did = [
   { call: 'finish_step', input: { summary: 'It retries once.', built: 'A retry.' } },
 ] as const
 /** Its team as the person makes it: the same lead, and a review they add from its card. */
-const lead = { key: 'implement', agentId: 'codex', model: null, skipped: false }
-const reviewer = { key: 'review', agentId: 'claude-code', model: null, skipped: false }
+const lead = { key: 'implement', agentId: 'codex', model: null, skipped: false } as const
+const reviewer = { key: 'review', agentId: 'claude-code', model: null, skipped: false } as const
 const ran = [{ say: 'Its tests pass.' }] as const
 
 /** What a task whose work turned real is asked of, and what a lead takes on: a plan of its lead alone, at work. */
