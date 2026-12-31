@@ -141,8 +141,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    # A Mac's are two builds, for Apple silicon and for Intel; the runtime in Rust is one more for each.
-    timeout-minutes: ${{ (matrix.os == 'macos-15' && 150 || 75) + ((inputs.runtime || 'node') != 'node' && 60 || 0) }}
+    # A Mac's are two builds, for Apple silicon and for Intel; the runtime in Rust is one more for each,
+    # kept by no cache.
+    timeout-minutes: ${{ (inputs.runtime || 'node') == 'node' && (matrix.os == 'macos-15' && 150 || 75) || (matrix.os == 'macos-15' && 300 || 150) }}
     defaults:
       run:
         working-directory: apps/native
