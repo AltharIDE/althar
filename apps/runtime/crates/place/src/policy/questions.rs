@@ -54,8 +54,6 @@ pub struct QuestionAnswered {
     pub sender: Option<Sender>,
     pub attention_id: String,
     pub answers: BTreeMap<String, FieldAnswer>,
-    /// Kept, not told yet: there is no place for the agent to carry on (packages/runtime/src/workflow/busy/busy.ts).
-    pub keep: bool,
 }
 
 /// What answering came to.
@@ -314,12 +312,25 @@ impl Questions {
 
     /// The person's answer; its decision keeps the client it came over and the envelope's device.
     pub async fn answer(&self, given: QuestionAnswered) -> Result<Answered, ActError> {
+        let answering = self.answer_placed(given, |_| Ok(Some(())));
+        Ok(answering.await?.0)
+    }
+
+    /// The person's answer, told now where `places` finds the agent a place to carry on in, in the transaction that keeps the
+    /// answer; else kept, not told yet, until there is one (packages/runtime/src/workflow/busy/busy.ts).
+    pub async fn answer_placed<T: Send + 'static>(
+        &self,
+        given: QuestionAnswered,
+        places: impl FnOnce(&Writing<'_>) -> Result<Option<T>, ActError> + Send + 'static,
+    ) -> Result<(Answered, Option<T>), ActError> {
         let shared = &self.shared;
-        let (keep, attention_id) = (given.keep, given.attention_id.clone());
+        let attention_id = given.attention_id.clone();
         let follow_ups = shared.follow_ups.clone();
-        let (kept, owed) = (shared.ledger)
+        let (kept, owed, place) = (shared.ledger)
             .write(Some(kept::cause_of(&given.envelope)), move |writing| {
-                answered(writing, &follow_ups, &given)
+                let place = places(writing)?;
+                let (kept, owed) = answered(writing, &follow_ups, (&given, place.is_none()))?;
+                Ok::<_, ActError>((kept, owed, place))
             })
             .await?;
         shared.live.tell(LiveEvent::AttentionClosed(CallClosed {
@@ -329,10 +340,10 @@ impl Questions {
             set_aside: None,
         }));
         // Kept, the agent waiting on it waits on, until there is a place for it to carry on.
-        if keep {
-            return Ok(Answered::Kept);
+        if place.is_none() {
+            return Ok((Answered::Kept, None));
         }
-        shared.told(&attention_id, kept, owed)
+        Ok((shared.told(&attention_id, kept, owed)?, place))
     }
 
     /// Tells an answer that was kept: to the agent waiting on it, or, gone, as what is told to the one on its thread next.
@@ -508,7 +519,7 @@ fn question(writing: &Writing<'_>, attention_id: &str) -> Result<Option<(String,
 fn answered(
     writing: &Writing<'_>,
     follow_ups: &FollowUps,
-    given: &QuestionAnswered,
+    (given, keep): (&QuestionAnswered, bool),
 ) -> Result<(Kept, Option<Owed>), ActError> {
     let id = &given.attention_id;
     let (state, mut kept) =
@@ -527,7 +538,7 @@ fn answered(
         command_id: Some(&envelope.command_id),
     };
     let project_id = kept.project_id.clone();
-    let tells = !given.keep && kept.payload.text_of("automationId").is_none();
+    let tells = !keep && kept.payload.text_of("automationId").is_none();
     let mut owed = None;
     writing.once(envelope, Some(&project_id), || {
         let at = writing.timestamp()?;
@@ -537,7 +548,7 @@ fn answered(
         let payload = &mut kept.payload;
         payload.set_before("answers", said.clone(), &[]);
         let mut stored = payload.clone();
-        if given.keep {
+        if keep {
             stored.set_before("waitsForPlace", at.as_str(), &[]);
         }
         if let Some(owed) = &owed {

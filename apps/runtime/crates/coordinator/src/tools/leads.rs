@@ -129,6 +129,7 @@ impl Planner {
                 quiet: true,
             }),
             sender: None,
+            again: false,
         };
         passed.answered = match Box::pin(self.runs.answer_stuck(answering)).await {
             Ok(()) => true,

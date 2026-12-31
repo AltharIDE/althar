@@ -237,6 +237,65 @@ describe('a task’s parts, both ways, on its lead’s word', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  /** A preset of its own that ends ready for review, by `reviewer`. */
+  const ready = (reviewer: string | null) =>
+    Effect.gen(function* () {
+      yield* savePreset({
+        name: 'Straight to review',
+        parts: { folder: 'worktree', checked: 'before', end: 'ready', shelf: 'scratch', lead: null, reviewer, brief: '' },
+        projectId: null,
+        fromTaskId: null,
+        actorId: (yield* Instance).personId,
+      })
+    })
+
+  it.live('rejects a preset whose own reviewer isn’t there before anything of it changes', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* finished(working, true)
+      yield* ready('codex/no-such-model')
+      const before = yield* planOf(task.taskId)
+      const refused = yield* callTool(task.lead, 'change_part', { part: 'preset', preset: 'Straight to review', why: 'the person asked' })
+      assert.include(refused, 'no-such-model')
+      assert.deepStrictEqual(yield* planOf(task.taskId), before)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('changes nothing where the host doesn’t mark its pull request ready, by its preset or its ending', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* finished(working, false)
+      yield* until(cards(task.projectId), (all) => all[0]?.change?.state === 'open')
+      yield* ready(null)
+      const before = yield* planOf(task.taskId)
+      for (const asked of [
+        { part: 'preset', preset: 'Straight to review' },
+        { part: 'ending', end: 'ready' },
+      ]) {
+        github.failNext('markReady', 'rejected')
+        const said = yield* callTool(task.lead, 'change_part', { ...asked, why: 'the person asked' })
+        assert.notMatch(said, /made it|changed its parts/, said)
+        assert.isTrue(github.changes[0]?.draft)
+        assert.deepStrictEqual(yield* planOf(task.taskId), before)
+      }
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('gives a task that reviews someone else’s pull request no other shape, and changes nothing of it', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* finished(working, true)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.reads', json('true')) WHERE task_id = ${task.taskId}`
+      const before = yield* planOf(task.taskId)
+      for (const preset of ['Review a PR', 'Change']) {
+        const refused = yield* callTool(task.lead, 'change_part', { part: 'preset', preset, why: 'the person asked' })
+        assert.include(refused, 'reviews someone else’s pull request')
+        assert.deepStrictEqual(yield* planOf(task.taskId), before)
+      }
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('makes a prototype a change in one move, and Ship then runs the review and opens its pull request', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

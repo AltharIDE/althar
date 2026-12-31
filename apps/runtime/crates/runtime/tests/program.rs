@@ -104,17 +104,34 @@ fn says_a_store_is_newer_than_it_knows() {
     assert!(reason.starts_with(begins), "{reason}");
 }
 
+/// A new person's first start: their profile's folder isn't there yet. What it makes is there at the next.
 #[test]
-fn refuses_a_profile_nothing_opened_and_a_start_that_isnt_the_apps() {
-    let empty = tempfile::tempdir().unwrap();
-    let mut app = start(empty.path());
-    app.begins();
-    let (code, _, errors) = app.ended();
-    assert_eq!(code, Some(1));
-    let begins = "Nothing of Althar's is kept in ";
-    assert!(errors.starts_with(begins), "{errors}");
-    assert!(!empty.path().join("althar.sqlite").exists());
+fn makes_a_profile_where_nothing_opened_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = folder.path().join("Althar");
+    let kept = || {
+        let store = support::store(&profile);
+        let id = |of: &str| -> String { store.query_row(of, [], |row| row.get(0)).unwrap() };
+        [
+            id("SELECT id FROM runtime_workspaces"),
+            id("SELECT device_id FROM runtime_workspaces"),
+            id("SELECT person_id FROM runtime_workspaces"),
+            id("SELECT id FROM projects WHERE kind = 'computer'"),
+        ]
+    };
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let mut app = start(&profile);
+        app.ready();
+        app.post(0, json!({ "type": "shutdown" }));
+        assert_eq!(app.ended().0, Some(0));
+        starts.push(kept());
+    }
+    assert_eq!(starts[0], starts[1]);
+}
 
+#[test]
+fn refuses_a_start_that_isnt_the_apps() {
     let output = Command::new(PROGRAM)
         .env_remove("ALTHAR_PARENT")
         .output()

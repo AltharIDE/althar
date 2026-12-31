@@ -22,6 +22,7 @@ use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::start_words::sentence;
 use althar_rt_sessions::stalls::{Stalls, Steps};
+use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Instance, Lane, ReadError, Reads};
 use althar_wire::generated::UsageLimit;
@@ -59,6 +60,8 @@ pub struct Parts {
     /// What went wrong, in words for the person.
     pub says: Says,
     pub background: Background,
+    /// What follows once an aside is made a task.
+    pub follow_ups: FollowUps,
     /// What looks into a step beside its turn runs in.
     pub scope: Scope,
 }
@@ -85,6 +88,7 @@ pub(super) struct Inner {
     pub changes: Changes,
     pub says: Says,
     pub background: Background,
+    pub follow_ups: FollowUps,
     pub scope: Scope,
     /// What waits for a reset or a connection is to be looked at again.
     pub holds_changed: Queue<()>,
@@ -138,6 +142,7 @@ impl Runs {
             changes: parts.changes,
             says: parts.says,
             background: parts.background,
+            follow_ups: parts.follow_ups,
             scope: parts.scope,
             holds_changed: Queue::sliding(1),
             placing: Turnstile::default(),
@@ -146,11 +151,12 @@ impl Runs {
         }))
     }
 
-    /// Starts the steps that wait for a place as each gets one, and looks at those held for a checkout, a reset or a cause on
+    /// Starts the steps and the answers that wait for a place as each gets one, and looks at those held for a checkout, a reset or a cause on
     /// this computer, from here on.
     pub fn begin(&self) {
         self.0.changes.reviewed_by(Arc::new(self.called()));
         self.starts_steps();
+        self.starts_answers();
         self.looks_at_held();
         self.carries_on_held();
     }

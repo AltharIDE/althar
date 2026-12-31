@@ -70,6 +70,11 @@
       "reason": "A check run again is asked of its host through the outward record, so a stop as it is asked asks it no second time: the TypeScript asks it with no receipt."
     },
     {
+      "at": "database › work_items › *",
+      "scenario": "chats with no project: never on a board, put away once quiet a week but for one pinned, and back when written to",
+      "reason": "What followed a turn is kept a week once done: the TypeScript has let the first ones go by the end, and the Rust still owes them something it doesn't do yet."
+    },
+    {
       "at": "database › work_items › * › updated_at",
       "scenario": "a merge waiting put in its branch’s queue once green, and taken out of it again as the person says",
       "reason": "What a merge its host was asked for came to once Don't merge took it out again: the Rust settles it then, and the TypeScript as it is next asked for."

@@ -398,7 +398,7 @@ async fn an_agent_slow_to_answer_is_found_by_the_next_launch() {
     assert!(runs(pid));
     // The store as a runtime killed now leaves it.
     let left = runtime.home.as_it_stands();
-    let launch = althar_rt_store::Launch::begin(&left.ledger, "0.0.0-test").await;
+    let launch = althar_rt_store::Launch::begin(&left.ledger, "0.0.0-test", "Host").await;
     launch.unwrap();
     assert!(!runs(pid));
     let state = "SELECT state FROM processes";

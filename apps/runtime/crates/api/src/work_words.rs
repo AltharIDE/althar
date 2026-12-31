@@ -4,7 +4,7 @@
 use althar_kit::errors::{
     ChangeRefusedWhy, ErrorCode as Code, PlacementRefusedWhy, ReviewRefusedWhy,
 };
-use althar_words::args::Change;
+use althar_words::args::{Change, Review};
 use althar_words::words;
 
 /// The words of such a code; none for any other, or a why whose refusal comes with what makes it.
@@ -26,11 +26,39 @@ pub fn code_words(code: &Code) -> Option<String> {
                 _ => return None,
             }
         }
-        Code::ReviewRefused { why, .. } => match why {
-            ReviewRefusedWhy::NoAgent => work.review_refused.no_agent(),
-            ReviewRefusedWhy::NothingRuns => work.review_refused.nothing_runs(),
-            _ => return None,
-        },
+        Code::ReviewRefused {
+            why,
+            name,
+            state,
+            path,
+            repositories,
+            said,
+        } => {
+            let table = work.review_refused;
+            let text = |text: &Option<String>| text.as_deref().unwrap_or_default().to_owned();
+            let [name, state, path, said] = [name, state, path, said].map(text);
+            let has: Vec<&str> = repositories.iter().flatten().map(String::as_str).collect();
+            let of = &Review {
+                name: &name,
+                state: &state,
+                path: &path,
+                repositories: &has,
+                said: &said,
+            };
+            match why {
+                ReviewRefusedWhy::LinkUnconnected => table.link_unconnected(),
+                ReviewRefusedWhy::NotAPullRequest => table.not_a_pull_request(),
+                ReviewRefusedWhy::OtherRepository => table.other_repository(of),
+                ReviewRefusedWhy::NoNumber => table.no_number(),
+                ReviewRefusedWhy::RepositoryUnconnected => table.repository_unconnected(),
+                ReviewRefusedWhy::Several => table.several(of),
+                ReviewRefusedWhy::NotThere => table.not_there(),
+                ReviewRefusedWhy::HostSaid => table.host_said(of),
+                ReviewRefusedWhy::NoAgent => table.no_agent(),
+                ReviewRefusedWhy::NothingRuns => table.nothing_runs(),
+                _ => return None,
+            }
+        }
         Code::PlacementRefused {
             why,
             name,

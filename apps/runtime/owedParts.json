@@ -3,14 +3,6 @@
   "leftOut": [
     {
       "of": [
-        "StartTask",
-        "StartPlan"
-      ],
-      "waits": "A task's question answered (the runs)",
-      "what": "A task it asked to make of an aside isn't made as its turn ends."
-    },
-    {
-      "of": [
         "AnswerStuck"
       ],
       "waits": "The runs",
@@ -99,14 +91,6 @@
     },
     {
       "of": [
-        "AnswerQuestion"
-      ],
-      "part": "carrying a task's agent on with its answer",
-      "waits": "A task's lead",
-      "what": "A task's question."
-    },
-    {
-      "of": [
         "StartPlan"
       ],
       "part": "the lead of a review of a pull request",
@@ -129,26 +113,12 @@
       "what": "draft_task with a pull request: refused before anything is drafted."
     },
     {
-      "of": [],
-      "part": "handing a held step to another agent",
-      "waits": "HandOverHeld",
-      "what": "change_lead of a lead whose step waits for a usage limit: refused before anything changes."
-    },
-    {
       "of": [
         "ChangeTeam"
       ],
       "part": "a review put on a task whose pull request is open",
       "waits": "A reviewer's session, a review that reads a pull request's head",
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
-    },
-    {
-      "of": [
-        "ShelveTask"
-      ],
-      "part": "telling an aside’s lead it is a task now",
-      "waits": "A task's lead",
-      "what": "An aside whose lead asked for it to be a task."
     },
     {
       "of": [

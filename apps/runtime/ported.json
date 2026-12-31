@@ -566,13 +566,12 @@
         "apps/runtime/crates/coordinator/tests/live/main.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "An agent asking over its own protocol, and answered as it waits or once it has gone, is held; its task’s stop comes with the runs (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/questions.ts"]
     },
     "packages/runtime/tests/policy/permissions/questionsKept.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/questions.ts"]
     },
     "packages/runtime/tests/policy/policies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/policies.rs"],
@@ -640,8 +639,8 @@
       "vectors": ["apps/runtime/crates/rules/tests/vectors/mcpActs.json"]
     },
     "packages/runtime/tests/workflow/tasks/shelves.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "A task put on Scratch and taken off is held; an aside whose lead waits to be a task comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/questions.ts"],
+      "owed": "A task put on Scratch and taken off, and an aside whose lead waits, on its step or between two, to be made a task, are held. A press that a restart cut short, and a question from before questions said what they wait for, have no scenario."
     },
     "packages/runtime/tests/workflow/tasks/tasks.test.ts": {
       "scenarios": [
@@ -1776,8 +1775,8 @@
       "owed": "Only the task's own word where nothing of it merged, and its refusals; asking for a review, one after a merge, and the reviewer come with runs and reviews (R4)."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
-      "owed": "A card of changes applied, applied again and discarded, with what its lead is told; making one comes with the agents' tools (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts", "packages/runtime-conformance/scenarios/pullRequestReads.ts"],
+      "owed": "A card of changes applied, applied again and discarded, with what its lead is told, and one a lead links its pull requests with; making the others comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
       "rust": [
@@ -2149,6 +2148,15 @@
     "packages/runtime/tests/sessions/turns/fullDisk.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/ways_out.rs", "apps/runtime/crates/sessions/tests/live/going_wrong.rs"],
       "owed": "A stop with no room, a turn whose end can’t be written and what waits given again are held; a full disk said at once in the room kept beside the store, and each write that met it, are owed (R3)."
+    },
+    "packages/runtime/tests/connections/codeHosts/readVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/reading.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/pullRequestReads.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/pullRequestList.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/reading.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/pullRequestReads.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequestReads.ts"]
     },
     "packages/runtime/tests/connections/codeHosts/wordVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],

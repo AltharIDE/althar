@@ -99,6 +99,11 @@ impl Runs {
         }
         // A quick task's writes still get their own branch when its turn ends, even when it yielded to a wait.
         inner.changes.first_written(thread_id).await;
+        // It may have left Scratch by its own work, or while its lead was told to go on: a call that asked only that is
+        // answered.
+        if turn.state == "completed" && self.made_task_since(thread_id).await? {
+            return Ok(());
+        }
         // A turn can end after its task settled while it was working. It owes no further report: a reminder would race
         // settling, keep its agent alive, and prevent a waiting Local task from taking the checkout. A new conversation after
         // Done still carries on: only the turn already under way as it settled ends here.

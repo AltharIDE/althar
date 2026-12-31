@@ -8,8 +8,7 @@ import { compare, owed, reference, report, run, servedOnly, underTest, within } 
  * Every scenario against a pair of runtimes, two at once, and nothing they gave differs. Without a program named
  * (ALTHAR_RUNTIME_PROGRAM) the TypeScript runtime is held to itself: what it gives twice alike is what the other is held
  * to. ALTHAR_SCENARIO_TIMES runs each so many times, and ALTHAR_SCENARIOS_SERVED=1 only those whose calls the Rust
- * runtime serves (apps/runtime/owed.json): the others say it doesn't yet, and nothing of the two. One that starts on an
- * empty profile isn't among them either, as the Rust runtime opens only a profile a released Althar opened first.
+ * runtime serves (apps/runtime/owed.json): the others, and one that says what it owes, say it doesn't yet, and nothing of the two.
  * ALTHAR_SCENARIOS_PART=2/3 runs the second of three parts of them, so several machines share them.
  */
 
@@ -19,8 +18,9 @@ const times = Number(process.env.ALTHAR_SCENARIO_TIMES ?? 1)
 const those = () => {
   if (!servedOnly()) return scenarios
   const missing = owed()
-  const opens = scenarios.filter((scenario) => (scenario.seed ?? 'empty') !== 'empty')
-  return opens.filter((scenario) => scenario.steps.every((step) => !('call' in step) || !missing.has(step.call)))
+  return scenarios.filter(
+    (scenario) => scenario.owes === undefined && scenario.steps.every((step) => !('call' in step) || !missing.has(step.call)),
+  )
 }
 
 /** Every so-many-th scenario, so an area whose scenarios are long is shared among the parts. */

@@ -37,7 +37,7 @@ const WAITED: i64 = 60_000;
 
 /// One issue on a card, as it is kept: where it is, what it was read as, what changes, and how applying it went.
 #[derive(Clone, Debug)]
-struct Entry(Json);
+pub(super) struct Entry(Json);
 
 /// A card, as its row has it.
 pub(super) struct Row {
@@ -60,7 +60,7 @@ const ROW: &str = "SELECT id, project_id, thread_id, changes, note, state, error
 impl Entry {
     /// An entry as this release reads it. One kept before DEV-182 has no `assignees`: its assignee was the one person put on
     /// in place of the others, and where issues are a repository's its project was the issue's milestone.
-    fn read(mut kept: Json) -> Self {
+    pub fn read(mut kept: Json) -> Self {
         if kept.get("assignees").is_some() {
             return Self(kept);
         }
@@ -117,7 +117,7 @@ impl Entry {
         })
     }
 
-    fn said(&self) -> change_words::Entry<'_> {
+    pub fn said(&self) -> change_words::Entry<'_> {
         change_words::Entry {
             key: self.text("key"),
             change: self.0.get("change").unwrap_or(&Json::Null),
@@ -165,7 +165,7 @@ fn words_of(entries: &[Entry]) -> String {
     change_words(&said)
 }
 
-fn written(entries: Vec<Entry>) -> String {
+pub(super) fn written(entries: Vec<Entry>) -> String {
     let entries = entries.into_iter().map(|Entry(entry)| entry);
     Json::from(entries.collect::<Vec<_>>()).text()
 }
@@ -223,7 +223,7 @@ impl Row {
     }
 
     /// The card its item shows: with what its note links to and whose task it is, where a pull request moved its issue.
-    fn card(&self) -> Content {
+    pub fn card(&self) -> Content {
         let why = self.entries.iter().find_map(|entry| entry.0.get("why"));
         let of = |name: &str| why.map(|why| why.get(name).cloned().unwrap_or(Json::Null));
         content!(IssueChanges;

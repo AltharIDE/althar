@@ -162,6 +162,20 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     steps: [...waited, ...goesOn(8), ...looked, answers({ kind: 'abandon' }), ...goesOn(4), ...looked],
   },
   {
+    name: 'a reviewer out of usage, its review handed to another before its reset',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [works], reviewer: [[{ say: 'Reading.' }, { fail: 'usage-limit' }], passes('It holds.')] },
+    steps: [
+      ...waited,
+      ...goesOn(8),
+      ...looked,
+      { call: 'HandOverHeld', with: { taskId: '$task.id', agentId: 'codex' }, during: true },
+      ...goesOn(6),
+      ...looked,
+    ],
+  },
+  {
     name: 'a reviewer whose agent goes as it reads',
     seed: 'opened',
     folders: MADE,

@@ -409,6 +409,7 @@ impl Runs {
             said: StuckSaid::Goes(again),
             sender: None,
             from: DecidedFrom::althar(),
+            again: false,
         };
         Box::pin(self.answer_stuck(answering)).await
     }

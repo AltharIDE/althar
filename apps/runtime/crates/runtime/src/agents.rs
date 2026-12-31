@@ -5,12 +5,14 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use althar_agents::processes::Processes;
 use althar_agents::registry::{Adapters, Agent, Registry};
 use althar_agents::sign_in::OpenPage;
 use althar_agents::system::{Computer, Variables};
 use althar_kit::background::{AfterOpen, Background, Scope};
+use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::{Command, Lanes, Spawner};
 use althar_protocol::pipe::Control;
 use althar_record::Ledger;
@@ -64,6 +66,8 @@ pub struct Begun {
     pub outside: connections::Outside,
     /// Where it starts the processes it owns, runs' too: one identity of this runtime's for all they start.
     pub processes: Processes,
+    /// What the person calls this computer, which is theirs alone.
+    pub computer_name: String,
 }
 
 impl AgentsGiven {
@@ -229,9 +233,10 @@ pub async fn begin(
         open_page: real.then(|| in_browser(background, &scope, spawner.clone())),
         stderr: agents_log(given.logs.as_deref(), background, &scope),
     });
-    let services = services.await?;
+    let (services, computer_name) = tokio::join!(services, given.computer_name(&*spawner));
     Ok(Begun {
-        services,
+        services: services?,
+        computer_name,
         open_terminal: (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner)),
         outside,
         processes,
@@ -249,6 +254,27 @@ impl AgentsGiven {
     #[cfg(not(feature = "testing"))]
     fn are_real(&self) -> bool {
         true
+    }
+
+    /// What the person calls this computer: on a Mac, the name System Settings gives it, else its host name, as elsewhere.
+    /// A harness's is named as it says, never the computer running it.
+    async fn computer_name(&self, spawner: &dyn Spawner) -> String {
+        const SAYS_WITHIN: Duration = Duration::from_secs(2);
+        #[cfg(feature = "testing")]
+        if self.fakes.is_some() {
+            return std::env::var("ALTHAR_COMPUTER_NAME").unwrap_or_else(|_| "Test Mac".to_owned());
+        }
+        if cfg!(target_os = "macos") {
+            let command = Command::new("scutil").args(["--get", "ComputerName"]);
+            let started = spawner.start(command.with_env_of_this_process());
+            let ended = started.ended_within(|| tokio::time::sleep(SAYS_WITHIN));
+            let said = ended.await.filter(|ended| ended.code == Some(0));
+            let said = said.map(|ended| ended.stdout.trim().to_owned());
+            if let Some(said) = said.filter(|said| !said.is_empty()) {
+                return said;
+            }
+        }
+        name()
     }
 
     /// This computer as the person's agents' settings are read on it: a harness's agents have a home of the profile's, and

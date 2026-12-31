@@ -156,7 +156,8 @@ describe('a change whose checks Althar sees through', () => {
       const sql = yield* SqlClient.SqlClient
       yield* connect('github', HOST)
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
-      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      // Ready with its checks read: its card can be ready a moment before its first look has them.
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
       const taskId = ready?.taskId ?? ''
       const [before] = yield* (yield* Changes).ofTask(taskId)
       const head = before?.headSha

@@ -8,6 +8,7 @@ import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
 import { attaching } from './attaching'
+import { computerChats } from './chats'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
 import { connections } from './connections'
@@ -30,8 +31,10 @@ import { models } from './models'
 import { plans } from './plans'
 import { presets } from './presets'
 import { projects } from './projects'
+import { pullRequestReads } from './pullRequestReads'
 import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
+import { questions } from './questions'
 import { reads } from './reads'
 import { resuming } from './resuming'
 import { reviewing } from './reviewing'
@@ -63,6 +66,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...made,
   ...projects,
   ...pullRequests,
+  ...pullRequestReads,
   ...pushes,
   ...conflicts,
   ...attaching,
@@ -84,6 +88,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...answers,
   ...ends,
   ...holds,
+  ...computerChats,
   ...finishing,
   ...reviewing,
   ...reviewsCut,
@@ -94,6 +99,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...resuming,
   ...rounds,
   ...teams,
+  ...questions,
   ...turns,
   ...leads,
   ...runs,

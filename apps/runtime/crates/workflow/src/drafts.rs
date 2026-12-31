@@ -15,6 +15,7 @@ mod filing;
 mod issue;
 mod left;
 pub mod pace;
+mod proposing;
 mod review;
 mod typed;
 
