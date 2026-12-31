@@ -237,3 +237,56 @@ async fn a_dropped_ones_work_is_committed_first_and_its_pull_request_followed_no
     assert_eq!(git(&on.work, &["show", "althar/spike:spike.txt"]), "try it");
     assert_eq!([on.state_of(1), on.state_of(3)], ["ready", "cleaned"]);
 }
+
+#[tokio::test]
+async fn the_only_worktree_removed_is_a_copy_and_its_branch_keeps_what_was_not_committed() {
+    let on = Ready::new().await;
+    let leaves = async || {
+        said(
+            on.stage
+                .changes
+                .leave_worktree(person(), TASK.to_owned())
+                .await,
+        )
+    };
+    std::fs::write(on.work.join("half.txt"), "half").unwrap();
+    on.starts(2, "Docs", "althar/docs");
+    let several = "The task has several changes: name the one to drop.";
+    assert_eq!(leaves().await.unwrap_err(), several);
+    on.drops("Docs").await.unwrap();
+    git(&on.work, &["switch", "-q", "--detach"]);
+    assert!(
+        leaves()
+            .await
+            .unwrap_err()
+            .ends_with("put it back there first.")
+    );
+    git(&on.work, &["switch", "-q", BRANCH]);
+    leaves().await.unwrap();
+    assert_eq!(git(&on.work, &["branch", "--show-current"]), "");
+    assert_eq!(head(&on.work, "HEAD"), head(&on.work, "main"));
+    assert_eq!(
+        git(&on.work, &["show", &format!("{BRANCH}:half.txt")]),
+        "half"
+    );
+    let copy = "SELECT count(*) FROM folders WHERE branched_at IS NULL AND state = 'ready'";
+    assert_eq!(on.stage.one::<i64>(copy), 1);
+    let line = format!("The worktree is a copy now: {BRANCH} stays, with all its work.");
+    assert_eq!(on.stage.lines().last(), Some(&line));
+    let told = on
+        .stage
+        .lead
+        .told
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .body
+        .clone();
+    assert!(
+        told.contains(", what you hadn’t committed committed first"),
+        "{told}"
+    );
+    let none = "The task has no worktree here to remove.";
+    assert_eq!(leaves().await.unwrap_err(), none);
+}
