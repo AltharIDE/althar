@@ -6,6 +6,7 @@ mod after_end;
 mod ahead;
 mod aside;
 mod askable;
+mod asking_remotes;
 mod attach;
 mod attached;
 mod bases;
@@ -160,6 +161,8 @@ struct Inner {
     following: Following,
     wake: Queue<Option<String>>,
     ships: Ships,
+    /// The tasks whose branches' remotes are being asked where they are.
+    asking: asking_remotes::Asking,
     /// What has a Ship's work read before it goes up, which is made after.
     reviews: OnceLock<Arc<dyn Reviews>>,
 }
@@ -221,6 +224,7 @@ impl Changes {
             following,
             wake: Queue::sliding(16),
             ships: Ships::default(),
+            asking: Default::default(),
             reviews: OnceLock::new(),
         }))
     }
