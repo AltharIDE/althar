@@ -12,7 +12,7 @@ use althar_wire::generated::{SettingChanged, SettingChanger, SettingChangerKind,
 
 use super::making::refused;
 use super::reading::{self, Ready, Skill};
-use super::sections::{SECTIONS, Section, all_ids, section_of};
+use super::sections::{Section, all_ids, section_of, shown};
 use super::values::{holds, stable};
 use super::{Settings, rows};
 
@@ -52,10 +52,11 @@ fn described(section: &Section, values: &Json) -> String {
     lines.join("\n")
 }
 
-pub(super) fn unknown(id: &str) -> ActError {
+/// A section there is none of, the person's Althar account among those there are where `accounts` says so.
+pub(super) fn unknown(id: &str, accounts: bool) -> ActError {
     refused(format!(
         "There is no section {id}. The sections: {}.",
-        all_ids()
+        all_ids(accounts)
     ))
 }
 
@@ -173,15 +174,18 @@ impl Settings {
         project_id: &str,
         section: Option<&str>,
     ) -> Result<String, ActError> {
+        let accounts = self.0.parts.cloud.is_on();
         if let Some(asked) = section {
-            let section = section_of(asked).ok_or_else(|| unknown(asked))?;
+            let found = section_of(asked);
+            let is_shown = |found: &&Section| shown(accounts).any(|one| one.id == found.id);
+            let section = (found.filter(is_shown)).ok_or_else(|| unknown(asked, accounts))?;
             let (_, values) = self.look(section, project_id).await?;
             return Ok(described(section, &values));
         }
         let mut all = vec![
             "Settings, as the Settings screens show them: project/… are this project’s, althar/… Althar’s own. change_settings changes one section at a time, in the shape each takes.".to_owned(),
         ];
-        for section in SECTIONS.iter() {
+        for section in shown(accounts) {
             all.push(match self.look(section, project_id).await {
                 Ok((_, values)) => described(section, &values),
                 Err(error) => {

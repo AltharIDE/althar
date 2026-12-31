@@ -295,6 +295,7 @@ dependencies = [
  "regex",
  "regress",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustix",
  "serde",

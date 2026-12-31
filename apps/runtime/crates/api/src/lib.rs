@@ -9,6 +9,7 @@ pub mod attention;
 mod automations;
 mod change_words;
 mod changes;
+mod cloud;
 mod commanded;
 pub mod commands;
 mod connection_words;
@@ -65,6 +66,7 @@ use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_coordinator::settings::Settings;
 use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::cloud::CloudAccount;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::Going;
@@ -195,6 +197,8 @@ pub struct Services {
     pub approvals: ApprovalChallenges,
     /// What needs the person, as the app's notifications and its badge say it.
     pub nudges: attention::Nudges,
+    /// The person's Althar account, in Althar Cloud.
+    pub cloud: CloudAccount,
     /// How it is reached from anywhere, through Althar's relay.
     pub relay: RelayReaches,
     /// The folders granted this launch.

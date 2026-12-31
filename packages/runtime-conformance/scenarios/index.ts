@@ -13,6 +13,7 @@ import { asked } from './asked'
 import { app } from './app'
 import { attaching } from './attaching'
 import { computerChats } from './chats'
+import { cloud } from './cloud'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
 import { connections } from './connections'
@@ -88,6 +89,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...models,
   ...connections,
   ...tools,
+  ...cloud,
   ...commands,
   ...approvals,
   ...attention,

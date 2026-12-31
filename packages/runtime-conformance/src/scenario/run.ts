@@ -12,6 +12,7 @@ import { Context, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { RpcClient, RpcSchema } from 'effect/rpc'
 
 import { approvalsOf } from '../process/approvals'
+import { cloudHere } from '../process/cloud'
 import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
@@ -88,25 +89,27 @@ const nameOf = (step: Step) =>
                     ? step.online
                       ? 'online'
                       : 'offline'
-                    : 'accounts' in step
-                      ? `accounts ${step.accounts ? 'on' : 'off'}`
-                      : 'enroll' in step
-                        ? `${step.enroll} enrolls`
-                        : 'pair' in step
-                          ? `${step.pair} pairs`
-                          : 'knock' in step
-                            ? `knocks at ${step.knock.path}`
-                            : 'cut' in step
-                              ? `${step.cut} cut`
-                              : 'answered' in step
-                                ? `${step.answered} answered`
-                                : 'starts' in step
-                                  ? `starts ${step.starts}`
-                                  : 'recorded' in step
-                                    ? `${step.recorded.last} recorded`
-                                    : 'there' in step
-                                      ? 'there'
-                                      : step.do
+                    : 'cloud' in step
+                      ? 'the cloud'
+                      : 'accounts' in step
+                        ? `accounts ${step.accounts ? 'on' : 'off'}`
+                        : 'enroll' in step
+                          ? `${step.enroll} enrolls`
+                          : 'pair' in step
+                            ? `${step.pair} pairs`
+                            : 'knock' in step
+                              ? `knocks at ${step.knock.path}`
+                              : 'cut' in step
+                                ? `${step.cut} cut`
+                                : 'answered' in step
+                                  ? `${step.answered} answered`
+                                  : 'starts' in step
+                                    ? `starts ${step.starts}`
+                                    : 'recorded' in step
+                                      ? `${step.recorded.last} recorded`
+                                      : 'there' in step
+                                        ? 'there'
+                                        : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -225,6 +228,9 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const whole = yield* Effect.scope
       const port = yield* freePort
       const approvals = approvalsOf(() => Date.parse(runtime.now()))
+      const cloud = scenario.steps.some((step) => 'cloud' in step)
+        ? yield* Effect.acquireRelease(Effect.promise(cloudHere), (here) => Effect.promise(here.close))
+        : undefined
       let launches = 0
       const launched = (clock: string) =>
         Effect.gen(function* () {
@@ -239,6 +245,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             waiting,
             phones: { host: PHONE_HOST, port },
             attestationRoot: approvals.root,
+            ...(cloud === undefined ? {} : { cloud: cloud.origin }),
           }
           return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
         })
@@ -446,6 +453,11 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('online' in step) {
             yield* runtime.online(step.online)
+            return { answer: null }
+          }
+          if ('cloud' in step) {
+            if (step.cloud === 'heard') return { answer: cloud?.heard() }
+            cloud?.act(step.cloud)
             return { answer: null }
           }
           if ('accounts' in step) {

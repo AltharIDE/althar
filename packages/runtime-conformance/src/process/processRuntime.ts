@@ -63,6 +63,8 @@ export interface Starting {
   readonly phones?: { readonly host: string; readonly port: number }
   /** The root its phones' attestations end in, its DER (approvals.ts). */
   readonly attestationRoot?: Uint8Array
+  /** Where Althar Cloud is, faked (cloud.ts); nowhere unless said. */
+  readonly cloud?: string
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -118,6 +120,7 @@ export const processRuntime = ({
   waiting = () => 0,
   phones,
   attestationRoot,
+  cloud = 'http://127.0.0.1:9',
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -134,8 +137,8 @@ export const processRuntime = ({
             ALTHAR_APP_VERSION: '0.0.0-test',
             ALTHAR_LOCALE_IN_USE: 'en',
             ALTHAR_ACCOUNTS: '0',
-            // Never Althar's own cloud, whatever is turned on: nothing answers there.
-            ALTHAR_CLOUD_ORIGIN: 'http://127.0.0.1:9',
+            // Never Althar's own cloud, whatever is turned on: nothing answers where none is faked.
+            ALTHAR_CLOUD_ORIGIN: cloud,
             ALTHAR_DEVELOPMENT: '1',
             ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
             ALTHAR_FAKE_AGENTS: '1',
