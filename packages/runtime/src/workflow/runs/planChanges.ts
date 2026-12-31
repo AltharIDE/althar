@@ -100,15 +100,17 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       const sql = yield* SqlClient.SqlClient
       const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))
       // Its review in place of any it had, its ending, and nothing more of staying here; `publishes`, for a round under way.
+      // All else it holds stays, whether or not a plan's schema names it: the worker it runs on, above all.
       const reshaped = (parameters: string, publishes: boolean) =>
-        Effect.map(decode(parameters), ({ here: _here, publishes: _publishes, ...before }) =>
-          JSON.stringify({
+        Effect.map(decode(parameters), ({ steps }) => {
+          const { here: _here, publishes: _publishes, ...before } = JSON.parse(parameters) as Record<string, unknown>
+          return JSON.stringify({
             ...before,
-            steps: [...before.steps.filter((step) => step.key !== 'review'), ...(review === null ? [] : [review])],
+            steps: [...steps.filter((step) => step.key !== 'review'), ...(review === null ? [] : [review])],
             end,
             ...(publishes ? { publishes: true } : {}),
-          }),
-        )
+          })
+        })
       const [plan] = yield* sql<{ id: string; projectId: ProjectId; parameters: string }>`
             SELECT id, project_id, parameters FROM task_plans WHERE task_id = ${taskId} AND state IN ('proposed', 'accepted')
             ORDER BY proposed_at DESC LIMIT 1`
