@@ -1,9 +1,9 @@
-import { AutomationDefinition } from '@althar/contracts'
+import { AutomationDefinition, type EventSchedule, isTimed } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { change, fact } from '../../store/records/records'
+import { change, fact, timestamp } from '../../store/records/records'
 import type { ProjectRuleSet } from '../../policy/rules/ruleContext'
 
 /*
@@ -26,6 +26,10 @@ export const definitionOf = (row: { readonly name: string; readonly prompt: stri
 
 /** The parts of a definition, as the store keeps them. */
 export const partsOf = ({ name: _name, prompt: _prompt, ...parts }: AutomationDefinition) => JSON.stringify(parts)
+
+/** It runs on an event through what its looks sight, rather than listing pull requests to review as they open. */
+export const hears = (definition: AutomationDefinition): definition is AutomationDefinition & { readonly schedule: EventSchedule } =>
+  !isTimed(definition.schedule) && (definition.schedule.every !== 'pullRequestOpened' || definition.work.kind !== 'review')
 
 /** The automation a task's run came from. */
 export interface RunOf {
@@ -71,13 +75,27 @@ export const automationOf = (taskId: string) =>
 
 /**
  * Names an occurrence's task, inside the transaction that makes the task:
- * the occurrence is running from then, its task with it.
+ * the occurrence is running from then, its task with it. What an event's run
+ * is on is seen from then too, whether its look goes on or Althar stops, so
+ * no later look runs on it again; asked to run now as well.
  */
 export const linkTask = (occurrenceId: string, taskId: string, actorId: ActorId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ projectId: ProjectId; state: string }>`
-      SELECT project_id, state FROM automation_occurrences WHERE id = ${occurrenceId}`
+    const [row] = yield* sql<{
+      projectId: ProjectId
+      state: string
+      automationId: string
+      subject: string
+      since: string | null
+      name: string
+      prompt: string
+      parts: string
+    }>`
+      SELECT o.project_id, o.state, o.automation_id, o.subject, a.since, d.name, d.prompt, d.parts
+      FROM automation_occurrences o JOIN automations a ON a.id = o.automation_id
+      JOIN automation_definitions d ON d.automation_id = o.automation_id AND d.number = o.definition
+      WHERE o.id = ${occurrenceId}`
     if (row === undefined || row.state !== 'starting') return
     const revision = yield* change('automation_occurrences', occurrenceId, { taskId, state: 'running' })
     yield* fact({
@@ -89,6 +107,14 @@ export const linkTask = (occurrenceId: string, taskId: string, actorId: ActorId)
       payload: { taskId },
       actorId,
     })
+    if (row.subject === '' || row.since === null || !Option.exists(definitionOf(row), hears)) return
+    yield* sql`INSERT OR IGNORE INTO automation_seen ${sql.insert({
+      automationId: row.automationId,
+      projectId: row.projectId,
+      subject: row.subject,
+      since: row.since,
+      listedAt: yield* timestamp,
+    })}`
   })
 
 /**

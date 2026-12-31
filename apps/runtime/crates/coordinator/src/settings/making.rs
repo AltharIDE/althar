@@ -45,6 +45,7 @@ pub struct After {
     pub agents: Vec<(String, bool)>,
     pub places: bool,
     pub folders: bool,
+    pub automations: bool,
 }
 
 /// Who makes a change, and where.
@@ -441,6 +442,7 @@ fn this_mac(writing: &Writing<'_>, change: &Json, after: &mut After) -> Result<(
     }
     if let Some(paused) = change.get("automationsPaused") {
         automations::set_all_paused(writing, as_wire(paused)?)?;
+        after.automations = true;
     }
     Ok(())
 }

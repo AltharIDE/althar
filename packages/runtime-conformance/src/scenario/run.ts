@@ -46,6 +46,8 @@ export interface Ran {
   /** The ids its seed had: the same in every run. */
   readonly known: ReadonlySet<string>
   readonly steps: ReadonlyArray<{
+    /** Its agents were at work as it ended, so what they had come to is a matter of time. */
+    readonly during?: true
     readonly step: string
     readonly given: Given
     /** What the watch of the logs heard from the step before until this one settled. */
@@ -440,7 +442,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         // What a change by hand sets going ends in its own time: where the next step waits for it, it is heard with that step.
         const next = scenario.steps[index + 1]
         const waited = 'byHand' in step && next !== undefined && 'until' in next && next.until !== undefined
-        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: waited ? [] : yield* feed.heard })
+        steps.push({
+          step: `${index + 1} ${nameOf(step)}`,
+          given,
+          feed: waited ? [] : yield* feed.heard,
+          ...('during' in step && step.during === true ? { during: true as const } : {}),
+        })
       }
       if (unanswered.size > 0)
         return yield* Effect.fail(new Error(`${scenario.name}: never waited for ${[...unanswered.keys()].join(', ')}`))

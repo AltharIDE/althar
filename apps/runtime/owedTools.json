@@ -154,11 +154,6 @@
       ]
     },
     {
-      "area": "Automations",
-      "needs": "Automations’ runs.",
-      "tools": ["run_automation_now"]
-    },
-    {
       "area": "Canvases",
       "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
       "tools": [

@@ -1,18 +1,20 @@
-import { type ApiResponse, ConnectorFailed, type Product, products, type ServiceApi } from '@althar/connectors'
+import { type ApiRequest, type ApiResponse, ConnectorFailed, type Product, products, type ServiceApi } from '@althar/connectors'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import type { RuntimeConfig } from '../../store/instance/config'
+import { Agents, type RuntimeConfig } from '../../store/instance/config'
+import { forHost, forHostAnew } from '../../connections/codeHosts/credit'
 import { Connections } from '../../connections/connections'
 import { Errands, type FreshAction } from '../../connections/errands/errands'
 import type { Instance } from '../../store/instance/instance'
 import { Issues } from '../../connections/issues/issues'
 import type { Reviews } from '../../workflow/reviews/reviews'
+import { redactInProse } from '../../store/artifacts/diagnostics'
 import { POOL } from '../../store/tools/toolDefinition'
 import { ActionNotPerformed, ToolRefused } from '../../kit/errors/toolErrors'
 import type { ToolAccess } from '../../agents/tools/toolServer'
 
-export type Needs = Connections | Issues | Reviews | Errands | SqlClient.SqlClient | Instance | RuntimeConfig
+export type Needs = Agents | Connections | Issues | Reviews | Errands | SqlClient.SqlClient | Instance | RuntimeConfig
 export const refused = (message: string) => new ToolRefused({ message })
 
 /**
@@ -86,6 +88,63 @@ export const ensureSuccess = (answer: ApiResponse) =>
           return yield* new ActionNotPerformed({ message: 'The service did not apply the requested change.' })
     return serialize(answer)
   })
+
+/** What an agent writes, as its service gets it: new (`prose`), or in place of what was read there (`anew`). */
+export const cleaned = Effect.map(Agents, ({ list }) => {
+  const agents = list.map((entry) => entry.definition.name)
+  return {
+    prose: (text: string) => forHost(text, agents),
+    anew: (read: string, text: string) => forHostAnew(read, text, agents),
+  }
+})
+
+/** A value of a raw call without what looks like a credential in its texts, however deep; the rest of it as it is. */
+export const withoutSecrets = (value: unknown): unknown => {
+  if (typeof value === 'string') return redactInProse(value)
+  if (Array.isArray(value)) return value.map(withoutSecrets)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, withoutSecrets(one)]))
+}
+
+/** A path without what looks like a credential in its query's values, where Trello takes a comment's words; one with none stays as written. */
+const pathWithoutSecrets = (path: string) =>
+  path.replace(/([?&][^=&#]*=)([^&#]*)/g, (all, name: string, value: string) => {
+    let said: string
+    try {
+      said = decodeURIComponent(value.replaceAll('+', ' '))
+    } catch {
+      return all
+    }
+    const without = redactInProse(said)
+    return without === said ? all : `${name}${encodeURIComponent(without)}`
+  })
+
+/** A comment of a GraphQL document, and the texts it holds: a block's, and a line's. */
+const HELD = /#[^\n]*|"""(?:\\"""|[^])*?"""|"(?:\\.|[^"\\\n])*"/g
+
+/** A GraphQL document without what looks like a credential in the texts it holds; nothing of it but a text is touched. */
+const queryWithoutSecrets = (query: string) =>
+  query.replace(HELD, (text) => {
+    if (text.startsWith('#')) return text
+    if (text.startsWith('"""')) return `"""${redactInProse(text.slice(3, -3))}"""`
+    let said: unknown
+    try {
+      said = JSON.parse(text)
+    } catch {
+      return text
+    }
+    const without = withoutSecrets(said)
+    return without === said ? text : JSON.stringify(without)
+  })
+
+/** A raw call an agent makes, as its service gets it. */
+export const rawWithoutSecrets = <A extends ApiRequest>(request: A): A => ({
+  ...request,
+  ...(request.path === undefined ? {} : { path: pathWithoutSecrets(request.path) }),
+  ...(request.query === undefined ? {} : { query: queryWithoutSecrets(request.query) }),
+  ...(request.body === undefined ? {} : { body: withoutSecrets(request.body) }),
+  ...(request.variables === undefined ? {} : { variables: withoutSecrets(request.variables) }),
+})
 
 /** Unknown writes stay uncertain. Without a typed read-back, a retry can never submit them twice. */
 export const write = (

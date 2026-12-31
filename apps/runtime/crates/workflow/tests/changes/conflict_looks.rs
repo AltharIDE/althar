@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_connectors::model::CheckState;
+
 use crate::conflicting::{OVER, STOPPED, opened};
 use crate::opening::{BRANCH, Ready};
-use crate::stage::{TASK, person};
+use crate::stage::{TASK, check, person};
 use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
@@ -116,7 +118,7 @@ async fn a_branch_that_moves_as_the_host_is_asked_is_merged_as_the_host_has_it()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_host_that_hangs_keeps_nothing_else_of_the_tasks_waiting() {
+async fn a_remote_that_hangs_keeps_nothing_of_the_tasks_waiting_nor_the_news_of_its_checks() {
     let away: Arc<Mutex<Option<String>>> = Arc::default();
     let where_now = away.clone();
     let on = Ready::hosted(move |options| {
@@ -146,6 +148,7 @@ async fn a_host_that_hangs_keeps_nothing_else_of_the_tasks_waiting() {
             heard.fetch_add(1, Ordering::SeqCst);
         }
     });
+    on.stage.host.set_checks(2, &[check(CheckState::Running)]);
     on.stage.changes.look_for_conflicts(PROJECT.to_owned());
     while asked.load(Ordering::SeqCst) == 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -157,6 +160,8 @@ async fn a_host_that_hangs_keeps_nothing_else_of_the_tasks_waiting() {
     let stopping = on.stage.changes.stop_listening(person(), TASK, &link);
     let stopped = tokio::time::timeout(Duration::from_secs(10), stopping).await;
     stopped.expect("not held up").unwrap();
+    let checks = "SELECT snapshot ->> '$.checks.outcome' FROM external_links WHERE state = 'open'";
+    assert_eq!(on.stage.one::<String>(checks), "running");
     // The one that hung lets go: the look ends.
     drop(held.lock().unwrap().take());
     on.stage.home.background.settled().await;

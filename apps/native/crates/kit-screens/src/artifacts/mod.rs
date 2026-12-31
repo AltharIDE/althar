@@ -475,7 +475,8 @@ impl RenderOnce for Artifacts {
                     });
                 }
             })
-            .overflow_y_scroll());
+            .overflow_y_scroll()
+            .slides());
         if let Some((row, on_delete)) = doomed.zip(self.asks.on_delete.clone()) {
             view = view.element(warning(&id, row, on_delete, &kept));
         }

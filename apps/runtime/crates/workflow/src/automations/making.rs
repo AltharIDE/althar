@@ -12,7 +12,8 @@ use althar_rt_store::reads::first;
 
 use super::approval::{approved_before, paused_since, said_yes_to};
 use super::cards::{self, Shows};
-use super::{By, Definition, becomes, load, refused};
+use super::running::misses_what_came;
+use super::{By, Definition, becomes, defined, load, refused};
 
 /// Why an automation that reviews isn't one on something that isn't a pull request.
 const ONLY_PULL_REQUESTS: &str = "A review can follow a time, or something that happens to a pull request; not this. Have it end in a task, or run it on a pull request.";
@@ -155,6 +156,10 @@ fn define(
     stands: &Stands,
 ) -> Result<(), ActError> {
     fitting(definition)?;
+    // Starting over, or off, what came before and hasn't begun never will.
+    if !matches!(stands, Stands::AsItDid) {
+        misses_what_came(writing, row)?;
+    }
     let number = row.revision + 1;
     keep(
         writing,
@@ -227,8 +232,7 @@ pub fn change_for(
             row.name
         )));
     }
-    let was = Definition::of(&row.defined()?)
-        .ok_or_else(|| refused(format!("“{}” can't be read; make it again.", row.name)))?;
+    let was = defined(&row)?;
     let waits = row.state != "proposed" && definition.widens(&was);
     let stands = if waits {
         Stands::Proposed

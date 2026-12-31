@@ -212,6 +212,9 @@ const PROGRAM_WAIT = { every: Duration.seconds(3), within: Duration.minutes(1) }
 /** How much of what an exited agent wrote goes with why it didn't start. */
 const STDERR_KEPT = 2_000
 
+/** How long the turn of an agent that went by itself has to read what it said last. */
+const LAST_WORDS_WITHIN = Duration.seconds(3)
+
 /** The agent's whole answer to the request that failed its start, with any credential in it taken out, for the log and the record. */
 const answerOf = (cause: Cause.Cause<unknown>): string | undefined => {
   const found = Cause.findErrorOption(cause)
@@ -317,6 +320,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       yield* permissions.withdrawAll(running.sessionId)
       // What it asked the person stays for them: the answer goes to the agent on the thread next.
       yield* questions.release(running.sessionId)
+      // Gone by itself, what it said last is still being read: its turn reads to its end first, for as long as that takes one
+      // whose output something it started holds open.
+      if (outcome === undefined) yield* running.delivering.withPermits(1)(Effect.void).pipe(Effect.timeoutOption(LAST_WORDS_WITHIN))
       yield* Scope.close(running.scope, Exit.void)
       const stop: StopReport | undefined = running.connection.process === undefined ? undefined : yield* running.connection.process.stopped
       const exit = yield* running.connection.closed.pipe(Effect.timeoutOption(Duration.seconds(3)))

@@ -73,7 +73,6 @@
     "RevokeClientDevice",
     "RevokeConnectionDevice",
     "RevokeOwnApprover",
-    "RunAutomationNow",
     "RunIt",
     "SaveCanvas",
     "ScheduleCloudDeletion",

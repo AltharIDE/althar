@@ -475,6 +475,7 @@ describe('a Ship of several changes', () => {
       yield* ship(task.taskId, { review: false, far: 'push' })
       yield* shipped(task.taskId, 1)
       // Pushed as Althar isn't looking, and heard before its merge stop reads it.
+      yield* settle()
       const clone = mkdtempSync(join(tmpdir(), 'althar-other-'))
       execFileSync('git', ['clone', '-q', '-b', BRANCH, bare, clone])
       commitIn(clone, 'theirs.txt', 'From elsewhere')

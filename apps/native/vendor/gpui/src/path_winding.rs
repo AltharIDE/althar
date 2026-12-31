@@ -81,6 +81,32 @@ impl PathTiles {
         self.bounds.dilate(ScaledPixels(MARGIN))
     }
 
+    /// The same `by` from where it is.
+    pub(crate) fn moved(&self, by: Point<ScaledPixels>) -> PathTiles {
+        let to = |at: Point<f32>| point(at.x + by.x.0, at.y + by.y.0);
+        PathTiles {
+            bounds: self.bounds + by,
+            tiles: (self.tiles.iter())
+                .map(|tile| PathTile {
+                    top_left: to(tile.top_left),
+                    bottom_right: to(tile.bottom_right),
+                    reference: to(tile.reference),
+                    curves_top_left: to(tile.curves_top_left),
+                    curves_bottom_right: to(tile.curves_bottom_right),
+                    ..*tile
+                })
+                .collect(),
+            curves: (self.curves.iter())
+                .map(|curve| PathCurve {
+                    p0: to(curve.p0),
+                    p1: to(curve.p1),
+                    ..*curve
+                })
+                .collect(),
+            number: Default::default(),
+        }
+    }
+
     pub(crate) fn tiles(&self) -> &[PathTile] {
         &self.tiles
     }

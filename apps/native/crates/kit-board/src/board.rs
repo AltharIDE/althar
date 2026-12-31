@@ -877,7 +877,8 @@ impl RenderOnce for BoardColumn {
         };
         let body = el(&BOARD, "body")
             .when_some(self.scroller, |body, scroller| {
-                body.on(div().id("body").track_scroll(&scroller))
+                // Its cards go by as they are drawn: nothing on the board says how far a lane is scrolled.
+                body.on(div().id("body").track_scroll(&scroller).slides())
             })
             .when_some(self.lead, |body, lead| body.element(lead))
             .map(|body| match filled {

@@ -173,9 +173,9 @@ export const creditLine = (line: string, agents: ReadonlyArray<string>) => {
 /**
  * Lines without the agents' credit. Where one goes, the blank line it leaves
  * goes with it; elsewhere the text is as written, and nothing in a fenced
- * block is touched.
+ * block is touched, nor a line that `was` there already.
  */
-const withoutCredit = (lines: ReadonlyArray<string>, agents: ReadonlyArray<string>) => {
+const withoutCredit = (lines: ReadonlyArray<string>, agents: ReadonlyArray<string>, was: ReadonlySet<string> = new Set()) => {
   const kept: Array<string> = []
   const fence = /^\s*(```|~~~)/
   // A fence never closed fences nothing: it is text, not a block.
@@ -185,7 +185,7 @@ const withoutCredit = (lines: ReadonlyArray<string>, agents: ReadonlyArray<strin
   let any = false
   for (const line of lines) {
     if (fences && fence.test(line)) fenced = !fenced
-    if (!fenced && creditLine(line, agents)) {
+    if (!fenced && !was.has(line.trimEnd()) && creditLine(line, agents)) {
       removed = true
       any = true
       continue
@@ -219,9 +219,13 @@ export const creditedMessage = (message: string, options: { readonly coAuthor: b
   return credited.trimEnd() === message.trimEnd() ? message : credited
 }
 
-/** A pull request's description, or any text Althar sends, without the agents' credit lines. */
-export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>) => {
-  const { kept, any } = withoutCredit(text.split('\n'), agents)
+/**
+ * A pull request's description, or any text Althar sends, without the agents' credit lines. Those of the text it is set in
+ * place of, `read`, stay: a teammate's own footer isn't an agent's to take out as it writes another paragraph anew.
+ */
+export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>, read = '') => {
+  const was = new Set(read.split('\n').map((line) => line.trimEnd()))
+  const { kept, any } = withoutCredit(text.split('\n'), agents, was)
   return !any || kept.length === 0 ? text : kept.join('\n')
 }
 
@@ -244,11 +248,15 @@ export const setAnew = (read: string, body: string) => {
   return [...now.slice(0, start), ...(start + end === now.length ? [] : [anew]), ...now.slice(now.length - end)].join('\n\n')
 }
 
-/** A change an agent asks of an issue, as its tracker gets it: its title and description as `forHost` has them, what was read of that description as it was. */
+/** The same of what an agent sets in place of text it read, a description or a document: what was read of it goes back as it was. */
+export const forHostAnew = (read: string, text: string, agents: ReadonlyArray<string>) =>
+  setAnew(read, withoutAgentCredit(text, agents, read))
+
+/** A change an agent asks of an issue, as its tracker gets it: its title as `forHost` has it, its description as `forHostAnew`. */
 export const changeForTracker = (issue: Pick<Issue, 'body'>, change: IssueChange, agents: ReadonlyArray<string>): IssueChange => ({
   ...change,
   ...(change.title === undefined ? {} : { title: forHost(change.title, agents) }),
-  ...(change.description === undefined ? {} : { description: setAnew(issue.body, withoutAgentCredit(change.description, agents)) }),
+  ...(change.description === undefined ? {} : { description: forHostAnew(issue.body, change.description, agents) }),
 })
 
 /**

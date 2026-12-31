@@ -155,6 +155,8 @@ impl Listening {
             fresh: false,
             sweep: false,
             began: Began { at, nth },
+            answered: None,
+            apart: false,
         }
     }
 
@@ -217,6 +219,8 @@ mod tests {
             fresh,
             sweep: false,
             began: Began { at, nth: 3 },
+            answered: None,
+            apart: false,
         };
         let fetched = |at, nth| Fetched {
             at,

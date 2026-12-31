@@ -17,6 +17,7 @@ use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
+use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::plans::Plans;
@@ -49,6 +50,8 @@ pub struct Planner {
     pub tasks: Arc<Tasks>,
     pub local: Arc<Local>,
     pub plans: Plans,
+    /// What starts work by itself, told of each change.
+    pub automations: Automations,
     pub busy: Busy,
     pub sessions: Sessions,
     pub coordinator: Coordinator,

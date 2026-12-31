@@ -252,10 +252,29 @@ impl Listening {
 
     /// Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while.
     pub(super) async fn listen_to(&self, link: &Link, now: f64, how: How) {
-        self.fetch_first(link, how).await;
-        let looking = self.listens(link, how);
-        let looked = self.locks.with_lock(&link.task_id, looking).await;
+        let looked = self.listen(link, how).await;
         self.looked(link, now, looked);
+    }
+
+    /// One turn of listening to a change, taking its task to itself as it asks the host, at once: what is new there shows, and is
+    /// kept and told, however long git takes. What it goes into is fetched after that with the task let go, so a remote that hangs
+    /// keeps no push or Ship of its waiting, and then the task is taken again to look for a conflict.
+    pub(super) async fn listen(&self, link: &Link, how: How) -> Result<bool, Failed> {
+        let task = &link.task_id;
+        let looking = self.listens(link, How { apart: true, ..how });
+        let happened = self.locks.with_lock(task, looking).await?;
+        let how = How {
+            answered: Some(self.begins().began),
+            ..how
+        };
+        let of = (link.id.as_str(), task.as_str());
+        self.fetches_first(of, how).await;
+        let looking = Box::pin(self.merged_here(of, how));
+        let looked = contained(self.locks.with_lock(task, looking)).await;
+        if let Some(Err(error)) = looked {
+            tracing::warn!(%error, "Could not look for a conflict to resolve");
+        }
+        Ok(happened)
     }
 
     /// The same for whoever has the task to itself already, unless its service says not to ask yet; whether it was looked at.

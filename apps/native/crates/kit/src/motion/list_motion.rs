@@ -42,7 +42,7 @@ use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Notes, ParentElement, Pixels, Point, ScrollEvent, SharedString,
-    Size, Styled, WeakEntity, Window, div, point, px,
+    Size, StandsIn, Styled, WeakEntity, Window, div, point, px,
 };
 
 use crate::{dom::Unsaid, primitives::Provide};
@@ -91,14 +91,23 @@ type Copy = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// How an item comes in, and since when.
 type Coming = (Enter, Instant);
 
-/// Where an item stood last frame: where it is laid out, and where it showed, a move of ours included.
-#[derive(Clone, Copy, Debug)]
+/// Where an item stood as it was last drawn: where it is laid out, and where it showed, a move of ours included. A box that
+/// scrolls takes it on from there undrawn ([`Stood::now`]).
+#[derive(Clone)]
 struct Stood {
     laid: Bounds<Pixels>,
     shown: Bounds<Pixels>,
     /// How it was coming in there, where it hadn't yet come in whole, and since when.
     enter: Transform,
     coming: Option<Coming>,
+    within: StandsIn,
+}
+
+impl Stood {
+    /// Where the last frame showed it.
+    fn shown_now(&self) -> Bounds<Pixels> {
+        self.shown + self.within.gone()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -161,7 +170,7 @@ impl Gone {
         let from = Transform { scale, ..from };
         Gone {
             copy,
-            at: Bounds::new(stood.shown.origin, size),
+            at: Bounds::new(stood.shown_now().origin, size),
             since: now,
             timing: if reduced { FADE } else { EXIT },
             from,
@@ -197,7 +206,7 @@ struct State {
     reduced: bool,
     updates: u64,
     update: Option<Update>,
-    room: Option<Bounds<Pixels>>,
+    room: Option<(Bounds<Pixels>, StandsIn)>,
     stood: HashMap<SharedString, Stood>,
     /// Where the item under a press now held stood as it went down, and what the press opens.
     pressed: Option<(Bounds<Pixels>, Opens)>,
@@ -210,8 +219,8 @@ struct State {
     copies: HashMap<SharedString, Copy>,
     revision: u64,
     under: u64,
-    /// A hand has turned the wheel, or moved while held, since the last frame.
-    hand: bool,
+    /// How many frames the window had shown as a hand last turned the wheel, or moved while held.
+    hand: Option<usize>,
     /// What it holds is coming in as it is first drawn, until it is counted.
     appearing: bool,
     lines: HashMap<SharedString, Line>,
@@ -284,7 +293,14 @@ pub fn entering(
 
 impl State {
     /// Takes this frame's version: what came, went and changed lists, where it is an update that may move.
-    fn take(&mut self, lists: Version, options: Options, now: Instant, reduced: bool) {
+    fn take(
+        &mut self,
+        lists: Version,
+        options: Options,
+        now: Instant,
+        reduced: bool,
+        frame: usize,
+    ) {
         let still = self.still || options.still;
         if options.still && !self.still {
             // A drag took hold: what of ours moves its items stops where they are laid out.
@@ -296,7 +312,7 @@ impl State {
         self.held.clear();
         self.placed.clear();
         self.notes.empty();
-        let hand = std::mem::take(&mut self.hand);
+        let hand = self.hand.take() == Some(frame);
         let Some(was) = self.version.replace(lists) else {
             (self.revision, self.under) = (options.revision, options.under);
             if options.appear {
@@ -372,7 +388,7 @@ impl State {
                 if !shown.contains(list) {
                     continue;
                 }
-                let gone = Gone::of(copy.clone(), *stood, now, (reduced, pop), number);
+                let gone = Gone::of(copy.clone(), stood.clone(), now, (reduced, pop), number);
                 self.gone.push(gone);
             }
         }
@@ -417,8 +433,9 @@ impl State {
 
     /// The root as it prepaints: where its room is the page's and it moved or changed size in an update, its items went
     /// with it, and nothing of that update, nor what of ours moved them, moves.
-    fn room(&mut self, bounds: Bounds<Pixels>) {
-        let was = self.room.replace(bounds);
+    fn room(&mut self, bounds: Bounds<Pixels>, within: StandsIn) {
+        let was = self.room.replace((bounds, within));
+        let was = was.map(|(was, within)| was + within.gone());
         let Some(update) = self.update.as_mut() else {
             return;
         };
@@ -441,13 +458,14 @@ impl State {
         seen: bool,
         copy: Option<Copy>,
         (viewport, now): (Size<Pixels>, Instant),
+        within: StandsIn,
     ) -> Option<Journey> {
         if let Some(copy) = copy {
             self.copies.insert(key.clone(), copy);
         }
         self.placed.insert(key.clone());
         let mut journey = self.journeys.get(key).copied();
-        if let (Some(update), Some(was)) = (self.update.as_ref(), self.stood.get(key).copied())
+        if let (Some(update), Some(was)) = (self.update.as_ref(), self.stood.get(key))
             && !update.shifted
             && !self.still
             && !self.held.contains(key)
@@ -457,7 +475,7 @@ impl State {
             if !carries {
                 journey = None;
                 let travel = update.travelled.contains(key);
-                let from = was.shown;
+                let from = was.shown_now();
                 let goes = !(travel && seen)
                     && !self.reduced
                     && moved_from(from, laid)
@@ -511,6 +529,7 @@ impl State {
                 shown: Bounds::new(laid.origin + by, laid.size),
                 enter,
                 coming,
+                within,
             },
         );
         journey
@@ -589,9 +608,9 @@ pub fn list_motion(
     let reduced = reduced_motion(cx);
     let pop = scale_pop(cx);
     let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
-    let itself = state.downgrade();
+    let (itself, frame) = (state.downgrade(), window.frames_presented());
     let (entering, held) = state.update(cx, |state, _| {
-        state.take(lists, options, now, reduced);
+        state.take(lists, options, now, reduced, frame);
         state
             .entering
             .retain(|_, (since, _)| entering(options.enter, reduced, pop, now - *since).is_some());
@@ -637,7 +656,7 @@ impl HeldPress {
     /// off between the two answered nothing.
     pub fn press(&self, at: Point<Pixels>, opens: Opens, cx: &mut App) {
         let _ = self.state.update(cx, |state, _| {
-            let under = state.stood.values().map(|stood| stood.shown);
+            let under = state.stood.values().map(Stood::shown_now);
             // The smallest, where one passes over another or holds it.
             let under = (under.filter(|shown| shown.contains(&at)))
                 .min_by(|one, two| area(*one).total_cmp(&area(*two)));
@@ -853,6 +872,7 @@ impl Element for ItemElement {
         // For a move made now, and nothing it draws goes by it later.
         let viewport = window.viewport_size_unasked();
         let (key, seen, held, copy) = (self.key.clone(), self.seen, self.held, self.copy.clone());
+        let within = window.stands_in();
         let journey = self.state.update(cx, |state, _| {
             if held {
                 // Forgotten where it stood: nothing moves it from there.
@@ -866,6 +886,7 @@ impl Element for ItemElement {
                 seen,
                 copy,
                 (viewport, now),
+                within,
             )
         });
         // Where it stands is where it sets off from.
@@ -996,7 +1017,8 @@ impl Element for Root {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.state.update(cx, |state, _| state.room(bounds));
+        self.state
+            .update(cx, |state, _| state.room(bounds, window.stands_in()));
         self.child.prepaint(window, cx);
         let now = cx.background_executor().now();
         // What goes, as its own copy where it stood, above the page.
@@ -1055,15 +1077,17 @@ impl Element for Root {
     ) {
         // A hand that scrolls, by the wheel or a bar it drags.
         let state = self.state.clone();
-        window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+        window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture {
-                state.update(cx, |state, _| state.hand = true);
+                let frame = window.frames_presented();
+                state.update(cx, |state, _| state.hand = Some(frame));
             }
         });
         let state = self.state.clone();
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture && event.pressed_button.is_some() {
-                state.update(cx, |state, _| state.hand = true);
+                let frame = window.frames_presented();
+                state.update(cx, |state, _| state.hand = Some(frame));
             }
         });
         // Before what the items hear, so that they hear a press going up first.
@@ -1402,6 +1426,7 @@ mod tests {
             shown: at,
             enter,
             coming: None,
+            within: StandsIn::default(),
         };
         let copy: Copy = Rc::new(|_, _| div().into_any_element());
         let gone = Gone::of(copy, stood, Instant::now(), (false, 0.96), 1);
@@ -1622,6 +1647,115 @@ mod tests {
                 (state.stood.contains_key("a"), state.gone.len())
             });
             assert_eq!(stands, (true, 0));
+        }
+    }
+
+    /// A lane of rows 20 high in a box 100 high that slides what it holds: the lists' root around that box, as a board's is, or
+    /// in it, as a page's.
+    struct Slid {
+        keys: Vec<SharedString>,
+        within: bool,
+        drawn: Rc<std::cell::Cell<usize>>,
+        seen: Seen,
+        copies: Seen,
+    }
+
+    impl Render for Slid {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let version = vec![("lane".into(), self.keys.clone())];
+            let lists = list_motion("lists", version, Options::default(), window, cx);
+            let (keys, within, inner) = (self.keys.clone(), self.within, lists.clone());
+            let (drawn, seen, copies) =
+                (self.drawn.clone(), self.seen.clone(), self.copies.clone());
+            let lane = crate::css::kept("lane", (keys.clone(), within), move |_, _| {
+                drawn.set(drawn.get() + 1);
+                let rows = keys.iter().map(|key| {
+                    let (seen, copies) = (seen.clone(), copies.clone());
+                    let (mine, copied) = (key.clone(), key.clone());
+                    let row = canvas(
+                        move |bounds, _, _| {
+                            seen.borrow_mut().insert(mine.clone(), bounds);
+                        },
+                        |_, _, _, _| {},
+                    );
+                    let copy = move |_: &mut Window, _: &mut App| {
+                        let (copies, copied) = (copies.clone(), copied.clone());
+                        let still = canvas(
+                            move |bounds, _, _| {
+                                copies.borrow_mut().insert(copied.clone(), bounds);
+                            },
+                            |_, _, _, _| {},
+                        );
+                        still.size_full().into_any_element()
+                    };
+                    let row = div().flex_none().h(px(20.)).child(row.size_full());
+                    inner.item(key.clone(), row).copy(copy)
+                });
+                let rows = div().flex().flex_col().children(rows);
+                let rows = match within {
+                    true => inner.root(rows).into_any_element(),
+                    false => rows.into_any_element(),
+                };
+                let lane = div().id("scrolls").h(px(100.)).w(px(100.));
+                lane.overflow_y_scroll().slides().child(rows)
+            });
+            match within {
+                true => lane.into_any_element(),
+                false => lists.root(lane).into_any_element(),
+            }
+        }
+    }
+
+    /// The lists change as what holds them is scrolled, before that has rested: what kept its place is there at once, and
+    /// what went fades where it was last seen, not where it was drawn before the scroll.
+    #[test]
+    fn an_update_as_a_box_slides_finds_its_items_where_it_took_them() {
+        for within in [false, true] {
+            let app = Box::leak(Box::new(crate::harness::app()));
+            let (seen, copies): (Seen, Seen) = (Rc::default(), Rc::default());
+            let drawn = Rc::new(std::cell::Cell::new(0));
+            let keys = |but: usize| -> Vec<SharedString> {
+                (0..40)
+                    .filter(|at| *at != but)
+                    .map(|at| format!("row {at}").into())
+                    .collect()
+            };
+            let (view, cx) = app.add_window_view(|_, _| Slid {
+                keys: keys(usize::MAX),
+                within,
+                drawn: drawn.clone(),
+                seen: seen.clone(),
+                copies: copies.clone(),
+            });
+            cx.simulate_resize(size(px(300.), px(300.)));
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            drawn.set(0);
+            for _ in 0..2 {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(50.), px(50.)),
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                    ..Default::default()
+                });
+                cx.run_until_parked();
+            }
+            assert_eq!(drawn.get(), 0, "it slid");
+            seen.borrow_mut().clear();
+            view.update(cx, |it, cx| {
+                it.keys = keys(8);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let at = |of: &Seen, at: usize| -> f32 {
+                let key = SharedString::from(format!("row {at}"));
+                of.borrow()[&key].origin.y.into()
+            };
+            // Down 120 px: the seventh is 20 px down the box, and the eighth was 40 px down it.
+            assert_eq!(at(&seen, 7), 20., "within: {within}");
+            assert_eq!(at(&copies, 8), 40., "within: {within}");
+            // Those after it slide up from 20 px further down.
+            assert_eq!(at(&seen, 9), 60., "within: {within}");
         }
     }
 }

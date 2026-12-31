@@ -1090,8 +1090,8 @@ export class Changes extends Context.Service<
           return holdBeforePush
         },
         bases,
-        get fetchFirst(): ChangeHostDependencies['fetchFirst'] {
-          return fetchFirst
+        get listen(): ChangeHostDependencies['listen'] {
+          return listen
         },
         hostOfRemotes,
         instance,
@@ -1139,6 +1139,7 @@ export class Changes extends Context.Service<
         handsOf,
         heard,
         leadRanAgain,
+        listen,
         othersFirst,
         poll,
         publishing,
@@ -1188,6 +1189,10 @@ export class Changes extends Context.Service<
         get taken(): ChangeListeningDependencies['taken'] {
           return taken
         },
+        get fetchDue(): ChangeListeningDependencies['fetchDue'] {
+          return fetchDue
+        },
+        locked,
         get tellUntold(): ChangeListeningDependencies['tellUntold'] {
           return tellUntold
         },
@@ -1273,6 +1278,7 @@ export class Changes extends Context.Service<
         busyUpTo,
         checked,
         failedOn,
+        fetchDue,
         fetchFirst,
         forgetUnsent,
         look,
@@ -1397,6 +1403,8 @@ export class Changes extends Context.Service<
             const reran = yield* ranAgain(link, sum.sha)
             const folder = yield* worktreeOf(link.taskId, row.url).pipe(Effect.orElseSucceed(() => undefined))
             const branch = folder === undefined ? null : yield* commitOf(folder.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+            // Stopped by the person as its logs were read, they are theirs: neither told, nor handed over.
+            if ((yield* fixingOn(link))?.stopped === true) return true
             yield* heard(link, 'checks_told', `told:${sum.sha}${reran?.again ?? ''}`, { sha: sum.sha, branch })
             return yield* tellLead(
               link,
@@ -1640,6 +1648,11 @@ export class Changes extends Context.Service<
 
       /** Every open pull request in the project's repositories, for news: asked in these same turns, as much as the hosts' allowances let. */
       const following = makeFollowing({ every, due: listenDue })
+      /** Whether its host may be asked about a pull request now. One it may not isn't written down as asked, or the look after the wait came late. */
+      const isLet = (link: LinkRow, now: number) => {
+        const waits = waitUntil.get(link.id)
+        return waits === undefined || !waits.limited || waits.at <= now
+      }
       const listenOnce = (only: string | null) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1658,6 +1671,7 @@ export class Changes extends Context.Service<
               const due = listenDue({ now, polledAt: polledAt.get(link.id), newsAt: newsAt.get(link.taskId) ?? now, every })
               if (!due && (unknown === 0 || unknown > UNKNOWN_TURNS)) continue
             }
+            if (!isLet(link, now)) continue
             polledAt.set(link.id, now)
             yield* listenTo(link, now, { force: false, fresh: false, began })
           }
@@ -1679,16 +1693,8 @@ export class Changes extends Context.Service<
        * to wait, it isn't asked before, whoever asks: not as the person looks at its task, nor as what opened it is done.
        */
       const listenTo = (link: LinkRow, now: number, how: HowLooked) => {
-        const waits = waitUntil.get(link.id)
-        if (waits?.limited === true && waits.at > now) return Effect.succeed(false)
-        const looking = locked(link.taskId)(
-          Effect.gen(function* () {
-            // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
-            const current = (yield* linksOf(link.taskId)).find((one) => one.id === link.id)
-            return current?.listening === 1 ? yield* poll(current, how) : false
-          }),
-        )
-        return Effect.andThen(fetchFirst(link, how), looking).pipe(
+        if (!isLet(link, now)) return Effect.succeed(false)
+        return listen(link, how).pipe(
           Effect.flatMap((happened) => Effect.as(happened ? news(link.taskId) : Effect.void, true)),
           // Whether it was looked at.
           Effect.catchCause((cause) =>
@@ -2192,6 +2198,7 @@ export class Changes extends Context.Service<
             Effect.gen(function* () {
               const { link } = yield* current(taskId, url)
               const now = yield* Clock.currentTimeMillis
+              if (!isLet(link, now)) return 'unseen'
               polledAt.set(link.id, now)
               if (!(yield* listenTo(link, now, { force: false, fresh: false, began: yield* bases.begins }))) return 'unseen'
               const looked = (yield* linksOf(taskId)).find((one) => one.id === link.id)

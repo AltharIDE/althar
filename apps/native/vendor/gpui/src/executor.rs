@@ -5,7 +5,7 @@ use futures::prelude::*;
 use gpui_scheduler::Instant;
 use gpui_scheduler::Scheduler;
 use gpui_util::{TryFutureExt, TryFutureExtBacktrace};
-use std::{future::Future, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::Cell, future::Future, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 #[cfg(not(target_family = "wasm"))]
 use std::{mem, pin::Pin};
 
@@ -16,6 +16,41 @@ pub use gpui_scheduler::{
 /// When what is drawn at a time shows, for a test that steps a display's frames.
 #[cfg(any(test, feature = "test-support"))]
 pub type DrawnAt = Rc<dyn Fn(Instant) -> Instant>;
+
+thread_local! {
+    /// When the display shows the frame that is made on this thread now, and the last that was ([`FrameTime`]).
+    static FRAME_TIME: Cell<(Option<Instant>, Option<Instant>)> = const { Cell::new((None, None)) };
+    /// Whether what moves reads the clock all the same ([`BackgroundExecutor::draw_by_the_clock`]).
+    static BY_THE_CLOCK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While it is held, [`BackgroundExecutor::now`] is, on this thread, when the display shows the frame being made: all that
+/// moves in it is drawn for one moment, the one it is seen at, however late the frame was begun and however long it takes.
+pub(crate) struct FrameTime(Option<Instant>);
+
+/// No frame is drawn for a moment further off than this: a display that rested says its next is as far as its last was long.
+const FURTHEST: Duration = Duration::from_millis(34);
+
+impl FrameTime {
+    /// A frame shown at `at`, begun at `now`.
+    pub(crate) fn begin(at: Instant, now: Instant) -> Self {
+        let (around, last) = FRAME_TIME.get();
+        // Nothing that moves goes back.
+        let at = at.min(now + FURTHEST);
+        let at = last.map_or(at, |last| at.max(last.min(now + FURTHEST)));
+        match BY_THE_CLOCK.get() {
+            true => FRAME_TIME.set((None, None)),
+            false => FRAME_TIME.set((Some(at), Some(at))),
+        }
+        Self(around)
+    }
+}
+
+impl Drop for FrameTime {
+    fn drop(&mut self) {
+        FRAME_TIME.set((self.0, FRAME_TIME.get().1));
+    }
+}
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -195,7 +230,9 @@ impl BackgroundExecutor {
         }
     }
 
-    /// Get the current time.
+    /// Get the current time. On a window's thread it is, while a frame is made, when the display shows that frame, and
+    /// between two it is never before the last one's: what moves is drawn where it is as it is seen, and what an event
+    /// has it do goes on from where it was seen. [`Self::clock_now`] is the time itself.
     ///
     /// Calling this instead of `std::time::Instant::now` allows the use
     /// of fake timers in tests.
@@ -205,13 +242,24 @@ impl BackgroundExecutor {
         if let Some(drawn_at) = DRAWN_AT.with_borrow(Clone::clone) {
             return drawn_at(now);
         }
-        now
+        match FRAME_TIME.get() {
+            (Some(frame), _) => frame,
+            // Of a frame long gone, or of another clock's, it says nothing.
+            (None, Some(last)) if last > now && last - now <= FURTHEST => last,
+            _ => now,
+        }
     }
 
     /// The time on the clock timers run on, whatever [`Self::now`] says of what is drawn: when an event was heard,
     /// for what goes on a while after it.
     pub fn clock_now(&self) -> Instant {
         self.inner.scheduler().clock().now()
+    }
+
+    /// Has what moves on this thread read the clock as it is drawn, as it did before [`Self::now`] was when its frame shows,
+    /// or no longer: for a measure to hold the two side by side in one program.
+    pub fn draw_by_the_clock(by_the_clock: bool) {
+        BY_THE_CLOCK.set(by_the_clock);
     }
 
     /// In tests, has [`Self::now`] read, on this thread, when what is drawn at a time shows, where the clock timers run
@@ -633,6 +681,38 @@ mod test {
         assert!(rung.get());
         BackgroundExecutor::draw_at(None);
         assert_eq!(executor.now() - start, Duration::from_millis(10));
+    }
+
+    /// While a frame is made what moves reads when that is seen, on the thread that makes it alone, and never goes back.
+    #[test]
+    fn a_frame_is_drawn_for_the_moment_it_is_seen_at() {
+        let app = crate::TestAppContext::single();
+        let executor = app.executor();
+        let start = executor.now();
+        let ms = Duration::from_millis;
+        {
+            let _frame = FrameTime::begin(start + ms(16), start);
+            executor.advance_clock(ms(9));
+            assert_eq!(executor.now(), start + ms(16), "however long it takes");
+            assert_eq!(executor.clock_now(), start + ms(9));
+            let elsewhere = executor.clone();
+            let there = std::thread::spawn(move || elsewhere.now()).join().unwrap();
+            assert_eq!(there, start + ms(9));
+        }
+        assert_eq!(
+            executor.now(),
+            start + ms(16),
+            "what is seen was drawn for then"
+        );
+        executor.advance_clock(ms(11));
+        assert_eq!(executor.now(), start + ms(20));
+        drop(FrameTime::begin(start + ms(24), start + ms(20)));
+        {
+            let _early = FrameTime::begin(start + ms(20), start + ms(20));
+            assert_eq!(executor.now(), start + ms(24), "it never goes back");
+        }
+        let _far = FrameTime::begin(start + ms(900), start + ms(20));
+        assert_eq!(executor.now(), start + ms(20) + FURTHEST);
     }
 
     #[test]

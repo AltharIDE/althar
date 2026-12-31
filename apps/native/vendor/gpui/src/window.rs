@@ -12,22 +12,24 @@ use crate::{
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
     BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
     CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
-    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
-    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
-    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
-    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
-    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
-    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
-    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
-    ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
-    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabPlace, TabStopMap, Task, TextInputConfiguration,
-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
-    WindowTextSystem, WindowVisibility, point,
+    DispatchTree, DisplayBeat, DisplayId, DisplayTime, Edges, Effect, Entity, EntityId,
+    EventEmitter, FileDropEvent, FontId, FrameTime, Global, GlobalElementId, GlyphId, GpuSpecs,
+    HeldScroll, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext,
+    KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing, LineLayoutIndex,
+    LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+    Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, RoundedClip, Rounding,
+    SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
+    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
+    SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabPlace, TabStopMap,
+    Task, TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
+    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
+    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility,
+    looped::Carried,
+    point,
     prelude::*,
     px, rems,
     scene::{Fade, Ink},
@@ -866,6 +868,8 @@ pub struct Hitbox {
     pub behavior: HitboxBehavior,
     /// The paint scale the hitbox is drawn at: the pointer is mapped back through it.
     pub paint_scale: PaintScale,
+    /// What the scene moves it with ([`Window::prepaint_moving`]).
+    pub(crate) carried: Option<Rc<Carried>>,
 }
 
 /// Where a hitbox stands in its frame.
@@ -894,6 +898,23 @@ impl HitboxPlace {
 }
 
 impl Hitbox {
+    /// Whether it is at `position` in the window, where the scene shows it now.
+    fn is_at(&self, position: Point<Pixels>) -> bool {
+        let carried = (self.carried.as_ref()).map_or(position, |carried| carried.unmap(position));
+        self.is_drawn_at(carried)
+    }
+
+    /// Whether it is, where it rests.
+    fn is_drawn_at(&self, position: Point<Pixels>) -> bool {
+        let position = match self.paint_scale.is_identity() {
+            true => position,
+            false => self.paint_scale.unmap_point(position),
+        };
+        self.bounds
+            .intersect(&self.content_mask.bounds)
+            .contains(&position)
+    }
+
     /// Checks if the hitbox is currently hovered: whether the pointer is over it, a key pressed since
     /// or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this is typically
     /// what you want when determining whether to handle mouse events or paint hover styles.
@@ -1332,13 +1353,7 @@ impl Frame {
             if place.passes {
                 continue;
             }
-            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            let position = if hitbox.paint_scale.is_identity() {
-                position
-            } else {
-                hitbox.paint_scale.unmap_point(position)
-            };
-            if !bounds.contains(&position) {
+            if !hitbox.is_at(position) {
                 continue;
             }
             if wheel_alone && !place.scrolls {
@@ -1758,6 +1773,8 @@ pub struct Window {
     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
     painted_opacity: f32,
     pub(crate) paint_scale: PaintScale,
+    /// What the scene moves the hitboxes prepainted now with.
+    pub(crate) carried: Option<Rc<Carried>>,
     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
     paint_shift: Option<Point<Pixels>>,
@@ -1844,6 +1861,17 @@ pub struct Window {
     presented: usize,
     /// Who hears how long each frame and each press took ([`Window::on_took`]).
     took: Option<Rc<dyn Fn(Took)>>,
+    /// How long the last frame took to hand over.
+    present_took: Duration,
+    /// Who hears what each frame it hands to the system is of ([`Window::on_shown`]).
+    shows: Option<Rc<dyn Fn(Showed)>>,
+    /// When the display shows the frame that is made now, or was last.
+    display_time: Rc<Cell<Option<DisplayTime>>>,
+    /// What a trackpad scrolled that the elements have yet to hear, and whether there is some.
+    held_scroll: HeldScroll,
+    scroll_held: Rc<Cell<bool>>,
+    /// How far all that was scrolled went, as the elements heard it.
+    scrolled: Point<Pixels>,
     /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
     presses: SmallVec<[(Instant, &'static str, u32); 4]>,
     /// What the last press was on, by its role.
@@ -1901,6 +1929,27 @@ pub struct Window {
     pub(crate) a11y: A11y,
 }
 
+/// A frame handed to the system, as [`Window::on_shown`] hears it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Showed {
+    /// Which it is of all it handed over ([`Window::frames_presented`]).
+    pub frame: usize,
+    /// When it was begun.
+    pub began: Instant,
+    /// When it was handed over.
+    pub handed: Instant,
+    /// How long handing it over took, which is a wait where the display isn't done with an earlier one.
+    pub waited: Duration,
+    /// When the display was to show it, and how often it shows one, where the platform knows.
+    pub display: Option<DisplayTime>,
+    /// The time what moves was drawn at.
+    pub timed: Instant,
+    /// Whether the window was drawn for it, or the scene alone moved.
+    pub drawn: bool,
+    /// How far all that was scrolled had gone.
+    pub scrolled: Point<Pixels>,
+}
+
 /// How long a frame or a press took, as [`Window::on_took`] hears it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Took {
@@ -1943,6 +1992,12 @@ const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
 
 /// How long showing a frame takes where it waits for the display to be done with an earlier one.
 const PRESENT_WAITED: Duration = Duration::from_millis(4);
+
+/// Whether a frame that `took` so long to show waited, on a display that shows each for `every`: four ms, and no more than
+/// a quarter of a frame, which at 120 Hz is two, where four would be half of all there is.
+fn present_waited(took: Duration, every: Option<Duration>) -> bool {
+    took >= every.map_or(PRESENT_WAITED, |every| PRESENT_WAITED.min(every / 4))
+}
 
 const FRAME_INTERVAL_TOLERANCE: Duration = Duration::from_millis(1);
 
@@ -2553,6 +2608,8 @@ impl Window {
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let present_waited = Rc::new(Cell::new(false));
+        let display_time = Rc::new(Cell::new(None));
+        let scroll_held = Rc::new(Cell::new(false));
         let unshown = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
@@ -2728,6 +2785,11 @@ impl Window {
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
+            let display_time = display_time.clone();
+            let scroll_held = scroll_held.clone();
+            let mut display = None;
+            // Of a display whose platform only calls for its frames.
+            let mut beat = Some(DisplayBeat::default());
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
@@ -2788,6 +2850,7 @@ impl Window {
                 let has_demand_besides_animation = invalidator.is_dirty()
                     || force_render
                     || has_next_frame_callbacks
+                    || scroll_held.get()
                     || request_frame_options.require_presentation
                     || needs_present.get()
                     || high_rate_input;
@@ -2866,6 +2929,29 @@ impl Window {
                 }
 
                 let frame_began = Instant::now();
+                // Known by an earlier tick where this frame came by none of its own.
+                display = match request_frame_options.shows {
+                    Some(shows) => {
+                        beat = None;
+                        Some(shows)
+                    }
+                    None => (beat.as_mut())
+                        .filter(|_| {
+                            request_frame_options.signal_source
+                                == crate::FrameRequestSource::NativeCallback
+                        })
+                        .and_then(|beat| {
+                            let every = handle
+                                .update(&mut cx, |_, window, cx| window.refresh_interval(cx))
+                                .ok()??;
+                            Some(beat.called(frame_began, every))
+                        })
+                        .or(display),
+                };
+                let shows = display.map(|display: DisplayTime| display.after(frame_began));
+                display_time.set(shows);
+                // All that moves in it is drawn for when it is seen.
+                let _frame_time = shows.map(|shows| FrameTime::begin(shows.at, frame_began));
                 // What it asked for as it was drawn is for the frame after it.
                 let shows_it = unshown.take() && needs_present.get() && !force_render;
                 let pending_next_frame_callbacks = match shows_it {
@@ -2883,6 +2969,19 @@ impl Window {
                                 handle.window_id()
                             )
                         })
+                        .log_err();
+                }
+
+                if scroll_held.get() && !shows_it {
+                    handle
+                        .update(&mut cx, |_, window, cx| {
+                            let moment = shows.map_or(frame_began, |shows| {
+                                crate::resample::moment(shows.at, shows.every)
+                            });
+                            let steps = window.held_scroll.step(moment);
+                            window.scroll_by(steps, cx);
+                        })
+                        .with_context(|| format!("scrolling for window {:?}", handle.window_id()))
                         .log_err();
                 }
 
@@ -2908,11 +3007,19 @@ impl Window {
                                     // atlas tile references after a GPU device recovery.
                                     window.refresh_whole();
                                 }
+                                let timed = cx.background_executor().now();
+                                let mut steps = crate::kept::Steps::begin();
                                 let arena_clear_needed = window.draw(cx);
+                                steps.did("drawn");
                                 window.advance_scene_animations(cx);
+                                steps.did("moved by the scene");
                                 window.present();
+                                steps.did("handed over");
                                 arena_clear_needed.clear(cx);
+                                steps.did("elements let go");
+                                steps.say("showing");
                                 window.frame_took(frame_began);
+                                window.frame_showed(frame_began, timed, true);
                             })
                             .with_context(|| {
                                 format!(
@@ -2925,8 +3032,13 @@ impl Window {
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {
+                            let moves = window.scene_animation_interval.get().is_some();
                             window.advance_scene_animations(cx);
+                            let timed = cx.background_executor().now();
                             window.present();
+                            if moves {
+                                window.frame_showed(frame_began, timed, false);
+                            }
                         })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
@@ -2939,6 +3051,7 @@ impl Window {
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
                             || window.scene_animation_interval.get().is_some()
+                            || window.scroll_held.get()
                         {
                             window.platform_window.schedule_frame();
                         }
@@ -2960,6 +3073,7 @@ impl Window {
                     || invalidator.is_dirty()
                     || !next_frame_callbacks.borrow().is_empty()
                     || scene_animation_interval.get().is_some()
+                    || scroll_held.get()
                 {
                     invalidator.wake_platform();
                 }
@@ -3129,7 +3243,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         let event = event.in_page(window.page_zoom);
-                        window.dispatch_event(event, cx)
+                        window.hear_input(event, cx)
                     })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
@@ -3305,6 +3419,7 @@ impl Window {
             pointer_events: true,
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
+            carried: None,
             paint_shift: None,
             paint_on_pixel: false,
             sprite_rotation: TransformationMatrix::unit(),
@@ -3358,6 +3473,12 @@ impl Window {
             held: Default::default(),
             presented: 0,
             took: None,
+            present_took: Duration::ZERO,
+            shows: None,
+            display_time,
+            held_scroll: HeldScroll::default(),
+            scroll_held,
+            scrolled: Point::default(),
             presses: SmallVec::new(),
             pressed_on: None,
             pressed: 0,
@@ -4188,6 +4309,39 @@ impl Window {
         self.took = Some(Rc::new(hears));
     }
 
+    /// Has `hears` told of each frame as it is handed to the system, whether the window was drawn for it or the scene
+    /// alone moved. One shown again with nothing changed isn't told of.
+    pub fn on_shown(&mut self, hears: impl Fn(Showed) + 'static) {
+        self.shows = Some(Rc::new(hears));
+    }
+
+    /// Keeps when the display showed each frame handed over from now on ([`Self::take_shown`]), or no longer does.
+    pub fn watch_shown(&self, watched: bool) {
+        self.platform_window.watch_shown(watched);
+    }
+
+    /// What came of the frames handed over since they were last taken, those shown again among them, in order; nothing at
+    /// all where the system doesn't say.
+    pub fn take_shown(&self) -> Vec<crate::Shown> {
+        self.platform_window.take_shown()
+    }
+
+    /// Tells of a frame that was handed over just now.
+    fn frame_showed(&self, began: Instant, timed: Instant, drawn: bool) {
+        if let Some(shows) = &self.shows {
+            shows(Showed {
+                frame: self.presented,
+                began,
+                handed: Instant::now(),
+                waited: self.present_took,
+                display: self.display_time.get(),
+                timed,
+                drawn,
+                scrolled: self.scrolled,
+            });
+        }
+    }
+
     /// A frame was drawn and handed to the system.
     fn frame_took(&self, began: Instant) {
         if let Some(took) = &self.took {
@@ -4279,10 +4433,79 @@ impl Window {
         origin: Point<Pixels>,
         paint: impl FnOnce(&mut Self),
     ) -> bool {
+        let painted = self.painted_loop(motion, bounds, origin);
+        self.next_frame.scene.start_loop(painted);
+        self.paint_unmasked(paint);
+        self.next_frame.scene.end_loop()
+    }
+
+    /// Prepaints what [`Self::paint_moving`] is to paint, what fills `bounds` moved by `motion` about `origin`: what is hit in
+    /// it is hit where the window shows it, but for a turn.
+    pub fn prepaint_moving<R>(
+        &mut self,
+        motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let origin = self.paint_scale.map_point(origin);
+        let around = self.carried.take();
+        self.carried = Some(Rc::new(Carried {
+            motion: motion.clone(),
+            origin,
+            size: self.paint_scale.map_bounds(bounds).size,
+            around: around.clone(),
+        }));
+        let result = f(self);
+        self.carried = around;
+        result
+    }
+
+    /// What moves what is prepainted now ([`Self::prepaint_moving`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn carrying(&self) -> Option<crate::Carrying> {
+        self.carried.clone().map(crate::Carrying)
+    }
+
+    /// Paints `paint`, what fills `bounds` as it ends up, and has the scene move it there once, as `motion` says
+    /// ([`LoopMotion::once`]) about `origin`, and fade it as one: no view is drawn again for it, but the one that paints it
+    /// once it is over. Pressed, it is that view's to draw anew where it is by then ([`LoopMotion::is_settled`]). False if the
+    /// scene can't move all of it, which then stands where it ends up, only faded, and is that view's to draw anew too.
+    pub fn paint_moving(
+        &mut self,
+        motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        paint: impl FnOnce(&mut Self),
+    ) -> bool {
+        motion.painted_by(self.current_view());
+        let painted = self.painted_loop(motion, bounds, origin);
+        // In what is turned, or drawn as a whole, nothing fades as one.
+        let takes = self.next_frame.scene.takes_opacity();
+        match takes {
+            true => self.next_frame.scene.start_moving(painted),
+            false => self.next_frame.scene.start_loop(painted),
+        }
+        self.paint_unmasked(paint);
+        match takes {
+            true => self.next_frame.scene.end_moving(),
+            false => {
+                self.next_frame.scene.end_loop();
+                false
+            }
+        }
+    }
+
+    fn painted_loop(
+        &self,
+        motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+    ) -> PaintedLoop {
         self.invalidator.debug_assert_paint();
         let scale_factor = self.scale_factor();
         let zoom = self.paint_scale.scale;
-        let painted = PaintedLoop {
+        PaintedLoop {
             motion: motion.clone(),
             bounds: Bounds::from_corners(
                 self.drawn_scale().map_point(bounds.origin),
@@ -4291,17 +4514,46 @@ impl Window {
             .scale(scale_factor),
             origin: self.drawn_scale().map_point(origin).scale(scale_factor),
             scale: scale_factor * zoom,
-            mask: self.snapped_content_mask().bounds,
-        };
-        self.next_frame.scene.start_loop(painted);
-        // What clips it is where it was, and isn't moved with it: what it paints is clipped by what is in it alone.
+            mask: match self.next_frame.scene.cut {
+                Some(cut) => self.snapped_content_mask().bounds.intersect(&cut),
+                None => self.snapped_content_mask().bounds,
+            },
+            loose: self.snapped_content_mask().bounds,
+        }
+    }
+
+    /// Paints what the scene moves. What clips it is where it was, and isn't moved with it: what it paints is clipped by
+    /// what is in it alone.
+    fn paint_unmasked(&mut self, paint: impl FnOnce(&mut Self)) {
         const FAR: Pixels = px(100_000.);
         self.content_mask_stack.push(ContentMask {
             bounds: Bounds::new(point(-FAR, -FAR), size(FAR * 2., FAR * 2.)),
         });
         paint(self);
         self.content_mask_stack.pop();
-        self.next_frame.scene.end_loop()
+    }
+
+    /// What is pressed at `position` in something the scene moves once is drawn where it is now, and is its view's to draw
+    /// from then on: what hears a press reads where it was drawn. What is beside it, though it ends up there, is.
+    fn settle_moving(&mut self, position: Point<Pixels>, cx: &mut App) {
+        let mut settled = false;
+        let at = (self.rendered_frame.hitboxes.iter()).filter_map(|hitbox| {
+            let carried = hitbox.carried.as_ref()?;
+            (hitbox.is_at(position) || hitbox.is_drawn_at(position)).then(|| carried.clone())
+        });
+        for carried in at.collect::<SmallVec<[Rc<Carried>; 4]>>() {
+            for motion in carried.going() {
+                settled = true;
+                if let Some(view) = motion.settle() {
+                    cx.notify(view);
+                }
+            }
+        }
+        if settled {
+            self.draw_what_changed();
+            self.draw(cx).clear(cx);
+            self.needs_present.set(true);
+        }
     }
 
     pub(crate) fn advance_scene_animations(&mut self, _: &App) {
@@ -4316,6 +4568,16 @@ impl Window {
         let now = clock.now();
         self.rendered_frame.scene.advance_animations(now - *since);
         self.rendered_frame.scene.advance_loops(now);
+        let over: SmallVec<[_; 2]> = (self.rendered_frame.scene.moving_once())
+            .filter_map(|motion| motion.shows(now))
+            .collect();
+        for view in over {
+            // Shown where it ends: what comes after that is the next frame's.
+            self.on_next_frame(move |window, cx| match view {
+                Some(view) => cx.notify(view),
+                None => window.draw_what_changed(),
+            });
+        }
         now
     }
 
@@ -4328,6 +4590,8 @@ impl Window {
         let callbacks = self.next_frame_callbacks.take();
         let count = callbacks.len();
         self.call_for_next_frame(callbacks, cx);
+        // It is shown with what the scene moves where that is by then.
+        self.advance_scene_animations(cx);
         count
     }
 
@@ -4519,6 +4783,15 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_paths(&self) -> usize {
         self.rendered_frame.scene.paths.len()
+    }
+
+    /// How opaque each copy of what is under something that fades as one is laid back over it, in the most recently rendered
+    /// frame's scene.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn laid_back(&self) -> Vec<f32> {
+        (self.rendered_frame.scene.strips.iter())
+            .map(|strip| strip.opacity)
+            .collect()
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
@@ -5338,6 +5611,7 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        let mut steps = crate::kept::Steps::begin();
 
         if self.platform_window.prepare_frame() {
             self.refresh_whole();
@@ -5395,7 +5669,9 @@ impl Window {
             }
             self.next_frame.scene.put_together_once =
                 self.rendered_frame.scene.was_put_together_again();
+            steps.did("made ready");
             self.draw_roots(cx);
+            steps.did("its elements");
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -5440,17 +5716,22 @@ impl Window {
                 });
         }
 
+        steps.did("text input");
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
+        steps.did("layout and text let go");
         self.next_frame.finish(&mut self.rendered_frame);
+        steps.did("the scene in order, and states");
         self.held
             .end_frame(&mut self.next_frame, &mut self.rendered_frame);
         self.keep_tab_place();
+        steps.did("held states");
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.boxes_are_shown();
         self.scene_animation_interval.set(
             self.rendered_frame
                 .scene
@@ -5461,6 +5742,7 @@ impl Window {
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
         );
+        steps.did("the last frame let go");
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -5498,9 +5780,12 @@ impl Window {
                 .retain(|listener| listener(&event, self, cx));
         }
 
+        steps.did("the focus told");
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.record_entities_accessed(cx);
         self.reset_cursor_style(cx);
+        steps.did("what was read");
+        steps.say("drawing");
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
@@ -5562,7 +5847,11 @@ impl Window {
         let present_start = Instant::now();
         let asked = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
-        self.present_waited.set(asked.elapsed() >= PRESENT_WAITED);
+        self.present_took = asked.elapsed();
+        self.present_waited.set(present_waited(
+            self.present_took,
+            self.display_time.get().map(|display| display.every),
+        ));
         self.presses_took();
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -6004,7 +6293,7 @@ impl Window {
         let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
         for deferred_draw_ix in traversal_order {
             let deferred_draw = &mut deferred_draws[deferred_draw_ix];
-            if painted_to.is_some_and(|painted| painted < deferred_draw.priority) {
+            if painted_to.is_none_or(|painted| painted < deferred_draw.priority) {
                 self.paint_left_behind(Some(deferred_draw.priority), cx);
             }
             painted_to = Some(deferred_draw.priority);
@@ -6912,7 +7201,7 @@ impl Window {
         // It fades as one where the scene can have it so; else, and where none of it shows, each thing in it does.
         let grouped = (opacity > 0. && opacity != 1.)
             && self.invalidator.is_painting()
-            && self.next_frame.scene.takes_groups();
+            && self.next_frame.scene.takes_opacity();
         let result = if grouped {
             self.next_frame
                 .scene
@@ -8591,6 +8880,7 @@ impl Window {
             content_mask,
             behavior,
             paint_scale: self.paint_scale,
+            carried: self.carried.clone(),
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         self.next_frame.hitbox_places.push(HitboxPlace {
@@ -8957,9 +9247,90 @@ impl Window {
             .unwrap_or_else(|| action.name().to_string())
     }
 
+    /// Hears `event` as the platform gives it. What a trackpad scrolls is held for the frame, where the display says when it
+    /// shows one: the elements hear one step for each, to where the fingers were at one moment. All else is
+    /// [dispatched](Self::dispatch_event) at once, what was scrolled before it first.
+    pub fn hear_input(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        match event {
+            PlatformInput::Scroll(event)
+                if self.display_time.get().is_some() && self.held_scroll.holds(&event) =>
+            {
+                self.held_scroll.hears(event);
+                self.scroll_held.set(true);
+                // As input that changes something does, though it does so with the frame.
+                self.input_rate_tracker.borrow_mut().record_input();
+                self.platform_window.schedule_frame();
+                self.invalidator.wake_platform();
+                DispatchEventResult {
+                    propagate: false,
+                    default_prevented: false,
+                }
+            }
+            event => {
+                // A pointer that only shakes under the fingers stops nothing.
+                let stays = matches!(
+                    event,
+                    PlatformInput::MouseMove(_) | PlatformInput::MousePressure(_)
+                );
+                if !stays && self.held_scroll.is_moving() {
+                    let steps = self.held_scroll.rest();
+                    self.scroll_by(steps, cx);
+                }
+                self.dispatch_event(event, cx)
+            }
+        }
+    }
+
+    /// Has the elements hear what was held of a trackpad's scrolling.
+    fn scroll_by(&mut self, steps: Vec<crate::ScrollEvent>, cx: &mut App) {
+        self.scroll_held.set(self.held_scroll.is_moving());
+        for step in steps {
+            self.dispatch_event(PlatformInput::Scroll(step), cx);
+        }
+    }
+
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        match &event {
+            PlatformInput::MouseMove(moved) if self.holds_moves(moved, cx) => {
+                (self.mouse_position, self.modifiers) = (moved.position, moved.modifiers);
+                self.keeping.moved = Some(moved.clone());
+                return DispatchEventResult {
+                    propagate: true,
+                    default_prevented: false,
+                };
+            }
+            // A newer one is all a move that was held has to say.
+            PlatformInput::MouseMove(moved) if moved.pressed_button.is_none() => {
+                self.keeping.moved = None;
+            }
+            PlatformInput::Scroll(_) => {
+                self.keeping.wheeled_at = Some(cx.background_executor().clock_now());
+            }
+            _ => self.hears_held_move(cx),
+        }
+        self.hears(event, cx)
+    }
+
+    /// Whether a move of the pointer waits, as what a box holds goes by under it: heard, all of that would be drawn anew where
+    /// it is, for each frame of the scroll. What it is over is lit all the same, by each frame, and it is heard once that
+    /// rests, or before anything else is.
+    fn holds_moves(&self, moved: &MouseMoveEvent, cx: &App) -> bool {
+        self.slides_by_hand(cx)
+            && moved.pressed_button.is_none()
+            && !cx.has_active_drag()
+            && self.captured_hitbox.is_none()
+            && self.middle_scroll.is_none()
+    }
+
+    pub(crate) fn hears_held_move(&mut self, cx: &mut App) {
+        if let Some(moved) = self.keeping.moved.take() {
+            self.hears(PlatformInput::MouseMove(moved), cx);
+        }
+    }
+
+    fn hears(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         match event {
@@ -8969,6 +9340,12 @@ impl Window {
             | PlatformInput::MouseExited(_)
             | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
             _ => self.settle(cx),
+        }
+        match &event {
+            PlatformInput::MouseDown(down) => self.settle_moving(down.position, cx),
+            PlatformInput::MouseUp(up) => self.settle_moving(up.position, cx),
+            PlatformInput::Touch(touch) => self.settle_moving(touch.position, cx),
+            _ => {}
         }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {
@@ -9056,6 +9433,7 @@ impl Window {
             PlatformInput::Scroll(scroll_wheel) => {
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
+                self.scrolled += scroll_wheel.delta.pixel_delta(px(20.));
                 PlatformInput::Scroll(scroll_wheel)
             }
             PlatformInput::Pinch(pinch) => {
@@ -13279,6 +13657,190 @@ mod tests {
     /// rely on the frame waker firing whenever frame demand arises; a demand
     /// source that skips the waker shows up there as a window that silently
     /// stops repainting until unrelated activity wakes it.
+    /// What moves is drawn for the moment the frame is seen at, all of it for the same, by a display's own beat though its
+    /// ticks come late and what is drawn takes long.
+    #[gpui::test]
+    fn what_moves_is_drawn_for_when_its_frame_is_seen(cx: &mut TestAppContext) {
+        use crate::DisplayTime;
+        use gpui_scheduler::Instant;
+
+        struct Moves(Rc<RefCell<Vec<[Instant; 2]>>>);
+
+        impl Render for Moves {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let first = cx.background_executor().now();
+                std::thread::sleep(Duration::from_millis(2));
+                self.0
+                    .borrow_mut()
+                    .push([first, cx.background_executor().now()]);
+                window.request_animation_frame();
+                crate::div()
+            }
+        }
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let drawn = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let drawn = drawn.clone();
+            |_, _| Moves(drawn)
+        });
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_active_status_change(true);
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        window
+            .update(cx, |_, window, _| {
+                let shown = shown.clone();
+                window.on_shown(move |showed| shown.borrow_mut().push(showed));
+            })
+            .unwrap();
+        let every = Duration::from_millis(12);
+        let started = Instant::now();
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        drawn.borrow_mut().clear();
+        shown.borrow_mut().clear();
+        for frame in 1..=6_u32 {
+            // Each tick comes later than it should, by another amount.
+            let tick = started + every * frame;
+            let late = Duration::from_micros(u64::from(frame * 5 % 7) * 500);
+            std::thread::sleep((tick + late).saturating_duration_since(Instant::now()));
+            platform_window.simulate_frame_request(RequestFrameOptions {
+                shows: Some(DisplayTime {
+                    at: tick + every,
+                    every,
+                }),
+                ..Default::default()
+            });
+        }
+        let drawn = drawn.borrow();
+        assert_eq!(drawn.len(), 6);
+        let shown = shown.borrow();
+        assert_eq!(shown.len(), 6);
+        for ([first, last], showed) in drawn.iter().zip(shown.iter()) {
+            assert_eq!(Some(*first), showed.display.map(|display| display.at));
+            assert!(
+                *first > showed.began,
+                "it is still to be seen as it is drawn"
+            );
+            assert_eq!(first, last, "all of a frame is drawn for one moment");
+            let since = *first - started;
+            assert_eq!(
+                since.as_nanos() % every.as_nanos(),
+                0,
+                "and that is one it shows at"
+            );
+        }
+        assert!(drawn.windows(2).all(|two| two[1][0] >= two[0][0]));
+    }
+
+    /// A trackpad's scroll comes to the elements once a frame, to where its fingers were at one moment before it, and as far
+    /// as it said in all; a press is heard after all of it.
+    #[gpui::test]
+    fn a_trackpad_scrolls_a_step_a_frame(cx: &mut TestAppContext) {
+        use crate::{DisplayTime, ScrollDelta, ScrollEvent};
+        use gpui_scheduler::Instant;
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_active_status_change(true);
+        let every = Duration::from_millis(200);
+        let start = Instant::now();
+        let frame = |platform_window: &mut crate::TestWindow, seen: Instant| {
+            platform_window.simulate_frame_request(RequestFrameOptions {
+                shows: Some(DisplayTime { at: seen, every }),
+                ..Default::default()
+            });
+        };
+        frame(&mut platform_window.clone(), start + every);
+        let scrolled =
+            |cx: &mut TestAppContext| window.update(cx, |_, window, _| window.scrolled.y).unwrap();
+        let mut pad = platform_window.clone();
+        for n in 1..=4_u32 {
+            pad.simulate_input(PlatformInput::Scroll(ScrollEvent {
+                delta: ScrollDelta::Pixels(point(px(0.), px(10.))),
+                felt: Some(start + Duration::from_millis(8) * n),
+                ..ScrollEvent::default()
+            }));
+        }
+        assert_eq!(scrolled(cx), px(0.), "held for the frame");
+        // Seen a frame and 8 ms after the fingers were halfway through the third.
+        window
+            .update(cx, |_, window, cx| {
+                let steps = window.held_scroll.step(start + Duration::from_millis(20));
+                assert_eq!(steps.len(), 1);
+                window.scroll_by(steps, cx);
+            })
+            .unwrap();
+        assert!((scrolled(cx) - px(25.)).abs() < px(0.01));
+        pad.simulate_input(PlatformInput::MouseDown(MouseDownEvent::default()));
+        assert!((scrolled(cx) - px(40.)).abs() < px(0.01), "all of it");
+    }
+
+    /// What hears of the frames handed over is told when the display shows each, in its own time however late its tick came,
+    /// and not of one shown again.
+    #[gpui::test]
+    fn a_window_tells_of_each_frame_and_when_it_shows(cx: &mut TestAppContext) {
+        use crate::DisplayTime;
+        use gpui_scheduler::Instant;
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_active_status_change(true);
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        window
+            .update(cx, |_, window, _| {
+                let heard = heard.clone();
+                window.on_shown(move |showed| heard.borrow_mut().push(showed));
+            })
+            .unwrap();
+        let every = Duration::from_millis(100);
+        let shows = DisplayTime {
+            at: Instant::now() - Duration::from_millis(40),
+            every,
+        };
+        let asked = RequestFrameOptions {
+            shows: Some(shows),
+            require_presentation: true,
+            ..Default::default()
+        };
+        platform_window.simulate_frame_request(asked);
+        assert!(heard.borrow().is_empty(), "nothing is new in it");
+        window
+            .update(cx, |_, window, _| window.refresh_whole())
+            .unwrap();
+        platform_window.simulate_frame_request(asked);
+        let heard = heard.borrow();
+        let [showed] = heard.as_slice() else {
+            panic!("one frame was drawn, not {}", heard.len());
+        };
+        let display = showed.display.expect("the platform said when");
+        assert!(showed.drawn && display.every == every);
+        assert!(display.at > showed.began, "it is still to show");
+        let since = display.at - shows.at;
+        assert_eq!(
+            since.as_nanos() % every.as_nanos(),
+            0,
+            "in the display's time"
+        );
+        assert_eq!(
+            window
+                .update(cx, |_, window, _| window.frames_presented())
+                .unwrap(),
+            showed.frame
+        );
+    }
+
+    #[test]
+    fn a_wait_for_the_display_is_told_by_how_long_it_shows_a_frame() {
+        let us = Duration::from_micros;
+        let waited = |took, every| super::present_waited(us(took), every);
+        assert!(!waited(3_000, None) && waited(4_000, None));
+        assert!(!waited(3_000, Some(us(16_667))) && waited(4_000, Some(us(16_667))));
+        assert!(!waited(2_000, Some(us(8_333))) && waited(3_000, Some(us(8_333))));
+    }
+
     #[gpui::test]
     fn a_display_that_has_all_it_can_show_is_not_waited_for_again(cx: &mut TestAppContext) {
         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;

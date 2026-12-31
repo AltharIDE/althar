@@ -7,17 +7,20 @@ use althar_kit::time::local_zone;
 use althar_record::Writing;
 use althar_record::json::Json as Kept;
 use althar_rt_read::automations::is_schedule;
-use althar_rt_store::items::At;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::{ActError, Lane, ReadError};
-use althar_rt_workflow::automations::{self, By, Definition, Seen};
+use althar_rt_workflow::automations::{self, Asked as Ask, By, Definition, Seen};
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call};
 use serde_json::{Value, json};
 
+use super::acting::line;
 use super::planner::{Planner, Planning, text};
 use super::settings::kept;
+use super::words::persons_words;
+use crate::moving::quoted;
 use crate::picks::{Asked, Pick};
 
 const DAY_NAMES: [&str; 7] = [
@@ -229,7 +232,9 @@ impl Planner {
             };
             write(writing, by, &at)
         });
-        written.await.map_err(|error| told(self, error))
+        let done = written.await.map_err(|error| told(self, error))?;
+        self.automations.changed();
+        Ok(done)
     }
 }
 
@@ -405,10 +410,50 @@ pub(super) async fn resume(planning: Planning, call: Call) -> Result<Answer, Fai
         return Ok(waits(&name, "turns it on"));
     }
     let asked = planner.does(&call.access, move |writing, _, at| {
-        automations::ask_to_resume(writing, at, &now.id)
+        automations::ask(writing, at, &now.id, Ask::Resume)
     });
     asked.await?;
     Ok(Answer::Text(format!(
         "Asked the person to resume “{name}” on a card: it runs again once they do. Say so in a sentence."
+    )))
+}
+
+/// `run_automation_now`: at once where the person's message started this turn, their words to do it (ADR-086), and it is on;
+/// otherwise a card asks them. One they haven't approved as it is waits for them on its own card.
+pub(super) async fn run(planning: Planning, call: Call) -> Result<Answer, Failure> {
+    let planner = planning.get()?;
+    let given = call.input.unwrap_or_default();
+    let now = planner.found(&call.access, &given).await?;
+    let name = now.name;
+    if !now.approved {
+        return Ok(waits(&name, "runs it"));
+    }
+    let of = call.access.clone();
+    let said = planner.read(move |connection| persons_words(connection, &of));
+    let Some(said) = said.await?.filter(|_| now.state == "on") else {
+        let asked = planner.does(&call.access, move |writing, _, at| {
+            automations::ask(writing, at, &now.id, Ask::Run)
+        });
+        asked.await?;
+        return Ok(Answer::Text(format!(
+            "Asked the person to run “{name}” now on a card: it starts once they do. Say so in a sentence."
+        )));
+    };
+    let running = Box::pin(
+        planner
+            .automations
+            .run_now(&now.id, None, Some(now.revision)),
+    );
+    running.await.map_err(|error| told(&planner, error))?;
+    let started = line(format!(
+        "Started a run of “{name}”, as you asked: {}",
+        quoted(&said)
+    ));
+    let says = planner.does(&call.access, move |writing, _, at| {
+        add_item(writing, at, &started).map(drop)
+    });
+    says.await?;
+    Ok(Answer::Text(format!(
+        "Started a run of “{name}” now. A line in your thread says so; say it in a sentence."
     )))
 }

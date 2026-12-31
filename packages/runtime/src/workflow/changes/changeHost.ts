@@ -49,7 +49,7 @@ import type { Conflict, FailedChecks } from '../conflicts/conflicts'
 import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
-import { type Memory, forHost } from '../../connections/codeHosts/credit'
+import { type Memory, forHost, forHostAnew } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import {
   CantMerge,
@@ -105,6 +105,7 @@ import {
   sameDescription,
   signed,
   titleWords,
+  framedOf,
   withDescribed,
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
@@ -205,7 +206,7 @@ export interface ChangeHostDependencies {
     depth?: number,
   ) => Effect.Effect<string | null, unknown, Store>
   readonly bases: Bases
-  readonly fetchFirst: (link: LinkRow, how: HowLooked) => Effect.Effect<void, never, Store>
+  readonly listen: (asked: LinkRow, how: HowLooked) => Effect.Effect<boolean, unknown, Store>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly releaseHolds: (taskId: string, why: 'left', only: ReadonlyArray<string>) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
@@ -1093,11 +1094,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         yield* Effect.sleep(LANDING_EVERY)
         const [now] = (yield* linksOf(taskId)).filter((candidate) => candidate.id === linkId)
         if (now === undefined || (yield* decodeSnapshot(now.snapshot)).state !== 'open') return
-        const how = { force: false, fresh: false, began }
-        yield* dependencies.fetchFirst(now, how)
-        yield* locked(taskId)(dependencies.poll(now, how)).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)),
-        )
+        yield* dependencies
+          .listen(now, { force: false, fresh: false, began })
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)))
       }
     }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)))
 
@@ -2065,7 +2064,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         request: { number: snapshot.number, threadId: input.threadId },
         retryable: false,
         // Posted as the person's account, so it says who wrote it.
-        perform: host.reply(repository, snapshot.number, { body: signed(input.body, input.by), threadId: input.threadId }),
+        perform: host.reply(repository, snapshot.number, {
+          body: signed(forHost(input.body, agentNames), input.by),
+          threadId: input.threadId,
+        }),
         encode: (answer) => answer,
         decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(Comment)(kept)),
       })
@@ -2215,7 +2217,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (asked.body !== undefined) {
         const where = yield* worktreeOf(taskId, snapshot.url)
         const template = where === undefined ? null : ((yield* conventionsAt(where.path, 'HEAD')).template?.text ?? null)
-        const described = describedAs(forHost(asked.body, agentNames), template)
+        const described = describedAs(forHostAnew(framedOf(now.body).described, asked.body, agentNames), template)
         if (described === '') return yield* new ToolRefused({ message: 'Say what the description should say.' })
         body = withDescribed(now.body, described)
       }

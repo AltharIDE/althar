@@ -12,6 +12,8 @@ import { conflicts } from './conflicts'
 import { connections } from './connections'
 import { coordinatorsLeads } from './coordinatorsLeads'
 import { coordinatorsMoves } from './coordinatorsMoves'
+import { automationEvents } from './automationEvents'
+import { automationRuns } from './automationRuns'
 import { automations } from './automations'
 import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
@@ -96,4 +98,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...coordinatorsMoves,
   ...coordinatorsSettings,
   ...automations,
+  ...automationEvents,
+  ...automationRuns,
 ]

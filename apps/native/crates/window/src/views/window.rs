@@ -85,6 +85,7 @@ use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::conversation::live_thread::Composing;
 use crate::shared::dictation::dictation;
 use crate::shared::dictation::view::DictationOver;
+use crate::shared::window::evenness;
 use crate::shared::window::pending_view::{page_pending, thread_pending, workspace_pending};
 use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::device;
@@ -924,13 +925,13 @@ impl WindowView {
             Going::WorkspacesProblem(why) => self.set_workspaces(true, Some(why), cx),
             Going::Load => {
                 if let Some(end) = self.bar_end() {
-                    end.read(cx).open_load();
+                    end.update(cx, |end, cx| end.open_load(cx));
                 }
             }
             Going::PlaceDictation => self.place_dictation(cx),
             Going::Usage => {
                 if let Some(end) = self.bar_end() {
-                    end.read(cx).open_usage();
+                    end.update(cx, |end, cx| end.open_usage(cx));
                 }
             }
             Going::Report(about) => self.report(about, cx),
@@ -2151,8 +2152,8 @@ impl WindowView {
             && !modifiers.alt
             && self.starting().is_none()
         {
-            if let Some(end) = self.bar_end() {
-                end.read(cx).close_quick();
+            if let Some(end) = self.bar_end().cloned() {
+                end.update(cx, |end, cx| end.close_quick(cx));
             }
             self.going(Going::OpenSettings(None), cx);
             return true;
@@ -2164,8 +2165,8 @@ impl WindowView {
             && let Some(end) = self.bar_end().cloned()
         {
             match keystroke.key.as_str() {
-                "," => end.read(cx).toggle_quick(),
-                "u" => end.read(cx).toggle_usage(),
+                "," => end.update(cx, |end, cx| end.toggle_quick(cx)),
+                "u" => end.update(cx, |end, cx| end.toggle_usage(cx)),
                 _ => return self.bar_key(keystroke, cx),
             }
             return true;
@@ -2261,6 +2262,10 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
         loops::drawn_by(window);
+        evenness::looks_at(
+            window.window_handle().window_id().as_u64(),
+            self.navigator.shown().map(|_| self.navigator.asked()),
+        );
         #[cfg(feature = "test-hooks")]
         if !self.broke {
             super::breaking::window();

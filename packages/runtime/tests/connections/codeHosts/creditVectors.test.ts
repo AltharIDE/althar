@@ -2,7 +2,7 @@ import { GitFailed } from '../../../src/kit/errors/errors'
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from 'vitest'
 
-import { ALTHAR, creditedMessage, setAnew, withoutAgentCredit } from '../../../src/connections/codeHosts/credit'
+import { ALTHAR, creditedMessage, forHostAnew, setAnew, withoutAgentCredit } from '../../../src/connections/codeHosts/credit'
 import { pushDetailOf, pushFailureOf } from '../../../src/store/words/pushFailure'
 
 /*
@@ -136,9 +136,22 @@ const ANEW = [
   { read: `Theirs.\n\n${MADE}`, body: 'Theirs.' },
 ]
 
+const FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+const SIGNED_ANEW = [
+  { read: '', body: `New.\n\n${CLAUDE}` },
+  { read: `Old.\n\n${FOOTER}\n\nMore.`, body: `New.\n\n${FOOTER}\n\nMore still.\n\n${CLAUDE}` },
+  { read: `Old.\r\n\r\n${FOOTER}  `, body: `New.\n\n${FOOTER}` },
+  { read: `Old.\n\n${CLAUDE}`, body: `New.\n\n${FOOTER}\n\n${CLAUDE}` },
+  { read: 'Old.', body: CLAUDE },
+]
+
 describe('a description set anew', () => {
   it('goes without what looks like a credential in what is set, and with what stood around it as it was', () => {
     says('setAnew', ANEW, ({ read, body }) => setAnew(read, body))
+  })
+
+  it('goes without the credit of the agent that sets it, and with what was read of another’s', () => {
+    says('forHostAnew', [...ANEW, ...SIGNED_ANEW], ({ read, body }) => forHostAnew(read, body, AGENTS))
   })
 })
 

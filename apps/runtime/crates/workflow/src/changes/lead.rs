@@ -382,6 +382,10 @@ impl Look<'_> {
             );
         }
         let logs = self.failed_logs(sha).await;
+        // Stopped by the person as its logs were read, they are theirs: neither told, nor handed over.
+        if self.fixing().await?.is_some_and(|fixing| fixing.stopped) {
+            return Ok(true);
+        }
         let (link, of) = (self.link.id.clone(), sha.to_owned());
         let reran = self
             .read(move |connection| ran_again(connection, &link, &of))

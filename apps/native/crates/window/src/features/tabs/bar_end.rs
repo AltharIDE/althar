@@ -30,7 +30,7 @@ use crate::shared::computers::places::PlacesModel;
 use crate::shared::computers::polled::Polled;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::state::Saved;
-use crate::views::live::{Live, scope};
+use crate::views::live::{Live, Redraws, scope};
 use crate::views::{Goes, Going};
 
 pub struct BarEnd {
@@ -45,6 +45,8 @@ pub struct BarEnd {
     status: Option<Watch<Status>>,
     /// The workspace's workers, read while the workspaces' menu is open, so Manage workers… is there where it has some.
     workers: Polled<WorkspaceWorkers>,
+    /// Has it drawn again now, as something hanging from it opens or shuts.
+    redraws: Redraws,
     signs_in: OnSignIn,
     /// The person's Althar account, in this computer's own window.
     signed_out: Option<Rc<SignedOut>>,
@@ -66,6 +68,12 @@ impl BarEnd {
         let workspace = live.read(cx).workspace().clone();
         let (scope, _telling) = scope(&workspace, cx);
         let told = scope.clone();
+        // What hangs open from the bar is the bar's end's alone to draw: opened or shut, the rest of the window stands.
+        let alone = scope.clone().apart();
+        let me = cx.weak_entity();
+        let redraws: Redraws = Rc::new(move |cx| {
+            let _ = me.update(cx, |_, cx| cx.notify());
+        });
         let signing = goes.clone();
         let signed_out =
             (workspace.id == HERE).then(|| Rc::new(SignedOut::new(workspace.clone(), &scope)));
@@ -97,13 +105,15 @@ impl BarEnd {
             }),
             quick: QuickSettings {
                 left: Default::default(),
-                open: State::new(false, &scope),
+                open: State::new(false, &alone),
+                redraws: redraws.clone(),
                 preferences: PreferencesModel::new(preferences, &scope),
                 choices: Rc::new(Choices::new(workspace.clone(), &scope)),
-                places: Rc::new(PlacesModel::new(workspace.clone(), &scope)),
+                places: Rc::new(PlacesModel::new(workspace.clone(), &alone)),
                 host,
                 goes,
             },
+            redraws,
             signs_in: Rc::new(move |agent, account, _, cx| {
                 signing.tell(
                     Going::SignIn {
@@ -176,28 +186,33 @@ impl BarEnd {
     }
 
     /// The plans' peek, opened, or closed where it is open.
-    pub fn toggle_usage(&self) {
+    pub fn toggle_usage(&self, cx: &mut Context<BarEnd>) {
         let now = althar_words::clock::now();
         self.plan.set_open(!self.plan.open(now), now);
+        cx.notify();
     }
 
-    pub fn open_usage(&self) {
+    pub fn open_usage(&self, cx: &mut Context<BarEnd>) {
         self.plan.set_open(true, althar_words::clock::now());
+        cx.notify();
     }
 
     /// The load meter's peek, opened from what else says how this computer's agents stand.
-    pub fn open_load(&self) {
+    pub fn open_load(&self, cx: &mut Context<BarEnd>) {
         self.load.open.update(|open| *open = true);
+        cx.notify();
     }
 
     /// The quick settings, opened, or closed where they are open.
-    pub fn toggle_quick(&self) {
+    pub fn toggle_quick(&self, cx: &mut Context<BarEnd>) {
         self.quick.left.set(false);
         self.quick.open.update(|open| *open = !*open);
+        cx.notify();
     }
 
-    pub fn close_quick(&self) {
+    pub fn close_quick(&self, cx: &mut Context<BarEnd>) {
         self.quick.open.update_if(std::mem::take);
+        cx.notify();
     }
 
     /// The workspaces' menu opened, or closed: its workers are read while it is open.
@@ -233,6 +248,7 @@ impl BarEnd {
             &self.workspace,
             &self.quick.goes,
             now,
+            &self.redraws,
         );
         // What was read stays kept for when there is one again.
         parts.extend(
@@ -240,7 +256,10 @@ impl BarEnd {
                 .filter(|_| projects)
                 .map(IntoElement::into_any_element),
         );
-        parts.extend(plan_bar(&self.plan, now, &self.signs_in).map(IntoElement::into_any_element));
+        parts.extend(
+            plan_bar(&self.plan, now, &self.signs_in, &self.redraws)
+                .map(IntoElement::into_any_element),
+        );
         // Heard with the update's changes, which the window's updates listen for.
         let offline = !self.quick.host.online();
         parts.extend(offline.then(|| Offline::new("offline").into_any_element()));

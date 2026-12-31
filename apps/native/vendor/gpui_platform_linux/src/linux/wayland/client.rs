@@ -428,6 +428,8 @@ pub(crate) struct WaylandClientState {
     axis_source: AxisSource,
     pub mouse_location: Option<Point<Pixels>>,
     continuous_scroll_delta: Option<Point<Pixels>>,
+    /// When what is scrolled was felt, by the compositor's clock, in ms.
+    continuous_scroll_time: u32,
     discrete_scroll_delta: Option<Point<f32>>,
     vertical_modifier: f32,
     horizontal_modifier: f32,
@@ -1142,6 +1144,7 @@ impl WaylandConnection {
             axis_source: AxisSource::Wheel,
             mouse_location: None,
             continuous_scroll_delta: None,
+            continuous_scroll_time: 0,
             discrete_scroll_delta: None,
             vertical_modifier: -1.0,
             horizontal_modifier: -1.0,
@@ -2709,13 +2712,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state.axis_source = axis_source;
             }
             wl_pointer::Event::Axis {
+                time,
                 axis: WEnum::Value(axis),
                 value,
-                ..
             } => {
                 if state.axis_source == AxisSource::Wheel {
                     return;
                 }
+                state.continuous_scroll_time = time;
                 let axis = if state.modifiers.shift {
                     wl_pointer::Axis::HorizontalScroll
                 } else {
@@ -2802,6 +2806,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     let continuous = state.continuous_scroll_delta.take();
                     let discrete = state.discrete_scroll_delta.take();
                     if let Some(continuous) = continuous {
+                        let felt = felt_at(state.continuous_scroll_time);
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::Scroll(ScrollEvent {
                                 position: state.mouse_location.unwrap(),
@@ -2809,6 +2814,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 modifiers: state.modifiers,
                                 touch_phase: TouchPhase::Moved,
                                 source: ScrollSource::Pointer,
+                                felt,
                             });
                             drop(state);
                             window.handle_input(input);
@@ -2822,6 +2828,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             modifiers: state.modifiers,
                             touch_phase: TouchPhase::Moved,
                             source: ScrollSource::Pointer,
+                            felt: None,
                         });
                         drop(state);
                         window.handle_input(input);
@@ -3629,4 +3636,21 @@ mod tests {
             &[(10, 20, 1, 18)]
         );
     }
+}
+
+/// When an event of the compositor's was felt: it says so in ms of a clock it doesn't name, which is the system's own that
+/// never goes back in every one that is used, and nothing is said of one that isn't a moment ago by it.
+fn felt_at(ms: u32) -> Option<Instant> {
+    let mut clock = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: it writes the time it is asked for where it is told to, and nothing else.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut clock) } != 0 {
+        return None;
+    }
+    let now = Instant::now();
+    let now_ms = (clock.tv_sec as u64 * 1_000 + clock.tv_nsec as u64 / 1_000_000) as u32;
+    let ago = now_ms.wrapping_sub(ms);
+    (ago < 500).then(|| now - Duration::from_millis(u64::from(ago)))
 }

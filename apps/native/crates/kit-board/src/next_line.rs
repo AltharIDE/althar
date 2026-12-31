@@ -2708,4 +2708,89 @@ mod tests {
         click(at, cx);
         assert_eq!(rig.moves.borrow().last(), Some(&("c".to_string(), 1)));
     }
+
+    /// A lane as narrow as a small window's, whose rows change as they are pointed at, scrolled and pointed at any way: each
+    /// frame is one that can be drawn.
+    #[test]
+    fn a_narrow_lane_is_scrolled_and_pointed_at_any_way() {
+        use crate::next_row::{NextRow, NextRowProps};
+        use gpui_kit::{ElementId, ScrollDelta, ScrollEvent};
+        for seed in 1..=2u64 {
+            let mut turn = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut any = move |below: u64| {
+                turn ^= turn << 13;
+                turn ^= turn >> 7;
+                turn ^= turn << 17;
+                turn % below
+            };
+            let scroller = ScrollHandle::new();
+            let mut app = app();
+            let given = scroller.clone();
+            let cx = open(&mut app, move |_, _| {
+                let given = given.clone();
+                let lane = althar_kit::css::kept("lane", (), move |_, _| {
+                    let rows = (0..60).map(|at| row(&format!("r{at}"))).collect();
+                    let line = NextLine::new(
+                        "line",
+                        NextLineProps { rows, split: None },
+                        |id, place, _, _| {
+                            let props = NextRowProps {
+                                place: place as u32,
+                                task: "".into(),
+                                kind: None,
+                                continues: None,
+                                title: format!("Plan the next change, part {id}").into(),
+                                wait: althar_kit::foundations::vocabulary::Wait::You,
+                                reason: "Held".into(),
+                                current: false,
+                            };
+                            let id = SharedString::from(id.to_string());
+                            let named = ElementId::from(SharedString::from(format!("next-{id}")));
+                            althar_kit::css::kept(named, (), move |_, _| {
+                                NextRow::new(ElementId::from(id.clone()), props.clone())
+                                    .on_open(|_, _| {})
+                                    .on_start(|_, _| {})
+                                    .start_words("Start it now, before the others are done")
+                            })
+                            .into_any_element()
+                        },
+                    )
+                    .on_move(|_, _, _| None)
+                    .scroller(given.clone());
+                    div()
+                        .id("lane")
+                        .h(px(300.))
+                        .w(px(160.))
+                        .overflow_y_scroll()
+                        .track_scroll(&given)
+                        .slides()
+                        .child(line)
+                });
+                lane.into_any_element()
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            let mut at = point(px(80.), px(150.));
+            for _ in 0..100 {
+                if any(3) == 0 {
+                    at = point(px(20. + any(130) as f32), px(any(300) as f32));
+                    cx.simulate_mouse_move(at, None, PLAIN);
+                }
+                for _ in 0..any(4) {
+                    let by = any(400) as f32 / 4. - if seed % 2 == 0 { 40. } else { 60. };
+                    cx.simulate_event(ScrollEvent {
+                        position: at,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                        ..Default::default()
+                    });
+                }
+                let rests = if any(12) == 0 { 60 + any(60) } else { any(24) };
+                cx.executor().advance_clock(Duration::from_millis(rests));
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+                cx.run_until_parked();
+            }
+        }
+    }
 }

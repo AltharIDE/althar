@@ -1,12 +1,15 @@
 //! Automations: work that starts by itself on a schedule or an event, on this computer (packages/runtime/src/workflow/tasks/
 //! automations.ts; docs/plans/automations.md). Here is what each is and where it stands: made, changed, turned on, paused and
 //! deleted, with its cards in the coordinator's thread. One an agent makes, or changes to reach further, waits for the person
-//! to turn it on. Nothing here starts a run yet.
+//! to turn it on. `running` starts one as its time comes, as what it listens for happens (`events`), or as
+//! the person says.
 
 mod approval;
 mod cards;
 mod definition;
+mod events;
 mod making;
+pub mod running;
 mod standing;
 
 use althar_domain::AggregateType;
@@ -18,9 +21,7 @@ use althar_rt_store::{ActError, ReadError};
 pub use approval::is_approved;
 pub use definition::Definition;
 pub use making::{Changed, Seen, change, change_for, make, propose, undo};
-pub use standing::{
-    ask_to_resume, find, pause, remove, set_all_paused, set_posts_reviews, turn_on,
-};
+pub use standing::{Asked, ask, find, pause, remove, set_all_paused, set_posts_reviews, turn_on};
 
 /// Who makes or moves one, and in which of a thread's items it shows.
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +36,12 @@ fn refused(words: impl Into<String>) -> ActError {
         by: "AutomationRefused",
         words: words.into(),
     })
+}
+
+/// One's definition, or why there is none.
+fn defined(row: &Automation) -> Result<Definition, ActError> {
+    Definition::of(&row.defined()?)
+        .ok_or_else(|| refused(format!("“{}” can't be read; make it again.", row.name)))
 }
 
 /// Said where the person hasn't said yes to what one is now, and a card that shows only its name and when it runs would ask.

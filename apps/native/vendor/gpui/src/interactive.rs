@@ -535,6 +535,10 @@ pub struct ScrollEvent {
 
     /// The kind of input that produced this scroll.
     pub source: ScrollSource,
+
+    /// When the device felt it, where the platform says: a trackpad's is then moved with the display, a step a frame to where
+    /// its fingers were at one moment (`Window::hear_input`).
+    pub felt: Option<gpui_scheduler::Instant>,
 }
 
 /// The former name of [`ScrollEvent`].
@@ -789,7 +793,13 @@ impl ExternalDragPayload {
                 _ => {}
             }
         }
-        let marks = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " ")];
+        let marks = [
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&quot;", "\""),
+            ("&#39;", "'"),
+            ("&nbsp;", " "),
+        ];
         for (written, mark) in marks {
             words = words.replace(written, mark);
         }

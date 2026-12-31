@@ -205,8 +205,8 @@ impl Listening {
         }
     }
 
-    /// What it goes into, fetched before the task is held.
-    async fn fetches_first(&self, (link_id, task_id): (&str, &str), how: How) {
+    /// What it goes into, fetched with the task let go, as it is known now.
+    pub(super) async fn fetches_first(&self, (link_id, task_id): (&str, &str), how: How) {
         let links = self.listened_of(task_id).await.unwrap_or_default();
         if let Some(link) = links.iter().find(|link| link.id == link_id) {
             self.fetch_first(link, how).await;
@@ -214,8 +214,12 @@ impl Listening {
     }
 
     /// An open pull request merged here with its target as last fetched, or fetched where that was a while ago, without asking
-    /// its host how it stands; whether it is to be asked now.
-    async fn sweep_one(&self, (link_id, task_id): (&str, &str), how: How) -> Result<bool, Failed> {
+    /// its host how it stands; whether it is to be asked now, where the sweep finds it.
+    pub(super) async fn merged_here(
+        &self,
+        (link_id, task_id): (&str, &str),
+        how: How,
+    ) -> Result<bool, Failed> {
         // Read once it has the task's lock: a look that held it meanwhile may have heard more of it.
         let links = self.listened_of(task_id).await?;
         let Some(link) = links.iter().find(|link| link.id == link_id) else {
@@ -264,7 +268,7 @@ impl Inner {
             .unwrap_or_default()
         {
             listening.fetches_first((&link, &task), how).await;
-            let looking = Box::pin(listening.sweep_one((&link, &task), how));
+            let looking = Box::pin(listening.merged_here((&link, &task), how));
             let looked = contained(listening.locks.with_lock(&task, looking)).await;
             match looked {
                 Some(Ok(true)) => {

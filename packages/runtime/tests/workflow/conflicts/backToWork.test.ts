@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect } from 'effect'
+import { Deferred, Duration, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -15,7 +15,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, hosted, notices, until } from '../../support/support'
+import { callTool, hosted, notices, tick, until } from '../../support/support'
 import {
   asked,
   cards,
@@ -636,6 +636,61 @@ describe('a task the person stopped', () => {
       assert.deepStrictEqual(yield* rounds(taskId), [])
       assert.deepStrictEqual((yield* given(threadId)).slice(before), [])
       assert.strictEqual((yield* cardOf(projectId))?.phase, 'stopped')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('stays stopped though the look that heard its checks fail was under way, about to tell its lead', () => {
+    const { working, bare } = hosted()
+    let broken = false
+    let read = false
+    const gate = Effect.runSync(Deferred.make<void>())
+    const github = hostOf(bare, () => (broken ? FAILED : PASSED), undefined, {
+      // Its host says it conflicts too, which it doesn't: what it goes into is fetched to know, and held there.
+      says: () => (broken ? true : undefined),
+      waitsFor: (method) => {
+        if (method === 'checkLog') read = true
+        return method === 'pushTarget' && read ? Deferred.await(gate) : Effect.void
+      },
+    })
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
+      broken = true
+      yield* until(
+        Effect.sync(() => (read ? github.calls.slice(github.calls.lastIndexOf('checkLog')) : [])),
+        (calls) => calls.includes('pushTarget'),
+      )
+      // Heard as its lead's, and not yet told it.
+      yield* stopped(taskId, threadId)
+      assert.isFalse((yield* given(threadId)).some((body) => body.startsWith('Checks failed')))
+      const before = (yield* given(threadId)).length
+      yield* Deferred.succeed(gate, undefined)
+      yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
+      // That look over, and a whole one since.
+      yield* tick('Changes.listen')
+      yield* tick('Changes.listen')
+      assert.deepStrictEqual((yield* given(threadId)).slice(before), [])
+      assert.isTrue(Option.isNone(yield* (yield* Sessions).running(threadId)))
+      assert.strictEqual((yield* cardOf(projectId))?.phase, 'stopped')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('stays stopped through the checks of what it opened with, though none were seen before the person stopped it', () => {
+    const { working, bare } = hosted()
+    const gate = Effect.runSync(Deferred.make<void>())
+    const github = hostOf(bare, () => FAILED, undefined, {
+      waitsFor: (method) => (method === 'change' ? Deferred.await(gate) : Effect.void),
+    })
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix]')
+      yield* stopped(taskId, threadId)
+      const before = (yield* given(threadId)).length
+      yield* Deferred.succeed(gate, undefined)
+      yield* until(cardOf(projectId).pipe(Effect.map((one) => [one])), ([one]) => one?.change?.checks?.outcome === 'failed')
+      // That look over, and a whole one since.
+      yield* tick('Changes.listen')
+      yield* tick('Changes.listen')
+      assert.deepStrictEqual((yield* given(threadId)).slice(before), [])
+      assert.deepStrictEqual(github.reruns, [])
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 })

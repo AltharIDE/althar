@@ -908,7 +908,11 @@ impl MacWindowState {
             return;
         }
         match &mut self.frame_source {
-            FrameSource::View(frames) => frames.resume(),
+            FrameSource::View(frames) => {
+                let frames = frames.clone();
+                self.ask_for_the_displays_rate();
+                frames.resume();
+            }
             FrameSource::DisplayLink(frame_source) => {
                 if let Some(existing) = frame_source.as_mut() {
                     existing.stop();
@@ -924,6 +928,15 @@ impl MacWindowState {
                     .start(display_id)
                     .log_err();
             }
+        }
+    }
+
+    /// Has the window's frames come at the rate its display can show them at.
+    fn ask_for_the_displays_rate(&self) {
+        if let FrameSource::View(frames) = &self.frame_source
+            && let Some(screen) = self.native_window().screen()
+        {
+            frames.shows_up_to(screen.maximumFramesPerSecond() as f32);
         }
     }
 
@@ -2311,6 +2324,25 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().toggle_tab_bar_callback = Some(callback);
     }
 
+    fn watch_shown(&self, watched: bool) {
+        self.0.lock().renderer.watch_shown(watched);
+    }
+
+    fn take_shown(&self) -> Vec<gpui::Shown> {
+        let shown = self.0.lock().renderer.take_shown();
+        shown
+            .into_iter()
+            .map(|frame| gpui::Shown {
+                done: frame
+                    .done
+                    .and_then(gpui_platform_apple::display_link::instant_of),
+                shown: frame
+                    .shown
+                    .and_then(gpui_platform_apple::display_link::instant_of),
+            })
+            .collect()
+    }
+
     fn draw(&self, scene: &gpui::Scene) {
         if let Some(view_link) = &self.2 {
             view_link.did_present();
@@ -3658,6 +3690,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
     if matches!(lock.frame_source, FrameSource::DisplayLink(_)) {
         lock.start_display_link();
     }
+    lock.ask_for_the_displays_rate();
     drop(lock);
     update_window_scale_factor(&window_state);
     report_display_change(&window_state);
@@ -3952,6 +3985,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
+        shows: frames.shows(),
         ..Default::default()
     });
     window_state.lock().request_frame_callback = Some(callback);
@@ -3981,6 +4015,7 @@ fn draw_after_input(this: &AnyObject) {
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::LocalSchedule,
+        shows: view_link.shows(),
         ..Default::default()
     });
     window_state.lock().request_frame_callback = Some(callback);
