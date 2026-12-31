@@ -368,6 +368,10 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
         return act('key Return')
       }),
     )
+    // Each is there no more for the next: last, and one of those that are done with by a press.
+    await hand.go(`#/projects/${project}?room=board`)
+    await rest()
+    await swept('a card moving to another lane', [press(/^Done$/)])
   }
 
   // The other screens a person scrolls: what a frame costs there is what to read of them.
