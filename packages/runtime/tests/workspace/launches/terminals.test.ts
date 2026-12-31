@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { basename } from 'node:path'
 
 import { until } from '@althar/testing/effect'
@@ -305,6 +306,22 @@ describe('terminals', () => {
       assert.isTrue(ptys[0]?.killed)
     })
   })
+})
+
+describe('node-pty closing a shell on Windows (patches/node-pty@1.1.0.patch)', () => {
+  // Its kill() closes the console, then asks a helper what ran in it, and kills what it hears. A helper that can't say,
+  // ended or too late, once left the shell's own pid to kill five seconds on: free by then, and maybe another process's.
+  // Here the helper can't say: on Windows it can't attach to a pid that has no console, and elsewhere it can't even load.
+  it.live('kills nothing by a pid when its helper has no list to give', () =>
+    Effect.gen(function* () {
+      const { WindowsPtyAgent } = createRequire(import.meta.url)('node-pty/lib/windowsPtyAgent') as {
+        readonly WindowsPtyAgent: { readonly prototype: { _getConsoleProcessList(this: { _innerPid: number }): Promise<Array<number>> } }
+      }
+      const gone = 0x3ffffffc
+      const listed = yield* Effect.promise(() => WindowsPtyAgent.prototype._getConsoleProcessList.call({ _innerPid: gone }))
+      assert.deepStrictEqual(listed, [])
+    }),
+  )
 })
 
 describe('terminals that aren’t there, or have ended', () => {
