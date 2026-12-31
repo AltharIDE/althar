@@ -50,7 +50,8 @@ describe('What a lead is told of a conflict', () => {
   })
 
   it('asks it to fix what the merge broke', () => {
-    for (const [where, place] of Object.entries(PLACES)) vector(`fix ${where}`, { place: place.change, failed: LOGS }, fixNoteFor(place, LOGS))
+    for (const [where, place] of Object.entries(PLACES))
+      vector(`fix ${where}`, { place: place.change, failed: LOGS }, fixNoteFor(place, LOGS))
   })
 
   it('says where it conflicts', () => {
