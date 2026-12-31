@@ -625,7 +625,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     })
   /** The commit each change's branch was last seen pushed at. */
   const pushedAt = new Map<number, string>()
-  /** Puts each open change where its branch was pushed since the last call. */
+  /** Puts each open change where its branch was pushed since the last call, with no checks on it yet, as on a real host. */
   const seePushes = () => {
     const { branchAt, pushUrl } = options
     if (branchAt === undefined || pushUrl === undefined) return
@@ -636,6 +636,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       if (change.state !== 'open' || !its || path === undefined || path === '') continue
       const head = branchAt(pushUrl(path.split('/')), change.source)
       if (head === null) continue
+      const was = pushedAt.get(number)
+      if (was !== undefined && was !== head) checks.delete(number)
       pushedAt.set(number, head)
       changes[index] = { ...change, headSha: head }
     }
@@ -1598,6 +1600,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       return review
     },
     setChecks: (number, list) => {
+      seePushes()
       update(number, { headSha: `head-${number}` })
       checks.set(
         number,
@@ -1652,6 +1655,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     },
     branchHeadOf: (branch, path) => historyOf(repositoryAt(path).id, branch).at(-1) ?? `${branch}-0`,
     pushTo: (number, pushed) => {
+      seePushes()
       const head = pushed ?? `${changeNumbered(number).headSha ?? 'head'}+push-${(writes += 1)}`
       update(number, { headSha: head })
       return head
