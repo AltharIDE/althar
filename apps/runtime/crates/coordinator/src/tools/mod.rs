@@ -213,6 +213,7 @@ fn steering<A>(planning: &Planning) -> Handlers<A> {
     let [accepts, pushes] = std::array::from_fn(|_| planning.clone());
     let [waits, answers, fronts, anyway, unfollows, attaches] =
         std::array::from_fn(|_| planning.clone());
+    let [skips, after_merge] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("stop_task", move |call| {
             acting::stop_task(stops.clone(), call)
@@ -237,6 +238,12 @@ fn steering<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("answer_stuck_step", move |call| {
             buttons::answer_stuck_step(answers.clone(), call)
+        })
+        .with("skip_review", move |call| {
+            buttons::skip_review(skips.clone(), call)
+        })
+        .with("review_after_merge", move |call| {
+            buttons::review_after_merge(after_merge.clone(), call)
         })
         .with("move_to_front", move |call| {
             buttons::move_to_front(fronts.clone(), call)

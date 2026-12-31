@@ -5,7 +5,6 @@
     "CancelWorkerUpdate",
     "CreateWorkerCode",
     "FixAfterMerge",
-    "FixWithCoordinator",
     "GetWorkers",
     "LeaveAfterMerge",
     "ListProjectWorkers",

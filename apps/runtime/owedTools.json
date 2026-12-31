@@ -4,16 +4,7 @@
     {
       "area": "Reviews",
       "needs": "The review drafts’ store and the runs of reviews.",
-      "tools": [
-        "draft_review",
-        "run_it",
-        "review_pull_request",
-        "offer_review",
-        "skip_review",
-        "review_after_merge",
-        "add_review",
-        "answer_review_after_merge"
-      ]
+      "tools": ["draft_review", "run_it", "review_pull_request", "offer_review", "add_review", "answer_review_after_merge"]
     },
     {
       "area": "Helpers",

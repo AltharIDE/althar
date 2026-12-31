@@ -144,14 +144,6 @@
     },
     {
       "of": [
-        "SetReviewAfterMerge"
-      ],
-      "part": "a plan reviewed after its merge instead",
-      "waits": "The review after a merge",
-      "what": "For a plan reviewed before it merges."
-    },
-    {
-      "of": [
         "Merge"
       ],
       "part": "the review after Merge now",
