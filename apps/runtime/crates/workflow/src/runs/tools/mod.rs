@@ -1,4 +1,5 @@
-//! What a task's lead calls of its run (packages/runtime/src/workflow/runs/runTools.ts): the report that ends its step, the report
+//! What a task's lead calls of its run (packages/runtime/src/workflow/runs/runTools.ts): the report that ends its step, a
+//! reviewer's of its review, the report
 //! on its goal, the task's visual collection, and the pictures it shows in its thread, which the coordinator shows too. What each tool is, its words
 //! and its input, is the catalog's (`althar_tools::catalog`), and so is who may call it.
 
@@ -7,6 +8,8 @@ mod descriptions;
 mod finishing;
 mod gallery;
 mod reported;
+mod reporting;
+mod settling;
 mod showing;
 mod waiting;
 
@@ -114,7 +117,7 @@ fn not_kept(Refusal(words): Refusal) -> ActError {
 
 /// The tools done here, with what each answers.
 pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
-    let [ends, goal, collection, asks, waits, shows] = std::array::from_fn(|_| tools.clone());
+    let [ends, goal, collection, asks, waits, shows, reviews] = std::array::from_fn(|_| tools.clone());
     Handlers::default()
         .with("finish_step", move |call| {
             ends.clone().done(call, Tools::finish_step)
@@ -133,6 +136,9 @@ pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
         })
         .with("show_pictures", move |call| {
             shows.clone().done(call, Tools::show_pictures)
+        })
+        .with("report_review", move |call| {
+            reviews.clone().done(call, Tools::report_review)
         })
 }
 

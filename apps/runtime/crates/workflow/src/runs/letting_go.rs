@@ -24,7 +24,7 @@ use super::stuck_info::StepKind;
 const AT_WORK: &str = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
 
 /// Where a round of work started, as its first step keeps it; none for a run of a plan.
-fn round_start(connection: &Connection, run: &Run) -> Result<Option<(Back, Json)>, ReadError> {
+pub(super) fn round_start(connection: &Connection, run: &Run) -> Result<Option<(Back, Json)>, ReadError> {
     if run.plan.is_some() {
         return Ok(None);
     }
@@ -36,7 +36,7 @@ fn round_start(connection: &Connection, run: &Run) -> Result<Option<(Back, Json)
 
 /// Ends an attempt as `actor` said; false where it ended meanwhile, or was cut short with its run. A call of no attempt has
 /// none to end.
-fn ends_attempt(
+pub(super) fn ends_attempt(
     writing: &Writing<'_>,
     (run, actor): (&Run, &str),
     attempt: Option<&str>,

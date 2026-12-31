@@ -23,7 +23,7 @@ use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::start_words::sentence;
 use althar_rt_sessions::stalls::{Stalls, Steps};
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+use althar_rt_store::{ActError, Artifacts, Instance, Lane, ReadError, Reads};
 use althar_wire::generated::UsageLimit;
 
 use super::admission::Admitting;
@@ -48,6 +48,8 @@ pub struct Parts {
     /// What a step waits on outside is read through these.
     pub connections: Connections,
     pub git: Git,
+    /// What a lead showed, for its reviewer.
+    pub artifacts: Artifacts,
     /// Whether the computer is online, and whether an agent's service answers.
     pub services: Services,
     /// What becomes of a lead on no step whose account ran out.
@@ -76,6 +78,7 @@ pub(super) struct Inner {
     pub policies: Policies,
     pub connections: Connections,
     pub git: Git,
+    pub artifacts: Artifacts,
     pub services: Services,
     pub out_of_usage_elsewhere: OutOfUsage,
     pub checkouts: Checkouts,
@@ -128,6 +131,7 @@ impl Runs {
             policies: parts.policies,
             connections: parts.connections,
             git: parts.git,
+            artifacts: parts.artifacts,
             services: parts.services,
             out_of_usage_elsewhere: parts.out_of_usage,
             checkouts: parts.checkouts,

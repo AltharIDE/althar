@@ -112,6 +112,8 @@ impl Planned {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Steps {
     pub implement: Option<Planned>,
+    /// The lead's step, as its node keeps it.
+    pub implement_config: Option<Json>,
     /// None where it is skipped.
     pub review: Option<Planned>,
     /// The review's step, as its node keeps it.
@@ -137,6 +139,7 @@ impl Steps {
             .cloned();
         Ok(Self {
             implement: implement_of(&steps).and_then(Planned::of),
+            implement_config: implement_of(&steps).cloned(),
             review: review_config.as_ref().and_then(Planned::of),
             review_config,
             end: plan.text_of("end").map(str::to_owned),

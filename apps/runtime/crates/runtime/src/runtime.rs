@@ -532,6 +532,7 @@ impl Runtime {
             policies: policies.clone(),
             connections: connections.clone(),
             git: git.clone(),
+            artifacts: queries.reading.config.artifacts.clone(),
             services: agents_answer,
             out_of_usage: out_of_usage.clone(),
             checkouts: checkouts.clone(),
