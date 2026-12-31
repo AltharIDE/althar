@@ -32,6 +32,9 @@ const told = (note: string): Step => ({
 /** Waits until its thread says so. */
 const says = (words: string): Step => ({ call: 'GetThread', with: { threadId: '$task.threadId' }, until: words, during: true })
 
+/** What it was told, read in a turn, up to where it says so: the clock moves no further before that, as its turn begins in its own time. */
+const reads = (words: string): ReadonlyArray<Step> => [...goesOn(1), says(words)]
+
 /**
  * Its wait looked at for the first time, a second after its turn, which goes by on the computer's own clock (`SHORT_SLEEP`): the
  * clock here is moved on no further before that, or how far it had come by then would be a matter of how fast the harness is.
@@ -89,9 +92,50 @@ export const outside: ReadonlyArray<Scenario> = [
       ...begins,
       ...goesOn(5),
       tells('Look at the tax first.'),
-      ...goesOn(4),
+      ...reads('I look at the tax first.'),
+      ...goesOn(3),
       ...looked,
       ...goesOn(30),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead that waits for a time and is told something by a client of the API: it reads that, and waits on for its time',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      lead: [[waits('The release', [time('09:01:00')]), { say: 'I wait.' }], [{ say: 'Noted.' }], ends],
+    },
+    steps: [
+      ...under(['ledger']),
+      ...begins,
+      ...goesOn(1),
+      { ...tells('The build is green.'), as: 'actor' } as Step,
+      ...reads('Noted.'),
+      ...goesOn(1),
+      ...looked,
+      ...goesOn(12),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead whose wait ran out while nothing looked, what it waits for come by then: it goes on, and nobody is asked',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), { say: 'I wait for it.' }], ends],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      { host: [{ act: 'merge', number: 1 }] },
+      // As a computer that slept has it.
+      { do: 'advance', ms: 120_000, during: true },
+      ...goesOn(4),
       ...looked,
     ],
   },
@@ -120,7 +164,8 @@ export const outside: ReadonlyArray<Scenario> = [
       ...goesOn(14),
       ...looked,
       told('It is merged by hand.'),
-      ...goesOn(4),
+      ...reads('Done.'),
+      ...goesOn(3),
       ...looked,
     ],
   },
@@ -179,8 +224,7 @@ export const outside: ReadonlyArray<Scenario> = [
       ...goesOn(8),
       ...looked,
       told('Wait for the other one.'),
-      ...goesOn(1),
-      says('I wait for another.'),
+      ...reads('I wait for another.'),
       ...goesOn(1),
       says('cannot read its target'),
       ...goesOn(6),
