@@ -64,6 +64,8 @@ export const boardSnapshotOf = (board: Board): BoardSnapshot | null => {
     calls: [...(board.own?.calls ?? []), ...cards.flatMap((card) => card.calls)],
     // Before the projects are read, as many as it holds.
     settledTotal: board.settledTotal ?? board.settled.length,
+    // The issue drafts its settled tasks left, which its own card carries: they wait in its coordinator's conversation.
+    ...(board.own?.drafts === undefined ? {} : { drafts: board.own.drafts }),
   }
 }
 
