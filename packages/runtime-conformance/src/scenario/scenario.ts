@@ -109,4 +109,6 @@ export interface Scenario {
    * object's events in their order still, the objects in any.
    */
   readonly recordInAnyOrder?: true
+  /** What the record says of the looks at a task's pull requests on their host is left out of what is compared (`withoutLooks`). */
+  readonly looksInOwnTime?: true
 }
