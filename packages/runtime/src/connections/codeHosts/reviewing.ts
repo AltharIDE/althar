@@ -79,6 +79,31 @@ export const reviewOf = (taskId: string) =>
   })
 
 /**
+ * The pull request a task reviews, where reviewing is all it does, and how far its code is trusted: a task with work of
+ * its own reviews what it reviews beside that, as its brief says, and reads its own code as any lead does.
+ */
+export const reviewingOf = (taskId: string, deviceId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const review = yield* reviewOf(taskId)
+    if (review === null) return { review: null, trust: null }
+    const [own] = yield* sql<{ n: number }>`
+      SELECT count(*) AS n FROM folders WHERE task_id = ${taskId} AND device_id = ${deviceId} AND access = 'write' AND state = 'ready'`
+    if ((own?.n ?? 0) > 0) return { review: null, trust: null }
+    const [trusted] = yield* sql<{ trust: 'safe' | 'full' | null }>`
+      SELECT trust FROM folders WHERE task_id = ${taskId} AND device_id = ${deviceId} AND access = 'read'
+      ORDER BY created_at LIMIT 1`
+    return { review, trust: trusted?.trust ?? null }
+  })
+
+/**
+ * Whether a task's lead only reads, by the reader rules, as the lead of a review whose code the person doesn't have run: it goes
+ * only to an agent that can review (`noReader`), wherever Althar picks another for it.
+ */
+export const leadReviews = (taskId: string, deviceId: string) =>
+  Effect.map(reviewingOf(taskId, deviceId), ({ review, trust }) => review !== null && trust === null)
+
+/**
  * Makes a review's copy in a new folder: the pull request's head, checked
  * out detached in a repository of its own (`addReadCopy`), with its head and
  * where its change starts as refs of the copy's (`refs/althar/review/…`). The

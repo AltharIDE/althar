@@ -4,14 +4,16 @@ import { SqlClient } from 'effect/sql'
 import { ModelUnchanged } from '../kit/errors/errors'
 import type { WorkerExecutionPlatform } from '../store/plans/workerExecution'
 import { workerChoiceFor } from '../workspace/workers/workerOpening'
+import { leadReviews } from '../connections/codeHosts/reviewing'
 import { MERGE_REVIEW } from '../workspace/worktrees/reviewCopy'
 
 /*
- * Where a thread's session starts: its project, the lead a review on it reviews, and what the task's worker can start.
+ * Where a thread's session starts: its project, the lead a review on it reviews, whether its agent only reads, and what the task's worker can start.
  */
 
 export const makeThreadPlace = (dependencies: {
   readonly workers: WorkerExecutionPlatform | undefined
+  readonly deviceId: string
   /** The id of the live session on a thread. */
   readonly liveSession: (threadId: string) => string | undefined
 }) => {
@@ -35,7 +37,10 @@ export const makeThreadPlace = (dependencies: {
       return lead
     })
 
-  /** A thread's project, and on a review's thread the lead it reviews, as it leads now on the task's thread. */
+  /**
+   * A thread's project, and on a review's thread the lead it reviews, as it leads now on the task's thread; and whether it goes
+   * only to an agent that can review, as such a thread does and the lead of someone else's pull request's review.
+   */
   const placeOf = (threadId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -43,11 +48,11 @@ export const makeThreadPlace = (dependencies: {
         SELECT project_id, kind, node_key, task_id FROM threads WHERE id = ${threadId}`
       if (thread === undefined) return undefined
       // A review after merge too, on a thread of its own (workflow/reviews/mergeReviews.ts): never on the lead's agent and model either.
-      const lead =
-        thread.kind === 'step' && (thread.nodeKey === 'review' || thread.nodeKey === MERGE_REVIEW) && thread.taskId !== null
-          ? yield* leadOf(thread.taskId)
-          : undefined
-      return { projectId: thread.projectId, lead }
+      const review = thread.kind === 'step' && (thread.nodeKey === 'review' || thread.nodeKey === MERGE_REVIEW)
+      const lead = review && thread.taskId !== null ? yield* leadOf(thread.taskId) : undefined
+      const reads =
+        review || (thread.kind === 'task' && thread.taskId !== null && (yield* leadReviews(thread.taskId, dependencies.deviceId)))
+      return { projectId: thread.projectId, lead, reads }
     })
 
   /** What the worker a task runs on can start its lead on; none where it runs on this computer. */

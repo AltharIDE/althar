@@ -347,6 +347,8 @@ export const work = {
     unfetched: ({ name, said }: Review) => `Althar couldn’t fetch the ${name}’s code (${said}). Try again, or tell the person.`,
     head_moved: ({ name }: Review) => `The ${name}'s head moved while fetching it. Read the current change and start its review again.`,
     no_agent: () => 'Althar has no such agent.',
+    cannot_review: ({ name }: Review) =>
+      `${name} can’t review: agents added in Settings can’t yet. Choose another, such as Claude Code or Codex.`,
     settled: () => 'That task is settled: start a review of its own instead.',
     nothing_to_run: () => 'This task reviews no pull request, so there’s nothing to run.',
     copy_elsewhere: () => 'The pull request’s copy isn’t on this computer, so it can’t run here.',

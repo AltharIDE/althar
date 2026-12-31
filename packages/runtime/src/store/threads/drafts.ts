@@ -200,6 +200,13 @@ export const resolved = (state: Drafts, callId: string, step: 'lead' | 'review',
 }
 
 /**
+ * How a followed call ended, by what is said of it now: whether it went through, or undefined while it goes on. One its
+ * permission request says is none of Althar's tools after all (`althar` null) ends there: it drafts nothing.
+ */
+export const endingOf = (call: { readonly status?: string; readonly althar?: string | null }): boolean | undefined =>
+  call.althar === null || call.status === 'failed' ? false : call.status === 'completed' ? true : undefined
+
+/**
  * A followed call ended: a plan that went through is in its card now; one that failed leaves its draft without a plan,
  * which it says plainly rather than sizing it for ever, until another plan's call begins for it.
  */
@@ -227,6 +234,12 @@ export const callEnded = (state: Drafts, callId: string, ok: boolean): Drafts =>
           unplanned: true,
         },
   )
+}
+
+/** The task a plan's call followed in `before` was planning, as its draft has it `now`, once the call has ended; null for any other call. */
+export const planTaskOf = (before: Drafts | undefined, callId: string, now: Drafts | undefined): string | null => {
+  const call = before?.calls.get(callId)
+  return call?.tool === 'propose_plan' ? (now?.drafts.find((draft) => draft.key === call.draft)?.taskId ?? null) : null
 }
 
 /**

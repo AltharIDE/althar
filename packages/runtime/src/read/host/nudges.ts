@@ -75,7 +75,9 @@ export const callCopy = (
     const asked = clip(oneLine(text(asks[0], 'question') || text(call.payload, 'message')))
     return { key: 'question', asked, more: Math.max(0, asks.length - 1) }
   }
-  const program = text(call.payload, 'kind') === 'execute' ? programOf(text(call.payload, 'command')) : undefined
+  // One that contradicts itself has no program to name: what it was said to be stays on its card.
+  const program =
+    text(call.payload, 'kind') === 'execute' && text(call.payload, 'said') === '' ? programOf(text(call.payload, 'command')) : undefined
   if (program !== undefined) return { key: 'command', program }
   return { key: 'reason', reason: text(call.payload, 'reason') }
 }

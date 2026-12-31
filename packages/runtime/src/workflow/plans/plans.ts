@@ -10,7 +10,7 @@ import { ChangeRefused, NotFound } from '../../kit/errors/errors'
 import { backoff, keptGoing } from '../../store/instance/failures'
 import type { Accounts } from '../../agents/accounts/accounts'
 import { Busy } from '../busy/busy'
-import { type Agents, RuntimeConfig } from '../../store/instance/config'
+import { Agents, noReaders, RuntimeConfig } from '../../store/instance/config'
 import { withLoads } from '../../workspace/workers/workspaceWorkers'
 import { placementRefused, planRefusal, workerRefusalOf, type Placement } from '../../workspace/workers/taskPlaces'
 import type { Installs } from '../../agents/installs/installs'
@@ -23,7 +23,7 @@ import type { SignIns } from '../../agents/accounts/signIns'
 import { usableModels } from '../../agents/models/usableModels'
 import { agentsOff } from '../../agents/models/preferences'
 import { countdownNow } from '../../policy/plansAndReviews'
-import { Reviews } from '../reviews/reviews'
+import { reviewersCan, Reviews } from '../reviews/reviews'
 import { Instance } from '../../store/instance/instance'
 import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from '../../agents/models/presets'
 import { shelve } from '../../workspace/tasks/scratch'
@@ -86,6 +86,11 @@ export class Plans extends Context.Service<
       readonly end?: TaskEnding | null
       /** The ending is the person's own choice, rather than the project's setting. */
       readonly endChosen?: boolean
+      /**
+       * Its steps were chosen before (a plan brought back, an automation's): a reviewer kept on an agent that can't review isn't
+       * refused, but handed on as its review starts (`Limits.route`).
+       */
+      readonly chosenBefore?: boolean
       /** Held from the start: it waits until someone starts it, with no countdown. */
       readonly held?: boolean
       /** Nothing of it leaves this Mac when it is done, whatever the project's host (`PlanParameters.here`). */
@@ -269,6 +274,8 @@ export class Plans extends Context.Service<
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
+            if (input.chosenBefore !== true)
+              yield* reviewersCan((yield* Agents).list, input.steps, { reads: input.reads, after: input.reviewAfterMerge })
             const planId = yield* newId(Ids.taskPlan)
             const workflowVersionId = yield* runs.workflowVersion
             const at = yield* timestamp
@@ -760,9 +767,9 @@ export class Plans extends Context.Service<
                   ...(before.preset === undefined ? {} : { preset: before.preset }),
                 })
               }
-              // Any agent Althar has may lead a review.
-              if (parametersOf(yield* load(planId)).reads === true)
-                for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
+              // Its reviewer, or whoever leads a review of a pull request, is on an agent that can review.
+              const { reads, reviewAfterMerge } = parametersOf(yield* load(planId))
+              yield* reviewersCan((yield* Agents).list, steps, { reads, after: reviewAfterMerge })
               return yield* reshape(planId, changed, actorId, toward, worksIn !== undefined)
             }),
           ),
@@ -782,7 +789,11 @@ export class Plans extends Context.Service<
                   why: before.reads === true ? 'review_stays' : 'review_from_pull_request',
                 })
               // The models as the agents list them, for a lead and a reviewer the preset names, and a reviewer it lacks.
-              const models = presetModels(yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
+              const models = presetModels(
+                yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])),
+                yield* agentsOff,
+                yield* noReaders,
+              )
               // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
               if (preset.parts.checked !== 'none' && reviewerOfPreset(before, preset.parts, models) === null)
                 return yield* ChangeRefused.of({
@@ -790,8 +801,8 @@ export class Plans extends Context.Service<
                   why: 'no_reviewer_model',
                   name: preset.name,
                 })
-              const steps = planFromPreset(before, preset.parts, models).steps
-              if (before.reads === true) for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
+              const { steps, reviewAfterMerge } = planFromPreset(before, preset.parts, models)
+              yield* reviewersCan((yield* Agents).list, steps, { reads: before.reads, after: reviewAfterMerge })
               yield* reshape(
                 planId,
                 (now) =>

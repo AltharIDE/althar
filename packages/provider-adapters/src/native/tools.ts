@@ -18,6 +18,8 @@ import { cleanUp } from '../processes/removal'
 export interface NativeTool {
   readonly name: string
   readonly modelName?: string
+  /** The MCP server that serves it, by the name the session was given it by, and its own name there. */
+  readonly mcp?: { readonly server: string; readonly tool: string }
   readonly description: string
   readonly inputSchema: Record<string, unknown>
   readonly kind: 'read' | 'edit' | 'execute' | 'search' | 'other'
@@ -358,6 +360,7 @@ export const nativeMcp = async (
         for (const tool of page.tools)
           tools.push({
             name: `mcp__${server.name}__${tool.name}`,
+            mcp: { server: server.name, tool: tool.name },
             modelName: `mcp_${createHash('sha256').update(`${server.name}\0${tool.name}`).digest('hex').slice(0, 32)}`,
             description: tool.description ?? tool.name,
             inputSchema: tool.inputSchema,

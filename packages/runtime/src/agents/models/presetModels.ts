@@ -25,8 +25,8 @@ export interface ReviewerPick extends ModelPick {
 
 /** What a preset's plan needs of the models Althar can use now. */
 export interface PresetModels {
-  /** A model the preset names, as its agent lists it: `claude-opus-5-5` is the `claude-opus-5` Claude Code offers. Itself where it isn't listed. */
-  readonly named: (pick: ModelPick) => ModelPick
+  /** A model the preset names, as its agent lists it: `claude-opus-5-5` is the `claude-opus-5` Claude Code offers. Itself where it isn't listed. `reviews`: for a reviewer, whose model goes another way only on an agent that can review. */
+  readonly named: (pick: ModelPick, reviews?: boolean) => ModelPick
   /** A model as people know it (Claude Opus 5.5), from what the agents offer; null where none of them offers it. */
   readonly nameOf: (pick: ModelPick) => string | null
   /**
@@ -71,15 +71,22 @@ const startable = (route: Route) => route.refusedProvider === undefined
 
 /**
  * `off`: the agents the person turned off as a whole. None of their models is usable, so a preset that names one takes the
- * same model another way where one has it, and a plan's reviewer on one is kept only that way.
+ * same model another way where one has it, and a plan's reviewer on one is kept only that way. `noReviewer`: the agents no
+ * reviewer runs on (`noReader`), which a lead may be on all the same.
  */
-export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyArray<string> = []): PresetModels => {
+export const presetModels = (
+  usable: ReadonlyArray<UsableModel>,
+  off: ReadonlyArray<string> = [],
+  noReviewer: ReadonlyArray<string> = [],
+): PresetModels => {
   /** The same model another way than the agent turned off, only one that can start now: none where every other way is refused. */
-  const elsewhere = (model: string | null) =>
-    (model === null ? undefined : usable.find((one) => goesBy(one, model)))?.routes.find(startable)
-  const named = (pick: ModelPick): ModelPick => {
+  const elsewhere = (model: string | null, takes = startable) =>
+    (model === null ? undefined : usable.find((one) => goesBy(one, model)))?.routes.find(takes)
+  /** A way a review can start on now. */
+  const reviews = (route: Route) => startable(route) && !noReviewer.includes(route.agentId)
+  const named = (pick: ModelPick, forReview = false): ModelPick => {
     if (off.includes(pick.agentId)) {
-      const route = elsewhere(pick.model)
+      const route = elsewhere(pick.model, forReview ? reviews : startable)
       return route === undefined ? pick : { agentId: route.agentId, model: route.model }
     }
     const route = modelOf(usable, pick)?.routes.find((one) => one.agentId === pick.agentId)
@@ -101,12 +108,13 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
           (planned.model === null ? undefined : usable.find((one) => goesBy(one, planned.model ?? ''))?.name) ??
           planned.model?.split('/').at(-1) ??
           `${planned.agentId}’s own model`
-        if (off.includes(planned.agentId)) {
-          // Its agent turned off: the same model another way, else another reviewer, said so.
-          const route = elsewhere(planned.model)
+        const cannot = noReviewer.includes(planned.agentId)
+        if (cannot || off.includes(planned.agentId)) {
+          // Its agent turned off, or no reviewer's: the same model another way, else another reviewer, said so.
+          const route = elsewhere(planned.model, reviews)
           if (route !== undefined && !isLead({ agentId: route.agentId, model: route.model }))
             return { agentId: route.agentId, model: route.model }
-          instead = `Instead of ${plannedName}: its agent is off`
+          instead = `Instead of ${plannedName}: its agent ${cannot ? 'can’t review' : 'is off'}`
         } else if (isLead(planned)) {
           instead = `Instead of ${plannedName}, which leads it too`
         } else {
@@ -126,7 +134,7 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
       }
       // Althar picks: only a model with a way it can start now, on that way.
       const ways = usable.flatMap((model) => {
-        const route = model.routes.find(startable)
+        const route = model.routes.find(reviews)
         return route === undefined || model === own ? [] : [{ model, route }]
       })
       const apart = (model: UsableModel) => own?.maker == null || model.maker !== own.maker

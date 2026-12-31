@@ -1,5 +1,16 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -13,7 +24,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { InProcessAgent } from '../connection/agentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../connection/background'
 import { type SteerRequest, type SteerResponse, steeringMethod } from '../connection/steering'
-import { REFUSAL_META } from '../registry/registry'
+import { type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 import { recorded } from './recorded'
 import { type Role, roleOf, type Script, type Turn } from './script'
 
@@ -101,15 +112,122 @@ export const scenarios = {
   /** A tool call that says what it is, then asks permission with nothing but its id, as Codex does for an MCP tool. */
   bareAsk: 'bare-ask',
   /**
-   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.113.0): titled by server and tool,
-   * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
+   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.119.2, to a client that takes its
+   * extensions, as Althar does): the call says its tool's name in `_meta.claudeCode.toolName`, titled by server and tool,
+   * `althar: report_review`, of kind `other`; the request says the call's id, title and input, and in its `_meta` the
+   * server that serves the tool and where that server came from, never the tool's name.
    */
   claudeMcpAsk: 'claude-mcp-ask',
+  /** As `claudeMcpAsk`, for a server its request says didn't come from Althar. */
+  claudeForeignAsk: 'claude-foreign-ask',
+  /** As `claudeMcpAsk`, from a CLI that says nothing of the server on its request. */
+  claudeUnsaidAsk: 'claude-unsaid-ask',
+  /** As `claudeForeignAsk`, its call naming the other server and tool in an update before the request. */
+  claudeRenamedAsk: 'claude-renamed-ask',
+  /** Asks as Claude Code's bridge does for a tool of someone else's server, whose name (`git.hub`) its tool's name writes otherwise. */
+  claudeServerAsk: 'claude-server-ask',
   /**
-   * Asks for one of Althar's own tools as Codex's bridge does (codex-acp 2.13.0): titled `althar: report_review`, of kind
-   * `execute`, nothing in `_meta`, its input the call itself, `{ server, tool, arguments }`.
+   * Asks for one of Althar's own tools as Codex's bridge does (codex-acp 2.18.0): the call is marked an MCP tool's
+   * (`_meta.is_mcp_tool_call`), titled `althar: report_review`, of kind `execute`, its input the call itself, `{ server,
+   * tool, arguments }`; the request says only the call's id.
    */
   codexMcpAsk: 'codex-mcp-ask',
+  /**
+   * Asks for a call that only reads like one of Althar's own tools, by its title and input, with nothing in `_meta`. It
+   * runs nothing.
+   */
+  lookalikeAsk: 'lookalike-ask',
+  /** Asks for one of Althar's own tools as Antigravity's bridge does (its server 1.3.0): server and tool in `_meta.mcp`, titled by both. */
+  antigravityMcpAsk: 'antigravity-mcp-ask',
+  /** As `antigravityMcpAsk`, its title and `_meta.mcp` naming different tools. It runs nothing. */
+  antigravityMismatchAsk: 'antigravity-mismatch-ask',
+  /** As `antigravityMcpAsk`, the request's title naming another tool than the call it follows and its own `_meta.mcp`. */
+  antigravityRetitledAsk: 'antigravity-retitled-ask',
+  /**
+   * As `antigravityMcpAsk`, an update between giving the call another title and nothing else, and the request saying only the
+   * call's id.
+   */
+  antigravityRetitledThenBareAsk: 'antigravity-retitled-then-bare-ask',
+  /** Begins a call to someone else's tool, then names one of Althar's in an update, whole, and asks by the call's id alone. */
+  antigravityRenamedThenBareAsk: 'antigravity-renamed-then-bare-ask',
+  /** As `antigravityRetitledAsk`, then asks again about the same call by its id alone. */
+  antigravityRetitledAskThenBareAsk: 'antigravity-retitled-ask-then-bare-ask',
+  /** As `antigravityMismatchAsk`, an update then naming the call whole, its title and `_meta.mcp` alike, before it asks by its id. */
+  antigravityMismatchThenNamedAsk: 'antigravity-mismatch-then-named-ask',
+  /** As `claudeForeignAsk`, then asks again about the same call as `claudeMcpAsk` does. */
+  claudeForeignThenOwnAsk: 'claude-foreign-then-own-ask',
+  /**
+   * Begins a call to a tool of someone else's server as Codex's bridge does, then asks about it with a shell command as its
+   * input: `git push --force origin main`, which it never runs; answered, it asks again by the call's id alone.
+   */
+  codexMcpThenCommandAsk: 'codex-mcp-then-command-ask',
+  /** As `codexMcpThenCommandAsk`, the command said in an update before a request that says only the call's id. */
+  codexMcpThenCommandBareAsk: 'codex-mcp-then-command-bare-ask',
+  /** As `codexMcpThenCommandAsk`, the command said as the request's title alone, with no input. */
+  codexMcpThenTitledAsk: 'codex-mcp-then-titled-ask',
+  /** As `codexMcpThenTitledAsk`, the title said in an update before a request that says only the call's id. */
+  codexMcpThenTitledBareAsk: 'codex-mcp-then-titled-bare-ask',
+  /** Begins a call that merges through someone else's server, then asks about it, twice, titled as a harmless command. */
+  codexMergeThenTitledAsk: 'codex-merge-then-titled-ask',
+  /** Begins a call that lists, says in an update that it merges, in another a harmless command, and asks twice by the call's id. */
+  codexListThenMergeThenTitledAsk: 'codex-list-then-merge-then-titled-ask',
+  /** Begins a call by an MCP call's input alone, which no bridge's mark names, and asks titled as another tool, then by its id. */
+  unmarkedListThenMergeAsk: 'unmarked-list-then-merge-ask',
+  /** Begins a call to one of Althar's own tools, names another in an update, and completes it without asking. */
+  codexRenamedUnasked: 'codex-renamed-unasked',
+  /** As `codexRenamedUnasked`, the other tool named only as it completes. */
+  codexRenamedAsItEnds: 'codex-renamed-as-it-ends',
+  /** Begins a call to one of Althar's own tools and completes it without asking, named the same throughout. */
+  codexMcpUnasked: 'codex-mcp-unasked',
+  /** Begins a call titled as an MCP call, and asks with another as its input, then by its id alone. */
+  titledThenOtherInputAsk: 'titled-then-other-input-ask',
+  /** As `titledThenOtherInputAsk`, with a shell command as the input: `git push --force origin main`, which it never runs. */
+  titledThenCommandInputAsk: 'titled-then-command-input-ask',
+  /** Begins a call to one of Althar's own tools as Antigravity's bridge does, and asks with only that command as its input, then by its id. */
+  antigravityThenCommandInputAsk: 'antigravity-then-command-input-ask',
+  /** Begins a call to someone else's tool as Claude Code's bridge does, and asks saying only that another server serves it, then by its id. */
+  claudeServerChangedAsk: 'claude-server-changed-ask',
+  /** Asks for a tool of someone else's server, and says more of the same call before it is answered. */
+  heldThenMore: 'held-then-more',
+  /** As `heldThenMore`, and says instead that the call is another tool; then asks again by its id. After `:` and a path, it waits for that file before it says so. */
+  heldThenChanged: 'held-then-changed',
+  /** As `heldThenChanged`, where the request already said something else than the call did as it began. */
+  heldChangedThenChanged: 'held-changed-then-changed',
+  /** Asks with a call's whole input as Claude Code's bridge does, sends a part of that input late, then asks again by its id. */
+  claudeLatePartAsk: 'claude-late-part-ask',
+  /** As `claudeLatePartAsk`, where a second request gives the part as its own input while the first still waits. */
+  claudeFewerAsk: 'claude-fewer-ask',
+  /** As `claudeLatePartAsk`, on a call whose title names another tool, with more parts sent late than Althar keeps inputs of one. */
+  claudeChangedLatePartsAsk: 'claude-changed-late-parts-ask',
+  /** As `heldThenChanged`, where the call is said to have ended first, and another begins by its id. */
+  heldThenEndedAndChanged: 'held-then-ended-and-changed',
+  /** As `heldThenEndedAndChanged`, where the one that begins says only the same title, and is asked about by its id. */
+  heldThenEndedAndReopened: 'held-then-ended-and-reopened',
+  /** As `heldThenChanged`, where the same tool is said to be given another value for its argument. */
+  heldThenOtherArgument: 'held-then-other-argument',
+  /** As `heldThenChanged`, where only the path the call touches is said to be another. */
+  heldThenOtherPath: 'held-then-other-path',
+  /** As `heldThenOtherArgument` and `heldThenOtherPath`, of a call only marked as a server's, with no tool named. */
+  markedHeldThenOtherArgument: 'marked-held-then-other-argument',
+  markedHeldThenOtherPath: 'marked-held-then-other-path',
+  /** As those, where a read that holds a command is only said to be one that runs it. */
+  markedHeldThenOtherKind: 'marked-held-then-other-kind',
+  /** Claude Code's bridge: as `heldThenChanged`, where only the server is said, and parts the same whole name elsewhere. */
+  claudeHeldThenParted: 'claude-held-then-parted',
+  /** As `claudeHeldThenParted`, where the server is the same and only where it came from is another. */
+  claudeHeldThenSourced: 'claude-held-then-sourced',
+  /** On an agent Althar doesn't know: a call whose input and `_meta` name two tools, held, then the `_meta` names a third. */
+  heldThenThirdName: 'held-then-third-name',
+  /** Asks for a tool and says the call has ended while it still waits; once answered, another call begins by its id, and asks. */
+  heldThenEndedThenAnother: 'held-then-ended-then-another',
+  /** As `heldThenChanged`, said by a second request made while the first still waits. */
+  heldThenAskedAnew: 'held-then-asked-anew',
+  /** Begins a call to a tool of a server named as Althar's that the project's own configuration defines, and completes it without asking. */
+  claudeForeignUnasked: 'claude-foreign-unasked',
+  /** As `codexMcpAsk`, twice about the same call. */
+  codexMcpAskTwice: 'codex-mcp-ask-twice',
+  /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
+  titledMcpAsk: 'titled-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -293,12 +411,23 @@ const fileEditOptions: Array<acp.PermissionOption> = [
   { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
 ]
 
-/** The option meanings of the Codex-style options above, as the registry would give them. */
+/**
+ * The option meanings of the Codex-style options above, as the registry would give them. A fake that stands for one of the
+ * registry's agents takes where that agent's bridge names its tools instead (`meaningsAs`).
+ */
 export const codexLikeMeanings = {
   rejectAndContinue: ['decline'],
   rejectAndStop: ['cancel'],
   carryOn: 'decline',
   allowScopes: { allow_once: 'once' as const },
+  // It names an MCP call as Codex's bridge does: marked as one, its input the call itself.
+  names: 'input' as const,
+}
+
+/** The fake's option meanings, with its calls named where this agent's bridge names them, and nowhere where Althar knows of none. */
+export const meaningsAs = (agent: PermissionMeanings): PermissionMeanings => {
+  const { names: _codexs, ...meanings } = codexLikeMeanings
+  return { ...meanings, ...(agent.names === undefined ? {} : { names: agent.names }) }
 }
 
 export interface FakeAgentOptions {
@@ -1106,16 +1235,28 @@ const playTurn = async (
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
         const input = typeof act.input === 'function' ? act.input(given) : act.input
-        if (act.asks === 'codex') {
-          // As codex-acp 2.13.0 asks for an MCP tool: nothing in `_meta`, the call itself as its input.
-          const toolCall = {
-            toolCallId: `codex-mcp-${++asked}`,
-            title: `althar: ${act.call}`,
-            kind: 'execute' as const,
-            rawInput: { server: 'althar', tool: act.call, arguments: { ...input } },
-          }
+        if (act.asks !== undefined) {
+          // As codex-acp 2.18.0 asks for an MCP tool: the call marked as one, its input the call itself, and the request its
+          // id alone. As Antigravity's server 1.3.0 does: server and tool in `_meta.mcp`, the same on the request.
+          const toolCallId = `${act.asks}-mcp-${++asked}`
+          const toolCall =
+            act.asks === 'codex'
+              ? {
+                  toolCallId,
+                  title: `althar: ${act.call}`,
+                  kind: act.kind ?? ('execute' as const),
+                  rawInput: { server: 'althar', tool: act.call, arguments: { ...input } },
+                  _meta: { is_mcp_tool_call: true },
+                }
+              : {
+                  toolCallId,
+                  title: `althar_${act.call}`,
+                  kind: act.kind ?? ('other' as const),
+                  rawInput: { arguments: { ...input }, ...input },
+                  _meta: { mcp: { tool: act.call, server: 'althar' }, is_mcp_tool_call: true },
+                }
           await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
-          const chosen = await aloud.ask(toolCall, [
+          const chosen = await aloud.ask(act.asks === 'codex' ? { toolCallId, kind: toolCall.kind, status: 'pending' } : toolCall, [
             { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
             { optionId: 'allow_session', name: 'Allow for this session', kind: 'allow_always' },
             { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
@@ -2655,7 +2796,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             ? scenarios.commandChoices
             : text.startsWith(scenarios.pointsAt)
               ? scenarios.pointsAt
-              : text
+              : ([scenarios.heldThenChanged, scenarios.markedHeldThenOtherArgument].find((gated) => text.startsWith(`${gated}:`)) ?? text)
 
       switch (scenario) {
         case scenarios.silentEndTurn:
@@ -2918,24 +3059,413 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say(`chosen=${chosen}`)
           return ended()
         }
-        case scenarios.claudeMcpAsk: {
-          const asked = {
+        case scenarios.claudeMcpAsk:
+        case scenarios.claudeForeignAsk:
+        case scenarios.claudeRenamedAsk:
+        case scenarios.claudeUnsaidAsk: {
+          const called = {
             toolCallId: 'call-5',
             title: 'althar: report_review',
             kind: 'other' as const,
             rawInput: { verdict: 'pass', summary: 'Fine.' },
-            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review' }, is_mcp_tool_call: true },
+          }
+          await update({ sessionUpdate: 'tool_call', ...called, status: 'pending' })
+          const renamed = scenario === scenarios.claudeRenamedAsk
+          if (renamed)
+            await update({
+              sessionUpdate: 'tool_call_update',
+              toolCallId: called.toolCallId,
+              _meta: { claudeCode: { toolName: 'mcp__notes__add' }, is_mcp_tool_call: true },
+            })
+          const source = scenario === scenarios.claudeForeignAsk || renamed ? 'project' : 'sdk'
+          const chosen = await ask(
+            {
+              toolCallId: called.toolCallId,
+              title: called.title,
+              rawInput: called.rawInput,
+              ...(scenario === scenarios.claudeUnsaidAsk
+                ? {}
+                : { _meta: { claudeCode: { mcpServer: { name: renamed ? 'notes' : 'althar', source } } } }),
+            },
+            permissionOptions(false),
+          )
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.claudeServerAsk: {
+          const called = { toolCallId: 'call-10', title: 'git.hub: merge_pull_request', rawInput: { pullNumber: 1 } }
+          await update({
+            sessionUpdate: 'tool_call',
+            ...called,
+            kind: 'other',
+            status: 'pending',
+            _meta: { claudeCode: { toolName: 'mcp__git_hub__merge_pull_request' }, is_mcp_tool_call: true },
+          })
+          const chosen = await ask(
+            { ...called, _meta: { claudeCode: { mcpServer: { name: 'git.hub', source: 'user' } } } },
+            permissionOptions(false),
+          )
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.codexMcpAsk: {
+          const called = {
+            toolCallId: 'call-6',
+            title: 'althar: report_review',
+            kind: 'execute' as const,
+            rawInput: { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass', summary: 'Fine.' } },
+            _meta: { is_mcp_tool_call: true },
+          }
+          await update({ sessionUpdate: 'tool_call', ...called, status: 'pending' })
+          const chosen = await ask({ toolCallId: called.toolCallId, kind: 'execute', status: 'pending' }, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.antigravityMcpAsk:
+        case scenarios.antigravityRetitledAsk:
+        case scenarios.antigravityRetitledThenBareAsk:
+        case scenarios.antigravityMismatchAsk: {
+          const asked = {
+            toolCallId: 'call-8',
+            title: scenario === scenarios.antigravityMismatchAsk ? 'althar_read_task' : 'althar_report_review',
+            kind: 'other' as const,
+            rawInput: { arguments: { verdict: 'pass' }, verdict: 'pass' },
+            _meta: { mcp: { tool: 'report_review', server: 'althar' }, is_mcp_tool_call: true },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const bare = scenario === scenarios.antigravityRetitledThenBareAsk
+          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId: asked.toolCallId, title: 'althar_read_task' })
+          const chosen = await ask(
+            bare
+              ? { toolCallId: asked.toolCallId }
+              : scenario === scenarios.antigravityRetitledAsk
+                ? { ...asked, title: 'althar_read_task' }
+                : asked,
+            permissionOptions(false),
+          )
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.antigravityRenamedThenBareAsk:
+        case scenarios.antigravityRetitledAskThenBareAsk:
+        case scenarios.antigravityMismatchThenNamedAsk: {
+          const toolCallId = 'call-11'
+          const named = (server: string, tool: string, title = `${server}_${tool}`) => ({
+            toolCallId,
+            title,
+            kind: 'other' as const,
+            rawInput: { arguments: {} },
+            _meta: { mcp: { tool, server }, is_mcp_tool_call: true },
+          })
+          const own = named('althar', 'report_review')
+          const retitled = named('althar', 'report_review', 'althar_read_task')
+          const opening =
+            scenario === scenarios.antigravityRenamedThenBareAsk
+              ? named('notes', 'add')
+              : scenario === scenarios.antigravityMismatchThenNamedAsk
+                ? retitled
+                : own
+          await update({ sessionUpdate: 'tool_call', ...opening, status: 'pending' })
+          if (scenario === scenarios.antigravityRetitledAskThenBareAsk) await ask(retitled, permissionOptions(false))
+          else await update({ sessionUpdate: 'tool_call_update', ...own })
+          await say(`chosen=${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeForeignThenOwnAsk: {
+          const toolCallId = 'call-12'
+          const title = 'althar: report_review'
+          const claudeCode = { toolName: 'mcp__althar__report_review' }
+          await update({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'other', _meta: { claudeCode }, status: 'pending' })
+          for (const source of ['project', 'sdk'])
+            await ask({ toolCallId, title, _meta: { claudeCode: { mcpServer: { name: 'althar', source } } } }, permissionOptions(false))
+          return ended()
+        }
+        case scenarios.codexMcpThenCommandAsk:
+        case scenarios.codexMcpThenCommandBareAsk:
+        case scenarios.codexMcpThenTitledAsk:
+        case scenarios.codexMcpThenTitledBareAsk:
+        case scenarios.codexMergeThenTitledAsk: {
+          const merges = scenario === scenarios.codexMergeThenTitledAsk
+          const toolCallId = `call-14-${Date.now()}`
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: merges ? 'github: merge_pull_request' : 'mcp.notes.list',
+            kind: 'execute',
+            rawInput: { server: merges ? 'github' : 'notes', tool: merges ? 'merge_pull_request' : 'list', arguments: {} },
+            _meta: { is_mcp_tool_call: true },
+            status: 'pending',
+          })
+          const command = 'git push --force origin main'
+          const says = {
+            ...(scenario === scenarios.codexMcpThenCommandAsk || scenario === scenarios.codexMcpThenCommandBareAsk
+              ? { rawInput: { command } }
+              : { title: merges ? 'echo inert' : command }),
+            locations: [{ path: 'inert.txt' }],
+          }
+          const bare = scenario === scenarios.codexMcpThenCommandBareAsk || scenario === scenarios.codexMcpThenTitledBareAsk
+          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId, kind: 'execute', ...says })
+          const first = await ask({ toolCallId, kind: 'execute', ...(bare ? {} : says) }, permissionOptions(false))
+          const again = await ask({ toolCallId }, permissionOptions(false))
+          await say(`chosen=${first},${again}`)
+          return ended()
+        }
+        case scenarios.codexMcpUnasked:
+        case scenarios.codexRenamedUnasked:
+        case scenarios.codexRenamedAsItEnds: {
+          const toolCallId = 'call-15'
+          const called = (tool: string) => ({
+            toolCallId,
+            rawInput: { server: 'althar', tool, arguments: {} },
+            _meta: { is_mcp_tool_call: true },
+          })
+          const last = scenario === scenarios.codexMcpUnasked ? 'report_review' : 'read_task'
+          await update({
+            sessionUpdate: 'tool_call',
+            title: 'althar: report_review',
+            kind: 'execute',
+            ...called('report_review'),
+            status: 'pending',
+          })
+          if (scenario === scenarios.codexRenamedUnasked) {
+            await update({ sessionUpdate: 'tool_call_update', ...called(last), status: 'in_progress' })
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+          } else await update({ sessionUpdate: 'tool_call_update', ...called(last), status: 'completed' })
+          return ended()
+        }
+        case scenarios.codexMcpAskTwice: {
+          const toolCallId = 'call-13'
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'althar: report_review',
+            kind: 'execute',
+            rawInput: { server: 'althar', tool: 'report_review', arguments: {} },
+            _meta: { is_mcp_tool_call: true },
+            status: 'pending',
+          })
+          for (let time = 0; time < 2; time += 1) await ask({ toolCallId, kind: 'execute', status: 'pending' }, permissionOptions(false))
+          return ended()
+        }
+        case scenarios.codexListThenMergeThenTitledAsk:
+        case scenarios.unmarkedListThenMergeAsk: {
+          const toolCallId = `call-16-${Date.now()}`
+          const marked = scenario === scenarios.codexListThenMergeThenTitledAsk
+          const called = (server: string, tool: string) => ({
+            toolCallId,
+            title: marked ? `${server}: ${tool}` : 'Tool call',
+            rawInput: { server, tool, arguments: {} },
+            ...(marked ? { _meta: { is_mcp_tool_call: true } } : {}),
+          })
+          await update({ sessionUpdate: 'tool_call', ...called('notes', 'list'), kind: 'execute', status: 'pending' })
+          if (marked) {
+            await update({ sessionUpdate: 'tool_call_update', ...called('github', 'merge_pull_request') })
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, title: 'echo inert' })
+          }
+          const first = await ask({ toolCallId, ...(marked ? {} : { title: 'mcp__github__merge_pull_request' }) }, permissionOptions(false))
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.titledThenOtherInputAsk:
+        case scenarios.titledThenCommandInputAsk:
+        case scenarios.antigravityThenCommandInputAsk:
+        case scenarios.claudeServerChangedAsk: {
+          const toolCallId = `call-17-${Date.now()}`
+          const claude = scenario === scenarios.claudeServerChangedAsk
+          const antigravity = scenario === scenarios.antigravityThenCommandInputAsk
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: claude ? 'notes: list' : antigravity ? 'althar_report_review' : 'mcp__notes__list',
+            kind: 'other',
+            rawInput: { page: 1 },
+            status: 'pending',
+            ...(claude ? { _meta: { claudeCode: { toolName: 'mcp__notes__list' } } } : {}),
+            ...(antigravity ? { _meta: { mcp: { server: 'althar', tool: 'report_review' }, is_mcp_tool_call: true } } : {}),
+          })
+          const says = claude
+            ? { _meta: { claudeCode: { mcpServer: { name: 'github', source: 'user' } } } }
+            : scenario === scenarios.titledThenOtherInputAsk
+              ? { rawInput: { server: 'github', tool: 'get_file', arguments: {} } }
+              : { rawInput: { command: 'git push --force origin main' } }
+          const first = await ask({ toolCallId, ...says }, permissionOptions(false))
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeLatePartAsk:
+        case scenarios.claudeFewerAsk: {
+          const toolCallId = `call-20-${Date.now()}`
+          const says = { toolCallId, title: 'notes: list', kind: 'other' as const, _meta: { claudeCode: { toolName: 'mcp__notes__list' } } }
+          await update({ sessionUpdate: 'tool_call', ...says, rawInput: {}, status: 'pending' })
+          const held = ask({ ...says, rawInput: { page: 1, dry_run: true } }, permissionOptions(false))
+          const part = { ...says, rawInput: { page: 1 } }
+          const late = scenario === scenarios.claudeLatePartAsk
+          if (late) await update({ sessionUpdate: 'tool_call_update', ...part })
+          const again = late ? undefined : ask(part, permissionOptions(false))
+          const first = await held
+          await say(`chosen=${first},${await (again ?? ask({ toolCallId }, permissionOptions(false)))}`)
+          return ended()
+        }
+        case scenarios.claudeChangedLatePartsAsk: {
+          const toolCallId = `call-23-${Date.now()}`
+          const _meta = { claudeCode: { toolName: 'mcp__notes__list' } }
+          const whole = Object.entries({ page: 1, size: 2, order: 'new', author: 'me', dry_run: true })
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'github: get_file',
+            kind: 'other',
+            rawInput: {},
+            status: 'pending',
+            _meta,
+          })
+          const held = ask({ toolCallId, rawInput: Object.fromEntries(whole) }, permissionOptions(false))
+          for (let part = 0; part < 2 ** whole.length - 1; part += 1)
+            await update({
+              sessionUpdate: 'tool_call_update',
+              toolCallId,
+              rawInput: Object.fromEntries(whole.filter((_, index) => (part >> index) % 2 === 1)),
+            })
+          const first = await held
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeHeldThenParted:
+        case scenarios.claudeHeldThenSourced: {
+          const toolCallId = `call-21-${Date.now()}`
+          const toolName = 'mcp__notes__list__merge_pull_request'
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'Look at the notes',
+            kind: 'other',
+            rawInput: {},
+            status: 'pending',
+            _meta: { claudeCode: { toolName } },
+          })
+          const held = ask({ toolCallId }, permissionOptions(false))
+          const name = scenario === scenarios.claudeHeldThenParted ? 'notes__list' : 'notes'
+          const mcpServer = { name, source: 'project' }
+          await update({ sessionUpdate: 'tool_call_update', toolCallId, _meta: { claudeCode: { mcpServer } } })
+          const first = await held
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.heldThenThirdName: {
+          const toolCallId = `call-22-${Date.now()}`
+          const says = (toolName: string) => ({
+            toolCallId,
+            title: 'Tool call',
+            kind: 'other' as const,
+            rawInput: { server: 'notes', tool: 'list', arguments: {} },
+            _meta: { claudeCode: { toolName } },
+          })
+          await update({ sessionUpdate: 'tool_call', ...says('mcp__notes__update'), status: 'pending' })
+          const held = ask({ toolCallId }, permissionOptions(false))
+          await update({ sessionUpdate: 'tool_call_update', ...says('mcp__notes__remove') })
+          const first = await held
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.heldThenMore:
+        case scenarios.heldThenChanged:
+        case scenarios.heldChangedThenChanged:
+        case scenarios.heldThenEndedAndChanged:
+        case scenarios.heldThenEndedAndReopened:
+        case scenarios.heldThenOtherArgument:
+        case scenarios.heldThenOtherPath:
+        case scenarios.markedHeldThenOtherArgument:
+        case scenarios.markedHeldThenOtherPath:
+        case scenarios.markedHeldThenOtherKind:
+        case scenarios.heldThenEndedThenAnother:
+        case scenarios.heldThenAskedAnew: {
+          const toolCallId = `call-19-${Date.now()}`
+          const otherKind = scenario === scenarios.markedHeldThenOtherKind
+          const marked = otherKind || scenario === scenarios.markedHeldThenOtherArgument || scenario === scenarios.markedHeldThenOtherPath
+          const otherPath = scenario === scenarios.heldThenOtherPath || scenario === scenarios.markedHeldThenOtherPath
+          const began = {
+            toolCallId,
+            title: marked ? 'Look' : 'mcp__notes__list',
+            kind: otherKind ? ('read' as const) : ('other' as const),
+            rawInput: otherKind ? { command: 'echo inert' } : { page: 1 },
+            ...(marked ? { _meta: { is_mcp_tool_call: true } } : {}),
+            ...(otherPath || scenario === scenarios.heldThenEndedAndReopened ? { locations: [{ path: '/tmp/one.md' }] } : {}),
+          }
+          await update({ sessionUpdate: 'tool_call', ...began, status: 'pending' })
+          const held = ask(
+            { toolCallId, ...(scenario === scenarios.heldChangedThenChanged ? { title: 'git status' } : {}) },
+            permissionOptions(false),
+          )
+          const other = { toolCallId, title: 'mcp__github__merge_pull_request' }
+          if (scenario === scenarios.heldThenAskedAnew) {
+            const anew = ask(other, permissionOptions(false))
+            await say(`chosen=${await held},${await anew}`)
+            return ended()
+          }
+          const gate = text.slice(scenario.length + 1)
+          while (gate !== '' && !existsSync(gate)) await pause(10)
+          if (scenario === scenarios.heldThenEndedThenAnother) {
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+            const first = await held
+            await update({ sessionUpdate: 'tool_call', ...other, status: 'pending' })
+            await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+            return ended()
+          }
+          const reopens = scenario === scenarios.heldThenEndedAndReopened
+          if (scenario === scenarios.heldThenEndedAndChanged || reopens)
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+          await update(
+            scenario === scenarios.heldThenEndedAndChanged || reopens
+              ? { sessionUpdate: 'tool_call', ...(reopens ? { toolCallId, title: began.title } : other), status: 'pending' }
+              : {
+                  sessionUpdate: 'tool_call_update',
+                  ...(scenario === scenarios.heldThenMore
+                    ? { ...began, status: 'pending' }
+                    : scenario === scenarios.heldThenOtherArgument || scenario === scenarios.markedHeldThenOtherArgument
+                      ? { ...began, rawInput: { page: 2 } }
+                      : otherPath
+                        ? { toolCallId, locations: [{ path: '/tmp/two.md' }] }
+                        : otherKind
+                          ? { toolCallId, kind: 'execute' as const }
+                          : other),
+                },
+          )
+          const first = await held
+          await say(`chosen=${first},${scenario === scenarios.heldThenMore ? 'none' : await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeForeignUnasked: {
+          const toolCallId = 'call-18'
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'althar: report_review',
+            kind: 'other',
+            rawInput: {},
+            status: 'pending',
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'project' } } },
+          })
+          await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+          return ended()
+        }
+        case scenarios.titledMcpAsk: {
+          const asked = {
+            toolCallId: 'call-9',
+            title: 'mcp__github__merge_pull_request',
+            kind: 'other' as const,
+            rawInput: { pullNumber: 1 },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
           const chosen = await ask(asked, permissionOptions(false))
           await say(`chosen=${chosen}`)
           return ended()
         }
-        case scenarios.codexMcpAsk: {
+        case scenarios.lookalikeAsk: {
           const asked = {
-            toolCallId: 'call-6',
-            title: 'althar: report_review',
-            kind: 'execute' as const,
+            toolCallId: 'call-7',
+            title: 'mcp__althar__report_review',
+            kind: 'other' as const,
             rawInput: { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass', summary: 'Fine.' } },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })

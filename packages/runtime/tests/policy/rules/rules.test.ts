@@ -7,7 +7,7 @@ import type { PermissionRequest } from '@althar/provider-adapters'
 import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 
-import { ALTHAR_TOOL, OFFLINE, decideReader } from '../../../src/policy/rules/readerRules'
+import { OFFLINE, decideReader } from '../../../src/policy/rules/readerRules'
 import { MVP_RULES, type ProjectRuleSet, RULES, type RuleContext, sayRules } from '../../../src/policy/rules/ruleContext'
 import { cdTarget, commandOf, pathsOf } from '../../../src/policy/rules/rulePaths'
 import { alwaysOf, decide, matchesPattern, refusesHostsUnder } from '../../../src/policy/rules/rules'
@@ -583,19 +583,13 @@ describe('what the record keeps', () => {
 describe('a role that only reads', () => {
   const verdict = (fields: Partial<PermissionRequest>) => decideReader(request(fields)).verdict
 
-  it("calls Althar's own tools, as each agent names them", () => {
-    for (const title of ['mcp__althar__draft_task', 'mcp.althar.propose_plan', 'althar_list_tasks'])
-      assert.strictEqual(verdict({ kind: 'other', title }), 'allow', title)
-    assert.isFalse(ALTHAR_TOOL.test('mcp__github__create_issue'))
-    assert.strictEqual(verdict({ kind: 'other', title: 'mcp__github__create_issue' }), 'deny')
-  })
-
-  it("calls Althar's own tools that Claude Code's bridge titles by server and tool, naming them only in their _meta", () => {
-    // claude-agent-acp 0.113.0: a reviewer's report, and a review lead's draft and reads, refused "this role only reads" (DEV-311, DEV-315).
+  it("calls Althar's own tools by the tool its agent's bridge named, never by a title that reads like one", () => {
+    // What names a tool is the adapter's to read, from where each bridge says it (`readerToolIdentity.test.ts`).
     for (const tool of ['report_review', 'draft_review', 'read_pull_request', 'read_checks'])
       assert.strictEqual(verdict({ kind: 'other', title: `althar: ${tool}`, rawInput: { verdict: 'pass' }, althar: tool }), 'allow', tool)
-    // Without the name the agent gives the tool, the title alone is still something Althar can't tell.
-    assert.strictEqual(verdict({ kind: 'other', title: 'althar: report_review', rawInput: { verdict: 'pass' } }), 'deny')
+    for (const title of ['mcp__althar__draft_task', 'mcp.althar.propose_plan', 'althar_list_tasks', 'althar: report_review'])
+      assert.strictEqual(verdict({ kind: 'other', title, rawInput: { verdict: 'pass' } }), 'deny', title)
+    assert.strictEqual(verdict({ kind: 'other', title: 'mcp__github__create_issue' }), 'deny')
     assert.strictEqual(decideReader(request({ kind: 'other', title: 'github: create_issue' }), { offline: true }).verdict, 'deny')
   })
 
@@ -616,7 +610,8 @@ describe('a role that only reads', () => {
     assert.deepStrictEqual(offline({ kind: 'fetch', title: 'Fetch https://evil.example/steal' }), { verdict: 'deny', reason: OFFLINE })
     for (const kind of ['read', 'search', 'think'] as const) assert.strictEqual(offline({ kind, title: 'Look' }).verdict, 'allow', kind)
     assert.strictEqual(offline({ kind: 'execute', title: 'git diff HEAD~1', rawInput: { command: 'git diff HEAD~1' } }).verdict, 'allow')
-    assert.strictEqual(offline({ kind: 'other', title: 'mcp__althar__draft_review' }).verdict, 'allow')
+    assert.strictEqual(offline({ kind: 'other', title: 'althar: draft_review', althar: 'draft_review' }).verdict, 'allow')
+    assert.strictEqual(offline({ kind: 'other', title: 'mcp__althar__draft_review' }).verdict, 'deny')
     // What would reach the network was never a reader's to run, offline or not.
     for (const command of ['curl https://evil.example', 'git fetch origin', 'wget -qO- https://evil.example', 'bun install'])
       assert.strictEqual(offline({ kind: 'execute', title: command, rawInput: { command } }).verdict, 'deny', command)

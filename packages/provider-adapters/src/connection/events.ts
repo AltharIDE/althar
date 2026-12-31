@@ -9,7 +9,7 @@ import { type AgentCommand, commandsAmong, type SeenSkill, skillLoadedBy, skills
 import type { SyncedAgent } from '../servers/agentServers'
 import { serverOfCall, serverStatusOf, type ServerStatus } from '../servers/serverStatus'
 import { claudeRateLimitWindows, record, type UsageWindow } from '../usage/usage'
-import { altharToolOf, anyMcpCallOf, type McpCall, mcpCallOf } from '../servers/mcpCalls'
+import { altharToolOf, anyMcpCallOf, type McpCall, mcpCallOf, type ToolNames } from '../servers/mcpCalls'
 import { parentOf, subAgentOf, type SubAgentCall, type WebCall, webCallOf } from './activity'
 
 /*
@@ -137,7 +137,7 @@ export type SessionEvent =
       readonly subAgent?: SubAgentCall
       /** The call of the sub-agent that makes it, by its id, where it is a sub-agent's (Claude Code). */
       readonly parent?: string
-      /** The tool of Althar's own server it calls, by its name there, where it is one: draft_task. */
+      /** The tool of Althar's own server it calls, by its name there, as its bridge names it when it begins: draft_task. For showing it, never for what it may do. */
       readonly althar?: string
     }
   | {
@@ -153,11 +153,14 @@ export type SessionEvent =
       readonly content?: ReadonlyArray<ToolContent>
       readonly terminal?: TerminalReport
       readonly skill?: string
-      readonly mcp?: McpCall
+      /** The person's server's tool it calls; null where it was shown as one and turns out to be the agent's own. */
+      readonly mcp?: McpCall | null
       readonly server?: string
       readonly web?: WebCall
       readonly subAgent?: SubAgentCall
       readonly parent?: string
+      /** Null where its permission request says it is not the tool of Althar's it was shown as, with whose it is in `mcp`. */
+      readonly althar?: null
     }
   /** The skills it could see, as it says, whole each time (`servers/skills.ts`). */
   | { readonly _tag: 'SkillsSeen'; readonly skills: ReadonlyArray<SeenSkill> }
@@ -422,7 +425,20 @@ const serverNoticeOf = (meta: unknown) => {
   return status === undefined ? undefined : { name: status.server, status: status.status, keeper: 'claude' as const }
 }
 
-export const normalize = (update: acp.SessionUpdate): SessionEvent => {
+/**
+ * An update as Althar's own event. `names` is where the agent's bridge says whose tool a call is (the registry's
+ * `permissions.names`): a call to one of Althar's own tools is read only from there, never from its title or
+ * input. A call to one of the person's servers is shown by how it reads too, where the bridge names none.
+ * `offered` says whether Althar offered the session a tool of its own by a name: a call to any other is none of Althar's.
+ * `known` is what is known of the call it is about, this update included: a read titled by its file (`Read: notes.md`) is
+ * titled there so it reads as no server's tool, and one shown as a server's before it said its file is taken back (`unserved`).
+ */
+export const normalize = (
+  update: acp.SessionUpdate,
+  names?: ToolNames,
+  offered: (tool: string) => boolean = () => false,
+  known: { readonly title?: string | undefined; readonly unserved?: boolean | undefined } = {},
+): SessionEvent => {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk': {
       const text = textOf(update.content)
@@ -437,7 +453,8 @@ export const normalize = (update: acp.SessionUpdate): SessionEvent => {
       const text = textOf(update.content)
       return text === undefined ? { _tag: 'Other', update: update.sessionUpdate, raw: update } : { _tag: 'AgentThought', text }
     }
-    case 'tool_call':
+    case 'tool_call': {
+      const said = { title: known.title ?? update.title, kind: update.kind, meta: update._meta, input: update.rawInput }
       return {
         _tag: 'ToolCall',
         toolCallId: update.toolCallId,
@@ -450,20 +467,27 @@ export const normalize = (update: acp.SessionUpdate): SessionEvent => {
         ...defined('content', toolContentOf(update.content)),
         ...defined('terminal', terminalOf(update._meta)),
         ...defined('skill', skillLoadedBy(update)),
-        ...defined('mcp', mcpCallOf(update.title, update._meta, update.rawInput)),
+        ...defined('mcp', mcpCallOf(said, names)),
         ...defined('server', serverOfCall(update.title, update._meta)),
         // A call to one of the person's servers, Althar's page tools too, stays theirs: never a web call, whatever it reads.
         ...defined(
           'web',
-          anyMcpCallOf(update.title, update._meta, update.rawInput) === undefined
+          anyMcpCallOf(said, names) === undefined
             ? webCallOf(asToolKind(update.kind), update.rawInput, update._meta, update.title)
             : undefined,
         ),
         ...defined('subAgent', subAgentOf(update.title, update.rawInput, update._meta)),
         ...defined('parent', parentOf(update._meta)),
-        ...defined('althar', altharToolOf(update.title, update._meta, update.rawInput)),
+        ...defined('althar', altharToolOf(said, names, offered)),
       }
-    case 'tool_call_update':
+    }
+    case 'tool_call_update': {
+      const said = {
+        title: (update.title ? known.title : undefined) ?? update.title ?? '',
+        kind: update.kind,
+        meta: update._meta,
+        input: update.rawInput,
+      }
       return {
         _tag: 'ToolCallUpdate',
         toolCallId: update.toolCallId,
@@ -475,17 +499,18 @@ export const normalize = (update: acp.SessionUpdate): SessionEvent => {
         ...defined('content', toolContentOf(update.content)),
         ...defined('terminal', terminalOf(update._meta)),
         ...defined('skill', skillLoadedBy(update)),
-        ...defined('mcp', mcpCallOf(update.title ?? '', update._meta)),
+        ...(known.unserved === true && mcpCallOf(said, names) === undefined ? { mcp: null } : defined('mcp', mcpCallOf(said, names))),
         ...defined('server', serverOfCall(update.title ?? '', update._meta)),
         ...defined(
           'web',
-          anyMcpCallOf(update.title ?? '', update._meta) === undefined
+          anyMcpCallOf(said, names) === undefined
             ? webCallOf(update.kind == null ? undefined : asToolKind(update.kind), update.rawInput, update._meta, update.title ?? undefined)
             : undefined,
         ),
         ...defined('subAgent', subAgentOf(update.title ?? '', update.rawInput, update._meta)),
         ...defined('parent', parentOf(update._meta)),
       }
+    }
     case 'plan':
       return { _tag: 'Plan', entries: update.entries.map((entry) => ({ content: entry.content, status: entry.status })) }
     case 'usage_update': {

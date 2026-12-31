@@ -32,10 +32,25 @@ import type { posix } from 'node:path'
 
 export type ReaderVerdict = { readonly verdict: 'allow' } | { readonly verdict: 'deny'; readonly reason: string }
 
+const CHANGED = "What was said of this call changed, so Althar can't tell what it does, and this role only reads."
+
+const THEIRS =
+  "Althar can't tell whether another server's tool only reads, and this role does no more. Use Althar's tools, or leave it to the lead."
+const UNKNOWN = "Althar can't tell what this does, and this role only reads."
+
 const deny = (reason: string): ReaderVerdict => ({ verdict: 'deny', reason })
 
-/** Althar's own tools, as each agent names them: `mcp__althar__…` (Claude Code), `mcp.althar.…` (Codex), `althar_…` (OpenCode). */
-export const ALTHAR_TOOL = /^(mcp__althar__|mcp\.althar\.|althar_)/
+/**
+ * A name one of Althar's own tools has: lower-case words, one underscore between each.
+ */
+const OWN_TOOL = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
+
+/**
+ * Whether a request is for one of Althar's own tools: only by the tool its agent's bridge itself named, which the
+ * adapter reads from where the bridge says whose a call is and nowhere else (`ownToolAsked`, `@althar/provider-adapters`).
+ * Never by its title.
+ */
+const callsOwnTool = (request: PermissionRequest): boolean => request.althar !== undefined && OWN_TOOL.test(request.althar)
 
 /**
  * The flags a program may take in a reader's command, when some of its flags
@@ -1625,9 +1640,11 @@ const plainReaderLineReason = (command: string, options: ReaderOptions): string 
  * (`uptime`), and list tags with patterns: never the lead of a review.
  */
 export const decideReader = (request: PermissionRequest, options: ReaderOptions = {}): ReaderVerdict => {
-  // Althar's own tools answer for themselves: by the name the agent gives the tool, as Claude Code's bridge does only in a
-  // call's `_meta` (its title reads `althar: report_review`), or by a title that is that name, as Codex's is.
-  if (request.althar !== undefined || ALTHAR_TOOL.test(request.title)) return ALLOW
+  // Althar's own tools answer for themselves, each asking its own role and person. Only what the bridge named is one.
+  if (callsOwnTool(request)) return ALLOW
+  if (request.changed === true) return deny(CHANGED)
+  // What another server's tool does is known only to that server: neither its name nor the kind its agent gives it is proof.
+  if (request.mcp !== undefined) return deny(THEIRS)
   switch (request.kind) {
     case 'read':
     case 'search': {
@@ -1653,7 +1670,7 @@ export const decideReader = (request: PermissionRequest, options: ReaderOptions 
       return deny('This role only reads: a change is a task.')
     default: {
       const command = commandIn(request.rawInput) ?? (request.kind === 'execute' ? request.title : undefined)
-      if (command === undefined || command === '') return deny("Althar can't tell what this does, and this role only reads.")
+      if (command === undefined || command === '') return deny(UNKNOWN)
       if (options.web === true && options.offline !== true && readsWeb(command)) return ALLOW
       const reason = readerLineReason(command, options)
       return reason === undefined ? ALLOW : deny(reason)

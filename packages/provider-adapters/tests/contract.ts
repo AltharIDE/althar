@@ -33,6 +33,8 @@ export interface ContractSubject {
   /** Options held at a value for the session's life (the registry's `options.held`). */
   readonly held?: Readonly<Record<string, string>>
   readonly permissions?: PermissionMeanings
+  /** Whether Althar offered the session a tool of its own by this name; none unless said. */
+  readonly offersTool?: (tool: string) => boolean
   /** The words that open a failure it says as a message (the registry's `failsInText`). */
   readonly failsInText?: string
   readonly model: { readonly optionId: string; readonly switchTo: string }
@@ -66,6 +68,7 @@ export const withConnection = <A, E>(
             Ref.update(permissions, (seen) => [...seen, request]),
             () => decide(request),
           ),
+        ...(subject.offersTool === undefined ? {} : { offersTool: subject.offersTool }),
         ...(subject.permissions === undefined ? {} : { permissions: subject.permissions }),
         ...(subject.failsInText === undefined ? {} : { failsInText: subject.failsInText }),
         ...(onQuestion === undefined ? {} : { onQuestion }),

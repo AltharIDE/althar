@@ -72,6 +72,9 @@ interface Session {
   turn?: AbortController | undefined
 }
 
+/** Whose tool a call is, said only of a tool Althar resolved. */
+const servedBy = (tool: NativeTool | undefined) => (tool?.mcp === undefined ? {} : { _meta: { althar: { mcp: { ...tool.mcp } } } })
+
 const SYSTEM = `You are Althar, a coding agent working in the session's directory. GitHub Copilot supplies your model.
 Use the tools to inspect the actual files, make requested changes, and verify the result. Follow repository instructions.
 Every tool action goes through Althar's permissions. A refused action is unavailable; continue without it and explain any resulting blocker. Never try to circumvent a refusal.
@@ -436,6 +439,7 @@ export const nativeAgent = (provider: NativeProvider, options: NativeAgentOption
                 kind: tool.kind,
                 status: 'pending' as const,
                 rawInput: { ...call.input, cwd: session.cwd },
+                ...servedBy(tool),
                 ...(path ? { locations: [{ path }] } : {}),
               }
               await update({ sessionUpdate: 'tool_call', ...toolCall })
@@ -481,6 +485,7 @@ export const nativeAgent = (provider: NativeProvider, options: NativeAgentOption
                   kind: tool?.kind ?? 'other',
                   status: 'pending',
                   rawInput: call.input,
+                  ...servedBy(tool),
                 })
             }
             session.messages.push({ role: 'tool', content: result, toolCallId: call.id })

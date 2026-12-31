@@ -24,6 +24,7 @@ import {
   whoWords,
 } from '../../agents/accounts/limits'
 import type { AutoModels } from '../../agents/models/modelMoves'
+import { leadReviews } from '../../connections/codeHosts/reviewing'
 import { isAgentOff } from '../../agents/models/preferences'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
@@ -165,7 +166,10 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const lighterModel = (run: RunRow, agentId: string, model: string | null) =>
     model === null
       ? Effect.succeed(undefined)
-      : autoModels.lighter({ taskId: run.taskId, projectId: run.projectId, threadId: run.threadId, agentId, model }).pipe(
+      : reviews(run.taskId, 'implement').pipe(
+          Effect.flatMap((reviewing) =>
+            autoModels.lighter({ taskId: run.taskId, projectId: run.projectId, threadId: run.threadId, agentId, model, reviewing }),
+          ),
           Effect.flatMap((next) =>
             Effect.map(workerChoice(run, 'implement'), (worker) =>
               next === undefined || worker?.accepts(next) === false ? undefined : next,
@@ -173,6 +177,10 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           ),
           Effect.catchCause(() => Effect.succeed(undefined)),
         )
+
+  /** Whether a step goes only to an agent that can review: a review, and any step of a task that only reviews a pull request. */
+  const reviews = (taskId: string, step: LimitedStep['step'] | PlanStep['key']) =>
+    step === 'review' ? Effect.succeed(true) : leadReviews(taskId, instance.deviceId)
 
   const wasTried = (tried: ReadonlyArray<ModelChoice>, choice: ModelChoice) =>
     tried.some((one) => one.agentId === choice.agentId && one.model === choice.model)
@@ -195,12 +203,14 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       if ((yield* usageLimitOfRun(run)) !== 'move') return undefined
       // Its model turned off or gone on the planned agent and offered by another: it starts there as the lead, not as a
       // stand-in for a way it can't take (Sessions' `routed`).
+      const reads = yield* reviews(run.taskId, planned.key)
       const worker = yield* workerChoice(run, step)
       const accepts = (choice: ModelChoice) => worker?.accepts(choice) !== false && !wasTried(tried, choice)
       const way = yield* limits.route({
         agentId: planned.agentId,
         model: planned.model ?? null,
         projectId: run.projectId,
+        reads,
         ...(worker === undefined ? {} : { accepts }),
       })
       if (way.kind === 'elsewhere') return undefined
@@ -216,7 +226,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         projectId: run.projectId,
         withRoom: Option.isSome(low),
         planned,
-        ...(other === undefined ? {} : { other, ...(planned.key === 'review' ? { reviewing: true } : {}) }),
+        ...(other === undefined ? {} : { other }),
+        reviewing: reads,
       })
       if (next === undefined) return undefined
       const { model } = next
@@ -494,7 +505,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
                   ...(worker === undefined ? {} : { accepts: (choice) => worker.accepts(choice) && !wasTried(tried, choice) }),
                   ...(planned === undefined ? {} : { planned }),
                   from: { agentId, model: currentModel },
-                  ...(other === undefined ? {} : { other, ...(on.step === 'review' ? { reviewing: true } : {}) }),
+                  ...(other === undefined ? {} : { other }),
+                  reviewing: yield* reviews(on.run.taskId, on.step),
                 })
           if (next === undefined) break
           if (!(yield* going(on.run))) return
@@ -591,6 +603,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         ...(worker === undefined ? {} : { accepts: worker.accepts }),
         accountId: low === undefined ? accountId : null,
         projectId: on.run.projectId,
+        reviewing: yield* reviews(on.run.taskId, on.step),
         rather: other === undefined ? [] : [other.agentId],
         ...(planned === undefined ? {} : { planned }),
       })
@@ -667,6 +680,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const fromNamed = yield* limits.named(agentId, currentModel, accountId)
       const from = whoWords(fromNamed)
       const off = yield* isAgentOff(agentId)
+      const reads = thread.kind === 'task' && thread.taskId !== null && (yield* leadReviews(thread.taskId, instance.deviceId))
       if (off || usageLimitOf((yield* policies.current(thread.projectId)).rules) === 'move') {
         // The same agent's next account first, where the project turned that on, unless the agent is off; then the next free agent.
         const tried: ModelChoice[] = []
@@ -680,6 +694,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
                   projectId: thread.projectId,
                   ...(worker === undefined ? {} : { accepts: (choice) => worker.accepts(choice) && !wasTried(tried, choice) }),
                   from: { agentId, model: currentModel },
+                  reviewing: reads,
                 })
           if (next === undefined) break
           const { model } = next

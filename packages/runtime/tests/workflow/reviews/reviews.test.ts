@@ -14,11 +14,14 @@ import { Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Busy } from '../../../src/workflow/busy/busy'
-import { readingUntrusted, withoutSignIns } from '../../../src/store/instance/config'
+import { Agents, readingUntrusted, withoutSignIns } from '../../../src/store/instance/config'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { git as althar, gitOutcome } from '../../../src/kit/git/git'
 import { Instance } from '../../../src/store/instance/instance'
+import { Limits } from '../../../src/agents/accounts/limits'
+import { Models } from '../../../src/agents/models/models'
+import { Policies } from '../../../src/policy/policies'
 import { LeftBehind } from '../../../src/workflow/tasks/leftBehind'
 import { Nudges } from '../../../src/read/host/nudges'
 import { Plans } from '../../../src/workflow/plans/plans'
@@ -42,10 +45,13 @@ import { fact } from '../../../src/store/records/records'
 import { addItem, transcript } from '../../../src/store/threads/threads'
 import { words } from '../../../src/store/words/words'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { homeWith } from '../../support/agentHome'
 import { commandId, served, socketClient, windowClient } from '../../support/socket'
 import {
   callTool,
   callToolAtOnce,
+  fakeAgents,
+  sessionsAsked,
   fakeConnectors,
   HOST,
   hosted,
@@ -118,6 +124,19 @@ const pullRequest = (
   })
   return { pull, head }
 }
+
+/** The fake agents, Codex as one added in Settings, which no reviewer runs on. */
+const codexAdded = (each: Parameters<typeof fakeAgents>[2] = {}) =>
+  Layer.effect(
+    Agents,
+    Effect.map(Agents, ({ list }) =>
+      Agents.from(
+        list.map((entry) =>
+          entry.definition.id === 'codex' ? { ...entry, definition: { ...entry.definition, name: 'Example', noReader: true } } : entry,
+        ),
+      ),
+    ),
+  ).pipe(Layer.provide(fakeAgents({}, [], each)))
 
 /** A connected GitHub, the repository opened as a project, and the coordinator as its tools see it. */
 const project = (working: string) =>
@@ -392,6 +411,183 @@ describe('reviewing someone else’s pull request', () => {
       const again = yield* callTool(coordinator, 'review_pull_request', { pull_request: '#1', lead: { agent: 'claude-code' } })
       assert.match(again, /already reviews ninemate's pull request #1/)
     }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('allows its lead only the tools of Althar’s it is listed, by the same guard', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github, { outside: true })
+    const agent = script({
+      lead: [
+        [
+          { call: 'draft_task', asks: 'codex', input: { title: 'Retry' }, refused: true },
+          // Said to be only a read, which its lead may make of a file: it is the same tool.
+          { call: 'draft_task', asks: 'codex', kind: 'read', input: { title: 'Retry' }, refused: true },
+          { call: 'read_pull_request', asks: 'codex' },
+        ],
+        // Told why, as Codex's cancel says nothing of it.
+        [{ say: 'I only read it.' }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(at.working)
+      yield* callTool(coordinator, 'review_pull_request', { pull_request: '#1', lead: { agent: 'codex' } })
+      yield* until(
+        Effect.sync(() => agent.given.length),
+        (count) => count === 2,
+      )
+      const sql = yield* SqlClient.SqlClient
+      const decided = yield* sql<{ title: string; outcome: string }>`
+        SELECT r.title, d.outcome FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id ORDER BY d.decided_at`
+      assert.deepStrictEqual(
+        decided.map(({ title, outcome }) => [title, outcome.startsWith('allow')]),
+        [
+          ['althar: draft_task', false],
+          ['althar: draft_task', false],
+          ['althar: read_pull_request', true],
+        ],
+      )
+      played(agent)
+    }).pipe(Effect.provide(withQueries(github, ':memory:', undefined, agent)))
+  })
+
+  it.live('refuses a lead that can’t review before anything is made, so another can start it', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    const agents = codexAdded()
+    return Effect.gen(function* () {
+      const { projectId } = yield* project(at.working)
+      const reviews = yield* Reviews
+      const sql = yield* SqlClient.SqlClient
+      const asked = (agentId: string) =>
+        Effect.flatMap(Runtime.envelope('review.start', { agentId }), (envelope) =>
+          reviews.start({ envelope, projectId, pullRequest: '#1', lead: { agentId, model: null } }),
+        )
+      const refused = yield* Effect.flip(asked('codex'))
+      assert.include(
+        refused instanceof Error ? refused.message : String(refused),
+        'Example can’t review: agents added in Settings can’t yet.',
+      )
+      assert.lengthOf(yield* sql`SELECT id FROM tasks`, 0)
+      assert.lengthOf(yield* sql`SELECT id FROM folders WHERE access = 'read'`, 0)
+      const started = yield* asked('claude-code')
+      assert.isFalse(started.already)
+      const plans = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans`
+      assert.isFalse(plans.some(({ parameters }) => parameters.includes('"codex"')))
+    }).pipe(
+      Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agents })))),
+    )
+  })
+
+  it.live('hands its lead on only to an agent that can review, though one that can’t ranks first', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    // The lead's own model is on Codex too, here one added in Settings, which the ranking would take first.
+    const shared = { id: 'gpt-strong', name: 'GPT Strong' }
+    const other = { id: 'claude-strong', name: 'Claude Strong' }
+    const each = { opencode: { models: [shared] }, codex: { models: [shared] }, 'claude-code': { models: [other] } }
+    const agents = codexAdded(each)
+    return Effect.gen(function* () {
+      const { projectId } = yield* project(at.working)
+      const models = yield* Models
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      yield* until(models.catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      const lead = { agentId: 'opencode', model: shared.id }
+      yield* (yield* Reviews).start({ envelope: yield* Runtime.envelope('review.start', {}), projectId, pullRequest: '#1', lead })
+      const led = sql<{ threadId: string; agentId: string; state: string }>`
+        SELECT thread_id, agent_id, state FROM provider_sessions ORDER BY started_at, rowid`
+      const [first] = yield* until(led, (rows) => rows[0]?.state === 'active')
+      const threadId = first!.threadId
+      assert.strictEqual(first?.agentId, 'opencode')
+      const again = Effect.gen(function* () {
+        yield* sessions.stop(threadId)
+        return yield* Effect.exit(sessions.start({ threadId, ...lead }))
+      })
+      const agentNow = Effect.map(led, (rows) => rows.at(-1)?.agentId)
+      const limits = yield* Limits
+      const asked = { ...lead, projectId }
+      // Turned off as a whole, its work goes to the one that can review; a lead of ordinary work would go to the other.
+      yield* models.setAgentOff({ agentId: 'opencode', off: true })
+      const ordinary = yield* limits.route(asked)
+      assert.strictEqual(ordinary.kind === 'elsewhere' ? ordinary.to.agentId : ordinary.kind, 'codex')
+      assert.strictEqual((yield* again)._tag, 'Success')
+      assert.strictEqual(yield* agentNow, 'claude-code')
+      // Only its model turned off there: no agent that can review offers the same one, so it isn't sent to the one that can't.
+      yield* models.setAgentOff({ agentId: 'opencode', off: false })
+      yield* models.setModelBlocked({ agentId: 'opencode', model: shared.id, blocked: true })
+      assert.strictEqual((yield* limits.route(asked)).kind, 'elsewhere')
+      assert.strictEqual((yield* limits.route({ ...asked, reads: true })).kind, 'none')
+      yield* again
+      assert.isFalse((yield* led).some(({ agentId }) => agentId === 'codex'))
+    }).pipe(
+      Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agents })))),
+    )
+  })
+
+  it.live('hands its lead on only to one that can review where it runs out of usage', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    const shared = { id: 'gpt-strong', name: 'GPT Strong' }
+    const back = Date.now() + 3_600_000
+    const each = {
+      opencode: { models: [shared], outOfUsage: { until: back } },
+      codex: { models: [shared] },
+      'claude-code': { models: [{ id: 'claude-strong', name: 'Claude Strong' }] },
+    }
+    const agents = codexAdded(each)
+    return Effect.gen(function* () {
+      const { projectId } = yield* project(at.working)
+      const sql = yield* SqlClient.SqlClient
+      yield* until((yield* Models).catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      yield* (yield* Policies).set(projectId as ProjectId, { usageLimit: 'move' }, (yield* Instance).personId)
+      const lead = { agentId: 'opencode', model: shared.id }
+      yield* (yield* Reviews).start({ envelope: yield* Runtime.envelope('review.start', {}), projectId, pullRequest: '#1', lead })
+      const led = yield* until(
+        sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions ORDER BY started_at, rowid`,
+        (rows) => rows.length > 1,
+      )
+      assert.deepStrictEqual(
+        led.map(({ agentId }) => agentId),
+        ['opencode', 'claude-code'],
+      )
+    }).pipe(
+      Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agents })))),
+    )
+  })
+
+  it.live('starts its lead with none of the person’s MCP servers, though ticked for leads', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    const homeDir = homeWith({ codex: { mcp_servers: { context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp'] } } } })
+    const agentConfigs = { homeDir, folder: mkdtempSync(join(tmpdir(), 'althar-agent-sync-')), env: {} }
+    return Effect.gen(function* () {
+      const { projectId } = yield* project(at.working)
+      const before = sessionsAsked.length
+      const lead = { agentId: 'claude-code', model: null }
+      yield* (yield* Reviews).start({ envelope: yield* Runtime.envelope('review.start', {}), projectId, pullRequest: '#1', lead })
+      const [asked] = yield* until(
+        Effect.sync(() => sessionsAsked.slice(before)),
+        (all) => all.length > 0,
+      )
+      assert.deepStrictEqual(
+        asked?.params.mcpServers.map(({ name }) => name),
+        ['althar'],
+      )
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), agentConfigs }))),
+      ),
+    )
   })
 
   it.live('takes the lead’s agent by its name as well as its id', () => {

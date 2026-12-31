@@ -113,6 +113,26 @@ export class ReviewRefused extends Schema.TaggedError<ReviewRefused>()('ReviewRe
   }
 }
 
+/**
+ * Refuses a plan's steps where who reviews is on an agent Althar can't have review (`noReader`): its reviewer, one that reads
+ * only after the merge too (`after`), whose step is skipped before it; or, where the plan is a review of a pull request
+ * (`reads`), any of them.
+ */
+export const reviewersCan = (
+  list: Agents['Service']['list'],
+  steps: ReadonlyArray<{ readonly key: string; readonly agentId: string; readonly skipped?: boolean | undefined }>,
+  { reads = false, after = false }: { readonly reads?: boolean | undefined; readonly after?: boolean | undefined } = {},
+): Effect.Effect<void, ReviewRefused> => {
+  for (const step of steps) {
+    const reviews = reads || step.key === 'review'
+    if (!reviews || (step.skipped === true && !(after && step.key === 'review'))) continue
+    const definition = list.find((entry) => entry.definition.id === step.agentId)?.definition
+    if (definition === undefined && reads) return Effect.fail(ReviewRefused.of({ why: 'no_agent' }))
+    if (definition?.noReader === true) return Effect.fail(ReviewRefused.of({ why: 'cannot_review', name: definition.name }))
+  }
+  return Effect.void
+}
+
 /** A draft that can't take that turn now: posted, discarded, or being posted. */
 export class ReviewDraftClosed extends Schema.TaggedError<ReviewDraftClosed>()('ReviewDraftClosed', {
   draftId: Schema.String,
@@ -492,7 +512,7 @@ export class Reviews extends Context.Service<
       lead: { readonly agentId: string; readonly model: string | null; readonly effort?: string | null | undefined },
       actorId: ActorId,
     ): Effect.Effect<boolean, unknown>
-    /** Refuses an agent Althar doesn't have: any it has may lead a review (the person's note of 11 Nov). */
+    /** Refuses an agent Althar doesn't have, or that can't review (`noReader`): any other may lead a review (the person's note of 11 Nov). */
     canLead(agentId: string): Effect.Effect<void, ReviewRefused>
     /** Changes a draft before it is posted: its verdict, summary, and which comments are kept or what they say. */
     change(
@@ -877,9 +897,14 @@ export class Reviews extends Context.Service<
 
       /**
        * Any agent Althar has leads a review, whatever its sandbox holds it to (the person's note of 11 Nov): what it
-       * publishes stays a draft the person posts, and its commands run in its OS sandbox.
+       * publishes stays a draft the person posts, and its commands run in its OS sandbox. Not one its session would refuse, as
+       * Althar's tools don't work for a role that only reads there (`noReader`).
        */
-      const canLead = (agentId: string) => Effect.asVoid(agents.get(agentId).pipe(Effect.mapError(() => refused({ why: 'no_agent' }))))
+      const canLead = (agentId: string) =>
+        Effect.gen(function* () {
+          const { definition } = yield* agents.get(agentId).pipe(Effect.mapError(() => refused({ why: 'no_agent' })))
+          if (definition.noReader === true) return yield* refused({ why: 'cannot_review', name: definition.name })
+        })
 
       /** Its lead, told to start. A stop during startup is reported separately from an agent failure. */
       const leadOn = (

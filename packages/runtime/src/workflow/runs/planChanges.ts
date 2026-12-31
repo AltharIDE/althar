@@ -18,7 +18,7 @@ import { PlanParameters, type PlanStep, reviewOffTakesWord, type TaskEnd, ending
 import { roundsNow } from '../../policy/plansAndReviews'
 import { touchQuestion } from '../../policy/permissions/questions'
 import { change, fact, timestamp } from '../../store/records/records'
-import { ReviewRefused } from '../reviews/reviews'
+import { reviewersCan } from '../reviews/reviews'
 import {
   AFTER_TURN_WAIT,
   NEXT_SHIP_EVERY,
@@ -246,6 +246,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
       if (task.state === 'abandoned') return yield* new TaskRefused({ taskId: input.taskId, why: 'abandoned' })
+      if (input.afterMerge != null) yield* reviewersCan(agentsHere.list, [{ ...input.afterMerge, key: 'review', skipped: false }])
       const [plan] = yield* sql<{ id: string; projectId: ProjectId; parameters: string }>`
             SELECT id, project_id, parameters FROM task_plans WHERE task_id = ${input.taskId} AND state IN ('proposed', 'accepted')
             ORDER BY proposed_at DESC LIMIT 1`
@@ -394,12 +395,8 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       const wantedReview = input.steps.find((step) => step.key === 'review')
       const alike = (a: PlanStep, b: PlanStep) =>
         a.agentId === b.agentId && (a.model ?? null) === (b.model ?? null) && (a.effort ?? null) === (b.effort ?? null)
-      // Any agent Althar has may take a review's steps (Reviews.canLead).
-      if (before.reads === true)
-        for (const step of input.steps) {
-          if (step.skipped || agentsHere.list.some((entry) => entry.definition.id === step.agentId)) continue
-          return yield* ReviewRefused.of({ why: 'no_agent' })
-        }
+      // Its reviewer, or whoever leads a review of a pull request, is on an agent that can review; its lead may be on any.
+      yield* reviewersCan(agentsHere.list, input.steps, { reads: before.reads })
       // Omitted model or effort keeps that part of the same agent's choice, as changeLead does below.
       const leadChanges =
         wantedLead !== undefined &&

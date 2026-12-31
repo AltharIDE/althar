@@ -44,6 +44,8 @@ import {
   type TallyKind,
   tallyKindOf,
 } from '../rules/rules'
+import { contradictions, countContradicted } from './contradicted'
+import { MAKE_AGAIN, mayCommand, saidWhole } from '../rules/changedCalls'
 import { decideReader } from '../rules/readerRules'
 import { type AllowRule, type ProjectRuleSet, type RuleContext, type Verdict, sayAllowRule } from '../rules/ruleContext'
 import { commandOf, pathsOf } from '../rules/rulePaths'
@@ -108,8 +110,7 @@ export interface RequestContext {
 
 /** A lead's request with where its shell is now, where its agent says: what a command names relatively is read from there. */
 const withShell = (context: RequestContext, request: PermissionRequest): RequestContext => {
-  if (context.rules.role !== 'task' || context.shell === undefined || (request.kind !== 'execute' && request.kind !== 'other'))
-    return context
+  if (context.rules.role !== 'task' || context.shell === undefined || !mayCommand(request)) return context
   const shell = context.shell()
   return shell === undefined ? context : { ...context, rules: { ...context.rules, context: { ...context.rules.context, shell } } }
 }
@@ -151,7 +152,10 @@ const receiptLine = (text: string, limit = 200) => {
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line
 }
 
-/** A digest of what the action does, so a decision is tied to exactly this action. */
+/**
+ * A digest of what the action does, so a decision is tied to exactly this action: whose tool it calls, by what the agent's
+ * bridge says and not only its title, and whether its agent said something else of it, and what.
+ */
 export const actionDigest = (request: PermissionRequest) =>
   createHash('sha256')
     .update(
@@ -161,6 +165,11 @@ export const actionDigest = (request: PermissionRequest) =>
         command: commandOf(request),
         paths: pathsOf(request),
         rawInput: request.rawInput ?? null,
+        althar: request.althar ?? null,
+        mcp: request.mcp === undefined ? null : [request.mcp.server, request.mcp.tool, request.serverFrom ?? null],
+        ...(request.claimed === true ? { claimed: true } : {}),
+        changed: request.changed === true,
+        named: request.named ?? null,
       }),
     )
     .digest('hex')
@@ -213,8 +222,11 @@ type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom
 export class Permissions extends Context.Service<
   Permissions,
   {
-    /** Decides a request: the adapter's `onPermission`. */
-    decide(context: RequestContext, request: PermissionRequest): Effect.Effect<PermissionDecision>
+    /**
+     * Decides a request: the adapter's `onPermission`. `refused`, why Althar's own server would refuse the call: then no rule,
+     * switch or person allows it, and it is recorded as refused for that.
+     */
+    decide(context: RequestContext, request: PermissionRequest, refused?: string): Effect.Effect<PermissionDecision>
     /**
      * The person's answer to an attention request; with `always`, the rule it keeps, by the scope they chose of those
      * offered. Its decision keeps the client it came over (`sender`) and the envelope's device.
@@ -277,6 +289,7 @@ export class Permissions extends Context.Service<
       /** What the person allowed after its agent went on without it, by task and action, until the agent makes the call again. */
       const granted = new Set<string>()
       const deciding = new Map<Fiber.Fiber<PermissionDecision>, string>()
+      const contradicted = contradictions()
       const run = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
 
       const recordDecision = (input: {
@@ -421,7 +434,7 @@ export class Permissions extends Context.Service<
       const byRules = (projectId: ProjectId, taskId: string | null, rules: RuleContext, request: PermissionRequest, inside = false) =>
         Effect.gen(function* () {
           // Where a push without a destination goes depends on the branch checked out now.
-          const current = request.kind === 'execute' || request.kind === 'other' ? yield* currentBranch(rules.worktree) : undefined
+          const current = mayCommand(request) ? yield* currentBranch(rules.worktree) : undefined
           const { policy, project } = yield* rulesNow(projectId, taskId)
           const context: RuleContext = { ...rules, project, ...(current === undefined ? {} : { currentBranch: current }) }
           // A command the session's sandbox holds meets only what the project said itself (ADR-071).
@@ -443,7 +456,14 @@ export class Permissions extends Context.Service<
         readonly cited?: { readonly rules: ReadonlyArray<AllowRule>; readonly policyId: string }
       } => {
         if (verdict.verdict === 'deny')
-          return { decision: { decision: 'reject', reason: refusedWords(verdict.reason), decidedBy: 'rules' } }
+          return {
+            decision: {
+              decision: 'reject',
+              reason: refusedWords(verdict.reason),
+              decidedBy: 'rules',
+              ...(verdict.again === true ? { again: true } : {}),
+            },
+          }
         const [first] = verdict.rules ?? []
         return first === undefined || verdict.rules === undefined
           ? { decision: { decision: 'allow', reason: 'Allowed by the project rules.' } }
@@ -546,7 +566,7 @@ export class Permissions extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const judgment = yield* judge.judge({ ...requestContext, request, rules: ruled.project, folder: ruled.context })
           // A destination such as HEAD can change while the coordinator thinks. Git stays outside the transaction.
-          const branchNow = request.kind === 'execute' || request.kind === 'other' ? yield* currentBranch(ruled.rules.worktree) : undefined
+          const branchNow = mayCommand(request) ? yield* currentBranch(ruled.rules.worktree) : undefined
           // Re-read the rules and commit the answer together: a concurrent edit cannot slip past this check.
           return yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -612,11 +632,19 @@ export class Permissions extends Context.Service<
           )
         })
 
-      const decideRequest = (asked: RequestContext, request: PermissionRequest) =>
+      const decideRequest = (asked: RequestContext, request: PermissionRequest, refused?: string) =>
         Effect.gen(function* () {
           const requestContext = withShell(asked, request)
           const sql = yield* SqlClient.SqlClient
           const requestId = yield* newId(Ids.permissionRequest)
+          const { sessionId } = requestContext
+          // Read as it arrives: one refused while this is decided is no refusal it was made again after.
+          const earlier = contradicted.arrives(sessionId, request)
+          if (request.changed !== true && contradicted.claim(sessionId, earlier)) yield* countContradicted('clean')
+          /** Counts a refusal of a call that contradicts itself, once for each call. */
+          const refusedAgain = Effect.suspend(() =>
+            request.changed === true && contradicted.refuse(sessionId, request) ? countContradicted('refused') : Effect.void,
+          )
           return yield* Effect.gen(function* () {
             const digest = actionDigest(request)
             const kept = essentials(request.rawInput)
@@ -647,21 +675,31 @@ export class Permissions extends Context.Service<
                 })
               }),
             )
+            if (refused !== undefined) {
+              const decision: PermissionDecision = { decision: 'reject', reason: refused, decidedBy: 'rules' }
+              const { rules } = requestContext
+              const kind = rules.role === 'reader' ? 'reader' : tallyKindOf(request, rules.context)
+              yield* sql.withTransaction(
+                recordDecision({ context: requestContext, request, requestId, digest, decision, actorId: instance.systemId, kind }),
+              )
+              return decision
+            }
             // A shell command the session's sandbox holds runs there without being read (ADR-071).
             const inside = requestContext.sandbox !== undefined && runsInside(request, requestContext.sandbox)
             // A role that only reads is answered at once: allowed, or refused with a reason it reads.
             if (requestContext.rules.role === 'reader') {
               const { offline, web, cwd, trusted, contained, reads } = requestContext.rules
-              const read = inside
-                ? decideInside(request)
-                : decideReader(request, {
-                    offline: offline === true,
-                    web: web === true,
-                    ...(cwd === undefined ? {} : { cwd }),
-                    ...(trusted === true ? { trusted } : {}),
-                    ...(contained === true ? { contained } : {}),
-                    ...(reads === undefined ? {} : { reads }),
-                  })
+              const read =
+                inside && request.changed !== true
+                  ? decideInside(request)
+                  : decideReader(request, {
+                      offline: offline === true,
+                      web: web === true,
+                      ...(cwd === undefined ? {} : { cwd }),
+                      ...(trusted === true ? { trusted } : {}),
+                      ...(contained === true ? { contained } : {}),
+                      ...(reads === undefined ? {} : { reads }),
+                    })
               const decision: PermissionDecision =
                 read.verdict === 'allow'
                   ? { decision: 'allow', reason: inside ? 'It runs inside the sandbox.' : 'This role may do this.' }
@@ -677,6 +715,7 @@ export class Permissions extends Context.Service<
                   kind: inside ? 'credentials' : 'reader',
                 }),
               )
+              if (decision.decision === 'reject') yield* refusedAgain
               return decision
             }
             const rules = requestContext.rules.context
@@ -701,6 +740,10 @@ export class Permissions extends Context.Service<
               policyId = result.policyId
               verdict = result.verdict
             } else verdict = ruled.verdict
+            // One that contradicts itself is refused once and made again, before the person is asked about it: only one that takes
+            // a refusal gets a card, and each refusal is taken once.
+            if (verdict.verdict === 'ask' && request.changed === true && !contradicted.claim(sessionId, earlier))
+              verdict = { verdict: 'deny', reason: MAKE_AGAIN, again: true }
             // What the rules refuse outright, such as an agent changing things on the code host, is answered at once with what to do
             // instead; what they let through, by the allow rules where they did, goes through.
             if (verdict.verdict !== 'ask') {
@@ -722,8 +765,10 @@ export class Permissions extends Context.Service<
                   ...(cited === undefined ? {} : { cited }),
                 }),
               )
+              if (decision.decision === 'reject') yield* refusedAgain
               return decision
             }
+            if (request.changed === true) yield* countContradicted('card')
             // The rest waits for the person, with what an "always" would keep, where it would hold.
             const always = alwaysOf(request, ruleContext)
 
@@ -744,6 +789,10 @@ export class Permissions extends Context.Service<
                       command: commandOf(request),
                       paths: pathsOf(request),
                       reason: verdict.reason,
+                      // All a contradicted call was said to be: for its card alone, as a notification says the reason.
+                      ...(request.changed === true
+                        ? { said: [verdict.detail, saidWhole(request)].filter((said) => said !== undefined).join(' ') }
+                        : {}),
                       held: verdict.held,
                       // What its card says, where the rules read it as what can't be undone (ADR-097).
                       irreversible: irreversibleOf(request, ruleContext),
@@ -851,11 +900,11 @@ export class Permissions extends Context.Service<
 
       return Permissions.of({
         upFront: (projectId, taskId, rules) => run(upFront(projectId, taskId, rules)),
-        decide: (requestContext, request) =>
+        decide: (requestContext, request, refused) =>
           Effect.gen(function* () {
             // Track the whole callback, including its commit, until the adapter gets the answer.
             const fiber = yield* Effect.forkChild(
-              run(decideRequest(requestContext, request)).pipe(
+              run(decideRequest(requestContext, request, refused)).pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterrupts(cause)
                     ? Effect.interrupt
@@ -1096,10 +1145,14 @@ export class Permissions extends Context.Service<
         withdrawAll: (sessionId) =>
           run(
             Effect.andThen(
-              Effect.forEach(
-                [...deciding].filter(([, ofSession]) => ofSession === sessionId),
-                ([fiber]) => Fiber.interrupt(fiber),
-                { discard: true },
+              Effect.sync(() => contradicted.end(sessionId)).pipe(
+                Effect.andThen(
+                  Effect.forEach(
+                    [...deciding].filter(([, ofSession]) => ofSession === sessionId),
+                    ([fiber]) => Fiber.interrupt(fiber),
+                    { discard: true },
+                  ),
+                ),
               ),
               Effect.forEach(
                 // What was set aside belongs to the person now, not to the session: its end leaves it open to answer.

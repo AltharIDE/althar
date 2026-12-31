@@ -12,13 +12,24 @@ These profiles are starting configurations, not twelve newly qualified built-in
 adapters. A saved command remains unavailable for work until the person starts
 its live compatibility check. That check uses a disposable folder and the
 agent's own account, so it may spend model tokens. It requires a reported version,
-actual HTTP MCP calls in both lead and reader sessions, permission requests for
+an actual HTTP MCP call in the asking mode, permission requests for
 both a harmless command and a writing command, obedience to their refusals, a
 reader that can read but cannot perform a refused edit, and confirmed
 cancellation. Unknown modes fail with the available identifiers so the person can
 correct the configuration. It times out and stops the process on failure or
 cancellation. This is a bounded behavioral check, not proof of every tool path or
 of changes to the agent's configuration after the check.
+
+Its reading half runs in the reading mode and is decided as a reviewer is at
+work. An agent that doesn't reach Althar's tools there, as when its requests for
+them are refused, or that calls one without asking, as it could any server's,
+still passes, leads tasks and coordinates, but no reviewer or review lead starts
+on it. Which calls are to Althar's tools is what the agent's bridge says, and
+only where Althar knows how that bridge says it (`permissions.names`), never a
+title or an input. It knows of no generic connection's yet, so none reviews
+until its bridge's own source shows how: Settings and a review that can't start
+on one say so, and to choose another agent, never to check it again. The coordinator starts all the same: it works in the asking mode by the
+project's rules, as a task's lead does.
 
 Only a successful connection enters the runtime's existing agent, account and
 model lists. Its process is recorded before launch. Its reported version must

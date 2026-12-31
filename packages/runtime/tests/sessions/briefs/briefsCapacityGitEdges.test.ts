@@ -926,6 +926,7 @@ const capacity = (over: { limits?: object; usage?: string; autoModels?: object; 
     ...over.limits,
   }
   return makeRunCapacity({
+    instance: { deviceId: 'this-device' },
     limits,
     usageLimitOfRun: () => Effect.succeed(over.usage ?? 'move'),
     stepsOf: () =>

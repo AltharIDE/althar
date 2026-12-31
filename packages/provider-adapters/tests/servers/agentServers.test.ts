@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { altharToolOf, mcpCallInInput, mcpCallOf } from '../../src/servers/mcpCalls'
+import { mcpCallInInput } from '../../src/servers/mcpCalls'
 import {
   agentServers,
   asWritten,
@@ -28,36 +28,11 @@ describe('the person’s agents’ settings, read', () => {
     expect(parseJsonc('{ "mcp": { oops')).toBeUndefined()
   })
 
-  it('reads a tool’s name in each agent’s form, and quickly however long a name it is given', () => {
-    expect(mcpCallOf('mcp__my_server__merge_pull_request')).toEqual({ server: 'my_server', tool: 'merge_pull_request' })
-    expect(mcpCallOf('mcp.linear.update_issue')).toEqual({ server: 'linear', tool: 'update_issue' })
-    expect(mcpCallOf(`mcp__-__${'-__-'.repeat(20_000)}`)).toEqual({ server: '-', tool: '-__-'.repeat(20_000) })
-    expect(mcpCallOf('mcp__a b__c')).toBeUndefined()
-  })
-
-  it('names a call to Althar’s own server by its tool there, which is no one else’s MCP call', () => {
-    expect(altharToolOf('Draft', { claudeCode: { toolName: 'mcp__althar__draft_task' } })).toBe('draft_task')
-    expect(mcpCallOf('Draft', { claudeCode: { toolName: 'mcp__althar__draft_task' } })).toBeUndefined()
-    expect(altharToolOf('mcp.althar.propose_plan')).toBe('propose_plan')
-    expect(altharToolOf('althar.propose_plan')).toBe('propose_plan')
-    // Claude Code's bridge titles a call by server and tool (claude-agent-acp 0.113.0).
-    expect(altharToolOf('althar: report_review')).toBe('report_review')
-    expect(altharToolOf('althar: rm -rf src')).toBeUndefined()
-    expect(altharToolOf('mcp__linear__update_issue')).toBeUndefined()
-    expect(altharToolOf('Read file.ts')).toBeUndefined()
-  })
-
-  it('reads the call Codex’s bridge asks for from the input it shapes, whatever its title says', () => {
-    // codex-acp 2.13.0: kind `execute`, titled `althar: report_review`, nothing in `_meta`.
-    const asked = { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass' } }
-    expect(altharToolOf('althar: report_review', undefined, asked)).toBe('report_review')
-    expect(mcpCallOf('althar: report_review', undefined, asked)).toBeUndefined()
-    const theirs = { server: 'linear', tool: 'update_issue', arguments: {} }
-    expect(mcpCallOf('linear: update_issue', undefined, theirs)).toEqual({ server: 'linear', tool: 'update_issue' })
-    // A title that names Althar's tool doesn't make another server's call one.
-    expect(altharToolOf('althar: report_review', undefined, theirs)).toBeUndefined()
+  // Whose tool a call is, by what its agent's bridge says of it and never its title: `toolIdentity.test.ts`.
+  it('reads an input that is the call itself, as Codex’s bridge shapes one, and never a command’s', () => {
+    expect(mcpCallInInput({ server: 'linear', tool: 'update_issue', arguments: {} })).toEqual({ server: 'linear', tool: 'update_issue' })
     // A command's input is never a call, whatever else it holds.
-    expect(mcpCallInInput({ command: 'rm -rf src', server: 'althar', tool: 'report_review' })).toBeUndefined()
+    expect(mcpCallInInput({ command: 'echo althar-inert', server: 'althar', tool: 'report_review' })).toBeUndefined()
     expect(mcpCallInInput({ server: 'a b', tool: 'x' })).toBeUndefined()
     expect(mcpCallInInput(['althar', 'report_review'])).toBeUndefined()
   })

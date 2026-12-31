@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { removeTreeSync } from '@althar/testing'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,15 +9,20 @@ import { afterEach, vi } from 'vitest'
 import { Effect, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
-import { Ids, newId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import { compatibilityAgentMain } from '@althar/provider-adapters/testing'
-import { connect, externalDefinition } from '@althar/provider-adapters'
+import { connect, externalDefinition, qualifyAcp } from '@althar/provider-adapters'
 
 import { AgentCatalog } from '../../../src/agents/installs/agentCatalog'
 import { Agents } from '../../../src/store/instance/config'
-import { Instance } from '../../../src/store/instance/instance'
+import { decideReader } from '../../../src/policy/rules/readerRules'
 import { Models } from '../../../src/agents/models/models'
+import { setAgentOff } from '../../../src/agents/models/preferences'
+import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { reviewCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
+import { Plans } from '../../../src/workflow/plans/plans'
+import { Instance } from '../../../src/store/instance/instance'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import * as Runtime from '../../../src/runtime'
 import { runtime as baseRuntime, fakeAgents, repository } from '../../support/support'
@@ -52,6 +57,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
   for (const path of folders.splice(0)) removeTreeSync(path)
 })
+
+/** What Settings says of one that is ready: no check would change it, so it offers none. */
+const CANNOT_REVIEW =
+  'It can lead tasks and coordinate. Agents added in Settings can’t review yet: choose another for reviews, such as Claude Code or Codex.'
 
 describe('the person’s saved ACP connections', () => {
   it.live('keeps native Copilot sessions working beside dynamically registered ACP connections', () =>
@@ -107,9 +116,11 @@ describe('the person’s saved ACP connections', () => {
       // Compared whole, so a check that failed says why.
       const checked = result.connections[0]
       assert.deepStrictEqual(
-        { state: checked?.state, version: checked?.version, reason: checked?.reason },
-        { state: 'ready', version: '1.2.3', reason: null },
+        { state: checked?.state, version: checked?.version, reader: checked?.reader },
+        // Its bridge is none Althar knows to say whose tool a call is, so nothing it asks for is Althar's.
+        { state: 'ready', version: '1.2.3', reader: false },
       )
+      assert.strictEqual((yield* agents.get(spec.id)).definition.noReader, true)
       const transport = (yield* agents.get(spec.id)).transport(tmpdir())
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')
       const [process] = yield* sql<{
@@ -125,6 +136,76 @@ describe('the person’s saved ACP connections', () => {
       assert.strictEqual((yield* Effect.flip(agents.get(spec.id)))._tag, 'UnknownAgent')
     }).pipe(Effect.provide(runtime())),
   )
+
+  it.live('checks a reviewer by the rules it works by: only a call its bridge names as Althar’s passes', () =>
+    Effect.gen(function* () {
+      const definition = externalDefinition({ ...connection(), id: 'acp-example' })
+      const named = { ...definition, permissions: { ...definition.permissions, names: 'own' as const } }
+      const reads = (of: typeof definition, ...args: ReadonlyArray<string>) =>
+        qualifyAcp(
+          of,
+          (cwd) => ({ _tag: 'Process', spec: { command: 'bun', args: [compatibilityAgentMain, ...args] }, cwd }),
+          (request) => decideReader(request).verdict === 'allow',
+        ).pipe(Effect.map((check) => check.reader))
+      // One that asks to read a file by a title such as `Read: notes.md` is let read it, as at work.
+      assert.deepStrictEqual(yield* Effect.all([reads(named), reads(named, 'asks-read'), reads(named, 'asks-file'), reads(definition)]), [
+        true,
+        false,
+        true,
+        false,
+      ])
+    }),
+  )
+
+  it.live('keeps a connection whose requests for Althar’s tools a reading role is refused to leading tasks, across a restart', () => {
+    const file = database()
+    const spec = { ...connection(), command: 'bun', args: [compatibilityAgentMain, 'asks-mcp'] }
+    const check = Effect.gen(function* () {
+      const catalog = yield* AgentCatalog
+      yield* catalog.save(spec)
+      yield* catalog.check(spec.id)
+      const result = yield* until(catalog.read(), (state) => state.connections[0]?.state !== 'checking')
+      const checked = result.connections[0]
+      assert.deepInclude(checked, { state: 'ready', version: '1.2.3', reader: false })
+      assert.include(checked?.reason ?? '', CANNOT_REVIEW)
+      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, true)
+    }).pipe(Effect.provide(runtime(file)))
+    const again = Effect.gen(function* () {
+      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, true)
+      const projects = yield* Projects
+      const sessions = yield* Sessions
+      const { projectId: opened } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const projectId = opened as ProjectId
+      // The coordinator starts there: it is in the asking mode, by the project's rules, which the reading half says nothing of.
+      const coordinator = yield* (yield* Coordinator).thread(projectId)
+      yield* sessions.start({ threadId: coordinator, agentId: spec.id })
+      yield* sessions.stop(coordinator)
+      // A task's reviewer is held to the reader rules: it never starts there, but on another, or says why it can't.
+      const title = 'Retry checkout'
+      const { taskId } = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', { title }), projectId, title })
+      const threadId = 'thr_11111111111111111111111111111111'
+      const plans = yield* Plans
+      const actorId = (yield* Instance).personId
+      const steps = [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }] as const
+      yield* plans.start(yield* plans.propose({ projectId, taskId, steps, reason: null, actorId, held: true }), actorId)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`INSERT INTO threads (id, project_id, kind, task_id, execution_id, node_key, created_at)
+        SELECT ${threadId}, r.project_id, 'step', r.task_id, e.id, 'review', '2026-01-01T00:00:00.000Z'
+        FROM runs r JOIN workflow_executions e ON e.run_id = r.id WHERE r.task_id = ${taskId}`
+      // Its copy of the work, there already.
+      const [work] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      mkdirSync(reviewCopyOf(work?.path ?? assert.fail('no worktree')), { recursive: true })
+      const others = (yield* Agents).list.map(({ definition }) => definition.id as string).filter((id) => id !== spec.id)
+      for (const id of others) yield* setAgentOff(id, true)
+      const failed = yield* Effect.flip(sessions.start({ threadId, agentId: spec.id }))
+      assert.include(failed instanceof Error ? failed.message : String(failed), `${spec.name} can’t review, and no other agent has room`)
+      for (const id of others) yield* setAgentOff(id, false)
+      const sessionId = yield* sessions.start({ threadId, agentId: spec.id })
+      const [started] = yield* sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions WHERE id = ${sessionId}`
+      assert.include(others, started?.agentId)
+    }).pipe(Effect.provide(runtime(file)))
+    return Effect.andThen(check, again)
+  })
 
   it.live('reports the advertised modes when a real agent rejects the configured reader mode', () =>
     Effect.gen(function* () {
@@ -207,6 +288,9 @@ describe('the person’s saved ACP connections', () => {
     const read = Effect.gen(function* () {
       const agents = yield* Agents
       const entry = yield* agents.get(spec.id)
+      // Checked before the check looked at a reading role: it leads, and no check would let it review yet.
+      assert.strictEqual(entry.definition.noReader, true)
+      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', CANNOT_REVIEW)
       const transport = entry.transport(tmpdir())
       assert.strictEqual(transport._tag, 'Process')
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')

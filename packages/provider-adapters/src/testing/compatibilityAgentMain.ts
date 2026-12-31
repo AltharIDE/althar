@@ -3,6 +3,8 @@ import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 import { compatibilityPeer } from './compatibilityPeer'
 
-compatibilityPeer(null).agent.app.connect(
+const bad = (['asks-mcp', 'asks-read', 'asks-file'] as const).find((one) => process.argv.includes(one)) ?? null
+
+compatibilityPeer(bad).agent.app.connect(
   acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>),
 )

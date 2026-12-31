@@ -10,6 +10,7 @@ import { answerFor, connect, type PermissionOption, type PromptFile, promptBlock
 import { type Question, type QuestionAnswer, questionContent } from '../../src/connection/questions'
 import { AgentRequestFailed, OptionUnavailable, TurnInProgress } from '../../src/failures/errors'
 import { changeOf, type SessionEvent } from '../../src/connection/events'
+import type { McpCall, ToolNames } from '../../src/servers/mcpCalls'
 import type { Classified } from '../../src/failures/failures'
 import {
   codexLikeMeanings,
@@ -26,7 +27,7 @@ import { type ContractSubject, type Decide, text, withConnection } from '../cont
 
 // An agent with no refusal that carries its turn on beyond those it offers, so a refusal of its file edit stops its turn
 // and Althar resumes it.
-const { carryOn: _carryOn, ...stopsWhereOffered } = codexLikeMeanings
+const { carryOn: _carryOn, names: _names, ...stopsWhereOffered } = codexLikeMeanings
 
 const fake: ContractSubject = {
   name: 'fake agent',
@@ -485,26 +486,474 @@ describe('AgentConnection', () => {
       }),
     )
 
-    it.live("names the Althar tool Claude Code's bridge asks for by its _meta, as its title says only server and tool", () =>
+    // Whose tool a request asks for is what the agent's bridge says of the call, where its registry entry says it speaks (`names`).
+    const asked = (prompt: string, names: ToolNames | undefined, offersTool = (tool: string): boolean => tool === 'report_review') =>
+      withConnection(
+        { ...fake, offersTool, permissions: { ...stopsWhereOffered, ...(names === undefined ? {} : { names }) } },
+        (connection, permissions) =>
+          Effect.gen(function* () {
+            const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+            const events = yield* Stream.runCollect(session.prompt(prompt))
+            const requests = yield* Ref.get(permissions)
+            const [request] = requests
+            const call = events.find((event) => event._tag === 'ToolCall')
+            return {
+              request: { title: request?.title, kind: request?.kind, althar: request?.althar, mcp: request?.mcp },
+              /** The tool of Althar's own each request was read as asking for, in order. */
+              each: requests.map((one) => one.althar),
+              read: requests.map(({ mcp, kind, rawInput, paths }) => ({ mcp, kind, rawInput, paths })),
+              titles: requests.map((one) => one.title),
+              changed: requests.map((one) => one.changed),
+              opened: call?._tag === 'ToolCall' ? call.althar : undefined,
+              takenBack: events.filter((event) => event._tag === 'ToolCallUpdate' && event.althar === null).length,
+              // Whose it is by the time it was asked about: as it began, then as an update takes it back.
+              event:
+                call?._tag !== 'ToolCall'
+                  ? undefined
+                  : events.reduce(
+                      (whose: { readonly althar: string | undefined; readonly mcp: McpCall | undefined }, event) =>
+                        event._tag === 'ToolCallUpdate' && event.althar === null
+                          ? { althar: undefined, mcp: event.mcp ?? undefined }
+                          : whose,
+                      { althar: call.althar, mcp: call.mcp },
+                    ),
+            }
+          }),
+        allow,
+      )
+
+    it.live(
+      "names the Althar tool Claude Code's bridge asks for by the call's _meta and the server its request says, never its title",
+      () =>
+        Effect.gen(function* () {
+          const { request, event } = yield* asked(scenarios.claudeMcpAsk, 'meta')
+          assert.deepStrictEqual(
+            { request, event },
+            {
+              request: { title: 'althar: report_review', kind: 'other', althar: 'report_review', mcp: undefined },
+              event: { althar: 'report_review', mcp: undefined },
+            },
+          )
+        }),
+    )
+
+    it.live("takes a server its request says didn't come from Althar for someone else's", () =>
       Effect.gen(function* () {
-        const { events, permissions } = yield* turn(scenarios.claudeMcpAsk, allow)
-        assert.strictEqual(text(events), 'chosen=allow-once')
+        const foreign = yield* asked(scenarios.claudeForeignAsk, 'meta')
+        assert.deepStrictEqual(foreign.request, {
+          title: 'althar: report_review',
+          kind: 'other',
+          althar: undefined,
+          mcp: { server: 'althar', tool: 'report_review' },
+        })
+        assert.deepStrictEqual(foreign.event, { althar: undefined, mcp: { server: 'althar', tool: 'report_review' } })
+        // And one the request says nothing of: no standing as Althar's own.
+        const unsaid = yield* asked(scenarios.claudeUnsaidAsk, 'meta')
+        assert.isUndefined(unsaid.request.althar)
+        assert.deepStrictEqual(unsaid.request.mcp, { server: 'althar', tool: 'report_review' })
+        assert.deepStrictEqual(unsaid.event, { althar: undefined, mcp: { server: 'althar', tool: 'report_review' } })
+      }),
+    )
+
+    it.live("names the Althar tool Codex's bridge asks for by the call it marked and shaped, though the request says only its id", () =>
+      Effect.gen(function* () {
+        const { request, event } = yield* asked(scenarios.codexMcpAsk, 'input')
         assert.deepStrictEqual(
-          { title: permissions[0]?.title, kind: permissions[0]?.kind, althar: permissions[0]?.althar, mcp: permissions[0]?.mcp },
-          { title: 'althar: report_review', kind: 'other', althar: 'report_review', mcp: undefined },
+          { request, event },
+          {
+            request: { title: 'althar: report_review', kind: 'execute', althar: 'report_review', mcp: undefined },
+            event: { althar: 'report_review', mcp: undefined },
+          },
         )
       }),
     )
 
-    it.live("names the Althar tool Codex's bridge asks for by the call its input says, though it asks as a command", () =>
+    it.live("takes nothing for Althar's from what another bridge would have said, nor for an agent whose bridge is not known to say", () =>
       Effect.gen(function* () {
-        const { events, permissions } = yield* turn(scenarios.codexMcpAsk, allow)
-        assert.strictEqual(text(events), 'chosen=allow-once')
+        for (const [prompt, names] of [
+          [scenarios.claudeMcpAsk, 'input'],
+          [scenarios.claudeMcpAsk, 'own'],
+          [scenarios.claudeMcpAsk, 'envelope'],
+          [scenarios.claudeMcpAsk, undefined],
+          [scenarios.codexMcpAsk, 'meta'],
+          [scenarios.codexMcpAsk, 'own'],
+          [scenarios.codexMcpAsk, 'envelope'],
+          [scenarios.codexMcpAsk, undefined],
+          [scenarios.antigravityMcpAsk, 'meta'],
+          [scenarios.antigravityMcpAsk, 'input'],
+          [scenarios.antigravityMcpAsk, 'own'],
+          [scenarios.antigravityMcpAsk, undefined],
+        ] as const) {
+          const { request, event } = yield* asked(prompt, names)
+          assert.isUndefined(request.althar, `${prompt} ${names}`)
+          assert.isUndefined(event?.althar, `${prompt} ${names}`)
+        }
+      }),
+    )
+
+    it.live(
+      "takes nothing for Althar's from a title and an input that only read like one of its tools, whichever way the bridge speaks",
+      () =>
+        Effect.gen(function* () {
+          for (const names of ['meta', 'input', 'own', 'envelope', undefined] as const) {
+            const { request, event } = yield* asked(scenarios.lookalikeAsk, names)
+            assert.deepStrictEqual(
+              request,
+              // The rules hold it as they would anyone's call of that name; the thread says nothing of it.
+              {
+                title: 'mcp__althar__report_review',
+                kind: 'other',
+                althar: undefined,
+                mcp: { server: 'althar', tool: 'report_review' },
+              },
+              String(names),
+            )
+            assert.deepStrictEqual(event, { althar: undefined, mcp: undefined }, String(names))
+          }
+        }),
+    )
+
+    it.live("names the Althar tool Antigravity's bridge asks for, and none where its title and _meta disagree", () =>
+      Effect.gen(function* () {
+        const names = agents.antigravity.permissions.names
+        const { request, event } = yield* asked(scenarios.antigravityMcpAsk, names)
         assert.deepStrictEqual(
-          { title: permissions[0]?.title, kind: permissions[0]?.kind, althar: permissions[0]?.althar, mcp: permissions[0]?.mcp },
-          { title: 'althar: report_review', kind: 'execute', althar: 'report_review', mcp: undefined },
+          { request, event },
+          {
+            request: { title: 'althar_report_review', kind: 'other', althar: 'report_review', mcp: undefined },
+            event: { althar: 'report_review', mcp: undefined },
+          },
+        )
+        const mismatch = yield* asked(scenarios.antigravityMismatchAsk, names)
+        assert.isUndefined(mismatch.request.althar)
+        assert.isUndefined(mismatch.event?.althar)
+      }),
+    )
+
+    it.live("takes no tool for Althar's that it didn't offer the session, whatever the bridge names", () =>
+      Effect.gen(function* () {
+        for (const [prompt, names] of [
+          [scenarios.claudeMcpAsk, 'meta'],
+          [scenarios.codexMcpAsk, 'input'],
+          [scenarios.antigravityMcpAsk, 'envelope'],
+        ] as const) {
+          const { request, event } = yield* asked(prompt, names, () => false)
+          assert.isUndefined(request.althar, prompt)
+          assert.isUndefined(event?.althar, prompt)
+        }
+      }),
+    )
+
+    it.live("takes back a call's label where an update named another server before its request", () =>
+      Effect.gen(function* () {
+        const mcp = { server: 'notes', tool: 'add' }
+        const { request, event, opened, takenBack } = yield* asked(scenarios.claudeRenamedAsk, 'meta')
+        assert.strictEqual(opened, 'report_review')
+        assert.isUndefined(request.althar)
+        assert.deepStrictEqual(request.mcp, mcp)
+        assert.strictEqual(takenBack, 1)
+        assert.deepStrictEqual(event, { althar: undefined, mcp })
+      }),
+    )
+
+    it.live("takes no request for Althar's whose own words disagree with the call it follows", () =>
+      Effect.gen(function* () {
+        const { request, event, opened, takenBack } = yield* asked(scenarios.antigravityRetitledAsk, 'envelope')
+        assert.strictEqual(opened, 'report_review')
+        assert.isUndefined(request.althar)
+        assert.strictEqual(takenBack, 1)
+        assert.isUndefined(event?.althar)
+      }),
+    )
+
+    it.live("takes a request that says only its call's id for none of Althar's where an update contradicted how the call began", () =>
+      Effect.gen(function* () {
+        const { request, event, opened, takenBack } = yield* asked(scenarios.antigravityRetitledThenBareAsk, 'envelope')
+        assert.strictEqual(opened, 'report_review')
+        assert.isUndefined(request.althar)
+        assert.strictEqual(takenBack, 1)
+        assert.isUndefined(event?.althar)
+      }),
+    )
+
+    it.live("takes no request for Althar's once anything said of the call has disagreed, for as long as it runs", () =>
+      Effect.gen(function* () {
+        const read: Array<readonly [string, ReadonlyArray<string | undefined>]> = []
+        const cases = [
+          // An update that names another tool whole, and a request that says only the call's id.
+          [scenarios.antigravityRenamedThenBareAsk, 'envelope', [undefined]],
+          // A request that disagrees, and another that says only the call's id.
+          [scenarios.antigravityRetitledAskThenBareAsk, 'envelope', [undefined, undefined]],
+          // An opening that disagrees with itself, and an update that doesn't.
+          [scenarios.antigravityMismatchThenNamedAsk, 'envelope', [undefined]],
+          // A request whose server didn't come from Althar, and another that says it did.
+          [scenarios.claudeForeignThenOwnAsk, 'meta', [undefined, undefined]],
+          // Nothing disagrees: asked about twice, it is Althar's both times.
+          [scenarios.codexMcpAskTwice, 'input', ['report_review', 'report_review']],
+        ] as const
+        for (const [prompt, names] of cases) read.push([prompt, (yield* asked(prompt, names)).each])
+        assert.deepStrictEqual(
+          read,
+          cases.map(([prompt, , each]) => [prompt, [...each]]),
         )
       }),
+    )
+
+    it.live('reads no call by the tool it began as once its request or an update says it is a command', () =>
+      Effect.gen(function* () {
+        for (const prompt of [scenarios.codexMcpThenCommandAsk, scenarios.codexMcpThenCommandBareAsk]) {
+          const { read } = yield* asked(prompt, 'input')
+          // Asked about again by its id alone, it is still what it last said.
+          const command = {
+            mcp: undefined,
+            kind: 'execute' as const,
+            rawInput: { command: 'git push --force origin main' },
+            paths: ['inert.txt'],
+          }
+          assert.deepStrictEqual(read, [command, command], prompt)
+        }
+      }),
+    )
+
+    it.live('says a call changed once anything said of it is about something else, and reads it by what it said last', () =>
+      Effect.gen(function* () {
+        const command = (rawInput?: unknown) => ({ mcp: undefined, kind: 'execute' as const, rawInput, paths: ['inert.txt'] })
+        const merge = { mcp: { server: 'github', tool: 'merge_pull_request' }, kind: 'other' as const, rawInput: undefined, paths: [] }
+        for (const [prompt, names, title, last] of [
+          [scenarios.codexMcpThenTitledAsk, 'input', 'git push --force origin main', command()],
+          [scenarios.codexMcpThenTitledBareAsk, 'input', 'git push --force origin main', command()],
+          [scenarios.codexMergeThenTitledAsk, 'input', 'echo inert', command()],
+          // Another tool in between is lost from what it says last, never that it changed.
+          [scenarios.codexListThenMergeThenTitledAsk, 'input', 'echo inert', { ...command(), kind: 'other' as const, paths: [] }],
+          // An agent whose bridge names its tools nowhere Althar knows: its calls are read by their input and title alone.
+          [scenarios.unmarkedListThenMergeAsk, undefined, 'mcp__github__merge_pull_request', merge],
+        ] as const) {
+          const { read, titles, changed } = yield* asked(prompt, names)
+          assert.deepStrictEqual(read, [last, last], prompt)
+          assert.deepStrictEqual(titles, [title, title], prompt)
+          assert.deepStrictEqual(changed, [true, true], prompt)
+        }
+      }),
+    )
+
+    it.live('asks again by the id alone as it asked, where something else was said by an input or by the server alone', () =>
+      Effect.gen(function* () {
+        for (const [prompt, names, mcp] of [
+          [scenarios.titledThenOtherInputAsk, undefined, { server: 'github', tool: 'get_file' }],
+          [scenarios.claudeServerChangedAsk, 'meta', { server: 'github', tool: 'list' }],
+          [scenarios.titledThenCommandInputAsk, undefined, undefined],
+          [scenarios.antigravityThenCommandInputAsk, 'envelope', undefined],
+        ] as const) {
+          const { read, changed, each } = yield* asked(prompt, names)
+          assert.deepStrictEqual(each, [undefined, undefined], prompt)
+          assert.deepStrictEqual(
+            read.map((one) => one.mcp),
+            [mcp, mcp],
+            prompt,
+          )
+          assert.deepStrictEqual(changed, [true, true], prompt)
+        }
+      }),
+    )
+
+    it.live('refuses a request still being decided once its call is said to be something else, and never one only said more of', () =>
+      Effect.gen(function* () {
+        const held = (prompt: string, names?: ToolNames) =>
+          Effect.gen(function* () {
+            const answered = yield* Deferred.make<void>()
+            const dropped = yield* Ref.make(0)
+            let asks = 0
+            // The first is held until what follows it has been read, then allowed, as a person slow to answer would.
+            const decide: Decide = () =>
+              Effect.suspend(() =>
+                (asks += 1) === 1
+                  ? Deferred.await(answered).pipe(
+                      Effect.as({ decision: 'allow' as const }),
+                      Effect.onInterrupt(() => Ref.update(dropped, (count) => count + 1)),
+                    )
+                  : Effect.succeed({ decision: 'allow' as const }),
+              )
+            return yield* withConnection(
+              names === undefined ? fake : { ...fake, permissions: { ...stopsWhereOffered, names } },
+              (connection, permissions) =>
+                Effect.gen(function* () {
+                  const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+                  const events = yield* session.prompt(prompt).pipe(
+                    Stream.tap((event) =>
+                      event._tag === 'ToolCallUpdate' && (event.status !== 'completed' || prompt === scenarios.heldThenEndedThenAnother)
+                        ? Deferred.succeed(answered, undefined)
+                        : Effect.void,
+                    ),
+                    Stream.runCollect,
+                  )
+                  return {
+                    decisions: find(events, 'PermissionAnswered').map((event) => event.decision),
+                    said: text(events),
+                    dropped: yield* Ref.get(dropped),
+                    changed: (yield* Ref.get(permissions)).map((one) => one.changed),
+                    inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
+                    paths: (yield* Ref.get(permissions)).map((one) => one.paths),
+                    named: (yield* Ref.get(permissions)).map((one) => one.named),
+                    saidMore: (yield* Ref.get(permissions)).map((one) => one.saidMore),
+                    saidAs: (yield* Ref.get(permissions)).map((one) => one.saidAs?.map(({ words }) => words)),
+                    servers: (yield* Ref.get(permissions)).map(({ mcp, serverFrom }) => [mcp?.server, mcp?.tool, serverFrom]),
+                  }
+                }),
+              decide,
+            )
+          })
+        // A part of the input, sent late, leaves the request as it was asked, and so its retry; a request of its own doesn't.
+        const whole = { page: 1, dry_run: true }
+        const late = yield* held(scenarios.claudeLatePartAsk, 'meta')
+        assert.deepStrictEqual([late.decisions, late.dropped, late.changed], [['allow', 'allow'], 0, [undefined, undefined]])
+        assert.deepStrictEqual(late.inputs, [whole, whole])
+        const fewer = yield* held(scenarios.claudeFewerAsk, 'meta')
+        assert.deepStrictEqual([fewer.decisions.toSorted(), fewer.dropped, fewer.changed], [['allow', 'reject'], 1, [undefined, true]])
+        assert.deepStrictEqual(fewer.inputs, [whole, { page: 1 }])
+        // However many, on a call that contradicts itself too: none of them is another input it was given.
+        const parts = yield* held(scenarios.claudeChangedLatePartsAsk, 'meta')
+        assert.deepStrictEqual([parts.decisions, parts.dropped, parts.changed], [['allow', 'allow'], 0, [true, true]])
+        assert.deepStrictEqual(parts.saidMore, [undefined, undefined])
+        assert.strictEqual(new Set(parts.named).size, 1)
+        const more = yield* held(scenarios.heldThenMore)
+        assert.deepStrictEqual([more.decisions, more.dropped, more.changed], [['allow'], 0, [undefined]])
+        assert.include(more.said, 'chosen=allow-once,none')
+        // Ended while it waited, and answered: nothing of it is kept, so another call begun by its id is judged by its own words.
+        const ended = yield* held(scenarios.heldThenEndedThenAnother)
+        assert.deepStrictEqual([ended.decisions, ended.dropped, ended.changed], [['allow', 'allow'], 0, [undefined, undefined]])
+        assert.deepStrictEqual(ended.inputs, [{ page: 1 }, undefined])
+        for (const [prompt, changed] of [
+          [scenarios.heldThenChanged, [undefined, true]],
+          [scenarios.heldChangedThenChanged, [true, true]],
+          [scenarios.heldThenThirdName, [true, true]],
+          // Ended, and its id begun again: another call, judged by its own words alone.
+          [scenarios.heldThenEndedAndChanged, [undefined, undefined]],
+          [scenarios.heldThenEndedAndReopened, [undefined, undefined]],
+          [scenarios.heldThenAskedAnew, [undefined, true]],
+          // The same tool still, given something else: what was asked about may be what it does.
+          [scenarios.heldThenOtherArgument, [undefined, true]],
+          [scenarios.heldThenOtherPath, [undefined, true]],
+          // So with one its bridge only marks as a server's, whichever tool that is.
+          [scenarios.markedHeldThenOtherArgument, [undefined, true]],
+          [scenarios.markedHeldThenOtherPath, [undefined, true]],
+          [scenarios.markedHeldThenOtherKind, [undefined, true]],
+        ] as const) {
+          const met = yield* held(prompt)
+          assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)
+          assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
+          // What it was named by is part of the request, where that changed, so an answer to one is none to the other.
+          if (prompt === scenarios.heldThenThirdName) {
+            assert.strictEqual(new Set(met.named).size, 2)
+            assert.includeMembers([...(met.saidAs[1] ?? [])], ['notes: list', 'notes: update', 'notes: remove'])
+          }
+          assert.deepStrictEqual(
+            met.named.map((one) => one !== undefined),
+            changed.map((one) => one === true),
+            prompt,
+          )
+          if (prompt === scenarios.heldThenEndedAndReopened)
+            assert.deepStrictEqual(
+              [met.inputs, met.paths],
+              [
+                [{ page: 1 }, undefined],
+                [['/tmp/one.md'], []],
+              ],
+            )
+          if (prompt === scenarios.heldThenOtherPath) assert.deepStrictEqual(met.paths, [['/tmp/one.md'], ['/tmp/two.md']])
+          if (prompt === scenarios.heldThenOtherArgument) assert.deepStrictEqual(met.inputs, [{ page: 1 }, { page: 2 }])
+        }
+        // The server said late, which nothing said before disagrees with: another tool of another server, or one of the same name.
+        for (const [prompt, now] of [
+          [scenarios.claudeHeldThenParted, ['notes__list', 'merge_pull_request', 'project']],
+          [scenarios.claudeHeldThenSourced, ['notes', 'list__merge_pull_request', 'project']],
+        ] as const) {
+          const met = yield* held(prompt, 'meta')
+          assert.deepStrictEqual([met.decisions.toSorted(), met.dropped], [['allow', 'reject'], 1], prompt)
+          assert.deepStrictEqual(met.servers, [['notes', 'list__merge_pull_request', undefined], [...now]], prompt)
+        }
+      }),
+    )
+
+    it.live("never labels a call Althar's whose opening says its server came from somewhere else, though nothing asks permission", () =>
+      Effect.gen(function* () {
+        const { opened, takenBack, event } = yield* asked(scenarios.claudeForeignUnasked, 'meta')
+        assert.isDefined(event)
+        assert.isUndefined(opened)
+        assert.strictEqual(takenBack, 0)
+      }),
+    )
+
+    it.live('says no call changed that every bridge names the same throughout', () =>
+      Effect.gen(function* () {
+        for (const [prompt, names] of [
+          [scenarios.claudeMcpAsk, 'meta'],
+          [scenarios.claudeServerAsk, 'meta'],
+          [scenarios.codexMcpAskTwice, 'input'],
+          [scenarios.antigravityMcpAsk, 'envelope'],
+          [scenarios.titledMcpAsk, undefined],
+          [`${scenarios.run}git status`, undefined],
+        ] as const) {
+          const { changed } = yield* asked(prompt, names)
+          assert.isNotEmpty(changed, prompt)
+          assert.isTrue(
+            changed.every((one) => one === undefined),
+            prompt,
+          )
+        }
+      }),
+    )
+
+    it.live("takes back a call's label as an update disagrees, before it ends, though nothing asks permission", () =>
+      Effect.gen(function* () {
+        const said = (prompt: string) =>
+          withConnection(
+            { ...fake, offersTool: () => true, permissions: { ...stopsWhereOffered, names: 'input' } },
+            (connection) =>
+              Effect.gen(function* () {
+                const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+                const events = yield* Stream.runCollect(session.prompt(prompt))
+                return events.flatMap((event) =>
+                  event._tag === 'ToolCall' || event._tag === 'ToolCallUpdate'
+                    ? [event.althar === undefined ? (event.status ?? '') : `label ${event.althar}`]
+                    : [],
+                )
+              }),
+            allow,
+          )
+        assert.deepStrictEqual(yield* said(scenarios.codexRenamedUnasked), [
+          'label report_review',
+          'label null',
+          'in_progress',
+          'completed',
+        ])
+        assert.deepStrictEqual(yield* said(scenarios.codexRenamedAsItEnds), ['label report_review', 'label null', 'completed'])
+        assert.deepStrictEqual(yield* said(scenarios.codexMcpUnasked), ['label report_review', 'completed'])
+      }),
+    )
+
+    it.live("says a call to someone else's server by the server's own name, as Claude Code's request gives it", () =>
+      Effect.gen(function* () {
+        const { request } = yield* asked(scenarios.claudeServerAsk, 'meta')
+        assert.isUndefined(request.althar)
+        assert.deepStrictEqual(request.mcp, { server: 'git.hub', tool: 'merge_pull_request' })
+      }),
+    )
+
+    it.live(
+      "reads a call to someone else's server by its title where the bridge names none, for the rules to hold it to what it does",
+      () =>
+        Effect.gen(function* () {
+          const mcp = { server: 'github', tool: 'merge_pull_request' }
+          for (const names of [undefined, 'meta', 'input', 'own', 'envelope'] as const) {
+            const { request, event } = yield* asked(scenarios.titledMcpAsk, names)
+            assert.deepStrictEqual(
+              request,
+              { title: 'mcp__github__merge_pull_request', kind: 'other', althar: undefined, mcp },
+              String(names),
+            )
+            assert.deepStrictEqual(event, { althar: undefined, mcp }, String(names))
+          }
+        }),
     )
 
     it.live('runs the command it is given, asking first, as a tool call of its own each time', () =>

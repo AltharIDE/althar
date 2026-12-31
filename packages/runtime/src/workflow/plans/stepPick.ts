@@ -1,11 +1,12 @@
 import { isAgentDefault, knownModelName } from '@althar/contracts'
 import { Clock, Effect, Schema } from 'effect'
 
-import { Agents } from '../../store/instance/config'
+import { saidOf } from '../../kit/errors/errorCodes'
+import { Agents, noReaders } from '../../store/instance/config'
 import { Models } from '../../agents/models/models'
 import { blockedModelsOf, isAgentOff } from '../../agents/models/preferences'
 import { ToolRefused } from '../../kit/errors/toolErrors'
-import { describeModels, type Route, routeTo, usableModels } from '../../agents/models/usableModels'
+import { describeModels, type Route, routeTo, usableModels as usableFor } from '../../agents/models/usableModels'
 
 /*
  * A step's model, as list_models names it; or, as plans once did, an agent and its own id for the model. And how hard it
@@ -63,11 +64,22 @@ export const effortOf = (
  * a model as list_models writes it, taken the best way there is; or an
  * agent, on its own id for a model or on its own default. An agent may be
  * named by its id or its name, and its model by its name or its id there.
- * With keepAgent, the agent is the one asked for, never another that offers the same model.
+ * With keepAgent, the agent is the one asked for, never another that offers the same model. With reviewing, the step is a
+ * reviewer's: only the agents a reviewer runs on are ways to a model, and one named that isn't is refused.
  */
-export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: string, keepAgent = false) =>
+export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: string, keepAgent = false, reviewing = false) =>
   Effect.gen(function* () {
     const agents = yield* Agents
+    const not = reviewing ? yield* noReaders : []
+    const usableModels = (project: string) =>
+      Effect.map(usableFor(project), (all) =>
+        not.length === 0
+          ? all
+          : all.flatMap((model) => {
+              const routes = model.routes.filter((route) => !not.includes(route.agentId))
+              return routes.length === 0 ? [] : [{ ...model, routes }]
+            }),
+      )
     // On the way it goes, at an effort that model takes there; named as the plan names it.
     const on = (route: Route, named: string) =>
       Effect.map(effortOf(named, route.efforts, pick.effort), (effort) => ({
@@ -76,6 +88,10 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
         ...(effort === null ? {} : { effort }),
       }))
     const agentId = pick.agent === undefined ? undefined : yield* agentIdOf(pick.agent)
+    if (agentId !== undefined && not.includes(agentId)) {
+      const name = agents.list.find((one) => one.definition.id === agentId)?.definition.name ?? agentId
+      return yield* new ToolRefused({ message: saidOf({ _tag: 'ReviewRefused', why: 'cannot_review', name }) })
+    }
     // An agent the person turned off takes no step, on any model: the model named goes another way, where one has it and
     // the agent isn't the one asked for (a step handed on); else it is refused, with what can be used.
     if (agentId !== undefined && (yield* isAgentOff(agentId))) {
@@ -146,3 +162,6 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
     const effort = yield* effortOf(pick.model ?? `${agent.name}'s default model`, levels, pick.effort)
     return { agentId, model: model ?? null, ...(effort === null ? {} : { effort }) }
   })
+
+/** A reviewer's step, from what the plan names, as `stepOf` reads it: never on an agent no reviewer runs on. */
+export const reviewStepOf = (projectId: string, pick: typeof StepPick.Type, use?: string) => stepOf(projectId, pick, use, false, true)

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { type AgentDefinition, type AgentId, agents as registry, PLAIN_STRATEGY, type SessionOptions } from '@althar/provider-adapters'
-import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain } from '@althar/provider-adapters/testing'
+import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain, meaningsAs } from '@althar/provider-adapters/testing'
 import { Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -223,7 +223,7 @@ export const definition = (
     shared: (names) => names.filter((name) => name !== 'auth.json'),
     ...(oneAccount.includes(id) ? { accounts: 'one' as const } : {}),
   },
-  permissions: codexLikeMeanings,
+  permissions: registry[id as AgentId] === undefined ? codexLikeMeanings : meaningsAs(registry[id as AgentId].permissions),
   permissionJudge: { sessionMeta: { fake: { tools: [] } } },
   // One fake agent passes session options, as Claude Code's entry does.
   ...(id === 'claude-code'

@@ -37,7 +37,20 @@ const sparseAgent = () => ({
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
         })
       const prompt = params.prompt.map((block) => (block.type === 'text' ? block.text : '')).join('')
-      if (prompt === 'ask-for-the-request') {
+      if (prompt === 'read') {
+        const tell = (update: acp.SessionUpdate) =>
+          client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update })
+        const titled = 'Read: notes.md'
+        const locations = [{ path: '/tmp/notes.md' }]
+        await tell({ sessionUpdate: 'tool_call', toolCallId: 'told', title: titled, kind: 'read', locations })
+        await tell({ sessionUpdate: 'tool_call_update', toolCallId: 'told', title: titled, status: 'completed' })
+        // The file it reads said only as it ends.
+        await tell({ sessionUpdate: 'tool_call', toolCallId: 'late', title: titled, kind: 'read' })
+        await tell({ sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'completed', locations })
+        // No file of its own says it is a read: a server's tool, as its title says.
+        await tell({ sessionUpdate: 'tool_call', toolCallId: 'theirs', title: 'notes: list', kind: 'other' })
+        await tell({ sessionUpdate: 'tool_call_update', toolCallId: 'theirs', title: 'notes: list', status: 'completed' })
+      } else if (prompt === 'ask-for-the-request') {
         const answer = await client.request<acp.CreateElicitationResponse, acp.CreateElicitationRequest>(
           acp.methods.client.elicitation.create,
           {
@@ -67,8 +80,8 @@ const sparseAgent = () => ({
     }),
 })
 
-/** One turn of `prompt` with the sparse agent, the rules and the person answering as given. */
-const turn = (
+/** One turn of `prompt` with the sparse agent, the rules and the person answering as given: all it sent. */
+const events = (
   prompt: string,
   onPermission: (request: PermissionRequest) => Effect.Effect<{ readonly decision: 'allow' | 'reject' }>,
   onQuestion: (question: Question) => Effect.Effect<QuestionAnswer>,
@@ -82,11 +95,42 @@ const turn = (
         permissions: { rejectAndContinue: ['no'], rejectAndStop: [], allowScopes: {}, questions: 'interaction_' },
       })
       const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
-      return text(yield* Stream.runCollect(session.prompt(prompt)))
+      return yield* Stream.runCollect(session.prompt(prompt))
     }),
   )
 
+/** What it said in that turn. */
+const turn = (...asked: Parameters<typeof events>) => Effect.map(events(...asked), text)
+
 describe('an agent that says as little as it can', () => {
+  it.live('shows a read titled by its file as a read, from its start to its end, and a server’s tool as one', () =>
+    Effect.gen(function* () {
+      const seen = yield* events(
+        'read',
+        () => Effect.succeed({ decision: 'reject' }),
+        () => Effect.succeed({ action: 'cancel' }),
+      )
+      const of = (id: string) =>
+        seen.flatMap((event) =>
+          (event._tag === 'ToolCall' || event._tag === 'ToolCallUpdate') && event.toolCallId === id ? [[event.status, event.mcp]] : [],
+        )
+      assert.deepStrictEqual(of('told'), [
+        ['pending', undefined],
+        ['completed', undefined],
+      ])
+      // Until it says the file, it is what its title says; then that is taken back.
+      assert.deepStrictEqual(of('late'), [
+        ['pending', { server: 'Read', tool: 'notes.md' }],
+        ['completed', null],
+      ])
+      const list = { server: 'notes', tool: 'list' }
+      assert.deepStrictEqual(of('theirs'), [
+        ['pending', list],
+        ['completed', list],
+      ])
+    }),
+  )
+
   it.live('asks the person a question tied to a request, with no session, tool call or words before it', () =>
     Effect.gen(function* () {
       const seen: Array<Question> = []

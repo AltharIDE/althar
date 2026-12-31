@@ -123,7 +123,8 @@ export const callOf = (request: {
         : request.kind === 'checkout'
           ? checkoutTitle(payload)
           : plainTitle(text(payload, 'title')),
-    reason: text(payload, 'reason'),
+    // With all a contradicted call was said to be, which a notification leaves out (`policy/rules/changedCalls.ts`).
+    reason: [text(payload, 'reason'), text(payload, 'said')].filter((said) => said !== '').join(' '),
     command,
     ...(command === null ? {} : { label: shortCommand(command) }),
     // A permission the rules keep for the person whatever they let through: no "always allow" can answer it.

@@ -8,6 +8,7 @@ import {
   inputWritten,
   noDrafts,
   plannedAnyway,
+  planTaskOf,
   resolved,
   turnEnded,
 } from '../../../src/store/threads/drafts'
@@ -104,7 +105,10 @@ describe('a task followed as the coordinator drafts it', () => {
   it('is planned after all where its plan is in though its call failed', () => {
     let state = drafted(noDrafts, { taskId: 't1', slug: '1', title: 'One' })
     state = callBegan(state, 'p', 'propose_plan')
-    state = callEnded(inputWritten(state, 'p', { task: '1' }).state, 'p', false)
+    const before = callBegan(inputWritten(state, 'p', { task: '1' }).state, 'd', 'draft_task')
+    state = callEnded(before, 'p', false)
+    // The task its call was planning, and none for another tool's call or one not followed.
+    expect(['p', 'd', 'x'].map((call) => planTaskOf(before, call, state))).toEqual(['t1', null, null])
     state = plannedAnyway(state, 't1')
     expect(state.drafts[0]).toMatchObject({ planned: true, unplanned: false })
     expect(plannedAnyway(state, 't1')).toBe(state)

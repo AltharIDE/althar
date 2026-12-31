@@ -24,13 +24,21 @@ request, review or issue made through Althar's tools gets a receipt and a line
 in the thread. An agent that uses the person's server or `gh` instead isn't
 refused for it. What it does is read against the irreversible list.
 
+A role that only reads (a reviewer, a review's lead) is given none of the
+person's servers, whatever is ticked, and is refused their tools whenever its
+agent asks for one, as an agent may load its own: what a tool does is known only to
+its server, and neither its name nor the kind the agent gives the call is proof
+that it only reads. Settings says so where a server is given to roles. Letting
+such a role use chosen tools is not built.
+
 ## MCP servers
 
 Each session is given the servers found in Claude Code's, Codex's or
 OpenCode's own settings that are on there and ticked for its role in Settings
 › MCP servers, for every project or one, beside Althar's own server, which is
 always there. Roles are a task's lead, the reviewer and the coordinator
-(`ToolRole`). A session gets exactly those, whichever agent runs it: Claude
+(`ToolRole`); a session that only reads gets none
+([In every role](#in-every-role)). A session gets exactly those, whichever agent runs it: Claude
 Code takes only what it is given (`strictMcpConfig`), and Codex and OpenCode
 have their own switched off by name and the chosen ones passed in. The
 runtime reads the person's agents only where the desktop app gives it their

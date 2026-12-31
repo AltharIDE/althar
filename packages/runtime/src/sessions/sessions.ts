@@ -97,6 +97,7 @@ import {
   idleCompactionDue,
   idleSince,
   modelNamed,
+  onlyReads,
   optionValue,
   passedOnOf,
   settleEffort,
@@ -2645,6 +2646,7 @@ export class Sessions extends Context.Service<
               model,
               thread.projectId,
               (yield* leadWorker(thread.threadId))?.accepts,
+              thread.role !== 'coordinator' && onlyReads(thread),
             )
             if (away !== undefined && 'refused' in away) return yield* cannotCarryOn(previous, away.refused)
             const fresh =
@@ -2795,6 +2797,7 @@ export class Sessions extends Context.Service<
 
       const { placeOf, leadWorker, checkLeadPick } = makeThreadPlace({
         workers: runtimeConfig.workers,
+        deviceId: instance.deviceId,
         liveSession: (threadId) => threads.get(threadId)?.sessionId,
       })
 
@@ -2814,7 +2817,7 @@ export class Sessions extends Context.Service<
           if (!replacing && threads.has(input.threadId)) return { input, said: undefined }
           const thread = yield* placeOf(input.threadId)
           if (thread === undefined) return { input, said: undefined }
-          const { lead } = thread
+          const { lead, reads } = thread
           const worker = yield* leadWorker(input.threadId)
           // A disconnected worker already has a wait path. Its readiness is checked when it comes back.
           if (worker?.connected === false && !replacing) return { input, said: undefined }
@@ -2823,6 +2826,7 @@ export class Sessions extends Context.Service<
             agentId: input.agentId,
             model: input.model ?? null,
             projectId: thread.projectId,
+            reads,
             ...(lead === undefined ? {} : { reviewing: lead }),
           })
           if (way.kind === 'here') return { input, said: undefined }
@@ -2845,6 +2849,7 @@ export class Sessions extends Context.Service<
             ...(worker === undefined ? {} : { accepts: worker.accepts }),
             agentId: input.agentId,
             projectId: thread.projectId,
+            reads,
             ...(lead === undefined ? {} : { reviewing: lead }),
           })
           // A review with no model left but the lead's own doesn't start: on the agent's default, it could be the lead itself.
@@ -2919,6 +2924,7 @@ export class Sessions extends Context.Service<
                       gone: true,
                       besides: tried,
                       ...(worker === undefined ? {} : { accepts: worker.accepts }),
+                      reads: thread.reads,
                       ...(thread.lead === undefined ? {} : { reviewing: thread.lead }),
                     })
                     .pipe(
@@ -3726,7 +3732,12 @@ export class Sessions extends Context.Service<
               const asked = Option.getOrUndefined(yield* standInOf(input.sessionId, limits.sameModel))
               const way =
                 asked !== undefined && asked.agentId === running.entry.definition.id && asked.model !== null
-                  ? yield* limits.route({ agentId: asked.agentId, model: asked.model, projectId: running.thread.projectId })
+                  ? yield* limits.route({
+                      agentId: asked.agentId,
+                      model: asked.model,
+                      projectId: running.thread.projectId,
+                      reads: running.thread.role !== 'coordinator' && onlyReads(running.thread),
+                    })
                   : ({ kind: 'here' } as const)
               if (way.kind === 'none' || way.kind === 'off') return false
               // The lead given turned off since, as a whole: the stand-in carries on, rather than hand the thread to a third.

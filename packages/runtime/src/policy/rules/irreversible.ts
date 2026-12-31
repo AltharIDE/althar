@@ -2,6 +2,7 @@ import type { Irreversible } from '@althar/contracts'
 import type { PermissionRequest } from '@althar/provider-adapters'
 
 import { mcpActOf } from '../../store/tools/mcpActs'
+import { CHANGED_CALL, readAsSaid, saidWhole } from './changedCalls'
 import type { RuleContext } from './ruleContext'
 import { commandOf } from './rulePaths'
 import { AS_ROOT_REASON, lastingKept } from './rules'
@@ -63,21 +64,36 @@ const COMMANDS: Readonly<Record<Rule, (context: RuleContext) => Omit<Irreversibl
   }),
 }
 
-/** The card's words for a request the rules read as what can't be undone; undefined for any other. */
+/**
+ * The card's words for a request the rules read as what can't be undone; undefined for any other. A contradicted one is that
+ * where anything it was said to be is, and its card, which shows no other reason, says all of it.
+ */
 export const irreversibleOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
+  for (const one of [...readAsSaid(request), request]) {
+    const card = cardOf(one, context)
+    if (card === undefined) continue
+    if (request.changed !== true) return card
+    return { ...card, stays: [CHANGED_CALL, saidWhole(request), card.stays].join(' ') }
+  }
+  return undefined
+}
+
+const cardOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
   const lasting = lastingKept(request, context)
   if (lasting === undefined) return undefined
   if (request.mcp !== undefined) {
     const act = mcpActOf(request.mcp, request.rawInput)
-    if (act.kind === undefined || act.stays === undefined) return undefined
-    return {
-      kind: act.kind,
-      verb: act.verb,
-      done: `${act.done}.`,
-      stays: act.stays,
-      ...(act.words === undefined ? {} : { words: act.words }),
-      through: { server: act.server, tool: act.tool },
-    }
+    if (act.kind !== undefined && act.stays !== undefined)
+      return {
+        kind: act.kind,
+        verb: act.verb,
+        done: `${act.done}.`,
+        stays: act.goes === undefined ? act.stays : `${act.goes} ${act.stays}`,
+        ...(act.words === undefined ? {} : { words: act.words }),
+        through: { server: act.server, tool: act.tool },
+      }
+    // Only one its bridge doesn't name is kept for the command it holds, which its card then says.
+    if (request.claimed !== true) return undefined
   }
   // As root on a worker: it changes the machine itself.
   if (lasting.reason === AS_ROOT_REASON)

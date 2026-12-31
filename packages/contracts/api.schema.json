@@ -1125,6 +1125,16 @@
         "connection": {
           "$ref": "#/$defs/AcpConnection"
         },
+        "reader": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "anyOf": [
             {
@@ -12372,6 +12382,7 @@
                     "unfetched",
                     "head_moved",
                     "no_agent",
+                    "cannot_review",
                     "settled",
                     "nothing_to_run",
                     "copy_elsewhere",
@@ -12397,6 +12408,7 @@
                           "unfetched",
                           "head_moved",
                           "no_agent",
+                          "cannot_review",
                           "settled",
                           "nothing_to_run",
                           "copy_elsewhere",

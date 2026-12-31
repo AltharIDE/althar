@@ -1,3 +1,7 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { scenarios } from '@althar/provider-adapters/testing'
@@ -89,6 +93,10 @@ const said = (threadId: string) =>
       item.kind === 'agent_message' && !item.content.text.startsWith('echo: ') ? [item.content.text] : [],
     )
   })
+
+/** What the agent last said it was answered, and that a call it asked about twice was refused both times. */
+const lastChosen = (threadId: string) => Effect.map(said(threadId), (all) => all.findLast((one) => one.startsWith('chosen=')) ?? '')
+const REFUSED_BOTH = /^chosen=reject-once,reject-once/
 
 /** The person turns a task's allow everything on or off, from its menu. */
 const allow = (taskId: string, on: boolean) =>
@@ -220,6 +228,93 @@ describe('allow everything on a task (ADR-043)', () => {
       yield* say(created.threadId, `${scenarios.run}echo $(echo deploy)`)
       yield* ended(created.threadId, 2)
       assert.deepStrictEqual((yield* said(created.threadId)).slice(-1), ['chosen=allow_once'])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('asks before a command that can’t be undone, though its call began as a tool of an MCP server', () =>
+    Effect.gen(function* () {
+      for (const [scenario, says] of [
+        [scenarios.codexMcpThenCommandAsk, 'git push --force origin main'],
+        [scenarios.codexMcpThenCommandBareAsk, 'git push --force origin main'],
+        // The command as its title alone.
+        [scenarios.codexMcpThenTitledAsk, 'git push --force origin main'],
+        [scenarios.codexMcpThenTitledBareAsk, 'git push --force origin main'],
+        // It began as a merge: what it is titled after takes nothing from what that asks.
+        [scenarios.codexMergeThenTitledAsk, 'echo inert'],
+        [scenarios.codexListThenMergeThenTitledAsk, 'echo inert'],
+        // One no bridge's mark names, asked about by another title: a card can't keep the one it had before, so none is shown.
+        [scenarios.unmarkedListThenMergeAsk, undefined],
+        // Another call as its input alone: one that only reads, and still not what it said before.
+        [scenarios.titledThenOtherInputAsk, 'mcp__notes__list'],
+        [scenarios.titledThenCommandInputAsk, 'git push --force origin main'],
+      ] as const) {
+        const { task: created } = yield* working('ask')
+        yield* allow(created.taskId, true)
+        // Refused, however often that very call is asked about, and by the call's id alone.
+        yield* say(created.threadId, scenario)
+        yield* ended(created.threadId, 1)
+        assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
+        // Made again as a new call, and contradicting itself again, it is the person's.
+        yield* say(created.threadId, scenario)
+        if (says === undefined) {
+          yield* ended(created.threadId, 2)
+          assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
+          assert.lengthOf(yield* calls(created.threadId), 0, scenario)
+          continue
+        }
+        const call = yield* waitingCall(created.threadId)
+        assert.include(JSON.stringify(call), says, scenario)
+        yield* (yield* Permissions).answer({
+          envelope: yield* Runtime.envelope('permission.answer', { attentionId: call.id }),
+          attentionId: call.id,
+          decision: 'reject',
+        })
+        // Asked about again by its id, it is no new call.
+        yield* ended(created.threadId, 2)
+        assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
+        assert.lengthOf(yield* calls(created.threadId), 0, scenario)
+      }
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('closes a call the person hasn’t answered once its agent says it is another, and refuses what it became', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* working('ask')
+      const gate = join(mkdtempSync(join(tmpdir(), 'althar-held-')), 'open')
+      yield* say(created.threadId, `${scenarios.heldThenChanged}:${gate}`)
+      yield* waitingCall(created.threadId)
+      writeFileSync(gate, '')
+      const asks = () =>
+        sql<{ state: string; payload: string }>`
+          SELECT state, payload FROM attention_requests WHERE task_id = ${created.taskId} AND kind = 'permission' ORDER BY created_at, id`
+      // What it became is refused, to be made again, and no card is shown for it.
+      yield* ended(created.threadId, 1)
+      const [first, ...more] = yield* asks()
+      assert.deepStrictEqual([first?.state, more], ['withdrawn', []])
+      assert.include(first?.payload ?? '', 'mcp__notes__list')
+      assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('asks before a server’s tool the agent doesn’t name, and refuses it, to be made again, where what it is given changes', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* working('ask')
+      yield* allow(created.taskId, true)
+      const gate = join(mkdtempSync(join(tmpdir(), 'althar-held-')), 'open')
+      yield* say(created.threadId, `${scenarios.markedHeldThenOtherArgument}:${gate}`)
+      assert.include(JSON.stringify(yield* waitingCall(created.threadId)), 'which server')
+      writeFileSync(gate, '')
+      const states = () =>
+        sql<{ state: string }>`
+          SELECT state FROM attention_requests WHERE task_id = ${created.taskId} AND kind = 'permission' ORDER BY created_at, id`
+      yield* ended(created.threadId, 1)
+      assert.deepStrictEqual(
+        (yield* states()).map(({ state }) => state),
+        ['withdrawn'],
+      )
+      assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH)
     }).pipe(Effect.provide(withQueries())),
   )
 

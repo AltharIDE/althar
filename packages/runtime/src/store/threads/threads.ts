@@ -46,6 +46,8 @@ const mcpKept = (
   event: Extract<SessionEvent, { _tag: 'ToolCall' | 'ToolCallUpdate' }>,
   stored: ToolCallContent | undefined,
 ): Pick<ToolCallContent, 'mcp'> => {
+  // Shown as a server's until it said it only reads a file.
+  if (event.mcp === null) return stored?.mcp === undefined ? {} : { mcp: undefined }
   const had = stored?.mcp
   const call =
     event.mcp ?? (typeof had?.server === 'string' && typeof had.tool === 'string' ? { server: had.server, tool: had.tool } : undefined)

@@ -122,7 +122,7 @@ export function ServerSheet({
             </SettingRow>
           )}
           <SettingRow title={t.runs}>{() => <code className={cx(s.runs, s.runsAtEnd)}>{server.runs}</code>}</SettingRow>
-          <SettingRow title={t.whoGetsLabel}>
+          <SettingRow title={t.whoGetsLabel} note={t.readersRefused}>
             {() => <RoleSwitches name={server.name} roles={server.roles} onChange={onRoles} text={t} />}
           </SettingRow>
           {server.repository === null && projects.length > 1 && onProject !== undefined && (

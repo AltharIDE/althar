@@ -249,12 +249,17 @@ export const routeWords = (input: {
   readonly to?: { readonly agent: string; readonly model: string | null; readonly otherModel?: boolean }
   /**
    * The agent itself can't take work, not only its model: turned off (`true`), or left with no account (`no_account`). The
-   * work goes to the next that can take it.
+   * work goes to the next that can take it. Or the work is a review, and none runs on it (`cannot_review`).
    */
-  readonly agentOff?: boolean | 'no_account'
+  readonly agentOff?: boolean | 'no_account' | 'cannot_review'
 }): string => {
   if (input.agentOff !== undefined && input.agentOff !== false) {
-    const off = input.agentOff === 'no_account' ? `${input.from.agent} has no account here` : `${input.from.agent} is turned off`
+    const off =
+      input.agentOff === 'no_account'
+        ? `${input.from.agent} has no account here`
+        : input.agentOff === 'cannot_review'
+          ? `${input.from.agent} can’t review`
+          : `${input.from.agent} is turned off`
     if (input.to === undefined) return `${off}, and no other agent has room to take the work.`
     if (input.to.otherModel !== true && input.to.model !== null) return `${off}: ${input.to.model} carries on through ${input.to.agent}.`
     return `${off}, so ${whoWords(input.to)} takes the work over.`
@@ -371,7 +376,7 @@ export class Limits extends Context.Service<
       readonly planned?: ModelChoice
       readonly from?: ModelChoice
       readonly other?: ModelChoice
-      /** As `standing`'s: a review never goes to the step it reviews. */
+      /** As `standing`'s: a review never goes to the step it reviews, nor to an agent no reviewer runs on (`noReader`). */
       readonly reviewing?: boolean
     }): Effect.Effect<Takeover | undefined, Failure>
     /**
@@ -386,6 +391,8 @@ export class Limits extends Context.Service<
     choices(input: {
       readonly accountId: string | null
       readonly projectId: string
+      /** The work is a review: an agent no reviewer runs on (`noReader`) isn't listed. */
+      readonly reviewing?: boolean
       readonly accepts?: (choice: ModelChoice) => boolean
       readonly rather?: ReadonlyArray<string>
       readonly planned?: { readonly agentId: string; readonly model: string | null }
@@ -409,15 +416,17 @@ export class Limits extends Context.Service<
       readonly accepts?: (choice: ModelChoice) => boolean
       /** The other step's, where the work is a review of it: the review never goes to it (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
+      /** Its agent only reads, as a review's with no lead beside it does: never one no reviewer runs on (`noReader`). */
+      readonly reads?: boolean
       /** The agent stopped listing the model: it goes elsewhere as one turned off there does. */
       readonly gone?: boolean
       /** Other agents it doesn't go to, as ones that stopped listing it too. */
       readonly besides?: ReadonlyArray<string>
     }): Effect.Effect<
       | { readonly kind: 'here' }
-      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: 'off' | 'no_account' }
+      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: 'off' | 'no_account' | 'cannot_review' }
       | { readonly kind: 'none' }
-      | { readonly kind: 'off'; readonly why: 'off' | 'no_account' },
+      | { readonly kind: 'off'; readonly why: 'off' | 'no_account' | 'cannot_review' },
       Failure
     >
     /**
@@ -437,6 +446,8 @@ export class Limits extends Context.Service<
       readonly planned?: { readonly agentId: string; readonly model: string | null }
       /** The step a review reviews: never its agent and model (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
+      /** As `route`'s. */
+      readonly reads?: boolean
     }): Effect.Effect<string | null, Failure>
     /**
      * An agent's name, with the account's where it has more than one, and a
@@ -721,6 +732,8 @@ export class Limits extends Context.Service<
             if (
               input.besides?.includes(agentId) ||
               (input.only !== undefined && input.only !== agentId) ||
+              // No reviewer runs on it, whatever model it offers.
+              (input.reviewing === true && entry.definition.noReader === true) ||
               !isInstalled(installs, entry.definition) ||
               // Turned off as a whole, it takes no work, on any model: not even as the last way there is.
               offered?.off === true
@@ -834,15 +847,17 @@ export class Limits extends Context.Service<
         readonly accepts?: (choice: ModelChoice) => boolean
         readonly planned?: ModelChoice
         readonly reviewing?: ModelChoice
+        readonly reads?: boolean
       }) =>
         Effect.gen(function* () {
           // Same-agent account rotation keeps the step's selected model.
           if (input.planned?.agentId === input.agentId && input.planned.model !== null) return input.planned.model
-          const { reviewing, ...rest } = input
+          const { reviewing, reads, ...rest } = input
           const list = yield* ranked({
             ...rest,
             only: input.agentId,
-            ...(reviewing === undefined ? {} : { other: reviewing, reviewing: true }),
+            ...(reviewing === undefined ? {} : { other: reviewing }),
+            ...(reviewing === undefined && reads !== true ? {} : { reviewing: true }),
           })
           return list[0]?.model ?? (reviewing === undefined && input.accepts === undefined ? yield* preferredModel(rest) : null)
         })
@@ -873,9 +888,13 @@ export class Limits extends Context.Service<
           return Option.fromUndefinedOr(low.toSorted((a, b) => b.leftPercent - a.leftPercent)[0])
         })
 
+      /** Whether no reviewer runs on the agent. */
+      const noReader = (agentId: string) => agents.list.find((entry) => entry.definition.id === agentId)?.definition.noReader === true
+
       const choices = (input: {
         readonly accountId: string | null
         readonly projectId: string
+        readonly reviewing?: boolean
         readonly accepts?: (choice: ModelChoice) => boolean
         readonly rather?: ReadonlyArray<string>
         readonly planned?: { readonly agentId: string; readonly model: string | null }
@@ -883,7 +902,9 @@ export class Limits extends Context.Service<
         Effect.gen(function* () {
           // Turned off, an agent is none of the person's choices either.
           const off = new Set((yield* models.catalog).filter((one) => one.off).map((one) => one.agentId))
-          const ids = agents.list.map((entry) => entry.definition.id).filter((id) => !off.has(id))
+          const ids = agents.list
+            .map((entry) => entry.definition.id)
+            .filter((id) => !off.has(id) && !(input.reviewing === true && noReader(id)))
           const rather = input.rather ?? []
           const found: Array<{ readonly agentId: string; readonly accountId: string; readonly model: string | null }> = []
           for (const agentId of [...ids.filter((id) => !rather.includes(id)), ...ids.filter((id) => rather.includes(id))]) {
@@ -1091,12 +1112,19 @@ export class Limits extends Context.Service<
           }),
         route: (input) =>
           Effect.gen(function* () {
-            // Turned off, or left with no account to run on: nothing of it can take the work.
+            const reviews = {
+              ...(input.reviewing === undefined ? {} : { other: input.reviewing }),
+              ...(input.reviewing === undefined && input.reads !== true ? {} : { reviewing: true }),
+            }
+            // Turned off, left with no account to run on, or no reviewer's: nothing of it can take the work.
             const why = (yield* agentOff(input.agentId))
               ? ('off' as const)
               : (yield* accounts.of(input.agentId)).length === 0
                 ? ('no_account' as const)
-                : undefined
+                : // A plan kept from before may still name one as its reviewer.
+                  reviews.reviewing === true && noReader(input.agentId)
+                  ? ('cannot_review' as const)
+                  : undefined
             if (why !== undefined) {
               // Turned off as a whole: the same model through another agent first, else the next free model, as a fallback
               // for usage takes it; never back to the agent itself.
@@ -1105,7 +1133,7 @@ export class Limits extends Context.Service<
                 from: { agentId: input.agentId, model: input.model },
                 ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
                 besides: [input.agentId, ...(input.besides ?? [])],
-                ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
+                ...reviews,
               })
               const next = list.find((one) => one.sameModel) ?? list[0]
               if (next === undefined) return { kind: 'off' as const, why }
@@ -1137,7 +1165,7 @@ export class Limits extends Context.Service<
               from: { agentId: input.agentId, model: input.model },
               ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
               besides: [input.agentId, ...(input.besides ?? [])],
-              ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
+              ...reviews,
             })).find((one) => one.sameModel)
             if (same === undefined) return { kind: 'none' as const }
             return {

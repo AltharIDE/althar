@@ -1,5 +1,5 @@
 import type { TallyKind } from '@althar/contracts'
-import { SECRET_PLACES } from '@althar/provider-adapters'
+import { commandLineOf, SECRET_PLACES } from '@althar/provider-adapters'
 
 /*
  * A tool call as the record keeps it (docs/architecture/07): the command line
@@ -12,14 +12,7 @@ export const field = (value: unknown, key: string): unknown =>
   typeof value === 'object' && value !== null && key in value ? (value as Record<string, unknown>)[key] : undefined
 
 /** The command line in a tool call's raw input, as a shell would read it, when it names one. */
-export const commandIn = (rawInput: unknown): string | undefined => {
-  const command = field(rawInput, 'command') ?? field(rawInput, 'cmd')
-  if (typeof command === 'string') return command
-  if (Array.isArray(command) && command.every((part) => typeof part === 'string')) return command.map(quoteWord).join(' ')
-  return undefined
-}
-
-const quoteWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
+export const commandIn = (rawInput: unknown): string | undefined => commandLineOf(field(rawInput, 'command') ?? field(rawInput, 'cmd'))
 
 /** The fields of a tool call's input that name a path. */
 export const PATH_KEYS = ['file_path', 'filePath', 'path', 'notebook_path', 'old_path', 'new_path', 'destination', 'source', 'target']

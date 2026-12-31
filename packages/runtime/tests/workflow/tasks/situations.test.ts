@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
+import type { PermissionRequest } from '@althar/provider-adapters'
+import { requestSaid } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -66,8 +69,9 @@ const lead = Effect.gen(function* () {
   return {
     projectId,
     created,
+    worktree: folder?.path ?? '',
     sessionId,
-    ask: (command: string) =>
+    ask: (command: string, says: Partial<PermissionRequest> = {}, defaultBranch = 'main', shell?: string) =>
       permissions.decide(
         {
           projectId,
@@ -75,7 +79,8 @@ const lead = Effect.gen(function* () {
           taskId: created.taskId,
           sessionId,
           meanings: { rejectAndContinue: ['decline'], rejectAndStop: ['cancel'], allowScopes: { allow_once: 'once' } },
-          rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch: 'main' } },
+          rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch } },
+          ...(shell === undefined ? {} : { shell: () => shell }),
         },
         {
           sessionId: 'fake',
@@ -88,6 +93,7 @@ const lead = Effect.gen(function* () {
             { optionId: 'allow_once', name: 'Yes', kind: 'allow_once' },
             { optionId: 'decline', name: 'No', kind: 'reject_once' },
           ],
+          ...says,
         },
       ),
   }
@@ -211,6 +217,66 @@ describe('An ask that waits while the person is away', () => {
       assert.notStrictEqual(asks.id, call.id)
       yield* answer(asks.id, 'reject')
       assert.strictEqual((yield* Fiber.join(third)).decision, 'reject')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('lets through only the call allowed, never one to another server or one its agent changed', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const met = yield* lead
+      const notes = { mcp: { server: 'notes', tool: 'list' }, serverFrom: 'user' }
+      const asked = yield* Effect.forkChild(met.ask('list', notes))
+      const call = yield* waiting(met.created.threadId)
+      yield* permissions.setAside(call.id)
+      yield* Fiber.join(asked)
+      yield* answer(call.id, 'allow')
+      for (const says of [
+        { ...notes, mcp: { server: 'github', tool: 'list' } },
+        { ...notes, serverFrom: 'project' },
+      ]) {
+        const other = yield* Effect.forkChild(met.ask('list', says))
+        yield* answer((yield* waiting(met.created.threadId)).id, 'reject')
+        assert.strictEqual((yield* Fiber.join(other)).decision, 'reject')
+      }
+      // One its agent changed asks no one the first time: it is refused, to be made again.
+      assert.strictEqual((yield* met.ask('list', { ...notes, changed: true })).decision, 'reject')
+      // None of them used it up.
+      assert.strictEqual((yield* met.ask('list', notes)).decision, 'allow')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('shows every name its agent gave a call it named in more than one way, once it did so again', () =>
+    Effect.gen(function* () {
+      const met = yield* lead
+      const saidAs = [{ words: 'notes: list', call: { server: 'notes', tool: 'list' } }, { words: 'notes: update' }]
+      const contradicted = () => met.ask('list', { mcp: saidAs[0]!.call!, changed: true, saidAs })
+      assert.include((yield* contradicted()).reason ?? '', 'Make it again as a new call')
+      const asked = yield* Effect.forkChild(contradicted())
+      const call = yield* waiting(met.created.threadId)
+      assert.include(call.reason, '“notes: list”, “notes: update”')
+      assert.deepStrictEqual([call.always?.allow ?? [], call.always?.deny ?? []], [[], []])
+      yield* answer(call.id, 'reject')
+      yield* Fiber.join(asked)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('reads a command a call was said to be before by the branch checked out and the folder its shell is in, whatever it is now', () =>
+    Effect.gen(function* () {
+      const met = yield* lead
+      const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: met.worktree, encoding: 'utf8' }).trim()
+      const never = ['default-branch']
+      yield* (yield* Policies).set(met.projectId, { permissions: 'ask', never }, (yield* Instance).personId)
+      const list = { title: 'Look at the notes', kind: 'read', input: {}, meta: { claudeCode: { toolName: 'mcp__notes__list' } } }
+      const said = (command: string) => {
+        const open = { title: command, kind: 'execute', input: { command }, meta: { claudeCode: { toolName: 'Bash' } } }
+        const { sessionId: _, toolCallId: __, options: ___, ...asked } = requestSaid('meta', [open, list, {}])
+        return asked
+      }
+      const pushed = yield* met.ask('list', said('git push origin HEAD'), branch)
+      assert.deepStrictEqual([pushed.decision, pushed.decidedBy], ['reject', 'rules'])
+      assert.include(pushed.reason ?? '', 'default branch')
+      const read = yield* met.ask('list', said('cat ../.ssh/id_inert'), branch, join(homedir(), 'inert'))
+      assert.deepStrictEqual([read.decision, read.decidedBy], ['reject', 'rules'])
     }).pipe(Effect.provide(withQueries())),
   )
 

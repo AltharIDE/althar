@@ -1,3 +1,4 @@
+import { CHANGED_CALL, givenIn, inputsOf, LASTING_TWICE, readAsSaid, SAID_TOO_MUCH, saidWhole } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -64,9 +65,10 @@ import {
 } from './shellCommands'
 import { COMMAND_KEPT, commandIn, field } from '../../store/tools/toolCalls'
 import { hostOf } from '@althar/contracts'
-import type { PermissionRequest, McpCall } from '@althar/provider-adapters'
+import { type McpCall, type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
 import { existsSync, statSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 /** Visible irreversible code-host actions. Unknown operations run (ADR-097). */
 const hostKinds = (words: ReadonlyArray<string>): ReadonlyArray<Kept> => {
@@ -1099,6 +1101,8 @@ const allowedBy = (
       ? kinds.map((each) => ({ kind: each.rule }))
       : undefined
   if (request.kind !== 'execute' && request.kind !== 'other') return byKinds(found)
+  // A rule for a command isn't one for a server's tool that holds the same words, and nothing names this one.
+  if (request.mcp?.server === UNKNOWN_SERVER) return undefined
   const text = networkHostOf(request) ?? commandOf(request)
   const { commands, opaque } = eachCommand(text, context)
   if (opaque) return undefined
@@ -1131,10 +1135,28 @@ const allowedBy = (
 
 const CHANGES: ReadonlyArray<PermissionRequest['kind']> = ['edit', 'delete', 'move']
 
+/**
+ * A call to a server's tool as what it says it does here, where its bridge doesn't say it is that tool, so it may be either: its
+ * command, or its paths. Words alone are no command, being the tool's name, but where nothing names one.
+ */
+const asHere = (request: PermissionRequest): PermissionRequest | undefined => {
+  const { mcp, ...here } = request
+  if (mcp === undefined || (request.claimed !== true && mcp.server !== UNKNOWN_SERVER)) return undefined
+  const runs = request.kind === 'execute' || request.kind === 'other'
+  return !runs || commandIn(request.rawInput) !== undefined || mcp.server === UNKNOWN_SERVER ? here : undefined
+}
+
+const UNNAMED_TOOL = "The agent doesn't say which server's tool this is, so Althar can't tell what it does, and asks."
+
 /** What the rules keep for the person in a request, whatever the project says of it: every kind it is, and why. */
 const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray<Kept> => {
   // A call to one of the person's MCP servers is read by its tool and arguments, not as a command (ADR-097).
-  if (request.mcp !== undefined) return mcpKept(request.mcp, request.rawInput)
+  if (request.mcp !== undefined) {
+    const theirs = mcpKept(request.mcp, request.rawInput)
+    const here = asHere(request)
+    const unnamed = request.mcp.server === UNKNOWN_SERVER ? [kept(UNNAMED_TOOL, 'unclear')] : []
+    return [...theirs, ...(here === undefined ? [] : keptOf(here, context)), ...unnamed]
+  }
   if (request.kind === 'execute' || request.kind === 'other') {
     // A network request names a host: none of the command kinds (a deploy, a push) are what it does.
     if (networkHostOf(request) !== undefined) return []
@@ -1173,11 +1195,8 @@ const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray
 
 /** What of an MCP call the rules keep for the person: one of the kinds that can't be undone, by what its tool does. */
 const mcpKept = (call: McpCall, input: unknown): ReadonlyArray<Kept> => {
-  const act = mcpActOf(call, input)
-  if (act.kind === undefined) return []
-  const rule: RuleId =
-    act.kind === 'publish' ? 'deploy' : act.kind === 'speak' ? 'speak' : call.tool.includes('force') ? 'force-push' : 'delete-branch'
-  return [kept(`${act.verb} through ${call.server} always asks: it can't be undone.`, rule, 'irreversible')]
+  const { verb, rules = [] } = mcpActOf(call, input)
+  return rules.map((rule) => kept(`${verb} through ${call.server} always asks: it can't be undone.`, rule, 'irreversible'))
 }
 
 /**
@@ -1227,7 +1246,8 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  * - what the project never allows is refused: any kind it is, or a command
  *   the project named;
  * - with everything allowed, opaque commands run; visible irreversible
- *   operations (`lastingOf`) and the person's own Ask rules ask;
+ *   operations (`lastingOf`), a server's tool the agent doesn't name and
+ *   the person's own Ask rules ask;
  * - a kind on the always-ask list, or a command the project asks about, is
  *   held for the person, whatever else would answer;
  * - what could lose work or a secret asks the person where the project would
@@ -1242,8 +1262,79 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  *   what the rules can't tell (ADR-019);
  * - the rest of that waits for the person;
  * - anything else is allowed.
+ * A call the agent has said two things of is never let through by any of it (`unlessChanged`).
  */
-export const decide = (request: PermissionRequest, context: RuleContext): Verdict => {
+export const decide = (request: PermissionRequest, context: RuleContext): Verdict =>
+  unlessEither(request, unlessChanged(request, decided(request, context), context), context)
+
+/**
+ * A verdict on a call that may be a server's tool or what it says it does here (`asHere`): refused where each of the two can't be
+ * undone, as its card says one of them and a yes could allow the other. A command that is also its title is one thing.
+ */
+const unlessEither = (request: PermissionRequest, verdict: Verdict, context: RuleContext): Verdict => {
+  const here = asHere(request)
+  if (verdict.verdict === 'deny' || request.mcp === undefined || here === undefined) return verdict
+  if (request.mcp.server === UNKNOWN_SERVER && commandOf(here).trim() === request.mcp.tool.trim()) return verdict
+  const both = mcpKept(request.mcp, request.rawInput).length > 0 && lastingKept(here, context) !== undefined
+  return both ? { verdict: 'deny', reason: LASTING_TWICE, again: true } : verdict
+}
+
+/**
+ * Whether a contradicted call may be more than one thing that can't be undone, where a yes to one could allow another: two
+ * commands, two tools, one tool given two inputs, whichever of its names each came with, or served by two servers of one name
+ * that came from different places, a change to two places, or two kinds of change to one. A move is always two: it takes from one place and writes to another, and nothing in
+ * the places it names says which is which.
+ */
+const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
+  const inputs = inputsOf(request)
+  const acts = [request, ...each].flatMap((one): ReadonlyArray<string> => {
+    const lasting = lastingKept(one, context)
+    if (lasting === undefined) return []
+    if (one.mcp !== undefined && mcpKept(one.mcp, one.rawInput).length > 0) {
+      // Read with no input where others were given, it is one of those.
+      const given = inputs.findIndex((input) => isDeepStrictEqual(givenIn(request, input), givenIn(request, one.rawInput)))
+      if (given < 0 && inputs.length > 0) return []
+      // Said without where its server came from, it is the one said with it, where there is one.
+      const { server, tool } = one.mcp
+      const from =
+        one.serverFrom ??
+        each.find(({ mcp, serverFrom }) => mcp?.server === server && mcp.tool === tool && serverFrom !== undefined)?.serverFrom
+      return [JSON.stringify([server, tool, given, from])]
+    }
+    if (one.kind === 'execute' || one.kind === 'other') return [commandOf(one)]
+    // Each place by itself, as the reason names only the first of them.
+    const { mcp: _, ...here } = one
+    return pathsOf(one).flatMap((path) => {
+      const located = locate(places(context), context.worktree, path)
+      const why = lastingKept({ ...here, paths: [located], rawInput: undefined }, context)?.reason
+      if (why === undefined) return []
+      return one.kind === 'move' ? [`from ${why}`, `to ${why}`] : [`${one.kind} ${why}`]
+    })
+  })
+  return new Set(acts).size > 1
+}
+
+/**
+ * A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands,
+ * or a question; and what the rules refuse of anything it was said to be is refused too, as a yes may let that through.
+ */
+const unlessChanged = (request: PermissionRequest, verdict: Verdict, context: RuleContext | undefined): Verdict => {
+  if (request.changed !== true || verdict.verdict === 'deny') return verdict
+  if (context !== undefined) {
+    const each = readAsSaid(request)
+    for (const one of each) {
+      const other = decided(one, context)
+      if (other.verdict === 'deny') return other
+    }
+    if (lastingTwice(request, each, context)) return { verdict: 'deny', reason: LASTING_TWICE, again: true }
+  }
+  if (saidWhole(request) === undefined) return { verdict: 'deny', reason: SAID_TOO_MUCH, again: true }
+  // Why what it says now asks may name a path: for the card, and never the reason, which a notification says.
+  if (verdict.verdict !== 'ask') return ask(CHANGED_CALL, false)
+  return { verdict: 'ask', reason: CHANGED_CALL, held: verdict.held, detail: verdict.reason }
+}
+
+const decided = (request: PermissionRequest, context: RuleContext): Verdict => {
   const project = context.project ?? MVP_RULES
   const system = systemOf(context)
   const network = networkHostOf(request)
@@ -1283,6 +1374,8 @@ export const decide = (request: PermissionRequest, context: RuleContext): Verdic
     // could take back if it went wrong, and trusts the agent with what the rules can't read.
     const lasting = lastingOf(request, context)
     if (lasting !== undefined) return ask(evenAllowed(lasting.reason), false)
+    // Nor is a server's tool the agent doesn't name: what can't be undone could be any of it, and it runs where no sandbox holds it.
+    if (request.mcp?.server === UNKNOWN_SERVER) return ask(UNNAMED_TOOL, false)
     // The person's own Ask me holds with everything allowed too: it is their answer given ahead (ADR-097).
     if (named?.decision === 'ask') return ask(`The project's rules ask before \`${named.pattern.trim()}\`.`, true)
     return ALLOW
@@ -1353,7 +1446,8 @@ export interface Hold {
  * where every command in it does, but one is enough to read it.
  */
 export const runsInside = (request: PermissionRequest, hold: Hold): boolean => {
-  if (request.kind !== 'execute') return false
+  // A tool of the person's server runs where the server does, whatever kind it is said to be and whatever its input holds.
+  if (request.kind !== 'execute' || request.mcp !== undefined) return false
   const command = commandIn(request.rawInput)
   if (command === undefined || command.trim() === '') return false
   if (hold.unsandboxed && field(request.rawInput, 'dangerouslyDisableSandbox') === true) return false
@@ -1369,7 +1463,10 @@ export const runsInside = (request: PermissionRequest, hold: Hold): boolean => {
  * be undone still asks, sandbox or not (ADR-097). Approving the agent's own
  * work or widening access is refused. The rest runs.
  */
-export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict => {
+export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict =>
+  unlessChanged(request, decidedInside(request, context), context)
+
+const decidedInside = (request: PermissionRequest, context?: RuleContext): Verdict => {
   const system = systemOf(context)
   const command = commandOf(request)
   const credentials = lineReadings(command, system)
@@ -1604,6 +1701,8 @@ export const alwaysOf = (request: PermissionRequest, context: RuleContext): Alwa
       const rule = alwaysRuleOf(always, decision, scope)
       return rule !== undefined && holds(request, context, rule)
     })
+  // A rule kept by a name Althar can't tell is the call's would be about another call.
+  if (request.changed === true) return { ...always, allow: [], deny: [] }
   return { ...always, allow: scopes('allow'), deny: scopes('never') }
 }
 

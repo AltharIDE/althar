@@ -708,6 +708,7 @@ export class Elsewhere extends Context.Service<
                     steps,
                     reason: null,
                     actorId,
+                    chosenBefore: true,
                     held: true,
                     end: yield* changes.endFor(project.id, created.taskId),
                     ...(worktree.branch === null ? { here: true } : {}),

@@ -8,8 +8,10 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
+import { Limits } from '../../agents/accounts/limits'
+import { Installs, isInstalled } from '../../agents/installs/installs'
 import { Agents } from '../../store/instance/config'
-import { Models } from '../../agents/models/models'
+import { type AgentModels, Models, takesWork } from '../../agents/models/models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
 import { touchTask } from '../../store/threads/cards'
 import { envelope } from '../../store/records/envelope'
@@ -49,7 +51,8 @@ import { summarize } from '../../store/words/words'
  * person says Fix it, which hands the findings to the lead in a turn that
  * ships as a new change after the merged one, or Leave it. A restart
  * mid-review starts it again; one that couldn't start is tried again until
- * it does.
+ * it does. One whose reviewer is on an agent that can't review goes to the
+ * plan's reviewer as it is now, else to the best model free to review.
  */
 
 /** One finding of a review after a merge, as its reviewer reported it. */
@@ -159,7 +162,18 @@ export const fixBrief = (merged: string, findings: string) =>
 
 const countOf = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Live | FollowUps | Ledger | SecureRandom.SecureRandom | Agents | Models
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Sessions
+  | Live
+  | FollowUps
+  | Ledger
+  | SecureRandom.SecureRandom
+  | Agents
+  | Models
+  | Limits
+  | Installs
 
 export class MergeReviews extends Context.Service<
   MergeReviews,
@@ -293,7 +307,12 @@ export class MergeReviews extends Context.Service<
           if (review === undefined || typeof review.agentId !== 'string') return undefined
           // Fast-lane plans deliberately skip the before-merge pass while retaining their reviewer after the merge.
           if (review.skipped === true && (read as { readonly reviewAfterMerge?: unknown }).reviewAfterMerge !== true) return undefined
+          const lead = steps.find((step): step is Reviewer => {
+            const { key, agentId } = step as { readonly key?: unknown; readonly agentId?: unknown }
+            return key === 'implement' && typeof agentId === 'string'
+          })
           return {
+            ...(lead === undefined ? {} : { lead: { agentId: lead.agentId, model: lead.model ?? null } }),
             reviewer: { agentId: review.agentId, model: review.model ?? null, effort: review.effort ?? null } satisfies Reviewer,
             afterMerge: (read as { readonly reviewAfterMerge?: unknown }).reviewAfterMerge === true,
           }
@@ -605,10 +624,10 @@ export class MergeReviews extends Context.Service<
        * aren't known. Missing where they are and none is it: that is what the catalog says now, which may be the last session's list
        * while the agent is asked again (`probing`), so it is not final.
        */
-      const offeredAs = (agentId: string, model: string | null) =>
+      const offeredAs = (agentId: string, model: string | null, catalog?: ReadonlyArray<AgentModels>) =>
         Effect.gen(function* () {
           if (model === null) return { found: true as const, model }
-          const offered = (yield* (yield* Models).catalog).find((one) => one.agentId === agentId)
+          const offered = (catalog ?? (yield* (yield* Models).catalog)).find((one) => one.agentId === agentId)
           if (offered === undefined || offered.models.length === 0) return { found: true as const, model }
           const agent = (yield* Agents).list.find((one) => one.definition.id === agentId)
           const squash = (words: string) => words.toLowerCase().replace(/[^a-z0-9]+/g, '')
@@ -623,6 +642,122 @@ export class MergeReviews extends Context.Service<
             )
           return one === undefined ? { found: false as const, probing: offered.probing } : { found: true as const, model: one.id }
         }).pipe(Effect.orElseSucceed(() => ({ found: true as const, model })))
+
+      /** Whether a reviewer runs on the agent: not on one the person added that can't review (`noReader`), nor on one they removed. */
+      const canReview = (agentId: string) =>
+        Effect.map(Agents, ({ list }) => {
+          const agent = list.find((one) => one.definition.id === agentId)
+          return agent !== undefined && agent.definition.noReader !== true
+        })
+
+      /**
+       * Whether a review can start on the agent's model now, and there: its command on this computer, as its models may be known
+       * from before it went, neither of them turned off, nor its last model, an account
+       * to run on, and usage left, or a limit the project waits out. Else a session would refuse it, or take it elsewhere.
+       */
+      const takesReview = (
+        projectId: string,
+        choice: { readonly agentId: string; readonly model: string | null },
+        lead: { readonly agentId: string; readonly model: string | null } | undefined,
+        offered: AgentModels | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const limits = yield* Limits
+          const entry = (yield* Agents).list.find((one) => one.definition.id === choice.agentId)
+          if (entry === undefined || !isInstalled(yield* Installs, entry.definition)) return false
+          const models = offered?.models ?? []
+          if (models.length > 0 && !models.some((model) => takesWork(offered, model.id))) return false
+          const way = yield* limits.route({ ...choice, projectId, reads: true, ...(lead === undefined ? {} : { reviewing: lead }) })
+          if (way.kind !== 'here') return false
+          const stands = yield* limits.standing({ ...choice, projectId, reviewing: true, ...(lead === undefined ? {} : { other: lead }) })
+          return stands.kind === 'ok'
+        })
+
+      /**
+       * Who reviews, where the reviewer kept is on an agent that can't, which no later try would change: the plan's reviewer as it
+       * is now, where it can and its agent offers its model, else the best model free, as a limit hands a review on. Kept, and said in the task's thread.
+       * Undefined where none can now: it stays owed, with what to do, and another is looked for at each try.
+       */
+      const insteadOf = (row: Row, was: Reviewer) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const plan = yield* reviewerOf(row.taskId)
+          const could = plan !== undefined && (yield* canReview(plan.reviewer.agentId)) ? plan.reviewer : undefined
+          const catalog = yield* (yield* Models).catalog
+          // What is kept here isn't looked for again, so a model counts only once its agent has answered this launch: a list shown
+          // while it is asked (`probing`) may be the last session's, and none known is no yes.
+          const settled = (agentId: string, model: string | null) =>
+            model === null || catalog.some((one) => one.agentId === agentId && !one.probing && one.models.length > 0)
+          const verified = could !== undefined && settled(could.agentId, could.model)
+          // Its agent being asked this moment, the next listening turn reads whether it offers the model.
+          if (could !== undefined && !verified && catalog.some((one) => one.agentId === could.agentId && one.probing)) return undefined
+          // Read from the same list: asked again, the catalog could be one still being asked.
+          const offered = could === undefined || !verified ? undefined : yield* offeredAs(could.agentId, could.model, catalog)
+          // Kept only where it can take work, as one a limit hands a review to must: its agent and model on, and usage left.
+          const planned =
+            could !== undefined &&
+            offered?.found === true &&
+            (yield* takesReview(
+              row.projectId,
+              { agentId: could.agentId, model: offered.model },
+              plan?.lead,
+              catalog.find((one) => one.agentId === could.agentId),
+            ))
+              ? could
+              : undefined
+          const next =
+            planned ??
+            (yield* (yield* Limits).free({
+              besides: [was.agentId],
+              projectId: row.projectId,
+              // The plan's model through another agent first, where the plan's own can't take it.
+              from: { agentId: (could ?? was).agentId, model: (could ?? was).model },
+              ...(plan?.lead === undefined ? {} : { other: plan.lead }),
+              reviewing: true,
+              accepts: (choice) => settled(choice.agentId, choice.model),
+            }))
+          // One that can review and is still being asked may offer a model yet: nothing to tell the person until it has said.
+          if (next === undefined) for (const { agentId, probing } of catalog) if (probing && (yield* canReview(agentId))) return undefined
+          const { list } = yield* Agents
+          const nameOf = (agentId: string) => list.find((one) => one.definition.id === agentId)?.definition.name ?? agentId
+          const threadId = yield* taskThreadOf(row.taskId)
+          const said = (severity: 'info' | 'warning', title: string) =>
+            threadId === undefined
+              ? Effect.void
+              : addItem({ projectId: row.projectId, threadId }, 'notice', { source: 'runtime', severity, title, description: null })
+          const at = yield* timestamp
+          if (next === undefined) {
+            const message = `${nameOf(was.agentId)} can’t review, and no other model is free to. Sign in to or turn on another agent, such as Claude Code or Codex, and Althar starts the review on it.`
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`
+                  UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${message}, updated_at = ${at}
+                  WHERE url = ${row.url}`
+                if (row.message !== message) yield* said('warning', `The review after ${wordsOf(row)} merged waits: ${message}`)
+              }),
+            )
+            yield* touchTask(row.taskId)
+            return undefined
+          }
+          const reviewer = {
+            agentId: next.agentId,
+            model: next.model,
+            effort: planned?.effort ?? null,
+            ...(was.bringsBack === undefined ? {} : { bringsBack: was.bringsBack }),
+          } satisfies Reviewer
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+                UPDATE merge_reviews SET reviewer = ${JSON.stringify(reviewer)}, attempts = 0, message = NULL, updated_at = ${at}
+                WHERE url = ${row.url}`
+              yield* said(
+                'info',
+                `${nameOf(was.agentId)} can’t review: ${nameOf(next.agentId)} reviews ${wordsOf(row)} after its merge instead.`,
+              )
+            }),
+          )
+          return reviewer
+        })
 
       /** How long a review that couldn't start waits before it is tried again: half a minute, doubling, up to ten minutes. */
       const backoff = (attempts: number) => Math.min(10 * 60_000, 30_000 * 2 ** Math.min(attempts, 10))
@@ -645,21 +780,25 @@ export class MergeReviews extends Context.Service<
             yield* setState(url, { state: 'owed' })
           }
           // Owed before it merged, it waits for the merge.
-          const { row, merged: landed } = yield* headOf(kept)
+          const { row: owed, merged: landed } = yield* headOf(kept)
           if (!landed) return
           const sql = yield* SqlClient.SqlClient
           const [other] = yield* sql<{ url: string }>`
-            SELECT url FROM merge_reviews WHERE task_id = ${row.taskId} AND state = 'running' AND url <> ${url} LIMIT 1`
+            SELECT url FROM merge_reviews WHERE task_id = ${owed.taskId} AND state = 'running' AND url <> ${url} LIMIT 1`
           if (other !== undefined) return
-          const reviewer = row.reviewer === null ? Option.none() : decodeReviewer(row.reviewer)
-          if (Option.isNone(reviewer)) return yield* setState(url, { state: 'stopped', message: 'Its plan names no reviewer.' })
+          const named = owed.reviewer === null ? Option.none() : decodeReviewer(owed.reviewer)
+          if (Option.isNone(named)) return yield* setState(url, { state: 'stopped', message: 'Its plan names no reviewer.' })
+          const able = yield* canReview(named.value.agentId)
+          const reviewer = able ? named.value : yield* insteadOf(owed, named.value)
+          if (reviewer === undefined) return
+          const row = able ? owed : { ...owed, attempts: 0 }
           // The model as its agent offers it. One it doesn't offer starts no session: it waits, owed, with why, and is looked at
           // again after a longer wait each time, as the agent may offer it once asked again.
-          const offered = yield* offeredAs(reviewer.value.agentId, reviewer.value.model)
+          const offered = yield* offeredAs(reviewer.agentId, reviewer.model)
           if (!offered.found) {
             // Being asked this moment: nothing to say yet, the next listening turn reads what it said.
             if (offered.probing) return
-            const message = `${reviewer.value.agentId} doesn’t offer ${reviewer.value.model ?? 'its model'}, so its review can’t start yet.`
+            const message = `${reviewer.agentId} doesn’t offer ${reviewer.model ?? 'its model'}, so its review can’t start yet.`
             yield* sql`
               UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${message}, updated_at = ${yield* timestamp}
               WHERE url = ${url}`
@@ -675,9 +814,9 @@ export class MergeReviews extends Context.Service<
               if (Option.isSome(was)) yield* Effect.ignore(sessions.stop(threadId))
               yield* sessions.start({
                 threadId,
-                agentId: reviewer.value.agentId,
+                agentId: reviewer.agentId,
                 ...(model === null ? {} : { model }),
-                ...(reviewer.value.effort == null ? {} : { effort: reviewer.value.effort }),
+                ...(reviewer.effort == null ? {} : { effort: reviewer.effort }),
               })
             }),
           )

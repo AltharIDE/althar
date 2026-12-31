@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
-import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
+import { fakeAgent, type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Agents } from '../../../src/store/instance/config'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -25,7 +26,7 @@ import { mergeCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, endTurn, fakeConnectors, HOST, hosted, items, runtime, settle, turns, until } from '../../support/support'
+import { callTool, endTurn, fakeAgents, fakeConnectors, HOST, hosted, items, runtime, settle, turns, until } from '../../support/support'
 
 /*
  * The edges of the review after a merge, in the same task (a task is a
@@ -46,6 +47,12 @@ const runtimeWith = (github: FakeService, options: FakeAgentOptions = {}, each: 
   Queries.layer.pipe(
     Layer.provideMerge(runtime(':memory:', options, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), each })),
   )
+
+/** The fake agents as Althar holds its own, so one can be added, or changed, as it runs. */
+const registered = Layer.effect(
+  Agents,
+  Effect.map(Agents, ({ list }) => Agents.from(list)),
+)
 
 const BRANCH = 'althar/add-a-retry'
 
@@ -883,6 +890,188 @@ describe('the review after a merge, at its edges', () => {
       yield* (yield* FastLane).retryPendingReviews()
       assert.deepInclude(yield* reviewOf(task.url), { state: 'stopped', message: 'Its plan names no reviewer.' })
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('gives a review kept for an agent that can’t review to the plan’s reviewer now, else to a model free to, and says so', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const agents = yield* Agents
+      const task = yield* opened(working, '[review:pass]')
+      // Its copy can't be made yet, so the review stays owed.
+      const blocker = join(mergeCopyOf(task.path, 1), '..')
+      execFileSync('mkdir', ['-p', join(blocker, '..')])
+      execFileSync('touch', [blocker])
+      yield* mergeIt(bare, github, task.taskId)
+      yield* until(reviewOf(task.url), (row) => (row?.attempts ?? 0) > 0)
+      // Kept before an upgrade for an agent added in Settings.
+      const codex = yield* agents.get('codex')
+      agents.register?.({ ...codex, definition: { ...codex.definition, id: 'acp-example', name: 'Example', noReader: true } })
+      const kept = JSON.stringify({ agentId: 'acp-example', model: 'its-own', effort: 'high', bringsBack: 'all' })
+      const keep = sql`UPDATE merge_reviews SET reviewer = ${kept}, state = 'owed' WHERE url = ${task.url}`
+      const now = Effect.map(
+        sql<{ reviewer: string }>`SELECT reviewer FROM merge_reviews WHERE url = ${task.url}`,
+        ([row]) => JSON.parse(row?.reviewer ?? '{}') as { agentId: string; model: string | null; bringsBack: string },
+      )
+      const tryAgain = Effect.gen(function* () {
+        yield* aged(task.url)
+        yield* (yield* FastLane).retryPendingReviews()
+      })
+      // The plan's reviewer can: the review goes to it, and what it brings back stays as it was.
+      yield* keep
+      yield* tryAgain
+      assert.deepInclude(yield* now, { agentId: 'codex', model: null, bringsBack: 'all' })
+      // The plan's agent offers its model, and the person turned that off, every one of its, or the agent: another free to.
+      const models = yield* Models
+      const codexModels = (yield* until(models.catalog, (all) => all.every((agent) => !agent.probing)))
+        .find((agent) => agent.agentId === 'codex')!
+        .models.map(({ id }) => id)
+      const [before] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE task_id = ${task.taskId}`
+      const planOn = (model: string | null) => {
+        const steps = JSON.parse(before?.parameters ?? '{}') as { steps: Array<{ key: string; model: string | null }> }
+        for (const step of steps.steps) if (step.key === 'review') step.model = model
+        return sql`UPDATE task_plans SET parameters = ${JSON.stringify(steps)} WHERE task_id = ${task.taskId}`
+      }
+      const block = (ids: ReadonlyArray<string>, blocked: boolean) =>
+        Effect.forEach(ids, (model) => models.setModelBlocked({ agentId: 'codex', model, blocked }), { discard: true })
+      const off = (turned: boolean) => models.setAgentOff({ agentId: 'codex', off: turned })
+      for (const [planned, turn, back] of [
+        [codexModels[0]!, block(codexModels, true), block(codexModels, false)],
+        [null, block(codexModels, true), block(codexModels, false)],
+        [null, off(true), off(false)],
+      ] as const) {
+        yield* planOn(planned)
+        yield* turn
+        yield* keep
+        yield* tryAgain
+        const another = yield* now
+        assert.notInclude(['acp-example', 'codex'], another.agentId, String(planned))
+        yield* back
+        // On again, it is the plan's.
+        yield* keep
+        yield* tryAgain
+        assert.deepInclude(yield* now, { agentId: 'codex', model: planned })
+      }
+      yield* planOn(null)
+      // The plan's agent can, but no longer offers its model: another free to, never a reviewer kept that couldn't start.
+      const [plan] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE task_id = ${task.taskId}`
+      const retired = JSON.parse(plan?.parameters ?? '{}') as { steps: Array<{ key: string; model: string | null }> }
+      for (const step of retired.steps) if (step.key === 'review') step.model = 'retired'
+      yield* until((yield* Models).catalog, (all) => all.every((agent) => !agent.probing))
+      yield* sql`UPDATE task_plans SET parameters = ${JSON.stringify(retired)} WHERE task_id = ${task.taskId}`
+      yield* keep
+      yield* tryAgain
+      const offering = yield* now
+      assert.notStrictEqual(offering.agentId, 'acp-example')
+      assert.isTrue(
+        (yield* (yield* Models).catalog)
+          .find((agent) => agent.agentId === offering.agentId)
+          ?.models.some((model) => model.id === offering.model),
+        JSON.stringify(offering),
+      )
+      // Its agent asked for its models for the first time, none known yet: nothing is kept until it says it hasn't that one.
+      let answer = () => {}
+      const asking = new Promise<void>((resolve) => (answer = resolve))
+      agents.register?.({
+        ...codex,
+        transport: () => ({
+          _tag: 'InProcess',
+          agent: fakeAgent({ models: [{ id: 'current', name: 'Current' }], beforeNewSession: () => asking }),
+        }),
+      })
+      const codexOffers = Effect.map((yield* Models).catalog, (all) => all.find((agent) => agent.agentId === 'codex'))
+      assert.deepInclude(yield* codexOffers, { probing: true, models: [] })
+      yield* keep
+      yield* tryAgain
+      assert.deepInclude(yield* now, { agentId: 'acp-example', model: 'its-own' })
+      // Nor on the last session's list, shown while it is asked, though that one has the model.
+      const [place] = yield* sql<{ projectId: string; config: string }>`
+        SELECT project_id, config FROM provider_sessions WHERE thread_id = ${task.threadId} AND config <> '{}' LIMIT 1`
+      yield* sql`INSERT INTO provider_sessions ${sql.insert({
+        id: `sess_${'c'.repeat(32)}`,
+        projectId: place!.projectId,
+        threadId: task.threadId,
+        agentId: 'codex',
+        config: place!.config.replaceAll('"large"', '"retired"'),
+        state: 'completed',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        endedAt: '2026-01-01T00:01:00.000Z',
+      })}`
+      const cached = yield* codexOffers
+      assert.isTrue(cached?.probing === true && cached.models.some((model) => model.id === 'retired'), JSON.stringify(cached))
+      yield* tryAgain
+      assert.deepInclude(yield* now, { agentId: 'acp-example', model: 'its-own' })
+      answer()
+      yield* until(codexOffers, (offers) => offers?.probing === false)
+      assert.deepStrictEqual(
+        (yield* codexOffers)?.models.map((model) => model.id),
+        ['current'],
+      )
+      yield* tryAgain
+      const verified = yield* now
+      assert.notStrictEqual(verified.agentId, 'acp-example')
+      assert.isTrue(
+        (yield* (yield* Models).catalog)
+          .find((agent) => agent.agentId === verified.agentId)
+          ?.models.some((model) => model.id === verified.model),
+        JSON.stringify(verified),
+      )
+      agents.register?.(codex)
+      yield* until(codexOffers, (offers) => offers?.probing === false)
+      // Its command gone from this computer, though its last session still lists the plan's model: another agent, which starts.
+      agents.register?.({ ...codex, definition: { ...codex.definition, cli: { name: 'althar-no-such-command' } } })
+      const gone = yield* codexOffers
+      assert.isTrue(gone?.probing === false && gone.models.some((model) => model.id === 'retired'), JSON.stringify(gone))
+      yield* keep
+      yield* tryAgain
+      assert.notInclude(['acp-example', 'codex'], (yield* now).agentId)
+      agents.register?.(codex)
+      yield* until(codexOffers, (offers) => offers?.probing === false)
+      // Nor can the plan's: another agent free to review, never the one that can't nor the lead's own model.
+      yield* sql`UPDATE task_plans SET parameters = replace(parameters, '"agentId":"codex"', '"agentId":"acp-example"') WHERE task_id = ${task.taskId}`
+      yield* keep
+      yield* tryAgain
+      const taken = yield* now
+      assert.notInclude(['acp-example', ''], taken.agentId)
+      assert.strictEqual(taken.bringsBack, 'all')
+      // None can: it waits, says what to do once, and looks again at each try.
+      const able = agents.list.map((entry) => entry)
+      for (const { definition, transport } of able) agents.register?.({ transport, definition: { ...definition, noReader: true } })
+      yield* keep
+      yield* tryAgain
+      yield* tryAgain
+      const waits = yield* reviewOf(task.url)
+      assert.strictEqual(waits?.state, 'owed')
+      assert.include(waits?.message ?? '', 'Example can’t review, and no other model is free to.')
+      const said = yield* noticesOf(task.threadId)
+      assert.lengthOf(
+        said.filter((title) => title.includes('merged waits: Example can’t review')),
+        1,
+      )
+      assert.isTrue(said.some((title) => title.startsWith('Example can’t review: ') && title.endsWith('after its merge instead.')))
+      // One can again, and nothing is in its copy's way: it starts there by itself.
+      for (const entry of able) agents.register?.(entry)
+      rmSync(blocker)
+      yield* tryAgain
+      const done = yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+      assert.strictEqual(done?.state, 'clear')
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            runtime(
+              ':memory:',
+              {},
+              {
+                connectors: fakeConnectors({ github }),
+                listenEvery: Duration.hours(1),
+                agents: registered.pipe(Layer.provide(fakeAgents())),
+              },
+            ),
+          ),
+        ),
+      ),
+    )
   })
 
   it.live('owes the whole of a branch rewritten on the host after its review read it', () => {

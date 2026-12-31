@@ -9,6 +9,7 @@ import { bundledProblem, claudeFits, claudeProgram, codexFits, codexProgram } fr
 import type { PinnedPackage } from '../programs/pinnedLock'
 import { PINNED_PROGRAMS } from '../programs/pinnedPrograms'
 import { claudeHolding, codexHolding, type HeldSkill, openCodeHolding } from '../servers/heldSkills'
+import type { ToolNames } from '../servers/mcpCalls'
 import { codexWithoutOwnTools, openCodeWithoutOwnTools, type StartingAt, upToRepository } from '../servers/ownTools'
 import { SECRET_PLACES, secretReadRules } from './secrets'
 import { codexHome, codexLogSaid } from '../failures/localCause'
@@ -124,6 +125,12 @@ export interface PermissionMeanings {
    * a turn of its own (ADR-019).
    */
   readonly reasonInBand?: true
+  /**
+   * Where its bridge says whose tool a call is (`ToolNames`, `servers/mcpCalls.ts`): the one place Althar reads which
+   * calls are to its own tools from, which a role that only reads may call. Said only for a bridge whose own source
+   * shows it. Without it none of its requests is for one of Althar's tools, and such a role is refused them.
+   */
+  readonly names?: ToolNames
 }
 
 /** The key in a permission answer's `_meta` that carries why Althar refused, for an agent that reads it (`reasonInBand`). */
@@ -326,6 +333,13 @@ export interface AgentDefinition<Id extends string = string> {
   readonly contains?: () => boolean
   /** False until its launch can suppress an untrusted repository's config, hooks and credentials. */
   readonly untrustedRepositories?: false
+  /**
+   * No reviewer or review lead runs on it (the person's own connections, `qualification.ts`): its check didn't find that
+   * Althar's tools work for such a role on it, whose rules refuse them where it asks for them by nothing Althar knows them
+   * by. No new check changes that while its bridge is none Althar knows (`permissions.names`). It leads tasks and
+   * coordinates all the same, in its asking mode by the project's rules.
+   */
+  readonly noReader?: true
   /**
    * Its session settings take what a lead's sandbox lets through from the
    * start (`SessionOptions.sandbox`): commands it runs outside it, and hosts
@@ -1316,6 +1330,8 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       rejectAndStop: [],
       allowScopes: { 'allow-once': 'once', 'exit-plan-default': 'once' },
       reasonInBand: true,
+      // Its bridge names a call's tool in `_meta.claudeCode.toolName`, and on a request the server that serves it and where that came from (claude-agent-acp 0.119.2).
+      names: 'meta',
     },
     /*
      * Offline, a reader has WebFetch and WebSearch denied, so Claude Code
@@ -1505,6 +1521,8 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       rejectAndStop: ['cancel'],
       carryOn: 'decline',
       allowScopes: { allow_once: 'once', allow_permissions_turn: 'turn', allow_permissions_turn_strict_auto_review: 'turn' },
+      // Its bridge marks a call to an MCP tool and shapes its input, `{ server, tool, arguments }`, asking about it by its id alone (codex-acp 2.18.0).
+      names: 'input',
     },
     /*
      * Codex has no per-command sandbox exclusions. Shell networking is open
@@ -1729,6 +1747,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
         size: '45 MB',
       },
     },
+    // No `names`: an ask is titled with its permission's key and says no server or tool (OpenCode 1.18.31).
     permissions: { rejectAndContinue: ['reject'], rejectAndStop: [], allowScopes: { once: 'once' } },
     knownGaps: [
       'Provider rate limits come back as errors; API keys have no plan windows.',
@@ -2190,8 +2209,8 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       usual: (env, homeDir) => env.GEMINI_HOME || join(homeDir, '.gemini'),
       shared: only(['GEMINI.md']),
     },
-    /* Its approvals' option ids are not yet seen: each is read by its kind. */
-    permissions: { rejectAndContinue: [], rejectAndStop: [], allowScopes: {}, questions: 'interaction_' },
+    /* Its approvals' option ids are not yet seen: each is read by its kind. It asks about every MCP tool, and says which in `_meta.mcp` (its server 1.3.0's source). */
+    permissions: { rejectAndContinue: [], rejectAndStop: [], allowScopes: {}, questions: 'interaction_', names: 'envelope' },
     /*
      * Google publishes no license to pass it on and no checksums: Althar
      * downloads it from Google at the person's asking, version 1.3.0 as Orca

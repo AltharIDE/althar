@@ -96,6 +96,8 @@ describe('a command its sandbox holds', () => {
     // Only a shell command: an edit, a read or a fetch is the rules' as before.
     assert.isFalse(runsInside({ ...command('x'), kind: 'edit', rawInput: { file_path: '/elsewhere/a.ts' } }, lead))
     assert.isFalse(runsInside({ ...command(''), rawInput: {} }, lead))
+    // A tool of the person's server runs where the server does, whatever its input holds.
+    assert.isFalse(runsInside({ ...command('git log'), mcp: { server: 'github', tool: 'create_issue' } }, lead))
   })
 
   it('runs unread for a lead in every mode: a python heredoc that edits its worktree, a loop, $(…), arithmetic, variables', () => {

@@ -16,10 +16,10 @@ type Way = Effect.Success<ReturnType<Limits['Service']['route']>>
 /** What a thread says of a route (`Limits.route`) away from the agent `from` names: where it went, or why it can't start. */
 export const routedWords = (limits: Limits['Service'], from: { readonly agent: string; readonly model: string | null }, way: Way) =>
   Effect.gen(function* () {
-    if (way.kind === 'off') return { refused: `${routeWords({ from, agentOff: way.why === 'off' ? true : 'no_account' })} ${OFF_WAITS}` }
+    if (way.kind === 'off') return { refused: `${routeWords({ from, agentOff: way.why === 'off' ? true : way.why })} ${OFF_WAITS}` }
     if (way.kind !== 'elsewhere') return {}
     const to = yield* limits.named(way.to.agentId, way.to.model)
-    const agentOff = way.off === undefined ? undefined : way.off === 'off' ? true : ('no_account' as const)
+    const agentOff = way.off === undefined ? undefined : way.off === 'off' ? true : way.off
     return {
       said: routeWords({
         from,
@@ -39,11 +39,13 @@ export const freshRoute = (
   projectId: string,
   /** What the task's worker can start, where it runs on one. */
   accepts?: (choice: ModelChoice) => boolean,
+  /** Whether it only reads, as a review's lead does (Limits' `route`). */
+  reads = false,
 ) =>
   Effect.gen(function* () {
     if (!(yield* isAgentOff(agentId))) return undefined
     const limits = yield* Limits
-    const way = yield* limits.route({ agentId, model: model ?? null, projectId, ...(accepts === undefined ? {} : { accepts }) })
+    const way = yield* limits.route({ agentId, model: model ?? null, projectId, reads, ...(accepts === undefined ? {} : { accepts }) })
     const words = yield* routedWords(limits, yield* limits.named(agentId, model ?? null), way)
     if (way.kind !== 'elsewhere') return { refused: words.refused ?? OFF_WAITS }
     return { agentId: way.to.agentId, accountId: way.to.accountId, model: way.to.model ?? undefined, said: words.said }

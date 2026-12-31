@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, posix, relative, sep } from 'node:path'
+import { dirname, posix, relative, sep } from 'node:path'
 import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -16,6 +16,7 @@ import {
   type StopReport,
   adapterNode,
   connect,
+  heldFor,
   inFlatpakSandbox,
   skillsIn,
   type AgentDefinition,
@@ -55,7 +56,6 @@ import {
   cwdOf,
   foldersOf,
   heardContext,
-  heldFor,
   offSwitchedOff,
   onlyReads,
   optionValue,
@@ -67,6 +67,7 @@ import {
 } from './state'
 import { type RunSkills, refusalOf, runSkills } from '../agents/tools/skills'
 import { blockGoalAfterDisconnect } from './threadGoals'
+import { onWorkspace } from './workerPaths'
 import { addItem, betweenTurns, recorder, sayMissingMcp } from '../store/threads/threads'
 import type { ToolServer } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -478,6 +479,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // A review's lead only reads, as the coordinator and a reviewer do, and loads nothing of the repository's own settings,
       // hooks or plugins (the pull request's to write); offline, for a pull request from outside the project.
       const reads = onlyReads(thread)
+      // Of those, the ones in the agent's reading mode, by the reader rules: the coordinator asks, by the project's.
+      const byReaderRules = reads && thread.role !== 'coordinator'
       // Trusted fully, by the person's word or as the team's, it runs as the team's code does: no longer untrusted or offline.
       const untrusted = thread.role === 'task' && thread.review !== null && thread.trust !== 'full'
       const offline = thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'
@@ -821,6 +824,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
+          if (byReaderRules && definition.noReader !== undefined)
+            return yield* new AgentRequestFailed({
+              method: 'session/new',
+              failure: 'invalid_request',
+              message: `${definition.name} can’t do this review. Agents added in Settings can’t review yet: choose another, such as Claude Code or Codex.`,
+            })
           let agentCwd = cwdOf(thread)
           let workspaceWorktree: string | undefined
           if (selectedWorker !== null) {
@@ -937,19 +946,19 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             transport: activeWorker?.transport ?? transport,
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
             onPermission: (request) =>
-              permissions.decide(
-                held,
-                activeWorker === undefined || localRoot === undefined
-                  ? request
-                  : {
-                      ...request,
-                      paths: request.paths.map((path) =>
-                        path === activeWorker.path || path.startsWith(activeWorker.path + '/')
-                          ? join(localRoot, ...path.slice(activeWorker.path.length).split('/').filter(Boolean))
-                          : path,
-                      ),
-                    },
-              ),
+              Effect.gen(function* () {
+                // A tool of Althar's this session's guards refuse it now, or its role has none of, is refused here too, in its
+                // server's words, whatever its role and whatever is allowed. It stays a server's tool, so it isn't read as the file or the command it is said to be.
+                const { althar, unoffered, ...asked } =
+                  activeWorker === undefined || localRoot === undefined ? request : onWorkspace(request, activeWorker.path, localRoot)
+                const tool = althar ?? unoffered
+                if (tool === undefined) return yield* permissions.decide(held, asked)
+                const refused = yield* tools.refusal(tool)
+                return yield* refused === null && althar !== undefined
+                  ? permissions.decide(held, { ...asked, althar })
+                  : permissions.decide(held, { ...asked, mcp: { server: 'althar', tool } }, refused ?? undefined)
+              }),
+            offersTool: tools.offers,
             permissions: definition.permissions,
             ...(definition.failsInText === undefined ? {} : { failsInText: definition.failsInText }),
             // The lead and the coordinator may ask the person; a reviewer is given no way to, and decides for itself.
@@ -965,8 +974,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           // The person's own servers ticked for this role, whichever of their agents' settings they were found in (ADR-097).
           // A repository's own `.mcp.json` is given only where the repository is the person's: an outside author's never loads its MCP config.
+          // A reviewer and a review's lead get none, ticked or not: not every agent asks before it calls a server's tool.
           const configured = yield* serversFor(
-            toolRoleOf(thread),
+            byReaderRules ? null : toolRoleOf(thread),
             thread.projectId,
             connection.info.mcp.http,
             !(thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'),
@@ -1011,10 +1021,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             cwd: agentCwd,
             // The coordinator, a reviewer and a review's lead only read: in the agent's read-only mode where that still lets it call
             // Althar's tools, offline where the agent lets Althar take its network away (the registry says what each is held to).
-            mode: reads && thread.role !== 'coordinator' ? definition.modes.reader : definition.modes.ask,
+            mode: byReaderRules ? definition.modes.reader : definition.modes.ask,
             modeOptionId: definition.options.mode,
             // What would approve without asking stays off; and a role that only reads stays in its mode, whatever the agent does.
-            ...heldFor(definition, reads && thread.role !== 'coordinator'),
+            ...heldFor(definition, byReaderRules),
             mcpServers: [mcp, ...persons],
             ...(definition.skills?.via.kind === 'directory' && effectiveSkills !== undefined
               ? { additionalDirectories: [effectiveSkills] }

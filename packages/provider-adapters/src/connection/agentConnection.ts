@@ -24,7 +24,19 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
+import {
+  type CallSaid,
+  heardOf,
+  marksServers,
+  overtakes,
+  personsCallOf,
+  replacesArguments,
+  replacesPaths,
+  type Said,
+  type SaidAs,
+  streams,
+} from '../servers/callSaid'
+import { altharToolOf, askedOfAlthar, type McpCall, ownToolAsked, type ToolNames, UNKNOWN_SERVER, unwrapped } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -81,17 +93,49 @@ export interface PermissionRequest {
   readonly title: string
   readonly kind: ToolKind
   readonly rawInput?: unknown
+  /** Whether that is the MCP call itself, `{ server, tool, arguments }`, as its bridge gives every one (Codex's), and not only shaped as one. */
+  readonly inputIsCall?: true
   /** The files the action touches, as the agent reported them. */
   readonly paths: ReadonlyArray<string>
   readonly options: ReadonlyArray<PermissionOption>
-  /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
+  /** The MCP server and tool it calls, where it is or reads as a call to one, by Althar's name too where it is none of Althar's (`althar`). */
   readonly mcp?: McpCall
   /**
-   * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one: from the name the agent
-   * gives the tool, never from a title a command could have. Claude Code's bridge titles such a call `althar: draft_review`
-   * and names it only in `_meta` (claude-agent-acp 0.113.0), so a title alone doesn't say.
+   * Whether that is only claimed, by its title or its input, and not said by the agent's bridge itself: it may as well be what it
+   * says it does here (`Edit: notes.md`), and is held to that as well as to what the tool does.
+   */
+  readonly claimed?: true
+  /** Where that server's definition came from, as Claude Code's bridge says it (`user`, `project`): two may share a name. */
+  readonly serverFrom?: string
+  /**
+   * Whether the agent said two things of this call, one of them an MCP tool (`servers/callSaid.ts`). It is read by what was said last, but no
+   * telling which is true: no rule lets it through, whatever it says, and it waits for the person.
+   */
+  readonly changed?: true
+  /** Where it changed, every name it was given, as one string to compare: an answer to one contradiction is none to another. */
+  readonly named?: string
+  /** Where it changed, everything the agent said it is, for the person to see before they decide it. */
+  readonly saidAs?: ReadonlyArray<SaidAs>
+  /** Where it changed, every input it was given, before that too: any of them may be the input of any of those. */
+  readonly saidInputs?: ReadonlyArray<unknown>
+  /** Where it changed, whether one of those gives its tool nothing in place of another, and so is one of them as any is. */
+  readonly saidEmpty?: true
+  /** Where it changed, every kind it was said to be, and every path it was said to touch. */
+  readonly saidKinds?: ReadonlyArray<ToolKind>
+  readonly saidPaths?: ReadonlyArray<string>
+  /** Where it changed, whether it was said to be more than those say, which none can judge. */
+  readonly saidMore?: true
+  /**
+   * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
+   * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
+   * or its input.
    */
   readonly althar?: string
+  /**
+   * The tool it asks Althar's own server for, by the same word of the bridge's, where Althar offered the session none of that
+   * name: it is none of Althar's own (`mcp` says it too), which no role may call, as the server would refuse it.
+   */
+  readonly unoffered?: string
 }
 
 /**
@@ -104,6 +148,8 @@ export interface PermissionDecision {
   readonly decision: 'allow' | 'reject'
   readonly reason?: string
   readonly decidedBy?: 'coordinator' | 'rules'
+  /** Whether the reason asks for the call to be made again, so the agent isn't told to carry on without it. */
+  readonly again?: true
 }
 
 /** A refusal, who by and why, as it is said: `refusalSaid` to the agent, alone where the person reads why a turn stopped. */
@@ -117,7 +163,8 @@ export const refusalLine = (title: string, decided: PermissionDecision): string 
 }
 
 /** What an agent is told when a request was refused and its provider could not say who by or why. */
-export const refusalSaid = (title: string, decided: PermissionDecision): string => `${refusalLine(title, decided)} Carry on without it.`
+export const refusalSaid = (title: string, decided: PermissionDecision): string =>
+  `${refusalLine(title, decided)}${decided.again === true ? '' : ' Carry on without it.'}`
 
 /** What was sent back for a decision: an option (and how far it reaches), or a cancelled request. */
 export interface PermissionAnswer {
@@ -364,6 +411,8 @@ export interface ConnectOptions {
   readonly checkpoint?: Effect.Effect<void, AgentRequestFailed>
   /** Decides a permission request, from the project's rules (docs/architecture/03). It is interrupted if the agent withdraws the request. */
   readonly onPermission: (request: PermissionRequest) => Effect.Effect<PermissionDecision>
+  /** Whether Althar offered this session a tool of its own by this name: a request for any other is none of Althar's. Without it, none is. */
+  readonly offersTool?: (tool: string) => boolean
   /** What the agent's permission options mean: the registry's `permissions`. */
   readonly permissions?: PermissionMeanings
   /** The words that open a failure it says as a message rather than an error: the registry's `failsInText`. */
@@ -389,35 +438,78 @@ const SILENT_AFTER_REFUSAL =
 
 const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
-const permissionRequest = (params: acp.RequestPermissionRequest): PermissionRequest => {
-  const { title, _meta: meta, rawInput: input } = params.toolCall
-  const mcp = mcpCallOf(title ?? '', meta, input)
-  // A command's title is its text, which could read as a tool's name: only a call that isn't one is named by its title. Codex's
-  // bridge asks for an MCP call as `execute` too, and says it in the input it shapes (`mcpCallInInput`).
-  const althar =
-    params.toolCall.kind === 'execute' && !hasToolName(meta) && mcpCallInInput(input) === undefined
-      ? undefined
-      : altharToolOf(title ?? '', meta, input)
+/** The kind a call is said to be, or `other` for none Althar knows. */
+const kindOf = (kind: string | null | undefined): ToolKind =>
+  kind !== null && kind !== undefined && toolKinds.includes(kind) ? (kind as ToolKind) : 'other'
+
+/**
+ * A call its bridge marks as a server's, or names as one's by a name Althar can't read, whose tool nothing it says names: held
+ * as a call to a server none knows, whatever its kind and its input, which would pass it as a look at files or as a command
+ * run here. One that changed is read by what it said last, and let through by neither.
+ */
+const markedOnly = ({ names, title, changed }: CallSaid): McpCall | undefined =>
+  marksServers(names) && changed !== true ? { server: UNKNOWN_SERVER, tool: title ?? '' } : undefined
+
+/** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
+const whoseTool = (
+  heard: CallSaid,
+  names: ToolNames | undefined,
+  offered: (tool: string) => boolean,
+): Pick<PermissionRequest, 'althar' | 'unoffered' | 'mcp' | 'claimed' | 'serverFrom'> => {
+  const own = heard.changed !== true && heard.named === true
+  const meta = { claudeCode: { mcpServer: heard.server } }
+  const althar = own ? ownToolAsked(heard.call, meta, names, offered) : undefined
+  if (althar !== undefined) return { althar }
+  const unoffered = own ? askedOfAlthar(heard.call, meta, names) : undefined
+  // One that only reads as Althar's own, in any case, is held as a call to anyone's server, never as no call.
+  const mcp = heard.call ?? markedOnly(heard)
+  if (mcp === undefined) return {}
+  return {
+    mcp,
+    ...(unoffered === undefined ? {} : { unoffered }),
+    ...(heard.named === true ? {} : { claimed: true as const }),
+    ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}),
+  }
+}
+
+/**
+ * A permission request as Althar reads it. Whose tool it asks for is what the agent's bridge itself says, where `names`
+ * says it speaks: on the request, or on the tool call the request follows, as Claude Code's and Codex's bridges name a call
+ * when it begins and ask about it by its id (`heard`, the request's own words among it). Where any of it disagreed it is none
+ * of Althar's. Never its title or its input alone: by those it is only read as a call to someone else's server (`mcp`), which
+ * the rules hold to what its tool does.
+ */
+export const permissionRequest = (
+  params: acp.RequestPermissionRequest,
+  names: ToolNames | undefined,
+  offered: (tool: string) => boolean,
+  heard: CallSaid,
+): PermissionRequest => {
+  // As its tool is given it, where the bridge wraps it (`unwrapped`).
+  const rawInput: unknown = names === 'envelope' ? heard.rawInput : params.toolCall.rawInput
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
     title: params.toolCall.title ?? '',
-    kind:
-      params.toolCall.kind !== null && params.toolCall.kind !== undefined && toolKinds.includes(params.toolCall.kind)
-        ? (params.toolCall.kind as ToolKind)
-        : 'other',
-    ...(params.toolCall.rawInput === undefined ? {} : { rawInput: params.toolCall.rawInput }),
+    kind: kindOf(params.toolCall.kind),
+    ...(rawInput === undefined ? {} : { rawInput }),
+    ...(names === 'input' ? { inputIsCall: true as const } : {}),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
-    ...(mcp === undefined ? {} : { mcp }),
-    ...(althar === undefined ? {} : { althar }),
+    ...(heard.changed === true
+      ? {
+          changed: true as const,
+          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs, heard.saidEmpty, heard.saidKinds, heard.saidPaths]),
+          saidAs: heard.saidAs ?? [],
+          saidInputs: heard.saidInputs ?? [],
+          saidKinds: [...new Set((heard.saidKinds ?? []).map(kindOf))],
+          saidPaths: heard.saidPaths ?? [],
+          ...(heard.saidEmpty === true ? { saidEmpty: true as const } : {}),
+          ...(heard.saidMore === true ? { saidMore: true as const } : {}),
+        }
+      : {}),
+    ...whoseTool(heard, names, offered),
   }
-}
-
-/** Whether a tool call's `_meta` names its tool, as Claude Code's bridge does for an MCP tool (`claudeCode.toolName`). */
-const hasToolName = (meta: unknown): boolean => {
-  const claude = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)['claudeCode'] : undefined
-  return typeof claude === 'object' && claude !== null && typeof (claude as Record<string, unknown>)['toolName'] === 'string'
 }
 
 const mcpServer = (server: McpServer): acp.McpServer =>
@@ -456,9 +548,20 @@ interface Turn {
   recovering: boolean
 }
 
+/**
+ * What is known of a call once an update has said its part (`servers/callSaid.ts`): whether it was said to be something else
+ * than before, its title as it reads, and whether it was taken for a server's tool until now.
+ */
+interface CallNow {
+  readonly changed?: boolean
+  readonly title?: string | undefined
+  readonly unserved?: boolean
+}
+
 /** What reaches a session from the agent, in the order it arrived. */
 type Inbound =
-  | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate }
+  /** An update, with what is known of the call it is about, where it is about one. */
+  | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate; readonly call?: CallNow }
   | {
       readonly _tag: 'Event'
       readonly event: SessionEvent
@@ -482,6 +585,9 @@ const CANCELLED: acp.RequestPermissionResponse = { outcome: { outcome: 'cancelle
 export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection, AgentStartFailed | Failure, Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>()
+    // Where this agent's bridge says whose tool a call is: nothing else names one (`servers/mcpCalls.ts`).
+    const names: ToolNames | undefined = options.permissions?.names
+    const offered = options.offersTool ?? (() => false)
     const sessions = new Map<string, SessionState>()
     /** What arrived for a session before `session/new` returned, kept while one is starting. */
     const early = new Map<string, Array<Inbound>>()
@@ -510,6 +616,17 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       receive(sessionId, { _tag: 'Event', event })
     }
 
+    /** The tool of Althar's own each call was shown as when it began, by session and call, until it ends or that is taken back. */
+    const shownAs = new Map<string, string>()
+    /** Takes back that a call was shown as one of Althar's own tools, once, where it was: what follows it, a draft, ends there. */
+    const takeBack = (sessionId: string, toolCallId: string, mcp: McpCall | undefined) => {
+      if (!shownAs.delete(`${sessionId}\u0000${toolCallId}`)) return
+      receive(sessionId, {
+        _tag: 'Event',
+        event: { _tag: 'ToolCallUpdate', toolCallId, althar: null, ...(mcp === undefined ? {} : { mcp }) },
+      })
+    }
+
     /** Permission requests and questions waiting for an answer, by session: each entry drops its request. */
     const waiting = new Map<string, Set<() => void>>()
     const waitingIn = (sessionId: string) => {
@@ -518,14 +635,57 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       return found
     }
 
+    /** The requests about each call still being decided, by session and call: what each was shown, and how it is refused. */
+    const undecided = new Map<string, Set<{ readonly shown: PermissionRequest; readonly refuse: () => void }>>()
+    /** The calls that ended while a request about them was still being decided: forgotten once the last of those is. */
+    const endedUndecided = new Set<string>()
+    /**
+     * What is known of a call once a message has said its part. Where that makes it something else than was asked about, or
+     * the same tool said to be another kind, or given other arguments or paths, or says whose tool it is otherwise than the
+     * request did, what is still being decided is refused at once, so no answer to what it was lets through what it became. A
+     * call that never was an MCP call, by what a request about it would say (`whoseTool`), is held to neither (`servers/callSaid.ts`).
+     */
+    const heardNow = (key: string, own: Said, asks: boolean): CallSaid => {
+      const before = calls.get(key) ?? {}
+      const heard = heardOf(before, own, names, asks)
+      calls.set(key, heard)
+      const overtaken = overtakes(before, heard)
+      const streamed = !asks && streams(names)
+      const { input } = unwrapped(own.input, names)
+      const whose = whoseTool(heard, names, offered)
+      const served = whose.althar !== undefined || whose.mcp !== undefined
+      const replaced = ({ kind, rawInput, paths, althar, unoffered, mcp, claimed, serverFrom }: PermissionRequest) =>
+        (own.kind != null && kindOf(own.kind) !== kind) ||
+        whose.althar !== althar ||
+        whose.unoffered !== unoffered ||
+        whose.serverFrom !== serverFrom ||
+        whose.claimed !== claimed ||
+        whose.mcp?.server !== mcp?.server ||
+        whose.mcp?.tool !== mcp?.tool ||
+        replacesArguments(rawInput, input, streamed) ||
+        replacesPaths(paths, own.locations, streamed)
+      for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
+        if (overtaken || ((served || shown.mcp !== undefined) && replaced(shown))) refuse()
+      return heard
+    }
+
     /**
      * Decides a permission request through the caller. The request is dropped,
      * answered `cancelled` and recorded as withdrawn, when the agent withdraws
      * it or when Althar cancels the turn (ACP: a client that cancels a turn
-     * answers its pending requests itself).
+     * answers its pending requests itself). It is refused, and the caller's
+     * deciding dropped, when the agent says its call is something else.
      */
-    const answerPermission = (params: acp.RequestPermissionRequest, fromAgent: AbortSignal): Promise<acp.RequestPermissionResponse> => {
-      const request = permissionRequest(params)
+    const answerPermission = (
+      params: acp.RequestPermissionRequest,
+      fromAgent: AbortSignal,
+      heard: CallSaid,
+    ): Promise<acp.RequestPermissionResponse> => {
+      const request = permissionRequest(params, names, offered, heard)
+      const callKey = `${params.sessionId}\u0000${params.toolCall.toolCallId}`
+      // Shown as one of Althar's own tools since it began, and by its request not that one: what follows it is told so before
+      // anything is decided, by what it was shown as, whatever its updates have named since.
+      if (shownAs.get(callKey) !== request.althar) takeBack(params.sessionId, request.toolCallId, request.mcp)
       const dropped = new AbortController()
       const drop = () => dropped.abort()
       const pending = waitingIn(params.sessionId)
@@ -562,13 +722,34 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               ...(inBand ? { _meta: { [REFUSAL_META]: refusalSaid(request.title, decided) } } : {}),
             }
       }
+      let overtaken: acp.RequestPermissionResponse | undefined
+      const refuse = () => {
+        if (settled) return
+        overtaken = answer({
+          decision: 'reject',
+          reason:
+            'The agent changed what it says this call does while it was being decided. Make it again as a new call, saying the same of it from start to end',
+          decidedBy: 'rules',
+          again: true,
+        })
+        dropped.abort()
+      }
+      const deciding = undecided.get(callKey) ?? new Set()
+      const undecidedHere = { shown: request, refuse }
+      undecided.set(callKey, deciding.add(undecidedHere))
       // A decision that fails is a rejection: nothing runs that Althar did not allow.
       return Effect.runPromiseWith(context)(options.onPermission(request), { signal: dropped.signal })
         .then(answer, () =>
           dropped.signal.aborted ? (withdraw(), CANCELLED) : answer({ decision: 'reject', reason: 'Althar could not decide' }),
         )
+        .then((response) => overtaken ?? response)
         .finally(() => {
           pending.delete(drop)
+          deciding.delete(undecidedHere)
+          if (deciding.size === 0) {
+            undecided.delete(callKey)
+            if (endedUndecided.delete(callKey)) calls.delete(callKey)
+          }
           fromAgent.removeEventListener('abort', drop)
         })
     }
@@ -667,7 +848,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
      * A call is kept until it ends, or its session does: what it said, the
      * whole file of a write among it, is asked about only while it runs.
      */
-    const calls = new Map<string, { title?: string; kind?: string; rawInput?: unknown }>()
+    const calls = new Map<string, CallSaid>()
     /**
      * What the agent has said in its turn, by session: its words since its
      * last tool call, and the last it said before that. A question it asks
@@ -684,20 +865,40 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       said.set(sessionId, heard)
     }
 
-    const remember = (sessionId: string, update: acp.SessionUpdate) => {
-      if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
+    /** Remembers what an update says of a call: whether it has been said to be two things by now, and how it reads. */
+    const remember = (sessionId: string, update: acp.SessionUpdate): CallNow => {
+      if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return {}
       const key = `${sessionId}\u0000${update.toolCallId}`
-      if (update.status === 'completed' || update.status === 'failed') {
+      // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
+      const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
+      // Its id begins a call again once it ended: what is still being decided was asked about the one that ended, and nothing
+      // said of that one is said of this.
+      if (update.sessionUpdate === 'tool_call' && endedUndecided.delete(key)) {
+        for (const { refuse } of undecided.get(key) ?? []) refuse()
         calls.delete(key)
-        return
       }
-      const known = calls.get(key) ?? {}
-      calls.set(key, {
-        ...known,
-        ...(update.title === undefined || update.title === null || update.title === '' ? {} : { title: update.title }),
-        ...(update.kind === undefined || update.kind === null ? {} : { kind: update.kind }),
-        ...(update.rawInput === undefined || update.rawInput === null ? {} : { rawInput: update.rawInput }),
-      })
+      const before = update.sessionUpdate === 'tool_call' ? undefined : calls.get(key)
+      const heard = heardNow(key, own, false)
+      const now: CallNow = {
+        changed: heard.changed === true,
+        title: heard.title,
+        unserved: heard.changed !== true && before?.call !== undefined && heard.call === undefined,
+      }
+      // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
+      if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
+      if (update.status === 'completed' || update.status === 'failed') {
+        // Kept while a request about it is still being decided, which its id begun again refuses.
+        if (undecided.has(key)) endedUndecided.add(key)
+        else calls.delete(key)
+        shownAs.delete(key)
+        return now
+      }
+      const shown =
+        update.sessionUpdate === 'tool_call' && heard.changed !== true
+          ? altharToolOf({ ...own, title: update.title }, names, offered)
+          : undefined
+      if (shown !== undefined) shownAs.set(key, shown)
+      return now
     }
     const described = (params: acp.RequestPermissionRequest): acp.RequestPermissionRequest => {
       const known = calls.get(`${params.sessionId}\u0000${params.toolCall.toolCallId}`)
@@ -710,22 +911,31 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           ...(toolCall.title === undefined || toolCall.title === null || toolCall.title === '' ? { title: known.title } : {}),
           ...(toolCall.kind === undefined || toolCall.kind === null ? { kind: known.kind as acp.ToolKind } : {}),
           ...(toolCall.rawInput === undefined || toolCall.rawInput === null ? { rawInput: known.rawInput } : {}),
+          ...(toolCall.locations == null && known.locations !== undefined ? { locations: [...known.locations] } : {}),
         },
       }
+    }
+
+    const askedAbout = (params: acp.RequestPermissionRequest, signal: AbortSignal) => {
+      const { toolCallId, title, kind, _meta: meta, rawInput: input, locations } = params.toolCall
+      const key = `${params.sessionId}\u0000${toolCallId}`
+      // Remembered as an update is: asked about again by its id alone, the call is what this request said of it.
+      const heard = heardNow(key, { title, kind, meta, input, locations }, true)
+      return answerPermission(described(params), signal, heard)
     }
 
     // Updates are handled before anything else, so each is in its session's inbox before a later message is looked at.
     const app = acp
       .client({ name: 'althar' })
       .onNotification(acp.methods.client.session.update, ({ params }) => {
-        remember(params.sessionId, params.update)
+        const call = remember(params.sessionId, params.update)
         hear(params.sessionId, params.update)
-        receive(params.sessionId, { _tag: 'Update', update: params.update })
+        receive(params.sessionId, { _tag: 'Update', update: params.update, call })
       })
       .onRequest(acp.methods.client.session.requestPermission, (request) =>
         options.permissions?.questions !== undefined && request.params.toolCall.toolCallId.startsWith(options.permissions.questions)
           ? askChoice(request.params, request.signal)
-          : answerPermission(described(request.params), request.signal),
+          : askedAbout(request.params, request.signal),
       )
       .onRequest(acp.methods.client.elicitation.create, (request) => askQuestion(request.params, request.signal))
 
@@ -894,7 +1104,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               sessions.delete(response.sessionId)
               waiting.delete(response.sessionId)
               said.delete(response.sessionId)
-              for (const key of calls.keys()) if (key.startsWith(`${response.sessionId}\u0000`)) calls.delete(key)
+              for (const kept of [calls, shownAs, endedUndecided])
+                for (const key of kept.keys()) if (key.startsWith(`${response.sessionId}\u0000`)) kept.delete(key)
               yield* Queue.shutdown(state.inbox)
               if (info.closeSession && !connection.signal.aborted) {
                 yield* Effect.ignore(
@@ -1012,10 +1223,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         const modeKey = sessionOptions.modeOptionId ?? 'mode'
         const heldMode = modeOption === undefined && legacyIds.length > 0 ? sessionOptions.held?.[modeKey] : undefined
 
-        /** What an update means here: the mode it changes, and a failure the agent reported in structured form. */
-        const interpret = (update: acp.SessionUpdate) =>
+        /** What an update means here: the mode it changes, and a failure the agent reported in structured form. A call it says two things of is shown as none of Althar's. */
+        const interpret = (update: acp.SessionUpdate, about: CallNow = {}) =>
           Effect.gen(function* () {
-            const event = normalize(update)
+            const event = normalize(update, names, about.changed === true ? () => false : offered, about)
             const events: Array<SessionEvent> = [event]
             const failsInText = options.failsInText
             if (event._tag === 'AgentMessage' && failsInText !== undefined && event.text.startsWith(failsInText)) {
@@ -1201,7 +1412,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               const turn = Option.getOrUndefined(yield* Ref.get(state.current))
               switch (inbound._tag) {
                 case 'Update':
-                  for (const event of yield* interpret(inbound.update)) yield* deliver(event)
+                  for (const event of yield* interpret(inbound.update, inbound.call)) yield* deliver(event)
                   return
                 case 'Event':
                   if (turn !== undefined && inbound.refusedBecause !== undefined) turn.refusedBecause = inbound.refusedBecause

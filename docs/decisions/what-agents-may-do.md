@@ -350,6 +350,30 @@ goes to the judge. How the judge works:
   all the same). A turn the agent ends itself is never said to be the
   person's: a review stopped that way says so, with the refusal before it,
   and offers to review again.
+- **A call that contradicts itself is never let through without the person.**
+  An agent says what a call is over several messages. Where a server's tool
+  is part of it, or the agent's own tool becomes another, and two of them
+  disagree, or a server's tool is given other arguments in place of those it
+  had, nothing tells which is true
+  (`provider-adapters/src/servers/callSaid.ts`). What the rules refuse of any
+  of them is refused. A role that only reads is always refused it. Any other
+  is refused it once, told to make it again as a new call, and where that one
+  contradicts itself too the person gets a card with every name, kind, input
+  and path it was said to have; a notification says none of it. It is that call
+  made again only where it does the same to the same thing: the same tool on
+  another record is another call, refused once itself. A call that is
+  more than a card can say, that was given what the store keeps of no call (a
+  file's contents, a post's words, anything but its command, its paths and the
+  name of what it acts on), that had an earlier title in the agent's own words, or
+  that may be two things that can't be undone (two commands, two tools, one tool
+  given two inputs, nothing in place of something among them, or served by two
+  definitions of one server, two places to delete, or a move), is refused rather than
+  shown in part. Filling in
+  what was missing of a call here, or saying it more precisely, is no
+  contradiction, and such a call is judged by what its request says. How many
+  were refused, went clean on the retry or became a card is counted in the
+  store on this computer (`contradicted_calls.*` in `settings`), as numbers
+  alone; nothing sends it.
 - **An ask that waits while the person is away** records where it reached
   them, and its card says how long it has waited. After three minutes on a
   paired device, the lead goes on without it: the call is refused, saying the
@@ -489,3 +513,4 @@ give, never read from what kind of workspace it is.
 - 18 Nov 2026: a settings change's line, and the answer to the agent, say what changed in plain words, never a list or object's JSON.
 - 7 Dec 2026: an answer keeps who gave it and from which device, or that it was the command line, and the thread says where when it wasn't this window (DEV-132).
 - 11 Dec 2026: a chat with no project has everything allowed on the person's own computer, and none exists on a shared or cloud workspace ([A chat on the person's own computer](#a-chat-on-the-persons-own-computer)).
+- 30 Dec 2026: a call that contradicts itself is refused once and made again before the person is asked, and always refused to a role that only reads ([How a request reaches Althar](#how-a-request-reaches-althar)).
