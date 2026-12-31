@@ -16,7 +16,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use super::super::definition::Step;
 use super::super::events::{Sighting, Unsighted};
 use super::super::{Definition, cards, defined, load, refused};
-use super::Inner;
+use super::{Inner, seen};
 use super::hearing::{Found, hour_of};
 use super::limits::Placed;
 use super::occurrences::{self, Begins, Cause, Kept, Occurrence, Slot, Went, pressed};
@@ -124,7 +124,7 @@ pub(super) struct Run<'a> {
 }
 
 /// A command id made from an occurrence's, so asking again for the same occurrence is the same command.
-fn command_of(occurrence_id: &str) -> String {
+pub(super) fn command_of(occurrence_id: &str) -> String {
     let suffix = occurrence_id
         .split_once('_')
         .map_or(occurrence_id, |(_, suffix)| suffix);
@@ -237,55 +237,85 @@ impl Inner {
         self.withdraw_ask(&row.id, &id).await
     }
 
-    /// What one asked to run now runs on, where that is an event: read before it takes its turn to start, as a host may be slow
-    /// and every other run waits for that turn, which checks again what stops it. None where something does already: it says so
-    /// as it starts.
-    async fn reads_first(
+    /// What a run is on, where its hosts or its trackers say, before it takes its turn to start, as a host may be slow and every
+    /// other run waits for that turn, which checks again what stops it. None where something does already: it says so as it
+    /// starts.
+    pub(super) async fn reads_first(
         &self,
         row: &Automation,
         definition: &Definition,
+        cause: Cause,
     ) -> Result<Option<Result<Found, Unsighted>>, ActError> {
-        let Some(event) = definition.event() else {
-            return Ok(None);
-        };
-        if let Placed::Not(..) = self.admits(row, definition, Cause::Now).await? {
-            return Ok(None);
+        match self.admits(row, definition, cause).await? {
+            Placed::Not(..) => Ok(None),
+            _ => self.runs_on(row, definition, cause).await,
         }
-        let reading = self.went("Automations.runsOn", self.latest(row, &event));
-        Ok(Some(reading.await.unwrap_or_else(|| {
-            Err(Unsighted {
-                why: NOT_STARTED.to_owned(),
-                is_passing: false,
-            })
-        })))
     }
 
-    /// A run's work, started: on what its look found, or, asked to run now, on the latest its event is so of; else a task.
-    async fn work(
+    /// What a run is on, where its hosts or its trackers say: for a review, the pull requests it finds; for one on an event
+    /// asked to run now, the latest it hasn't run on. None where nothing is read for it.
+    pub(super) async fn runs_on(
+        &self,
+        row: &Automation,
+        definition: &Definition,
+        cause: Cause,
+    ) -> Result<Option<Result<Found, Unsighted>>, ActError> {
+        let reading = async {
+            let event = definition.event().filter(|_| definition.hears());
+            if let Some(event) = event.filter(|_| cause == Cause::Now) {
+                return self.latest(row, &event).await.map(Some);
+            }
+            if definition.is_task() {
+                return Ok(None);
+            }
+            // One that listens never reviews what was open when it started, unless the person asks it to run now.
+            let kept = row.clone();
+            let read = move |connection: &Connection| seen::seen(connection, &kept);
+            let before = match cause == Cause::Schedule && !definition.is_timed() {
+                true => self.reads.run(Lane::Background, read).await?,
+                false => None,
+            };
+            let before = before.unwrap_or_default();
+            let listed = self.lists(row, definition, &before).await?;
+            Ok(Some(listed.map(Found::from)))
+        };
+        let read = self.went("Automations.runsOn", Box::pin(reading)).await;
+        Ok(read.unwrap_or_else(|| {
+            Some(Err(Unsighted {
+                why: NOT_STARTED.to_owned(),
+                is_passing: false,
+            }))
+        }))
+    }
+
+    /// A run's work, started: on what was found for it, a review or a task each; else a task from its prompt.
+    pub(super) async fn work(
         &self,
         row: &Automation,
         definition: &Definition,
         run: Run<'_>,
         found: Option<Result<Found, Unsighted>>,
     ) -> Result<(), ActError> {
-        let event = definition.event();
-        let on_event = async {
-            let found = match (found, &event) {
-                // Not read before, as something stopped it then that doesn't any more, it is read now.
-                (None, Some(event)) => self.latest(row, event).await?,
-                (Some(found), _) => found,
-                (None, None) => return Ok(false),
-            };
+        // Not read before, as something stopped it then that doesn't any more, it is read now.
+        let found = match found {
+            Some(found) => Some(found),
+            None => self.runs_on(row, definition, run.cause).await?,
+        };
+        let on_what_came = async {
             match found {
-                Ok(found) => self.start_tasks(row, definition, run, found).await?,
-                Err(unsighted) => {
+                None => return Ok(false),
+                Some(Ok(found)) if definition.is_task() => {
+                    self.start_tasks(row, definition, run, found).await?;
+                }
+                Some(Ok(found)) => self.start_reviews(row, definition, run, found).await?,
+                Some(Err(unsighted)) => {
                     let why = Some(unsighted.why.as_str());
                     self.end(run.id, Went::Failed, why).await?;
                 }
             }
             Ok(true)
         };
-        match self.went("Automations.start", Box::pin(on_event)).await {
+        match self.went("Automations.start", Box::pin(on_what_came)).await {
             Some(true) => Ok(()),
             Some(false) => {
                 let of = (row.project_id.as_str(), definition);
@@ -406,9 +436,8 @@ impl Inner {
         };
         let row = self.ledger.write(None, reading).await?;
         let definition = defined(&row)?;
-        definition.runs_here()?;
         let due = self.now();
-        let found = Box::pin(self.reads_first(&row, &definition)).await?;
+        let found = Box::pin(self.reads_first(&row, &definition, Cause::Now)).await?;
         self.fire(&row, &definition, (Cause::Now, None), due, found)
             .await?;
         let (id, item) = (automation_id.to_owned(), item_id.map(str::to_owned));

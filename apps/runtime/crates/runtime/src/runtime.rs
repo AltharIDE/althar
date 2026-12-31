@@ -66,8 +66,9 @@ use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
-use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
+use althar_rt_workflow::plans::{self, Grown, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
+use althar_rt_workflow::reviews::of_others::{self, Reviews};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::tools::RunTools;
 use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
@@ -516,6 +517,7 @@ impl Runtime {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
             connections: connections.clone(),
+            git: queries.git.clone(),
             clock: background.clock().clone(),
             agents: credited.clone(),
             going: going.clone(),
@@ -599,7 +601,16 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             says: tools::SAYS,
         });
-        // No review of a pull request is led here yet.
+        let reviews = Reviews::new(of_others::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: git.clone(),
+            worktree_root: environment.worktrees.clone(),
+            room: Room::default(),
+            sessions: sessions.clone(),
+            agents: credited.clone(),
+        });
         let plans = Plans::new(plans::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -609,7 +620,7 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             busy: busy.clone(),
             runs: runs.clone(),
-            reviews: Arc::new(NoReviews),
+            reviews: reviews.clone(),
             failures: failures.clone(),
             grown: grows,
         });
@@ -623,6 +634,8 @@ impl Runtime {
             course,
             changes: changes.clone(),
             runs: runs.clone(),
+            reviews: reviews.clone(),
+            says: Arc::new(change_said),
             connections: connections.clone(),
             limits: agents.services.limits.clone(),
             live: live.clone(),

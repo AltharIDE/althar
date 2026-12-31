@@ -22,7 +22,7 @@ use super::{Inner, limits, seen};
 const LISTEN: i64 = 5 * 60_000;
 
 /// Things one run starts on at most: the rest wait for its next run.
-const A_RUN: usize = 5;
+pub(super) const A_RUN: usize = 5;
 
 const NOTHING_YET: &str = "Nothing to run on: it hasn’t happened since it was turned on.";
 
@@ -39,24 +39,30 @@ pub(super) type Heard = HashMap<String, Listened>;
 
 /// What a run starts on, the oldest first; and how many more wait for its next.
 pub(super) struct Found {
-    subjects: Vec<Sighting>,
-    left: usize,
+    pub(super) subjects: Vec<Sighting>,
+    pub(super) left: usize,
+    /// Whether any place listed one at all.
+    pub(super) has_any: bool,
+    /// The repositories a listing of pull requests to review couldn't read to their end, each with how many were read.
+    pub(super) short: Vec<(String, usize)>,
 }
 
 impl Found {
     /// A few of those found, as a run takes them.
-    fn of(mut fresh: Vec<Sighting>, most: usize) -> Self {
+    pub(super) fn of(mut fresh: Vec<Sighting>, most: usize) -> Self {
         let left = fresh.len().saturating_sub(most);
         fresh.truncate(most);
         Self {
+            has_any: !fresh.is_empty(),
             subjects: fresh,
             left,
+            short: Vec::new(),
         }
     }
 }
 
 /// A look's slot: its local time to the millisecond, `2026-10-21T09:05:00.250`, so two looks are never one.
-fn look_of(at: i64, zone: &Zone) -> String {
+pub(super) fn look_of(at: i64, zone: &Zone) -> String {
     let (second, milli) = (at.div_euclid(1_000) % 60, at.rem_euclid(1_000));
     format!("{}:{second:02}.{milli:03}", local_of(at, zone))
 }
@@ -67,7 +73,7 @@ pub(super) fn hour_of(slot: &str) -> &str {
 }
 
 impl Inner {
-    /// A look of one that runs on an event, where it is time for one: when it looks next. What it can't read is said once an
+    /// A look of one that runs on an event, or reviews pull requests as they open, where it is time for one: when it looks next. What it can't read is said once an
     /// hour, where it waits on the person; nothing is kept of a look that found nothing.
     pub(super) async fn listen(
         &self,
@@ -99,10 +105,21 @@ impl Inner {
         let (is_paused, seen) = self.reads.run(Lane::Background, read).await?;
         if !is_paused {
             let read = &mut looks.read;
-            self.hear((row, definition, since), event, (at, read), seen)
-                .await?;
+            let of = (row, definition, since);
+            if definition.hears() {
+                self.hear(of, event, (at, read), seen).await?;
+            } else {
+                Box::pin(self.looks_for_reviews(of, at, seen)).await?;
+            }
         }
         Ok(at + LISTEN)
+    }
+
+    /// Whether a run of it is going.
+    pub(super) async fn is_going(&self, automation_id: &str) -> Result<bool, ActError> {
+        let id = automation_id.to_owned();
+        let going = move |connection: &Connection| limits::is_going(connection, &id);
+        Ok(self.reads.run(Lane::Background, going).await?)
     }
 
     async fn sight(
@@ -166,9 +183,7 @@ impl Inner {
         read_through(&through, &handled, (at, read));
         let fresh = fresh(sighted.sightings, &handled);
         // Its last run still going, what came waits for the next look, which finds it again.
-        let id = row.id.clone();
-        let going = move |connection: &Connection| limits::is_going(connection, &id);
-        if fresh.is_empty() || self.reads.run(Lane::Background, going).await? {
+        if fresh.is_empty() || self.is_going(&row.id).await? {
             return Ok(());
         }
         let slot = look_of(at, &self.zone());
@@ -240,7 +255,7 @@ impl Inner {
     }
 
     /// A look that couldn't read what it listens to, where that waits on the person: said once an hour, as a run that failed.
-    async fn could_not_read(&self, row: &Automation, at: i64, why: &str) -> Result<(), ActError> {
+    pub(super) async fn could_not_read(&self, row: &Automation, at: i64, why: &str) -> Result<(), ActError> {
         let slot = local_of(at, &self.zone()).to_string();
         let (row, system) = (row.clone(), self.instance.system_id.clone());
         let keeping = self.ledger.write(None, move |writing| {
@@ -287,11 +302,15 @@ impl Inner {
         };
         let had: Vec<String> = self.reads.run(Lane::Background, had).await?;
         let had: HashSet<String> = had.into_iter().collect();
+        let has_any = !sighted.sightings.is_empty();
         let mut fresh = sighted.sightings;
         fresh.retain(|one| !had.contains(&one.key) && !one.is_own);
         fresh.sort_by_key(|one| std::cmp::Reverse(time_of(&one.at)));
         fresh.truncate(1);
-        Ok(Ok(Found::of(fresh, 1)))
+        Ok(Ok(Found {
+            has_any,
+            ..Found::of(fresh, 1)
+        }))
     }
 
     /// Starts a task on each thing an event happened to, a run each; the slot's says what waits for later.
@@ -309,22 +328,7 @@ impl Inner {
         let left = (left > 0).then(|| format!("{left} more wait for its next run."));
         self.end(run.id, Went::Made, left.as_deref()).await?;
         for subject in found.subjects {
-            let (system, slot) = (self.instance.system_id.clone(), run.slot.to_owned());
-            let (read, one, due) = (row.clone(), subject.clone(), run.due);
-            let cause = run.cause;
-            let keeping = self.ledger.write(None, move |writing| {
-                let its = Occurrence {
-                    row: &read,
-                    cause,
-                    slot: Slot::At(&slot),
-                    subject: Some(&one),
-                    due,
-                    begins: Begins::Starting,
-                    reason: None,
-                };
-                occurrences::record(writing, &system, &its)
-            });
-            let Kept::As(id) = keeping.await? else {
+            let Kept::As(id) = self.keeps_one(row, run, &subject).await? else {
                 continue;
             };
             let of = (row.project_id.as_str(), definition);

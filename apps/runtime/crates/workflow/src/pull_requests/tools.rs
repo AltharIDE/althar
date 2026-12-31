@@ -137,7 +137,7 @@ pub fn handlers<A>(tools: &PullRequestTools) -> Handlers<A> {
 
 /// A lead's, of its task's own.
 fn leads<A>(tools: &PullRequestTools) -> Handlers<A> {
-    let [reads, checks, log, base, links] = std::array::from_fn(|_| tools.clone());
+    let [reads, checks, log, base, links, drafts] = std::array::from_fn(|_| tools.clone());
     Handlers::default()
         .with("read_pull_request (lead)", move |call| {
             reads
@@ -180,6 +180,17 @@ fn leads<A>(tools: &PullRequestTools) -> Handlers<A> {
                 .clone()
                 .done(call, |tools: Tools, asked: Asked| async move {
                     tools.drafts.link_pull_requests(&asked.access).await
+                })
+        })
+        .with("draft_review", move |call| {
+            drafts
+                .clone()
+                .done(call, |tools: Tools, asked: Asked| async move {
+                    let given = serde_json::from_str(&asked.given.text());
+                    let given = given.map_err(|error| {
+                        Failed::Refused(format!("Althar couldn’t read that: {error}").into())
+                    })?;
+                    tools.drafts.draft_review(&asked.access, given).await
                 })
         })
 }

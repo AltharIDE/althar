@@ -122,6 +122,20 @@ impl Definition {
         self.work().and_then(|work| work.text_of("kind")) == Some("task")
     }
 
+    fn says(&self, name: &str) -> bool {
+        self.work().and_then(|work| work.get(name)) == Some(&Json::Bool(true))
+    }
+
+    /// Whether its reviews are those alone that ask for the person's.
+    pub(super) fn is_review_requested(&self) -> bool {
+        self.says("reviewRequested")
+    }
+
+    /// Whether it reviews what is pushed to those it reviewed, too.
+    pub(super) fn reviews_pushes(&self) -> bool {
+        self.says("newPushes")
+    }
+
     /// Who does each run's work.
     pub(super) fn lead(&self) -> Step {
         Step::of(self.0.get("lead").unwrap_or(&Json::Null))
