@@ -31,7 +31,7 @@ use super::said::ForLead;
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
-use crate::reviews::after_merge;
+use crate::reviews::after_merge::decides;
 
 /// How long what merging a pull request needs is kept before it is read again, where nothing happened on it.
 const RULES_EVERY: i64 = 5 * 60_000;
@@ -169,9 +169,14 @@ impl Listening {
         pointed?;
         let (task, url) = (link.task_id.clone(), merged.url().to_owned());
         let system = self.instance.system_id.clone();
-        let deciding =
-            move |writing: &Writing<'_>| after_merge::merged(writing, &system, &task, &url);
-        self.ledger.write(None, deciding).await?;
+        let deciding = move |writing: &Writing<'_>| decides(writing, &system, (&task, &url));
+        let may_owe = self.ledger.write(None, deciding).await?;
+        // Its review after the merge, where one is owed, reads the change now that it merged, in the task itself.
+        if may_owe && let Some(reviews) = self.merge_reviews.get().cloned() {
+            let (task, url) = (link.task_id.clone(), merged.url().to_owned());
+            let reading = async move { reviews.merged(&task, &url).await };
+            drop((self.background).fork("Changes.reviewMerged", &self.scope, reading));
+        }
         self.settle_if_done(&link.task_id).await
     }
 

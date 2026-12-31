@@ -60,7 +60,7 @@ use althar_rt_store::{
 };
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
-use althar_rt_workflow::changes::{self, Changes};
+use althar_rt_workflow::changes::{self, Catalog, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
@@ -68,6 +68,7 @@ use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
+use althar_rt_workflow::reviews::after_merge::{self, MergeReviews};
 use althar_rt_workflow::reviews::of_others::{self, Reviews};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::tools::RunTools;
@@ -514,10 +515,10 @@ impl Runtime {
         );
         busy.begin(background, scope, &live, &follow_ups);
         let models = agents.services.models.clone();
-        let catalog = move || -> BoxFuture<'static, _> {
+        let catalog: Catalog = Arc::new(move || -> BoxFuture<'static, _> {
             let models = models.clone();
             Box::pin(async move { models.catalog().await.unwrap_or_default() })
-        };
+        });
         let lead = Arc::new(Leads {
             sessions: sessions.clone(),
             instance: launch.instance.clone(),
@@ -548,13 +549,26 @@ impl Runtime {
             lead: lead.clone(),
             launch_id: launch.id.clone(),
             agents: credited.clone(),
-            models: Arc::new(catalog),
+            models: catalog.clone(),
             local: local.clone(),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
             says: Arc::new(change_said),
         });
+        let merge_reviews = MergeReviews::new(after_merge::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            git: git.clone(),
+            sessions: sessions.clone(),
+            agents: credited.clone(),
+            models: catalog,
+            says: Arc::new(change_said),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        merge_reviews.follow(&follow_ups, scope);
+        changes.reviewed_after(merge_reviews.clone());
         changes.reconcile().await;
         changes.begin();
         changes.follow_ends();
@@ -575,6 +589,7 @@ impl Runtime {
             out_of_usage: out_of_usage.clone(),
             checkouts: checkouts.clone(),
             changes: changes.clone(),
+            merge_reviews: merge_reviews.clone(),
             says: Arc::new(change_said),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
@@ -765,6 +780,7 @@ impl Runtime {
             cleanup,
             chats,
             changes,
+            merge_reviews,
             drafts,
             merge_line,
             folders,

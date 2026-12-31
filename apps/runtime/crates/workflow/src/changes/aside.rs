@@ -19,7 +19,7 @@ use crate::failed::Failed;
 /// Where Althar makes commits off to the side, in a clone's own git folder: a folder by the worktree each is for.
 const ASIDE: &str = "althar-moving";
 
-pub(super) fn lines(said: &str) -> Vec<String> {
+pub(crate) fn lines(said: &str) -> Vec<String> {
     let lines = said.split('\n').filter(|line| !line.is_empty());
     lines.map(str::to_owned).collect()
 }

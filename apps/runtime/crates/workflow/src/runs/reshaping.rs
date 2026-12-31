@@ -5,7 +5,7 @@
 use althar_domain::AggregateType;
 use althar_kit::errors::{ErrorCode, TaskRefusal};
 use althar_record::json::Json;
-use althar_record::{Fact, Writing, fields};
+use althar_record::{Envelope, Fact, Writing, fields};
 use althar_rt_store::ActError;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
@@ -208,10 +208,62 @@ impl Runs {
         change: Reshape,
     ) -> Result<Option<String>, ActError> {
         let (task, actor) = (task_id.to_owned(), actor_id.to_owned());
-        (self
-            .0
-            .write(move |writing| reshapes(writing, (&task, &actor), &change)))
-        .await
+        let after = change.after_merge.is_some();
+        let writes = move |writing: &Writing<'_>| reshapes(writing, (&task, &actor), &change);
+        // When its review reads changes for the merges to come: those heard before are decided as its plan was.
+        if after {
+            return (self.0.merge_reviews).before_change(task_id, writes).await;
+        }
+        self.0.write(writes).await
+    }
+
+    /// The person's own word on whether a task is reviewed after it merges, `review` or `none`, or as its project's rule says.
+    /// Reviewed after, its plan's review waits for the merge from now, and one under way before it stops.
+    pub async fn review_after_merge(
+        &self,
+        task_id: &str,
+        review: Option<&str>,
+        said: Envelope,
+    ) -> Result<(), ActError> {
+        let (task, actor, asked) = (
+            task_id.to_owned(),
+            said.actor_id.clone(),
+            review == Some("review"),
+        );
+        let prepares = move |writing: &Writing<'_>| {
+            let plan =
+                writing.read(|connection| planned(connection, &task).map_err(ActError::from))?;
+            let Some(plan) = plan.filter(|_| asked) else {
+                return Ok(());
+            };
+            let before = plan.parameters()?;
+            if is(&before, "reviewAfterMerge") {
+                return Ok(());
+            }
+            let Some(Json::List(steps)) = before.get("steps") else {
+                return Ok(());
+            };
+            let Some(step) = steps
+                .iter()
+                .find(|step| step.text_of("key") == Some("review"))
+            else {
+                return Ok(());
+            };
+            let change = Reshape {
+                after_merge: Some(Some(step.clone())),
+                small_change: Some(is(&before, "smallChange")),
+                ..Reshape::default()
+            };
+            reshapes(writing, (&task, &actor), &change).map(drop)
+        };
+        let choice = (review.map(str::to_owned), said.actor_id.clone());
+        (self.0.merge_reviews)
+            .choose(task_id, choice, prepares)
+            .await?;
+        if asked {
+            self.skip_review(task_id, said).await?;
+        }
+        Ok(())
     }
 
     /// Turns down the review a task was offered: kept once, so it isn't offered again.

@@ -4,7 +4,7 @@
 
 mod after_end;
 mod ahead;
-mod aside;
+pub(crate) mod aside;
 mod askable;
 mod attach;
 mod attached;
@@ -110,6 +110,7 @@ use self::turns::{Listening, PaceKept};
 use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
+use crate::reviews::after_merge::MergeReviews;
 
 /// How often what Althar listens to is asked about.
 const EVERY: Duration = Duration::from_secs(30);
@@ -213,6 +214,7 @@ impl Changes {
             ends: Ends::default(),
             pace: PaceKept::default(),
             looks: Looks::default(),
+            merge_reviews: Arc::default(),
         };
         Self(Arc::new(Inner {
             listening,
@@ -221,6 +223,11 @@ impl Changes {
             ships: Ships::default(),
             reviews: OnceLock::new(),
         }))
+    }
+
+    /// What reads the work that merged with no review of it. Said again, the first stands.
+    pub fn reviewed_after(&self, reviews: MergeReviews) {
+        drop(self.0.listening.merge_reviews.set(reviews));
     }
 
     /// Listens, a turn every half minute, and sooner for a task that asks: which takes none of the rest's time, so tasks
@@ -248,7 +255,14 @@ impl Changes {
                     }
                 };
                 let all = asked.is_none();
-                turns.round(Box::pin(inner.listen_once(asked))).await;
+                let listening = async {
+                    // A review after a merge that didn't start goes again, before the news of the turn.
+                    if let Some(reviews) = inner.listening.merge_reviews.get() {
+                        contained(reviews.retries()).await;
+                    }
+                    inner.listen_once(asked).await;
+                };
+                turns.round(Box::pin(listening)).await;
                 if all {
                     due = inner.listening.now() + every;
                 }
@@ -281,8 +295,8 @@ impl Changes {
         self.read_again();
     }
 
-    /// At launch, once the first screen is there: how the pull requests settled tasks left open stand now, and each repository's
-    /// remotes as its clone has them, so one added since is known.
+    /// At launch, once the first screen is there: how the pull requests settled tasks left open stand now, each repository's
+    /// remotes as its clone has them, so one added since is known, and the reviews merges are owed, started.
     fn read_again(&self) {
         let listening = &self.0.listening;
         let (background, scope) = (&listening.background, &listening.scope);
@@ -309,6 +323,14 @@ impl Changes {
         };
         let gate = listening.after_open.clone();
         background.after_open("Changes.remotes", scope, gate, read);
+        let (clock, reviews) = (listening.clock.clone(), listening.merge_reviews.clone());
+        let retried = async move {
+            if let Some(reviews) = reviews.get() {
+                startup(&clock, "reviews-after-merge", reviews.retries()).await;
+            }
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.reviewsAfterMerge", scope, gate, retried);
     }
 
     /// Repositories' remotes read again from their clones, apart: one added while Althar runs is found on the next read, and

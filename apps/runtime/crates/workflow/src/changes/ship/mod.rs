@@ -300,10 +300,6 @@ impl Inner {
         let urls: Vec<String> = open.iter().map(|one| one.url().to_owned()).collect();
         let (stacks, folders) = listening.stacks_of(task_id, &urls).await?;
         let waits = listening.waits_there(task_id, &stacks, &folders).await?;
-        // What no review read is owed one after its merge, where the task has a reviewer.
-        if waits && reviewed {
-            return Err(ActError::owed("the review after Merge now").into());
-        }
         // The one pressed on moved on since the person saw it: they look again.
         if let ([one], false) = (open.as_slice(), head.is_empty())
             && one.head_sha() != Some(head)
@@ -311,6 +307,13 @@ impl Inner {
             return Err(ErrorCode::ChangedSinceSeen { what: None }.into());
         }
         if waits {
+            // What no review read is owed one after its merge, where the task has a reviewer, kept before anything goes up.
+            if reviewed && let Some(reviews) = listening.merge_reviews.get() {
+                let marks = listening.review_marks(task_id, None).await?;
+                for url in open.iter().map(Snapshot::url) {
+                    reviews.owes(task_id, url, marks.clone()).await?;
+                }
+            }
             let heads = listening.ship_heads(task_id, Some(&folders)).await?;
             let heads = listening.up_to_press(task_id, &at, heads).await?;
             let sending = Sending {

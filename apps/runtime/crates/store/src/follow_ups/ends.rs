@@ -273,6 +273,7 @@ impl EndKind {
                 "Runs.followUp",
                 "Changes.afterEnd",
                 "Helpers.afterEnd",
+                "MergeReviews.watched",
                 "Busy.sessionEnded",
             ],
             Self::AttentionClosed => &["Situations.answered"],

@@ -35,6 +35,7 @@ use super::watching::Called;
 use crate::busy::{Busy, Entering, Hold};
 use crate::changes::{Changes, Says};
 use crate::failed::Failed;
+use crate::reviews::after_merge::MergeReviews;
 
 /// What tasks' runs stand on.
 pub struct Parts {
@@ -57,6 +58,8 @@ pub struct Parts {
     pub out_of_usage: OutOfUsage,
     pub checkouts: Checkouts,
     pub changes: Changes,
+    /// What reads the work that merged with no review of it.
+    pub merge_reviews: MergeReviews,
     /// What went wrong, in words for the person.
     pub says: Says,
     pub background: Background,
@@ -86,6 +89,7 @@ pub(super) struct Inner {
     pub out_of_usage_elsewhere: OutOfUsage,
     pub checkouts: Checkouts,
     pub changes: Changes,
+    pub merge_reviews: MergeReviews,
     pub says: Says,
     pub background: Background,
     pub follow_ups: FollowUps,
@@ -140,6 +144,7 @@ impl Runs {
             out_of_usage_elsewhere: parts.out_of_usage,
             checkouts: parts.checkouts,
             changes: parts.changes,
+            merge_reviews: parts.merge_reviews,
             says: parts.says,
             background: parts.background,
             follow_ups: parts.follow_ups,

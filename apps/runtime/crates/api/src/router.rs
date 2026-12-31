@@ -267,6 +267,8 @@ served! {
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
     command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
     command SetReviewAfterMerge => plans::set_review_after_merge;
+    command FixAfterMerge => plans::fix_after_merge;
+    command LeaveAfterMerge => plans::leave_after_merge;
     command StartPlan => plans::start_plan;
     command HoldPlan => plans::hold_plan;
     command PlacePlan => plans::place_plan;

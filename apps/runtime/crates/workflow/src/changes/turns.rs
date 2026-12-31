@@ -2,7 +2,7 @@
 //! changes.ts): one whose last news is a while past is asked about less often, and one that can't be asked waits.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use althar_connectors::dates::date_parse;
 use althar_connectors::errors::Reason;
@@ -33,6 +33,7 @@ use super::records::{Link, links_of};
 use super::{Catalog, Says};
 use crate::failed::Failed;
 use crate::outward::Outside;
+use crate::reviews::after_merge::MergeReviews;
 
 /// How many turns running a pull request whose host hasn't worked out whether it conflicts is asked again each turn.
 const UNKNOWN_TURNS: u32 = 5;
@@ -139,6 +140,8 @@ pub(super) struct Listening {
     pub remotes: Arc<RecordedRemotes>,
     /// What looks for conflicts remember.
     pub looks: Looks,
+    /// What reads the work that merged with no review of it, made with the sessions; none where nothing reads it.
+    pub merge_reviews: Arc<OnceLock<MergeReviews>>,
 }
 
 /// The pace of listening, shared by its turns.

@@ -77,9 +77,7 @@ async fn run_here(services: &Services, thread_id: &str) -> Result<(), ActError> 
     });
     match read.await? {
         None | Some(true) => Ok(()),
-        Some(false) => Err(ActError::owed(
-            "the sessions of a task's helpers and of its review after a merge",
-        )),
+        Some(false) => Err(ActError::owed("the sessions of a task's helpers")),
     }
 }
 
