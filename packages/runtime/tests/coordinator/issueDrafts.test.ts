@@ -39,6 +39,7 @@ import {
   onTestClock,
   repository,
   runtime,
+  settle,
   turns,
   until,
 } from '../support/support'
@@ -376,6 +377,11 @@ describe('issue drafts', () => {
           return linear.created.at(-1)?.body
         })
       assert.strictEqual(yield* filed('Flaky checkout'), 'Fails on CI.\n\nAuthorization: Basic [REDACTED]')
+      // Its card says what is on the tracker.
+      assert.strictEqual(
+        (yield* cardsOf(projectId)).find((card) => card.title === 'Flaky checkout')?.body,
+        'Fails on CI.\n\nAuthorization: Basic [REDACTED]',
+      )
       // Only its title theirs, its description is cleaned all the same.
       assert.strictEqual(
         yield* filed('Flaky login', { title: 'Flaky sign-in', body: signed }),
@@ -1289,6 +1295,7 @@ describe('issue drafts', () => {
         const [card] = yield* cardsIn(task.threadId)
         const filed = yield* drafts.file(card?.draftId ?? '', instance.personId)
         assert.strictEqual(filed.issue?.key, 'MER-1')
+        yield* settle()
         assert.include(
           yield* queuedFor(task.threadId),
           `The person filed your issue “Refunds skip the limiter” on Linear, in Meridian, as MER-1: ${filed.issue?.url}`,
@@ -1314,6 +1321,7 @@ describe('issue drafts', () => {
         yield* drafts.file(refused?.draftId ?? '', instance.personId)
         yield* drafts.discard(doubted?.draftId ?? '', instance.personId)
         yield* drafts.discard(refused?.draftId ?? '', instance.personId)
+        yield* settle()
         const heard = yield* queuedFor(task.threadId)
         assert.include(
           heard,

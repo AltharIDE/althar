@@ -377,7 +377,7 @@ impl Listening {
         merging.retryable = false;
         // Read open just now, and in no queue: a merge asked for before this long, whatever became of the answer, didn't land.
         merging.again = Some(Again {
-            after: LANDING_EVERY * LANDING_TURNS,
+            after: Some(LANDING_EVERY * LANDING_TURNS),
             done: |kept| kept.text_of("state") == Some("merged"),
         });
         let asking = async {

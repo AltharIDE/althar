@@ -110,3 +110,43 @@ async fn a_draft_of_a_removed_project_keeps_no_other_back() {
     let states = "SELECT state FROM review_drafts ORDER BY id";
     assert_eq!(home.read(states).text(), r#"[["posting"],["uncertain"]]"#);
 }
+
+/// A card Althar closed while applying says to look first for a comment whose answer it can't tell: one that went through, or
+/// was never sent, is safe to apply again, as a change is.
+#[tokio::test]
+async fn changes_left_being_applied_say_to_look_for_a_comment_that_may_be_there() {
+    let home = home();
+    let card = |number: u32, comment: &str| {
+        let (card, thread) = (id("ich", number), id("thr", 1));
+        let (receipt, work) = (id("mut", number), id("work", number));
+        let entry = |key: &str, its: &str| {
+            let on = r#""product":"github","tracker":"GitHub","url":"https://github.com/people/ledger","title":"Round up""#;
+            format!(
+                r#"{{{on},"key":"{key}","applied":null,"error":null,"assignees":"many",{its}}}"#
+            )
+        };
+        let comments = entry("#1", r#""change":{},"comment":"Done.""#);
+        let closes = entry("#2", r#""change":{"close":true}"#);
+        let changes = format!("[{comments},{closes}]");
+        let sql = format!(
+            "INSERT INTO issue_changes (id, project_id, thread_id, changes, state, proposed_by, proposed_by_actor_id, created_at, updated_at)
+               VALUES ('{card}', '{PROJECT}', '{thread}', '{changes}', 'applying', 'lead', '{PERSON}', '{AT}', '{AT}');
+             INSERT INTO mutation_receipts (id, project_id, work_item_id, target, operation, idempotency_key, state, created_at)
+               VALUES ('{receipt}', '{PROJECT}', '{work}', 'github:#1', 'comment_issue', 'issue_change:{card}:0', '{comment}', '{AT}'),
+                 ('{other}', '{PROJECT}', '{work}', 'github:#2', 'change_issue', 'issue_change:{card}:1', 'uncertain', '{AT}');",
+            other = id("mut", number + 10),
+        );
+        home.beside.execute_batch(&sql).unwrap();
+    };
+    for (number, comment) in [(1, "intended"), (2, "uncertain"), (3, "confirmed")] {
+        card(number, comment);
+    }
+    settle(&home).await;
+    let look = "Althar closed while applying these, so it can’t tell whether the comment on #1 went through. Look on GitHub before you apply them again.";
+    let safe = "Althar closed while applying these. Applying them again is safe.";
+    let read = home.read("SELECT state, error FROM issue_changes ORDER BY id");
+    assert_eq!(
+        read.text(),
+        format!(r#"[["failed","{look}"],["failed","{look}"],["failed","{safe}"]]"#)
+    );
+}
