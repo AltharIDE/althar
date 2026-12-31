@@ -128,7 +128,7 @@ describe('listening', () => {
     return Effect.gen(function* () {
       const { threadId, cards } = yield* withPullRequest(github, bare, working)
       const changes = yield* Changes
-      // Told to wait a minute, it doesn't ask again until then, even asked to.
+      // Told to wait a minute, it doesn't ask again until then, even asked to: as its run ends, or by the person.
       const before = github.calls.filter((call) => call === 'change').length
       github.failNext('change', 'rate_limited', new Date(Date.now() + 60_000).toISOString())
       yield* until(
@@ -136,11 +136,14 @@ describe('listening', () => {
         (asked) => asked > before,
       )
       const asked = github.calls.filter((call) => call === 'change').length
-      yield* TestClock.adjust('10 seconds')
-      assert.strictEqual(github.calls.filter((call) => call === 'change').length, asked)
-      // Asked about its own task, it asks the host at once.
-      github.readyByHand(1)
       const { taskId } = yield* Effect.map(cards, (all) => ({ taskId: all[0]?.taskId ?? '' }))
+      yield* changes.refresh(taskId)
+      yield* TestClock.adjust('10 seconds')
+      yield* settle()
+      assert.strictEqual(github.calls.filter((call) => call === 'change').length, asked)
+      // The minute over, asked about its own task, it asks the host at once.
+      github.readyByHand(1)
+      yield* TestClock.adjust('1 minute')
       yield* changes.refresh(taskId)
       yield* until(arrivals(threadId), (all) => all.some((arrival) => arrival.kind === 'ready'))
       // A review that approves arrives; it isn't the lead's to answer.
