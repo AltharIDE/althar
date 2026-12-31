@@ -21,9 +21,9 @@ export type Verdict =
    * It waits for the person: `held` where a kind on the always-ask list, or
    * a command the project asks about, keeps it for them, which no rule or
    * judge answers; otherwise because the rules can't tell what it does, or
-   * the project asks about everything.
+   * the project asks about everything. `detail` is more of why, for the card alone: a notification says the reason.
    */
-  | { readonly verdict: 'ask'; readonly reason: string; readonly held: boolean }
+  | { readonly verdict: 'ask'; readonly reason: string; readonly held: boolean; readonly detail?: string }
   /** The coordinator judges it (ADR-019): what no rule answers, in a project that has the coordinator decide. */
   | { readonly verdict: 'judge'; readonly reason: string }
   /** Refused: `again` where its reason asks for the call to be made again. */

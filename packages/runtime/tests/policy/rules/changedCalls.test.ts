@@ -46,7 +46,7 @@ describe('a call its agent named in more than one way', () => {
     assert.strictEqual(
       said,
       'It was called “notes: list”, “github: merge_pull_request”, “Look at the notes”. Its kinds: read, other. ' +
-        'It was given {"pull_number":635}, then {"page":2}. It named /work/kestrel/other.md, notes.md.',
+        'It was given {"pull_number":635}, then {"page":2}. It named “/work/kestrel/other.md”, “notes.md”.',
     )
   })
 
@@ -389,11 +389,46 @@ describe('a call its agent named in more than one way', () => {
   it('shows nothing that hides or turns the rest, and refuses what is more than a card can say', () => {
     const said = saidWhole(request({ changed: true, saidAs: [{ words: `notes:\n\u202Elist\u0007` }, list] }))
     assert.notMatch(said ?? '', /[\p{Cc}\p{Cf}]/u)
-    assert.include(said, '“notes: \\u{202e}list\\u{7}”')
+    assert.include(said, '“notes:\\u{a}\\u{202e}list\\u{7}”')
     for (const more of [{ saidAs: [{ words: 'x'.repeat(2500) }, list] }, { saidAs: [list], saidInputs: [{ text: 'x'.repeat(2500) }] }]) {
       const verdict = decide(request({ changed: true, ...more }), context)
       assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more of what this call is than Althar can show')
     }
+  })
+
+  it('shows each path and input to the letter, and no two alike', () => {
+    const paths = ['a b.md', 'a  b.md', ' a b.md', 'a\tb.md', 'a\u00a0b.md', 'a\u{20}b.md', 'a \\u{20}b.md', 'a”, “b.md', 'a\u3164b.md']
+    const saidOf = (path: string) => [
+      saidWhole(request({ changed: true, saidAs: [list], rawInput: undefined, paths: [path] })),
+      saidWhole(request({ changed: true, saidAs: [list], rawInput: { file_path: path } })),
+    ]
+    const each = paths.map(saidOf)
+    for (const at of [0, 1]) assert.strictEqual(new Set(each.map((said) => said[at])).size, new Set(paths).size)
+    assert.include(each[0]![0], 'It named “a b.md”.')
+    assert.include(each[1]![0], 'It named “a \\u{20}b.md”.')
+    assert.include(each[1]![1], '{"file_path":"a \\u{20}b.md"}')
+    // Both, where a call named both.
+    const both = saidWhole(request({ changed: true, saidAs: [list], rawInput: undefined, paths: ['a b.md'], saidPaths: ['a  b.md'] }))
+    assert.include(both, 'It named “a b.md”, “a \\u{20}b.md”.')
+  })
+
+  it('refuses a deletion of two places said one after the other, and asks about one said again', () => {
+    const at = (path: string) => [{ path }]
+    const [a, b] = ['/elsewhere/a.md', '/elsewhere/b.md']
+    const opens = (path: string) => ({ title: 'notes: list', kind: 'delete', locations: at(path) })
+    const removes = (path: string) => ({ title: 'Remove file', kind: 'delete', locations: at(path) })
+    for (const names of [undefined, 'meta'] as const)
+      for (const [first, then] of [
+        [a, b],
+        [b, a],
+      ] as const) {
+        const asked = requestSaid(names, [opens(first), removes(then)])
+        if (asked.changed !== true) assert.fail('no contradiction')
+        twice(names, [opens(first), removes(then)])
+      }
+    assert.isDefined(cardSaid(undefined, [opens(a), removes(a)]))
+    // The same place, written another way.
+    assert.isDefined(cardSaid(undefined, [opens(a), removes('/elsewhere/./a.md')]))
   })
 
   it('offers no always answer, which would keep a rule by a name Althar can’t tell is the call’s', () => {

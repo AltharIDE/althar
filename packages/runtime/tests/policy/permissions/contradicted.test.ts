@@ -184,6 +184,22 @@ describe('a call whose messages contradict each other', () => {
       assert.include(callOf({ id, kind: 'permission', payload, createdAt: '' }).reason, `${secret}.md`)
       assert.notInclude(reason, secret)
       assert.notInclude(callWords({ kind: 'permission', payload: JSON.parse(payload) as unknown }, []), secret)
+      // Nor where the rules' own words name it, as for a change outside the worktree, or it is a command's program.
+      const outside = `/elsewhere/${secret}`
+      const write = { title: 'Write it', kind: 'edit', input: { file_path: outside }, meta: claude('Edit') }
+      for (const [said, why] of [
+        [[tool('mcp__one__get'), write, {}], `Writing outside the task's worktree always asks: ${outside}`],
+        [[tool('mcp__two__get'), command(`${outside} --now`), {}], outside],
+      ] as const) {
+        assert.include(reasonOf(yield* ask('lead', said)), again)
+        const shown = yield* card(ask('lead', said))
+        assert.include(callOf({ id: shown.id, kind: 'permission', payload: shown.payload, createdAt: '' }).reason, why)
+        assert.notInclude(shown.reason, secret)
+        assert.notInclude(callWords({ kind: 'permission', payload: JSON.parse(shown.payload) as unknown }, []), secret)
+      }
+      const opened = yield* sql`SELECT payload FROM record_events WHERE type = 'attention_request.opened'`
+      assert.lengthOf(opened, 3)
+      assert.notInclude(JSON.stringify(opened), secret)
     }).pipe(Effect.provide(runtime())),
   )
 

@@ -1284,7 +1284,7 @@ const unlessEither = (request: PermissionRequest, verdict: Verdict, context: Rul
 
 /**
  * Whether a contradicted call may be more than one thing that can't be undone, where a yes to one could allow another: two
- * commands, two tools, or one tool given two inputs, whichever of its names each came with.
+ * commands, two tools, one tool given two inputs, whichever of its names each came with, or a change to two places.
  */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
   const inputs = inputsOf(request)
@@ -1296,7 +1296,13 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
       const given = inputs.findIndex((input) => isDeepStrictEqual(mcpArgumentsOf(input), mcpArgumentsOf(one.rawInput)))
       return given < 0 && inputs.length > 0 ? [] : [JSON.stringify([one.mcp.server, one.mcp.tool, given])]
     }
-    return [one.kind === 'execute' || one.kind === 'other' ? commandOf(one) : lasting.reason]
+    if (one.kind === 'execute' || one.kind === 'other') return [commandOf(one)]
+    // Each place by itself, as the reason names only the first of them.
+    const { mcp: _, ...here } = one
+    return pathsOf(one).flatMap((path) => {
+      const located = locate(places(context), context.worktree, path)
+      return lastingKept({ ...here, paths: [located], rawInput: undefined }, context)?.reason ?? []
+    })
   })
   return new Set(acts).size > 1
 }
@@ -1316,7 +1322,9 @@ const unlessChanged = (request: PermissionRequest, verdict: Verdict, context: Ru
     if (lastingTwice(request, each, context)) return { verdict: 'deny', reason: LASTING_TWICE, again: true }
   }
   if (saidWhole(request) === undefined) return { verdict: 'deny', reason: SAID_TOO_MUCH, again: true }
-  return verdict.verdict === 'ask' ? ask(`${CHANGED_CALL} ${verdict.reason}`, verdict.held) : ask(CHANGED_CALL, false)
+  // Why what it says now asks may name a path: for the card, and never the reason, which a notification says.
+  if (verdict.verdict !== 'ask') return ask(CHANGED_CALL, false)
+  return { verdict: 'ask', reason: CHANGED_CALL, held: verdict.held, detail: verdict.reason }
 }
 
 const decided = (request: PermissionRequest, context: RuleContext): Verdict => {

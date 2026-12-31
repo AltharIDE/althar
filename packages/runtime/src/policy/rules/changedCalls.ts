@@ -15,12 +15,14 @@ import { essentials } from '../../store/tools/toolCalls'
 /** The most a card says of what a call was said to be: past it the call is refused, as a card that hides some of it can't be answered. */
 const SHOWN = 2000
 
-/** The agent's own words on one line, with what would hide or turn the rest written out. */
-const plain = (words: string) =>
-  words
-    .replace(/\s+/gu, ' ')
-    .replace(/[\p{Cc}\p{Cf}]/gu, (one) => `\\u{${one.codePointAt(0)!.toString(16)}}`)
-    .trim()
+const writtenOut = (one: string) => `\\u{${one.codePointAt(0)!.toString(16)}}`
+
+/**
+ * The agent's own words on one line, no two alike shown the same: what a card wouldn't show as it is (any space but a single
+ * one between words, a mark that hides or turns the rest) is written out by its code, as is a quote, which would end the words
+ * early, and a backslash that would read as such a code.
+ */
+const plain = (words: string) => words.replace(/\\(?=u\{)|(?<=^| ) | $|(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}“”]/gu, writtenOut)
 
 const saysNothing = (input: unknown) => {
   const held = mcpArgumentsOf(input)
@@ -71,7 +73,7 @@ export const saidWhole = (request: PermissionRequest): string | undefined => {
   const kinds = each([...(request.saidKinds ?? []), request.kind])
   const given = inputsOf(request)
   const inputs = given.map((input) => plain(JSON.stringify(input)))
-  const paths = each([...request.paths, ...(request.saidPaths ?? [])].map(plain))
+  const paths = each([...request.paths, ...(request.saidPaths ?? [])]).map((path) => `“${plain(path)}”`)
   const said = [
     ...(called.length === 0 ? [] : [`It was called ${called.join(', ')}.`]),
     ...(kinds.length < 2 ? [] : [`Its kinds: ${kinds.join(', ')}.`]),
