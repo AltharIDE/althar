@@ -34,6 +34,7 @@ mod pushing;
 mod resolving;
 mod resolving_checks;
 mod resolving_waits;
+mod resolving_words;
 mod settling;
 mod shipping;
 mod shipping_far;

@@ -219,6 +219,22 @@ async fn what_isn_t_the_merge_alone_or_was_asked_for_by_another_waits_for_the_pe
 }
 
 #[tokio::test]
+async fn main_taken_in_through_another_branch_with_work_of_its_own_isn_t_pushed() {
+    let on = asked_once().await;
+    let was = on.up();
+    git(&on.work, &["switch", "-q", "-c", "elsewhere"]);
+    on.takes_main_in();
+    on.commits("theirs.txt", "elsewhere");
+    git(&on.work, &["switch", "-q", BRANCH]);
+    let merge = ["merge", "-q", "--no-ff", "--no-edit", "elsewhere"];
+    git(&on.work, &merge);
+    done(&on.stage).await;
+    assert_eq!(on.up(), was);
+    assert_eq!(rounds(&on.stage), ["resolved 1"]);
+    assert!(notice(&on.stage).ends_with("Not pushed to PR #2."));
+}
+
+#[tokio::test]
 async fn held_for_ship_nothing_failed_and_where_the_push_does_the_person_makes_it() {
     let on = asked_once().await;
     let was = on.up();

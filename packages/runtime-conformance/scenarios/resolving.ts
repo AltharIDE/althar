@@ -39,6 +39,10 @@ const atRest: ReadonlyArray<Step> = [
 const merges = { ...task, heads: [{ repository: 'api', head: '$head' }] }
 const ready = [{ say: 'Ready.' }] as const
 
+/** Looks at a pull request go on beside its lead's turns, each written before or after: what is asked, pushed and kept of it. */
+const kept = ['conflict_resolutions', 'thread_items', 'user_inputs', 'folders', 'repository_changes', 'external_links', 'tasks', 'attention_requests']
+const compared = ['answers', 'disk', ...kept.map((table) => `database › ${table} `)]
+
 /** What a task's branch conflicts with, its lead's to resolve on its own. */
 export const resolving: ReadonlyArray<Scenario> = [
   {
@@ -91,16 +95,22 @@ export const resolving: ReadonlyArray<Scenario> = [
     name: 'a pull request that conflicts, the merge its lead made pushed, and what its checks then found fixed and pushed too',
     seed: 'fresh',
     folders,
+    compared,
     turns: {
       lead: [ready, [{ merge: 'origin/main' }, { say: 'Merged.' }], [{ commit: 'fixed.txt', message: 'Fix' }, { say: 'Fixed.' }]],
     },
     steps: [
       ...atRest,
       { call: 'OpenChange', with: task },
+      // The host is told where each push left the branch, as its own copy of the repository isn't what it answers from.
+      { commitAt: worktree, keep: 'opened' },
+      { host: [{ act: 'push', number: 1, head: '$opened' }] },
+      { call: 'RefreshTask', with: task },
       mainSays('# api, limited', true),
       { host: [{ act: 'conflict', number: 1, yes: true }] },
       resolves(true),
       goesBy,
+      { call: 'RefreshTask', with: task },
       { commitAt: worktree, keep: 'merge' },
       ...looked,
       { host: [{ act: 'checks', number: 1, checks: [{ name: 'verify', state: 'failed' }] }, { act: 'push', number: 1, head: '$merge' }] },
@@ -108,6 +118,7 @@ export const resolving: ReadonlyArray<Scenario> = [
       { do: 'advance', ms: 240_000 },
       { call: 'RefreshTask', with: task },
       goesBy,
+      { call: 'RefreshTask', with: task },
       { commitAt: worktree, keep: 'fix' },
       ...looked,
       { host: [{ act: 'checks', number: 1, checks: [{ name: 'verify', state: 'passed' }] }, { act: 'push', number: 1, head: '$fix' }] },
