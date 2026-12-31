@@ -2339,9 +2339,13 @@
       "owed": "The line as a press takes it is held; the agent's part comes with agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/runs/ship.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs", "apps/runtime/crates/workflow/tests/changes/shipping_far.rs"],
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/shipping.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping_far.rs",
+        "apps/runtime/crates/workflow/tests/changes/opening.rs"
+      ],
       "scenarios": ["packages/runtime-conformance/scenarios/shipping.ts"],
-      "owed": "What goes up, how far and what a stop leaves of it are held; its review, what a lead asks for in its turn and what a turn holds come with sessions (R4)."
+      "owed": "What goes up, how far and what a stop leaves of it are held; its review, what a lead asks for in its turn and what a turn holds come with sessions (R4); that a round opens no pull request from work the person stopped is held, a round stopped as it ends has no scenario until rounds open."
     },
     "packages/runtime/tests/workflow/runs/boundedShip.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs"],
@@ -2396,8 +2400,9 @@
       "rust": ["apps/runtime/crates/workflow/src/runs/outside/mod.rs", "apps/runtime/crates/store/src/external_waits.rs"]
     },
     "packages/runtime/tests/workflow/runs/waitFor.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/follow_ups.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/outside.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
-      "owed": "One kept over a restart comes with recovery. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
+      "owed": "One kept over a restart comes with recovery, and a session let go at rest for its worker's update with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
     }
   }
 }
