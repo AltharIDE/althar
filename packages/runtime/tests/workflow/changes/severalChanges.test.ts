@@ -390,6 +390,25 @@ describe('a task with several changes', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('shows its other pull requests where what was last seen of one can’t be read', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      switchedTo(task, 'althar/docs-only', bare, github)
+      yield* say(task.threadId, 'And the docs?')
+      const changes = yield* Changes
+      const [first, second] = yield* until(
+        Effect.map(changes.ofTask(task.taskId), (all) => all.filter((one) => one.listening)),
+        (all) => all.length === 2,
+      )
+      yield* (yield* SqlClient.SqlClient)`UPDATE external_links SET snapshot = '{}' WHERE id = ${first?.linkId ?? ''}`
+      assert.deepStrictEqual(
+        (yield* changes.readableOf(task.taskId)).map((one) => one.url),
+        [second?.url],
+      )
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('holds what the turn that made a change left past its pull request, and not the change it left', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

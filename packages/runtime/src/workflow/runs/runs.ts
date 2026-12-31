@@ -1016,7 +1016,7 @@ export class Runs extends Context.Service<
             })
             // Only a task that had a pull request, in any of its repositories: one whose project leaves its work on its branch, or
             // on no host, stays so, and so does one whose plan ends with its branch now (it dropped its pull request).
-            const had = (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => []))).length > 0
+            const had = (yield* changes.readableOf(run.taskId)).length > 0
             const end =
               had && ending.end !== 'none'
                 ? yield* changes.endFor(run.projectId, run.taskId, true).pipe(Effect.orElseSucceed(() => null))

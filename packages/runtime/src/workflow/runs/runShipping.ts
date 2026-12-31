@@ -1227,7 +1227,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       // so it waits on the branch until the task ends in a pull request again, and that one carries on.
       const kept =
         end === 'none' && (yield* changes.keptOpen(run.taskId))
-          ? (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => []))).filter((one) => one.state === 'open')
+          ? (yield* changes.readableOf(run.taskId)).filter((one) => one.state === 'open')
           : []
       const stays = shipping?.stays === true || kept.length > 0
       // A new pull request opens as far as its route goes: a draft for a push, ready for review beyond. One admitted before
@@ -1294,7 +1294,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         const into =
           refused === undefined
             ? []
-            : (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => [])))
+            : (yield* changes.readableOf(run.taskId))
                 .filter((one) => one.state === 'open')
                 .map((one) => `${one.words.short} ${one.words.prefix}${one.number}`)
         return yield* stuck(
