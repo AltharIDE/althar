@@ -1,5 +1,6 @@
 import type { Scenario } from '../src/index'
 import { accounts } from './accounts'
+import { agentMerges } from './agentMerges'
 import { answers } from './answers'
 import { drafts } from './drafts'
 import { ends } from './ends'
@@ -23,6 +24,7 @@ import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { keeps } from './keeps'
+import { leadPushes } from './leadPushes'
 import { leads } from './leads'
 import { made } from './made'
 import { marks } from './marks'
@@ -39,6 +41,7 @@ import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
 import { questions } from './questions'
 import { reads } from './reads'
+import { releaseActs } from './releaseActs'
 import { releases } from './releases'
 import { resuming } from './resuming'
 import { reviewing } from './reviewing'
@@ -81,7 +84,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...errands,
   ...stacks,
   ...mergeLine,
+  ...agentMerges,
   ...releases,
+  ...releaseActs,
+  ...leadPushes,
   ...marks,
   ...keeps,
   ...presets,

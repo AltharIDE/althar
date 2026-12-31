@@ -37,7 +37,7 @@ use althar_rt_read::{Queries, Reading};
 use althar_rt_store::follow_ups::{End, FollowUps};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
-use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
+use althar_rt_workflow::changes::lead::{Idle, Lead, Leave, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::drafts::{self, Drafts};
@@ -51,6 +51,7 @@ use althar_tools::failure::{Failure, Fault};
 use althar_tools::registry::{Answer, Call};
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
+use tokio::sync::mpsc;
 
 use crate::support::home::{Home, PERSON, PROJECT};
 
@@ -91,11 +92,19 @@ pub struct Recorder {
     pub idle: Mutex<Idle>,
     /// Asking whether it can be told panics, once.
     pub panics: Mutex<bool>,
+    /// The commands leave was asked for, and what the person answers each, once they do.
+    pub leave_asked: Mutex<Vec<String>>,
+    pub answers: mpsc::UnboundedSender<Leave>,
+    answered: tokio::sync::Mutex<mpsc::UnboundedReceiver<Leave>>,
 }
 
 impl Recorder {
     fn new(ledger: Ledger) -> Self {
+        let (answers, answered) = mpsc::unbounded_channel();
         Self {
+            leave_asked: Mutex::default(),
+            answers,
+            answered: tokio::sync::Mutex::new(answered),
             ledger,
             told: Mutex::default(),
             hears: Mutex::new(true),
@@ -143,6 +152,14 @@ impl Lead for Recorder {
 
     fn until_idle(&self, _: String, _: Duration) -> BoxFuture<'_, Idle> {
         Box::pin(async { *self.idle.lock().unwrap() })
+    }
+
+    fn asks_leave(&self, _: String, _: String, command: String) -> BoxFuture<'_, Leave> {
+        Box::pin(async {
+            self.leave_asked.lock().unwrap().push(command);
+            let answer = self.answered.lock().await.recv().await;
+            answer.unwrap_or(Leave::Gone)
+        })
     }
 }
 
@@ -224,6 +241,23 @@ pub struct Stage {
     pub follow_ups: FollowUps,
     /// What its agents call of pull requests.
     tools: PullRequestTools,
+    /// What does what the person asks for, once.
+    errands: Arc<Errands>,
+}
+
+/// The person's message in the turn at hand, once they said something (`Stage::word`).
+pub const WORD: &str = "input_00000000000000000000000000000009";
+
+/// Who calls a tool.
+fn access(role: Role) -> Access {
+    Access {
+        role,
+        project_id: PROJECT.to_owned(),
+        thread_id: id("thr", 1),
+        session_id: id("ses", 1),
+        task_id: (role == Role::Lead).then(|| TASK.to_owned()),
+        turn: None,
+    }
 }
 
 /// A check called `test`, ended as `state` says.
@@ -253,7 +287,7 @@ impl Stage {
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
         let begun = begin((&home, 1), &open, &host, &lead).await;
-        let (changes, line, queries, follow_ups, tools) = begun;
+        let (changes, line, queries, follow_ups, tools, errands) = begun;
         follow_ups.resume().await;
         Self {
             home,
@@ -266,6 +300,7 @@ impl Stage {
             queries,
             follow_ups,
             tools,
+            errands,
         }
     }
 
@@ -293,27 +328,64 @@ impl Stage {
             self.queries,
             self.follow_ups,
             self.tools,
+            self.errands,
         ) = begun.await;
         self.home.background.settled().await;
     }
 
+    /// The person says something in the agents' thread, which begins the turn at hand: their word, `WORD`.
+    pub fn word(&self) {
+        let (turn, thread, session) = (id("turn", 9), id("thr", 1), id("ses", 1));
+        self.run(&format!(
+            "INSERT INTO user_inputs (id, project_id, thread_id, sequence, command_id, body, author_actor_id, disposition, state,
+                 sender_kind, accepted_at)
+               VALUES ('{WORD}', '{PROJECT}', '{thread}', 900, '{command}', 'Release it.', '{PERSON}', 'after_current', 'delivered',
+                 'window', '{AT}');
+             INSERT INTO turn_deliveries (id, project_id, thread_id, provider_session_id, origin, state, controller_generation, requested_at)
+               VALUES ('{turn}', '{PROJECT}', '{thread}', '{session}', 'person', 'delivered', 1, '{AT}');
+             INSERT INTO turn_delivery_inputs (delivery_id, user_input_id, project_id, position) VALUES ('{turn}', '{WORD}', '{PROJECT}', 1);",
+            command = id("cmd", 900),
+        ));
+    }
+
+    /// Keeps an errand of `steps` on the person's word, giving its id.
+    pub async fn keeps(&self, steps: serde_json::Value) -> String {
+        let Ok(Json::List(steps)) = Json::parse(&steps.to_string()) else {
+            panic!("steps are a list");
+        };
+        let access = access(Role::Coordinator);
+        self.errands.keep(&access, WORD, steps).await.unwrap()
+    }
+
+    /// What the coordinator hears of a tool the person asks for, on their word.
+    pub async fn asks(&self, key: &str, mut input: serde_json::Value) -> Result<String, String> {
+        input["message"] = WORD.into();
+        let call = Call {
+            input: serde_json::from_value(input).ok(),
+            access: access(Role::Coordinator),
+        };
+        let handlers = tools::handlers(&self.tools);
+        let todo = match handlers.asked(key, call).await.unwrap() {
+            Ok(todo) => todo,
+            Err(Failure::Refused(said)) => return Err(said),
+            Err(Failure::Failed(fault)) => return Err(fault.message.unwrap()),
+            Err(Failure::Died(why)) => panic!("{key} died: {why}"),
+        };
+        let done = self.errands.execute(&access(Role::Coordinator), todo).await;
+        done.map_err(|failed| failed.says())
+    }
+
     /// What an agent hears of a call: what the tool of `key` answers, or why not.
     pub async fn calls(&self, key: &str, input: serde_json::Value) -> Result<String, String> {
-        let role = match key.ends_with("(lead)") || key == "hand_checks_to_person" {
+        let leads = ["hand_checks_to_person", "push_to_pull_request"];
+        let role = match key.ends_with("(lead)") || leads.contains(&key) {
             true => Role::Lead,
             false => Role::Coordinator,
         };
-        let access = Access {
-            role,
-            project_id: PROJECT.to_owned(),
-            thread_id: id("thr", 1),
-            session_id: id("ses", 1),
-            task_id: (role == Role::Lead).then(|| TASK.to_owned()),
-            turn: None,
-        };
         let input = serde_json::from_value(input).ok();
+        let access = access(role);
         let call = Call { input, access };
-        let handlers = tools::handlers::<()>(&self.tools);
+        let handlers = tools::handlers(&self.tools);
         match handlers.done(key, call).await.unwrap() {
             Ok(Answer::Text(said)) => Ok(said),
             Ok(_) => panic!("{key} says no words"),
@@ -412,7 +484,14 @@ async fn begin(
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
     lead: &Arc<Recorder>,
-) -> (Changes, MergeLine, Queries, FollowUps, PullRequestTools) {
+) -> (
+    Changes,
+    MergeLine,
+    Queries,
+    FollowUps,
+    PullRequestTools,
+    Arc<Errands>,
+) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
         workspace_id: id("ws", 1),
@@ -568,11 +647,12 @@ async fn begin(
         git,
         clock: home.clock.shared(),
         line: line.clone(),
+        errands: errands.clone(),
         worktree_root: home.root().join("trees"),
         says: |failed| Fault::of("Failed", &failed.says()),
     });
     home.background.settled().await;
-    (changes, line, queries, follow_ups, tools)
+    (changes, line, queries, follow_ups, tools, errands)
 }
 
 /// A task at work with a pull request opened for it, listened to.

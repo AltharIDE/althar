@@ -252,6 +252,17 @@ impl Errands {
                 return Err(Failed::Refused(words.into()));
             }
         }
+        self.keep_watched(access, message_id, steps).await
+    }
+
+    /// Keeps what the person asked for, whose steps something of Althar's watches as they are: the merge line's own, bound to a
+    /// pull request at the head that was read.
+    pub(crate) async fn keep_watched(
+        &self,
+        access: &Access,
+        message_id: &str,
+        steps: Vec<Json>,
+    ) -> Result<String, Failed> {
         let (access, message) = (access.clone(), message_id.to_owned());
         let system = self.instance.system_id.clone();
         let keeping = move |writing: &Writing<'_>| {

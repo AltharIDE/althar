@@ -23,7 +23,7 @@ mod letting_go;
 mod made_task;
 pub(crate) mod making;
 mod moving_on;
-mod outside;
+pub(crate) mod outside;
 mod person;
 mod placing;
 mod quiet;

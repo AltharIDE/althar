@@ -4,6 +4,7 @@
 //! press of theirs in the window, whose steps Althar takes itself.
 
 pub mod changing;
+mod heard;
 pub mod keeping;
 pub mod kept;
 pub mod reminding;
@@ -30,6 +31,7 @@ use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads, content};
 
+pub(crate) use self::heard::WAKES_EVERY;
 use self::keeping::Keeping;
 pub use self::kept::{CALLED_OFF, PRESSED, Row, State, Step, ToKeep, Wait, stable};
 use self::kept::{errand_of, steps_of};
