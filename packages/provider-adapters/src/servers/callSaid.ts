@@ -9,6 +9,7 @@ import {
   fromAlthar,
   fromTitle,
   inTitle,
+  mcpArgumentsOf,
   type McpCall,
   mcpCallInInput,
   namedCall,
@@ -26,7 +27,8 @@ import {
  * that holds them together: a call that was, or becomes, an MCP call may be told in more detail, never as something else.
  * Once anything said of it disagrees with what was said before, on any bridge, the call is `changed` until it ends. It is
  * then none of Althar's own, whatever is said after, and its request waits for the person (the runtime's `decide`): no
- * telling which of the two is true, and none is worked out.
+ * telling which of the two is true, and none is worked out. Other arguments in place of those it had are such a change too
+ * (`givenAnew`).
  *
  * A call that never was an MCP call is not held to it: agents say those anew as they go. Codex titles a command by the files
  * it reads, then asks about it as the command, and Claude Code says a command as its input arrives. Each is judged by what
@@ -57,6 +59,8 @@ interface Names {
 export interface SaidAs {
   readonly words: string
   readonly call?: McpCall
+  /** Where that server's definition came from, as Claude Code's bridge says it (`user`, `project`): two may share a name. */
+  readonly from?: string
   /** The title it was read from, the agent's own free words, or null for one no longer known; absent for what its bridge or its input says. */
   readonly titled?: string | null
 }
@@ -181,7 +185,7 @@ const markedNow = (known: CallSaid, own: Said): McpCall | undefined => {
   return says && (marksInput(own.meta) || known.names?.marked === true) ? pairIn(own.input ?? known.rawInput) : undefined
 }
 
-const namesNow = (before: CallSaid, said: Said): Names => {
+const allNames = (before: CallSaid, said: Said): Names => {
   const { names: known } = before
   const { meta } = said
   const { own, envelope } = pairsSaid(meta)
@@ -348,10 +352,10 @@ const SAID_KEPT = 20
 /** And how many paths, which one edit alone may name many of. */
 const PATHS_KEPT = 200
 
-const toolSaid = (call: McpCall, source?: unknown): SaidAs => ({
-  words: `${call.server}: ${call.tool}${typeof source === 'string' && source !== '' ? ` (${source})` : ''}`,
-  call,
-})
+const toolSaid = (call: McpCall, source?: unknown): SaidAs => {
+  const words = `${call.server}: ${call.tool}`
+  return typeof source === 'string' && source !== '' ? { words: `${words} (${source})`, call, from: source } : { words, call }
+}
 
 /** Everything a call was said to be, once a message left it as `heard`: every server's tool named, and every title and command. */
 const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard: CallSaid): ReadonlyArray<SaidAs> => {
@@ -391,7 +395,7 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   const line = commandLineOf(Array.isArray(command) ? command.map(String) : command)
   if (line !== undefined) now.push({ words: line })
   // Told apart by the tool too, as a command may be written as a title that names one, and by the title it was read from.
-  const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool, one.titled])
+  const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool, one.from, one.titled])
   const each = new Map(before.map((one) => [keyOf(one), one]))
   for (const one of now) if (!each.has(keyOf(one))) each.set(keyOf(one), one)
   return [...each.values()]
@@ -410,6 +414,39 @@ const begins = (part: unknown, whole: unknown): boolean =>
  */
 const wasPart = (known: CallSaid, now: unknown, names: ToolNames | undefined): boolean =>
   streams(names) && known.askedOnce !== true && begins(known.rawInput, now) && !isDeepStrictEqual(known.rawInput, now)
+
+/** Whether an input gives a server's tool nothing: none, or an empty one, by itself or as the arguments of the call it is. */
+const givesNothing = (input: unknown): boolean => {
+  // Antigravity's gives them under `arguments` alone.
+  const wrapped = isRecord(input) && 'arguments' in input && Object.keys(input).length === 1
+  const held = wrapped ? input['arguments'] : mcpArgumentsOf(input)
+  const beside = !wrapped && held !== input && Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))
+  return !beside && (held === undefined || held === null || (isRecord(held) && Object.keys(held).length === 0))
+}
+
+/**
+ * Whether a message gives a server's tool other arguments than it had, asked about or not: what the call was given before may be
+ * what it does. An input that goes on from the last as it streams in is the same, as is a part of the one it asked with, sent
+ * late, but not a second request; and one is filled in where there was none. Only a server's tool: an agent says a call of its
+ * own anew as it goes.
+ */
+const givenAnew = (known: CallSaid, now: unknown, names: ToolNames | undefined, asks: boolean): boolean => {
+  const { rawInput: had } = known
+  if (now === undefined || now === null || givesNothing(had)) return false
+  if (!streams(names)) return !isDeepStrictEqual(had, now)
+  return known.asked === true ? replacesArguments(had, now, !asks) : !begins(had, now) && !isDeepStrictEqual(had, now)
+}
+
+/** As `givenAnew`, of the places it was said to touch: one taken back, as a request that names the rest would hide it. */
+const placedAnew = (known: CallSaid, now: Said['locations'], names: ToolNames | undefined, asks: boolean): boolean => {
+  if (now === undefined || now === null) return false
+  const [had, paths] = [pathsIn(known.locations), pathsIn(now)]
+  const late = streams(names) && known.asked === true && !asks && paths.every((path) => had.includes(path))
+  return !late && had.some((path) => !paths.includes(path))
+}
+
+/** Whether a call's bridge marks it as a server's, or names it as one's by a name Althar can't read, whatever tool that is. */
+export const marksServers = (names: Names | undefined): boolean => names?.marked === true || names?.tool?.startsWith('mcp__') === true
 
 /**
  * The inputs given so far with one more, each once. One past those that are kept tells that there were more, and is no more
@@ -503,6 +540,12 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
   const byInput =
     kept.byInput === true ||
     (kept.call === undefined && (named === undefined || names === 'input') && mcpCallInInput(own.input) !== undefined)
+  const said = allNames(known, own)
+  const marked = call === undefined && marksServers(said)
+  const anew =
+    ((call !== undefined || marked) && (givenAnew(kept, own.input, names, asks) || placedAnew(kept, own.locations, names, asks))) ||
+    // One whose tool is named is held to its kind by what it is (`disagreement`).
+    (marked && own.kind != null && kept.kind !== undefined && own.kind !== kept.kind)
   const { title, kind, rawInput, locations } = kept
   // A part of the input it was asked about with, sent late, takes nothing from it.
   const streamed = !asks && kept.asked === true && streams(names)
@@ -519,8 +562,8 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     ...(byInput ? { byInput: true } : {}),
     ...(tool === undefined ? {} : { tool }),
     ...(server === undefined ? {} : { server }),
-    names: namesNow(known, own),
-    ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
+    names: said,
+    ...(disagrees !== undefined || anew || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
     ...(known.wholeName === true || fromTitle(own.title ?? '') !== undefined ? { wholeName: true } : {}),
     ...(asks || known.askedOnce === true ? { askedOnce: true } : {}),

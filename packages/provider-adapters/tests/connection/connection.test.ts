@@ -808,7 +808,7 @@ describe('AgentConnection', () => {
         assert.deepStrictEqual([late.decisions, late.dropped, late.changed], [['allow', 'allow'], 0, [undefined, undefined]])
         assert.deepStrictEqual(late.inputs, [whole, whole])
         const fewer = yield* held(scenarios.claudeFewerAsk, 'meta')
-        assert.deepStrictEqual([fewer.decisions.toSorted(), fewer.dropped], [['allow', 'reject'], 1])
+        assert.deepStrictEqual([fewer.decisions.toSorted(), fewer.dropped, fewer.changed], [['allow', 'reject'], 1, [undefined, true]])
         assert.deepStrictEqual(fewer.inputs, [whole, { page: 1 }])
         // However many, on a call that contradicts itself too: none of them is another input it was given.
         const parts = yield* held(scenarios.claudeChangedLatePartsAsk, 'meta')
@@ -830,13 +830,13 @@ describe('AgentConnection', () => {
           [scenarios.heldThenEndedAndChanged, [undefined, undefined]],
           [scenarios.heldThenEndedAndReopened, [undefined, undefined]],
           [scenarios.heldThenAskedAnew, [undefined, true]],
-          // The same call still, only not what was asked about: asked again, by the rules, as what it is now.
-          [scenarios.heldThenOtherArgument, [undefined, undefined]],
-          [scenarios.heldThenOtherPath, [undefined, undefined]],
+          // The same tool still, given something else: what was asked about may be what it does.
+          [scenarios.heldThenOtherArgument, [undefined, true]],
+          [scenarios.heldThenOtherPath, [undefined, true]],
           // So with one its bridge only marks as a server's, whichever tool that is.
-          [scenarios.markedHeldThenOtherArgument, [undefined, undefined]],
-          [scenarios.markedHeldThenOtherPath, [undefined, undefined]],
-          [scenarios.markedHeldThenOtherKind, [undefined, undefined]],
+          [scenarios.markedHeldThenOtherArgument, [undefined, true]],
+          [scenarios.markedHeldThenOtherPath, [undefined, true]],
+          [scenarios.markedHeldThenOtherKind, [undefined, true]],
         ] as const) {
           const met = yield* held(prompt)
           assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)

@@ -114,7 +114,71 @@ describe('a call its agent named in more than one way', () => {
       assert.deepStrictEqual(card?.through, { server: 'github', tool: 'api' })
     }
     // A call that never changed is only what it is now.
-    assert.isUndefined(irreversibleOf(requestSaid('meta', [api, { ...api, input: { method: 'GET', path: '/user' } }]), context))
+    assert.isUndefined(irreversibleOf(requestSaid('meta', [{ ...api, input: { method: 'GET', path: '/user' } }, {}]), context))
+  })
+
+  it('reads what a server’s tool was given before its arguments alone were replaced, asked about or not', () => {
+    const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
+    const looks = { method: 'GET', path: '/user' }
+    const title = 'github: api'
+    const opens = {
+      meta: (input: unknown) => ({ title, kind: 'other', input, meta: claude('mcp__github__api') }),
+      own: (input: unknown) => ({ title: 'api', kind: 'other', input, meta: { althar: { mcp: { server: 'github', tool: 'api' } } } }),
+      input: (input: unknown) => ({
+        title,
+        kind: 'execute',
+        input: { server: 'github', tool: 'api', arguments: input },
+        meta: { is_mcp_tool_call: true },
+      }),
+    }
+    for (const names of ['meta', 'own', 'input'] as const)
+      for (const said of [
+        [opens[names](merges), opens[names](looks)],
+        [opens[names](merges), opens[names](looks), {}],
+        [opens[names](looks), opens[names](merges), opens[names](looks), {}],
+      ]) {
+        const card = cardSaid(names, said)
+        assert.deepStrictEqual([card?.verb, card?.through], ['Merge', { server: 'github', tool: 'api' }], names)
+        assert.strictEqual(decide(requestSaid(names, said), neverDeploy).verdict, 'deny')
+      }
+    // A field taken back, or every one, says less than what it may do.
+    for (const input of [{ path: merges.path }, {}])
+      assert.strictEqual(cardSaid('meta', [opens.meta(merges), { input }, {}])?.verb, 'Merge')
+    // As it streams in, and in parts sent after it asked with the whole.
+    const parts = [opens.meta({}), opens.meta({ method: 'POST' }), opens.meta(merges)]
+    assert.isUndefined(requestSaid('meta', [...parts, {}]).changed)
+    assert.isUndefined(requestSaid('meta', [opens.meta({}), opens.meta(merges), ...parts, {}], [1]).changed)
+  })
+
+  it('refuses one tool said to be served by two definitions of one server, and asks about one said without its own', () => {
+    const merges = (source?: string, input: unknown = { pull_number: 635 }) => ({
+      title: 'Call it',
+      kind: 'other',
+      input,
+      meta: { claudeCode: { toolName: 'mcp__github__merge_pull_request', mcpServer: { name: 'github', source } } },
+    })
+    for (const said of [
+      [merges('user'), merges('project')],
+      [merges('project'), merges('user')],
+      [merges(), merges('user'), merges('project')],
+      [merges('user', {}), merges('project')],
+      [merges('user'), notes({}), merges('project')],
+    ])
+      twice('meta', [...said, {}])
+    for (const said of [
+      [merges('user'), notes({})],
+      [merges(), merges('user'), notes({})],
+      [merges('user'), notes({}), merges('user')],
+    ])
+      assert.include(cardSaid('meta', [...said, {}])?.stays, 'github: merge_pull_request (user)')
+    // Two that can be undone still ask, with both on the card.
+    const looks = (source: string) => ({
+      ...notes({}),
+      meta: { claudeCode: { toolName: 'mcp__notes__list', mcpServer: { name: 'notes', source } } },
+    })
+    const asked = requestSaid('meta', [looks('user'), looks('project'), {}])
+    assert.strictEqual(decide(asked, context).verdict, 'ask')
+    assert.include(saidWhole(asked), '“notes: list (user)”, “notes: list (project)”')
   })
 
   it('keeps a tool its title names where its arguments hold the same words', () => {
@@ -382,8 +446,11 @@ describe('a call its agent named in more than one way', () => {
       assert.strictEqual(decide(requestSaid('meta', [open, ...said, open, {}]), context).verdict, 'deny')
     }
     // Inputs as they stream in, on a call that didn't change, are one input.
-    assert.isUndefined(requestSaid('meta', [open, ...inputs, {}]).changed)
-    assert.notStrictEqual(decide(requestSaid('meta', [open, ...inputs, {}]), context).verdict, 'deny')
+    const streamed = inputs.map((_, count) => ({
+      input: Object.fromEntries(inputs.slice(0, count + 1).map((__, at) => [`field_${at}`, at])),
+    }))
+    assert.isUndefined(requestSaid('meta', [open, ...streamed, {}]).changed)
+    assert.notStrictEqual(decide(requestSaid('meta', [open, ...streamed, {}]), context).verdict, 'deny')
   })
 
   it('shows nothing that hides or turns the rest, and refuses what is more than a card can say', () => {

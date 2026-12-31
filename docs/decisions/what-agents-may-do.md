@@ -353,7 +353,8 @@ goes to the judge. How the judge works:
 - **A call that contradicts itself is never let through without the person.**
   An agent says what a call is over several messages. Where a server's tool
   is part of it, or the agent's own tool becomes another, and two of them
-  disagree, nothing tells which is true
+  disagree, or a server's tool is given other arguments in place of those it
+  had, nothing tells which is true
   (`provider-adapters/src/servers/callSaid.ts`). What the rules refuse of any
   of them is refused. A role that only reads is always refused it. Any other
   is refused it once, told to make it again as a new call, and where that one
@@ -363,7 +364,7 @@ goes to the judge. How the judge works:
   file's contents, a post's words, anything but its command, its paths and the
   name of what it acts on), that had an earlier title in the agent's own words, or
   that may be two things that can't be undone (two commands, two tools, one tool
-  given two inputs, two places to delete, or a move), is refused rather than
+  given two inputs or served by two definitions of one server, two places to delete, or a move), is refused rather than
   shown in part. Filling in
   what was missing of a call here, or saying it more precisely, is no
   contradiction, and such a call is judged by what its request says. How many

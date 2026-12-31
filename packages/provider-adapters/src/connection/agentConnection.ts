@@ -27,6 +27,7 @@ import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from
 import {
   type CallSaid,
   heardOf,
+  marksServers,
   overtakes,
   personsCallOf,
   replacesArguments,
@@ -443,9 +444,7 @@ const kindOf = (kind: string | null | undefined): ToolKind =>
  * run here. One that changed is read by what it said last, and let through by neither.
  */
 const markedOnly = ({ names, title, changed }: CallSaid): McpCall | undefined =>
-  (names?.marked === true || names?.tool?.startsWith('mcp__') === true) && changed !== true
-    ? { server: UNKNOWN_SERVER, tool: title ?? '' }
-    : undefined
+  marksServers(names) && changed !== true ? { server: UNKNOWN_SERVER, tool: title ?? '' } : undefined
 
 /** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
 const whoseTool = (

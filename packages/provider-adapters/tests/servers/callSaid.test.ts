@@ -425,7 +425,12 @@ describe('a call its agent only says more of', () => {
         { title: 'notes: run', kind: 'other', input: {}, meta: claude('mcp__notes__run') },
         { title: 'notes: run', kind: 'other', input: { command: 'ls' }, meta: claude('mcp__notes__run') },
         { title: 'notes: run', kind: 'other', input: { command: 'ls', server: 'a', tool: 'b' }, meta: claude('mcp__notes__run') },
-        { title: 'notes: run', kind: 'other', input: { command: 'ls' }, meta: served('mcp__notes__run', 'notes', 'user') },
+        {
+          title: 'notes: run',
+          kind: 'other',
+          input: { command: 'ls', server: 'a', tool: 'b', all: true },
+          meta: served('mcp__notes__run', 'notes', 'user'),
+        },
         idOnly,
       ],
     ],
@@ -498,7 +503,7 @@ describe('a call its agent only says more of', () => {
       'by title',
       [
         { title: 'mcp__notes__run', kind: 'other', input: { command: 'ls' } },
-        { title: 'mcp__notes__run', kind: 'other', input: { command: 'ls -a' } },
+        { title: 'mcp__notes__run', kind: 'other', input: { command: 'ls' } },
         idOnly,
       ],
     ],
@@ -512,6 +517,39 @@ describe('a call its agent only says more of', () => {
     it(`is never changed: ${what}`, () => {
       expect(heard(bridge, messages).map((call) => call.changed)).toEqual(messages.map(() => undefined))
     })
+})
+
+describe('a server’s tool given other arguments, or fewer places, than it had', () => {
+  const given: Record<Bridge, (input: object) => unknown> = {
+    meta: (input) => input,
+    input: (input) => ({ server: 'notes', tool: 'list', arguments: input }),
+    own: (input) => input,
+    envelope: (input) => ({ arguments: input }),
+    'by title': (input) => input,
+    'by input': (input) => ({ server: 'notes', tool: 'list', arguments: input }),
+  }
+  const changed = (bridge: Bridge, messages: ReadonlyArray<Said>) => heard(bridge, messages).at(-1)!.changed
+  for (const bridge of BRIDGES) {
+    const opens = (input: object) => ({ ...opening[bridge]('notes', 'list'), input: given[bridge](input) })
+    const gives = (input: object) => ({ input: given[bridge](input) })
+    it(`is changed, though no request is open: ${bridge}`, () => {
+      for (const input of [{ page: 2 }, { of: 'a', page: 2 }, { of: 'a' }, {}])
+        expect([input, changed(bridge, [opens({ page: 1, of: 'a' }), gives(input)])]).toEqual([input, true])
+      // One that adds to it is only its own going on where the bridge streams an input.
+      expect(changed(bridge, [opens({ page: 1 }), gives({ page: 1, of: 'a' })])).toBe(bridge === 'meta' ? undefined : true)
+      // The same again is no change.
+      expect(changed(bridge, [opens({ page: 1 }), gives({ page: 1 }), idOnly])).toBeUndefined()
+      const at = (...paths: ReadonlyArray<string>) => ({ locations: paths.map((path) => ({ path })) })
+      expect(changed(bridge, [{ ...opens({}), ...at('a.md') }, at('b.md')])).toBe(true)
+      expect(changed(bridge, [{ ...opens({}), ...at('a.md') }, at('a.md', 'b.md')])).toBeUndefined()
+    })
+  }
+  it('is not where its arguments were empty before, nor for a command or a file of the agent’s own', () => {
+    for (const bridge of ['input', 'envelope', 'by input'] as const)
+      expect(changed(bridge, [opening[bridge]('notes', 'list'), { input: given[bridge]({ page: 1 }) }])).toBeUndefined()
+    const bash = { title: 'Terminal', kind: 'execute', meta: { claudeCode: { toolName: 'Bash' } } } as const
+    expect(changed('meta', [{ ...bash, input: { command: 'ls' } }, { input: { command: 'ls -a' } }, idOnly])).toBeUndefined()
+  })
 })
 
 describe('arguments other than a request was shown', () => {

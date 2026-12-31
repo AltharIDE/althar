@@ -1284,8 +1284,8 @@ const unlessEither = (request: PermissionRequest, verdict: Verdict, context: Rul
 
 /**
  * Whether a contradicted call may be more than one thing that can't be undone, where a yes to one could allow another: two
- * commands, two tools, one tool given two inputs, whichever of its names each came with, a change to
- * two places, or two kinds of change to one. A move is always two: it takes from one place and writes to another, and nothing in
+ * commands, two tools, one tool given two inputs, whichever of its names each came with, or served by two servers of one name
+ * that came from different places, a change to two places, or two kinds of change to one. A move is always two: it takes from one place and writes to another, and nothing in
  * the places it names says which is which.
  */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
@@ -1296,7 +1296,13 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
     if (one.mcp !== undefined && mcpKept(one.mcp, one.rawInput).length > 0) {
       // Read with no input where others were given, it is one of those.
       const given = inputs.findIndex((input) => isDeepStrictEqual(mcpArgumentsOf(input), mcpArgumentsOf(one.rawInput)))
-      return given < 0 && inputs.length > 0 ? [] : [JSON.stringify([one.mcp.server, one.mcp.tool, given])]
+      if (given < 0 && inputs.length > 0) return []
+      // Said without where its server came from, it is the one said with it, where there is one.
+      const { server, tool } = one.mcp
+      const from =
+        one.serverFrom ??
+        each.find(({ mcp, serverFrom }) => mcp?.server === server && mcp.tool === tool && serverFrom !== undefined)?.serverFrom
+      return [JSON.stringify([server, tool, given, from])]
     }
     if (one.kind === 'execute' || one.kind === 'other') return [commandOf(one)]
     // Each place by itself, as the reason names only the first of them.

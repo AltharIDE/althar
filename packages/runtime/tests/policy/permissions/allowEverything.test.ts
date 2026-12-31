@@ -297,7 +297,7 @@ describe('allow everything on a task (ADR-043)', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
-  it.live('asks before a server’s tool the agent doesn’t name, and anew where what it is given changes', () =>
+  it.live('asks before a server’s tool the agent doesn’t name, and refuses it, to be made again, where what it is given changes', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { task: created } = yield* working('ask')
@@ -309,13 +309,12 @@ describe('allow everything on a task (ADR-043)', () => {
       const states = () =>
         sql<{ state: string }>`
           SELECT state FROM attention_requests WHERE task_id = ${created.taskId} AND kind = 'permission' ORDER BY created_at, id`
-      const both = yield* until(states(), (rows) => rows.length === 2 && rows[0]?.state !== 'open')
+      yield* ended(created.threadId, 1)
       assert.deepStrictEqual(
-        both.map(({ state }) => state),
-        ['withdrawn', 'open'],
+        (yield* states()).map(({ state }) => state),
+        ['withdrawn'],
       )
-      yield* (yield* Sessions).interrupt(created.threadId)
-      yield* until(calls(created.threadId), (open) => open.length === 0)
+      assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH)
     }).pipe(Effect.provide(withQueries())),
   )
 

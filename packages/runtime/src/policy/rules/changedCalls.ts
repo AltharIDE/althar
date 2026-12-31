@@ -137,18 +137,19 @@ export const mayCommand = (request: PermissionRequest): boolean =>
  */
 export const readAsSaid = (request: PermissionRequest): ReadonlyArray<PermissionRequest> => {
   if (request.changed !== true) return []
-  const { mcp: _, ...all } = request
+  const { mcp: _, serverFrom: __, ...all } = request
   // The paths are read once with each kind, and not again with each name.
   const bare = { ...all, paths: [] }
   const paths = [...new Set([...request.paths, ...(request.saidPaths ?? [])])]
   const given = inputsOf(request)
   const inputs = given.length === 0 ? [request.rawInput] : given
-  const asTool = (call: McpCall) => inputs.map((rawInput) => ({ ...bare, mcp: call, rawInput }))
+  const asTool = (call: McpCall, from: string | undefined) =>
+    inputs.map((rawInput) => ({ ...bare, mcp: call, ...(from === undefined ? {} : { serverFrom: from }), rawInput }))
   const names = (request.saidAs ?? []).flatMap((one): ReadonlyArray<PermissionRequest> => {
-    const { words, call } = one
+    const { words, call, from } = one
     const tool = toolNamed(one)
     const command = { ...bare, kind: 'execute' as const, title: words, rawInput: { command: words } }
-    return [...(call === undefined ? [command] : []), ...(tool === undefined ? [] : asTool(tool))]
+    return [...(call === undefined ? [command] : []), ...(tool === undefined ? [] : asTool(tool, from))]
   })
   const kinds = [...new Set([request.kind, ...(request.saidKinds ?? [])])].flatMap((kind) => [
     { ...bare, kind, paths, rawInput: undefined },
