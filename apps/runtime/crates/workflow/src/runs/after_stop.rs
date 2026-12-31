@@ -23,7 +23,7 @@ use super::leading::Onto;
 use super::record::{Planned, Run, implement_of, steps_of};
 use super::service::{Inner, Runs};
 use super::stuck_info::{On, StepKind, StuckInfo};
-use crate::busy::{Entering, person_said};
+use crate::busy::{Entering, Hold, person_said};
 
 /// How a lead's step that waits for a place is started, as it is carried on.
 pub(super) const RESUME: &str = "resume";
@@ -121,50 +121,102 @@ fn read_again(kept: &str) -> Result<Json, ActError> {
 }
 
 impl Runs {
-    /// Carries on the run a stop suspended, on the `lead` the person picked, else its last (`Tasks.resume`): where the task is
-    /// one to carry on still, one thing at a time with its stopping, whose agents have gone by then.
+    /// Carries on the run a stop suspended, on the `lead` the person picked, else its last (`Tasks.resume`), where the task is
+    /// one to carry on still. Its run runs again, its step admitted, one thing at a time with its stopping, whose agents have
+    /// gone by then; what follows, its lead starting or its work going up, is a stop's to cut short again.
     pub async fn resume(
         &self,
         said: Envelope,
         task_id: &str,
         lead: Option<Planned>,
     ) -> Result<(), ActError> {
-        let resuming: BoxFuture<'_, _> = Box::pin(self.resumes_stopped(said, task_id, lead));
-        self.0.checkouts.course().carry_on(task_id, resuming).await
+        let readying: BoxFuture<'_, _> = Box::pin(self.0.readies(&said, task_id, lead));
+        let course = self.0.checkouts.course();
+        let Some(ready) = course.carry_on(task_id, readying).await? else {
+            return Ok(());
+        };
+        let (inner, run) = (&self.0, &ready.run);
+        match ready.goes {
+            Goes::Waits => inner.busy.wake(),
+            Goes::Leads {
+                attempt,
+                on,
+                _place,
+            } => {
+                let lead = (&ready.lead, said);
+                let leading: BoxFuture<'_, _> =
+                    Box::pin(inner.leads_again(run, &attempt, on, lead));
+                leading.await?;
+            }
+            Goes::Publishes => {
+                let publishing: BoxFuture<'_, Result<(), ActError>> = match run.steps()?.ships {
+                    true => Box::pin(async {
+                        inner.changes.carry_ship_on(run).await;
+                        Ok(())
+                    }),
+                    false => Box::pin(self.conclude(run)),
+                };
+                publishing.await?;
+                let reading: BoxFuture<'_, _> = Box::pin(inner.reads_meanwhile(run, &ready.lead));
+                reading.await?;
+            }
+        }
+        inner.touched(run).await
     }
 
     /// Refused where the step a stopped task would carry on from isn't one that can be yet, before anything is changed.
     pub async fn can_resume(&self, task_id: &str) -> Result<(), ActError> {
         self.0.where_next(task_id).await.map(drop)
     }
+}
 
-    async fn resumes_stopped(
+/// A stopped task's run, running again, and what goes on from there.
+struct Ready {
+    run: Run,
+    lead: Planned,
+    goes: Goes,
+}
+
+/// What a run carried on goes on with.
+enum Goes {
+    /// Its lead's step has a place, which is held until its lead is on it.
+    Leads {
+        attempt: Attempt,
+        on: (StepKind, i64),
+        _place: Hold,
+    },
+    /// Its lead's step waits for one.
+    Waits,
+    Publishes,
+}
+
+impl Inner {
+    /// Has a stopped task's run run again, up to its step admitted. None where there is nothing to carry on.
+    async fn readies(
         &self,
-        said: Envelope,
+        said: &Envelope,
         task_id: &str,
         lead: Option<Planned>,
-    ) -> Result<(), ActError> {
-        let inner = &self.0;
-        let Some((mut left, next, empty)) = inner.where_next(task_id).await? else {
-            return Ok(());
+    ) -> Result<Option<Ready>, ActError> {
+        let Some((mut left, next, empty)) = self.where_next(task_id).await? else {
+            return Ok(None);
         };
-        let Some(run) = inner.runs_again(&said, task_id, &left).await? else {
-            return Ok(());
+        let Some(run) = self.runs_again(said, task_id, &left).await? else {
+            return Ok(None);
         };
         // An answer kept for a place when the task stopped is the lead's to read as it carries on, as anything said meanwhile.
-        inner.tells_kept(&run).await?;
+        self.tells_kept(&run).await?;
         // An answer the step still waited to start with is its lead's too: what they said, and who they picked.
         let picked = match &left.cut {
             Some(cut) => {
-                inner
-                    .keeps_words(&run, &cut.attempt, cut.output.as_deref())
+                self.keeps_words(&run, &cut.attempt, cut.output.as_deref())
                     .await
             }
             None => None,
         };
         let lead = match lead.or(picked) {
             Some(lead) => lead,
-            None => inner.last_lead(&run).await?,
+            None => self.last_lead(&run).await?,
         };
         if empty {
             let said = content!(Notice;
@@ -172,23 +224,18 @@ impl Runs {
                 "severity" => "info",
                 "title" => "The review waits: the branch has nothing built yet. Its lead carries on with the work.",
             );
-            inner.say(&run, said).await?;
+            self.say(&run, said).await?;
         }
-        if next != StepKind::Publish {
-            let own = left.cut.take().filter(|_| !empty).or(left.own);
-            inner.lead_again(&run, (next, own), &lead, said).await?;
-            return inner.touched(&run).await;
-        }
-        match run.steps()?.ships {
-            true => inner.changes.carry_ship_on(&run).await,
-            false => self.conclude(&run).await?,
-        }
-        inner.reads_meanwhile(&run, &lead).await?;
-        inner.touched(&run).await
+        let goes = match next {
+            StepKind::Publish => Some(Goes::Publishes),
+            _ => {
+                let own = left.cut.take().filter(|_| !empty).or(left.own);
+                self.admits_again(&run, (next, own), &lead).await?
+            }
+        };
+        Ok(goes.map(|goes| Ready { run, lead, goes }))
     }
-}
 
-impl Inner {
     /// Where a task's stopped run carries on from, none where it isn't one, and whether a review it was cut short in had
     /// nothing to read: a review on a branch with nothing built isn't carried on, its lead does the work instead.
     async fn where_next(
@@ -301,15 +348,14 @@ impl Inner {
         Ok(())
     }
 
-    /// The lead's step again: the one cut short, else the lead's latest, else its first. It takes a place among the agents at
+    /// The lead's step admitted again: the one cut short, else the lead's latest, else its first. It takes a place among the agents at
     /// work on this computer, at once as the person carried it on, or waits for one.
-    async fn lead_again(
+    async fn admits_again(
         &self,
         run: &Run,
         (step, own): (StepKind, Option<Left>),
         lead: &Planned,
-        said: Envelope,
-    ) -> Result<(), ActError> {
+    ) -> Result<Option<Goes>, ActError> {
         let (config, input) = match &own {
             Some(own) => (read_again(&own.config)?, read_again(&own.input)?),
             None => {
@@ -338,17 +384,14 @@ impl Inner {
             }
             Ok(Some((attempt, room)))
         });
-        match admitted.await? {
-            None => Ok(()),
-            Some((attempt, Some(_place))) => {
-                let on = (step, iteration);
-                self.leads_again(run, &attempt, on, (lead, said)).await
-            }
-            Some((_, None)) => {
-                self.busy.wake();
-                Ok(())
-            }
-        }
+        Ok(admitted.await?.map(|(attempt, room)| match room {
+            Some(_place) => Goes::Leads {
+                attempt,
+                on: (step, iteration),
+                _place,
+            },
+            None => Goes::Waits,
+        }))
     }
 
     /// The lead's step a resume carries on, on the lead given, told to carry on; one that can't start leaves it needing the
@@ -388,10 +431,14 @@ impl Inner {
         self.stuck(run, Some(&attempt.id), asks).await.map(drop)
     }
 
-    /// Beside publishing, what the person said is read now: the lead starts for it.
+    /// Beside publishing, what the person said is read now: the lead starts for it, unless the task was stopped again meanwhile.
     async fn reads_meanwhile(&self, run: &Run, lead: &Planned) -> Result<(), ActError> {
-        let thread = run.thread.clone();
-        let said = self.read(move |connection| person_said(connection, &thread));
+        let its = run.clone();
+        let said = self.read(move |connection| {
+            let stopped = "SELECT 1 FROM runs WHERE id = ?1 AND state = 'suspended'";
+            let stopped = first(connection, stopped, [&its.id], |_| Ok(()))?.is_some();
+            Ok(!stopped && person_said(connection, &its.thread)?)
+        });
         if !said.await? || self.sessions.summary(&run.thread).is_some() {
             return Ok(());
         }

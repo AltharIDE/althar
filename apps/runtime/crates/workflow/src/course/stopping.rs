@@ -37,13 +37,14 @@ fn offers(
 }
 
 impl Course {
-    /// Carries a stopped task on, by `going`, where it is one to carry on: one at a time with its stopping, so a press while it
-    /// still waits for its agents to go waits its turn.
-    pub(crate) async fn carry_on(
+    /// Readies a stopped task to be carried on, by `readying`, where it is one to carry on: one at a time with its stopping, so a
+    /// press while it still waits for its agents to go waits its turn. What readying gives is what goes on from there, which is
+    /// done with the turn over: a stop while its lead starts, or its work goes up, waits for neither.
+    pub(crate) async fn carry_on<T>(
         &self,
         task_id: &str,
-        going: impl Future<Output = Result<(), ActError>>,
-    ) -> Result<(), ActError> {
+        readying: impl Future<Output = Result<Option<T>, ActError>>,
+    ) -> Result<Option<T>, ActError> {
         let turn = async {
             let on_it = OnIt(self.going.at_work().contains(task_id));
             let id = task_id.to_owned();
@@ -52,8 +53,8 @@ impl Course {
                 offers(connection, &id, (&on_it, "resume"))
             });
             match stopped.await? {
-                true => going.await,
-                false => Ok(()),
+                true => readying.await,
+                false => Ok(None),
             }
         };
         self.turns.with_lock(task_id, turn).await

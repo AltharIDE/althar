@@ -123,7 +123,8 @@ says whether the computer is online; the harness sets it, and what the computer 
    `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout`, `StopTask`
    (`course/stopping.rs`: its run suspended first, then every agent on it stopped, one still starting too) and `ResumeTask`
    (`after_stop.rs`): the run on a new attempt, from the step it was cut short in, on its last lead or the one the person picks, with what they
-   said meanwhile; its place or its checkout waited for again; a publish cut short taken up by its Ship. One whose review was cut short, or
+   said meanwhile; its place or its checkout waited for again; a publish cut short taken up by its Ship. It holds
+   the task's turn only until its step is admitted, so a stop never waits for its lead to start, or for its work to go up. One whose review was cut short, or
    was being settled, is refused before anything is written, until 5. What the person answers stays with its step
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
    picked. A step that waits for a place as a restart left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
