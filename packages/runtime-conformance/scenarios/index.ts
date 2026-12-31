@@ -76,6 +76,7 @@ import { turns } from './turns'
 import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { waiting } from './waiting'
+import { workerRuns } from './workerRuns'
 import { workers } from './workers'
 import { worktreeTools } from './worktreeTools'
 
@@ -126,6 +127,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...attention,
   ...devices,
   ...workers,
+  ...workerRuns,
   ...waiting,
   ...plans,
   ...steps,

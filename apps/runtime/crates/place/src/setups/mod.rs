@@ -9,6 +9,7 @@ pub mod again;
 mod clones;
 mod from_checkout;
 mod lines;
+pub mod on_worker;
 pub mod recording;
 mod setting_up;
 mod teardown;

@@ -180,14 +180,6 @@
       "what": "To the person's checkout."
     },
     {
-      "of": [
-        "RunProject"
-      ],
-      "part": "a run on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
-    },
-    {
       "of": [],
       "part": "a setup recorded on a worker",
       "waits": "Workers (R5)",
@@ -198,14 +190,6 @@
       "part": "a fetch for a task on a worker",
       "waits": "Workers (R5)",
       "what": "Nothing of a call: `fetch_from_remote` of the lead of a task on a worker, refused before anything is fetched, as its checkout there would go without."
-    },
-    {
-      "of": [
-        "OpenTerminal"
-      ],
-      "part": "a terminal on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
     },
     {
       "of": [

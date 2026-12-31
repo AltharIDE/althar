@@ -66,6 +66,15 @@ impl Execution {
         self.hold_at(at.worker_id, at.project_id, at.worktree)
     }
 
+    /// Whether what a command serves on a worker can be reached from here.
+    pub fn previews(&self, worker_id: &str, project_id: &str) -> bool {
+        let listed = self.pool().map(|pool| pool.list(project_id));
+        let mut listed = listed.unwrap_or_default().into_iter();
+        listed.any(|one| {
+            one.worker_id == worker_id && one.capabilities.iter().any(|can| can.managed_preview)
+        })
+    }
+
     /// Whether a task's folder is open on its worker.
     pub fn holds_open(&self, at: At<'_>) -> bool {
         self.at(at).is_some()

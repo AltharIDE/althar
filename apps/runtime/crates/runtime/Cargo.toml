@@ -27,7 +27,6 @@ testing = [
   "dep:base64",
   "dep:jiff",
   "dep:ring",
-  "dep:serde",
 ]
 
 [dependencies]
@@ -56,7 +55,7 @@ base64 = { workspace = true, optional = true }
 futures-util.workspace = true
 jiff = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

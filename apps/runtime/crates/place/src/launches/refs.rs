@@ -14,6 +14,7 @@ use super::starting::{no_way_to_run, project_not_here, repository_not_here};
 use super::{Asked, BRANCH_COPIES, Launches, on_disk};
 use crate::connections::fetches::{Fetched, Wanted};
 use crate::worktrees::copies::CopyOf;
+use althar_rules::system::Platform;
 
 impl Launches {
     /// Runs a branch or a pull request in a copy of its own: the runnable asked for, else the first of its repository's that
@@ -135,7 +136,7 @@ impl Launches {
         let (on, at) = (binding.clone(), copy.clone());
         let found = on_disk(move || {
             kept.into_iter()
-                .find_map(|one| run_of_kept(&one, &on, &at).map(|run| (one, run)))
+                .find_map(|one| run_of_kept(&one, &on, &at, Platform::here()).map(|run| (one, run)))
         });
         let Some((kept, run)) = found.await? else {
             let on = Some(fetched.label.clone());
@@ -177,6 +178,7 @@ impl Launches {
             run,
             at: fetched.label.clone(),
             copy: Some((copied, copy)),
+            worker: None,
         })))
     }
 }

@@ -202,6 +202,7 @@ impl PlacesTerminals for Places {
             path: self.all_in.clone().unwrap_or_else(|| path.into()),
             at: at.to_owned(),
             env: stack.collect(),
+            there: None,
         };
         Box::pin(async move { Ok(opens) })
     }
@@ -376,7 +377,8 @@ async fn one_opens_in_the_folder_asked_for_once_by_its_id_and_says_so() {
         seen,
         said.map(|(path, at)| (path.to_owned(), at.to_owned()))
     );
-    assert_eq!(stage.places.asked.lock().unwrap().len(), 3);
+    // The task's is looked for again while its folder is held, as the one found isn't there: these are made up.
+    assert_eq!(stage.places.asked.lock().unwrap().len(), 4);
 
     let opened = std::mem::take(&mut *stage.plays.opened.lock().unwrap());
     assert_eq!(opened.len(), 3);

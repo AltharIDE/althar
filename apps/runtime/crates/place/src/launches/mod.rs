@@ -21,6 +21,7 @@ mod running;
 mod runs;
 mod starting;
 pub mod terminals;
+mod there;
 mod told;
 
 use std::collections::HashMap;
@@ -31,11 +32,13 @@ use althar_agents::processes::{Processes, clean_up};
 use althar_git::Git;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_record::{Cause, Ledger, WriteError};
-use althar_rt_store::{ActError, Instance, Reads};
+use althar_rt_store::reads::rows;
+use althar_rt_store::{ActError, Instance, Lane, Reads};
 
 use crate::connections::fetches::Fetches;
 use crate::projects::on_disk;
 use crate::setups::Setups;
+use crate::workers::opening::Openings;
 use crate::worktrees::bring_back::Folders;
 use crate::worktrees::copies::Copies;
 
@@ -68,6 +71,8 @@ pub struct Parts {
     pub folders: Arc<Folders>,
     pub setups: Setups,
     pub fetches: Fetches,
+    /// How tasks' folders open on their workers.
+    pub openings: Openings,
     pub after_open: AfterOpen,
     pub background: Background,
     /// Every run lives in it: closed, as Althar stops, each run's process group is stopped.
@@ -251,18 +256,18 @@ impl Launches {
         runs.forget(&launch);
         let recorded = async {
             let at = self.0.parts.ledger.making().timestamp()?;
-            self.recorded_over(&launch.id, at.clone(), Over::Killed)
-                .await?;
+            if launch.pid.is_some() {
+                self.recorded_over(&launch.id, at.clone(), Over::Killed)
+                    .await?;
+            }
             Ok::<_, WriteError>(at)
         };
         match recorded.await {
-            Ok(at) => {
-                launch.now().ended = Some(launch::Ended {
-                    at,
-                    code: None,
-                    signal: None,
-                })
-            }
+            Ok(at) => launch.ends(launch::Ended {
+                at,
+                code: None,
+                signal: None,
+            }),
             Err(error) => {
                 tracing::warn!(%error, "Could not record that a run was stopped");
             }
@@ -295,10 +300,12 @@ impl Launches {
     /// Those that go on, of every project, in the order they started.
     pub fn running(&self) -> Vec<RunningLaunch> {
         let going = self.0.runs.those(Launch::is_going).into_iter();
-        let running = going.map(|launch| RunningLaunch {
-            pid: launch.pid,
-            project_id: launch.project_id.clone(),
-            task_id: launch.task_id.clone(),
+        let running = going.filter_map(|launch| {
+            Some(RunningLaunch {
+                pid: launch.pid?,
+                project_id: launch.project_id.clone(),
+                task_id: launch.task_id.clone(),
+            })
         });
         running.collect()
     }
@@ -326,10 +333,27 @@ impl Launches {
         let stopping = self.stop_those(project_id, task_id);
         match task_id {
             None => stopping.await,
-            Some(_) => {
+            Some(task) => {
                 let key = place_key(project_id, task_id);
                 self.0.starting.with_lock(&key, stopping).await;
+                self.settle_there(task).await;
             }
+        }
+    }
+
+    /// A task's folders on its worker that nothing runs in now close too, as one taken up after a restart would linger.
+    async fn settle_there(&self, task_id: &str) {
+        let parts = &self.0.parts;
+        let (task_id, device_id) = (task_id.to_owned(), parts.instance.device_id.clone());
+        let read = move |connection: &rusqlite::Connection| {
+            let its = "SELECT path FROM folders WHERE task_id = ?1 AND device_id = ?2 AND access = 'write'";
+            rows(connection, its, [task_id, device_id], |row| {
+                row.get::<_, String>(0)
+            })
+        };
+        match parts.reads.run(Lane::Interactive, read).await {
+            Ok(worktrees) => parts.openings.execution.settles_folders(&worktrees),
+            Err(error) => tracing::warn!(%error, "Could not read which folders a settled task has"),
         }
     }
 
