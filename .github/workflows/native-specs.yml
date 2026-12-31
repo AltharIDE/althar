@@ -42,6 +42,10 @@ on:
         description: Whether the app starts the runtime in Rust (apps/runtime) in place of the TypeScript's, with what tests set of it built in.
         type: boolean
         default: false
+      apart:
+        description: Whether the first part goes on to the specs run apart from the rest, on a keyring, the screen itself or a desktop.
+        type: boolean
+        default: true
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -309,9 +313,9 @@ jobs:
           exit "${failed:-0}"
       # A workspace paired, on the system's own keyring, by the native app and by the Electron one before it: apart from the
       # rest and after them, as it changes which keychain is a Mac's own.
-      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
-      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'macOS' }}
         working-directory: apps/desktop
         run: |
           keychain="$RUNNER_TEMP/althar-native.keychain-db"
@@ -334,7 +338,7 @@ jobs:
             security set-generic-password-partition-list -S "$both" -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null
           done
       - name: Pairing, on the system's keyring
-        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         run: |
@@ -348,14 +352,14 @@ jobs:
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
             *) "${pairing[@]}" ;;
           esac
-      - if: ${{ always() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ always() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
       # An agent's use of the computer, on the screen itself, as desktop.yml tries the Electron app's: two apps of the spec's own,
       # one written in and one read, which are Electron's.
-      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends xfwm4 wmctrl
       - name: Computer use, on the screen itself
-        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         env:
@@ -375,12 +379,12 @@ jobs:
           esac
       # What the driver or a fake answers for the system in the specs above, asked of a desktop as a person has one: apart from
       # them, whose bus must have no portal, as it would say the desktop's colours to each app that asks.
-      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         run: >-
           sudo apt-get install -y --no-install-recommends openbox dunst xfce4-panel pulseaudio pulseaudio-utils
           libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 python3-dbusmock xdg-desktop-portal xdg-desktop-portal-gtk
       - name: On a real desktop
-        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop
         timeout-minutes: 12
         run: >-
@@ -388,10 +392,10 @@ jobs:
           bunx playwright test e2e/realDesktop.spec.ts --trace off --reporter=list,github --output test-results/real-desktop
       # And on Wayland, which most Linux desktops are: what is its own there, and what reaches the desktop another way than on
       # X11; then on two screens of different fractional scales. The other specs drive the app within its own window.
-      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends sway foot grim wl-clipboard python3
       - name: On Wayland
-        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop
         timeout-minutes: 12
         run: |
@@ -401,10 +405,10 @@ jobs:
           bash scripts/onWayland.sh --fractional bunx playwright test e2e/{wayland,inTray}.spec.ts \
             --trace off --reporter=list,github --output test-results/wayland-fractional
       # What the desktop itself answers there, as on X above.
-      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends mako-notifier foot
       - name: On a real desktop, on Wayland
-        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop
         timeout-minutes: 12
         env:
