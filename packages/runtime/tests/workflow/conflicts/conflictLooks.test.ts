@@ -16,10 +16,12 @@ import { makeBases } from '../../../src/workflow/conflicts/bases'
 import { makeUnsentConflicts } from '../../../src/workflow/conflicts/unsentConflicts'
 import { hosted, repository, until } from '../../support/support'
 import {
+  FAILED,
   PASSED,
   ask,
   cards,
   git,
+  given,
   hostOf,
   moveHostMainOn,
   moveMainOn,
@@ -174,6 +176,30 @@ describe('why a conflict wasn’t asked of its lead', () => {
 })
 
 describe('the branch a pull request goes into', () => {
+  it.live('is merged as its host has it, though it moved as the host was asked', () => {
+    const { working, bare } = hosted()
+    let moves = false
+    let broken = false
+    const github = hostOf(bare, () => (broken ? FAILED : PASSED), undefined, {
+      // Asked, its host has main moved on and the checks failing, both since what was fetched before.
+      says: () => {
+        if (!moves) return undefined
+        moves = false
+        broken = true
+        moveHostMainOn(working, bare)
+        return undefined
+      },
+    })
+    return Effect.gen(function* () {
+      const { projectId, threadId } = yield* opened(working, '[lead:resolve]')
+      moves = true
+      yield* (yield* Changes).resolveNow({ projectId })
+      // One ask for both: not the checks first, as of a pull request that merges cleanly.
+      yield* titled(threadId, 'PR #1 conflicts with main, in change.txt, and test failed.')
+      assert.isFalse((yield* given(threadId)).some((body) => body.startsWith('Checks failed')))
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
   const commit = (cwd: string, file: string) => {
     writeFileSync(join(cwd, file), `${file}\n`)
     git(cwd, 'add', '.')

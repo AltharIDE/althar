@@ -334,7 +334,7 @@ impl Listening {
         let fresh = how.fresh || says;
         let fetching = self.base_tip(clone, (host, repository), target, How { fresh, ..how });
         // Where either can't be had, the card says what git said, and the log keeps all of it.
-        let tip = match fetching.await {
+        let mut tip = match fetching.await {
             Ok(tip) => tip,
             Err(Failed::Git(failed)) => {
                 tracing::warn!(error = %failed, "Could not fetch the branch a pull request goes into");
@@ -351,15 +351,29 @@ impl Listening {
                 return couldnt(couldnt_read(&failed)).await;
             }
         };
-        let merging = [
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "--no-messages",
-            &tip,
-            &from,
-        ];
-        let merged = self.git.outcome(path, merging).await;
+        let merging = async |tip: &str| {
+            let quiet = ["merge-tree", "--write-tree", "--name-only", "--no-messages"];
+            let [merge, tree, names, only] = quiet;
+            let args = [merge, tree, names, only, tip, &from];
+            self.git.outcome(path, args).await
+        };
+        let mut merged = merging(&tip).await;
+        // Its host says it conflicts, and it doesn't with what was fetched before the host was asked: that branch may have
+        // moved in between, so it is fetched once more, but where the two are known to differ on this head already.
+        if merged.is_ok() && says && !self.looked_for().is_clean(&link.id, head) {
+            let again = How {
+                fresh: true,
+                began: Some(self.looks.bases.begins()),
+                ..how
+            };
+            let fetching = self.base_tip(clone, (host, repository), target, again);
+            if let Ok(now) = fetching.await
+                && now != tip
+            {
+                merged = merging(&now).await;
+                tip = now;
+            }
+        }
         if merged.is_ok() {
             let clean = Clean {
                 head: head.map(str::to_owned),
