@@ -7,6 +7,7 @@ import { Accounts } from './accounts'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { NotFound, UnknownAgent } from '../../kit/errors/errors'
 import { SignIns } from './signIns'
+import { Limits } from './limits'
 import { PlanUsage } from './planUsage'
 import { Copilot } from './copilot'
 import { Models } from '../models/models'
@@ -44,6 +45,9 @@ interface Flow {
   readonly handle: SignInFlowHandle
 }
 
+/** What an account has left: its limits, and its plan's readings. */
+type Usage = Limits | PlanUsage
+
 export class AccountSignIns extends Context.Service<
   AccountSignIns,
   {
@@ -63,7 +67,7 @@ export class AccountSignIns extends Context.Service<
     cancel(flowId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/AccountSignIns') {
-  static readonly layer: Layer.Layer<AccountSignIns, never, Agents | Accounts | SignIns | PlanUsage | RuntimeConfig | Copilot | Models> =
+  static readonly layer: Layer.Layer<AccountSignIns, never, Agents | Accounts | SignIns | Usage | RuntimeConfig | Copilot | Models> =
     Layer.effect(
       AccountSignIns,
       Effect.gen(function* () {
@@ -71,6 +75,7 @@ export class AccountSignIns extends Context.Service<
         const accounts = yield* Accounts
         const signIns = yield* SignIns
         const planUsage = yield* PlanUsage
+        const limits = yield* Limits
         const config = yield* RuntimeConfig
         const copilot = yield* Copilot
         const models = yield* Models
@@ -84,6 +89,21 @@ export class AccountSignIns extends Context.Service<
             flows.clear()
           }),
         )
+
+        /**
+         * Signed in again, on the subscription its agent named, if any: what the one before ran out of stays with it, unless they
+         * are the same, and what waited for it looks again.
+         */
+        const usageAfresh = (accountId: string, subscription?: string) =>
+          limits.signedInAgain(accountId, subscription).pipe(
+            Effect.catchCause((cause) => Effect.logWarning('Could not let go a usage limit after a sign-in', cause)),
+            Effect.andThen(planUsage.retell),
+          )
+        /** Its own plan, read once the window has heard that it is signed in. */
+        const readUsage = (accountId: string) =>
+          planUsage
+            .refresh([accountId])
+            .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read plan usage after a sign-in', cause)))
 
         const stop = (flowId: string) => {
           const flow = flows.get(flowId)
@@ -132,12 +152,13 @@ export class AccountSignIns extends Context.Service<
                       // Signed in again, it may be someone else's sign-in, offered other models: its models are asked afresh.
                       Effect.andThen(models.forgetAccount(accountId)),
                       Effect.andThen(signIns.account(account, true)),
-                      Effect.andThen(planUsage.retell),
+                      Effect.andThen(usageAfresh(accountId)),
                       Effect.andThen(
                         Effect.sync(() => {
                           if (flows.has(flowId)) flow.state = { state: 'done', who: null, plan: 'Copilot subscription' }
                         }),
                       ),
+                      Effect.andThen(readUsage(accountId)),
                       Effect.catch((error) =>
                         Effect.sync(() => {
                           if (flows.has(flowId))
@@ -205,8 +226,8 @@ export class AccountSignIns extends Context.Service<
                       Effect.runFork(
                         models.forgetAccount(accountId).pipe(
                           Effect.andThen(signIns.account(account, true)),
-                          Effect.flatMap(() =>
-                            planUsage.retell.pipe(
+                          Effect.flatMap((check) =>
+                            usageAfresh(accountId, event.subscription ?? check.subscription).pipe(
                               Effect.ensuring(
                                 Effect.sync(() => {
                                   flow.state = { state: 'done', who: event.who, plan: event.plan }
@@ -214,6 +235,7 @@ export class AccountSignIns extends Context.Service<
                               ),
                             ),
                           ),
+                          Effect.andThen(readUsage(accountId)),
                         ),
                       )
                       return

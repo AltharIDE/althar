@@ -491,7 +491,10 @@ describe('an agent out of usage', () => {
       const snapshot = yield* Effect.orDie(queries.thread(card?.threadId ?? ''))
       assert.strictEqual(snapshot.attention[0]?.stuck?.why, 'usage_limit')
       // It says the reset isn't known, and lists who could take over as they stood, signed out too: the window reads them as it asks.
-      assert.deepStrictEqual(snapshot.attention[0]?.stuck?.limit, {
+      // When it is tried again by itself is said too.
+      const { triesAt, ...limit } = snapshot.attention[0]?.stuck?.limit ?? {}
+      assert.closeTo(Date.parse(triesAt ?? '') - Date.now(), HOUR, 60_000)
+      assert.deepStrictEqual(limit, {
         accountId: yield* usual('claude-code'),
         resetsAt: null,
         choices: [

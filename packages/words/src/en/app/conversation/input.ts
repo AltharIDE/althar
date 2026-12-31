@@ -37,6 +37,13 @@ export const input = {
       settle: (agent: string, at: string) => `The fixes wait: ${agent} is out of usage until ${at}`,
       work: (agent: string, at: string) => `The work waits: ${agent} is out of usage until ${at}`,
     },
+    /** The same, where nothing said when its usage resets: when it is tried again. */
+    outNoReset: {
+      alone: (agent: string, at: string) => `${agent} is out of usage: trying again at ${at}`,
+      review: (agent: string, at: string) => `The review waits: ${agent} is out of usage, trying again at ${at}`,
+      settle: (agent: string, at: string) => `The fixes wait: ${agent} is out of usage, trying again at ${at}`,
+      work: (agent: string, at: string) => `The work waits: ${agent} is out of usage, trying again at ${at}`,
+    },
     /** What stops the agent on this computer, as the runtime says it. */
     cantStart: (why: string) => `Can't start: ${why}`,
     waitingForConnection: 'Waiting for the connection',

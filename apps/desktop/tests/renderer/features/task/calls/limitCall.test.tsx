@@ -86,6 +86,38 @@ describe('a step a usage limit stopped', () => {
     expect(screen.queryByRole('button', { name: /^Wait until/ })).toBeNull()
   })
 
+  it('says when it is tried again by itself, where the reset isn’t known', async () => {
+    showCall({
+      accountId: 'acc_claude',
+      resetsAt: null,
+      triesAt: BACK,
+      choices: [{ agentId: 'codex', accountId: 'acc_codex', model: null }],
+    })
+    expect(
+      await screen.findByText(`Claude Code (main) is out of usage, with no reset time given. It's tried again at ${clock(BACK)}.`),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Try .+ again$/ })).toBeTruthy()
+  })
+
+  it('marks a model whose provider ran out, though its account goes on with others', () => {
+    const status: ReadonlyArray<AgentStatus> = now.map((agent) =>
+      agent.id === 'codex'
+        ? {
+            ...agent,
+            accounts: [{ ...usual('acc_codex', 'signed_in'), quotasOut: [{ provider: 'one', models: ['one/a'], resetsAt: null }] }],
+          }
+        : agent,
+    )
+    const choices = ['one/a', 'two/b'].map((model) => ({ agentId: 'codex', accountId: 'acc_codex', model }))
+    const options = limitOptionsOf(
+      { accountId: null, resetsAt: null, choices },
+      status,
+      (_agent, model) => ({ id: model ?? '', name: model ?? '', short: model ?? '' }) as never,
+    )
+    expect(options.map((one) => one.busy === true)).toEqual([true, false])
+    expect(options[0]?.note).toContain('out, no reset time given')
+  })
+
   it('marks every account that is out, and says no other model is free now', async () => {
     const out: ReadonlyArray<AgentStatus> = now.map((agent) =>
       agent.id === 'claude-code'

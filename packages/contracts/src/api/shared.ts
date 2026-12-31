@@ -130,6 +130,17 @@ export type PresetParts = typeof PresetParts.Type
 export const SignIn = Schema.Literals(['signed_in', 'signed_out', 'unknown'])
 export type SignIn = typeof SignIn.Type
 
+/**
+ * A quota of an account that ran out: the provider within the agent it is, null for the account's own; the models it stops, by
+ * the agent's ids, null for every one; and when it resets, null where that isn't known.
+ */
+export const QuotaOut = Schema.Struct({
+  provider: Schema.NullOr(Schema.String),
+  models: Schema.NullOr(Schema.Array(Schema.String)),
+  resetsAt: Schema.NullOr(Schema.String),
+})
+export type QuotaOut = typeof QuotaOut.Type
+
 /** One sign-in of an agent, in a folder of its own (ADR-012): the agent's usual folder first. */
 export const AccountStatus = Schema.Struct({
   id: Schema.String,
@@ -138,8 +149,12 @@ export const AccountStatus = Schema.Struct({
   home: Schema.NullOr(Schema.String),
   signIn: SignIn,
   paidBy: Schema.Literals(['plan', 'key', 'unknown']),
-  /** Out of usage until then, where it is. */
+  /** Out of usage until then, where it is: every model it offers. */
   outUntil: Schema.NullOr(Schema.String),
+  /** When its usage resets isn't known: `outUntil` is then only when it is tried again. */
+  outResetUnknown: Schema.optional(Schema.Boolean),
+  /** Its quotas that ran out, each on its own: an agent that reaches several providers has one for each. None where none is. */
+  quotasOut: Schema.optional(Schema.Array(QuotaOut)),
   /** What made its folder, when Althar didn't. */
   adoptedFrom: Schema.NullOr(Schema.String),
   /** The selected GitHub sign-in host for the Copilot CLI account. */
@@ -1535,6 +1550,8 @@ export const HeldForLimit = Schema.Struct({
   accountId: Schema.optional(Schema.NullOr(Schema.String)),
   why: Schema.optional(Schema.Literals(['waits', 'nothing_free', 'asked'])),
   choices: Schema.optional(Schema.Array(LimitChoice)),
+  /** When its usage resets isn't known: `until` is when it is tried again. */
+  resetUnknown: Schema.optional(Schema.Boolean),
   /** Held before it ran out, as a new step on an agent nearly out: the share of its tightest limit left, 0 to 100. */
   left: Schema.optional(Schema.Number),
 })
@@ -2716,6 +2733,8 @@ export const LimitCall = Schema.Struct({
   accountId: Schema.NullOr(Schema.String),
   resetsAt: Schema.NullOr(Schema.String),
   choices: Schema.Array(LimitChoice),
+  /** When it is tried again by itself, where its reset isn't known and the step doesn't wait on the person alone. */
+  triesAt: Schema.optional(Schema.String),
   /** Asked before it ran out, as a new step on an agent nearly out: the share of its tightest limit left, 0 to 100. */
   left: Schema.optional(Schema.Number),
 })

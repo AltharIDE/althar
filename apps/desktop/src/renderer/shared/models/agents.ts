@@ -50,9 +50,9 @@ const heldWork = (step: string | null | undefined): 'alone' | 'review' | 'settle
  * Held before it ran out (`left`, a new step steered clear of an agent nearly
  * out), it says it waits for the agent, which isn't out yet.
  */
-export const waitsWords = (agent: string, at: string, step?: string | null, left?: number) => {
+export const waitsWords = (agent: string, at: string, step?: string | null, left?: number, resetUnknown = false) => {
   const said = words.app.conversation.agents
-  return (left !== undefined && left > 0 ? said.waitsFor : said.outOfUsage)[heldWork(step)](agent, at)
+  return (left !== undefined && left > 0 ? said.waitsFor : resetUnknown ? said.outNoReset : said.outOfUsage)[heldWork(step)](agent, at)
 }
 
 /**

@@ -915,13 +915,13 @@ const capacity = (over: { limits?: object; usage?: string; autoModels?: object; 
   })
   const limits = {
     route: () => Effect.succeed({ kind: 'direct' }),
-    out: () => Effect.succeed(Option.none()),
+    exhausted: () => Effect.succeed(Option.none()),
     nearlyOut: () => Effect.succeed(Option.none()),
     free: () => Effect.succeed(undefined),
     named: (agentId: string, model: string | null) => Effect.succeed({ agent: agentId === 'codex' ? 'Codex' : 'Claude', model }),
     rotates: () => Effect.succeed(false),
     room: () => Effect.succeed(Option.some(room(2))),
-    outAccount: () => Effect.succeed(Option.none()),
+    exhaustedAccount: () => Effect.succeed(Option.none()),
     pick: () => Effect.succeed({ id: 'a2' }),
     ...over.limits,
   }
@@ -946,7 +946,7 @@ describe('where usage runs low or out', () => {
       assert.isUndefined(yield* capacity({ usage: 'wait' }).insteadOf(run, planned()))
       assert.isUndefined(yield* capacity({ limits: { route: () => Effect.succeed({ kind: 'elsewhere' }) } }).insteadOf(run, planned()))
       assert.isUndefined(yield* capacity().insteadOf(run, planned()))
-      const nobody = capacity({ limits: { out: () => Effect.succeed(Option.some({ resetsAt: null })) } })
+      const nobody = capacity({ limits: { exhausted: () => Effect.succeed(Option.some({ resetsAt: null })) } })
       assert.isUndefined(yield* nobody.insteadOf(run, planned({ model: null })))
     }).pipe(Effect.provide(runtime())),
   )
@@ -957,7 +957,7 @@ describe('where usage runs low or out', () => {
       const run = runOf(created, project.projectId)
       const out = {
         limits: {
-          out: () => Effect.succeed(Option.some({ resetsAt: null })),
+          exhausted: () => Effect.succeed(Option.some({ resetsAt: null })),
           free: () => Effect.succeed({ agentId: 'claude-code', model: 'mid', accountId: 'b1', ownWork: true, otherModel: true }),
         },
       }
@@ -1056,7 +1056,7 @@ describe('where usage runs low or out', () => {
         created.threadId,
       )
       assert.isTrue(Option.isNone(unknown))
-      const out = yield* rotating({ outAccount: () => Effect.succeed(Option.some({})) }).roomierAccount(
+      const out = yield* rotating({ exhaustedAccount: () => Effect.succeed(Option.some({})) }).roomierAccount(
         run,
         'settle',
         session,

@@ -5,6 +5,7 @@ import { Effect } from 'effect'
 import { adapterNode, asNode, privateTemp, removeTemp } from '../processes/process'
 import type { AgentDefinition, LaunchSpec } from '../registry/registry'
 import type { SignInProxy } from './signInProxy'
+import { chatGptSubscription } from './subscription'
 
 /*
  * An agent's own sign-in, run by Althar rather than in a terminal (ADR-012:
@@ -66,7 +67,8 @@ export type SignInFlowEvent =
   /** A pasted code the agent turned down, in its words. */
   | { readonly kind: 'refused'; readonly message: string }
   /** Signed in, as `who` on `plan` where the agent says. */
-  | { readonly kind: 'done'; readonly who: string | null; readonly plan: string | null }
+  /** `subscription`: which one it is on, as a fingerprint (`subscription.ts`), where the sign-in itself said and its status doesn't. */
+  | { readonly kind: 'done'; readonly who: string | null; readonly plan: string | null; readonly subscription?: string }
   /** Why it stopped: `message` in one short line (`signInSaid`), `detail` in the agent's own words, for the log only. */
   | { readonly kind: 'failed'; readonly message: string; readonly detail?: string }
 
@@ -352,7 +354,13 @@ const codex = (
     // Signed in: the account says who as.
     send('account/read', {}, (result) => {
       const account = (result?.account ?? null) as Record<string, unknown> | null
-      end({ kind: 'done', who: typeof account?.email === 'string' ? account.email : null, plan: chatGptPlan(account?.planType) })
+      const subscription = chatGptSubscription(account)
+      end({
+        kind: 'done',
+        who: typeof account?.email === 'string' ? account.email : null,
+        plan: chatGptPlan(account?.planType),
+        ...(subscription === undefined ? {} : { subscription }),
+      })
     })
   }
   child.on('exit', () => end(failure(agent.name, 'Codex stopped signing in.')))

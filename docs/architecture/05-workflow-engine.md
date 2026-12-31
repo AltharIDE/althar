@@ -746,11 +746,22 @@ Existing projects keep their mode. The project's rules are checked again before
 a coordinator decision is committed, so a rule changed while it thinks wins,
 an allow rule kept meanwhile included.
 
-**Usage limits pause an account, not an agent.** A limit belongs to one of an
-agent's accounts ([ADR-012](../decisions/agents.md#accounts)),
-so it pauses every node running on that account at once: the lead, any steps,
-and their sub-agents. The agent's other accounts carry on. How Althar
+**Usage limits pause a quota, not an agent.** A limit belongs to one of an
+agent's accounts ([ADR-012](../decisions/agents.md#accounts)), or to one
+provider or some models within it
+([03](03-agent-runtime-and-auth.md#whose-quota-ran-out)), so it pauses every
+node running on that quota at once: the lead, any steps, and their
+sub-agents. The agent's other accounts and providers carry on. How Althar
 detects a limit is in [03](03-agent-runtime-and-auth.md), Usage limits.
+
+**A step known to have no usage isn't started to find that out.** Each step is
+looked at again as it is about to start, one that waited its turn included:
+where its quota ran out since it was planned, in any project, it moves, waits
+or asks by the project's rule at once, giving up its place among the agents at
+work. Out means refused, or with nothing left by the plan's reading. The
+models a team is gathered from leave those quotas' out, `list_models` says
+which are, and when each resets, and a lead, a reviewer or a helper an agent
+names on one is refused.
 
 **Before a limit is reached, new work steers by the plans' windows** as last
 read ([03](03-agent-runtime-and-auth.md), Usage limits). Work starts on the
@@ -772,7 +783,8 @@ room, so it plans with it.
 
 Under the default project rule, the paused work moves on, in this order:
 1. the same agent's next account that the project allows;
-2. the best free model on a plan, carrying its account and model together.
+2. the best free model on a plan, carrying its account and model together,
+   through another provider of the same agent too, where that has usage left.
 
 Free routes must be signed in, allowed, unblocked and have usage left. A
 subscription on the model's provider counts even when the account otherwise
@@ -796,13 +808,11 @@ agent, model and reason; a same-maker review fallback is said as such, not
 as an agent reviewing its own work. The replacement finishes the current
 step even if the original account resets meanwhile. At the next step the
 planned lead returns if it has room. Under the wait rule, or where nothing else was free to move it to, the
-work is held until the reset, and the thread says which it was. An account
-marked out is back before its reset when it shows it works: a reading of its
-plan taken after the limit with room in every window, or a turn that completed
-on it after (`Limits.outOf`, the one rule the model list, picking an account,
-the pickers and the cards go by); a step held for it goes on at once then, not
-at the reset, and the model list asks an out account's plan again before it
-leaves its models out. A held step
+work is held until the reset, and the thread says which it was. A quota that
+shows it works is back before its reset (03, the one rule the model list,
+picking an account, the pickers and the cards go by); a step held for it goes
+on at once then, not at the reset, and the model list asks an out account's
+plan again before it leaves its models out. A held step
 keeps who could take it over, so the task offers them while it waits, without
 asking: the person can move it to one (as answering the call below would; a
 lead's step waits its turn for a place among the agents at work, as work
@@ -813,7 +823,11 @@ an attention request names whose limit it is, when it resets, and each
 account that could take the work over, with the model it would run. The
 window marks which of them are free as it asks. The person moves the work to
 one, waits for the reset, or, where the reset isn't known, tries the agent
-again. Each task the limit paused asks once.
+again. Where no other account could take it, that call doesn't wait on the
+person alone: it says when the agent is tried again, and then, or as soon as
+its usage is seen to be back, the step goes on by itself. Under the ask rule
+with another to take it, the choice stays the person's, and nothing answers
+for them. Each task the limit paused asks once for each try.
 
 **Typed step results.** Each step type declares its output schema, for example:
 

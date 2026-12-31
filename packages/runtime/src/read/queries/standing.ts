@@ -1139,6 +1139,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       ...(typeof account === 'string' ? { accountId: account } : {}),
       ...(why === 'waits' || why === 'nothing_free' || why === 'asked' ? { why } : {}),
       ...(Array.isArray(choices) ? { choices: choices.flatMap(choiceOf) } : {}),
+      ...(field(output, 'resetUnknown') === true ? { resetUnknown: true } : {}),
       ...(typeof left === 'number' ? { left } : {}),
     }
   }

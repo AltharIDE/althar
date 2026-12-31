@@ -62,7 +62,7 @@ export const accountEntry = (account: AccountStatus, now: Date = new Date()): Ac
         : { kind: 'adopted', folder: shortFolder(account.home), from: account.adoptedFrom },
   state:
     account.outUntil !== null
-      ? { kind: 'out', back: clock(account.outUntil, now) }
+      ? { kind: 'out', back: account.outResetUnknown === true ? null : clock(account.outUntil, now) }
       : account.signIn === 'signed_out'
         ? { kind: 'signedOut' }
         : { kind: 'ready', ...(account.paidBy === 'unknown' ? {} : { paid: account.paidBy }) },

@@ -41,6 +41,16 @@ export const EveryState: Story = {
   },
 }
 
+/** Out of usage, and the agent gave no reset: it says so, never a time nobody gave. */
+export const NoResetGiven: Story = {
+  args: { accounts: ACCOUNTS.map((one) => (one.state.kind === 'out' ? { ...one, state: { kind: 'out', back: null } } : one)) },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('out, no reset time given')).toBeInTheDocument()
+    await expect(c.queryByText('until 14:00')).toBeNull()
+  },
+}
+
 /** An agent that reaches several providers, each with a sign-in of its own: each says how it is paid for, in place of the account's one word. */
 export const Providers: Story = {
   args: {

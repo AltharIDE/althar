@@ -32,6 +32,7 @@ import {
   stopsWork,
 } from '@althar/provider-adapters'
 import { Clock, Context, Duration, Effect, Layer, Semaphore } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { agentsOff } from '../models/preferences'
 
@@ -41,6 +42,7 @@ import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { NotFound } from '../../kit/errors/errors'
 import { Live } from '../../store/instance/live'
 import { timestamp } from '../../store/records/records'
+import { askedOf, keepRead } from './quotaBlocks'
 import { SignIns } from './signIns'
 import { type Stage, type Warned, warnedKey, warnedOf, warning } from './signInEnding'
 
@@ -165,6 +167,9 @@ const reset = (windows: ReadonlyArray<UsageWindow>, now: number) => windows.filt
 
 type Failure = SqlError.SqlError
 
+/** What this computer gives it: its configuration, and ids for what it keeps. */
+type Configured = RuntimeConfig | SecureRandom.SecureRandom
+
 export class PlanUsage extends Context.Service<
   PlanUsage,
   {
@@ -213,7 +218,7 @@ export class PlanUsage extends Context.Service<
     >
   }
 >()('@althar/runtime/PlanUsage') {
-  static readonly layer: Layer.Layer<PlanUsage, never, SqlClient.SqlClient | Agents | Accounts | SignIns | Live | RuntimeConfig> =
+  static readonly layer: Layer.Layer<PlanUsage, never, SqlClient.SqlClient | Agents | Accounts | SignIns | Live | Configured> =
     Layer.effect(
       PlanUsage,
       Effect.gen(function* () {
@@ -222,6 +227,7 @@ export class PlanUsage extends Context.Service<
         const accounts = yield* Accounts
         const signIns = yield* SignIns
         const live = yield* Live
+        const random = yield* SecureRandom.SecureRandom
         const scope = yield* Effect.scope
         const options = (yield* RuntimeConfig).usage ?? {}
         // The runtime's clock, for the readers outside any effect, which read the windows' resets by it.
@@ -355,6 +361,14 @@ export class PlanUsage extends Context.Service<
             ON CONFLICT (account_id, observed_at) DO UPDATE SET used_percent = excluded.used_percent, resets_at = excluded.resets_at`
           })
 
+        /** What the account's reading shows of its quotas, kept with them, so that it holds without the reading (quotaBlocks.ts). */
+        const keepQuotas = (accountId: string, agentId: string) =>
+          Effect.gen(function* () {
+            const definition = agents.list.find((each) => each.definition.id === agentId)?.definition
+            if (definition === undefined) return
+            yield* keepRead({ agentId, agentName: definition.name, accountId }, yield* askedOf(accountId, definition))
+          }).pipe(Effect.provideService(SecureRandom.SecureRandom, random), Effect.provideService(SqlClient.SqlClient, sql))
+
         const keepUsage = (accountId: string, next: Held) =>
           Effect.gen(function* () {
             held.set(accountId, next)
@@ -365,8 +379,12 @@ export class PlanUsage extends Context.Service<
             // A key has no windows, nor a plan nothing reads now (Copilot's, where its SDK's server can't answer; OpenCode Go
             // connected without the Console sign-in its usage is read through): one read before no longer steers work, nor
             // says it is on one (SignIns).
-            if (next.paidBy === 'key' || (next.noReading !== undefined && next.windows.length === 0))
+            if (next.paidBy === 'key' || (next.noReading !== undefined && next.windows.length === 0)) {
+              // The plan is still there, only unread: what its last reading showed used up is kept first, as one from before
+              // Althar kept that with the quotas is nowhere else. A key is another way to pay, which that says nothing of.
+              if (next.paidBy !== 'key') yield* keepQuotas(accountId, next.agentId)
               return yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
+            }
             if (next.source === null || next.observedAt === null || next.windows.length === 0) return
             yield* sql`
             INSERT INTO plan_usage_readings ${sql.insert({
@@ -379,6 +397,7 @@ export class PlanUsage extends Context.Service<
             })}
             ON CONFLICT (account_id) DO UPDATE SET agent_id = excluded.agent_id, source = excluded.source, plan = excluded.plan,
               windows = excluded.windows, observed_at = excluded.observed_at`
+            yield* keepQuotas(accountId, next.agentId)
           })
 
         /* Whether an account was last said to be out of usage (Limits): a session's error, or a reading. */

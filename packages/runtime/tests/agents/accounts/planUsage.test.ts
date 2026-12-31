@@ -1214,6 +1214,29 @@ describe('OpenCode Go, a plan with limits on an OpenCode account', () => {
     }).pipe(Effect.provide(withUsage({ readCredentials: goAndZen, readGoUsage: async () => answer })))
   })
 
+  it.effect('keeps what a reading from before an update had used up, where the first read after it finds none', () =>
+    Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const limits = yield* Limits
+      const sql = yield* SqlClient.SqlClient
+      const [account] = yield* (yield* Accounts).of('opencode')
+      const id = account!.id
+      const now = yield* Clock.currentTimeMillis
+      const observedAt = new Date(now - 60_000).toISOString()
+      const resetsAt = new Date(now + 3 * 24 * 60 * 60_000).toISOString()
+      const windows = JSON.stringify([{ kind: 'weekly', usedPercent: 100, resetsAt }])
+      // As an earlier Althar left it: the reading alone, and nothing of the quota beside it.
+      yield* sql`INSERT INTO plan_usage_readings ${sql.insert({ accountId: id, agentId: 'opencode', source: 'agent', plan: 'OpenCode Go', windows, observedAt })}`
+      assert.deepStrictEqual(yield* sql`SELECT 1 FROM account_statuses`, [])
+      yield* usage.now(true)
+      assert.deepStrictEqual(yield* sql`SELECT 1 FROM plan_usage_readings WHERE account_id = ${id}`, [])
+      const blocks = yield* limits.blocks(id)
+      assert.lengthOf(blocks, 1)
+      assert.deepInclude(blocks[0], { resetsAt, refused: false })
+      assert.isTrue(Option.isSome(yield* limits.exhaustedAccount(id)))
+    }).pipe(Effect.provide(withUsage({ readCredentials: goAndZen, readGoUsage: async () => ({ kind: 'none' }) }))),
+  )
+
   it.effect('says why where OpenCode couldn’t read Go’s usage', () =>
     Effect.gen(function* () {
       const view = openCode(yield* (yield* PlanUsage).now(true))

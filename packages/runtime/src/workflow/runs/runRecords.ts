@@ -249,6 +249,8 @@ export const Hold = Schema.Struct({
   model: Schema.optional(Schema.NullOr(Schema.String)),
   why: Schema.optional(Schema.Literals(['waits', 'nothing_free', 'asked'])),
   choices: Schema.optional(Schema.Array(LimitChoice)),
+  /** When its usage resets isn't known: `until` is when it is tried again. */
+  resetUnknown: Schema.optional(Schema.Literal(true)),
   /** Held before it ran out, a new step on an agent nearly out: the share of its tightest limit left. */
   left: Schema.optional(Schema.Number),
   /**

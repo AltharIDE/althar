@@ -9,7 +9,7 @@ interface AccountsText {
   key: string
   signedOut: string
   checking: string
-  out: (back: string) => string
+  out: (back: string | null) => string
   /** When its sign-in ends, at the latest: the date its agent gives. */
   ends: (at: string) => string
   signIn: string
@@ -53,7 +53,7 @@ const accounts: AccountsText = {
   key: 'per use',
   signedOut: 'Signed out',
   checking: 'Checking…',
-  out: (back) => `until ${back}`,
+  out: (back) => (back === null ? 'out, no reset time given' : `until ${back}`),
   ends: (at) => `sign-in ends by ${at}`,
   signIn: 'Sign in',
   signInAgain: 'Sign in again',

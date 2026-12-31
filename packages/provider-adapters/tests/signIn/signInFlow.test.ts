@@ -197,7 +197,7 @@ describe('signing in inside Althar', () => {
     expect(opened).toEqual(['https://auth.openai.com/oauth/authorize?x=1'])
     expect(said).toEqual([
       { kind: 'browser', link: 'https://auth.openai.com/oauth/authorize?x=1', paste: false },
-      { kind: 'done', who: 'dana@northwind.io', plan: 'ChatGPT Pro' },
+      { kind: 'done', who: 'dana@northwind.io', plan: 'ChatGPT Pro', subscription: expect.stringMatching(/^openai:[0-9a-f]{32}$/) },
     ])
   })
 

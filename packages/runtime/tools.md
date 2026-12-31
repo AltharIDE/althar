@@ -499,6 +499,10 @@ Adds a part to a task when it needs one, with why (a task is a conversation plus
             },
             "effort": {
               "type": "string"
+            },
+            "person_asked": {
+              "type": "boolean",
+              "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
             }
           },
           "required": [
@@ -611,6 +615,10 @@ Answers a task's stuck step as its card's buttons do. as_is is a review's "Accep
     "effort": {
       "type": "string",
       "description": "For hand_on: how hard it thinks, where the model offers it."
+    },
+    "person_asked": {
+      "type": "boolean",
+      "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
     }
   },
   "required": [
@@ -1753,6 +1761,10 @@ Changes who leads or reviews a task, as its Change the team dialog does, at any 
         "effort": {
           "type": "string",
           "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
+        },
+        "person_asked": {
+          "type": "boolean",
+          "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
         }
       },
       "required": [
@@ -1772,6 +1784,10 @@ Changes who leads or reviews a task, as its Change the team dialog does, at any 
             "effort": {
               "type": "string",
               "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
+            },
+            "person_asked": {
+              "type": "boolean",
+              "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
             }
           },
           "required": [
@@ -1836,6 +1852,10 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
             },
             "effort": {
               "type": "string"
+            },
+            "person_asked": {
+              "type": "boolean",
+              "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
             }
           },
           "required": [
@@ -3934,6 +3954,10 @@ Makes this quick task a real change, with a review and a pull request: call it o
             "effort": {
               "type": "string",
               "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
+            },
+            "person_asked": {
+              "type": "boolean",
+              "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
             }
           },
           "required": [
@@ -4135,6 +4159,10 @@ Offers a task a review, as a line of your thread the person answers with Add or 
         "effort": {
           "type": "string",
           "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
+        },
+        "person_asked": {
+          "type": "boolean",
+          "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
         }
       },
       "required": [
@@ -4954,6 +4982,10 @@ Proposes a drafted task's plan: the model that implements it (its lead), with wh
           "type": "string",
           "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
         },
+        "person_asked": {
+          "type": "boolean",
+          "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
+        },
         "reason": {
           "type": "string"
         }
@@ -4978,6 +5010,10 @@ Proposes a drafted task's plan: the model that implements it (its lead), with wh
             "effort": {
               "type": "string",
               "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
+            },
+            "person_asked": {
+              "type": "boolean",
+              "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
             }
           },
           "required": [
@@ -6465,6 +6501,10 @@ Plans a review of a pull request, when the person asks for one or pastes a pull 
           "type": "string",
           "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
         },
+        "person_asked": {
+          "type": "boolean",
+          "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
+        },
         "reason": {
           "type": "string"
         }
@@ -6948,6 +6988,10 @@ Makes something for the person to look at as an artifact: a mockup, design direc
           "type": "string",
           "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
         },
+        "person_asked": {
+          "type": "boolean",
+          "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
+        },
         "reason": {
           "type": "string"
         }
@@ -7038,6 +7082,10 @@ Starts a helper (a task is a conversation plus parts, ADR-087): another agent, o
       "type": "string",
       "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
     },
+    "person_asked": {
+      "type": "boolean",
+      "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
+    },
     "change": {
       "type": "string",
       "description": "One of the task’s changes, by name; its first without one."
@@ -7083,6 +7131,10 @@ Starts something small at once, without a plan: trying something out, checking h
         "effort": {
           "type": "string",
           "description": "How hard it thinks: one of the efforts list_models gives for its model. Left out, it starts at the person's default for the model, or else at the model's own."
+        },
+        "person_asked": {
+          "type": "boolean",
+          "description": "Only where the person named this model themselves, in the message you are answering: it is picked though it is out of usage."
         },
         "reason": {
           "type": "string"

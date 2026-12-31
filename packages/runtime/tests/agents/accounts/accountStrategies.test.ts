@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Instance } from '../../../src/store/instance/instance'
 import { Limits } from '../../../src/agents/accounts/limits'
+import { keepRanOut } from '../../../src/agents/accounts/quotaBlocks'
 import { AutoModels } from '../../../src/agents/models/modelMoves'
 import { Models } from '../../../src/agents/models/models'
 import { accountStrategyOf, Policies } from '../../../src/policy/policies'
@@ -181,3 +182,34 @@ it.live('starts a held task on another account before lowering its selected mode
     assert.lengthOf(moves, 0)
   }).pipe(Effect.provide(runtime())),
 )
+
+it.live('moves to a lighter model only where that one’s own quota isn’t out on the account it would run on', () => {
+  const scored = (id: string, index: number) => ({
+    id: `fake/${id}`,
+    benchmarks: { artificial_analysis: { intelligence_index: index, coding_index: index, agentic_index: index } },
+  })
+  const cache = join(mkdtempSync(join(tmpdir(), 'althar-lighter-')), 'models.json')
+  writeFileSync(cache, JSON.stringify({ data: [scored('large', 60), scored('medium', 50), scored('small', 40)] }))
+  const modelFacts = { url: 'https://openrouter.test/models', cache, fetch: async () => new Response('', { status: 503 }) }
+  const models = ['Large', 'Medium', 'Small'].map((name) => ({ id: name.toLowerCase(), name }))
+  return Effect.gen(function* () {
+    const { project, task: created } = yield* task('Move to a lighter model')
+    yield* until((yield* Models).catalog, (all) => all.every((agent) => !agent.probing))
+    const [account] = yield* (yield* Accounts).of('codex')
+    yield* reading(account!.id, 5)
+    const lighter = (workerId: string | null = null) =>
+      Effect.gen(function* () {
+        const auto = yield* AutoModels
+        const step = { taskId: created.taskId, projectId: project.projectId as ProjectId, threadId: created.threadId }
+        return (yield* auto.lighter({ ...step, agentId: 'codex', model: 'large', workerId }))?.model
+      })
+    assert.strictEqual(yield* lighter(), 'medium')
+    const out = { provider: null, pool: 'medium', workerId: null, resetsAt: isoAfter(3_600_000), refused: true }
+    yield* keepRanOut({ agentId: 'codex', agentName: 'Codex', accountId: account!.id, quota: out })
+    assert.strictEqual(yield* lighter(), 'small')
+    // A worker's own sign-in ran out of nothing.
+    assert.strictEqual(yield* lighter(`wrk_${'5'.repeat(32)}`), 'medium')
+    yield* keepRanOut({ agentId: 'codex', agentName: 'Codex', accountId: account!.id, quota: { ...out, pool: 'small' } })
+    assert.isUndefined(yield* lighter())
+  }).pipe(Effect.provide(runtime(':memory:', {}, { signedOut: ['claude-code', 'opencode'], modelFacts, each: { codex: { models } } })))
+})

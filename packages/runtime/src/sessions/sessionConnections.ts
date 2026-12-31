@@ -76,7 +76,7 @@ import { WorkerTaken } from '../store/plans/workerWait'
 import { workerSkillFiles } from '../agents/tools/workerSkills'
 import { type LeftOut, workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
-import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
+import { reviewerRefusal, workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
 
 /**
@@ -488,11 +488,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const reviewsWorkspace =
         thread.role !== 'reviewer' || taskOn === null || thread.merged !== undefined
           ? undefined
-          : runtimeConfig.workers?.openReviewer === undefined
-            ? 'This workspace can’t start a reviewer on a worker.'
-            : thread.leads?.length !== 1
-              ? 'A task of several repositories is reviewed on the workspace.'
-              : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
+          : reviewerRefusal(
+              runtimeConfig.workers,
+              { projectId: thread.projectId, workerId: taskOn, repositories: thread.leads?.length ?? 0 },
+              { agentId: definition.id, model: model ?? null },
+            )
       const selectedWorker =
         thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsWorkspace === undefined)
           ? taskOn
@@ -504,6 +504,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: `Reviewing on the workspace, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
           description: reviewsWorkspace,
         })
+      // Its worker's own sign-in is what it uses: a limit it reaches there, or a turn that works, is that worker's (quotaBlocks.ts).
+      if (selectedWorker !== null) yield* sql`UPDATE provider_sessions SET worker_id = ${selectedWorker} WHERE id = ${sessionId}`
       const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : workerStartWithin(thread)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)

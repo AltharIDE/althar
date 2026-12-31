@@ -403,7 +403,7 @@ describe('an agent the person turned off as a whole', () => {
       const [lead] = yield* stepsOf('off-agent')
       assert.notStrictEqual(lead?.agentId, 'opencode')
       // Handed on to it by name, the agent itself asked for, it is refused, with what can be used.
-      const refused = yield* Effect.flip(stepOf(projectId, { agent: 'opencode', model: 'large' }, undefined, true))
+      const refused = yield* Effect.flip(stepOf(projectId, { agent: 'opencode', model: 'large' }, undefined, { keepAgent: true }))
       assert.match(refused.message, /^The person turned Fake opencode off: no work goes to it\. The models you can give work to now/)
       // A preset's reviewer on it is never kept: the same model another way, or the next reviewer.
       const off = yield* agentsOff
@@ -418,7 +418,7 @@ describe('an agent the person turned off as a whole', () => {
       yield* models.setAgentOff({ agentId: 'opencode', off: false })
       yield* until(models.catalog, (all) => all.every((agent) => !agent.probing))
       assert.isTrue((yield* usableModels(projectId)).some((model) => model.routes.some((route) => route.agentId === 'opencode')))
-      assert.deepStrictEqual(yield* stepOf(projectId, { agent: 'opencode', model: 'large' }, undefined, true), {
+      assert.deepStrictEqual(yield* stepOf(projectId, { agent: 'opencode', model: 'large' }, undefined, { keepAgent: true }), {
         agentId: 'opencode',
         model: 'large',
       })

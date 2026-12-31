@@ -79,6 +79,8 @@ export class AutoModels extends Context.Service<
       readonly agentId: string
       /** The model the step planned, as the agent's id for it; null for the agent's own. */
       readonly model: string | null
+      /** The worker the step runs on, whose own quotas count, not this computer's. */
+      readonly workerId?: string | null
     }): Effect.Effect<{ readonly agentId: string; readonly model: string; readonly accountId?: string } | undefined, unknown>
   }
 >()('@althar/runtime/AutoModels') {
@@ -99,8 +101,10 @@ export class AutoModels extends Context.Service<
         readonly threadId: string
         readonly agentId: string
         readonly model: string | null
+        readonly workerId?: string | null
       }) =>
         Effect.gen(function* () {
+          const workerId = input.workerId ?? null
           // The model the person kept for this task is the one it stays on.
           const [kept] = yield* sql<{ model: string }>`
             SELECT model FROM task_model_keeps WHERE task_id = ${input.taskId} AND agent_id = ${input.agentId}`
@@ -114,10 +118,17 @@ export class AutoModels extends Context.Service<
           // A model's own window counts beside the plan's, by its id or its name (Limits.room does the naming).
           const named = `${current.id} ${modelName(entry.definition.name, current).name}`
           const previous = yield* limits
-            .pick({ agentId: input.agentId, projectId: input.projectId, threadId: input.threadId, model: named })
+            .pick({ agentId: input.agentId, projectId: input.projectId, threadId: input.threadId, model: named, workerId })
             .pipe(Effect.option)
           const account = yield* limits
-            .pick({ agentId: input.agentId, projectId: input.projectId, threadId: input.threadId, model: named, reserve: 100 - MOVE_AT })
+            .pick({
+              agentId: input.agentId,
+              projectId: input.projectId,
+              threadId: input.threadId,
+              model: named,
+              workerId,
+              reserve: 100 - MOVE_AT,
+            })
             .pipe(Effect.option)
           if (Option.isNone(account)) return undefined
           const selected = { agentId: input.agentId, model: input.model, accountId: account.value.id }
@@ -128,15 +139,16 @@ export class AutoModels extends Context.Service<
           const room = yield* limits.room(account.value.id, named)
           if (Option.isNone(room)) return switched
           if (room.value.leftPercent > 100 - MOVE_AT) return switched
-          const lighter = lighterOf(
-            { intelligence: facts.of(entry.definition, current)?.intelligence ?? null },
-            offered.models.map((model) => ({
-              id: model.id,
-              name: modelName(entry.definition.name, model).name,
-              intelligence: facts.of(entry.definition, model)?.intelligence ?? null,
-              blocked: !takesWork(offered, model.id),
-            })),
+          // A lighter model may have a quota of its own, its provider's or its pool's: out on this account, it is no way on.
+          const candidates = yield* Effect.forEach(offered.models, (model) =>
+            Effect.gen(function* () {
+              const name = modelName(entry.definition.name, model).name
+              const out = yield* limits.exhaustedAccount(account.value.id, { model: `${model.id} ${name}`, workerId })
+              const intelligence = facts.of(entry.definition, model)?.intelligence ?? null
+              return { id: model.id, name, intelligence, blocked: Option.isSome(out) || !takesWork(offered, model.id) }
+            }),
           )
+          const lighter = lighterOf({ intelligence: facts.of(entry.definition, current)?.intelligence ?? null }, candidates)
           if (lighter === undefined) return switched
           // The same model on another agent with room comes before a lighter one: the step
           // stays on its model here, and goes to that agent once this plan is nearly out, as Limits ranks the same model first.

@@ -10,6 +10,8 @@ import { until } from '@althar/testing/effect'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { AccountSignIns, type AccountSignInState, NoSignInHere } from '../../../src/agents/accounts/accountSignIns'
+import { Limits } from '../../../src/agents/accounts/limits'
+import { keepRanOut } from '../../../src/agents/accounts/quotaBlocks'
 import { type AgentEntry, Agents } from '../../../src/store/instance/config'
 import { Live } from '../../../src/store/instance/live'
 import * as Runtime from '../../../src/runtime'
@@ -128,6 +130,25 @@ describe('signing an account in inside Althar', () => {
       assert.deepStrictEqual(done, { state: 'done', who: 'dana@northwind.io', plan: 'ChatGPT Team' })
     }).pipe(Effect.provide(layer(true, opened)))
   })
+
+  it.live('lets go what the sign-in before ran out of, as this one may be on another subscription', () =>
+    Effect.gen(function* () {
+      const [usual] = yield* (yield* Accounts).of('codex')
+      if (usual === undefined) return assert.fail('Codex has its usual account')
+      const limits = yield* Limits
+      yield* keepRanOut({
+        agentId: 'codex',
+        agentName: 'Codex',
+        accountId: usual.id,
+        quota: { provider: null, pool: null, workerId: null, resetsAt: null, refused: true },
+      })
+      assert.isTrue(Option.isSome(yield* limits.exhaustedAccount(usual.id)))
+      const signIns = yield* AccountSignIns
+      const { flowId } = yield* signIns.start({ accountId: usual.id, way: 'browser' })
+      yield* until(signIns.get(flowId), (state) => state.state === 'done')
+      assert.isTrue(Option.isNone(yield* limits.exhaustedAccount(usual.id)))
+    }).pipe(Effect.provide(layer(true, []))),
+  )
 
   it.live('tells plan usage again once signed in, so a warning the old sign-in raised goes from the bar at once', () =>
     Effect.gen(function* () {

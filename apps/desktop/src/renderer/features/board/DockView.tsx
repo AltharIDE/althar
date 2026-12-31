@@ -228,7 +228,15 @@ export function DockView({
             : task.queued !== null
               ? { note: queuedWords(task.queued) }
               : task.waits !== null
-                ? { note: waitsWords(name(task.waits.agentId), clock(task.waits.until), task.step, task.waits.left) }
+                ? {
+                    note: waitsWords(
+                      name(task.waits.agentId),
+                      clock(task.waits.until),
+                      task.step,
+                      task.waits.left,
+                      task.waits.resetUnknown,
+                    ),
+                  }
                 : task.reconnects != null
                   ? { note: reconnectsWords(task.reconnects, clock) }
                   : task.summary === null

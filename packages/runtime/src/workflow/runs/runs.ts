@@ -1,5 +1,5 @@
 import type { PlaceTo, TaskPlaced } from '../../workspace/workers/taskPlaces'
-import { workerChoiceFor } from '../../workspace/workers/workerOpening'
+import { stepPlaceFor, workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { readGoal } from '../../sessions/threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
@@ -33,6 +33,8 @@ import { Issues } from '../../connections/issues/issues'
 import { RESTATE_START, type RoundItem, restateWords, toRestate } from '../../store/threads/lastMessage'
 import { LeftBehind } from '../tasks/leftBehind'
 import { Limits, type ModelChoice, noReportWords } from '../../agents/accounts/limits'
+import { sessionUse } from '../../agents/accounts/quotaBlocks'
+import { taskWorker } from '../../store/plans/workerExecution'
 import type { LiveEvent, TurnStopper } from '../../store/instance/live'
 import { type MoveConsent, type Moved, dropMove } from '../../workspace/worktrees/local'
 import { lastDone } from '../../store/threads/lastDone'
@@ -1744,6 +1746,7 @@ export class Runs extends Context.Service<
           return yield* limits.free({
             besides: [failed.agentId],
             ...(worker === undefined ? {} : { accepts: worker.accepts }),
+            workerId: yield* stepPlaceFor(workers, on.run, on.step),
             projectId: on.run.projectId,
             from: own ? planned : failed,
             ...(planned === undefined ? {} : { planned }),
@@ -2053,6 +2056,7 @@ export class Runs extends Context.Service<
             if (on !== undefined) yield* quietly(on.run, { id: on.attemptId, nodeId: on.nodeId, nodeKey: on.nodeKey, input: on.input })
             return
           }
+          if (event._tag === 'TurnEnded' && event.state === 'completed') yield* turnWorked
           if (event._tag === 'TurnEnded' && event.errorClass === 'usage_limit') {
             // Only the live session's turn speaks for the thread; one another agent took over from is history.
             const [turn] = yield* sql<{ sessionId: string | null; agentId: string; accountId: string | null }>`
@@ -2480,7 +2484,8 @@ export class Runs extends Context.Service<
           // Its agent turned off since counts as spent: the round starts afresh where its work goes now (`route`).
           const spent =
             Option.isSome(running) &&
-            (Option.isSome(yield* limits.outAccount(running.value.accountId)) || (yield* isAgentOff(running.value.agentId)))
+            (Option.isSome(yield* limits.outAccount(running.value.accountId, yield* sessionUse(running.value.sessionId))) ||
+              (yield* isAgentOff(running.value.agentId)))
           const elsewhere = (session: { readonly agentId: string; readonly accountId: string }) =>
             session.agentId !== step.agentId || (accountId !== undefined && session.accountId !== accountId)
           if (Option.isSome(running) && (spent || elsewhere(running.value))) yield* Effect.ignore(sessions.stop(threadId))
@@ -2705,7 +2710,14 @@ export class Runs extends Context.Service<
           // So does one on an agent the person turned off since: it hands over, through `route`, to where its work goes now.
           const spent =
             Option.isSome(live) &&
-            (Option.isSome(yield* limits.outAccount(live.value.accountId)) || (yield* isAgentOff(live.value.agentId)))
+            (Option.isSome(
+              yield* limits.outAccount(live.value.accountId, {
+                ...(yield* sessionUse(live.value.sessionId)),
+                // Handed to another model of the same agent, whose provider has a quota of its own, it can go on there.
+                ...(model == null || agentId !== live.value.agentId ? {} : { model }),
+              }),
+            ) ||
+              (yield* isAgentOff(live.value.agentId)))
           // Auto weighs a lead kept on its step's model too, not only one starting afresh: the plan's usage may cross over while it runs.
           const planModel = agentId === undefined && implement !== undefined ? (implement.model ?? null) : null
           const moved =
@@ -2802,7 +2814,10 @@ export class Runs extends Context.Service<
        */
       const standInForPlan = (run: RunRow, planned: PlanStep) =>
         Effect.gen(function* () {
-          const out = yield* limits.out(planned.agentId, run.projectId)
+          const out = yield* limits.exhausted(planned.agentId, run.projectId, {
+            model: planned.model ?? null,
+            workerId: yield* taskWorker(run.taskId),
+          })
           if (Option.isSome(out))
             return {
               agentId: planned.agentId,
@@ -3136,6 +3151,7 @@ export class Runs extends Context.Service<
         resumeLead,
         soonAgain,
         startAgain,
+        turnWorked,
       } = yield* makeRunRecovery({
         workers,
         admit,

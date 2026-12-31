@@ -101,7 +101,8 @@ describe('the coordinator out of usage', () => {
         assert.include(lines, 'Small on Fake claude-code ran out of usage. Your message waits until Small on Fake claude-code is back.')
         assert.lengthOf(yield* replies(threadId), 0)
 
-        // Out already, and nothing else free to start instead: the plan's lead starts all the same, and its step needs the person.
+        // Out already, and nothing else free to start instead: its step needs the person, without the plan's lead started only
+        // to find that out again.
         const task = yield* projects.createTask({
           envelope: yield* Runtime.envelope('task.create', {}),
           projectId,
@@ -126,7 +127,7 @@ describe('the coordinator out of usage', () => {
         )
         assert.deepInclude(JSON.parse(call?.payload ?? '{}'), { step: 'implement', why: 'usage_limit', agentId: 'claude-code' })
         const ran = yield* sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions WHERE thread_id = ${task.threadId}`
-        assert.deepStrictEqual(ran, [{ agentId: 'claude-code' }])
+        assert.isEmpty(ran)
       }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: {} } }, ['codex', 'opencode']))),
   )
 })
