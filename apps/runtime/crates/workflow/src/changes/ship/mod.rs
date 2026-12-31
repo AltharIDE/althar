@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::background::Queue;
 use althar_kit::errors::{ErrorCode, ShipRefusal};
-use althar_record::ledger::Cause;
+use althar_record::ledger::{Cause, pressed};
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
@@ -231,6 +231,7 @@ impl Inner {
             inner.listening.locks.with_lock(&task_id, shipping).await;
         };
         let listening = &self.listening;
+        let shipping = pressed::carried(shipping);
         (listening.background).finish("Ship.ship", &listening.scope, shipping);
         told.await.unwrap_or_else(|_| Err(cut_short()))
     }

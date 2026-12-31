@@ -1,285 +1,204 @@
-//! What waits on the person to go out, discarded: a review's draft (packages/runtime/src/workflow/reviews/reviews.ts), an
-//! issue's (coordinator/issueDrafts.ts) and a card of changes to issues (workflow/tasks/issueChanges.ts). Nothing is sent
-//! to any host: the row says it is discarded, and its card with it, in one transaction.
+//! What an agent drafted that goes outside only on the person's word: a review of someone else's pull request, an issue, and
+//! changes to issues (packages/runtime/src/workflow/reviews/reviews.ts, coordinator/issueDrafts.ts and workflow/tasks/
+//! issueChanges.ts). Each waits as a card: the person changes it, sends it or discards it, and only what waits on them can be;
+//! two presses never send it twice, as it is marked before anything is asked of its host or its tracker.
+//!
+//! What an agent wrote is cleaned as it goes out, without its credit or what looks like a credential; what the person typed
+//! themselves goes as they typed it ([`typed`]).
+//!
+//! A lead hears what became of its own draft in its next turn, which starts one, and once, however often it is told.
 //!
 //! What a launch left being sent is settled as the next starts ([`settle_left`]).
-//!
-//! A lead hears what became of its own draft in its next turn, which starts one: one that would hear is refused for now.
 
+mod changes;
+mod filing;
+mod issue;
 mod left;
+pub mod pace;
+mod review;
+mod typed;
 
-use althar_domain::{
-    AggregateType, IssueChangeState, IssueDraftState, ReviewDraftState, ThreadItemKind, Vocabulary,
-};
-use althar_kit::errors::{ChangesClosedState, DraftClosedState, ErrorCode, ReviewDraftClosedState};
-use althar_record::json::Json;
-use althar_record::states::issue_changes::move_issue_changes_from;
-use althar_record::states::issue_drafts::move_issue_draft_from;
-use althar_record::states::review_drafts::move_review_draft_from;
-use althar_record::states::{Move, MoveFrom};
-use althar_record::{Fact, Writing, fields, set};
-use althar_rt_store::cards::touch_card;
+use std::sync::Arc;
+
+use althar_connectors::errors::Reason;
+use althar_domain::AggregateType;
+use althar_kit::clock::SharedClock;
+use althar_record::json::{Json, sha256_hex};
+use althar_record::{Fact, Ledger, Writing};
+use althar_rt_place::agents::Agents;
+use althar_rt_place::code_hosts::credit::for_host;
+use althar_rt_place::connections::Connections;
+use althar_rt_place::going::Going;
 use althar_rt_store::items::{Content, update_item};
-use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, ReadError};
+use althar_rt_store::reads::rows;
+use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
-pub use left::settle_left;
+pub use self::left::settle_left;
+use self::pace::IssuePace;
+pub use self::review::{CommentEdit, ReviewEdit};
+use crate::changes::lead::{Lead, Told};
+use crate::failed::Failed;
+use crate::outward::Outside;
 
-/// A review's draft as it is read: gone where its project went.
-const REVIEW: &str = "SELECT project_id, thread_id, state, task_id FROM review_drafts
-          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
+pub use self::issue::IssueEdit;
 
-/// An issue's.
-const ISSUE: &str = "SELECT project_id, thread_id, state, NULL FROM issue_drafts
-          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
-
-/// What waits on the person, as it stands.
-struct Waiting<S> {
-    project_id: String,
-    thread_id: String,
-    state: S,
-    /// The task whose card reads it, or who proposed it: what each kind says beside its state.
-    beside: Option<String>,
+/// What drafts go outside with.
+pub struct Parts {
+    pub ledger: Ledger,
+    pub instance: Instance,
+    pub connections: Connections,
+    pub clock: SharedClock,
+    /// The agents Althar runs, whose credit nothing sent has.
+    pub agents: Agents,
+    pub going: Arc<dyn Going>,
+    pub lead: Arc<dyn Lead>,
+    /// This launch, for what is done outside Althar.
+    pub launch_id: String,
 }
 
-/// Reads what waits by its id: gone where it isn't there, or its project went.
-fn load<S: Vocabulary>(
-    writing: &Writing<'_>,
-    kind: &'static str,
-    sql: &'static str,
-    id: &str,
-) -> Result<Waiting<S>, ActError> {
-    writing.read(|connection| {
-        let found: Option<(String, String, String, Option<String>)> =
-            first(connection, sql, [id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-            })?;
-        let (project_id, thread_id, word, beside) =
-            found.ok_or_else(|| ActError::not_found(kind, id))?;
-        let unread = || ReadError::unreadable(kind, format!("in state {word}"));
-        let state = S::from_word(&word).ok_or_else(unread)?;
-        Ok(Waiting {
-            project_id,
-            thread_id,
-            state,
-            beside,
-        })
-    })
+/// What waits on the person before it goes outside. Cloning it shares it.
+#[derive(Clone)]
+pub struct Drafts(Arc<Inner>);
+
+struct Inner {
+    ledger: Ledger,
+    reads: Reads,
+    instance: Instance,
+    connections: Connections,
+    clock: SharedClock,
+    agents: Agents,
+    going: Arc<dyn Going>,
+    lead: Arc<dyn Lead>,
+    outside: Outside,
+    /// One filing at a time on a tracker's account.
+    pace: IssuePace,
 }
 
-/// How it stands now, as its card says it: its state, and what went wrong.
-struct Stands<'a> {
-    state: &'a str,
-    error: Option<&'a str>,
+/// What a lead is told of: the fact's own id of a draft of its, and which revision of it says so.
+struct Of<'a> {
+    /// What the message is of, as its command says it: `issueDraft`, `issueChanges`.
+    about: &'static str,
+    id: &'a str,
+    revision: i64,
+    thread_id: &'a str,
 }
 
-const DISCARDED: Stands<'static> = Stands {
-    state: "discarded",
-    error: None,
-};
-
-impl<S> Waiting<S> {
-    /// Records what became of it, and shows it on its card: what else the card says of it stays as it was, as nothing else
-    /// of it changed.
-    fn became(
-        &self,
-        writing: &Writing<'_>,
-        actor_id: &str,
-        (aggregate_type, card, kind): (AggregateType, ThreadItemKind, &'static str),
-        (id, revision): (&str, i64),
-        Stands { state, error }: Stands<'_>,
-        also: impl Fn(&mut Content),
-    ) -> Result<(), ActError> {
-        writing.record(&Fact {
-            project_id: Some(&self.project_id),
-            aggregate_type,
-            aggregate_id: id,
-            revision,
-            kind,
-            payload: match error {
-                Some(error) => fields! { "error" => error },
-                None => Json::Fields(Vec::new()),
-            },
-            actor_id,
-            command_id: None,
-        })?;
-        let items: Vec<(String, String)> = writing.read(|connection| {
-            rows(
-                connection,
-                "SELECT id, content FROM thread_items WHERE thread_id = ?1 AND kind = ?2 AND subject_id = ?3",
-                [self.thread_id.as_str(), card.as_str(), id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(ActError::from)
-        })?;
-        for (item_id, kept) in items {
-            let Some(mut content) = Content::read(card, &kept) else {
-                continue;
-            };
-            content.set("state", state);
-            content.set("error", error.map_or(Json::Null, Json::from));
-            also(&mut content);
-            update_item(writing, &self.project_id, &item_id, &content)?;
-        }
-        Ok(())
-    }
-
-    /// Whether its thread is an open task's lead's, who would be told.
-    fn told(&self, writing: &Writing<'_>) -> Result<bool, ActError> {
-        let sql = "SELECT 1 FROM threads t JOIN tasks k ON k.id = t.task_id
-        WHERE t.id = ?1 AND t.kind = 'task' AND k.state = 'open'";
-        writing.read(|connection| {
-            let found = first(connection, sql, [&self.thread_id], |_| Ok(()))?;
-            Ok(found.is_some())
-        })
-    }
-}
-
-/// Discards a review's draft: nothing is posted, and the task's card is read again, as its findings and verdict are read
-/// from the draft.
-pub fn discard_review(
-    writing: &Writing<'_>,
-    actor_id: &str,
-    draft_id: &str,
-) -> Result<(), ActError> {
-    use ReviewDraftState as State;
-    let row: Waiting<State> = load(writing, "review draft", REVIEW, draft_id)?;
-    if !matches!(row.state, State::Pending | State::Failed | State::Uncertain) {
-        let state = match row.state {
-            State::Posted => Some(ReviewDraftClosedState::Posted),
-            State::Discarded => Some(ReviewDraftClosedState::Discarded),
-            State::Posting => Some(ReviewDraftClosedState::Posting),
-            _ => None,
+impl Drafts {
+    pub fn new(parts: Parts) -> Self {
+        let outside = Outside {
+            ledger: parts.ledger.clone(),
+            launch_id: parts.launch_id,
+            system_id: parts.instance.system_id.clone(),
         };
-        return Err(ErrorCode::ReviewDraftClosed { state }.into());
+        Self(Arc::new(Inner {
+            reads: Reads::new(parts.ledger.store().clone()),
+            pace: IssuePace::new(parts.clock.clone(), pace::PACE),
+            ledger: parts.ledger,
+            instance: parts.instance,
+            connections: parts.connections,
+            clock: parts.clock,
+            agents: parts.agents,
+            going: parts.going,
+            lead: parts.lead,
+            outside,
+        }))
     }
-    let at = writing.timestamp()?;
-    let edge = Move {
-        to: State::Discarded,
-        set: set!("review_drafts"; "error" => None::<String>, "decided_at" => at.clone(), "updated_at" => at),
-        by: "Reviews.review_draft.discarded",
-    };
-    let from = &[row.state];
-    let Some(revision) = move_review_draft_from(writing, draft_id, MoveFrom { from, edge })? else {
-        return Ok(());
-    };
-    let kind = (
-        AggregateType::ReviewDraft,
-        ThreadItemKind::ReviewDraft,
-        "review_draft.discarded",
-    );
-    row.became(
-        writing,
-        actor_id,
-        kind,
-        (draft_id, revision),
-        DISCARDED,
-        |card| {
-            card.set("revision", revision);
-        },
-    )?;
-    touch_card(writing, row.beside.as_deref().unwrap_or_default())
 }
 
-/// Discards an issue's draft: nothing is filed.
-pub fn discard_issue(
+impl Inner {
+    /// What an agent wrote, as it goes outside: without its credit or what looks like a credential.
+    fn cleaned(&self, text: &str) -> String {
+        for_host(text, &self.agent_names())
+    }
+
+    fn agent_names(&self) -> Vec<String> {
+        let agents = self.agents.all().into_iter();
+        agents.map(|agent| agent.entry().name.clone()).collect()
+    }
+
+    /// Tells a task's lead what became of a draft of its, quietly: in its thread, as input Althar writes, by a command made of
+    /// what it tells, so told again it is that message still. Nothing for the coordinator's, which it hears as news, nor for a
+    /// task that is over. A lead that isn't running is told all the same: it reads it as it is resumed. What it was told of
+    /// stands, whether or not it could be.
+    async fn tell_lead(&self, of: Of<'_>, words: String) {
+        let told = async {
+            let thread = of.thread_id.to_owned();
+            let leads = move |connection: &_| {
+                let sql = "SELECT t.id FROM threads t JOIN tasks k ON k.id = t.task_id
+                    WHERE t.id = ?1 AND t.kind = 'task' AND k.state = 'open'";
+                let found = rows(connection, sql, [&thread], |row| row.get::<_, String>(0))?;
+                Ok::<_, ReadError>(!found.is_empty())
+            };
+            if !self.reads.run(Lane::Interactive, leads).await? {
+                return Ok(());
+            }
+            let key = format!("told {}\0{}\0{}\0{words}", of.about, of.id, of.revision);
+            let told = Told {
+                command_id: format!("cmd_{}", &sha256_hex(&key)[..32]),
+                actor_id: None,
+                thread_id: of.thread_id.to_owned(),
+                about: (of.about, of.id.to_owned()),
+                body: words,
+                note: false,
+            };
+            self.lead.tell(told).await.map(drop)
+        };
+        if let Err(error) = told.await {
+            let error: Failed = error;
+            tracing::warn!(%error, what = of.about, "Could not tell a lead what became of its draft");
+        }
+    }
+}
+
+/// Whether a failure leaves what was sent perhaps there: its host or tracker didn't answer in time or at all, or answered with
+/// what Althar couldn't read, after it may have taken it. A refusal it answered with takes nothing; nor does a connection that
+/// is gone. Anything else is taken to be uncertain, never confidently unsent.
+fn is_uncertain(error: &Failed) -> bool {
+    match error {
+        Failed::Host(failed) => {
+            matches!(failed.reason, Reason::Unreachable | Reason::InvalidResponse)
+        }
+        Failed::Act(ActError::Read(ReadError::NotFound { .. })) => false,
+        _ => true,
+    }
+}
+
+/// Records what became of a draft: `kind` names it, `id` and `revision` which draft.
+fn record(
     writing: &Writing<'_>,
-    actor_id: &str,
-    draft_id: &str,
+    (project_id, actor_id): (&str, &str),
+    (aggregate_type, id, revision): (AggregateType, &str, i64),
+    kind: &'static str,
+    payload: Json,
 ) -> Result<(), ActError> {
-    use IssueDraftState as State;
-    let row: Waiting<State> = load(writing, "issue draft", ISSUE, draft_id)?;
-    let state = match row.state {
-        State::Filed => Some(DraftClosedState::Filed),
-        State::Discarded => Some(DraftClosedState::Discarded),
-        State::Filing => Some(DraftClosedState::Filing),
-        _ => None,
-    };
-    if state.is_some() {
-        return Err(ErrorCode::DraftClosed { state }.into());
-    }
-    let at = writing.timestamp()?;
-    let edge = Move {
-        to: State::Discarded,
-        set: set!("issue_drafts"; "error" => None::<String>, "waiting_until" => None::<String>, "decided_at" => at.clone(), "updated_at" => at),
-        by: "IssueDrafts.issue_draft.discarded",
-    };
-    let from = &[row.state];
-    let Some(revision) = move_issue_draft_from(writing, draft_id, MoveFrom { from, edge })? else {
-        return Ok(());
-    };
-    let kind = (
-        AggregateType::IssueDraft,
-        ThreadItemKind::IssueDraft,
-        "issue_draft.discarded",
-    );
-    row.became(
-        writing,
-        actor_id,
+    writing.record(&Fact {
+        project_id: Some(project_id),
+        aggregate_type,
+        aggregate_id: id,
+        revision,
         kind,
-        (draft_id, revision),
-        DISCARDED,
-        |card| {
-            card.set("waitingUntil", Json::Null);
-            card.set("revision", revision);
-        },
-    )?;
-    if row.told(writing)? {
-        return Err(ActError::owed(
-            "telling a lead its issue draft was discarded",
-        ));
-    }
+        payload,
+        actor_id,
+        command_id: None,
+    })?;
     Ok(())
 }
 
-/// Discards a card of changes to issues: nothing changes on any tracker.
-pub fn discard_changes(
+/// Shows a draft as it now stands on its card, in the thread it was drafted in.
+fn show(
     writing: &Writing<'_>,
-    actor_id: &str,
-    changes_id: &str,
+    (project_id, thread_id): (&str, &str),
+    card: &Content,
 ) -> Result<(), ActError> {
-    use IssueChangeState as State;
-    let row: Waiting<State> = load(
-        writing,
-        "issue changes",
-        "SELECT project_id, thread_id, state, proposed_by FROM issue_changes
-          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)",
-        changes_id,
-    )?;
-    let at = writing.timestamp()?;
-    let edge = Move {
-        to: State::Discarded,
-        set: set!("issue_changes"; "error" => None::<String>, "decided_at" => at.clone(), "updated_at" => at),
-        by: "IssueChanges.issue_change.discarded",
-    };
-    let from = &[State::Pending, State::Failed];
-    let moved = move_issue_changes_from(writing, changes_id, MoveFrom { from, edge })?;
-    let Some(revision) = moved else {
-        let state = match row.state {
-            State::Applied => Some(ChangesClosedState::Applied),
-            State::Discarded => Some(ChangesClosedState::Discarded),
-            State::Applying => Some(ChangesClosedState::Applying),
-            _ => None,
-        };
-        return Err(ErrorCode::ChangesClosed { state }.into());
-    };
-    let kind = (
-        AggregateType::IssueChange,
-        ThreadItemKind::IssueChanges,
-        "issue_change.discarded",
-    );
-    row.became(
-        writing,
-        actor_id,
-        kind,
-        (changes_id, revision),
-        DISCARDED,
-        |_| {},
-    )?;
-    if row.beside.as_deref() == Some("lead") && row.told(writing)? {
-        return Err(ActError::owed(
-            "telling a lead its changes to an issue were discarded",
-        ));
+    let id = card.subject().unwrap_or_default();
+    let items: Vec<String> = writing.read(|connection| {
+        let sql =
+            "SELECT id FROM thread_items WHERE thread_id = ?1 AND kind = ?2 AND subject_id = ?3";
+        let of = [thread_id, card.kind().as_str(), id];
+        rows(connection, sql, of, |row| row.get(0)).map_err(ActError::from)
+    })?;
+    for item in items {
+        update_item(writing, project_id, &item, card)?;
     }
     Ok(())
 }

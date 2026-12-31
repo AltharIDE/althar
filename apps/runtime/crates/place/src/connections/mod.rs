@@ -170,7 +170,7 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The host an address names; empty for what is no address.
-fn hostname_of(url: &str) -> String {
+pub fn hostname_of(url: &str) -> String {
     let url = url::Url::parse(url).ok();
     let host = url.as_ref().and_then(|url| url.host_str());
     host.unwrap_or_default().to_lowercase()

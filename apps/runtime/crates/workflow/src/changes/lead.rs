@@ -32,8 +32,9 @@ pub struct Told {
     /// Whose press it follows; none where Althar tells of its own accord.
     pub actor_id: Option<String>,
     pub thread_id: String,
-    /// What it was heard on: a pull request, by its link, or a change of the task's, by its folder.
-    pub link_id: String,
+    /// What it tells of, and as what its command says it: `heard`, on a pull request, by its link, or on a change of the
+    /// task's, by its folder; or a draft of the lead's own.
+    pub about: (&'static str, String),
     pub body: String,
     /// It needs nothing of the lead now: it starts no turn, and is read with its next.
     pub note: bool,
@@ -287,7 +288,7 @@ impl ToLead<'_> {
             command_id: self.told_by(&body, note),
             actor_id: None,
             thread_id: thread_id.clone(),
-            link_id: self.link.id.clone(),
+            about: ("heard", self.link.id.clone()),
             body,
             note,
         };

@@ -1313,8 +1313,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               payload: { stopReason: ended?.stopReason, errorClass, stoppedBy: turnEnd.stoppedBy },
               actorId: instance.systemId,
             })
-            // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
-            running.owed = yield* followUps.owe(thread.projectId, turnEnd)
+            // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next. Where
+            // its agent went, that follows from its session's end, which comes next and says how: asked of both, it is done twice.
+            if (errorClass !== 'agent_exited') running.owed = yield* followUps.owe(thread.projectId, turnEnd)
             if (activeGoal !== null && !prevented) {
               const endedEarly =
                 state === 'interrupted' && !running.stopping && running.handover === 'none' && !(yield* inputWaiting(thread.threadId))
