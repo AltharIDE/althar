@@ -493,7 +493,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       running.leadHeld = true
       // A move held for while it got here (an idle compaction's look waits) takes it: nothing is delivered under it.
       if (movingNow(running)) return false
-      if (!autoCompact) yield* inputBatches.ready(thread.threadId)
+      if (!autoCompact) {
+        // A stop ends the wait: a message may be long in coming, as while its attachments are made ready.
+        yield* Effect.raceFirst(inputBatches.ready(thread.threadId), Deferred.await(running.stopRecorded))
+        if (running.stopping) return false
+      }
       // From here to its prompt going out is the turn getting ready, which its timings keep (times.ts).
       const readying = yield* Clock.currentTimeMillis
       // A lead changed meanwhile takes up what is said to it now, between turns: another agent takes over with it. A session's
