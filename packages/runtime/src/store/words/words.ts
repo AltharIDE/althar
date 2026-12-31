@@ -631,14 +631,15 @@ export const expected = new Set([
  * nothing changed where that is certain, as for a refusal the person can put right or one a call made in the window's own
  * words (`ApiError`); only the refusal's words where a call's outcome isn't confirmed (api/clients/apiCommands.ts), or where a
  * move off a worker may have stopped what ran there before it was refused (workspace/workers/taskPlaces.ts). None for
- * a failure of Althar's own, which goes on as it came.
+ * a failure of Althar's own, which goes on as it came. `begun`: something before it on the task was done already, and stays.
  */
-export const toolRefusalWords = (error: unknown, slug: string): string | undefined => {
+export const toolRefusalWords = (error: unknown, slug: string, begun = false): string | undefined => {
   const said = words(error, (agentId) => agentId)
   if (tagOf(error) === 'ApiError' && ['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))) return said.message
   // A move whose worker couldn't bring its work back may have stopped what ran there first: its own words say where it stays.
   const code =
     typeof error === 'object' && error !== null && 'code' in error ? (error.code as { _tag?: unknown; why?: unknown }) : undefined
   if (code?._tag === 'PlacementRefused' && code.why === 'close_failed') return said.message
-  return expected.has(said.reason) || tagOf(error) === 'ApiError' ? `Nothing changed for ${slug}: ${said.message}` : undefined
+  if (!expected.has(said.reason) && tagOf(error) !== 'ApiError') return undefined
+  return `${begun ? 'Only part of that was done' : 'Nothing changed'} for ${slug}: ${said.message}`
 }

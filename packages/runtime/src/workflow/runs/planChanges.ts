@@ -34,7 +34,7 @@ import {
 import type { Runs } from './runs'
 import type { Sessions } from '../../sessions/sessions'
 import { reviewsBeforeShip, routeOfShip, shipStopOf } from './shipRoute'
-import { teamLeadOf } from '../../sessions/teamLead'
+import { teamLeadsOf } from '../../sessions/teamLead'
 import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
 
@@ -383,15 +383,15 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       const before = yield* decode(plan.parameters)
       const plannedLead = before.steps.find((step) => step.key === 'implement')
       if (plannedLead === undefined) return yield* new TaskRefused({ taskId: input.taskId, why: 'no_lead' })
-      const lead =
+      const { next: lead, untold } =
         plan.state === 'accepted'
-          ? yield* teamLeadOf(
+          ? yield* teamLeadsOf(
               task.threadId,
               plannedLead,
               before.leadChanged ?? plan.proposedAt,
               Option.getOrUndefined(yield* sessions.running(task.threadId)),
             )
-          : plannedLead
+          : { next: plannedLead, untold: false }
       const review = before.steps.find((step) => step.key === 'review')
       const wantedLead = input.steps.find((step) => step.key === 'implement')
       const wantedReview = input.steps.find((step) => step.key === 'review')
@@ -423,6 +423,19 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
           (reviews &&
             review !== undefined &&
             (!alike(review, wantedReview) || (before.reviewAfterMerge === true && wantedReview.skipped !== true))))
+      /** The lead takes over from its next turn, never in the one it is in. */
+      const leadsNext = (step: PlanStep) =>
+        Effect.map(
+          sessions.changeLead({
+            threadId: task.threadId,
+            agentId: step.agentId,
+            ...(step.model === null ? {} : { model: step.model }),
+            ...(step.effort == null ? {} : { effort: step.effort }),
+          }),
+          (when) => (when === 'later' ? ('next_turn' as const) : ('now' as const)),
+        )
+      // The plan has this lead already, and its session was never told, as a change that failed part of the way left it.
+      if (!leadChanges && wantedLead !== undefined && untold) yield* leadsNext(lead)
       if (!leadChanges && !reviewChanges) return {} as TeamChanged
       // Without the person's word (a socket's), refused before anything changes where its review comes off as only their word takes it.
       if (input.word === false && reviewChanges && !reviews && reviewOffTakesWord({ state: plan.state, parameters: before }, true))
@@ -530,23 +543,18 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
         }),
       )
       // No review in the team dialog also ends the review already under way, through the same command as its stuck card.
-      if (reviewChanges && !reviews && reviewWhen !== 'next_ship')
-        yield* skipReview({
-          taskId: input.taskId,
-          envelope: yield* envelope('task.skip_review', { taskId: input.taskId }, undefined, input.actorId),
-        })
-      // The lead it has now takes over from its next turn, never in the one it is in.
-      const leadWhen =
-        leadChanges && wantedLead !== undefined
-          ? (yield* sessions.changeLead({
-              threadId: task.threadId,
-              agentId: wantedLead.agentId,
-              ...(wantedLead.model === null ? {} : { model: wantedLead.model }),
-              ...(wantedLead.effort == null ? {} : { effort: wantedLead.effort }),
-            })) === 'later'
-            ? ('next_turn' as const)
-            : ('now' as const)
-          : ('now' as const)
+      const skipped =
+        reviewChanges && !reviews && reviewWhen !== 'next_ship'
+          ? yield* Effect.exit(
+              skipReview({
+                taskId: input.taskId,
+                envelope: yield* envelope('task.skip_review', { taskId: input.taskId }, undefined, input.actorId),
+              }),
+            )
+          : undefined
+      // The lead it has now takes over whatever became of that: its plan names it already.
+      const leadWhen = leadChanges && wantedLead !== undefined ? yield* leadsNext(wantedLead) : ('now' as const)
+      if (skipped !== undefined) yield* skipped
       yield* touchCard(input.taskId)
       // A review added where its run is over, or at its ending, has no round to come in it: where its work is up in an open
       // pull request, it reads the head now; where it isn't, Ship reviews it before sending it up.
@@ -588,27 +596,34 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
               WHERE n.execution_id = ${current.executionId} AND n.node_key = 'review' AND a.state IN ('admitted', 'running', 'waiting_attention', 'held') LIMIT 1`
         if (active === undefined) return
       }
-      const skipped = {
-        ...parameters,
-        steps: parameters.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step)),
-        ...(parameters.ships === undefined
-          ? {}
-          : {
-              ships: {
-                ...parameters.ships,
-                heads: yield* shipHeads(
-                  current.taskId,
-                  parameters.ships.heads === undefined ? parameters.ships.only : Object.keys(parameters.ships.heads),
-                ),
-                snapshots: undefined,
-                // Its route goes on without the review, as its card says.
-                ...(parameters.ships.route === undefined ? {} : { route: { ...parameters.ships.route, review: false } }),
-              },
-            }),
-      }
+      // A Ship goes on with what its branches hold now, read before its plan is written, which another press may change meanwhile.
+      const heads =
+        parameters.ships === undefined
+          ? undefined
+          : yield* shipHeads(
+              current.taskId,
+              parameters.ships.heads === undefined ? parameters.ships.only : Object.keys(parameters.ships.heads),
+            )
       const stopped = yield* sql.withTransaction(
         Effect.gen(function* () {
           if (!(yield* going(current))) return undefined
+          const [stored] = yield* sql<{ parameters: string }>`SELECT parameters FROM runs WHERE id = ${current.runId}`
+          const now = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(stored?.parameters ?? current.parameters)
+          const skipped = {
+            ...now,
+            steps: now.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step)),
+            ...(now.ships === undefined
+              ? {}
+              : {
+                  ships: {
+                    ...now.ships,
+                    ...(heads === undefined ? {} : { heads }),
+                    snapshots: undefined,
+                    // Its route goes on without the review, as its card says.
+                    ...(now.ships.route === undefined ? {} : { route: { ...now.ships.route, review: false } }),
+                  },
+                }),
+          }
           const revision = yield* change('runs', current.runId, { parameters: JSON.stringify(skipped) })
           yield* fact({
             projectId: current.projectId,
