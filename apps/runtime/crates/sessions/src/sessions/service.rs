@@ -6,6 +6,7 @@ use std::time::Duration;
 use althar_kit::background::{Exit, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope};
+use althar_rt_place::policy::questions::Questions;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::{ActError, Lane};
 use futures_util::future::{join, join_all};
@@ -136,6 +137,11 @@ impl Sessions {
     /// The session running on a thread.
     pub fn on(&self, thread_id: &str) -> Option<Arc<Running>> {
         self.0.on(thread_id)
+    }
+
+    /// What agents ask the person.
+    pub fn questions(&self) -> &Questions {
+        &self.0.questions
     }
 
     /// Accepts a message, once: its place in its thread's line. By work of its own, so a caller that gives up never leaves one

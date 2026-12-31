@@ -28,7 +28,7 @@ const BEGINS_WITHIN: Duration = Duration::from_secs(30);
 const LOOKED: Duration = Duration::from_millis(100);
 
 /// Whether the person's own words wait in the thread to be delivered: then a turn there is theirs.
-fn person_said(connection: &Connection, thread_id: &str) -> Result<bool, ReadError> {
+pub(crate) fn person_said(connection: &Connection, thread_id: &str) -> Result<bool, ReadError> {
     let said = "SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
             WHERE i.thread_id = ?1 AND i.state = 'queued' AND a.kind = 'person' LIMIT 1";
     Ok(first(connection, said, [thread_id], |_| Ok(()))?.is_some())

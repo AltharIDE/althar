@@ -20,7 +20,9 @@ use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
+use super::after_stop::{RESUME, lead_kept};
 use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
+use super::carrying::not_carried;
 use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
 use super::resuming::{Failing, Resuming};
@@ -479,6 +481,10 @@ impl Inner {
             let carried = self.carries_on_answered(&step.run, &step.attempt.id, waited);
             return carried.await;
         }
+        if step.waiting.how() == RESUME {
+            drop(turn);
+            return self.leads_again_placed(&step).await;
+        }
         // Where its worktree is made or set up may take a while, and it is no other's: nobody waits for that.
         let turn = step.run.is_local().then_some(turn);
         let picked = picked_in(&step.waiting.place);
@@ -492,7 +498,7 @@ impl Inner {
 
 /// Whether a step that starts so is started here yet.
 fn can_start(how: &str) -> bool {
-    matches!(how, "start" | "answered" | "handed" | "reset")
+    matches!(how, "start" | "answered" | "handed" | "reset" | RESUME)
 }
 
 impl Inner {
@@ -510,6 +516,26 @@ impl Inner {
         };
         let failing = place.get("connection").map(Failing::read);
         self.resumes(&step.run, &held, (failing, true)).await
+    }
+}
+
+impl Inner {
+    /// Carries on a step a stop had cut short, now it has the place it waited for.
+    async fn leads_again_placed(&self, step: &Placed) -> Result<(), ActError> {
+        let kind = StepKind::of(&step.key).unwrap_or(StepKind::Implement);
+        if let Some(owed) = not_carried(kind, false) {
+            return Err(owed);
+        }
+        let lead = match lead_kept(&step.waiting.place) {
+            Some(lead) => lead,
+            None => self.last_lead(&step.run).await?,
+        };
+        let about = fields! { "threadId" => &step.run.thread, "placed" => &step.attempt.id };
+        let said = self.sends_by(about).await?;
+        let on = (kind, step.iteration);
+        self.leads_again(&step.run, &step.attempt, on, (&lead, said))
+            .await?;
+        self.touched(&step.run).await
     }
 }
 

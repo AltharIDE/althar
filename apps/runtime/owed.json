@@ -77,7 +77,6 @@
     "RemoveWorker",
     "ReportUnreached",
     "ResolveConflictsNow",
-    "ResumeTask",
     "RevokeApprover",
     "RevokeClientDevice",
     "RevokeConnectionDevice",
