@@ -44,6 +44,15 @@ const begins: ReadonlyArray<Step> = [...goesOn(1), says('"lastCheck":"2026')]
 /** All but the feed: which step hears that first look is a matter of time too. */
 const APART = ['answers ›', 'database ›', 'disk ›']
 
+/** What came of words said while it waits: which the log hears first, their turn or the card they moved, goes by the computer too. */
+const TOLD = [
+  'answers ›',
+  'disk ›',
+  ...['runs', 'node_attempts', 'user_inputs', 'turn_deliveries', 'thread_items', 'provider_sessions'].map(
+    (table) => `database › ${table} ›`,
+  ),
+]
+
 /** A lead that waits on something outside with its step open: what it may wait on, and what ends the wait. */
 export const outside: ReadonlyArray<Scenario> = [
   {
@@ -78,7 +87,7 @@ export const outside: ReadonlyArray<Scenario> = [
   {
     name: 'a lead that waits for a time and is told something first: its wait is over, and the time starts nothing',
     seed: 'opened',
-    compared: APART,
+    compared: TOLD,
     folders: MADE,
     turns: {
       lead: [
@@ -102,7 +111,7 @@ export const outside: ReadonlyArray<Scenario> = [
   {
     name: 'a lead that waits for a time and is told something by a client of the API: it reads that, and waits on for its time',
     seed: 'opened',
-    compared: APART,
+    compared: TOLD,
     folders: MADE,
     turns: {
       lead: [[waits('The release', [time('09:01:00')]), { say: 'I wait.' }], [{ say: 'Noted.' }], ends],
