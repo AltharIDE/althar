@@ -13,7 +13,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::answering::Answering;
-use super::carrying::StepAnswer;
+use super::carrying::{Picked, StepAnswer};
 use super::quiet::{Back, Why, back_where_it_was, round_of};
 use super::record::Run;
 use super::service::{Inner, Runs};
@@ -77,6 +77,28 @@ fn ends_attempt(
 }
 
 impl Runs {
+    /// The run's own publishing tried again, by Althar itself.
+    pub(super) async fn publishes_again(
+        &self,
+        run: &Run,
+        attempt: Option<&str>,
+    ) -> Result<(), ActError> {
+        let inner = &self.0;
+        inner
+            .while_lead_rests(&run.task, &StepAnswer::Retry(Picked::default()))
+            .await?;
+        let (of, attempt) = (run.clone(), attempt.map(str::to_owned));
+        let person = inner.instance.person_id.clone();
+        let ended = inner.write(move |writing| {
+            let ends = (NodeAttemptState::Failed, fields! { "again" => true });
+            ends_attempt(writing, (&of, &person), attempt.as_deref(), ends)
+        });
+        match ended.await? {
+            true => Box::pin(self.conclude(run)).await,
+            false => Ok(()),
+        }
+    }
+
     /// The run's own publishing, as the person answered its call: gone on without, the task is ready on its branch; else it is
     /// tried again.
     pub(super) async fn publishing_answered(

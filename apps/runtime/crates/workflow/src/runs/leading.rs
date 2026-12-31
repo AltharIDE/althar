@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use althar_domain::{AggregateType, NodeAttemptState};
 use althar_kit::clock::iso_of_millis;
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
@@ -21,8 +22,9 @@ use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
 use super::after_stop::{RESUME, lead_kept};
-use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
+use super::capacity::{About, OnStep, UNKNOWN_RESET, last_on, out_said};
 use super::carrying::not_carried;
+use super::kept_answers::KeptAnswer;
 use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
 use super::resuming::{Failing, Resuming};
@@ -437,8 +439,8 @@ impl Inner {
             let Some(step) = still else {
                 return Ok(None);
             };
-            if !can_start(step.waiting.how()) {
-                return Err(ActError::owed("carrying on a step that waited for a place"));
+            if !can_start(step.key == StepKind::Settle.as_str(), step.waiting.how()) {
+                return Err(ActError::owed("settling what a review found"));
             }
             // What the person answered stays with it until its agent has started: a start that fails loses none of it.
             let forgets = !step.waiting.is_answered();
@@ -477,9 +479,21 @@ impl Inner {
         }
         if step.waiting.is_answered() {
             drop(turn);
-            let waited = (&step.waiting.place, step.waiting.since.as_str());
+            // Kept through a stop before its agent had started with it.
+            if step.waiting.place.get("restarted") == Some(&Json::Bool(true)) {
+                self.says_restarted(&step.run, &step.attempt.node).await?;
+            }
+            // One whose answer can't be read any more goes on as any a restart stopped.
+            let Some(kept) = KeptAnswer::read(&step.waiting.place) else {
+                return self.carries_on_restarted(&step.on()).await;
+            };
+            let waited = (kept, step.waiting.since.as_str());
             let carried = self.carries_on_answered(&step.run, &step.attempt.id, waited);
             return carried.await;
+        }
+        if step.waiting.how() == RESTART {
+            drop(turn);
+            return self.carries_on_restarted(&step.on()).await;
         }
         if step.waiting.how() == RESUME {
             drop(turn);
@@ -496,9 +510,15 @@ impl Inner {
     }
 }
 
-/// Whether a step that starts so is started here yet.
-fn can_start(how: &str) -> bool {
-    matches!(how, "start" | "answered" | "handed" | "reset" | RESUME)
+/// How a step a stop cut short waits, to carry on by itself.
+const RESTART: &str = "restart";
+
+/// Whether a step that starts so is started here yet: settling what a review found comes with the reviews.
+fn can_start(settles: bool, how: &str) -> bool {
+    match how {
+        RESTART => !settles,
+        how => matches!(how, "start" | "answered" | "handed" | "reset" | RESUME),
+    }
 }
 
 impl Inner {
@@ -548,6 +568,19 @@ struct Placed {
     waiting: Waiting,
 }
 
+impl Placed {
+    fn on(&self) -> OnStep {
+        OnStep {
+            run: self.run.clone(),
+            step: StepKind::of(&self.key).unwrap_or(StepKind::Implement),
+            attempt: self.attempt.clone(),
+            output: None,
+            input: "{}".to_owned(),
+            round: self.iteration,
+        }
+    }
+}
+
 fn still_waits(
     connection: &Connection,
     task: &str,
@@ -577,10 +610,14 @@ fn still_waits(
 }
 
 impl Starts for Called {
-    /// A plan's first step, one the person answered for, or one back from a limit: carrying on one a restart left comes with
-    /// recovery, and a review with the reviews.
+    /// A plan's first step, one the person answered for, one back from a limit, or one a stop cut short: a review, and what
+    /// settles one, come with the reviews.
     fn takes(&self, waiter: &Waiter) -> bool {
-        !waiter.agent.review && waiter.how.as_deref().is_some_and(can_start)
+        !waiter.agent.review
+            && waiter
+                .how
+                .as_deref()
+                .is_some_and(|how| can_start(waiter.settles, how))
     }
 
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {

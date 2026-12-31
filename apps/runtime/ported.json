@@ -1775,7 +1775,11 @@
       "owed": "Only the task's own word where nothing of it merged, and its refusals; asking for a review, one after a merge, and the reviewer come with runs and reviews (R4)."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts", "packages/runtime-conformance/scenarios/pullRequestReads.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ],
       "owed": "A card of changes applied, applied again and discarded, with what its lead is told, and one a lead links its pull requests with; making the others comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
@@ -2451,8 +2455,12 @@
     },
     "packages/runtime/tests/workflow/runs/waitFor.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/follow_ups.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/outside.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
-      "owed": "One kept over a restart comes with recovery, and a session let go at rest for its worker's update with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/outside.ts",
+        "packages/runtime-conformance/scenarios/stopping.ts",
+        "packages/runtime-conformance/scenarios/recovering.ts"
+      ],
+      "owed": "A session let go at rest for its worker's update comes with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
     },
     "packages/runtime/tests/workflow/plans/teamWords.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/plans/team_words.rs"]
@@ -2468,6 +2476,18 @@
     "packages/runtime/tests/workflow/runs/rounds.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
       "owed": "The team changed before its review begins, as its lead works and once its work is done is held; a review round, one changed or stopped as it runs, and one put on a pull request that is open come with the reviews (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/restarts.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/recovering.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts"
+      ],
+      "owed": "A review's, its check of the fixes' and its reviewer's limit come with reviews. A turn that came while Althar waited to tell a lead to carry on, and one whose agent has a second account the project doesn't move work to, have no scenario of their own."
+    },
+    "packages/runtime/tests/workflow/runs/roundRestart.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/recovering.ts", "packages/runtime-conformance/scenarios/rounds.ts"],
+      "owed": "A turn the person's words began after its plan, over as Althar stopped, has no scenario of its own."
     }
   }
 }

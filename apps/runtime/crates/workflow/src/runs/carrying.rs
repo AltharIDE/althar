@@ -11,6 +11,7 @@ use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
+use super::capacity::OnStep;
 use super::kept_answers::{accounts_there, as_picked, on_accounts_there};
 use super::leading::Onto;
 use super::placing::Placing;
@@ -348,6 +349,26 @@ impl Inner {
         }
         self.sessions.wake(&run.thread);
         Ok(self.touched(run).await?)
+    }
+
+    /// Tries a step again by itself on `lead`, on its model and effort, told to carry on by a command of this `payload`.
+    pub(super) async fn tried_again(
+        &self,
+        on: &OnStep,
+        asked: &StuckInfo,
+        (lead, payload): (Planned, Json),
+    ) -> Result<(), SessionError> {
+        let onto = Picked {
+            agent_id: lead.agent_id,
+            ..Picked::default()
+        };
+        let carrying = Carrying {
+            model: Some(lead.model),
+            effort: Some(lead.effort),
+            ..Carrying::of(StepAnswer::Retry(onto), self.sends_by(payload).await?, None)
+        };
+        self.carries_on(&on.run, Some(&on.attempt.id), asked, carrying)
+            .await
     }
 
     /// Tells the lead what the person said, or, where they said nothing, to carry on, quietly.

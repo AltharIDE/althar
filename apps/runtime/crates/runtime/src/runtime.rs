@@ -551,6 +551,7 @@ impl Runtime {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
             launch_id: launch.id.clone(),
+            after_crash: launch.after_crash,
             busy: busy.clone(),
             sessions: sessions.clone(),
             agents: agents.services.clone(),
@@ -578,6 +579,10 @@ impl Runtime {
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
+        // A Ship at an agent's step on a task that is done is left for a runtime that carries those on.
+        mend_stranded_ships(&ledger, &launch.instance, false).await;
+        // What the last launch was at waits for its place again before any is given.
+        runs.carries_on_left().await;
         runs.begin();
         pull_tools.stand_on(pull_requests::tools::Parts {
             changes: changes.clone(),
@@ -708,8 +713,7 @@ impl Runtime {
             after_open: after_open.clone(),
         });
         merge_line.begin();
-        // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
-        mend_stranded_ships(&ledger, &launch.instance, false).await;
+        // A Ship whose work is going up carries on.
         changes.carry_ships_on(launch.after_crash);
         busy.launched();
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then

@@ -187,6 +187,7 @@ impl Inner {
             agent,
             order,
             how: None,
+            settles: false,
             since: since.unwrap_or(now),
             session_id: Some(asked.session_id.clone()),
         };

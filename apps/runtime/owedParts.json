@@ -73,14 +73,6 @@
   "refused": [
     {
       "of": [
-        "AnswerStuck"
-      ],
-      "part": "carrying on a step that waited for a place",
-      "waits": "The runs",
-      "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as a restart or a stop had it carried on, or a review's or a settling's, which is given none until then."
-    },
-    {
-      "of": [
         "StartSession",
         "Send",
         "SwitchAgent",
@@ -112,7 +104,7 @@
       ],
       "part": "carrying a review on",
       "waits": "Reviews",
-      "what": "A review's call; and a stopped task whose review was cut short, resumed or restarted."
+      "what": "A review's call; a stopped task whose review was cut short, resumed; and a review a restart cut short, which waits for its place until then."
     },
     {
       "of": [
@@ -122,7 +114,7 @@
       ],
       "part": "settling what a review found",
       "waits": "Reviews",
-      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step; and a task stopped in such a step, resumed or restarted."
+      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step; and a task stopped in such a step, resumed; and such a step a restart cut short, which waits for its place until then."
     },
     {
       "of": [],
