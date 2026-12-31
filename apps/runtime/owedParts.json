@@ -27,20 +27,6 @@
     },
     {
       "of": [
-        "Send"
-      ],
-      "part": "comments on a task's diff",
-      "waits": "A task's lead",
-      "what": "With comments on lines of a task's diff."
-    },
-    {
-      "of": [],
-      "part": "a task started on an open pull request",
-      "waits": "The code host’s tools (`attach_pull_request`)",
-      "what": "draft_task with a pull request: refused before anything is drafted."
-    },
-    {
-      "of": [
         "ChangeTeam"
       ],
       "part": "a review put on a task whose pull request is open",
@@ -49,51 +35,11 @@
     },
     {
       "of": [
-        "RenameTask"
-      ],
-      "part": "the pull request that takes the task's title",
-      "waits": "Writing a pull request's title on its host",
-      "what": "One with an open pull request, which takes its title."
-    },
-    {
-      "of": [
-        "SetProjectRules"
-      ],
-      "part": "sending to a pull request",
-      "waits": "Posting to a pull request",
-      "what": "Screenshots turned on where a pull request is open."
-    },
-    {
-      "of": [
-        "SetRepository"
-      ],
-      "part": "asking a code host who can push there",
-      "waits": "Asking a code host who can push there",
-      "what": "Branches sent upstream."
-    },
-    {
-      "of": [
         "MoveTask"
       ],
       "part": "moving a task that works on a worker",
       "waits": "Workers (R5)",
       "what": "To the person's checkout."
-    },
-    {
-      "of": [
-        "RunProject"
-      ],
-      "part": "a run on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
-    },
-    {
-      "of": [
-        "OpenTerminal"
-      ],
-      "part": "a terminal on a worker",
-      "waits": "Workers (R5)",
-      "what": "For a task on a worker."
     },
     {
       "of": [

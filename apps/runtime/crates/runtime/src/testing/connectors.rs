@@ -27,6 +27,7 @@ use althar_kit::clock::{Clock as _, SystemClock};
 use althar_rt_place::connections::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, Connectors, Makes, Offered,
 };
+use althar_rt_read::TakesPictures;
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -167,6 +168,14 @@ impl FakeCodeHost {
             limited: is_set("ALTHAR_FAKE_LIMITED"),
             pulls: text("ALTHAR_FAKE_PULLS"),
         })
+    }
+
+    /// Whether its connection takes pictures, for the reads.
+    pub fn takes_pictures(&self) -> TakesPictures {
+        match self.pictures {
+            true => |_, _, _| true,
+            false => |_, _, _| false,
+        }
     }
 
     /// What a call waits for before it answers: the test's own file for its method, what is done on the host, and, where the
@@ -426,10 +435,16 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.message, "Head branch was modified");
         let read = async || github.change(&api, opened.number, false).await.unwrap();
+        // Told of one before it is pushed, it keeps what its checks are said to be then.
+        github.push_to(1, Some("c0ffee3"));
+        std::fs::write(heads.join("retry"), "c0ffee3\n").unwrap();
+        github.set_checks(1, &[FakeCheck::new("verify", CheckState::Passed)]);
+        github.push_to(1, Some("c0ffee3"));
+        assert_eq!(checks("c0ffee3").await, 1);
         let now = read().await;
         github.merge(&api, &now, MergeHow::default()).await.unwrap();
-        std::fs::write(heads.join("retry"), "c0ffee3\n").unwrap();
-        assert_eq!(read().await.head_sha.as_deref(), Some("c0ffee2"));
+        std::fs::write(heads.join("retry"), "c0ffee4\n").unwrap();
+        assert_eq!(read().await.head_sha.as_deref(), Some("c0ffee3"));
     }
 
     #[tokio::test]

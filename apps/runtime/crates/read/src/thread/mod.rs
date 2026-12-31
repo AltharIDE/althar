@@ -15,7 +15,7 @@ mod links;
 pub mod page;
 mod rounds;
 pub mod runnables;
-pub(crate) mod screenshots;
+pub mod screenshots;
 mod session;
 pub mod ship;
 mod small_change;

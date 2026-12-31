@@ -60,10 +60,6 @@ pub(super) struct Preview {
 }
 
 impl Preview {
-    #[expect(
-        dead_code,
-        reason = "a run on a worker, which comes with workers, has one"
-    )]
     pub fn new(open: Arc<dyn OpensPreview>) -> Self {
         Self {
             open,

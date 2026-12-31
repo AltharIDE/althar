@@ -3,7 +3,6 @@
 //! [`althar_rt_workflow::pull_requests::tools`]'s.
 
 use althar_kit::errors::ErrorCode;
-use althar_record::ledger::Cause;
 use althar_rt_store::ActError;
 use althar_rt_workflow::changes::Attached;
 use althar_rt_workflow::failed::Failed;
@@ -15,6 +14,11 @@ use althar_tools::registry::{Answer, Call};
 
 use super::planner::{Planner, Planning, text};
 use super::words::persons_words;
+
+/// A pull request as an agent named it: its link, or its number.
+pub(super) fn words_or_number(asked: &Json) -> String {
+    (asked.text()).map_or_else(|| written(asked), str::to_owned)
+}
 
 /// So many commits, as its answer says them of the task.
 pub(super) fn its_own(count: u64) -> String {
@@ -63,19 +67,24 @@ impl Planner {
         let said = self.read(move |connection| persons_words(connection, &of));
         let agreed = matches!(given.field("start_from_head"), Some(Json::Bool(true)));
         let start = said.await?.is_some() || agreed;
-        let asked = given.field("pull_request").map(|asked| match asked.text() {
-            Some(asked) => asked.to_owned(),
-            None => written(asked),
-        });
+        let asked = given.field("pull_request").map(words_or_number);
         let asked = asked.unwrap_or_default();
-        let cause = Cause {
-            actor_id: self.parts.instance.coordinator_id.clone(),
-            command_id: None,
-        };
-        let changes = &self.moves.changes;
-        let attached = Box::pin(changes.attach(cause, task.id.clone(), asked, start));
-        let attached = attached.await.map_err(|error| self.unattached(error))?;
+        let attached = self.attaching(&task.id, asked, start).await?;
         Ok(answer(&task.slug, &attached))
+    }
+
+    /// Attaches a task to a pull request by its link or its number, as the coordinator: one it can't is refused in the runtime's
+    /// words.
+    pub(super) async fn attaching(
+        &self,
+        task_id: &str,
+        pull_request: String,
+        start: bool,
+    ) -> Result<Attached, Failure> {
+        let changes = &self.moves.changes;
+        let attached = changes.attach_as_coordinator(task_id.to_owned(), pull_request, start);
+        let attached = Box::pin(attached).await;
+        attached.map_err(|error| self.unattached(error))
     }
 
     fn unattached(&self, error: Failed) -> Failure {

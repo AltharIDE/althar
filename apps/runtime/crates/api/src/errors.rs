@@ -288,9 +288,9 @@ fn code_words(code: &Code) -> Option<String> {
             repositories,
             task,
             runnable,
+            worker,
             on,
             port,
-            ..
         } => {
             let has: Vec<&str> = (repositories.iter().flatten().map(String::as_str)).collect();
             let of = Launch {
@@ -299,7 +299,7 @@ fn code_words(code: &Code) -> Option<String> {
                 in_task: *task == Some(true),
                 runnable: runnable.as_deref().unwrap_or_default(),
                 on: on.as_deref(),
-                ..Launch::default()
+                worker: worker.as_deref().unwrap_or_default(),
             };
             let table = &errors.work.launch_refused;
             return match why {
@@ -317,6 +317,8 @@ fn code_words(code: &Code) -> Option<String> {
                 LaunchRefusedWhy::PreviewUnreached => {
                     Some(table.preview_unreached(port.unwrap_or_default() as f64))
                 }
+                LaunchRefusedWhy::WorkerTaken => Some(table.worker_taken(&of)),
+                LaunchRefusedWhy::NoWorktreeForWorker => Some(table.no_worktree_for_worker()),
                 LaunchRefusedWhy::ProjectOffComputer => Some(table.project_off_computer()),
                 LaunchRefusedWhy::TaskOffComputer => Some(table.task_off_computer()),
                 _ => None,

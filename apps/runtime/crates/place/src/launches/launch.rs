@@ -62,6 +62,9 @@ pub struct ShownLaunch {
     pub started_at: String,
     /// When it ended by itself, and its exit code where it had one.
     pub ended: Option<(String, Option<i64>)>,
+    pub worker_id: Option<String>,
+    /// Where it answers as it reads, where what a window opens is its preview: the worker, and the port there.
+    pub reads: Option<String>,
 }
 
 /// A run that goes on, as the process it is.
@@ -76,8 +79,10 @@ pub struct RunningLaunch {
 /// A run.
 pub(super) struct Launch {
     pub id: String,
-    /// The process it is, which leads its group.
-    pub pid: u32,
+    /// The process it is, which leads its group; none for one on a worker.
+    pub pid: Option<u32>,
+    /// The worker it runs on, in its task's folder there.
+    pub worker_id: Option<String>,
     pub project_id: String,
     pub task_id: Option<String>,
     pub runnable_id: String,
@@ -112,6 +117,8 @@ pub(super) struct Now {
     /// Its card, in the thread it was asked for in.
     pub card: Option<String>,
     pub url: Option<String>,
+    /// Where it answers as it reads, on a worker: the worker as the person named it, and the port there.
+    pub reads: Option<String>,
     pub ended: Option<Ended>,
     /// It was stopped, not ended by itself.
     pub stopped: bool,
@@ -134,6 +141,15 @@ pub(super) fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Launch {
     pub fn now(&self) -> MutexGuard<'_, Now> {
         locked(&self.now)
+    }
+
+    /// It ended so: one on a worker answers nowhere from then.
+    pub fn ends(&self, ended: Ended) {
+        let mut now = self.now();
+        now.ended = Some(ended);
+        if self.worker_id.is_some() {
+            now.url = None;
+        }
     }
 
     /// Whether it goes on still.
@@ -170,6 +186,8 @@ impl Launch {
             url: now.url,
             started_at: self.started_at.clone(),
             ended: now.ended.map(|ended| (ended.at, ended.code)),
+            worker_id: self.worker_id.clone(),
+            reads: now.reads,
         }
     }
 
@@ -199,6 +217,7 @@ impl Launch {
             "where" => self.at.as_str(),
             "command" => self.command.as_str(),
             "url" => now.url,
+            "shown" if now.reads,
             "startedAt" => self.started_at.as_str(),
             "ended" => ended,
         )
@@ -229,12 +248,12 @@ pub fn wire_of(launch: &ShownLaunch) -> WireLaunch {
         label: Some(launch.label.clone()),
         name: None,
         runnable_id: Some(launch.runnable_id.clone()),
-        shown: None,
+        shown: launch.reads.clone(),
         started_at: launch.started_at.clone(),
         task_id: launch.task_id.clone(),
         url: launch.url.clone(),
         r#where: launch.at.clone(),
-        worker_id: None,
+        worker_id: launch.worker_id.clone(),
         extra: Default::default(),
     };
     if wire.branch.is_none() {

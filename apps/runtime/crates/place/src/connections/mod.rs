@@ -14,6 +14,7 @@ mod checking;
 pub mod connectivity;
 mod errors;
 pub mod fetches;
+mod forks;
 mod guarded;
 mod guide;
 mod issue_reading;
@@ -161,6 +162,8 @@ struct Shared {
     flows: Mutex<HashMap<String, sign_ins::Flow>>,
     /// What answered on the servers the remotes name, by service and host: asked once a launch.
     servers: Mutex<places::Servers>,
+    /// What hosts said of forks, and who can push there.
+    forks: forks::Said,
 }
 
 /// The connections on this device. Cloning it shares it.
@@ -222,6 +225,7 @@ impl Connections {
             looks: Mutex::default(),
             flows: Mutex::default(),
             servers: Mutex::default(),
+            forks: forks::Said::default(),
         }));
         if let Err(error) = this.adopt_all().await {
             tracing::warn!(%error, "Connections made again didn’t take over what they held");

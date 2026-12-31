@@ -4,12 +4,10 @@
     "FixWithCoordinator",
     "MakeItAFullTask",
     "MoveTaskTo",
-    "PostScreenshots",
     "PrepareWorkerSnapshot",
     "PushFromWorker",
     "ReadWorkerFile",
     "ReadWorkerSnapshotChunk",
-    "ReleaseWorkerSnapshot",
-    "TrustBot"
+    "ReleaseWorkerSnapshot"
   ]
 }

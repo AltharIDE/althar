@@ -10,6 +10,7 @@ mod clones;
 mod from_checkout;
 mod lines;
 pub mod lock_outside;
+pub mod on_worker;
 pub mod recording;
 mod safely;
 mod setting_up;

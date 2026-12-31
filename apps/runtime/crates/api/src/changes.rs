@@ -5,9 +5,9 @@ use althar_wire::generated::{
     ClosePullRequestSuccess, DropChangePayload, JoinChangesPayload, LeaveMergeLinePayload,
     LeaveOutCommitsPayload, LookForConflictsPayload, MarkReadyPayload, MergeHerePayload,
     MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
-    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
-    ReplacePullRequestPayload, ResolveConflictsNowPayload, RouteShipPayload, ShipPayload,
-    ShipRoute, StopListeningPayload,
+    OpenChangePayload, PostScreenshotsPayload, PushBranchPayload, PushHerePayload, PushPayload,
+    RefreshTaskPayload, ReplacePullRequestPayload, ResolveConflictsNowPayload, RouteShipPayload,
+    ShipPayload, ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -93,6 +93,15 @@ pub async fn mark_ready(asked: Commanded<MarkReadyPayload>) -> Answered<()> {
     let MarkReadyPayload { task_id, url, .. } = asked.payload;
     let marked = asked.services.changes.mark_ready(cause, task_id, url);
     marked.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `PostScreenshots`.
+pub async fn post_screenshots(asked: Commanded<PostScreenshotsPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let changes = &asked.services.changes;
+    let posted = changes.post_screenshots(cause, given.task_id, given.url, given.left_out);
+    posted.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `Push`.

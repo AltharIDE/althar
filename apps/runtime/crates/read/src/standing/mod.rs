@@ -18,7 +18,7 @@ pub mod on_board;
 pub(crate) mod on_git;
 mod on_it;
 mod parts;
-mod pictures;
+pub(crate) mod pictures;
 mod pull_page;
 pub(crate) mod reviews;
 mod runs;
