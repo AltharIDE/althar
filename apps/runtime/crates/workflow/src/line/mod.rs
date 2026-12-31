@@ -56,7 +56,7 @@ const WAYS_KEPT: Duration = Duration::from_secs(60 * 60);
 pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
-    pub launch_id: String,
+    pub errands: Arc<Errands>,
     pub connections: Connections,
     pub git: Git,
     pub clock: SharedClock,
@@ -81,7 +81,7 @@ struct Line {
     git: Git,
     clock: SharedClock,
     changes: Changes,
-    errands: Errands,
+    errands: Arc<Errands>,
     hears: Arc<dyn Hears>,
     background: Background,
     scope: Scope,
@@ -97,14 +97,8 @@ struct Line {
 
 impl MergeLine {
     pub fn new(parts: Parts) -> Self {
-        let clock = parts.clock.clone();
         Self(Arc::new(Line {
-            errands: Errands::new(
-                parts.ledger.clone(),
-                parts.instance.clone(),
-                parts.launch_id,
-                clock,
-            ),
+            errands: parts.errands,
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
             began: parts.clock.now_millis(),

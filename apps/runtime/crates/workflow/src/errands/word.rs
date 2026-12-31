@@ -9,7 +9,11 @@ use althar_rt_store::reads::first;
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
 
+use super::kept::{Row, errand_of};
 use super::stable;
+
+/// Where no turn of an agent's is live, nobody asked for anything.
+pub(super) const NO_TURN: &str = "An asked-for tool runs only during a live turn.";
 
 /// What it is taken for, as an errand's step names the same.
 #[derive(Clone, Debug)]
@@ -30,18 +34,14 @@ pub fn stands(
     access: &Access,
     asks: &Asks,
 ) -> Result<Result<String, &'static str>, ReadError> {
-    let turn = session::turn(connection, access)?;
-    if turn.id.is_none() {
-        return Ok(Err("An asked-for tool runs only during a live turn."));
+    if session::turn(connection, access)?.id.is_none() {
+        return Ok(Err(NO_TURN));
     }
     let message = &asks.message;
-    if access.role == Role::Reviewer || !turn.by_person || !turn.messages.contains(message) {
-        return Ok(Err(
-            "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
-        ));
-    }
-    let said = "SELECT body FROM user_inputs WHERE id = ?1";
-    let said: Option<String> = first(connection, said, [message], |row| row.get(0))?;
+    let said = match said_in(connection, access, message)? {
+        Ok(said) => said,
+        Err(why) => return Ok(Err(why)),
+    };
     let held = "SELECT e.id FROM errands e JOIN errand_steps s ON s.errand_id = e.id
       WHERE e.project_id = ?1 AND e.thread_id = ?2 AND e.message_id = ?3
         AND e.state IN ('paused', 'cancelled') AND s.tool = ?4
@@ -61,5 +61,35 @@ pub fn stands(
             "This word’s errand was paused or called off. The person needs to say so again.",
         ));
     }
+    Ok(Ok(said))
+}
+
+/// The words of a message of the person's in the turn at hand, else why they give none.
+pub(super) fn said_in(
+    connection: &Connection,
+    access: &Access,
+    message: &str,
+) -> Result<Result<String, &'static str>, ReadError> {
+    let turn = session::turn(connection, access)?;
+    let theirs = turn.by_person && turn.messages.iter().any(|one| one == message);
+    if access.role == Role::Reviewer || !theirs {
+        return Ok(Err(
+            "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
+        ));
+    }
+    let said = "SELECT body FROM user_inputs WHERE id = ?1";
+    let said: Option<String> = first(connection, said, [message], |row| row.get(0))?;
     Ok(Ok(said.unwrap_or_default()))
+}
+
+/// An errand of the thread that calls, else why it isn't one.
+pub(super) fn owned(
+    connection: &Connection,
+    access: &Access,
+    id: &str,
+) -> Result<Result<Row, &'static str>, ReadError> {
+    let its = |row: &Row| row.project_id == access.project_id && row.thread_id == access.thread_id;
+    let row = errand_of(connection, id)?;
+    let row = row.filter(|row| its(row) && access.role != Role::Reviewer);
+    Ok(row.ok_or("This errand does not belong to this thread."))
 }
