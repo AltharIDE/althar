@@ -12,6 +12,7 @@ import {
   type AttachInput,
   type Attached,
   type ChangeSummary,
+  type Goes,
   type Held,
   type Host,
   type LinkRow,
@@ -139,6 +140,11 @@ export interface ChangeShippingDependencies {
     pull: { readonly number: number; readonly source: string; readonly head?: ReadonlyArray<string> | null | undefined },
   ) => Effect.Effect<PushTarget, ConnectorFailed | PushRefused, never>
   readonly reportsWithin: Duration.Duration
+  readonly leftToPush: (
+    taskId: string,
+    url: string,
+    head: string,
+  ) => Effect.Effect<boolean, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient>
   readonly roundUnderWay: (taskId: string, url?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly sayOn: (
     link: LinkRow,
@@ -195,6 +201,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     publishing,
     push,
     pushTargetOf,
+    leftToPush,
     roundUnderWay,
     sayOn,
     scope,
@@ -942,7 +949,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * to since: what is committed here since, while a host is asked, waits
    * for the next look.
    */
-  const pushLeftOn = (taskId: string, link: LinkRow, late: boolean, looked: Map<string, string | null>) =>
+  const pushLeftOn = (taskId: string, link: LinkRow, why: Goes, looked: Map<string, string | null>) =>
     Effect.gen(function* () {
       const seen = yield* decodeSnapshot(link.snapshot)
       if (seen.state !== 'open') return
@@ -971,8 +978,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // with why, not a card that says they're on their way, until the next turn ends, the person pushes, or Althar starts.
       if (link.connectionId === null) return yield* holdPush(link, here.head, `${nameOf(seen)}'s host isn't connected`)
       // Still at work long after its turn ended, as on tests it left running, it may yet commit: what it has waits for the person.
-      if (late) return yield* holdPush(link, here.head, 'The lead was still at work after its turn')
-      yield* pushLeftTo(taskId, link, folder, sent, at).pipe(
+      if (why === 'late') return yield* holdPush(link, here.head, 'The lead was still at work after its turn')
+      yield* pushLeftTo(taskId, link, folder, sent, at, why).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.failCause(cause)
@@ -1020,6 +1027,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     folder: { readonly path: string; readonly branch: string },
     sent: string | null,
     at: string | undefined,
+    why: Goes,
   ) =>
     Effect.gen(function* () {
       const seen = yield* decodeSnapshot(link.snapshot)
@@ -1034,13 +1042,16 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       )
       const ahead = yield* aheadOf(folder.path, tip, [sent, snapshot.headSha], at)
       if (ahead.kind === 'ahead' && ahead.count === 0) return
-      const why = yield* heldOf(taskId, link, snapshot, folder.path, folder.branch, ahead)
-      if (why !== null) return yield* holdPush(link, ahead.head, why)
+      const held = yield* heldOf(taskId, link, snapshot, folder.path, folder.branch, ahead)
+      if (held !== null) return yield* holdPush(link, ahead.head, held)
       if (ahead.kind !== 'ahead') return
       // A turn of its lead's begun since its last ended is that turn's to push, with push_to_pull_request or as it ends: what
       // the branch holds may be what the lead is committing in it. Asked once its head was read, so one that begins after
       // has nothing in the head that goes up.
       if (yield* leadInTurn(taskId)) return
+      // What a conflict round just over said it leaves to the person: the round's end and this wait for the same turn, and
+      // either may come first.
+      if (why !== 'asked' && (yield* leftToPush(taskId, snapshot.url, ahead.head))) return
       const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'althar'))
       if (pushed._tag === 'Success')
         return yield* sayOn(link, `Pushed ${commitsWord(ahead.count)} to ${nameOf(snapshot)} as the lead's turn ended.`)
@@ -1583,7 +1594,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * once its turn has ended: not while it is in one, nor while its plan
    * publishes or a conflict round is under way, which push themselves.
    */
-  const pushLeft = (taskId: string, late = false) =>
+  const pushLeft = (taskId: string, why: Goes) =>
     Effect.gen(function* () {
       if (!(yield* pushesFor(taskId))) return
       // Stepped back into prototyping: its pull request stays as it is, whatever its lead commits.
@@ -1596,7 +1607,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const looked = yield* holdHands(taskId)
       for (const link of yield* linksOf(taskId)) {
         if (link.listening !== 1) continue
-        yield* pushLeftOn(taskId, link, late, looked).pipe(
+        yield* pushLeftOn(taskId, link, why, looked).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not push what the lead committed', cause)),
         )
       }
@@ -1637,7 +1648,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
               Effect.gen(function* () {
                 // Read again once the lead is done: what it committed just after its turn counts, and a hold comes before any push.
                 yield* holdTurns(thread.taskId, event.threadId)
-                if (pushes) yield* pushLeft(thread.taskId, done === 'late')
+                if (pushes) yield* pushLeft(thread.taskId, done === 'late' ? 'late' : 'itself')
               }),
             ),
           ),
@@ -1977,7 +1988,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             WHERE k.state = 'open' AND (${where.projectId ?? null} IS NULL OR k.project_id = ${where.projectId ?? null})
               AND k.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)`
       for (const task of open)
-        yield* locked(task.taskId)(pushLeft(task.taskId)).pipe(
+        yield* locked(task.taskId)(pushLeft(task.taskId, where.projectId === undefined ? 'itself' : 'asked')).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not push what a lead left waiting', cause)),
         )
     })

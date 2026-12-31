@@ -121,7 +121,8 @@ export const workersForProfile = (
       // Not loaded: the profile keeps no worker configuration, so the workspace adds them itself.
       adds: () => execution?.adds?.() ?? true,
       revoke: (workerId) => (execution?.revoke === undefined ? Effect.fail(said().workers.takesNone) : execution.revoke(workerId)),
-      update: (workerId) => (execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId)),
+      update: (workerId, anyway) =>
+        execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId, anyway),
       cancelUpdate: (workerId) =>
         execution?.cancelUpdate === undefined ? Effect.fail(said().workers.takesNone) : execution.cancelUpdate(workerId),
       // Not loaded, no worker is connected: the workspace names no release to bring them to.

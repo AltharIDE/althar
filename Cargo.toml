@@ -50,6 +50,8 @@ http-body-util = "=0.1.5"
 hyper = "=1.12.0"
 hyper-util = "=0.1.21"
 prost = "=0.14.6"
+prost-build = "=0.14.6"
+protoc-bin-vendored = "=3.3.0"
 # HTTP as a client: code hosts and trackers, a provider's usage, Copilot's models, the person's MCP servers (the plan's
 # 1.6). On rustls with ring as everything here is; 0.13.4 is the last on base64 0.22, which the rest of the lock has.
 reqwest = { version = "=0.13.4", default-features = false }
@@ -58,6 +60,10 @@ rustls = { version = "=0.23.46", default-features = false }
 # The certificates this computer trusts, a company's own among them, as Node's `--use-system-ca` trusts them; the native
 # app's own pin.
 rustls-native-certs = "=0.8.5"
+# A port of the workspace's that takes IPv4 and IPv6 alike on every system, as Node opens one; tokio's own.
+socket2 = "=0.6.5"
+# This computer's addresses on its networks, which a worker is told to reach it at.
+if-addrs = "=0.16.0"
 # The certificates a workspace makes itself for the devices that reach it, and reading them: `rcgen` as the relay's tests
 # have it, `x509-parser` as `rcgen` does, and `time` as both say when one ends.
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }

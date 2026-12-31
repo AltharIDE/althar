@@ -3,6 +3,7 @@ import { accounts } from './accounts'
 import { agentMerges } from './agentMerges'
 import { answers } from './answers'
 import { approvals } from './approvals'
+import { attention } from './attention'
 import { devices } from './devices'
 import { drafts } from './drafts'
 import { editors } from './editors'
@@ -15,9 +16,11 @@ import { holds } from './holds'
 import { hosting } from './hosting'
 import { asked } from './asked'
 import { app } from './app'
+import { appTools } from './appTools'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
+import { cloud } from './cloud'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
 import { connections } from './connections'
@@ -29,6 +32,8 @@ import { automations } from './automations'
 import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
+import { integrations } from './integrations'
+import { issues } from './issues'
 import { keeps } from './keeps'
 import { leadPushes } from './leadPushes'
 import { leads } from './leads'
@@ -46,6 +51,7 @@ import { pullRequestReads } from './pullRequestReads'
 import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
 import { questions } from './questions'
+import { resolving } from './resolving'
 import { reads } from './reads'
 import { releaseActs } from './releaseActs'
 import { releases } from './releases'
@@ -70,6 +76,7 @@ import { turns } from './turns'
 import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { waiting } from './waiting'
+import { worktreeTools } from './worktreeTools'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
@@ -92,10 +99,13 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...pullRequestReads,
   ...pushes,
   ...conflicts,
+  ...resolving,
   ...attaching,
   ...shipping,
   ...drafts,
   ...errands,
+  ...issues,
+  ...integrations,
   ...stacks,
   ...mergeLine,
   ...agentMerges,
@@ -109,8 +119,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...models,
   ...connections,
   ...tools,
+  ...cloud,
   ...commands,
   ...approvals,
+  ...attention,
   ...devices,
   ...waiting,
   ...plans,
@@ -144,4 +156,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...automations,
   ...automationEvents,
   ...automationRuns,
+  ...worktreeTools,
+  ...appTools,
 ]

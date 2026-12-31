@@ -361,6 +361,7 @@ impl Launches {
             now.ended = Some(Ended {
                 at: at.clone(),
                 code,
+                signal: exit.signal.clone(),
             });
         }
         let ended = Over::Exited(exit);

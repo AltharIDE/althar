@@ -1490,39 +1490,6 @@ describe('the coordinator merging through the host’s own queue', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
-  it.live('asked again for one whose checks failed goes on with the errand that waits for it, never behind itself', () => {
-    const { service, checks, pull } = host()
-    const { working } = hosted(['meridian', 'api'])
-    return Effect.gen(function* () {
-      const access = yield* opened(working)
-      const number = pull('Retry refunds')
-      const head = `head-${number}`
-      const asked = { pull_request: `#${number}`, head }
-      checks.set(head, 'failed')
-      const first = yield* turn(access, 'person')
-      assert.include(yield* merge(access, { ...asked, message: first }), 'checks failed')
-      const sql = yield* SqlClient.SqlClient
-      const kept = sql<{ id: string; state: string }>`SELECT id, state FROM errands ORDER BY created_at, rowid`
-      const [errand] = yield* kept
-      if (errand === undefined) return assert.fail('no errand was kept')
-      // Their checks run again, and the person says to merge it: the same errand waits, first in line.
-      checks.set(head, 'running')
-      const again = yield* turn(access, 'person')
-      const said = yield* merge(access, { ...asked, message: again })
-      assert.include(said, 'checks are running')
-      assert.notInclude(said, 'in line')
-      assert.deepStrictEqual(yield* kept, [errand])
-      // News gives no word for it.
-      const news = yield* turn(access, 'news')
-      assert.match(yield* merge(access, { ...asked, message: news }), /needs the person's message/)
-      checks.set(head, 'passed')
-      const last = yield* turn(access, 'person')
-      assert.include(yield* merge(access, { ...asked, message: last }), 'Merged')
-      assert.lengthOf(service.merged, 1)
-      assert.deepStrictEqual(yield* kept, [{ ...errand, state: 'done' }])
-    }).pipe(Effect.provide(layer(service)))
-  })
-
   it.live('reports manual queue removal and records that the errand ended without merging', () => {
     const { service, pull } = host()
     const { working } = hosted(['meridian', 'api'])

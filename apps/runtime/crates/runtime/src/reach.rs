@@ -3,15 +3,17 @@
 
 use std::ffi::OsString;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use althar_kit::background::{Background, Queue, Scope};
+use althar_kit::background::{Background, Listening, Scope};
 use althar_protocol::approval::{Approval, Asking};
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::server::Admitted;
 use althar_protocol::{Authority, Behind, Connection, Ended, Workspace, serve_frames};
 use althar_rt_api::errors::client_refused;
 use althar_rt_api::{Api, Services};
+use althar_rt_place::cloud::CloudAccount;
+use althar_rt_place::cloud::asking::{Method, NotDone};
 use althar_rt_reach::approvals::attestation::Verifier;
 use althar_rt_reach::approvals::attestation::revocations::{Revocations, from_google};
 use althar_rt_reach::approvals::challenges::ApprovalChallenges;
@@ -19,10 +21,10 @@ use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::phones::PhonesGiven;
 use althar_rt_reach::relay::here::{CloudAnswer, CloudRefused, RelayCloud};
-use althar_rt_reach::relay::reaches::Allowed;
 use althar_web::Web;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
 
 use crate::environment::Environment;
 
@@ -154,45 +156,51 @@ impl ServesApi for Serving {
     }
 }
 
-/// Whether the person's Althar account is on, as the app's feature flag says: off, nothing reaches the cloud, nor the relay,
-/// which is behind it. Cloning it shares it.
-#[derive(Clone, Debug, Default)]
-pub struct Accounts(Arc<AtomicBool>);
+/// The person's Althar account, as the relay asks the cloud through it for its key's registration and its pass
+/// (`cloudOf`, apps/desktop/src/runtime/relay.ts).
+pub struct Signed(pub CloudAccount);
 
-impl Accounts {
-    pub fn turn(&self, on: bool) {
-        self.0.store(on, Ordering::Release);
-    }
-
-    /// Whether the relay may be switched, asked as a switch's turn comes.
-    pub fn allow(&self) -> Allowed {
-        let on = self.0.clone();
-        Arc::new(move || on.load(Ordering::Acquire))
+impl Signed {
+    async fn asked(
+        &self,
+        workspace_id: &str,
+        what: &str,
+        method: Method,
+        body: Option<Value>,
+    ) -> CloudAnswer {
+        let path = format!("/me/computers/{workspace_id}/{what}");
+        let answered = self.0.authorized(&path, method, body).await;
+        answered.map_err(|NotDone { reason, status }| CloudRefused { reason, status })
     }
 }
 
-/// Althar Cloud, until the person's account is served here: nobody is signed in, and it is asked nothing.
-pub struct NobodySignedIn;
-
-impl RelayCloud for NobodySignedIn {
+impl RelayCloud for Signed {
     fn who(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(std::future::ready(None))
+        Box::pin(async {
+            let person = self.0.account().await.person?;
+            Some(person.id.unwrap_or(person.email))
+        })
     }
 
     fn session(&self) -> BoxFuture<'_, u64> {
-        Box::pin(std::future::ready(0))
+        Box::pin(std::future::ready(self.0.session()))
     }
 
-    fn register_key<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, CloudAnswer> {
-        Box::pin(std::future::ready(Err(CloudRefused::default())))
+    fn register_key<'a>(
+        &'a self,
+        workspace_id: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, CloudAnswer> {
+        let body = json!({ "key": key });
+        Box::pin(self.asked(workspace_id, "relay-key", Method::PUT, Some(body)))
     }
 
-    fn pass<'a>(&'a self, _: &'a str) -> BoxFuture<'a, CloudAnswer> {
-        Box::pin(std::future::ready(Err(CloudRefused::default())))
+    fn pass<'a>(&'a self, workspace_id: &'a str) -> BoxFuture<'a, CloudAnswer> {
+        Box::pin(self.asked(workspace_id, "relay-pass", Method::POST, None))
     }
 
-    fn changes(&self) -> Queue<()> {
-        Queue::sliding(1)
+    fn changes(&self) -> Listening<()> {
+        self.0.changes()
     }
 }
 

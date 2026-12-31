@@ -18,7 +18,7 @@ use althar_rt_place::agents::services::{AgentServices, Given};
 use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_place::secrets::InMemory;
-use althar_rt_store::{Launch, Reads};
+use althar_rt_store::{Failures, Launch, Reads};
 use althar_web::Web;
 use futures_util::future::{BoxFuture, FutureExt as _, ready};
 
@@ -106,6 +106,7 @@ pub async fn over(
         background: background.clone(),
         scope: scope.clone(),
         after_open: AfterOpen::immediate(),
+        failures: Failures::default(),
     };
     let services = AgentServices::begin(Given {
         base,

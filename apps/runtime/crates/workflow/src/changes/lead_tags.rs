@@ -529,6 +529,7 @@ impl Listening {
             actor_id: None,
             thread_id: thread_id.to_owned(),
             about: ("tag", tag.tag.clone()),
+            attempt: None,
             body: words,
             note: false,
         };

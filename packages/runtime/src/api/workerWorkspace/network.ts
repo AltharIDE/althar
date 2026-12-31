@@ -1,6 +1,6 @@
 import { X509Certificate, createPrivateKey } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
-import { isIP } from 'node:net'
+import { createServer, isIP } from 'node:net'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import type { Duplex } from 'node:stream'
 
@@ -138,6 +138,14 @@ const readConfiguration = async (profile: string) => {
   return Schema.decodeUnknownSync(Configuration)(raw)
 }
 
+/** Every address of this computer, as a listener names them: IPv6's, which takes IPv4 too, or IPv4's alone where it has no IPv6. */
+const everyAddress = () =>
+  new Promise<string>((resolve) => {
+    const tried = createServer()
+    tried.once('error', () => resolve('0.0.0.0'))
+    tried.listen(0, '::', () => tried.close(() => resolve('::')))
+  })
+
 /** A workspace's worker listener, open: its port, its workers connected now, and its ledger of every one it enrolled. */
 export interface WorkerListener {
   readonly port: number
@@ -193,7 +201,7 @@ const startListener = async (
     let listener: Awaited<ReturnType<typeof bindWorkerHandshake>> | undefined
     let codes: ReturnType<typeof workerCodes> | undefined
     try {
-      const address = config.version === 1 ? config.address : '::'
+      const address = config.version === 1 ? config.address : await everyAddress()
       const ip = address.includes(':') ? `[${address}]` : address
       // Each worker's connections kept as they come: the window tells one that never reached this workspace from one gone offline.
       // Its kept runs are taken up by what the workspace gives once this listener is its own (`keepRuns`): none reconciled before.

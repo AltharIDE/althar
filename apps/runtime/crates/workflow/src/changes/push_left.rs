@@ -25,7 +25,7 @@ use super::reaching::{Pushing, on_worker};
 use super::records::{Link, links_of};
 use super::shipping::commits_word;
 use super::turns::Listening;
-use crate::conflicts::rounds::is_under_way;
+use crate::conflicts::rounds::{is_under_way, left_to_push};
 use crate::failed::Failed;
 
 /// Whether the task's plan, or its Ship, publishes: it pushes what its steps commit itself.
@@ -90,11 +90,22 @@ pub(super) fn held_at(connection: &Connection, link_id: &str) -> Result<Option<S
     Ok(held.flatten())
 }
 
+/// Why what a lead left goes up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Goes {
+    /// On Althar's own, as its turn ended or Althar starts.
+    Itself,
+    /// The same, its lead still at work long after its turn.
+    Late,
+    /// The person asked for it: they merge, or have their project's commits pushed from now.
+    Asked,
+}
+
 impl Listening {
     /// Pushes what a task's lead committed to each of its open pull requests, where the project's rules push it on its own: not
     /// while it is in a turn, nor while its plan publishes or a conflict's round is under way, which push themselves. `late`:
     /// its lead was still at work long after its turn, so what it has waits for the person.
-    pub(super) async fn push_left(&self, task_id: &str, late: bool) -> Result<(), Failed> {
+    pub(super) async fn push_left(&self, task_id: &str, why: Goes) -> Result<(), Failed> {
         let task = task_id.to_owned();
         let read = self.read(move |connection| {
             let sql = "SELECT project_id FROM tasks WHERE id = ?1 AND state = 'open'";
@@ -127,7 +138,7 @@ impl Listening {
         let looked = self.hold_hands(task_id).await?;
         for link in links {
             let pushing =
-                contained(Box::pin(self.push_left_on(&link, &thread, late, &looked))).await;
+                contained(Box::pin(self.push_left_on(&link, &thread, why, &looked))).await;
             if let Some(Err(error)) = pushing {
                 tracing::warn!(%error, "Could not push what the lead committed");
             }
@@ -143,7 +154,7 @@ impl Listening {
         &self,
         link: &Link,
         thread: &str,
-        late: bool,
+        why: Goes,
         looked: &Looked,
     ) -> Result<(), Failed> {
         let (task_id, seen) = (link.task_id.as_str(), link.seen()?);
@@ -193,11 +204,11 @@ impl Listening {
             return self.hold_push(link, &head, why).await;
         }
         // Still at work long after its turn ended, as on tests it left running, it may yet commit.
-        if late {
+        if why == Goes::Late {
             let why = "The lead was still at work after its turn".to_owned();
             return self.hold_push(link, &head, why).await;
         }
-        let Err(failed) = self.push_left_to(link, (&folder, at), thread).await else {
+        let Err(failed) = self.push_left_to(link, (&folder, at), (thread, why)).await else {
             return Ok(());
         };
         tracing::warn!(error = %failed, "Could not push what the lead committed: it waits for the person");
@@ -214,7 +225,7 @@ impl Listening {
         &self,
         link: &Link,
         (folder, at): (&Folder, &str),
-        thread: &str,
+        (thread, why): (&str, Goes),
     ) -> Result<(), Failed> {
         let task_id = link.task_id.as_str();
         let seen = link.seen()?;
@@ -244,6 +255,13 @@ impl Listening {
         // holds may be what the lead is committing in it. Asked once its head was read, so one that begins after has nothing in
         // the head that goes up.
         if count == 0 || self.going.at_turn(thread) {
+            return Ok(());
+        }
+        // What a conflict round just over said it leaves to the person: the round's end and this wait for the same turn, and
+        // either may come first.
+        let (task, url, at) = (task_id.to_owned(), seen.url().to_owned(), head.clone());
+        let left = self.read(move |connection| left_to_push(connection, (&task, &url), &at));
+        if why != Goes::Asked && left.await? {
             return Ok(());
         }
         let name = seen.name();
@@ -363,6 +381,10 @@ impl Listening {
 
     /// What each open task's lead left waiting, of a project or of all, goes up where their rules push it on its own.
     pub(super) async fn push_now(&self, project_id: Option<&str>) {
+        let why = match project_id {
+            Some(_) => Goes::Asked,
+            None => Goes::Itself,
+        };
         let project = project_id.map(str::to_owned);
         let open = self.read(move |connection| open_tasks(connection, project.as_deref()));
         let open = open.await.unwrap_or_else(|error| {
@@ -375,7 +397,7 @@ impl Listening {
             }
             let pushing = self
                 .locks
-                .with_lock(&task_id, Box::pin(self.push_left(&task_id, false)));
+                .with_lock(&task_id, Box::pin(self.push_left(&task_id, why)));
             if let Some(Err(error)) = contained(pushing).await {
                 tracing::warn!(%error, "Could not push what a lead left waiting");
             }

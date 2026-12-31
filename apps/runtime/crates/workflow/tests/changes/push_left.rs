@@ -12,7 +12,7 @@ use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
 /// Within the turn below.
-const AT: &str = "2026-11-02T08:00:30Z";
+pub const AT: &str = "2026-11-02T08:00:30Z";
 /// Outside every turn, by the clock of the tests.
 const LATER: &str = "2026-11-02T08:30:00Z";
 const HELD: &str = "SELECT payload ->> '$.why' FROM observations WHERE kind = 'push_held' ORDER BY observed_at, rowid";

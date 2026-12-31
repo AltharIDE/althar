@@ -15,7 +15,7 @@ import { fetchedInto } from '../../../src/kit/git/git'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { type Began, makeBases } from '../../../src/workflow/conflicts/bases'
 import { makeUnsentConflicts } from '../../../src/workflow/conflicts/unsentConflicts'
-import { hosted, repository, settle, tick, until } from '../../support/support'
+import { hosted, repository, tick, until } from '../../support/support'
 import {
   FAILED,
   PASSED,
@@ -134,8 +134,8 @@ describe('why a conflict wasn’t asked of its lead', () => {
       moveHostMainOn(working, bare)
       yield* says(projectId, `Its folder is on sam/idea now, not ${BRANCH}.`)
       yield* taskSays(taskId, false)
+      // The press takes back what the card said; its look says it again.
       yield* (yield* Changes).resolveNow({ taskId }, true)
-      yield* settle()
       yield* until(
         Effect.map(unsentOf(projectId), (one) => [one]),
         ([one]) => one !== null,

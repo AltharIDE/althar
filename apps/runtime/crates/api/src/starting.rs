@@ -10,15 +10,15 @@ use althar_rt_place::projects::tasks::{NewTask, Shelf};
 use althar_rt_read::tasks as listed;
 use althar_rt_read::thread::end_of;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_store::{Lane, ReadError};
 use althar_rt_workflow::plans::{On, Proposal, unplaced};
 use althar_wire::generated::{StartTaskPayload, TaskSummary};
 use althar_wire::server::Answered;
 
 use crate::commanded::Commanded;
-use crate::errors::{act_failed, read_failed};
+use crate::errors::{act_failed, change_failed, read_failed};
 use crate::plans::{steps_of, worker_of};
-use crate::tasks::{issues_of, words_of};
+use crate::tasks::{issues_of, read_issues, tie_issues, words_of};
 
 const TAG: &str = "StartTask";
 
@@ -52,11 +52,10 @@ async fn chat_open(
 pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSummary> {
     let given = &asked.payload;
     let failed = || act_failed(TAG);
-    if !issues_of(given.issue.as_deref(), given.issues.as_deref()).is_empty() {
-        return Err(failed()(ActError::owed(
-            "reading an issue from its tracker",
-        )));
-    }
+    let services = &asked.services;
+    let issues = issues_of(given.issue.as_deref(), given.issues.as_deref());
+    let read = read_issues(&services.changes, &given.project_id, &issues).await;
+    let read = read.map_err(change_failed(TAG))?;
     let aside = given.chat == Some(true);
     let artifact = given.artifact.as_ref().filter(|_| aside);
     if let Some(canvas_id) = artifact.and_then(|artifact| artifact.canvas_id.as_deref()) {
@@ -73,6 +72,7 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         "projectId" => given.project_id.as_str(),
         "title" => title,
         "description" if description,
+        "issue" if issues.first().map(String::as_str),
     };
     // An aside is made on Scratch, beside the coordinator's conversation, never on the board even for a moment. Its words are
     // the person's, whole, where it was started with them; started with +, they come as its first message.
@@ -84,7 +84,7 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         let request = description.filter(|words| !js::trim(words).is_empty());
         (request.map(str::to_owned), shelf)
     } else {
-        (words_of(title, description), Shelf::Board)
+        (words_of(title, description, issues.first()), Shelf::Board)
     };
     let task = NewTask {
         description: given.description.clone(),
@@ -94,15 +94,19 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         plain: aside,
         shelf,
         request,
+        issue_key: read.first().map(|one| one.issue.key.clone()),
         ..NewTask::called(
             asked.envelope("task.create", payload),
             &given.project_id,
             title,
         )
     };
-    let services = &asked.services;
     let made = services.tasks.create(Some(&asked.cause()), task).await;
     let task_id = made.map_err(failed())?.task_id;
+    let of = (given.project_id.as_str(), task_id.as_str());
+    tie_issues(&services.changes, of, read)
+        .await
+        .map_err(failed())?;
     // A task you start yourself is planned like any other, and starts at once; its card shows in the coordinator's thread. An
     // aside, as a chat the coordinator starts: nothing of it goes outside the project when it is done; it has its pill rather
     // than a card, and the coordinator hears nothing of it.

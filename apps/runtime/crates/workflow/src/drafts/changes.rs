@@ -49,12 +49,12 @@ pub(super) struct Row {
     pub id: String,
     project_id: String,
     thread_id: String,
-    entries: Vec<Entry>,
+    pub entries: Vec<Entry>,
     note: Option<String>,
-    state: State,
-    error: Option<String>,
+    pub state: State,
+    pub error: Option<String>,
     /// Applied at once by its agent, rather than from its card.
-    direct: bool,
+    pub direct: bool,
     proposed_by: String,
 }
 
@@ -97,11 +97,16 @@ impl Entry {
         Self(kept)
     }
 
-    fn text(&self, name: &str) -> &str {
+    pub fn text(&self, name: &str) -> &str {
         self.0.text_of(name).unwrap_or_default()
     }
 
-    fn is_applied(&self) -> bool {
+    /// Why applying it failed; none where it didn't.
+    pub fn why_not(&self) -> Option<&str> {
+        self.0.text_of("error")
+    }
+
+    pub fn is_applied(&self) -> bool {
         self.0.get("applied") == Some(&Json::Bool(true))
     }
 
@@ -183,7 +188,12 @@ pub(super) struct Step {
 impl Row {
     /// Reads a card by its id: gone where it isn't there, or its project went.
     pub fn load(writing: &Writing<'_>, id: &str) -> Result<Self, ActError> {
-        writing.read(|connection| {
+        writing.read(|connection| Self::read(connection, id))
+    }
+
+    /// The same, off a reader.
+    pub fn read(connection: &Connection, id: &str) -> Result<Self, ActError> {
+        {
             let found = first(connection, ROW, [id], |row| {
                 let its = Self {
                     id: row.get(0)?,
@@ -210,7 +220,7 @@ impl Row {
             };
             its.entries = entries.into_iter().map(Entry::read).collect();
             Ok(its)
-        })
+        }
     }
 
     fn closed(&self) -> ActError {

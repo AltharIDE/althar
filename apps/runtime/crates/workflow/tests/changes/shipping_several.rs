@@ -510,7 +510,8 @@ async fn stopped_between_one_and_the_next_the_next_ships_at_the_launch_and_given
     assert_eq!(on.lanes_there(), pressed, "{:?}", on.stage.lines());
 
     let (mut on, _, _) = between().await;
-    // The task never rests: its lead waits for a place to go on in.
+    // The task never rests: its lead waits for a place to go on in, and none comes free.
+    on.stage.one_place_taken();
     on.stage
         .run("UPDATE threads SET waits_for_place = '2026-11-02T09:00:00.000Z' WHERE kind = 'task'");
     on.restarts(false).await;

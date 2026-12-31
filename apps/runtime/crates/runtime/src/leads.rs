@@ -43,6 +43,13 @@ impl Lead for Leads {
         Box::pin(async move {
             let thread_id = told.thread_id.as_str();
             let (what, of) = told.about;
+            let mut payload = vec![
+                ("threadId".to_owned(), thread_id.into()),
+                (what.to_owned(), of.into()),
+            ];
+            if let Some(attempt) = told.attempt {
+                payload.push(("attempt".to_owned(), attempt.into()));
+            }
             let envelope = Envelope {
                 command_id: told.command_id,
                 command_type: "thread.send",
@@ -50,10 +57,7 @@ impl Lead for Leads {
                 on_behalf_of: None,
                 device_id: pressed::device().unwrap_or_else(|| self.instance.device_id.clone()),
                 aggregate_id: None,
-                payload: Json::Fields(vec![
-                    ("threadId".to_owned(), thread_id.into()),
-                    (what.to_owned(), of.into()),
-                ]),
+                payload: Json::Fields(payload),
             };
             let message = Message {
                 quiet: true,

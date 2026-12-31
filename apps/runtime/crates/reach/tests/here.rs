@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use althar_kit::background::{Background, Queue, Scope};
+use althar_kit::background::{Background, Listeners, Listening, Scope};
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::network::Listens;
 use althar_rt_reach::phones::{PhonesGiven, PhonesTls};
@@ -52,7 +52,7 @@ struct Account {
 /// The person's account in Althar Cloud, answering as the test scripts it.
 struct Cloud {
     account: Mutex<Account>,
-    changes: Mutex<Vec<Queue<()>>>,
+    changes: Listeners<()>,
 }
 
 fn refused(reason: &str) -> CloudRefused {
@@ -73,14 +73,12 @@ impl Cloud {
                 passes: VecDeque::new(),
                 registrations: VecDeque::new(),
             }),
-            changes: Mutex::default(),
+            changes: Listeners::new(),
         })
     }
 
     fn told(&self) {
-        for heard in self.changes.lock().unwrap().iter() {
-            heard.offer(());
-        }
+        self.changes.tell(());
     }
 
     /// A new sign-in, or a sign-out.
@@ -144,10 +142,8 @@ impl RelayCloud for Cloud {
         Box::pin(ready(answer))
     }
 
-    fn changes(&self) -> Queue<()> {
-        let heard = Queue::unbounded();
-        self.changes.lock().unwrap().push(heard.clone());
-        heard
+    fn changes(&self) -> Listening<()> {
+        self.changes.listen()
     }
 }
 
