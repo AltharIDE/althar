@@ -566,13 +566,12 @@
         "apps/runtime/crates/coordinator/tests/live/main.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "An agent asking over its own protocol, and answered as it waits or once it has gone, is held; its task’s stop comes with the runs (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/questions.ts"]
     },
     "packages/runtime/tests/policy/permissions/questionsKept.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/questions.ts"]
     },
     "packages/runtime/tests/policy/policies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/policies.rs"],
@@ -640,8 +639,8 @@
       "vectors": ["apps/runtime/crates/rules/tests/vectors/mcpActs.json"]
     },
     "packages/runtime/tests/workflow/tasks/shelves.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "A task put on Scratch and taken off is held; an aside whose lead waits to be a task comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/questions.ts"],
+      "owed": "A task put on Scratch and taken off, and an aside whose lead waits, on its step or between two, to be made a task, are held. A press that a restart cut short, and a question from before questions said what they wait for, have no scenario."
     },
     "packages/runtime/tests/workflow/tasks/tasks.test.ts": {
       "scenarios": [

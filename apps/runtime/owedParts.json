@@ -6,8 +6,8 @@
         "StartTask",
         "StartPlan"
       ],
-      "waits": "Reviews, and a task's question answered (the runs)",
-      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review. A task it asked to make of an aside isn't made as its turn ends."
+      "waits": "Reviews (the runs)",
+      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review."
     },
     {
       "of": [
@@ -106,14 +106,6 @@
     },
     {
       "of": [
-        "AnswerQuestion"
-      ],
-      "part": "carrying a task's agent on with its answer",
-      "waits": "A task's lead",
-      "what": "A task's question."
-    },
-    {
-      "of": [
         "AnswerStuck",
         "AnswerTaskAsk",
         "ResumeTask"
@@ -139,12 +131,6 @@
       "what": "Nothing of a call: `finish_step` of a plan with a review, where the step built something, refused with the step as it was."
     },
     {
-      "of": [],
-      "part": "ending a Ship its review sent back",
-      "waits": "A Ship's review",
-      "what": "Nothing of a call: a Ship whose lead settled what its review found."
-    },
-    {
       "of": [
         "StartPlan"
       ],
@@ -168,26 +154,12 @@
       "what": "draft_task with a pull request: refused before anything is drafted."
     },
     {
-      "of": [],
-      "part": "handing a held step to another agent",
-      "waits": "HandOverHeld",
-      "what": "change_lead of a lead whose step waits for a usage limit: refused before anything changes."
-    },
-    {
       "of": [
         "ChangeTeam"
       ],
       "part": "a review put on a task whose pull request is open",
       "waits": "A reviewer's session, a review that reads a pull request's head",
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
-    },
-    {
-      "of": [
-        "ShelveTask"
-      ],
-      "part": "telling an aside’s lead it is a task now",
-      "waits": "A task's lead",
-      "what": "An aside whose lead asked for it to be a task."
     },
     {
       "of": [
@@ -269,14 +241,6 @@
       "part": "the review after Merge now",
       "waits": "The review after a merge",
       "what": "Merge now, where a review is owed after."
-    },
-    {
-      "of": [
-        "RouteShip"
-      ],
-      "part": "stopping the review of a Ship",
-      "waits": "A Ship's review",
-      "what": "A review taken out of the route as it reads."
     },
     {
       "of": [

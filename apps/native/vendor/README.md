@@ -1056,6 +1056,27 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     lanes was drawn for every turn of it. And a part drawn alone in one that has to be drawn anew after all, for what holds
     that moved, keeps the layout nodes it is taken with: they were freed with the rest and given to something else in the next frame,
     which then painted a text never measured and ended the app.
+243. **What a wheel takes by fast isn't lit as it passes** (`gpui`). Each row a list took by under a pointer was lit and put out
+    again, a frame at a time as that eased: most of what a frame of a board's scroll cost. Faster than 250 px a second, nothing in
+    what travels or slides is under the pointer as it is drawn: what was lit goes out, and once it is slower than 150, or rests,
+    what the pointer is over is lit. Chromium lights each in its next frame, which costs its scroll nothing. The wheel and a press
+    are heard where they were.
+244. **What comes under the pointer is lit in the next frame** (`gpui`). A frame whose copied parts turned out to be pointed at, or
+    no longer to be, was thrown away and drawn a second time in its place: the finder's first, a page's first, and each in which a
+    row came under the pointer. It is shown now, and the next draws those parts alone, as Chromium has `:hover` after what is
+    under a still pointer changed. A part painted through something else is still drawn anew at once.
+245. **What doesn't fade is moved by the scene in a layer too** (`gpui`). In a layer nothing fades as one, so the scene moved
+    nothing once there (`paint_moving`): a board's card that slides over the others is painted in one. It is moved now where its
+    motion only moves it.
+246. **What a round corner cuts is moved under it** (`gpui`). A box that scrolls wasn't drawn ahead, nor moved, where a round
+    corner around it cut some of it: the file tree, in a dialog, was drawn again for each frame of its scroll. What is cut as it
+    is drawn is cut by those corners too now, which stay where they are as it goes. A test holds each step of a scroll to what is
+    drawn anew there.
+247. **A hitbox for a test that needs one** (`gpui`, `gpui-base`). `Hitbox::placeholder`, for tests alone: a hitbox knows what the
+    scene moves it with since patch 241, which nothing outside `gpui` can say, so `gpui-base`'s tests can't write one out.
+248. **What is over the window is painted in the words it is laid out in** (`gpui`). A dialog, a menu and what else is put over the
+    window were painted with no text style set, though laid out with the one around them. A list in one, drawn alone in that style,
+    seemed to be painted otherwise each time it scrolled, and was drawn a second and a third time for the frame.
 
 ### What the patches don't do yet
 

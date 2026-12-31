@@ -53,11 +53,16 @@ struct Stale {
 }
 
 impl Launch {
-    /// Records the launch, then settles what an earlier one left.
-    pub async fn begin(ledger: &Ledger, app_version: &str) -> Result<Self, LaunchError> {
-        let version = app_version.to_owned();
+    /// Records the launch, then settles what an earlier one left. A first launch makes the workspace, on this computer as
+    /// it is called (`device_name`).
+    pub async fn begin(
+        ledger: &Ledger,
+        app_version: &str,
+        device_name: &str,
+    ) -> Result<Self, LaunchError> {
+        let (version, device) = (app_version.to_owned(), device_name.to_owned());
         let launch = ledger
-            .write(None, move |writing| recorded(writing, &version))
+            .write(None, move |writing| recorded(writing, &version, &device))
             .await?;
         launch.reconcile(ledger).await?;
         Ok(launch)
@@ -145,8 +150,12 @@ impl Launch {
     }
 }
 
-fn recorded(writing: &Writing<'_>, app_version: &str) -> Result<Launch, LaunchError> {
-    let instance = writing.read::<_, LaunchError>(|connection| Ok(Instance::read(connection)?))?;
+fn recorded(
+    writing: &Writing<'_>,
+    app_version: &str,
+    device_name: &str,
+) -> Result<Launch, LaunchError> {
+    let instance = Instance::found_or_made(writing, device_name)?;
     // Read before it is reconciled: a launch that closed cleanly says when it ended.
     let before: Option<Option<String>> = writing.read::<_, LaunchError>(|connection| {
         Ok(first(

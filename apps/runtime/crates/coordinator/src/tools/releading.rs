@@ -12,6 +12,7 @@ use althar_rt_sessions::state::words::passed_on;
 use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
 use althar_rt_workflow::plans::team_words::{TeamLine, team_changes};
+use althar_rt_workflow::runs::carrying::{Picked, StepAnswer};
 use althar_rt_workflow::runs::team::TeamAsked;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
@@ -82,9 +83,78 @@ impl Planner {
             ));
         }
         let Wanted { lead, review } = self.wanted(&access, &given).await?;
-        if lead.is_some() && self.is_held(&task.id).await? {
-            return Err(self.failed(ActError::owed("handing a held step to another agent")));
+        let held = lead.is_some() && self.is_held(&task.id).await?;
+        let mut said = Vec::new();
+        let lead = match lead {
+            Some(lead) if held => {
+                said.push(self.hands_held(&access, &given, &task, lead).await?);
+                None
+            }
+            lead => lead,
+        };
+        if lead.is_some() || review.is_some() {
+            let wanted = Wanted { lead, review };
+            said.extend(self.changes_team(&access, &given, &task, wanted).await?);
         }
+        if said.is_empty() {
+            said.push(format!(
+                "Nothing changed: {} has that team already.",
+                task.slug
+            ));
+        }
+        self.tells_lead(&access, &given, &task).await?;
+        Ok(Answer::Text(format!(
+            "{} {}.",
+            said.join(" "),
+            threads_saying(&access, &task)
+        )))
+    }
+
+    async fn names(&self) -> Result<ModelNames, Failure> {
+        let names = ModelNames::read(&self.picks.limits).await;
+        names.map_err(|error| self.failed(error))
+    }
+
+    /// The task's step held for a usage limit handed to the lead named, at once: what is said of it.
+    async fn hands_held(
+        &self,
+        access: &Access,
+        given: &Json,
+        task: &Named,
+        lead: Step,
+    ) -> Result<String, Failure> {
+        let to = (self.names().await?).of(&lead.agent_id, lead.model.as_deref());
+        let picked = Picked {
+            agent_id: lead.agent_id,
+            account_id: None,
+            model: lead.model,
+            effort: lead.effort,
+        };
+        let payload = fields! {
+            "taskId" => task.id.as_str(),
+            "answer" => StepAnswer::Retry(picked.clone()).json(),
+        };
+        let command = self.command("task.hand_over_held", payload).await?;
+        let handing = Box::pin(self.runs.hand_over_held(command, &task.id, picked));
+        handing.await.map_err(|error| self.failed(error))?;
+        let what = format!("Handed “{}” to {to}", task.title);
+        let here = format!("handed this task’s held step to {to}");
+        self.said_from(access, given, task, (what, &here), None)
+            .await?;
+        Ok(format!(
+            "{}'s step, held for a usage limit, goes to {to} now.",
+            task.slug
+        ))
+    }
+
+    /// Changes who is on the task from its plan on: what is said of each change.
+    async fn changes_team(
+        &self,
+        access: &Access,
+        given: &Json,
+        task: &Named,
+        Wanted { lead, review }: Wanted,
+    ) -> Result<Vec<String>, Failure> {
         let slug = &task.slug;
         let team = self.runs.team(&task.id, &task.thread_id).await;
         let Some(team) = team.map_err(|error| self.failed(error))? else {
@@ -110,26 +180,17 @@ impl Planner {
         };
         let changed = Box::pin(self.runs.change_team(asked)).await;
         let changed = changed.map_err(|error| self.not_changed(slug, error))?;
-        let names = ModelNames::read(&self.picks.limits).await;
-        let names = names.map_err(|error| self.failed(error))?;
+        let names = self.names().await?;
         let mut said = Vec::new();
         for line in team_changes(&changed, |step| {
             names.of(&step.agent_id, step.model.as_deref())
         }) {
-            self.says_team(&access, &given, &task, &line).await?;
+            self.says_team(access, given, task, &line).await?;
             let did = line.said();
             let stop = if did.ends_with('.') { "" } else { "." };
             said.push(format!("{slug}: {did}{stop}"));
         }
-        if said.is_empty() {
-            said.push(format!("Nothing changed: {slug} has that team already."));
-        }
-        self.tells_lead(&access, &given, &task).await?;
-        Ok(Answer::Text(format!(
-            "{} {}.",
-            said.join(" "),
-            threads_saying(&access, &task)
-        )))
+        Ok(said)
     }
 
     /// Why its team stays as it is, in words where the runtime refused it.

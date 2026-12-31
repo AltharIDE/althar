@@ -14,7 +14,7 @@ From `packages/runtime-conformance`:
 | `bun run check` | Format, type-aware lint and type checks |
 | `bun run test:coverage` | Everything, with the coverage gate |
 
-`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times, and `ALTHAR_SCENARIOS_PART=2/3` the second of three parts of them. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that starts on an empty profile, which it doesn't open: CI holds it to those. The TypeScript runtime and the fake agent are built from the sources before the tests.
+`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times, and `ALTHAR_SCENARIOS_PART=2/3` the second of three parts of them. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that says what it `owes`. The TypeScript runtime and the fake agent are built from the sources before the tests.
 
 ## What a runtime needs
 
@@ -39,10 +39,10 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 }
 ```
 
-- **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first, as a runtime that makes no profile of its own needs. What its projects and tasks have on the disk is copied with it for each run, so no run changes what another starts from.
+- **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first. What its projects and tasks have on the disk is copied with it for each run, so no run changes what another starts from.
 - **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one. `$binding.ledger` is the id of the seed's repository of that name.
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
-- **`$last.said`, `$last.asked`, `$last.setting` and `$last.plan`** are the item of the message said last, the first thing still asked of the person, the line or card of an agent's change to a setting made last and the plan made last, read from the store before each step: no answer names them.
+- **`$last.said`, `$last.asked`, `$last.asking`, `$last.question`, `$last.setting` and `$last.plan`** are the item of the message said last, the first thing still asked of the person, what they were asked last, answered or not, the item of the question asked last, the line or card of an agent's change to a setting made last and the plan made last, read from the store before each step: no answer names them.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
 - **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work. A scenario that ends so says `leftAtWork: true`.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.

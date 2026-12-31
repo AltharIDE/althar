@@ -8,6 +8,7 @@ import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
 import { attaching } from './attaching'
+import { computerChats } from './chats'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
 import { connections } from './connections'
@@ -34,6 +35,7 @@ import { pullRequestActs } from './pullRequestActs'
 import { pullRequestReads } from './pullRequestReads'
 import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
+import { questions } from './questions'
 import { reads } from './reads'
 import { resuming } from './resuming'
 import { rounds } from './rounds'
@@ -85,6 +87,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...answers,
   ...ends,
   ...holds,
+  ...computerChats,
   ...finishing,
   ...handing,
   ...outside,
@@ -92,6 +95,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...resuming,
   ...rounds,
   ...teams,
+  ...questions,
   ...turns,
   ...leads,
   ...runs,

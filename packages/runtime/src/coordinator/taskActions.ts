@@ -1066,18 +1066,35 @@ export class TaskActions extends Context.Service<
 
       /**
        * A failure Changes or Runs said, in the words the window says it in (store/words/words.ts), passed on: a tagged error's own
-       * message is empty. Anything else is Althar's.
+       * message is empty. Anything else is Althar's. `begun`: something of the same call was done already.
        */
-      const plainly = <A, R>(effect: Effect.Effect<A, unknown, R>, slug: string) =>
+      const plainly = <A, R>(effect: Effect.Effect<A, unknown, R>, slug: string, begun = false) =>
         effect.pipe(
           Effect.catch((error) => {
             if (error instanceof ToolRefused) return Effect.fail(error)
             if (error instanceof PushRefused) return Effect.fail(new ToolRefused({ message: pushRefused(error) }))
             if (error instanceof CantMerge) return Effect.fail(new ToolRefused({ message: cantMerge(slug, error) }))
-            const message = toolRefusalWords(error, slug)
+            const message = toolRefusalWords(error, slug, begun)
             return Effect.fail(message === undefined ? error : new ToolRefused({ message }))
           }),
         )
+
+      /**
+       * The changes of one call to a task, said as `plainly` does: refused after the first, never as if nothing had changed.
+       * `did` says whether one changed anything, where it may not have.
+       */
+      const inTurn = (slug: string) => {
+        let begun = false
+        return <A, R>(effect: Effect.Effect<A, unknown, R>, did: (done: A) => boolean = () => true) =>
+          Effect.suspend(() => plainly(effect, slug, begun)).pipe(
+            Effect.tap((done) =>
+              Effect.sync(() => {
+                begun ||= did(done)
+              }),
+            ),
+          )
+      }
+      type InTurn = ReturnType<typeof inTurn>
 
       const pushTask = (access: ToolAccess, asked: typeof Pushed.Type) =>
         Effect.gen(function* () {
@@ -1282,6 +1299,19 @@ export class TaskActions extends Context.Service<
           return free === undefined ? undefined : pickedStep({ agentId: free.agentId, model: free.model })
         })
 
+      /** Who reviews it: the one picked, or as `reviewerFor` picks it; refused where none can. */
+      const reviewerOf = (task: Task, team: Effect.Success<ReturnType<typeof teamOf>>, pick: typeof StepPick.Type | undefined) =>
+        Effect.gen(function* () {
+          const reviewer =
+            pick === undefined ? yield* reviewerFor(task, team.lead, team.review) : yield* stepOf(task.projectId, pick, 'the review')
+          if (reviewer === undefined)
+            return yield* new ToolRefused({
+              message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
+            })
+          return pickedStep(reviewer)
+        })
+      type Reviewer = Effect.Success<ReturnType<typeof reviewerOf>>
+
       /** A preset's `agent/model`, as a step names them; `default` is the agent's own. */
       const presetPick = (named: string) => {
         const at = named.indexOf('/')
@@ -1304,46 +1334,45 @@ export class TaskActions extends Context.Service<
                 ? 'ending in a pull request ready for review'
                 : 'ending in a draft pull request'
 
+      /** The review of someone else's pull request reads that alone: it has no work of its own for a review of its own. */
+      const readsTheirs = (task: Task) =>
+        new ToolRefused({ message: `${task.slug} reviews someone else’s pull request: it has no work of its own to review.` })
+
       /**
-       * Its review before it ships, as asked: put on, by the model named or as `reviewerFor` picks it, or taken off (null),
-       * one under way stopping and nothing reading it after the merge either. What changed, in a few words each.
+       * Its review before it ships, as asked: put on, by who is `picked`, or taken off (null), one under way stopping and
+       * nothing reading it after the merge either. What changed, in a few words each.
        */
-      const reviewTo = (actorId: ActorId, task: Task, pick: typeof StepPick.Type | null | undefined, atShip = false) =>
+      const reviewTo = (
+        actorId: ActorId,
+        task: Task,
+        team: Effect.Success<ReturnType<typeof teamOf>>,
+        picked: Reviewer | null,
+        does: InTurn,
+        atShip = false,
+      ) =>
         Effect.gen(function* () {
-          const { plan, lead, review } = yield* teamOf(task)
-          if (plan.parameters.reads === true)
-            return yield* new ToolRefused({
-              message: `${task.slug} reviews someone else’s pull request: it has no work of its own to review.`,
-            })
-          const named = withEffort(yield* modelNamer)
-          if (pick === null) {
+          const { plan, review } = team
+          if (picked === null) {
             const after = plan.parameters.reviewAfterMerge === true
             if (plan.state === 'accepted')
-              yield* plainly(
+              yield* does(
                 runs.skipReview({
                   envelope: yield* envelope('task.skip_review', { taskId: task.id }, undefined, actorId),
                   taskId: task.id,
                 }),
-                task.slug,
               )
-            if (after) yield* plainly(runs.reshape({ taskId: task.id, afterMerge: null, actorId }), task.slug)
-            const changed = yield* plainly(
+            if (after) yield* does(runs.reshape({ taskId: task.id, afterMerge: null, actorId }))
+            const changed = yield* does(
               runs.changeTeam({
                 taskId: task.id,
                 steps: review === undefined ? [] : [{ ...review, skipped: true }],
                 actorId,
               }),
-              task.slug,
             )
             return changed.review === undefined && !after ? [] : ['no review']
           }
-          const reviewer = pick === undefined ? yield* reviewerFor(task, lead, review) : yield* stepOf(task.projectId, pick, 'the review')
-          if (reviewer === undefined)
-            return yield* new ToolRefused({
-              message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
-            })
-          const step: PlanStep = { key: 'review', ...pickedStep(reviewer), skipped: false }
-          const changed = yield* plainly(runs.changeTeam({ taskId: task.id, steps: [step], actorId, atShip }), task.slug)
+          const step: PlanStep = { key: 'review', ...picked, skipped: false }
+          const changed = yield* does(runs.changeTeam({ taskId: task.id, steps: [step], actorId, atShip }))
           if (changed.review === undefined) return []
           const when =
             changed.review.when === 'next_round'
@@ -1351,53 +1380,74 @@ export class TaskActions extends Context.Service<
               : changed.review.when === 'next_ship'
                 ? ', reading what ships next'
                 : ''
-          return [`reviewer set to ${named(step)}${when}`]
+          return [`reviewer set to ${withEffort(yield* modelNamer)(step)}${when}`]
         })
 
-      /** Its review only once it merged (the fast lane's), by the model named or as `reviewerFor` picks it. */
-      const reviewAfterMergeTo = (actorId: ActorId, task: Task, pick: typeof StepPick.Type | undefined) =>
+      /** Its review only once it merged (the fast lane's), by who is `picked`. */
+      const reviewAfterMergeTo = (
+        actorId: ActorId,
+        task: Task,
+        team: Effect.Success<ReturnType<typeof teamOf>>,
+        picked: Reviewer,
+        does: InTurn,
+      ) =>
         Effect.gen(function* () {
-          const { plan, lead, review } = yield* teamOf(task)
+          const { plan, review } = team
           const named = withEffort(yield* modelNamer)
-          const reviewer = pick === undefined ? yield* reviewerFor(task, lead, review) : yield* stepOf(task.projectId, pick, 'the review')
-          if (reviewer === undefined)
-            return yield* new ToolRefused({
-              message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
-            })
-          const step: PlanStep = { key: 'review', ...pickedStep(reviewer), skipped: true }
+          const step: PlanStep = { key: 'review', ...picked, skipped: true }
           if (plan.parameters.reviewAfterMerge === true && review !== undefined && named(review) === named(step)) return []
           // Save the requested timing before stopping a pass: its completion may publish immediately.
-          yield* plainly(runs.reshape({ taskId: task.id, afterMerge: step, actorId }), task.slug)
+          yield* does(runs.reshape({ taskId: task.id, afterMerge: step, actorId }))
           // Nothing waits on it before the merge: one under way stops.
           if (plan.state === 'accepted')
-            yield* plainly(
+            yield* does(
               runs.skipReview({ envelope: yield* envelope('task.skip_review', { taskId: task.id }, undefined, actorId), taskId: task.id }),
-              task.slug,
             )
           return [`review after merge set to ${named(step)}`]
         })
 
-      /**
-       * How it ends, as asked, and what that does to a pull request it has open: marked ready where it ends ready. Where it ends
-       * with its branch or here (a change stepped back to prototyping, say), it stays open as it is and nothing more goes to it
-       * until the task ends in a pull request again, when the same one carries on: every part changes either way, on the same
-       * task, branch and pull request. Only `close`, its pull request removed as a part, closes it (its branch stays, and
-       * reopen_pull_request opens it again). One ready already stays so where it ends as a draft: no host Althar knows turns one
-       * back. Null: on its branch, as a project on no host Althar knows ends. `chosen`: the person's own ending rather than the
-       * project's, which a preset saved from the task keeps. What changed, in a few words each.
-       */
-      const endTo = (actorId: ActorId, task: Task, end: TaskEnding | null, chosen: boolean, close = false) =>
+      /** Its pull requests that are open, and still drafts, marked ready on their host where it ends ready: their addresses. */
+      const readied = (task: Task, end: TaskEnding | null, does: InTurn) =>
         Effect.gen(function* () {
-          const { was } = yield* plainly(runs.reshape({ taskId: task.id, end, chosen, actorId: actorId }), task.slug)
+          const marked = new Set<string>()
+          if (end !== 'ready') return marked
+          for (const one of yield* changes.readableOf(task.id)) {
+            if (one.state !== 'open' || !one.draft) continue
+            yield* does(changes.markReady(task.id, one.url))
+            marked.add(one.url)
+          }
+          return marked
+        })
+
+      /**
+       * How it ends, as asked, and what that does to a pull request it has open: marked ready where it ends ready (`marked`,
+       * asked of its host before anything here changes). Where it ends with its branch or here (a change stepped back to
+       * prototyping, say), it stays open as it is and nothing more goes to it until the task ends in a pull request again, when
+       * the same one carries on: every part changes either way, on the same task, branch and pull request. Only `close`, its
+       * pull request removed as a part, closes it (its branch stays, and reopen_pull_request opens it again). One ready already
+       * stays so where it ends as a draft: no host Althar knows turns one back. Null: on its branch, as a project on no host
+       * Althar knows ends. `chosen`: the person's own ending rather than the project's, which a preset saved from the task
+       * keeps. What changed, in a few words each.
+       */
+      const endTo = (
+        actorId: ActorId,
+        task: Task,
+        end: TaskEnding | null,
+        marked: ReadonlySet<string>,
+        does: InTurn,
+        chosen: boolean,
+        close = false,
+      ) =>
+        Effect.gen(function* () {
+          const { was } = yield* does(runs.reshape({ taskId: task.id, end, chosen, actorId: actorId }))
           const said: Array<string> = was === end ? [] : [endingWords(end)]
           const open = (yield* changes.readableOf(task.id)).filter((one) => one.state === 'open')
           for (const one of open) {
             const name = `${one.words.short} ${one.words.prefix}${one.number}`
-            if (end === 'ready' && one.draft) {
-              yield* plainly(changes.markReady(task.id, one.url), task.slug)
+            if (marked.has(one.url)) {
               said.push(`${name} marked ready for review`)
             } else if ((end === 'none' || end === 'here') && close) {
-              yield* plainly(changes.close(task.id, one.url, { deleteBranch: false }), task.slug)
+              yield* does(changes.close(task.id, one.url, { deleteBranch: false }))
               said.push(`${name} closed, its branch staying`)
             } else if (end === 'none' || end === 'here') {
               if (was !== 'none' && was !== 'here')
@@ -1452,7 +1502,8 @@ export class TaskActions extends Context.Service<
             (one) => one.id === asked || one.name.toLowerCase() === asked.trim().toLowerCase(),
           )
           if (preset === undefined) return yield* new ToolRefused({ message: `There’s no preset “${asked}”. list_presets names them.` })
-          const { plan } = yield* teamOf(task)
+          const team = yield* teamOf(task)
+          const { plan } = team
           // A review of someone's pull request is its own; work never becomes one.
           if ((preset.parts.reviews === true) !== (plan.parameters.reads === true))
             return yield* new ToolRefused({
@@ -1461,8 +1512,24 @@ export class TaskActions extends Context.Service<
                   ? `${task.slug} reviews someone else’s pull request: to fix what it found here, add_part takes a worktree for it.`
                   : `Review a PR reads someone else’s pull request: add_review gives ${task.slug} one to review.`,
             })
-          // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
-          if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          if (plan.parameters.reads === true) return yield* readsTheirs(task)
+          const checked =
+            reviewOverride === undefined
+              ? preset.parts.checked
+              : reviewOverride === null
+                ? 'none'
+                : preset.parts.checked === 'after'
+                  ? 'after'
+                  : 'before'
+          // Who reviews it is settled before the task changes: one that can't is refused with no half of the preset on it.
+          const reviewer =
+            checked === 'none'
+              ? null
+              : yield* reviewerOf(
+                  task,
+                  team,
+                  reviewOverride ?? (preset.parts.reviewer === null ? undefined : presetPick(preset.parts.reviewer)),
+                )
           // Nor a preset that works Local, for a task on a worker: it moves to the workspace first.
           if (preset.parts.folder === 'local' && plan.state === 'accepted' && plan.parameters.worksIn !== 'checkout') {
             const onWorker = yield* localRefusal(task.id).pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
@@ -1472,8 +1539,11 @@ export class TaskActions extends Context.Service<
           const { end, follows } = yield* presetEnd(task, preset)
           if (!word && (yield* takesPersonsWord(task, preset, end))) return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
           const said: Array<string> = []
+          const does = inTurn(task.slug)
+          // What its host must do comes first: where it can't, nothing here has changed.
+          const marked = yield* readied(task, end, does)
           if (preset.parts.folder !== 'copy') {
-            const made = yield* changes.exclusive(task.id, branchOnFirstWrite(task.id, [], true))
+            const made = yield* does(changes.exclusive(task.id, branchOnFirstWrite(task.id, [], true)), (branches) => branches.length > 0)
             if (made.length > 0) {
               yield* touchTask(task.id)
               said.push(`a worktree, on ${made.join(' and ')}`)
@@ -1481,13 +1551,12 @@ export class TaskActions extends Context.Service<
             const local = plan.parameters.worksIn === 'checkout'
             if (plan.state === 'accepted' && local !== (preset.parts.folder === 'local')) {
               const to = preset.parts.folder === 'local' ? 'checkout' : 'worktree'
-              const moved = yield* plainly(
+              const moved = yield* does(
                 runs.move({
                   envelope: yield* envelope('task.move', { taskId: task.id, to }, undefined, actorId),
                   taskId: task.id,
                   to,
                 }),
-                task.slug,
               )
               said.push(
                 moved.kind === 'moved'
@@ -1500,44 +1569,27 @@ export class TaskActions extends Context.Service<
               )
             }
           }
-          yield* plainly(runs.reshape({ taskId: task.id, smallChange: preset.id === 'builtin:small-change', actorId }), task.slug)
+          yield* does(runs.reshape({ taskId: task.id, smallChange: preset.id === 'builtin:small-change', actorId }))
           // Its ending set before its review changes: a review stopped ends its run, which sends the work up as the task ends then,
           // and never as it did.
-          const ends = yield* endTo(actorId, task, end, !follows)
-          const checked =
-            reviewOverride === undefined
-              ? preset.parts.checked
-              : reviewOverride === null
-                ? 'none'
-                : preset.parts.checked === 'after'
-                  ? 'after'
-                  : 'before'
-          const reviewer =
-            reviewOverride === undefined
-              ? preset.parts.reviewer === null
-                ? undefined
-                : presetPick(preset.parts.reviewer)
-              : (reviewOverride ?? undefined)
+          const ends = yield* endTo(actorId, task, end, marked, does, !follows)
           // A review the preset puts on reads the work at its next Ship, even where a pull request of it is open already: its lead
           // builds it now (a change stepped back from prototyping), and its review reads what it built.
           said.push(
-            ...(checked === 'none'
-              ? yield* reviewTo(actorId, task, null)
-              : checked === 'after'
-                ? yield* reviewAfterMergeTo(actorId, task, reviewer)
-                : yield* reviewTo(actorId, task, reviewer, true)),
+            ...(reviewer !== null && checked === 'after'
+              ? yield* reviewAfterMergeTo(actorId, task, team, reviewer, does)
+              : yield* reviewTo(actorId, task, team, reviewer, does, true)),
             ...ends,
           )
           const shelf = preset.parts.shelf === 'scratch' ? 'scratch' : null
           const [sits] = yield* (yield* SqlClient.SqlClient)<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${task.id}`
           if ((sits?.shelf ?? null) !== shelf) {
-            yield* plainly(
+            yield* does(
               shelves.shelve({
                 taskId: task.id,
                 shelf,
                 envelope: yield* envelope('task.shelve', { taskId: task.id, shelf }, undefined, actorId),
               }),
-              task.slug,
             )
             said.push(shelf === 'scratch' ? 'on Scratch' : 'on the board')
           }
@@ -1603,19 +1655,26 @@ export class TaskActions extends Context.Service<
       const shapeTo = (access: ToolAccess, asked: typeof PartAsked.Type, task: Task, removing: boolean) =>
         Effect.gen(function* () {
           switch (asked.part) {
-            case 'checked_by':
+            case 'checked_by': {
+              const team = yield* teamOf(task)
+              if (team.plan.parameters.reads === true) return yield* readsTheirs(task)
+              const reviewer = removing || asked.review === null ? null : yield* reviewerOf(task, team, asked.review)
               return yield* shapeSaid(
                 access,
                 task,
                 asked,
                 'changed its parts',
-                yield* reviewTo(actorOf(access), task, removing ? null : asked.review),
+                yield* reviewTo(actorOf(access), task, team, reviewer, inTurn(task.slug)),
               )
+            }
             case 'ending': {
               const end = removing ? 'none' : yield* endingAsked(asked, task.slug)
               // The person asked for it: their choice, as an ending changed on the plan card is, which a preset saved keeps. Its
               // pull request removed as a part is closed; an ending changed keeps it open, for the task to carry on in.
-              return yield* shapeSaid(access, task, asked, 'changed its parts', yield* endTo(actorOf(access), task, end, true, removing))
+              const does = inTurn(task.slug)
+              const marked = yield* readied(task, end, does)
+              const said = yield* endTo(actorOf(access), task, end, marked, does, true, removing)
+              return yield* shapeSaid(access, task, asked, 'changed its parts', said)
             }
             default: {
               if (asked.preset === undefined || asked.preset.trim() === '')

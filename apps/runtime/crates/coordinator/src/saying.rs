@@ -13,15 +13,13 @@ use althar_record::{Envelope, fields};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::models::coordinator::{Coordinator as Picked, suggested_coordinator};
 use althar_rt_place::policy::answers::{
-    answer_envelope, answered_question, earlier_words, told_as,
+    answer_envelope, answered_question, aside_envelope, aside_words, earlier_words, told_as,
 };
 use althar_rt_sessions::input::waiting::{STARTS, stopped, waits_for_agent};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::{Asked, Sessions};
-use althar_rt_store::follow_ups::{
-    CallClosed, Decision, End, EndKind, FollowUps, SetAside, TurnEnd,
-};
+use althar_rt_store::follow_ups::{CallClosed, End, EndKind, FollowUps, TurnEnd};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
@@ -308,9 +306,8 @@ impl Coordinator {
         }
     }
 
-    /// The coordinator is told what the person answered of a call it went on without: once, by the call. A task's lead may
-    /// have ended since, and is started again to read it by its runs, which aren't here: the end of its call stays owed. (What
-    /// `Runs.readOwed` starts there after a restart, for an answer no run carries on, goes with them.)
+    /// The coordinator is told what the person answered of a call it went on without: once, by the call. A task's lead is
+    /// told by its runs (`Runs.answered`).
     async fn answered(&self, call: &CallClosed) -> Result<(), SessionError> {
         let thread_id = call.thread_id.clone();
         let read = (self.0.reads).run(Lane::Interactive, move |connection| {
@@ -347,10 +344,14 @@ impl Coordinator {
                 false => Err(error),
             });
         };
-        let body = answered_words(aside);
-        let payload = fields! { "threadId" => call.thread_id.clone(), "body" => body.clone() };
-        let once = format!("answered\0{}", call.attention_id);
-        let envelope = self.envelope(&once, "thread.send", payload);
+        let body = aside_words(aside);
+        let Instance {
+            system_id,
+            device_id,
+            ..
+        } = &self.0.instance;
+        let of = (call.thread_id.as_str(), call.attention_id.as_str());
+        let envelope = aside_envelope((system_id, device_id), of, &body);
         let told = Message {
             quiet: true,
             ..Message::of(envelope, &call.thread_id, &body)
@@ -429,20 +430,6 @@ fn unplanned_words(bare: &[String]) -> String {
     )
 }
 
-fn answered_words(aside: &SetAside) -> String {
-    let title = &aside.title;
-    match aside.decision {
-        Decision::Allow => {
-            format!(
-                "The person allowed what you set aside: {title}. Make the call again; it goes through."
-            )
-        }
-        Decision::Reject => format!(
-            "The person declined what you set aside: {title}. Don't make it again; do it another way, or say in your report what it needed."
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use althar_record::{Options, Store};
@@ -504,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn it_is_told_of_one_draft_or_several_and_of_what_the_person_answered() {
+    fn it_is_told_of_one_draft_or_several() {
         assert_eq!(
             unplanned_words(&["a-draft".to_owned()]),
             "Althar's news (not the person's word): a-draft is a draft that has no plan, so it hasn’t started and its card says so to the person, offering to plan or discard it. Your propose_plan did not go through. Call propose_plan for it now, or tell the person that planning failed. Don't say it is planned."
@@ -512,20 +499,6 @@ mod tests {
         assert_eq!(
             unplanned_words(&["one".to_owned(), "two".to_owned()]),
             "Althar's news (not the person's word): one, two are drafts that have no plan, so they haven’t started and their cards say so to the person, offering to plan or discard them. Your propose_plan did not go through. Call propose_plan for each now, or tell the person that planning failed. Don't say they are planned."
-        );
-        let words = |decision| {
-            answered_words(&SetAside {
-                title: "Run npm publish".to_owned(),
-                decision,
-            })
-        };
-        assert_eq!(
-            words(Decision::Allow),
-            "The person allowed what you set aside: Run npm publish. Make the call again; it goes through."
-        );
-        assert_eq!(
-            words(Decision::Reject),
-            "The person declined what you set aside: Run npm publish. Don't make it again; do it another way, or say in your report what it needed."
         );
     }
 }

@@ -4,6 +4,7 @@ import type { Scenario } from '../src/index'
 export const tasks: ReadonlyArray<Scenario> = [
   {
     name: 'a task done by its lead and passed by its reviewer',
+    owes: 'reviews',
     repositories: ['ledger'],
     turns: {
       lead: [

@@ -166,6 +166,7 @@ impl Stage {
             "rt_00000000000000000000000000000001".to_owned(),
         );
         busy.begin(&home.background, &scope, &live, &ends);
+        busy.launched();
         ends.resume().await;
         let stage = Self {
             home,

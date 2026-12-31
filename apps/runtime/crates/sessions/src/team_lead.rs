@@ -23,6 +23,8 @@ pub struct TeamLeads {
     /// The last lead that started; none before one did.
     pub current: Option<PlanStep>,
     pub next: PlanStep,
+    /// The plan's newer lead is one the session on the thread was never told of, as a change cut short leaves it.
+    pub untold: bool,
 }
 
 /// A session that has led the thread, with when its lead was last chosen.
@@ -161,6 +163,7 @@ pub fn team_leads_of(
         return Ok(TeamLeads {
             current: None,
             next: planned,
+            untold: false,
         });
     }
     // A replacement's row is kept before it connects. Until it takes over, the runtime's held session is the actual lead.
@@ -230,6 +233,7 @@ pub fn team_leads_of(
         session
     };
     Ok(TeamLeads {
+        untold: newer_plan && held_id == actual.id,
         current: Some(as_step(actual.lead)),
         next: as_step(next),
     })

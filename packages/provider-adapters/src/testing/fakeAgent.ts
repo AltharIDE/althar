@@ -1115,6 +1115,8 @@ const playTurn = async (
     readonly serve: (as: true | 'quietly' | 'exits' | 'apart' | 'kept' | 'apart-kept') => Promise<void>
     /** Asks permission for a tool call: the option chosen, or `cancelled` or `withdrawn`. */
     readonly ask: (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => Promise<string>
+    /** Asks the person a plain question: what it was answered, in words. */
+    readonly question: () => Promise<string>
   },
 ): Promise<acp.PromptResponse> => {
   script.given.push({ role, prompt: given })
@@ -1215,7 +1217,10 @@ const playTurn = async (
       else if ('leaves' in act) appendFileSync(join(session.cwd, act.leaves), 'later\n')
       else if ('deletes' in act) rmSync(join(session.cwd, act.deletes))
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
-      else if ('reconnects' in act) {
+      else if ('question' in act) {
+        await aloud.say(await aloud.question())
+        if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
+      } else if ('reconnects' in act) {
         await aloud.update(recorded.codex.waiting)
         while (!session.cancelled && !session.closed) await pause(10)
         return { stopReason: 'cancelled' }
@@ -2381,6 +2386,89 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'cancelled'
       }
 
+      /**
+       * Asks the person: one plain question, as an MCP server's form asks it; or, as Claude Code asks,
+       * one or two in a form, each option with what it means. Cancelling the turn withdraws it.
+       */
+      const askPerson = async (form: 'plain' | 'one' | 'two'): Promise<string> => {
+        const database = {
+          type: 'string',
+          title: 'Database',
+          description: 'Which database should the cache use?',
+          oneOf: [
+            {
+              const: 'Postgres',
+              title: 'Postgres',
+              description: 'What production already runs: the cache is one more table, backed up with the rest.',
+            },
+            {
+              const: 'SQLite',
+              title: 'SQLite',
+              description: 'One file beside the service, with no server to run, but nothing shared between instances.',
+            },
+          ],
+        }
+        const checks = {
+          type: 'array',
+          title: 'Checks',
+          description: 'Which checks should run before it lands?',
+          items: {
+            anyOf: [
+              { const: 'Unit tests', title: 'Unit tests', description: 'Fast, and already run on every push.' },
+              { const: 'Lint', title: 'Lint', description: 'Catches what the type checker doesn’t, in seconds.' },
+              { const: 'End-to-end', title: 'End-to-end', description: 'Drives the app as a person would; takes a few minutes.' },
+            ],
+          },
+        }
+        const request: acp.CreateElicitationRequest =
+          form === 'plain'
+            ? {
+                sessionId: params.sessionId,
+                mode: 'form',
+                message: 'Which database?',
+                requestedSchema: {
+                  type: 'object',
+                  properties: { database: { type: 'string', enum: ['postgres', 'sqlite'] } },
+                  required: ['database'],
+                },
+              }
+            : {
+                sessionId: params.sessionId,
+                toolCallId: 'ask-1',
+                mode: 'form',
+                message: form === 'one' ? database.description : 'Please answer the following questions.',
+                requestedSchema: {
+                  type: 'object',
+                  properties: {
+                    question_0: database,
+                    question_0_custom: { type: 'string', title: 'Other' },
+                    ...(form === 'two' ? { question_1: checks, question_1_custom: { type: 'string', title: 'Other' } } : {}),
+                  },
+                } as acp.ElicitationSchema,
+              }
+        if (form !== 'plain') {
+          // What it says before asking: why, the way Claude Code does before AskUserQuestion.
+          await say(WHY)
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId: 'ask-1',
+            title: 'Asking for your input',
+            kind: 'other',
+            status: 'pending',
+            rawInput: {},
+          })
+        }
+        const answer = await client
+          .request<acp.CreateElicitationResponse, acp.CreateElicitationRequest>(acp.methods.client.elicitation.create, request, {
+            cancellationSignal: (session.abort = new AbortController()).signal,
+          })
+          .catch((): acp.CreateElicitationResponse => ({ action: 'cancel' }))
+        session.abort = undefined
+        return answer.action === 'accept'
+          ? `answer=${JSON.stringify((answer as { readonly content?: unknown }).content)}`
+          : `answer=${answer.action}`
+      }
+
       // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
       await learnRole(session, options.offered)
       const { role } = session
@@ -2389,6 +2477,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return await playTurn(session, role, scripted, prompted, script, {
           ...aloud,
           ask,
+          question: () => askPerson('plain'),
           // As a process of its own it exits, as closing its connection there would leave it running, saying nothing.
           gone: () => (options.exit === undefined ? connections.get(shared(client))?.close() : options.exit()),
           // Asked for what no client has, Althar says so once it has read what came before.
@@ -2526,89 +2615,6 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       // What files it was sent, in order: each linked one opened by its path, as an agent reads one with its own tools.
       const sent = params.prompt.flatMap((block) => (block.type === 'resource_link' || block.type === 'resource' ? [block] : []))
       if (sent.length > 0) await say(`saw files: ${sent.map(sawFile).join('; ')}\n\n`)
-
-      /**
-       * Asks the person: one plain question, as an MCP server's form asks it; or, as Claude Code asks,
-       * one or two in a form, each option with what it means. Cancelling the turn withdraws it.
-       */
-      const askPerson = async (form: 'plain' | 'one' | 'two'): Promise<string> => {
-        const database = {
-          type: 'string',
-          title: 'Database',
-          description: 'Which database should the cache use?',
-          oneOf: [
-            {
-              const: 'Postgres',
-              title: 'Postgres',
-              description: 'What production already runs: the cache is one more table, backed up with the rest.',
-            },
-            {
-              const: 'SQLite',
-              title: 'SQLite',
-              description: 'One file beside the service, with no server to run, but nothing shared between instances.',
-            },
-          ],
-        }
-        const checks = {
-          type: 'array',
-          title: 'Checks',
-          description: 'Which checks should run before it lands?',
-          items: {
-            anyOf: [
-              { const: 'Unit tests', title: 'Unit tests', description: 'Fast, and already run on every push.' },
-              { const: 'Lint', title: 'Lint', description: 'Catches what the type checker doesn’t, in seconds.' },
-              { const: 'End-to-end', title: 'End-to-end', description: 'Drives the app as a person would; takes a few minutes.' },
-            ],
-          },
-        }
-        const request: acp.CreateElicitationRequest =
-          form === 'plain'
-            ? {
-                sessionId: params.sessionId,
-                mode: 'form',
-                message: 'Which database?',
-                requestedSchema: {
-                  type: 'object',
-                  properties: { database: { type: 'string', enum: ['postgres', 'sqlite'] } },
-                  required: ['database'],
-                },
-              }
-            : {
-                sessionId: params.sessionId,
-                toolCallId: 'ask-1',
-                mode: 'form',
-                message: form === 'one' ? database.description : 'Please answer the following questions.',
-                requestedSchema: {
-                  type: 'object',
-                  properties: {
-                    question_0: database,
-                    question_0_custom: { type: 'string', title: 'Other' },
-                    ...(form === 'two' ? { question_1: checks, question_1_custom: { type: 'string', title: 'Other' } } : {}),
-                  },
-                } as acp.ElicitationSchema,
-              }
-        if (form !== 'plain') {
-          // What it says before asking: why, the way Claude Code does before AskUserQuestion.
-          await say(WHY)
-          await update({
-            sessionUpdate: 'tool_call',
-            toolCallId: 'ask-1',
-            title: 'Asking for your input',
-            kind: 'other',
-            status: 'pending',
-            rawInput: {},
-          })
-        }
-        const answer = await client
-          .request<acp.CreateElicitationResponse, acp.CreateElicitationRequest>(acp.methods.client.elicitation.create, request, {
-            cancellationSignal: (session.abort = new AbortController()).signal,
-          })
-          .catch((): acp.CreateElicitationResponse => ({ action: 'cancel' }))
-        session.abort = undefined
-        return answer.action === 'accept'
-          ? `answer=${JSON.stringify((answer as { readonly content?: unknown }).content)}`
-          : `answer=${answer.action}`
-      }
 
       if (judges(session)) {
         const reply =

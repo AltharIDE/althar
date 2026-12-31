@@ -4,6 +4,7 @@
 pub mod automations;
 pub mod busy;
 pub mod changes;
+pub mod chats;
 pub mod choices;
 pub mod conflicts;
 pub mod course;

@@ -13,7 +13,7 @@ mod queue;
 mod records;
 pub mod recovery;
 mod rerouting;
-pub(crate) mod skipping;
+pub mod skipping;
 mod standing;
 mod stops;
 mod unread;

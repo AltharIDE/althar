@@ -162,6 +162,8 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
     const last = {
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
+      asking: one('SELECT id FROM attention_requests ORDER BY rowid DESC LIMIT 1'),
+      question: one("SELECT id FROM thread_items WHERE kind = 'question' ORDER BY rowid DESC LIMIT 1"),
       setting: one("SELECT id FROM thread_items WHERE kind = 'setting' ORDER BY rowid DESC LIMIT 1"),
       automation: one("SELECT id FROM thread_items WHERE kind = 'automation' ORDER BY rowid DESC LIMIT 1"),
       plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),

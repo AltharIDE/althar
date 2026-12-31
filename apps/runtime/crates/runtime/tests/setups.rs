@@ -211,9 +211,10 @@ fn what_a_task_kept_to_run_goes_with_its_folder_unless_the_default_branch_runs_i
     ];
     store(&shop.root).execute_batch(&rows.concat()).unwrap();
     let left = || {
-        let left = "SELECT name || CASE WHEN task_id IS NULL THEN '' ELSE ' of its task' END FROM runnables
-            WHERE dropped_at IS NULL ORDER BY position";
-        shop.all(left)
+        // The chats' own project has a folder too, which this isn't about.
+        let left = format!("SELECT name || CASE WHEN task_id IS NULL THEN '' ELSE ' of its task' END FROM runnables
+            WHERE dropped_at IS NULL AND project_id = '{project}' ORDER BY position");
+        shop.all(&left)
     };
     // Its folder still there, all of it stays its task's.
     let window = shop.open();

@@ -872,6 +872,21 @@ pub struct Hitbox {
     pub(crate) carried: Option<Rc<Carried>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Hitbox {
+    /// One of what `content_mask` shows of `bounds`, in no window: for a test of what takes one, wherever it is.
+    pub fn placeholder(bounds: Bounds<Pixels>, content_mask: ContentMask<Pixels>) -> Self {
+        Self {
+            id: HitboxId::placeholder(),
+            bounds,
+            content_mask,
+            behavior: HitboxBehavior::Normal,
+            paint_scale: PaintScale::default(),
+            carried: None,
+        }
+    }
+}
+
 /// Where a hitbox stands in its frame.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HitboxPlace {
@@ -1147,7 +1162,7 @@ pub(crate) struct Frame {
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PrepaintStateIndex {
-    hitboxes_index: usize,
+    pub(crate) hitboxes_index: usize,
     hitbox_marks_index: usize,
     tooltips_index: usize,
     pub(crate) notes_index: usize,
@@ -1829,7 +1844,7 @@ pub struct Window {
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
     pub(crate) middle_scroll: Option<crate::elements::MiddleScroll>,
     pub(crate) mouse_position: Point<Pixels>,
-    mouse_hit_test: HitTest,
+    pub(crate) mouse_hit_test: HitTest,
     pub(crate) modifiers: Modifiers,
     capslock: Capslock,
     /// How far all of it is zoomed ([`Window::set_page_zoom`]); in `scale_factor` already.
@@ -2211,6 +2226,8 @@ pub struct PaintedText {
     /// under one its line box is turned, its top at the box's right, so its baseline, ascent
     /// and descent are measured from there leftwards.
     pub turns: u8,
+    /// What the scene moves it with, once, where it does.
+    pub carried: Option<crate::Carrying>,
 }
 
 impl Window {
@@ -4480,19 +4497,20 @@ impl Window {
     ) -> bool {
         motion.painted_by(self.current_view());
         let painted = self.painted_loop(motion, bounds, origin);
-        // In what is turned, or drawn as a whole, nothing fades as one.
+        // In what is turned, or drawn as a whole, nothing fades as one: only what doesn't is moved there.
         let takes = self.next_frame.scene.takes_opacity();
         match takes {
             true => self.next_frame.scene.start_moving(painted),
             false => self.next_frame.scene.start_loop(painted),
         }
+        // For the lines of text a test reads.
+        #[cfg(any(test, feature = "test-support"))]
+        self.prepaint_moving(motion, bounds, origin, |window| window.paint_unmasked(paint));
+        #[cfg(not(any(test, feature = "test-support")))]
         self.paint_unmasked(paint);
         match takes {
             true => self.next_frame.scene.end_moving(),
-            false => {
-                self.next_frame.scene.end_loop();
-                false
-            }
+            false => self.next_frame.scene.end_loop() && !motion.fades(),
         }
     }
 
@@ -4519,6 +4537,7 @@ impl Window {
                 None => self.snapped_content_mask().bounds,
             },
             loose: self.snapped_content_mask().bounds,
+            corners: self.next_frame.scene.corners(),
         }
     }
 
@@ -5557,9 +5576,18 @@ impl Window {
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
     /// the contents of the new [`Scene`], use [`Self::present`].
     ///
-    /// A part drawn from the last frame that turns out, once the frame is laid out, to be under the pointer now or not to be
-    /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
+    /// A part drawn from the last frame that turns out, once the frame is laid out, to be painted through something else, is
+    /// drawn anew in a frame drawn at once in its place; one that turns out to be under the pointer now, or not to be any more,
+    /// in the next, as Chromium has `:hover` (`kept.rs`).
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let drawn = self.draw_soundly(cx);
+        for view in self.take_lit() {
+            self.on_next_frame(move |_, cx| cx.notify(view));
+        }
+        drawn
+    }
+
+    fn draw_soundly(&mut self, cx: &mut App) -> ArenaClearNeeded {
         let mut drawn = self.draw_frame(cx);
         if !self.tabs_waiting.is_empty() {
             self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
@@ -5594,6 +5622,7 @@ impl Window {
     #[profiling::function]
     fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
         self.drawing = true;
+        self.take_lit();
         let drawn = crate::touched::while_drawing(|| self.draw_frame_now(cx));
         self.drawing = false;
         drawn
@@ -6051,6 +6080,7 @@ impl Window {
         let hitboxes = self.next_frame.hitboxes.len();
         self.next_frame.stacked_hitboxes.sort(hitboxes);
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        self.passes_what_goes_fast();
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
@@ -6302,6 +6332,9 @@ impl Window {
             }
             self.element_id_stack
                 .clone_from(&deferred_draw.element_id_stack);
+            // What is drawn in it later, alone, is painted in these: it would seem to be painted otherwise.
+            self.text_style_stack
+                .clone_from(&deferred_draw.text_style_stack);
             self.next_frame
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
@@ -6331,6 +6364,7 @@ impl Window {
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
+        self.text_style_stack.clear();
         self.paint_left_behind(None, cx);
         self.go_on_leaving();
         over

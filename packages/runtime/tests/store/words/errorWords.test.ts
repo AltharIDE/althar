@@ -165,6 +165,11 @@ describe('the words for what went wrong, for the refusals the API’s tests don�
     assert.strictEqual(toolRefusalWords(unrecorded, 'wander'), 'Althar could not record this action.')
     // A refusal the person can put right changed nothing too; a failure of Althar’s own goes on as it came.
     assert.match(toolRefusalWords({ _tag: 'CantMerge', reason: 'conflicts' }, 'wander') ?? '', /^Nothing changed for wander: /)
+    // One refused after something else of its call was done never says so.
+    assert.match(
+      toolRefusalWords({ _tag: 'CantMerge', reason: 'conflicts' }, 'wander', true) ?? '',
+      /^Only part of that was done for wander: /,
+    )
     assert.isUndefined(toolRefusalWords(new Error('The disk is full.'), 'wander'))
   })
 

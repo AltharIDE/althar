@@ -9,10 +9,8 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::runs::move_run;
 use althar_record::{Envelope, Fact, Writing, fields, set};
-use althar_rt_place::policy::answers::answer_envelope;
 use althar_rt_place::policy::questions::Answered;
 use althar_rt_read::standing::line::queue::Order;
-use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 use futures_util::future::BoxFuture;
@@ -329,19 +327,8 @@ impl Inner {
             let Answered::ToTell(mut told) = questions.tell(&id).await? else {
                 continue;
             };
-            let instance = &self.instance;
-            let envelope = answer_envelope(
-                &instance.person_id,
-                &instance.device_id,
-                &told.thread_id,
-                &id,
-            );
-            let (thread, body) = (told.thread_id.clone(), std::mem::take(&mut told.body));
-            let message = Message {
-                quiet: true,
-                answers: Some(id.clone()),
-                ..Message::of(envelope, &thread, &body)
-            };
+            let body = std::mem::take(&mut told.body);
+            let message = self.earlier_answer(&id, &told.thread_id, &body);
             let telling = async { self.sessions.send(message).await.map(drop) };
             questions.tells(&id, *told, telling, |_| false).await?;
         }

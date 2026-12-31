@@ -125,7 +125,12 @@ mod tests {
     use super::*;
     use crate::harness::{after, app, frame, open};
 
-    type Seen = Rc<RefCell<HashMap<SharedString, f32>>>;
+    /// Where the top of each is, as the window shows it once it is asked.
+    type Seen = Rc<RefCell<HashMap<SharedString, Box<dyn Fn() -> f32>>>>;
+
+    fn top_of(key: &str, seen: &Seen) -> f32 {
+        seen.borrow()[key]()
+    }
 
     /// A message 20 high, saying where its top is drawn; made as it is laid out, as each part of a conversation is.
     #[derive(IntoElement)]
@@ -136,9 +141,13 @@ mod tests {
             let Row(key, seen) = self;
             let row = div().id(key).h(px(20.)).w(px(100.)).child(
                 canvas(
-                    move |bounds, _, _| {
-                        seen.borrow_mut()
-                            .insert(key.into(), f32::from(bounds.top()));
+                    move |bounds, window, _| {
+                        let carried = window.carrying();
+                        let top = move || {
+                            let shown = (carried.as_ref()).map_or(bounds, |by| by.shows(bounds));
+                            f32::from(shown.top())
+                        };
+                        seen.borrow_mut().insert(key.into(), Box::new(top));
                     },
                     |_, _, _, _| {},
                 )
@@ -168,17 +177,17 @@ mod tests {
             }
         });
         after(Duration::from_millis(400), cx);
-        let queued = seen.borrow()["one"];
+        let queued = top_of("one", &seen);
         *sent.borrow_mut() = true;
         frame(cx);
-        let leaving = seen.borrow()["one"];
+        let leaving = top_of("one", &seen);
         assert!(
             (leaving - queued).abs() < 20.,
             "it sets off from the queue: {queued}, {leaving}"
         );
         after(Duration::from_millis(1500), cx);
         frame(cx);
-        assert!((seen.borrow()["one"] - (queued - 200.)).abs() < 1.);
+        assert!((top_of("one", &seen) - (queued - 200.)).abs() < 1.);
     }
 
     #[test]

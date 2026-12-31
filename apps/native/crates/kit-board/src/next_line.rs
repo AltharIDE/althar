@@ -200,8 +200,6 @@ struct State {
     moves: u64,
     /// A row moved by key, whose grip is given the focus again once it is put where it goes.
     refocus: Option<SharedString>,
-    /// The row pointed at (`.item:hover .grip`), said to its grip, which its menu draws apart from the row.
-    pointed: Option<SharedString>,
     /// The line as last drawn, so a row joining or leaving under a drag drops it.
     measured: String,
     /// The line last drawn, for what an acknowledgement waits to see change.
@@ -620,7 +618,6 @@ impl NextLine {
             reorder: Reorder::default().axis(Axis::Y).settle(LAND),
             moves: 0,
             refocus: None,
-            pointed: None,
             measured: String::new(),
             drawn: Vec::new(),
             order: Vec::new(),
@@ -704,7 +701,6 @@ impl NextLine {
             // What a row that left had: back later, it is a row like any other.
             kept.grips.borrow_mut().retain(|row, _| shown.contains(row));
             kept.menu.take_if(|row| !shown.contains(row));
-            kept.pointed.take_if(|row| !shown.contains(row));
             kept.order = shown.clone();
             (kept.refocus.take(), fresh, kept.remade.clone())
         });
@@ -768,7 +764,6 @@ impl NextLine {
         let layout = state.read(cx).layout.clone();
         let grips = state.read(cx).grips.clone();
         let open_menu = state.read(cx).menu.clone();
-        let pointed = state.read(cx).pointed.clone();
 
         let line = Rc::new(self);
         let whole = window.is_read_whole()
@@ -828,8 +823,8 @@ impl NextLine {
                 },
                 // Held, a row has the pointer to itself, as the web's capture gives it: none it is moved over is pointed at.
                 pointed: match &dragging {
-                    Some(drag) if !drag.settling => lifted,
-                    _ => pointed.as_ref() == Some(row_id),
+                    Some(drag) if !drag.settling => Some(lifted),
+                    _ => None,
                 },
                 grip: (movable || more > 0).then(|| GripSays {
                     title: row.title.clone(),
@@ -978,7 +973,8 @@ struct RowSays {
     lifted: bool,
     settling: bool,
     shift: f32,
-    pointed: bool,
+    /// Whether it is taken as pointed at, where the pointer doesn't say.
+    pointed: Option<bool>,
     grip: Option<GripSays>,
 }
 
@@ -1011,20 +1007,25 @@ impl Row {
     fn drawn(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         let (id, says, state) = (&self.line.id, &self.says, &self.state);
         let row_id = &says.id;
+        // Whether it is pointed at (`.item:hover .grip`), said to its grip, which its menu draws apart from the row. Its own: the
+        // line isn't drawn for a pointer that goes from row to row.
+        let own = ElementId::from((id.clone(), SharedString::from(format!("pointed-{row_id}"))));
+        let own = window.use_keyed_state(own, cx, |_, _| false);
+        let pointed = says.pointed.unwrap_or(*own.read(cx));
         let host = div()
             .id((id.clone(), SharedString::from(format!("row-{row_id}"))))
             .role(Role::ListItem)
             .on_hover({
-                let (state, row_id) = (state.clone(), row_id.clone());
-                move |on, window, cx| {
+                let state = state.clone();
+                move |on, _, cx| {
                     let on = *on && !unfelt();
-                    let was = state.read(cx).pointed.as_ref() == Some(&row_id);
-                    if on != was {
-                        state.update(cx, |kept, _| kept.pointed = on.then(|| row_id.clone()));
-                        if state.read(cx).reorder.dragging().is_none() {
-                            window.refresh();
+                    // A drag says of each whether it is.
+                    let said = state.read(cx).reorder.dragging().is_some();
+                    own.update(cx, |own, cx| {
+                        if std::mem::replace(own, on) != on && !said {
+                            cx.notify();
                         }
-                    }
+                    });
                 }
             })
             // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
@@ -1073,7 +1074,7 @@ impl Row {
             .when(says.lifted, |item| item.class(&STYLES, "lifted"))
             .when(says.settling, |item| item.class(&STYLES, "settling"))
             .tag("li")
-            .state(Css::Hover, says.pointed)
+            .state(Css::Hover, pointed)
             // The same row as it lifts and lands, whatever its classes say.
             .id((id.clone(), SharedString::from(format!("item-{row_id}"))))
             .attr("data-row", row_id.clone())
