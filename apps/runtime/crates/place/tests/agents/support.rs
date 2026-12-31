@@ -105,6 +105,7 @@ impl Ground {
             background: Background::new(clock.shared()),
             scope: Arc::new(Scope::new()),
             after_open: AfterOpen::immediate(),
+            failures: Default::default(),
         };
         Self {
             folder,

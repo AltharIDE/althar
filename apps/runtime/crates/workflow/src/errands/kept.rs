@@ -100,7 +100,7 @@ pub(super) fn errand_of(connection: &Connection, id: &str) -> Result<Option<Row>
 }
 
 /// Its steps, in order.
-pub(super) fn steps_of(connection: &Connection, id: &str) -> Result<Vec<Step>, ReadError> {
+pub(crate) fn steps_of(connection: &Connection, id: &str) -> Result<Vec<Step>, ReadError> {
     let kept = rows(
         connection,
         "SELECT step_key, task_id, head, target_branch, request, waits, state, tool, target, says

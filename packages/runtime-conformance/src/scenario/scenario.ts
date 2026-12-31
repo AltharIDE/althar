@@ -6,9 +6,10 @@ import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { Enrolling } from '../process/approvals'
+import type { CloudAct } from '../process/cloud'
 import type { ByHand, Folder } from '../process/home'
 import type { Knock } from '../process/devices'
-import type { AppAsk } from '../process/processRuntime'
+import type { AppAsk, AppDoes } from '../process/processRuntime'
 import type { Seed } from '../process/seeds'
 import type { Changed, Put, Recorded, Refusing } from './tables'
 
@@ -51,7 +52,7 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly during?: true
   /** Asked again until its answer says this, and still does once what brought it is over, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. Of a stream, it is listened to until it says this, and what it said up to there is compared, or, of one that says events, the event that does; one that isn't to say anything, to its end. */
   readonly until?: string
-  /** Asked, and not waited for: the steps after are taken while it is still to be answered, until one waits for it by this name (`answered`); nothing settles meanwhile. */
+  /** Asked, and not waited for: the steps after are taken while it is still to be answered, until one waits for it by this name (`answered`); nothing settles meanwhile. A stream is listened to from then on, past how things stood, until it says `until`. */
   readonly unanswered?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
@@ -97,12 +98,14 @@ export type Step =
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too; or writes it turns down from here. */
   | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
-  /** The app's main process asks for itself what no window does, or takes what it was told since it last did: the answer. */
-  | { readonly app: AppAsk | 'told'; readonly keep?: string; readonly during?: true }
+  /** The app's main process asks for itself what no window does, or takes what it was told, or what agents asked of it (`does`), since it last did: the answer. */
+  | { readonly app: AppAsk | 'told' | 'asked'; readonly keep?: string; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
   /** The app says whether the person's Althar account is on, as its feature flag does: off as each launch starts; then a settle. */
   | { readonly accounts: boolean }
+  /** Althar Cloud, faked (cloud.ts), from here on as this says; or, `heard`, every call made of it since that was last asked: the answer. */
+  | { readonly cloud: CloudAct | 'heard' }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string>; readonly during?: true }
   /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
@@ -122,6 +125,8 @@ export interface Scenario {
   readonly leftAtWork?: true
   /** What of it the Rust runtime doesn't do yet where no call of its says so: a run of what is served leaves it out. */
   readonly owes?: string
+  /** What the app does of what agents ask of it, a page or this computer's apps, each in the order it is asked its kind; past the last, it never answers. */
+  readonly does?: ReadonlyArray<AppDoes>
   readonly steps: ReadonlyArray<Step>
   /**
    * Where alone the two are compared, by how a difference's place begins (`database › runs`), where a look at the code host

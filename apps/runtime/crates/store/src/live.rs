@@ -81,6 +81,9 @@ pub enum LiveEvent {
     },
     /// Where a connection's person is looking now, or that it went ([`crate::presence`]).
     Presence(Present),
+    /// The person's Althar account changed: who is signed in, or who they are. Nothing of it is here, as every client hears this:
+    /// each reads it again.
+    CloudAccount,
     /// The tasks a coordinator is drafting now, whole each time they change ([`crate::drafts`]).
     Drafting {
         /// Its thread.

@@ -148,4 +148,14 @@ describe('a one-time code', () => {
     clock.at += 61_000
     expect(codes.answer('10.0.0.9', 'not json').status).toBe(400)
   })
+
+  it('counts so many addresses at once, one more waiting until a minute is over', async () => {
+    const clock = { at: 1_000 }
+    const { codes } = await codesAt(clock)
+    for (let one = 0; one < 4096; one += 1) codes.answer(`2001:db8::${one.toString(16)}`, 'not json')
+    expect(codes.answer('10.0.0.9', 'not json').status).toBe(429)
+    expect(codes.answer('2001:db8::1', 'not json').status).toBe(400)
+    clock.at += 61_000
+    expect(codes.answer('10.0.0.9', 'not json').status).toBe(400)
+  })
 })

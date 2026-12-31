@@ -116,6 +116,7 @@ use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::experimental::Experimental;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
+use althar_window::features::workspaces::menu::drawn_of;
 use althar_window::host::Hosted;
 use althar_window::navigation::place::{At, Place};
 use althar_window::shared::composer::drafts::Drafts;
@@ -588,12 +589,27 @@ fn main() {
             .detach();
         }
         // What every window draws of the person's workspaces (its menu, Home's others, Manage workspaces) is drawn again.
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            while overview_changes.recv().await.is_ok() {
-                cx.update(|cx| cx.refresh_windows());
-            }
-        })
-        .detach();
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let mut drawn = None;
+                while overview_changes.recv().await.is_ok() {
+                    cx.update(|cx| {
+                        let managed = (shell.os_windows().iter())
+                            .any(|window| window.frame.read(cx).is_over());
+                        let now = (shell.elsewhere.controller().overview())
+                            .ok()
+                            .map(|overview| drawn_of(overview, managed));
+                        // One that can't be read is drawn as whoever draws it finds it.
+                        if now.is_none() || drawn != now {
+                            drawn = now;
+                            cx.refresh_windows();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
         {
             // A workspace opened, as the person asked: its window shown in the place of the one shown.
             let shell = shell.clone();

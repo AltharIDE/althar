@@ -258,6 +258,12 @@ pub async fn open(
     };
     let under = worktree_root.clone();
     let database = environment.database();
+    let times = Times::default();
+    #[cfg(feature = "testing")]
+    let times = Times {
+        compaction_idle: (environment.specs.compaction_idle).unwrap_or(times.compaction_idle),
+        ..times
+    };
     let opened = Sessions::open(sessions::Parts {
         artifacts: Artifacts::new(environment.artifacts()),
         environment: computer.env.clone(),
@@ -296,7 +302,7 @@ pub async fn open(
         },
         zone: Arc::new(Zone::local),
         tracker: Arc::new(tracker),
-        times: Times::default(),
+        times,
         background: background.clone(),
         scope: scope.child(),
         ledger,

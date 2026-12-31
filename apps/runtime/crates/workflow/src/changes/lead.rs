@@ -53,6 +53,16 @@ pub enum Idle {
     Late,
 }
 
+/// What came of asking leave for a command Althar would run for a lead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Leave {
+    Given,
+    /// Refused, by the person or the rules, and why where they said.
+    Refused(Option<String>),
+    /// Its session ended before it was answered, or none runs.
+    Gone,
+}
+
 /// The agents that lead tasks.
 pub trait Lead: Send + Sync {
     /// Whether what is told reaches a lead at all. Where it doesn't, as in a runtime that runs no agents, nothing said on a
@@ -78,6 +88,17 @@ pub trait Lead: Send + Sync {
     /// A project's code host has more of its work than its agents were last told: those that wait for that look again
     /// (`hostMoved`).
     fn host_moved(&self, _project_id: &str) {}
+
+    /// Asks leave for a command Althar would run for the agent on a thread, under the rules its own go by, as the tool call
+    /// `call`: the person's on a card, where the rules don't decide it.
+    fn asks_leave(
+        &self,
+        _thread_id: String,
+        _call: String,
+        _command: String,
+    ) -> BoxFuture<'_, Leave> {
+        Box::pin(async { Leave::Gone })
+    }
 }
 
 /// A runtime that runs no agents has no lead to tell.

@@ -12,10 +12,10 @@ use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_workflow::busy::ReadsPressure;
 
-use crate::reach::Accounts;
 #[cfg(feature = "testing")]
 use crate::testing::{
-    TEST_CONTROL,
+    TEST_CONTROL, is_faked,
+    specs::pressure_in,
     stand::{MACHINE, Stand, StandError, machine_in},
 };
 
@@ -41,8 +41,6 @@ pub struct Ground {
     pub pressure: Option<ReadsPressure>,
     /// Whether it is online, as the app says.
     pub connectivity: Connectivity,
-    /// Whether the person's Althar account is on, as the environment says, then the app.
-    pub accounts: Accounts,
     /// What moves both, where a harness holds the runtime.
     #[cfg(feature = "testing")]
     pub stand: Option<Stand>,
@@ -59,13 +57,13 @@ impl Ground {
                 Box::pin(on_disk(|| read_pressure(SystemClock.now_millis())))
             })),
             connectivity: Connectivity::default(),
-            accounts: Accounts::default(),
             #[cfg(feature = "testing")]
             stand: None,
         }
     }
 
-    /// The computer's own; or, in a build with the test hooks, what the environment says a harness holds it on.
+    /// The computer's own; or, in a build with the test hooks, what the environment says a harness holds it on, or the machine
+    /// and the pressure an end-to-end spec names, never those of the computer running it.
     #[cfg_attr(not(feature = "testing"), allow(unused_variables))]
     pub fn read(variable: impl Fn(&str) -> Option<OsString>) -> Result<Self, GroundError> {
         #[cfg(feature = "testing")]
@@ -75,6 +73,17 @@ impl Ground {
                 machine: machine_in(machine.as_deref()),
                 ..Stand::of(&start.to_string_lossy())?
             });
+        }
+        #[cfg(feature = "testing")]
+        {
+            let text = |name: &str| variable(name).and_then(|value| value.into_string().ok());
+            if is_faked(&text) {
+                return Ok(Ground {
+                    machine: machine_in(text(MACHINE).as_deref()),
+                    pressure: pressure_in(text("ALTHAR_FAKE_PRESSURE").as_deref()),
+                    ..Self::computer()
+                });
+            }
         }
         Ok(Self::computer())
     }

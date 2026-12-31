@@ -31,7 +31,9 @@ pub fn scripted(
         .collect()
 }
 
-fn entry_of(real: &Entry, program: &Program, homes: &Path) -> Result<Entry, serde_json::Error> {
+/// One of them, `program`, as the registry's entry of it is told: what the registry says of the agent but for how it is
+/// started, asked and signed in.
+pub fn entry_of(real: &Entry, program: &Program, homes: &Path) -> Result<Entry, serde_json::Error> {
     let mut entry = serde_json::to_value(real)?;
     let usual = homes.join(&real.id);
     let status = if cfg!(windows) {

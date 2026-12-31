@@ -33,6 +33,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 regex.workspace = true
 regress.workspace = true
 rusqlite.workspace = true

@@ -4,7 +4,6 @@
 
 use althar_connectors::model::{ChangeEdit, ChangeState, NewLink};
 use althar_domain::AggregateType;
-use althar_kit::js::trim;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::code_hosts::descriptions::{same_description, with_issues};
 use althar_rt_place::code_hosts::pull_request_words::Issue;
@@ -18,45 +17,60 @@ use super::redescribing::last_set;
 use super::turns::Listening;
 use crate::failed::Failed;
 
-/// Whether what was typed names an issue: its key, its page, or what its tracker calls it.
-fn names_it(typed: &str, issue: &IssueLink) -> bool {
-    let wanted = trim(typed).to_lowercase();
-    let its = [&issue.key, &issue.url, &issue.reference, &issue.id];
-    !wanted.is_empty() && its.into_iter().any(|one| one.to_lowercase() == wanted)
+/// Which of the issues a task came from its switch is of.
+#[derive(Clone, Debug)]
+pub enum Whose {
+    /// The first it was tied to.
+    First,
+    Each,
+    /// The one this names: its key, its link, or its tie's id.
+    Named(String),
 }
 
-/// Says whether a task does all of an issue it came from or a part of it; the one `named`, else its first.
-fn set_part(
+/// Says whether a task does all of its issues, those `whose` says, or a part of each.
+fn set_parts(
     writing: &Writing<'_>,
     actor_id: &str,
-    (task_id, part_of, named): (&str, bool, Option<&str>),
+    (task_id, part_of, whose): (&str, bool, &Whose),
 ) -> Result<(), ActError> {
-    let issues =
+    let mut issues =
         writing.read(|connection| issues_of(connection, task_id).map_err(ActError::from))?;
-    let named = named.or_else(|| issues.first().map(|first| first.id.as_str()));
-    let named = named.unwrap_or_default();
-    let mut its = issues.iter().filter(|issue| names_it(named, issue));
-    let issue = its.next();
-    let issue = issue.ok_or_else(|| ActError::not_found("task issue", named))?;
+    match whose {
+        Whose::First => issues.truncate(1),
+        Whose::Each => {}
+        Whose::Named(named) => issues.retain(|issue| issue.is_named(named)),
+    }
+    let named = match whose {
+        Whose::First => "",
+        Whose::Each => task_id,
+        Whose::Named(named) => named,
+    };
+    if issues.is_empty() {
+        return Err(ActError::not_found("task issue", named));
+    }
     // A key two trackers share names neither: switching both could close the wrong one as it merges.
-    if its.next().is_some() {
+    if matches!(whose, Whose::Named(_)) && issues.len() > 1 {
         return Err(ActError::not_found("one task issue", named));
     }
-    if issue.part_of == part_of {
+    issues.retain(|issue| issue.part_of != part_of);
+    if issues.is_empty() {
         return Ok(());
     }
-    let set = set!("external_links"; "part_of" => part_of, "updated_at" => writing.timestamp()?);
-    let revision = writing.change(&issue.id, &set)?;
-    writing.record(&Fact {
-        project_id: Some(&issue.project_id),
-        aggregate_type: AggregateType::ExternalLink,
-        aggregate_id: &issue.id,
-        revision,
-        kind: "external_link.issue_part",
-        payload: fields! { "key" => issue.key.as_str(), "partOf" => part_of },
-        actor_id,
-        command_id: None,
-    })?;
+    let at = writing.timestamp()?;
+    for issue in &issues {
+        let set = set!("external_links"; "part_of" => part_of, "updated_at" => at.clone());
+        let revision = writing.change(&issue.id, &set)?;
+        writing.record(&Fact {
+            project_id: Some(&issue.project_id),
+            aggregate_type: AggregateType::ExternalLink,
+            aggregate_id: &issue.id,
+            revision,
+            kind: "external_link.issue_part",
+            payload: fields! { "key" => issue.key.as_str(), "partOf" => part_of },
+            actor_id,
+            command_id: None,
+        })?;
+    }
     touch_card(writing, task_id)
 }
 
@@ -69,12 +83,28 @@ impl Changes {
         part_of: bool,
         named: Option<String>,
     ) -> Result<(), ActError> {
+        let whose = named.map_or(Whose::First, Whose::Named);
+        self.set_issue_parts(task_id, part_of, whose).await?;
+        self.issues_changed(task_id);
+        Ok(())
+    }
+
+    /// The same of those `whose` says, whose pull requests say nothing of it until told.
+    pub async fn set_issue_parts(
+        &self,
+        task_id: &str,
+        part_of: bool,
+        whose: Whose,
+    ) -> Result<(), ActError> {
         let listening = &self.0.listening;
         let (actor, task) = (listening.instance.person_id.clone(), task_id.to_owned());
-        let setting = move |writing: &Writing<'_>| {
-            set_part(writing, &actor, (&task, part_of, named.as_deref()))
-        };
-        listening.ledger.write(None, setting).await?;
+        let setting =
+            move |writing: &Writing<'_>| set_parts(writing, &actor, (&task, part_of, &whose));
+        listening.ledger.write(None, setting).await
+    }
+
+    /// Brings a task's open pull requests in line with the issues it comes from, apart: each names them.
+    pub fn issues_changed(&self, task_id: &str) {
         let (inner, task_id) = (self.0.clone(), task_id.to_owned());
         let following = async move {
             let listening = &inner.listening;
@@ -83,8 +113,8 @@ impl Changes {
                 tracing::warn!(%error, "Could not bring a task’s pull requests in line with its issues");
             }
         };
+        let listening = &self.0.listening;
         (listening.background).fork("Changes.issuesChanged", &listening.scope, following);
-        Ok(())
     }
 }
 

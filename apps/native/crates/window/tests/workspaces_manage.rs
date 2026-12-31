@@ -332,7 +332,7 @@ mod menu {
     use super::*;
     use althar_client::elsewhere::model::{WorkspaceProject, WorkspaceProjects};
     use althar_window::features::workspaces::menu::{
-        Standing, goes_elsewhere, others_of, standing_of,
+        Standing, drawn_of, goes_elsewhere, others_of, standing_of,
     };
 
     fn project(working: u32, yours: u32) -> WorkspaceProject {
@@ -372,6 +372,31 @@ mod menu {
             },
         );
         overview
+    }
+
+    /// A task that moves on the one workspace every window is on draws none of them again whole, but where it is managed.
+    #[test]
+    fn a_workspaces_own_projects_are_no_part_of_what_its_windows_draw_of_all_of_them() {
+        let on = |keys: &[&str], working| {
+            let mut overview = overview();
+            overview.windows = (keys.iter())
+                .map(|key| ((*key).to_owned(), ConnectionState::Local))
+                .collect();
+            let local = overview.projects.get_mut("local").expect("its projects");
+            local.list = vec![project(working, 0)];
+            overview
+        };
+        let same = |keys: &[&str], managed| {
+            drawn_of(on(keys, 1), managed) == drawn_of(on(keys, 2), managed)
+        };
+        assert!(same(&["local"], false));
+        assert!(!same(&["local"], true), "Manage workspaces says them");
+        assert!(!same(&["other"], false), "another's menu counts them");
+        assert!(!same(&["local", "other"], false), "as one of two's does");
+        // What else there is of it is drawn.
+        let mut opened = on(&["local"], 1);
+        opened.opened.insert("2".into(), 5);
+        assert!(drawn_of(opened, false) != drawn_of(on(&["local"], 1), false));
     }
 
     #[test]
