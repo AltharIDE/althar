@@ -12,6 +12,8 @@ use crate::support::home::PROJECT;
 /// Its task, from two issues of its repository.
 async fn from_two() -> Stage {
     let stage = Stage::new().await;
+    // A link is read through a connection that is signed in.
+    stage.run("UPDATE connections SET state = 'ready'");
     for (number, title) in [(12, "It loses a cent"), (13, "And the tax")] {
         let issue = FakeIssue::new(format!("meridian/api#{number}"), title);
         stage.host.add_issue(issue);
