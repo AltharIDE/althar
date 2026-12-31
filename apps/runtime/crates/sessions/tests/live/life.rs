@@ -99,7 +99,7 @@ async fn a_lead_is_started_recorded_and_stopped() {
         concat!(
             r#"[["provider_session.starting","{\"agentId\":\"codex\",\"accountId\":\"acc#1\"}"],"#,
             r#"["provider_session.active","{\"externalSessionId\":\"fake-1\",\"mode\":\"ask\"}"],"#,
-            r#"["provider_session.stop_requested","{\"state\":\"completed\",\"reason\":\"stopped\"}"],"#,
+            r#"["provider_session.stop_requested","{\"state\":\"completed\",\"reason\":\"stopped\",\"stoppedBy\":\"person\"}"],"#,
             r#"["provider_session.completed","{\"stop\":{\"signal\":\"SIGTERM\",\"survivors\":false},\"reason\":\"stopped\"}"]]"#,
         )
     );

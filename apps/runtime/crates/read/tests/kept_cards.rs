@@ -19,6 +19,7 @@ use althar_record::states::tasks::{move_task, new_task};
 use althar_record::{Change, Ledger, Making, Options, Store, WriteError, set, sql};
 use althar_rt_read::board::board;
 use althar_rt_read::card_watcher::watch_cards;
+use althar_rt_read::looked::Looked;
 use althar_rt_read::{Queries, Reading};
 use althar_rt_store::{Artifacts, Config, Instance, Lane, Reads};
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 struct Home {
     ledger: Ledger,
     queries: Queries,
+    looked: Arc<Looked>,
     _held: tempfile::TempDir,
 }
 
@@ -65,6 +67,7 @@ impl Home {
         let reading = Reading::new(instance, config, SystemClock::shared());
         let home = Self {
             ledger,
+            looked: reading.looked.clone(),
             queries: Queries::new(reading, Reads::new(store), git),
             _held: held,
         };
@@ -131,8 +134,8 @@ impl Home {
         settled.await.unwrap();
     }
 
-    /// The task is called so from now on, and the feed says it changed.
-    async fn titled(&self, title: &'static str) {
+    /// The task is called so from now on, and the feed says it changed, here.
+    async fn titled(&self, title: &'static str) -> i64 {
         let titled = self.ledger.write(None, move |writing| {
             writing.run(sql!("UPDATE tasks SET title = ?1"), [title])?;
             let (project, task) = (one("proj"), one("task"));
@@ -141,10 +144,9 @@ impl Home {
                 aggregate_type: AggregateType::Task,
                 aggregate_id: &task,
                 revision: 2,
-            })?;
-            Ok::<_, WriteError>(())
+            })
         });
-        titled.await.unwrap();
+        titled.await.unwrap()
     }
 
     /// How many times the feed said its card changed.
@@ -223,5 +225,29 @@ async fn is_said_again_where_a_read_showed_it_otherwise_than_the_watcher_last_sa
     grown.offer(());
     background.settled().await;
     assert_eq!(home.said().await, before);
+    scope.close().await;
+}
+
+#[tokio::test]
+async fn is_said_where_a_read_showed_it_otherwise_though_it_moved_before_this_runtime_opened() {
+    let home = Home::new().await;
+    let mut kept = home.card().await;
+    kept["title"] = "As kept".into();
+    home.keeps(&kept).await;
+    // It moved, and Althar closed before its card was written again.
+    home.titled("Retry twice").await;
+    let last = home.titled("Add a retry").await;
+    let (background, scope) = (Background::new(SystemClock::shared()), Scope::new());
+    let grown = Queue::sliding(1);
+    let (queries, ledger) = (home.queries.clone(), home.ledger.clone());
+    watch_cards(&background, &scope, queries, ledger, grown.clone(), last);
+    // A window reads it before it is looked at, as it was in between, with more cards than a round looks at.
+    for other in 0..8 {
+        home.looked.shown(&format!("earlier_{other}"), "[]", 0);
+    }
+    let shown = json!([kept]).to_string();
+    home.looked.shown(&one("task"), &shown, 0);
+    background.settled().await;
+    assert_eq!(home.said().await, 1);
     scope.close().await;
 }

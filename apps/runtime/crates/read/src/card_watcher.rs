@@ -71,7 +71,7 @@ enum Why {
     /// Time, or what other tasks do, may have moved it: said where it came out otherwise than it was written.
     Time,
     /// A preset or its project's rules moved it, or it moved before this runtime opened: no change says so of it, nor does
-    /// this.
+    /// this, but to a read that showed it otherwise.
     Quiet,
 }
 
@@ -330,16 +330,16 @@ impl Watcher {
             };
             let last = self.said.get(&id);
             let as_shown = matches!(why, Why::Shown);
-            let otherwise = |view: &str| read[&id].iter().any(|before| !same(before, view));
-            let is_said = match (&why, &shown) {
-                (Why::Moved { .. }, Some(shown)) => {
-                    last != Some(&shown.whole) || otherwise(&shown.view)
-                }
-                (Why::Moved { .. }, None) => true,
-                (Why::Shown, Some(shown)) => otherwise(&shown.view),
-                (Why::Time, Some(shown)) => shown.before.as_ref() != Some(&shown.view),
-                (Why::Quiet, _) | (_, None) => false,
-            };
+            // A window that read it otherwise is told, whatever it is worked out for.
+            let otherwise =
+                |shown: &Shown| read[&id].iter().any(|before| !same(before, &shown.view));
+            let is_said = shown.as_ref().is_some_and(otherwise)
+                || match (&why, &shown) {
+                    (Why::Moved { .. }, Some(shown)) => last != Some(&shown.whole),
+                    (Why::Moved { .. }, None) => true,
+                    (Why::Time, Some(shown)) => shown.before.as_ref() != Some(&shown.view),
+                    (Why::Shown | Why::Quiet, _) | (_, None) => false,
+                };
             if is_said {
                 let project_id = match (&shown, why) {
                     (Some(shown), _) => shown.project_id.clone(),
