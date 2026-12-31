@@ -13,9 +13,10 @@ use althar_rt_store::ActError;
 use althar_rt_store::reads::{ReadError, rows};
 
 use super::carrying::{Carrying, Picked, StepAnswer};
-use super::record::Run;
+use super::record::{Planned, Run};
 use super::service::Inner;
 use super::stuck_info::StuckInfo;
+use super::waiting::Waiting;
 
 /// The answer a step waits for its place with, or was let into it with and hasn't started on yet.
 struct KeptAnswer {
@@ -139,6 +140,38 @@ impl Inner {
             aggregate_id: None,
             payload: fields! { "placed" => attempt_id },
         }
+    }
+
+    /// What the person told a step that isn't started with it after all (`keepWords`): theirs in the task's thread, where
+    /// whichever agent leads it next reads it first. Who their answer picked for it, or left picked.
+    pub(super) async fn keeps_words(
+        &self,
+        run: &Run,
+        attempt_id: &str,
+        output: Option<&str>,
+    ) -> Option<Planned> {
+        let waited = Waiting::read(output, "");
+        let KeptAnswer {
+            info,
+            answer,
+            sender,
+        } = KeptAnswer::read(&waited.place).filter(|_| waited.is_answered())?;
+        if matches!(answer, StepAnswer::Tell { .. }) {
+            let envelope = self.answered_by(attempt_id, &waited.since);
+            let told = self.tells(run, Carrying::of(answer.clone(), envelope, sender));
+            if let Err(error) = told.await {
+                tracing::warn!(%error, "Could not keep what a step was told");
+            }
+        }
+        let picked = match as_picked(&info, answer) {
+            StepAnswer::Retry(picked) => Some(picked),
+            _ => info.picked(),
+        };
+        picked.map(|picked| Planned {
+            agent_id: picked.agent_id,
+            model: picked.model,
+            effort: picked.effort,
+        })
     }
 
     /// Carries on a step the person answered for, now it has the place it waited for.

@@ -31,6 +31,7 @@ use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::leading::Pick;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::{Live, Reads};
 use serde_json::json;
 
@@ -92,7 +93,7 @@ async fn answered(runtime: &Runtime) -> (Questions, Box<ToTell>) {
     // Said by itself, the fake plays the scenario it names.
     runtime.sends(hello("question")).await;
     let attention_id = runtime.waiting().await;
-    let stop = runtime.sessions().stop(COORDINATOR);
+    let stop = runtime.sessions().stop(COORDINATOR, TurnStopper::Person);
     runtime.as_time_goes(stop).await.unwrap();
     runtime.settled().await;
     let home = &runtime.home;
@@ -197,7 +198,11 @@ async fn an_answer_whose_agent_the_person_stopped_as_it_started_starts_none_at_t
     runtime.now.agents.says(|says| says.held = held);
     let telling = tells(&runtime, questions, tell);
     until("another starts", || runtime.rows(SESSIONS) == "[[2]]").await;
-    runtime.sessions().stop(COORDINATOR).await.unwrap();
+    runtime
+        .sessions()
+        .stop(COORDINATOR, TurnStopper::Person)
+        .await
+        .unwrap();
     slow.open();
     assert!(telling.await.unwrap().unwrap_err().is_stopped());
     runtime.settled().await;
@@ -233,7 +238,7 @@ async fn an_answer_read_by_one_the_person_started_starts_none_at_the_next_launch
     let telling = until("it is told", || told(&runtime) == 1);
     runtime.as_time_goes(telling).await;
     runtime.settled().await;
-    let stop = runtime.sessions().stop(COORDINATOR);
+    let stop = runtime.sessions().stop(COORDINATOR, TurnStopper::Person);
     runtime.as_time_goes(stop).await.unwrap();
     let started = runtime.rows(SESSIONS);
     let runtime = runtime.crash().await;

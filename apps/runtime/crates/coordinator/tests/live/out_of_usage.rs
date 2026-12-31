@@ -10,6 +10,7 @@ use althar_rt_place::policy::rules::AccountRule;
 use althar_rt_sessions::out_of_usage::{OutOfUsage, Parts};
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::leading::Pick;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::{ActError, Reads};
 use althar_wire::generated::UsageLimit;
 use serde_json::json;
@@ -251,7 +252,11 @@ async fn stopped_as_another_takes_over(once: &str) {
     runtime.sends(hello("What are amounts in?")).await;
     let taking = || runtime.rows(SESSIONS).contains(once);
     runtime.as_time_goes(until("another starts", taking)).await;
-    runtime.sessions().stop(COORDINATOR).await.unwrap();
+    runtime
+        .sessions()
+        .stop(COORDINATOR, TurnStopper::Person)
+        .await
+        .unwrap();
     runtime.settled().await;
     let stopped = runtime.rows(SESSIONS);
     assert!(!stopped.contains("active"), "{stopped}");

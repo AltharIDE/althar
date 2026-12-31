@@ -38,7 +38,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
       DropChange: ({ taskId, change }) => api(pullRequests.dropChange(taskId, change, actorId)),
       MarkReady: ({ taskId, url }) => api(pullRequests.markReady(taskId, url)),
       PostScreenshots: ({ taskId, url, leftOut }) => api(screenshots.post({ taskId, url, leftOut })),
-      OpenChange: ({ taskId }) => api(runs.publish(taskId)),
+      OpenChange: ({ taskId }) => api(runs.publish(taskId, 'person')),
       Ship: ({ commandId, taskId, change, route }) =>
         api(
           Effect.flatMap(envelope('task.ship', { taskId, change: change ?? null, route: route ?? null }, commandId), (said) =>

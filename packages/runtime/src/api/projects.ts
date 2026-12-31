@@ -513,7 +513,7 @@ export const projectsHandlers = ({ actorId, api, positioned, envelope, personHom
             const removing = Effect.gen(function* () {
               const threads = yield* projects.remove(projectId, said.commandId)
               // Its runs are over, so no step answers an agent going: each one still on it stops, the coordinator too.
-              yield* Effect.forEach(threads, (threadId) => Effect.ignore(sessions.stop(threadId)), { discard: true })
+              yield* Effect.forEach(threads, (threadId) => Effect.ignore(sessions.stop(threadId, 'person')), { discard: true })
               // And what it runs stops, with no project left to stop it from.
               yield* Effect.provideContext(stopSetups({ projectId }), folderStore)
               yield* launches.stopAll(projectId)

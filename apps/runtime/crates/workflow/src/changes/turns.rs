@@ -222,10 +222,7 @@ impl Listening {
             .read(move |connection| listened(connection, task.as_deref()))
             .await?;
         let now = self.now() as f64;
-        let how = How {
-            began: Some(self.looks.bases.begins()),
-            ..How::default()
-        };
+        let how = self.begins();
         for link in &links {
             {
                 let mut pace = self.pace.now();
@@ -255,10 +252,6 @@ impl Listening {
 
     /// Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while.
     pub(super) async fn listen_to(&self, link: &Link, now: f64, how: How) {
-        let how = How {
-            began: how.began.or_else(|| Some(self.looks.bases.begins())),
-            ..how
-        };
         self.fetch_first(link, how).await;
         let looking = self.listens(link, how);
         let looked = self.locks.with_lock(&link.task_id, looking).await;
@@ -275,7 +268,7 @@ impl Listening {
             }
             pace.polled_at.insert(link.id.clone(), now);
         }
-        let looked = self.listens(link, How::default()).await;
+        let looked = self.listens(link, self.begins()).await;
         let answered = looked.is_ok();
         self.looked(link, now, looked);
         answered

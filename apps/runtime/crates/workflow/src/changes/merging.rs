@@ -443,8 +443,11 @@ impl Listening {
     /// Asked about every few seconds for a while, so its task settles once it has landed. A look that fails is made again next
     /// time; past the minute, listening as ever hears it land.
     async fn landing(&self, link: &Link) {
+        let how = self.begins();
         for _ in 0..LANDING_TURNS {
             self.clock.sleep(LANDING_EVERY).await;
+            // What it goes into is fetched before its task is held, once for all of these.
+            self.fetch_first(link, how).await;
             let looking = async {
                 let (task, id) = (link.task_id.clone(), link.id.clone());
                 let links = self
@@ -452,7 +455,9 @@ impl Listening {
                     .await?;
                 let now = links.into_iter().find(|one| one.id == id);
                 match now {
-                    Some(now) if now.seen()?.is_open() => self.look(&now).await.map(|_| true),
+                    Some(now) if now.seen()?.is_open() => {
+                        self.look_so(&now, how).await.map(|_| true)
+                    }
                     _ => Ok(false),
                 }
             };

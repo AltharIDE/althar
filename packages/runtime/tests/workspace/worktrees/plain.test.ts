@@ -179,7 +179,7 @@ describe('a plain task', () => {
         assert.isNotNull(thread.task.worktree)
         assert.isNull((yield* queries.board(place.projectId)).tasks.find((one) => one.taskId === task.id)?.changed)
         // There is nothing to open a pull request for, to merge here or to push.
-        const refused = yield* Effect.flip(runs.publish(task.id))
+        const refused = yield* Effect.flip(runs.publish(task.id, 'person'))
         assert.instanceOf(refused, NoChangeToOpen)
         assert.strictEqual((refused as NoChangeToOpen).why, 'nothing')
         const merging = yield* Effect.flip(changes.mergeHere(task.id, [{ repository: 'x', head: worktree.baseCommit }]))

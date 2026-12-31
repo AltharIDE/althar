@@ -22,6 +22,7 @@ use super::super::record::{Planned, Run};
 use super::super::service::Runs;
 use super::super::stuck_info::StepKind;
 use super::super::watching::last_agent;
+use super::is_theirs;
 use super::reads::asking;
 
 /// How long a step Althar carried on by itself is given to show life before going again counts as going soon after.
@@ -113,8 +114,12 @@ impl Runs {
         if self.waits_outside(thread_id).await? {
             // Only the person's stop takes it back: a lead at rest let go, for its worker to update, say, still waits. An older
             // release's end didn't say why.
-            let stopped = matches!(ended.reason.as_deref(), None | Some("stopped"));
-            if ended.state != "completed" || !stopped {
+            let theirs = match ended.reason.as_deref() {
+                None => true,
+                Some("stopped") => is_theirs(ended.stopped_by.as_deref()),
+                Some(_) => false,
+            };
+            if ended.state != "completed" || !theirs {
                 return Ok(());
             }
             inner.release_external(thread_id, "lead_stopped").await?;

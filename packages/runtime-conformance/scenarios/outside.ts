@@ -22,6 +22,9 @@ const opens = (title: string) => ({ act: 'open', path, title, author: 'sam' }) a
 const stands = (number: number, state: 'running' | 'passed' | 'failed') =>
   ({ act: 'checks', number, checks: [{ name: 'build', state }] }) as const
 
+/** Its host is out of reach the next time a pull request is read. */
+const away = { act: 'fail', method: 'change', reason: 'unreachable' } as const
+
 /** The person's answer to what the wait asks them. */
 const told = (note: string): Step => ({
   call: 'AnswerStuck',
@@ -43,6 +46,15 @@ const begins: ReadonlyArray<Step> = [...goesOn(1), says('"lastCheck":"2026')]
 
 /** All but the feed: which step hears that first look is a matter of time too. */
 const APART = ['answers ›', 'database ›', 'disk ›']
+
+/** What came of words said while it waits: which the log hears first, their turn or the card they moved, goes by the computer too. */
+const TOLD = [
+  'answers ›',
+  'disk ›',
+  ...['runs', 'node_attempts', 'user_inputs', 'turn_deliveries', 'thread_items', 'provider_sessions'].map(
+    (table) => `database › ${table} ›`,
+  ),
+]
 
 /** A lead that waits on something outside with its step open: what it may wait on, and what ends the wait. */
 export const outside: ReadonlyArray<Scenario> = [
@@ -78,7 +90,7 @@ export const outside: ReadonlyArray<Scenario> = [
   {
     name: 'a lead that waits for a time and is told something first: its wait is over, and the time starts nothing',
     seed: 'opened',
-    compared: APART,
+    compared: TOLD,
     folders: MADE,
     turns: {
       lead: [
@@ -102,7 +114,7 @@ export const outside: ReadonlyArray<Scenario> = [
   {
     name: 'a lead that waits for a time and is told something by a client of the API: it reads that, and waits on for its time',
     seed: 'opened',
-    compared: APART,
+    compared: TOLD,
     folders: MADE,
     turns: {
       lead: [[waits('The release', [time('09:01:00')]), { say: 'I wait.' }], [{ say: 'Noted.' }], ends],
@@ -136,6 +148,50 @@ export const outside: ReadonlyArray<Scenario> = [
       // As a computer that slept has it.
       { do: 'advance', ms: 120_000, during: true },
       ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead whose wait ran out while the computer slept, its host out of reach as it woke: it goes on once that can be read',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), { say: 'I wait for it.' }], ends],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      { host: [{ act: 'merge', number: 1 }, away] },
+      { do: 'advance', ms: 3 * 3_600_000, during: true },
+      ...looked,
+      // Asleep again through its next look, and again with no network: the hour it has to be read in starts over.
+      { host: [away] },
+      { do: 'advance', ms: 3 * 3_600_000, during: true },
+      ...looked,
+      { do: 'advance', ms: 900_000, during: true },
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead whose wait ran out on a host that can’t be read for an hour, which the person is asked about',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), { say: 'I wait for it.' }]],
+    },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      { host: [opens('Retry checkout')] },
+      ...onHost(true).slice(-1),
+      ...begins,
+      // Awake all the while, so each look comes as it is due, and none of them reads it.
+      ...Array.from({ length: 16 }).flatMap((): Array<Step> => [{ host: [away] }, { do: 'advance', ms: 300_000, during: true }]),
+      says('couldn’t read whether it was met'),
       ...looked,
     ],
   },

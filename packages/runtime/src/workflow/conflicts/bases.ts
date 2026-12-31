@@ -16,6 +16,12 @@ const PARENT_FETCHED = 'refs/althar/parent/'
 /** What git says where a remote answers, but hasn't the branch. */
 const NO_BRANCH = /couldn['’]t find remote ref/i
 
+/** When a look began, and how many fetches had by then. */
+export interface Began {
+  readonly at: number
+  readonly nth: number
+}
+
 /** How a look for conflicts is made. */
 export interface HowLooked {
   /** The person's Resolve now: past the rules, a stop and a round handed back. */
@@ -24,8 +30,11 @@ export interface HowLooked {
   readonly fresh: boolean
   /** Made by the sweep, which doesn't ask the host. */
   readonly sweep?: boolean
-  /** Where the look, or the turn or sweep it is part of, began (`begins`): what was fetched, or couldn't be, since stands for it. */
-  readonly began?: number
+  /**
+   * Where the look, or the turn or sweep it is part of, began (`begins`): what was fetched, or couldn't be, since stands for
+   * it, and so does what was fetched lately then, however long it waits for its task.
+   */
+  readonly began: Began
 }
 
 export const makeBases = (every: number) => {
@@ -35,6 +44,8 @@ export const makeBases = (every: number) => {
   const unreached = new Map<string, { readonly nth: number; readonly failed: GitFailed }>()
   /* How many fetches began: which came since a look did is told by it, not by a clock that may not have moved. */
   let fetches = 0
+  /* How many had begun when a branch last moved, as Althar saw: what one of those brings is from before it moved, so it isn't kept. */
+  let before = 0
   /* The repository of each pull request listened to, by its link, as its host last had it. */
   const repositories = new Map<string, Repository>()
 
@@ -63,12 +74,12 @@ export const makeBases = (every: number) => {
     host: CodeHost,
     repository: Repository,
     into: { readonly branch: string; readonly ref: string },
-    how: { readonly fresh: boolean; readonly began?: number | undefined },
+    how: { readonly fresh: boolean; readonly began: Began },
   ) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
-      const since = (one: { readonly nth: number }) => how.began !== undefined && one.nth > how.began
-      const lately = (one: { readonly at: number }) => at - one.at < every
+      const since = (one: { readonly nth: number }) => one.nth > how.began.nth
+      const lately = (one: { readonly at: number }) => how.began.at - one.at < every
       const key = `${folder.binding}:${into.ref}`
       const known = fetched.get(key)
       if (known !== undefined && (since(known) || (!how.fresh && lately(known)))) return known.tip
@@ -84,12 +95,13 @@ export const makeBases = (every: number) => {
       ).pipe(
         Effect.tapError((failed) =>
           Effect.sync(() => {
-            if (!NO_BRANCH.test(failed.stderr)) unreached.set(target.url, { nth, failed })
+            if (nth > before && !NO_BRANCH.test(failed.stderr)) unreached.set(target.url, { nth, failed })
           }),
         ),
       )
       unreached.delete(target.url)
-      fetched.set(key, { at, nth, tip })
+      // Of two at once, the later one's stands, whichever ended first.
+      if (nth > before && nth > (fetched.get(key)?.nth ?? 0)) fetched.set(key, { at, nth, tip })
       return tip
     })
 
@@ -97,9 +109,10 @@ export const makeBases = (every: number) => {
     refOf,
     tipOf,
     /** Where a look, or a turn or sweep of them, begins. */
-    begins: () => fetches,
-    /** One moved, as Althar saw: each is fetched again. */
+    begins: Effect.map(Clock.currentTimeMillis, (at): Began => ({ at, nth: fetches })),
+    /** One moved, as Althar saw: each is fetched again, one whose fetch is under way too. */
     moved: () => {
+      before = fetches
       fetched.clear()
       unreached.clear()
     },

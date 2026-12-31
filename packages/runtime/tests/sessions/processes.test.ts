@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { scenarios } from '@althar/provider-adapters/testing'
+import { scenarios, script } from '@althar/provider-adapters/testing'
 import { Effect, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -107,6 +107,27 @@ describe('agents as processes', () => {
       }),
     ),
   )
+
+  it.live('keeps all an agent said before it went, though it goes while that is still being read', () => {
+    const lines = Array.from({ length: 60 }, (_, at) => `Line ${at}.`)
+    const agent = script({ lead: [[...lines.map((say) => ({ say })), { fail: 'gone' as const }]] })
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
+      yield* until(
+        Effect.map(records(sessionId), (row) => [row]),
+        ([row]) => row?.session === 'lost',
+      )
+      const sql = yield* SqlClient.SqlClient
+      const said = yield* sql<{ text: string }>`
+        SELECT json_extract(content, '$.text') AS text FROM thread_items
+        WHERE thread_id = ${created.threadId} AND kind = 'agent_message' ORDER BY sequence`
+      assert.include(said.map((one) => one.text).join(''), 'Line 59.')
+      const [turn] = yield* turns(created.threadId)
+      assert.strictEqual(turn?.errorClass, 'agent_exited')
+    }).pipe(Effect.provide(runtime(':memory:', { script: agent })))
+  })
 
   it.live('records a session that could not start, and its process as unknown', () =>
     Effect.gen(function* () {

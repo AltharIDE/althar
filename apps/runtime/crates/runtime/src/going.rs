@@ -13,6 +13,7 @@ use althar_rt_place::launches::LaunchesGo;
 use althar_rt_read::Connection;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Lane, ReadError, Reads};
 use futures_util::future::{BoxFuture, join, join_all};
@@ -165,11 +166,11 @@ fn over(connection: &Connection, task_id: &str, thread_id: &str) -> Result<bool,
 }
 
 /// Stops the agent on a thread, or finds it gone already.
-async fn stop(sessions: &Sessions, thread_id: &str) {
+async fn stop(sessions: &Sessions, thread_id: &str, by: Option<TurnStopper>) {
     if sessions.on(thread_id).is_none() {
         return;
     }
-    if let Err(error) = sessions.stop_agent(thread_id).await {
+    if let Err(error) = sessions.stop_agent(thread_id, by).await {
         tracing::debug!(%error, thread = thread_id, "An agent wasn't stopped, as it was gone");
     }
 }
@@ -206,7 +207,7 @@ impl SessionsGo {
         join_all(threads.iter().map(|thread_id| {
             let sessions = &sessions;
             async move {
-                if let Err(error) = sessions.stop(thread_id).await {
+                if let Err(error) = sessions.stop(thread_id, TurnStopper::TaskStop).await {
                     tracing::debug!(%error, thread = thread_id, "No agent was stopped, as none was there");
                 }
             }
@@ -237,7 +238,7 @@ impl SessionsGo {
             let (task, thread) = (task_id.to_owned(), thread_id.clone());
             let read = move |connection: &Connection| over(connection, &task, &thread);
             match self.0.reads.run(Lane::Background, read).await {
-                Ok(true) => stop(&sessions, &thread_id).await,
+                Ok(true) => stop(&sessions, &thread_id, None).await,
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(%error, "A settled task couldn't be read, so its agent goes on");
@@ -254,7 +255,7 @@ impl Going for SessionsGo {
         Box::pin(async move {
             let Some(sessions) = sessions else { return };
             for thread in &threads {
-                stop(&sessions, thread).await;
+                stop(&sessions, thread, Some(TurnStopper::Person)).await;
             }
         })
     }
@@ -320,7 +321,7 @@ impl Going for SessionsGo {
                 return None;
             }
             for thread_id in on.threads(&sessions, &task_id) {
-                stop(&sessions, &thread_id).await;
+                stop(&sessions, &thread_id, None).await;
             }
             let read = move |connection: &Connection| {
                 first(

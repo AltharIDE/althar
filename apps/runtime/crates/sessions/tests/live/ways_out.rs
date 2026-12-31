@@ -17,6 +17,7 @@ use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::{Bare, ForSession, GivenSkills, Outfit};
 use althar_rt_store::ActError;
 use althar_rt_store::live::LiveEvent;
+use althar_rt_store::live::TurnStopper;
 use futures_util::future::{BoxFuture, FutureExt as _, join, ready};
 use serde_json::json;
 
@@ -147,7 +148,11 @@ async fn a_start_the_person_stopped_is_not_carried_on() {
     let sessions = runtime.sessions().clone();
     let starting = tokio::spawn(async move { sessions.start(asked("codex")).await });
     until("it is started", || is_there("98442")).await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert!(starting.await.unwrap().is_err());
     let runtime = runtime.restart().await;
     runtime.sessions().recover_queued();
@@ -193,7 +198,7 @@ async fn a_stop_that_comes_before_a_start_has_begun_calls_it_off() {
     // On one thread: the start is asked for first, and none of its work is done until both have been asked.
     let (started, stopped) = join(
         runtime.sessions().start(asked("codex")),
-        runtime.sessions().stop(THREAD),
+        runtime.sessions().stop(THREAD, TurnStopper::Person),
     )
     .await;
     assert!(started.unwrap_err().error.is_stopped());
@@ -310,7 +315,7 @@ async fn a_stop_waits_for_no_room_on_the_disk() {
     runtime.now.said.clear();
     runtime.disk_full(true).await;
 
-    let stopping = runtime.as_time_goes(runtime.sessions().stop(THREAD));
+    let stopping = runtime.as_time_goes(runtime.sessions().stop(THREAD, TurnStopper::Person));
     tokio::time::timeout(SOON, stopping).await.unwrap().unwrap();
     assert!(!runs(pid.unwrap().pid));
     assert!(runtime.sessions().on(THREAD).is_none());
@@ -398,6 +403,10 @@ async fn an_agent_slow_to_answer_is_found_by_the_next_launch() {
     assert!(!runs(pid));
     let state = "SELECT state FROM processes";
     assert_eq!(left.said(&left.read(state)).text(), r#"[["killed"]]"#);
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert!(starting.await.unwrap().is_err());
 }

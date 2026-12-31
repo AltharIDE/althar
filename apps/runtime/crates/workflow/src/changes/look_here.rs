@@ -156,8 +156,7 @@ impl Listening {
         let how = How {
             force,
             fresh: true,
-            began: Some(self.looks.bases.begins()),
-            ..How::default()
+            ..self.begins()
         };
         for link in self.listened_of(task_id).await? {
             if self.pace.is_let(&link, now) {
@@ -257,8 +256,7 @@ impl Inner {
         let warn = |error: &dyn std::fmt::Display| tracing::warn!(%error, "Could not look for a conflict to resolve");
         let how = How {
             sweep: true,
-            began: Some(listening.looks.bases.begins()),
-            ..How::default()
+            ..listening.begins()
         };
         let listened = listening.read(open_listened).await;
         for (link, task) in listened

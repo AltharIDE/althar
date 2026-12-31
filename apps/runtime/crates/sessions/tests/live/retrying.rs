@@ -88,10 +88,18 @@ async fn a_stop_with_nothing_to_stop_calls_off_no_try_again() {
 #[tokio::test]
 async fn a_stop_as_a_try_again_begins_leaves_what_failed_as_it_was() {
     let runtime = failed().await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     // On one thread: tried again first, and none of its work is done until both have been asked.
     let sessions = runtime.sessions();
-    let (tried, stopped) = join(sessions.try_again(THREAD, true), sessions.stop(THREAD)).await;
+    let (tried, stopped) = join(
+        sessions.try_again(THREAD, true),
+        sessions.stop(THREAD, TurnStopper::Person),
+    )
+    .await;
     assert!(tried.unwrap_err().is_stopped());
     stopped.unwrap();
     runtime.settled().await;
@@ -131,7 +139,7 @@ async fn a_thread_whose_agent_was_stopped_gets_it_again() {
     runtime.settled().await;
     // It is at rest there: there is nothing to try again.
     assert!(!sessions.try_again(THREAD, true).await.unwrap());
-    sessions.stop(THREAD).await.unwrap();
+    sessions.stop(THREAD, TurnStopper::Person).await.unwrap();
     assert!(sessions.try_again(THREAD, true).await.unwrap());
     assert_eq!(runtime.rows(SESSIONS), r#"[["completed"],["active"]]"#);
 }

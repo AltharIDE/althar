@@ -2,6 +2,7 @@
 //! anything of it begins, what follows the person's words, and the checkouts its tasks work in.
 
 pub mod admission;
+mod after_stop;
 pub mod answering;
 mod answering_checkout;
 mod beginning;

@@ -442,6 +442,28 @@ describe('changes to issues', () => {
     }).pipe(Effect.provide(withQueries({ linear: tracker })))
   })
 
+  it.live('go without an agent’s credit lines or what looks like a credential, what the description said before kept as it was', () => {
+    const github = makeFakeService({ product: 'github' })
+    github.addRepository(['meridian', 'api'])
+    github.addIssue({ ref: 'meridian/api#12', title: 'Docs are stale', body: 'Authorization: Basic made-up-by-a-person\n\nOld steps.' })
+    const issue = 'https://github.com/meridian/api/issues/12'
+    const signed = 'Now with steps: Authorization: Basic made-up-for-a-test\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+    return Effect.gen(function* () {
+      yield* connect('github')
+      const { access } = yield* project()
+      yield* callTool(access, 'comment_on_issue', { issue, body: signed })
+      assert.deepStrictEqual(github.issueComments('meridian/api#12'), ['Now with steps: Authorization: Basic [REDACTED]'])
+      yield* callTool(access, 'change_issues', {
+        changes: [{ issue, description: `Authorization: Basic made-up-by-a-person\n\n${signed}` }],
+        at_once: true,
+      })
+      assert.strictEqual(
+        (yield* github.issue('meridian/api#12')).body,
+        'Authorization: Basic made-up-by-a-person\n\nNow with steps: Authorization: Basic [REDACTED]',
+      )
+    }).pipe(Effect.provide(withQueries({ github })))
+  })
+
   it.live('never post a comment twice whose answer couldn’t be read: the card says to look on the tracker', () => {
     const tracker = linear()
     let calls = 0

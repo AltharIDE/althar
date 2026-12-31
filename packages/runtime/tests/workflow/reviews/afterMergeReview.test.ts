@@ -296,7 +296,7 @@ describe('what a small change’s review after its merge brings back', () => {
       git(path, 'add', 'follow-up.txt')
       git(path, 'commit', '-q', '-m', 'The next change')
       yield* until(cards(task.projectId), (all) => all[0]?.unshipped != null)
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       yield* until(
         Effect.sync(() => github.changes),
         (all) => all.length === 2,
@@ -347,7 +347,7 @@ describe('what a small change’s review after its merge brings back', () => {
         git(path, 'add', 'follow-up.txt')
         git(path, 'commit', '-q', '-m', 'A separately reviewed change')
         yield* until(cards(task.projectId), (all) => all[0]?.unshipped != null)
-        yield* runs.publish(task.taskId)
+        yield* runs.publish(task.taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 2,

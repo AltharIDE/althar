@@ -101,7 +101,7 @@ async fn a_turn_althar_cut_short_goes_on_at_try_again_and_one_the_person_stopped
         let sessions = runtime.sessions();
         sessions.interrupt(THREAD, Some(by), true).await.unwrap();
         assert_eq!(runtime.turns(2).await, ["completed", "interrupted"]);
-        sessions.stop(THREAD).await.unwrap();
+        sessions.stop(THREAD, TurnStopper::Person).await.unwrap();
         runtime
             .script
             .then("lead", json!([{ "say": "Mint prefers shade." }]));
@@ -139,7 +139,7 @@ async fn a_failed_request_taken_back_is_not_gone_on_with_and_one_left_is_said_on
         runtime.say("And the mint?").await;
         assert_eq!(runtime.turns(2).await.len(), 2);
         let sessions = runtime.sessions();
-        sessions.stop(THREAD).await.unwrap();
+        sessions.stop(THREAD, TurnStopper::Person).await.unwrap();
         let state = "SELECT state FROM user_inputs ORDER BY sequence DESC LIMIT 1";
         if taken {
             assert_eq!(runtime.rows(state), r#"[["queued"]]"#);
@@ -227,7 +227,11 @@ async fn an_answer_that_waits_in_the_queue_is_said_by_its_message_alone() {
     let told = &prompts(&runtime)[1];
     assert_eq!(told.matches("By the window").count(), 1, "{told}");
     // Told, the answer is the thread's to replay.
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert!(runtime.sessions().start_last(THREAD).await.unwrap());
     runtime.say("Is it dry there?").await;
     runtime.turns(3).await;

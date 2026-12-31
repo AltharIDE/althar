@@ -36,6 +36,7 @@ type Asked =
   | { readonly do: 'input'; readonly turn: number; readonly act: number; readonly given: string }
   | { readonly do: 'given' | 'answered' | 'wrong' | 'prompt' | 'session'; readonly one: unknown }
   | { readonly do: 'waits'; readonly waiting: boolean }
+  | { readonly do: 'starts' }
   | { readonly do: 'tools'; readonly role: Role; readonly tools: ReadonlyArray<unknown> }
 
 /** A turn on its way to the agent: its acts, those whose input the test makes marked `made`. */
@@ -52,14 +53,16 @@ const lines = (socket: Socket, each: (line: string) => void) => {
 }
 
 /**
- * Serves `script` to fake agents on the socket at `path`, until closed: what they received beside their turns, and how many
- * of them now wait for words in one.
+ * Serves `script` to fake agents on the socket at `path`, until closed: what they received beside their turns, how many of
+ * them now wait for words in one, and a hold on their sessions as they start.
  */
 export const serveScript = async (script: Script, path: string) => {
   const here = playing(script)
   const taken: Array<Turn> = []
   const received: Received = { prompts: [], sessions: [], tools: {} }
   const waiting = new Set<Socket>()
+  /** The sessions held as they start, while they are: each goes on once it is let. */
+  let starting: Array<() => void> | undefined
   const answer = async (asked: Asked, from: Socket): Promise<unknown> => {
     switch (asked.do) {
       case 'take': {
@@ -87,6 +90,10 @@ export const serveScript = async (script: Script, path: string) => {
         return void received.sessions.push(asked.one)
       case 'waits':
         return void (asked.waiting ? waiting.add(from) : waiting.delete(from))
+      case 'starts': {
+        const held = starting
+        return held === undefined ? undefined : new Promise<void>((resolve) => void held.push(resolve))
+      }
       case 'tools':
         return void (received.tools[asked.role] ??= asked.tools)
     }
@@ -116,6 +123,15 @@ export const serveScript = async (script: Script, path: string) => {
   return {
     received,
     waiting: () => waiting.size,
+    /** From now on a session that starts waits, until they are let go. */
+    holdStarts: () => void (starting ??= []),
+    /** How many have come to start since, and wait. */
+    starting: () => starting?.length ?? 0,
+    letStart: () => {
+      const held = starting ?? []
+      starting = undefined
+      for (const start of held) start()
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve())
@@ -127,7 +143,7 @@ export const serveScript = async (script: Script, path: string) => {
 /** The script another process serves at `path`, as the options of a fake agent that plays it. */
 export const scriptAt = async (
   path: string,
-): Promise<Pick<FakeAgentOptions, 'promptAsked' | 'sessionAsked' | 'offered'> & { readonly script: Playing }> => {
+): Promise<Pick<FakeAgentOptions, 'promptAsked' | 'beforeNewSession' | 'sessionAsked' | 'offered'> & { readonly script: Playing }> => {
   const socket = connect(path)
   await new Promise<void>((resolve, reject) => {
     socket.once('connect', resolve)
@@ -174,6 +190,7 @@ export const scriptAt = async (
   }
   return {
     script,
+    beforeNewSession: async () => void (await tell({ do: 'starts' })),
     promptAsked: async (one) => void (await tell({ do: 'prompt', one })),
     sessionAsked: (one) => void tell({ do: 'session', one }),
     offered: (role, tools) => void tell({ do: 'tools', role, tools }),

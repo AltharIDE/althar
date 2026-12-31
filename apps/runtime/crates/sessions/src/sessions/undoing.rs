@@ -6,6 +6,7 @@ use std::sync::Arc;
 use althar_kit::background::Latch;
 use althar_kit::errors::{ErrorCode, UndoRefusedWhy};
 use althar_record::Envelope;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 
@@ -102,8 +103,11 @@ impl Core {
                 let (why, files) = (UndoRefusedWhy::StopFirst, Vec::new());
                 return Err(ErrorCode::UndoRefused { why, files }.into());
             }
-            self.stop_running(&running, StopRequest::Completed(StopReason::Stopped))
-                .await;
+            self.stop_running(
+                &running,
+                StopRequest::Completed(StopReason::Stopped(Some(TurnStopper::Person))),
+            )
+            .await;
         }
         let paused = thread_id.to_owned();
         let paused = self.ledger.write(None, move |writing| {

@@ -159,7 +159,7 @@ pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
 pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
     (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
-    let stopped = asked.services.sessions.stop(thread_id);
+    let stopped = asked.services.sessions.stop(thread_id, TurnStopper::Person);
     stopped.await.map_err(asked.failed())?;
     let changes = &asked.services.changes;
     (changes.lead_stopped(StoppedOf::Thread(thread_id), Stopped::Stopped)).await;

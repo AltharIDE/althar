@@ -2,6 +2,7 @@
 //! its lead isn't asked, for as long as that stands and no longer; and a branch fetched to merge with before its task is held.
 
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -87,6 +88,31 @@ async fn turned_off_nothing_more_is_said_of_a_branch_merging_here() {
     on.sweep().await;
     assert_eq!(on.card().await, (None, None));
     on.stage.run(OVER);
+}
+
+#[tokio::test]
+async fn a_branch_that_moves_as_the_host_is_asked_is_merged_as_the_host_has_it() {
+    let moves: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+    let next = moves.clone();
+    let on = Ready::hosted(move |options| {
+        options.conflicts_of = Some(Arc::new(move |_| {
+            let other = next.lock().unwrap().take()?;
+            git(&other, &["push", "-q", "origin", "main"]);
+            Some(true)
+        }));
+    })
+    .await;
+    on.open().await.unwrap();
+    on.stage.home.background.settled().await;
+    on.stage.run(STOPPED);
+    let other = on.root.path().join("other");
+    git(on.root.path(), &["clone", "-q", "remote.git", "other"]);
+    commit(&other, "b.txt", "theirs");
+    *moves.lock().unwrap() = Some(other);
+    on.stage.changes.look_for_conflicts(PROJECT.to_owned());
+    on.stage.home.background.settled().await;
+    assert!(moves.lock().unwrap().is_none());
+    assert_eq!(on.unsent().await.as_deref(), Some("It’s stopped."));
 }
 
 #[tokio::test(flavor = "multi_thread")]

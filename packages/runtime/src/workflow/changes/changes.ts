@@ -1089,6 +1089,10 @@ export class Changes extends Context.Service<
         get holdBeforePush(): ChangeHostDependencies['holdBeforePush'] {
           return holdBeforePush
         },
+        bases,
+        get fetchFirst(): ChangeHostDependencies['fetchFirst'] {
+          return fetchFirst
+        },
         hostOfRemotes,
         instance,
         lineIn,
@@ -1151,6 +1155,7 @@ export class Changes extends Context.Service<
       } = yield* makeChangeListening({
         askedOf,
         baseMoved,
+        bases,
         behindAny,
         get checked(): ChangeListeningDependencies['checked'] {
           return checked
@@ -1629,7 +1634,7 @@ export class Changes extends Context.Service<
       )
 
       /* Listening: each listened change is asked about when its time comes, sooner when its task asks, later when its service says to wait. */
-      const waitUntil = new Map<string, number>()
+      const waitUntil = new Map<string, { readonly at: number; readonly limited: boolean }>()
       const wake = yield* Queue.sliding<string | null>(16)
       const wakeNow = (taskId: string | null) => void Queue.offerUnsafe(wake, taskId)
 
@@ -1643,10 +1648,10 @@ export class Changes extends Context.Service<
             WHERE kind = 'change' AND listening = 1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
               ${only === null ? sql`` : sql`AND task_id = ${only}`}`
           const now = yield* Clock.currentTimeMillis
-          const began = bases.begins()
+          const began = yield* bases.begins
           for (const link of due) {
             if (only === null) {
-              if ((waitUntil.get(link.id) ?? 0) > now) continue
+              if ((waitUntil.get(link.id)?.at ?? 0) > now) continue
               // A pull request first seen this launch counts as busy until it has been quiet a while.
               if (!newsAt.has(link.taskId)) newsAt.set(link.taskId, now)
               const unknown = unknownFor.get(link.id) ?? 0
@@ -1654,7 +1659,7 @@ export class Changes extends Context.Service<
               if (!due && (unknown === 0 || unknown > UNKNOWN_TURNS)) continue
             }
             polledAt.set(link.id, now)
-            yield* listenTo(link, now, { began })
+            yield* listenTo(link, now, { force: false, fresh: false, began })
           }
           // A change no longer listened to, merged, closed, its task or project gone, is forgotten: these would keep one for each forever.
           if (only === null) {
@@ -1669,9 +1674,13 @@ export class Changes extends Context.Service<
           }
         })
 
-      /** Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. */
-      const listenTo = (link: LinkRow, now: number, asked: Partial<HowLooked> = {}) => {
-        const how = { force: false, fresh: false, began: bases.begins(), ...asked }
+      /**
+       * Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. Told
+       * to wait, it isn't asked before, whoever asks: not as the person looks at its task, nor as what opened it is done.
+       */
+      const listenTo = (link: LinkRow, now: number, how: HowLooked) => {
+        const waits = waitUntil.get(link.id)
+        if (waits?.limited === true && waits.at > now) return Effect.succeed(false)
         const looking = locked(link.taskId)(
           Effect.gen(function* () {
             // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
@@ -1685,9 +1694,9 @@ export class Changes extends Context.Service<
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const error = Option.getOrUndefined(Cause.findErrorOption(cause))
-              if (error instanceof ConnectorFailed && error.reason === 'rate_limited' && error.retryAt !== undefined)
-                waitUntil.set(link.id, Date.parse(error.retryAt))
-              else waitUntil.set(link.id, now + Duration.toMillis(every) * 4)
+              const limited = error instanceof ConnectorFailed && error.reason === 'rate_limited'
+              const until = limited && error.retryAt !== undefined ? Date.parse(error.retryAt) : now + Duration.toMillis(every) * 4
+              waitUntil.set(link.id, { at: until, limited })
               if (!(error instanceof ConnectorFailed) || error.reason === 'invalid_response')
                 yield* Effect.logWarning('Could not listen to a pull request', cause)
               return false
@@ -1770,7 +1779,7 @@ export class Changes extends Context.Service<
         Effect.gen(function* () {
           yield* lookHere(task, force)
           const now = yield* Clock.currentTimeMillis
-          const how = { force, fresh: true, began: bases.begins() }
+          const how = { force, fresh: true, began: yield* bases.begins }
           for (const link of yield* linksOf(task.taskId)) if (link.listening === 1) yield* listenTo(link, now, how)
         })
 
@@ -1821,7 +1830,7 @@ export class Changes extends Context.Service<
           WHERE kind = 'change' AND listening = 1 AND state = 'open'
             AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
           ORDER BY created_at`
-        const began = bases.begins()
+        const began = yield* bases.begins
         for (const listed of links) {
           const [link] = (yield* linksOf(listed.taskId)).filter((one) => one.id === listed.id)
           if (link?.listening === 1) yield* fetchFirst(link, { force: false, fresh: false, began })
@@ -2184,7 +2193,7 @@ export class Changes extends Context.Service<
               const { link } = yield* current(taskId, url)
               const now = yield* Clock.currentTimeMillis
               polledAt.set(link.id, now)
-              if (!(yield* listenTo(link, now))) return 'unseen'
+              if (!(yield* listenTo(link, now, { force: false, fresh: false, began: yield* bases.begins }))) return 'unseen'
               const looked = (yield* linksOf(taskId)).find((one) => one.id === link.id)
               return looked === undefined ? 'unseen' : yield* runAgainYet(looked, head, failing)
             }),

@@ -156,14 +156,14 @@ impl Moves {
             return Ok(Outcome::Nothing(plan_moved(slug)));
         }
         let standing = self.standing(&task.id).await?;
-        let carries_on = || ActError::owed("carrying a stopped task on");
         if standing.state == "abandoned" {
-            // Cut short when it was discarded, it carries on as a stopped one does: until its runs can, it isn't opened either.
-            if standing.run_state.as_deref() == Some("suspended") {
-                return Err(carries_on().into());
-            }
+            // Cut short when it was discarded, it carries on as a stopped one does: where its runs can't yet, it isn't opened.
+            self.runs.can_resume(&task.id).await?;
             let said = self.said("task.reopen", of_task(task), actor_id)?;
             Box::pin(self.checkouts.course().reopen(said, &task.id)).await?;
+            if can(&self.standing(&task.id).await?, "resume") {
+                self.resumes(task, actor_id).await?;
+            }
             return Ok(Outcome::Done(format!(
                 "Restarted {slug}: it is open again, on its worktree and branch."
             )));
@@ -190,7 +190,10 @@ impl Moves {
             });
         }
         if can(&standing, "resume") {
-            return Err(carries_on().into());
+            self.resumes(task, actor_id).await?;
+            return Ok(Outcome::Done(format!(
+                "Restarted {slug}: it carries on from the step it was on, with its last lead."
+            )));
         }
         Ok(Outcome::Nothing(match standing.state.as_str() {
             "done" => format!("{slug} is settled. Writing to its lead opens it again."),
@@ -198,6 +201,12 @@ impl Moves {
                 "{slug} isn’t stopped, held or discarded: there is nothing to restart. Message its lead to change what it does."
             ),
         }))
+    }
+
+    /// Its run carried on with its last lead.
+    async fn resumes(&self, task: &Named, actor_id: &str) -> Result<(), NotMoved> {
+        let said = self.said("task.resume", of_task(task), actor_id)?;
+        Ok(Box::pin(self.runs.resume(said, &task.id, None)).await?)
     }
 
     pub(super) async fn settles_done(

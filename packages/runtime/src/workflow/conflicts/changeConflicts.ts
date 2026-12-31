@@ -1068,7 +1068,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           yield* Effect.logWarning('Could not fetch the branch a pull request goes into', Cause.fail(fetched.failed))
           return yield* Effect.as(couldnt(couldntFetch(now.target, fetched.failed)), false)
         }
-        const target = fetched.tip
+        let target = fetched.tip
         // The branch itself, whatever its folder is on: it may be on another change's by now, or in the middle of a rebase.
         const read = yield* commitOf(folder.path, `refs/heads/${folder.branch}`).pipe(Effect.result)
         if (Result.isFailure(read)) {
@@ -1076,7 +1076,18 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           return yield* Effect.as(couldnt(couldntRead(read.failure)), false)
         }
         const from = read.success
-        const merged = yield* gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        let merged = yield* merging()
+        // Its host says it conflicts, and it doesn't with what was fetched before the host was asked: that branch may have moved in
+        // between, so it is fetched once more, but where the two are known to differ on this head already.
+        const known = cleanHere.get(link.id)
+        if (merged.code === 0 && says && !(known?.hostSaid === true && known.head === now.headSha)) {
+          const again = yield* bases.tipOf(folder, host, repository, into, { fresh: true, began: yield* bases.begins }).pipe(Effect.option)
+          if (Option.isSome(again) && again.value !== target) {
+            target = again.value
+            merged = yield* merging()
+          }
+        }
         if (merged.code === 0) {
           const was = cleanHere.get(link.id)
           cleanHere.set(link.id, { head: now.headSha, hostSaid: says })

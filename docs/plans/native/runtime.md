@@ -103,7 +103,8 @@ says whether the computer is online; the harness sets it, and what the computer 
    asked. Done for a task's lead: it is told to carry on where its own limit on a turn cut it off or its turn did nothing, reminded once, handed
    to another agent, held for its service or its connection, moved on where it is out of usage, and started again where it is gone, once in a
    while. A round of work after the plan that made nothing new ends quietly, and one whose agent only restated its report is over; both are
-   ported and can't be reached until rounds open (6). Left of it: an aside its lead asked to make a task (`carryOnAsTask`), and a review's end, whose
+   ported and can't be reached until rounds open (6). One stopped as it ends opens no pull request by itself, only the person's
+   own press does (`changes/open_change.rs`, `Asks`). Left of it: an aside its lead asked to make a task (`carryOnAsTask`), and a review's end, whose
    missed report is kept with its attempt (5). `Runs.followUp` hears both ends (`runs/follow.rs`); the other reactions to them aren't all here.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
    `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/ship/ending.rs`). Done: a lead's
@@ -111,12 +112,22 @@ says whether the computer is online; the harness sets it, and what the computer 
    opened, and where it can't be, the person tries it again or goes on without it (`letting_go.rs`). A plan with a review refuses it until 5.
    With `wait_for` the lead's step waits on a pull request, a commit's checks or a time with no agent at work (`runs/outside/`): looked at every
    half minute, later each time where its host can't be read, and carried on as it is over, or the person asked where it can't be.
+   Only the person takes it back: by words of their own (`wordsRead`), or by stopping its turn, its session or its task. A turn that a client of the
+   API's words began, or that Althar or the agent ended, leaves it as it is, and so does a session let go at rest, or one Althar stopped as it
+   stalled: a session's end says who stopped it (`stoppedBy`). Its deadline is said to have passed only once what it waits for was looked at
+   and hadn't come. Where that can't be read, it is looked at for an hour more, from the first look past the deadline (a computer that just woke
+   has no network yet), and then the person is asked, told so. The pull request of work cut short opens on the person's word alone
+   (`Asks::Person`): `open_task_pull_request`, once it is here, asks for it as `Asks::Itself` in a turn their message didn't start.
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
-   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout` and `StopTask`
-   (`course/stopping.rs`): its run suspended first, then every agent on it stopped, one still starting too. What the person answers stays with its step
+   `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout`, `StopTask`
+   (`course/stopping.rs`: its run suspended first, then every agent on it stopped, one still starting too) and `ResumeTask`
+   (`after_stop.rs`): the run on a new attempt, from the step it was cut short in, on its last lead or the one the person picks, with what they
+   said meanwhile; its place or its checkout waited for again; a publish cut short taken up by its Ship. It holds
+   the task's turn only until its step is admitted, so a stop never waits for its lead to start, or for its work to go up. One whose review was cut short, or
+   was being settled, is refused before anything is written, until 5. What the person answers stays with its step
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
-   picked. A step that waits for a place as a restart or a stop left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
+   picked. A step that waits for a place as a restart left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
 
 Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.

@@ -103,6 +103,13 @@ pub(super) fn outcome(mode: Mode, seen: &[Observation]) -> Outcome {
     }
 }
 
+/// Whether what couldn't be read leaves it open whether a wait that isn't met is: one of any conditions may be met unseen, and
+/// one of all of them only while no other was seen not to be.
+pub(super) fn undecided(mode: Mode, seen: &[Observation]) -> bool {
+    let unread = |one: &Observation| one.error.is_some();
+    seen.iter().any(unread) && (mode == Mode::Any || seen.iter().all(|one| one.met || unread(one)))
+}
+
 /// The one repository a condition names, by its name or its path on its host.
 fn named<'a>(places: &'a [Result<Place, String>], repository: &str) -> Result<&'a Place, ActError> {
     let asked = trim(repository).to_lowercase();
@@ -253,6 +260,7 @@ impl Inner {
             last_check: None,
             failures: 0,
             error: None,
+            unread_since: None,
         })
     }
 }
@@ -303,6 +311,15 @@ mod tests {
             blocked: Some("Closed".to_owned()),
             ..Observation::default()
         };
+        let unmet = Observation::default();
+        for (mode, seen, open) in [
+            (Mode::Any, [unmet.clone(), unread.clone()], true),
+            (Mode::All, [met.clone(), unread.clone()], true),
+            (Mode::All, [unmet.clone(), unread.clone()], false),
+            (Mode::Any, [unmet.clone(), unmet], false),
+        ] {
+            assert_eq!(undecided(mode, &seen), open);
+        }
         let both = [met.clone(), unread];
         assert_eq!(outcome(Mode::All, &both), Outcome::Waiting);
         assert_eq!(outcome(Mode::Any, &both), Outcome::Ready);

@@ -201,7 +201,11 @@ async fn a_stop_as_a_lost_session_is_handed_over_stops_the_thread() {
     let taking = runtime.sessions().handing_over(THREAD).unwrap();
     assert_eq!(taking.agent_id, "codex");
     assert!(runtime.sessions().summary(THREAD).unwrap().handing_over);
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     held.open();
     let stopped = until("the lost session stops", || {
         runtime.sessions().on(THREAD).is_none()

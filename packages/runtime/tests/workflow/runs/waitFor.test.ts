@@ -32,6 +32,7 @@ import {
   repository,
   runtime,
   turns,
+  settle,
   until,
   withWork,
 } from '../../support/support'
@@ -297,7 +298,7 @@ describe('a lead waiting for an external condition', () => {
         })
         gate.open('[lead:slowly]')
         yield* idle(task.threadId)
-        yield* (yield* Sessions).stop(task.threadId)
+        yield* (yield* Sessions).stop(task.threadId, 'person')
         yield* until(held(task.taskId), (rows) => rows.length === 0)
         yield* TestClock.adjust(Duration.seconds(31))
         assert.lengthOf(yield* turns(task.threadId), 1)
@@ -327,6 +328,36 @@ describe('a lead waiting for an external condition', () => {
         yield* TestClock.adjust(Duration.seconds(61))
         yield* ready(task.projectId, task.taskId)
         assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
+    )
+  })
+
+  it.effect('a lead whose session Althar stops, gone quiet twice, still waits; once the person stops it, its wait is over', () => {
+    const gate = holds()
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* planned(repository())
+        const now = yield* Clock.currentTimeMillis
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Wait briefly',
+          conditions: [{ kind: 'time', at: new Date(now + 60_000).toISOString() }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const ends = (count: number) =>
+          until(
+            sql<{ state: string }>`SELECT state FROM work_items WHERE kind = 'session_ended'`,
+            (rows) => rows.length === count && rows.every((row) => row.state === 'done'),
+          )
+        yield* sessions.stop(task.threadId, 'stall')
+        yield* ends(1)
+        assert.lengthOf(yield* held(task.taskId), 1)
+        yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
+        yield* sessions.stop(task.threadId, 'person')
+        yield* ends(2)
+        assert.lengthOf(yield* held(task.taskId), 0)
       }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
     )
   })
@@ -809,6 +840,85 @@ describe('a lead waiting for an external condition', () => {
           withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) }),
         ),
       ),
+    )
+  })
+
+  /** A lead that waits for a merge for five seconds, on a host that can't be reached while `away` says so. */
+  const cutOff = (gate: ReturnType<typeof holds>) => {
+    const { working, bare } = hosted()
+    const host = { away: false }
+    const github = makeFakeService({
+      pushUrl: () => bare,
+      waitsFor: (method) => {
+        if (host.away && method === 'change') github.failNext('change', 'unreachable')
+        return Effect.void
+      },
+    })
+    github.addRepository(['meridian', 'api'])
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'A change', author: 'ada' })
+    const waits = Effect.gen(function* () {
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: (yield* Instance).personId, webUrl: HOST })
+      const task = yield* planned(working)
+      yield* callTool(task.access, 'wait_for', {
+        reason: 'Merge the backlog',
+        timeout_seconds: 5,
+        conditions: [{ kind: 'pull_request', repository: 'meridian/api', number: 1, until: 'merged' }],
+      })
+      gate.open('[lead:slowly]')
+      yield* idle(task.threadId)
+      yield* TestClock.adjust(Duration.seconds(2))
+      yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.lastCheck != null)
+      host.away = true
+      return task
+    })
+    const layer = withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+    return { github, host, layer, waits }
+  }
+  const asked = (taskId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`,
+    )
+
+  it.effect('a wait past its deadline isn’t over while its host can’t be reached: it is met once it can', () => {
+    const gate = holds()
+    const { github, host, layer, waits } = cutOff(gate)
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* waits
+        github.mergeByHand(1)
+        yield* TestClock.adjust(Duration.minutes(30))
+        yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.unreadSince !== undefined)
+        assert.lengthOf(yield* asked(task.taskId), 0)
+        host.away = false
+        yield* TestClock.adjust(Duration.minutes(15))
+        yield* ready(task.projectId, task.taskId)
+        assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(Effect.provide(layer)),
+    )
+  })
+
+  it.effect('a wait past its deadline that can’t be read for an hour asks the person, saying so', () => {
+    const gate = holds()
+    const { layer, waits } = cutOff(gate)
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* waits
+        const from = yield* Clock.currentTimeMillis
+        while ((yield* asked(task.taskId)).length === 0) {
+          const now = yield* Clock.currentTimeMillis
+          assert.isBelow(now - from, 70 * 60_000)
+          const [step] = yield* held(task.taskId)
+          const next = Date.parse(externalWaitOf(step?.output ?? null)?.nextCheck ?? '')
+          if (next > now) yield* TestClock.adjust(Duration.millis(next - now))
+          else yield* settle()
+        }
+        assert.isAtLeast((yield* Clock.currentTimeMillis) - from, 60 * 60_000)
+        const payload = (yield* asked(task.taskId))[0]?.payload ?? ''
+        assert.include(payload, 'Wait over, but Althar couldn’t read whether it was met: Merge the backlog.')
+        assert.include(payload, 'Last check: The fake change failed (unreachable)')
+        assert.lengthOf(yield* turns(task.threadId), 1)
+      }).pipe(Effect.provide(layer)),
     )
   })
 

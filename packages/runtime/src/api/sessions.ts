@@ -91,7 +91,7 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
         api(
           Effect.andThen(
             Effect.provideContext(pauseGoal(threadId), store),
-            Effect.andThen(sessions.stop(threadId), pullRequests.leadStopped({ threadId })),
+            Effect.andThen(sessions.stop(threadId, 'person'), pullRequests.leadStopped({ threadId })),
           ),
         ),
       UndoTurn: ({ commandId, itemId }) =>

@@ -50,6 +50,8 @@ import {
 } from '../../connections/codeHosts/pullRequestWords'
 import { snapshotColumns } from '../../store/records/linkSnapshots'
 import { change, fact, refusedOr, timestamp } from '../../store/records/records'
+import { type Said, typedNow, typedParts } from '../../store/records/typedWords'
+import { forHost } from '../../connections/codeHosts/credit'
 import { automationOf, linkTask } from '../../workspace/tasks/automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from '../../connections/codeHosts/reviewing'
 import { indexTask } from '../../store/threads/searchRows'
@@ -61,7 +63,6 @@ import { LeftBehind } from '../tasks/leftBehind'
 import { notInstalled } from '../../workspace/launches/lockOutside'
 import { addItem, moveToEnd, updateItem } from '../../store/threads/threads'
 import { defineTool } from '../../store/tools/toolDefinition'
-import { redactInProse } from '../../store/artifacts/diagnostics'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
 import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -557,6 +558,7 @@ export class Reviews extends Context.Service<
       const leftBehind = yield* LeftBehind
       const toolServer = yield* ToolServer
       const agents = yield* Agents
+      const agentNames = agents.list.map((entry) => entry.definition.name)
       const config = yield* RuntimeConfig
 
       const refused = ReviewRefused.of
@@ -980,7 +982,7 @@ export class Reviews extends Context.Service<
         set: (row: Row, at: string) => Readonly<Record<string, unknown>> & { readonly state?: ReviewDraftState },
         type: string,
         actorId: ActorId,
-        payload?: (row: Row) => unknown,
+        payload?: (row: Row, was: Row) => Said,
         also?: (row: Row) => Effect.Effect<void, unknown, Store>,
       ) =>
         Effect.gen(function* () {
@@ -994,13 +996,14 @@ export class Reviews extends Context.Service<
               : yield* moveReviewDraftFrom(draftId, { from: row.state, to: state, set: { ...rest, updatedAt: at }, by: `Reviews.${type}` })
           if (revision === undefined) return { changed: false as const, row }
           const after = yield* load(draftId)
+          const said = payload?.(after, row)
           yield* fact({
             projectId: row.projectId,
             aggregateType: 'review_draft',
             aggregateId: draftId,
             revision,
             type,
-            ...(payload === undefined ? {} : { payload: payload(after) }),
+            ...(payload === undefined ? {} : { payload: Effect.isEffect(said) ? yield* said : said }),
             actorId,
           })
           yield* showCard(draftId)
@@ -1128,12 +1131,12 @@ export class Reviews extends Context.Service<
               message: 'This task doesn’t review someone else’s pull request: draft_review is for one that does.',
             })
           // What looks like a credential goes before the person reads it, so what they read is what is posted.
-          const summary = redactInProse(asked.summary.trim())
+          const summary = forHost(asked.summary.trim(), agentNames)
           if (summary === '') return yield* new ToolRefused({ message: 'Write a summary: what the pull request does, and what you found.' })
           const given = (asked.comments ?? []).map((comment) => ({
             path: pathOf(comment.path),
             line: comment.line,
-            body: redactInProse(comment.body.trim()),
+            body: forHost(comment.body.trim(), agentNames),
             severity: comment.severity ?? ('minor' as const),
           }))
           if (given.length > COMMENTS)
@@ -1281,6 +1284,12 @@ export class Reviews extends Context.Service<
 
       /* ---- The person's say ---- */
 
+      /** Each comment of a draft, by its id, with its words before and after a change. */
+      const bodiesOf = (was: Row, now: Row) => {
+        const before = new Map(Schema.decodeUnknownSync(Comments)(was.comments).map((one) => [one.id, one.body]))
+        return Schema.decodeUnknownSync(Comments)(now.comments).map((one) => [one.id, before.get(one.id) ?? '', one.body] as const)
+      }
+
       const changeDraft: Reviews['Service']['change'] = (draftId, edit, actorId) =>
         provide(
           Effect.gen(function* () {
@@ -1306,7 +1315,11 @@ export class Reviews extends Context.Service<
               },
               'review_draft.changed',
               actorId,
-              (now) => ({ verdict: now.verdict }),
+              (now, was) =>
+                Effect.map(typedParts('review_draft', draftId), (typed) => ({
+                  verdict: now.verdict,
+                  ...typedNow(typed, [['summary', was.summary, now.summary], ...bodiesOf(was, now)]),
+                })),
             )
             if (!result.changed) return yield* closed(result.row)
           }),
@@ -1365,9 +1378,15 @@ export class Reviews extends Context.Service<
                   : yield* closed(marked.row)
             const row = marked.row
             const verdict = row.verdict ?? row.suggested
-            const kept = Schema.decodeUnknownSync(Comments)(row.comments).filter((comment) => comment.kept)
+            // Its lead's words are cleaned here too, as they go out: a draft may have waited since before they were as it was
+            // drafted. The person's own go as they typed them.
+            const typed = yield* typedParts('review_draft', draftId)
+            const cleaned = (part: string, words: string) => (typed.has(part) ? words : forHost(words, agentNames))
+            const comments = Schema.decodeUnknownSync(Comments)(row.comments).map((one) => ({ ...one, body: cleaned(one.id, one.body) }))
+            const kept = comments.filter((comment) => comment.kept)
+            const said = cleaned('summary', row.summary)
             let postedVerdict: ReviewVerdict = verdict
-            let postedSummary = row.summary
+            let postedSummary = said
             const made = yield* connections.adapters(row.connectionId).pipe(
               Effect.flatMap((adapters): Effect.Effect<PostedReview, unknown> => {
                 const host = adapters.host
@@ -1379,8 +1398,8 @@ export class Reviews extends Context.Service<
                 const own = !host.hosting.ownVerdicts && row.author.toLowerCase() === adapters.info.account.login.toLowerCase()
                 const comment = own && verdict !== 'comment'
                 const summary = comment
-                  ? `**${verdict === 'approve' ? 'Approved' : 'Changes requested'}** (posted as a comment because GitHub does not allow authors to approve or request changes on their own pull requests).\n\n${row.summary}`
-                  : row.summary
+                  ? `**${verdict === 'approve' ? 'Approved' : 'Changes requested'}** (posted as a comment because GitHub does not allow authors to approve or request changes on their own pull requests).\n\n${said}`
+                  : said
                 postedVerdict = comment ? 'comment' : verdict
                 postedSummary = summary
                 return Effect.flatMap(host.repository(row.repository.split('/')), (repository) =>
@@ -1389,7 +1408,7 @@ export class Reviews extends Context.Service<
                     body: signed(summary, row.drafter, row.automationName),
                     commit: row.headCommit,
                     comments: kept.map((comment) => ({ path: comment.path, line: comment.line, body: comment.body })),
-                    // Its drafter's words were cleaned as it was drafted, and the person's go as they typed them.
+                    // Cleaned above, all but what the person typed.
                     typed: true,
                   }),
                 )
@@ -1405,6 +1424,7 @@ export class Reviews extends Context.Service<
                       state: 'posted',
                       verdict: postedVerdict,
                       summary: postedSummary,
+                      comments: JSON.stringify(comments),
                       reviewRef: made.success.id,
                       reviewUrl: made.success.url ?? row.url,
                       decidedAt: at,

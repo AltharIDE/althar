@@ -21,7 +21,7 @@ import { isAgentOff } from '../agents/models/preferences'
 import { type Agents, RuntimeConfig } from '../store/instance/config'
 import { envelope } from '../store/records/envelope'
 import { Errands } from '../connections/errands/errands'
-import { CantMerge, ChangedSinceSeen, PushRefused, ShipRefused } from '../kit/errors/errors'
+import { CantMerge, ChangedSinceSeen, NoChangeToOpen, PushRefused, ShipRefused } from '../kit/errors/errors'
 import { commitsOf } from '../kit/git/git'
 import { Instance } from '../store/instance/instance'
 import { answeredIn, keepWaitsIn, quickIn } from '../workspace/tasks/kinds'
@@ -1985,7 +1985,31 @@ export class TaskActions extends Context.Service<
       const publishTask = (access: ToolAccess, asked: typeof Named.Type) =>
         Effect.gen(function* () {
           const task = yield* named(access, asked.task)
-          yield* plainly(runs.publish(task.id), task.slug)
+          // What a stop or a failure cut short goes out only as the person says so, in this turn: by itself a tool opens the pull
+          // request of work that ended.
+          const asks = (yield* personsWords(access)) === undefined ? 'itself' : 'person'
+          const cutShort = Effect.map(
+            standingOf(task.id),
+            (standing) => asks === 'itself' && !standing.busy && standing.runState !== null && standing.runState !== 'succeeded',
+          )
+          yield* plainly(
+            runs.publish(task.id, asks).pipe(
+              Effect.catchIf(
+                (error): error is NoChangeToOpen => error instanceof NoChangeToOpen && error.why === 'working',
+                (error) =>
+                  Effect.flatMap(cutShort, (cut) =>
+                    Effect.fail(
+                      cut
+                        ? new ToolRefused({
+                            message: `${task.slug}’s work was cut short: its pull request opens as it stands only as the person asks, in a message of theirs in this turn, and nothing changed. Ask them; they can open it from its card themselves.`,
+                          })
+                        : error,
+                    ),
+                  ),
+              ),
+            ),
+            task.slug,
+          )
           yield* did(access, asked, task, `Requested a pull request for “${task.title}”`, 'requested a pull request for this task')
           return `Althar opens ${task.slug}'s pull request now, as its card's button does: read_task shows it once it is up. ${threadsSaying(access, task)}.`
         })
@@ -2512,7 +2536,7 @@ export class TaskActions extends Context.Service<
             roles: POOL,
             failed,
             description:
-              'Opens the pull request of a task whose work ended on its branch, or a new one for its commits after its last pull request merged, as its Change card’s button does: Althar opens it as it opens every task’s, by the project’s naming, as a draft unless its plan said ready. Not for a branch of the repository’s own: open_pull_request does that, on the person’s word. It acts at once, with a line in your thread and the task’s.',
+              'Opens the pull request of a task whose work ended on its branch, or a new one for its commits after its last pull request merged, as its Change card’s button does: Althar opens it as it opens every task’s, by the project’s naming, as a draft unless its plan said ready. One stopped or failed before its work was over opens only in a turn the person’s message started: ask them otherwise. Not for a branch of the repository’s own: open_pull_request does that, on the person’s word. It acts at once, with a line in your thread and the task’s.',
             input: { type: 'object', properties: { task: optionalTask, why } },
             decode: Named,
             call: (asked, access) => publishTask(access, asked),
