@@ -226,7 +226,7 @@ impl Listening {
             command_id: format!("cmd_{}", &by[..32]),
             actor_id: None,
             thread_id,
-            link_id: link.id.clone(),
+            about: ("heard", link.id.clone()),
             body: told.collect::<Vec<_>>().join("\n\n"),
             note: true,
         };

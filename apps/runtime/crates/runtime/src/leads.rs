@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use althar_record::{Envelope, fields};
+use althar_record::Envelope;
+use althar_record::json::Json;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
@@ -39,6 +40,7 @@ impl Lead for Leads {
     fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, Failed>> {
         Box::pin(async move {
             let thread_id = told.thread_id.as_str();
+            let (what, of) = told.about;
             let envelope = Envelope {
                 command_id: told.command_id,
                 command_type: "thread.send",
@@ -46,7 +48,10 @@ impl Lead for Leads {
                 on_behalf_of: None,
                 device_id: self.instance.device_id.clone(),
                 aggregate_id: None,
-                payload: fields! { "threadId" => thread_id, "heard" => told.link_id.as_str() },
+                payload: Json::Fields(vec![
+                    ("threadId".to_owned(), thread_id.into()),
+                    (what.to_owned(), of.into()),
+                ]),
             };
             let message = Message {
                 quiet: true,

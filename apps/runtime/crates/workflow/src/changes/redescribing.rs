@@ -63,7 +63,11 @@ fn where_of(
 /// The description Althar last set on a pull request, as its host gave it back, by the receipts of its opening and of its edits
 /// that set one: an edit of the title alone echoes whatever the description was, someone else's words too, so it never counts.
 /// None where it set none, as on one a task was attached to.
-fn last_set(connection: &Connection, link: &Link, url: &str) -> Result<Option<String>, ReadError> {
+pub(super) fn last_set(
+    connection: &Connection,
+    link: &Link,
+    url: &str,
+) -> Result<Option<String>, ReadError> {
     let last: Option<Option<String>> = first(
         connection,
         "SELECT json_extract(m.response, '$.body') AS body FROM mutation_receipts m JOIN work_items w ON w.id = m.work_item_id
@@ -227,7 +231,7 @@ impl Listening {
 
     /// Sets a pull request's title or description on its host, kept with a receipt, which says what Althar last set; what is
     /// kept of it takes the title as the host gave it back. A refusal is the host's, in its words.
-    async fn edit_on_host(
+    pub(super) async fn edit_on_host(
         &self,
         on: &Reached,
         now: &ChangeRequest,

@@ -61,7 +61,7 @@ use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
-use althar_rt_workflow::drafts::settle_left;
+use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
@@ -494,6 +494,20 @@ impl Runtime {
             let models = models.clone();
             Box::pin(async move { models.catalog().await.unwrap_or_default() })
         };
+        let lead = Arc::new(Leads {
+            sessions: sessions.clone(),
+            instance: launch.instance.clone(),
+        });
+        let drafts = Drafts::new(drafts::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            clock: background.clock().clone(),
+            agents: credited.clone(),
+            going: going.clone(),
+            lead: lead.clone(),
+            launch_id: launch.id.clone(),
+        });
         let changes = Changes::new(changes::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -504,12 +518,9 @@ impl Runtime {
             policies: policies.clone(),
             follow_ups: follow_ups.clone(),
             going: going.clone(),
-            lead: Arc::new(Leads {
-                sessions: sessions.clone(),
-                instance: launch.instance.clone(),
-            }),
+            lead: lead.clone(),
             launch_id: launch.id.clone(),
-            agents: credited,
+            agents: credited.clone(),
             models: Arc::new(catalog),
             local: local.clone(),
             background: background.clone(),
@@ -698,6 +709,7 @@ impl Runtime {
             setups,
             cleanup,
             changes,
+            drafts,
             merge_line,
             folders,
             going,

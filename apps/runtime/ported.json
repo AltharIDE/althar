@@ -1035,6 +1035,9 @@
       "rust": ["apps/runtime/crates/place/tests/agents/connections_issues.rs"],
       "owed": "The person's issues are listed; reading, attaching and changing them come with issues (R4)."
     },
+    "packages/runtime/tests/connections/issues/issuePace.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/issue_pace.rs"]
+    },
     "packages/runtime/tests/connections/issues/workspaces.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/connections.rs", "apps/runtime/crates/place/tests/agents/connections_issues.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"],
@@ -1465,9 +1468,9 @@
       "owed": "A folder a launch left being made is held. What it settles of processes, sessions, turns and requests is ported (store/src/launch.rs) with no test of its own yet: that comes with sessions (R3)."
     },
     "packages/runtime/tests/coordinator/issueDrafts.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/src/drafts/left.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "A draft discarded, and one Althar closed while filing or waiting to, are held; drafting, filing and what a lead is told come with code hosts and sessions (R2, R3)."
+      "rust": ["apps/runtime/crates/workflow/src/drafts/left.rs", "apps/runtime/crates/workflow/tests/issue_pace.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
+      "owed": "A draft changed, filed, discarded, and one Althar closed while filing or waiting to, are held, with what its lead is told; drafting one comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/reviews/runIt.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
@@ -1476,8 +1479,8 @@
     },
     "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "A draft discarded, one Althar closed while posting and a posted review's task settled at the next launch are held; drafting, posting and what a lead is told come with code hosts and sessions (R2, R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
+      "owed": "A draft changed, posted, discarded, one Althar closed while posting and a posted review's task settled at the next launch are held; drafting one comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
@@ -1773,8 +1776,8 @@
       "owed": "Only the task's own word where nothing of it merged, and its refusals; asking for a review, one after a merge, and the reviewer come with runs and reviews (R4)."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "Only a card of changes discarded; making, applying and telling them come with trackers and sessions (R3, R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
+      "owed": "A card of changes applied, applied again and discarded, with what its lead is told; making one comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
       "rust": [
