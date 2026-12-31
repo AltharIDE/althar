@@ -12,6 +12,7 @@ mod changes;
 mod cloud;
 mod commanded;
 pub mod commands;
+pub mod confirmed;
 mod connection_words;
 mod connections;
 mod devices;

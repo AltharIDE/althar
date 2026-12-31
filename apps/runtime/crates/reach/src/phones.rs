@@ -402,6 +402,8 @@ impl Phones {
             address: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
             served: kept.served(),
             version: self.version.clone(),
+            // The administrator of a server installs keys, never a desktop's.
+            confirmed_by: None,
         };
         let listener = NetworkListener::open(&self.on, &self.scope, options).await;
         let listener = listener.map_err(|error: NotListening| {

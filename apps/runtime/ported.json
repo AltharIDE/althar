@@ -1463,6 +1463,22 @@
       "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
       "owed": "The ids the app's own first screen has them by are its main process's."
     },
+    "packages/runtime/tests/api/clients/permissionApprovals.test.ts": {
+      "rust": ["apps/runtime/crates/reach/src/approvals/security_keys/tests.rs", "apps/runtime/crates/api/tests/security_keys.rs"],
+      "vectors": ["apps/runtime/crates/reach/tests/vectors/securityKeys.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/devices.ts"]
+    },
+    "packages/runtime/tests/api/clients/securityKeyVectors.test.ts": {
+      "rust": ["apps/runtime/crates/reach/src/approvals/security_keys/tests.rs"],
+      "vectors": ["apps/runtime/crates/reach/tests/vectors/securityKeys.json"]
+    },
+    "packages/runtime/tests/api/clients/permissionApprovalPage.test.ts": {
+      "rust": ["apps/runtime/crates/api/tests/security_keys.rs"]
+    },
+    "apps/host/tests/network/approvalKeys.test.ts": {
+      "rust": ["apps/runtime/crates/reach/src/approvals/security_keys/installed.rs"],
+      "owed": "The file is read, and refused, as it is here; the host that is given it is still the TypeScript's."
+    },
     "packages/runtime/tests/coordinator/helpers.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/helpers.ts"],
       "owed": "One started, its result told, asked more, let go, stopped by its lead and by the person, writing or only looking in a copy, out of usage, its agent gone and its hour are held. Ported with no case of their own: a failing service tried again after each pause, what a restart carries on or tells late, two asks at once, the four at work at once, an idle agent let go, what one left running, and every agent."

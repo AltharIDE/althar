@@ -67,6 +67,7 @@ where
         let request = Request {
             identity,
             method: C::RULES.tag,
+            command_id: asked.command_id.clone(),
             payload,
             gives,
             approval,

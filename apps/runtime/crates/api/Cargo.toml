@@ -43,5 +43,9 @@ tokio = { workspace = true, features = ["io-util", "macros", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+regex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rustls = { workspace = true, features = ["ring", "std"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }
