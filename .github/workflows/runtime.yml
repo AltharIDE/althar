@@ -15,6 +15,8 @@ name: runtime
 # - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
+# - `specs`: the app's own end-to-end specs on the native app with this runtime in the TypeScript's place, on Linux: those
+#   held to pass there (apps/runtime/specs.json). macOS and Windows by hand, with native.yml's `rust`.
 #
 # Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:
@@ -101,6 +103,8 @@ on:
 
 permissions:
   contents: read
+  # native-specs.yml's, which may take an earlier run's build.
+  actions: read
 
 concurrency:
   group: runtime-${{ github.ref }}
@@ -370,3 +374,28 @@ jobs:
           ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime
           ALTHAR_SCENARIOS_SERVED: '1'
           ALTHAR_SCENARIOS_PART: ${{ matrix.part }}
+
+  held:
+    name: The specs held on it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      specs: ${{ steps.held.outputs.specs }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: held
+        run: echo "specs=$(jq -r '.held | join(" ")' apps/runtime/specs.json)" >> "$GITHUB_OUTPUT"
+
+  specs:
+    name: The app's specs on it
+    needs: held
+    uses: ./.github/workflows/native-specs.yml
+    with:
+      os: ubuntu-24.04
+      specs: ${{ needs.held.outputs.specs }}
+      parts: '[1, 2, 3, 4, 5, 6, 7, 8]'
+      web: true
+      electron: true
+      rust: true
+      # Those run apart are each named in specs.json with why they aren't held yet.
+      apart: false

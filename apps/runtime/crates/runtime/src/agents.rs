@@ -25,7 +25,7 @@ use althar_rt_place::agents::services::{AgentServices, Given};
 use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_place::secrets::{Sealed, Sealer, Secrets, SecretsUnavailable};
-use althar_rt_store::{Launch, ReadError, Reads};
+use althar_rt_store::{Failures, Launch, ReadError, Reads};
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 
@@ -35,7 +35,7 @@ use crate::editors::EditorsHere;
 use crate::environment::Environment;
 use crate::sealing::{Seal, Sealing};
 #[cfg(feature = "testing")]
-use crate::testing::agents::{Fakes, NoEndpoint};
+use crate::testing::agents::Fakes;
 
 /// What is known of models beside what their agents say (`MODEL_LIST`).
 const MODEL_LIST: &str = "https://openrouter.ai/api/v1/models";
@@ -135,6 +135,7 @@ pub struct Standing {
     pub launch: Launch,
     pub after_open: AfterOpen,
     pub sealer: Arc<dyn Sealer>,
+    pub failures: Failures,
 }
 
 /// Which agents there are, and what of the person's they are asked with.
@@ -219,6 +220,7 @@ pub async fn begin(
         background: background.clone(),
         scope: scope.clone(),
         after_open: standing.after_open,
+        failures: standing.failures,
     };
     let services = AgentServices::begin(Given {
         base,
@@ -280,8 +282,8 @@ impl AgentsGiven {
     async fn computer_name(&self, spawner: &dyn Spawner) -> String {
         const SAYS_WITHIN: Duration = Duration::from_secs(2);
         #[cfg(feature = "testing")]
-        if self.fakes.is_some() {
-            return std::env::var("ALTHAR_COMPUTER_NAME").unwrap_or_else(|_| "Test Mac".to_owned());
+        if let Some(fakes) = &self.fakes {
+            return (fakes.computer.clone()).unwrap_or_else(|| "Test Mac".to_owned());
         }
         if cfg!(target_os = "macos") {
             let command = Command::new("scutil").args(["--get", "ComputerName"]);
@@ -323,10 +325,13 @@ impl AgentsGiven {
     ) -> Result<Theirs, ReadError> {
         #[cfg(feature = "testing")]
         if let Some(fakes) = &self.fakes {
+            let mut agents = fakes.agents(registry, &environment.profile)?;
+            let others = here(registry, installs).into_iter();
+            agents.extend(others.filter(|agent| fakes.is_another(&agent.id)));
             return Ok(Theirs {
-                agents: fakes.agents(registry, &environment.profile)?,
+                agents,
                 secrets: Arc::<althar_rt_place::secrets::InMemory>::default(),
-                usage: Arc::new(NoEndpoint(sources)),
+                usage: Arc::new(fakes.usage(sources)),
             });
         }
         Ok(Theirs {
