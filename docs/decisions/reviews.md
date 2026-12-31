@@ -36,7 +36,9 @@ The person can change who reviews at any time, either way, as Change the
 team does, or by telling the task's lead or the coordinator (a task is a
 conversation plus parts: the person's note of 12 November). A review under
 way finishes with the reviewer it started with, and the next round takes the
-new one. Once a review of the task **ran to its end** (it passed, or went on
+new one. A round **held for its reviewer's usage limit** has no reviewer at
+it, so it starts at once on the one named, rather than wait for a reset the
+person has just chosen not to wait for (23 December). Once a review of the task **ran to its end** (it passed, or went on
 to the run's ending), or the task merged, the reviewer named reads what ships
 next (`reviewerChange` says `next_ship`): nothing locks it.
 

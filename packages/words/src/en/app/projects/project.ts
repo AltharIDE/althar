@@ -62,6 +62,16 @@ const card = {
   changeTeam: 'Change the team…',
   /** A task discarded once it had begun: its card's word. */
   discarded: 'Discarded',
+  /**
+   * Under a step whose model is short of usage, before it starts: what is left, until when, and what the project's rule then
+   * does with the step. `atStart`, so little is left that it happens as the step starts, rather than once it runs out.
+   */
+  short: (left: number, limit: string, until: string | null, rule: 'move' | 'wait' | 'ask', atStart: boolean) => {
+    const has = until === null ? `${left}% of its ${limit} left.` : `${left}% of its ${limit} left, until ${until}.`
+    const when = !atStart ? 'Once it runs out' : until === null ? 'As it starts' : 'Started before then'
+    const what = { move: 'it goes to another model with room', wait: 'it waits for the reset', ask: 'you’re asked who takes it' }[rule]
+    return `${has} ${when}, ${what}.`
+  },
 }
 
 /** The project’s rules in a line, and the parts it is made of (features/project/front.ts). */

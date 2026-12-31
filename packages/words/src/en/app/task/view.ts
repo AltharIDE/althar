@@ -109,6 +109,8 @@ const team = {
   /** A task that has begun: when each change takes effect. */
   nextTurn: 'From its next turn.',
   nextRound: 'From the next round.',
+  /** Its review is held for a usage limit, with no reviewer at it: another starts it on saving. */
+  heldNow: 'The review is held for a usage limit. Another model starts it now.',
   /** Its review ran, or it merged: the reviewer named reads what it ships next. */
   nextShip: 'It reads what ships next.',
   /** A review added to a change whose work is up already: it starts on saving. */

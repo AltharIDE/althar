@@ -21,7 +21,7 @@ import { isAgentOff } from '../agents/models/preferences'
 import { type Agents, RuntimeConfig } from '../store/instance/config'
 import { envelope } from '../store/records/envelope'
 import { Errands } from '../connections/errands/errands'
-import { CantMerge, PushRefused, ShipRefused } from '../kit/errors/errors'
+import { CantMerge, NotHeld, PushRefused, ShipRefused } from '../kit/errors/errors'
 import { commitsOf } from '../kit/git/git'
 import { Instance } from '../store/instance/instance'
 import { answeredIn, keepWaitsIn, quickIn } from '../workspace/tasks/kinds'
@@ -164,7 +164,10 @@ const TOOL_OF: Partial<Record<TaskMove, string>> = {
 }
 
 /** Done, or nothing to do and why: the task already stands so, or the move doesn't apply where it stands. */
-type Outcome = { readonly done: true; readonly said: string } | { readonly done: false; readonly said: string }
+type Outcome =
+  // `as`, its lines where the move's own words don't fit what it was done to.
+  | { readonly done: true; readonly said: string; readonly as?: typeof HELD_ON }
+  | { readonly done: false; readonly said: string; readonly as?: undefined }
 
 type Store =
   | SqlClient.SqlClient
@@ -223,6 +226,9 @@ const DID_HERE: Readonly<Record<TaskMove, string>> = {
   again: 'tried the stuck step again',
   hand_on: 'handed the stuck step on',
 }
+
+/** The same of a step held for a usage limit, which `hand_on` hands on too: it isn't stuck. */
+const HELD_ON = { did: (task: string) => `Handed on the held step of ${task}`, here: 'handed the held step on' }
 
 /** Why a task's branch can't be merged here, as the card's Accept says it (CantMerge). */
 export const cantMerge = (slug: string, error: CantMerge) => {
@@ -392,6 +398,17 @@ export class TaskActions extends Context.Service<
           return call === undefined ? undefined : { id: call.id, info: JSON.parse(call.payload) as StuckInfo }
         })
 
+      /** The task's step held for an agent's usage limit, which waits for the reset, with no call of the person's; undefined with none. */
+      const heldForLimit = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [held] = yield* sql<{ step: string }>`
+            SELECT n.node_key AS step FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+            JOIN runs r ON r.id = e.run_id
+            WHERE r.task_id = ${taskId} AND r.state = 'running' AND a.state = 'held' AND a.hold_reason = 'usage_limit' LIMIT 1`
+          return held?.step
+        })
+
       /**
        * Does a move, as the person's button does: what it did, or why there was
        * nothing to do. Read where it stands first, so a move that no longer
@@ -442,6 +459,30 @@ export class TaskActions extends Context.Service<
             case 'again':
             case 'hand_on': {
               const call = yield* stuckOf(task.id)
+              const { answer } = args
+              // A step held for a usage limit asks nothing, and its card offers Hand over all the same.
+              if (call === undefined && args.attentionId === undefined && answer?.kind === 'retry') {
+                const handed = yield* runs
+                  .handOverHeld({
+                    envelope: yield* envelope('task.hand_over_held', { taskId: task.id, answer }, undefined, actorId),
+                    taskId: task.id,
+                    answer,
+                  })
+                  .pipe(
+                    Effect.as(true),
+                    Effect.catchIf(
+                      (error) => error instanceof NotHeld,
+                      () => Effect.succeed(false),
+                    ),
+                  )
+                return handed
+                  ? {
+                      done: true as const,
+                      said: `${task.slug}’s step, held for a usage limit, goes to ${[answer.agentId, answer.model].filter(Boolean).join(' on ')} now.`,
+                      as: HELD_ON,
+                    }
+                  : nothing(`${task.slug} has no stuck step waiting on the person, and none held for a usage limit.`)
+              }
               if (call === undefined || (args.attentionId !== undefined && call.id !== args.attentionId))
                 return nothing(`${task.slug} has no stuck step waiting on the person any more.`)
               if (args.answer === undefined) return nothing(`Althar couldn’t tell what to answer ${task.slug}’s stuck step.`)
@@ -729,8 +770,13 @@ export class TaskActions extends Context.Service<
               ? `${into === undefined ? '' : `, its work going on in “${into.title}”`}${becauseOf(asked.why)}`
               : `, as you asked: ${quoted(words)}`
           if (!noted) {
-            if (hearsOf(access, task)) yield* line(task.projectId, access.threadId, `${DID[move](`“${task.title}”`)}${as}`)
-            yield* line(task.projectId, task.threadId, `${own ? 'Its lead' : yield* whoOf(access)} ${DID_HERE[move]}${as}`)
+            if (hearsOf(access, task))
+              yield* line(task.projectId, access.threadId, `${(outcome.as?.did ?? DID[move])(`“${task.title}”`)}${as}`)
+            yield* line(
+              task.projectId,
+              task.threadId,
+              `${own ? 'Its lead' : yield* whoOf(access)} ${outcome.as?.here ?? DID_HERE[move]}${as}`,
+            )
           }
           yield* fact({
             projectId: task.projectId,
@@ -879,7 +925,36 @@ export class TaskActions extends Context.Service<
         Effect.gen(function* () {
           const task = yield* taskOf(access.projectId, asked.task)
           const call = yield* stuckOf(task.id)
-          if (call === undefined) return `Nothing changed: ${task.slug} has no stuck step waiting on the person.`
+          // The agent by its name or its id, and its model as list_models writes it or by the agent's id: refused here, not on a card.
+          const handedTo = (agent: string) =>
+            Effect.map(
+              stepOf(
+                access.projectId,
+                {
+                  agent,
+                  ...(asked.model === undefined ? {} : { model: asked.model }),
+                  ...(asked.effort === undefined ? {} : { effort: asked.effort }),
+                },
+                undefined,
+                true,
+              ),
+              (handed): StuckAnswer => ({
+                kind: 'retry',
+                agentId: handed.agentId,
+                ...(handed.model === null ? {} : { model: handed.model }),
+                ...('effort' in handed ? { effort: handed.effort } : {}),
+              }),
+            )
+          if (call === undefined) {
+            const held = yield* heldForLimit(task.id)
+            if (held === undefined) return `Nothing changed: ${task.slug} has no stuck step waiting on the person.`
+            // Held for a usage limit, it waits on the reset, not the person: handing it on is the one answer it takes.
+            if (asked.answer !== 'hand_on' || asked.agent === undefined)
+              return yield* new ToolRefused({
+                message: `${task.slug}’s step is held for a usage limit, not stuck: answer it with hand_on, and the agent (and model) it goes to now${held === 'review' ? ', or call the skip_review tool to go on without a review' : ''}. Otherwise it goes on by itself at the reset.`,
+              })
+            return yield* act(access, task, 'hand_on', { args: { answer: yield* handedTo(asked.agent) }, why: asked.why })
+          }
           const { info } = call
           const cant = (why: string) => new ToolRefused({ message: `${task.slug}’s stuck step is its ${info.step}: ${why}` })
           // As the card's buttons, at once: none of them can't be undone (ADR-097).
@@ -908,23 +983,7 @@ export class TaskActions extends Context.Service<
             case 'hand_on': {
               if (info.step === 'publish') return yield* cant('Althar opens the pull request itself: try it again instead.')
               if (asked.agent === undefined) return yield* cant('name the agent to hand it to (agent), and its model where it has several.')
-              // The agent by its name or its id, and its model as list_models writes it or by the agent's id: refused here, not on a card.
-              const handed = yield* stepOf(
-                access.projectId,
-                {
-                  agent: asked.agent,
-                  ...(asked.model === undefined ? {} : { model: asked.model }),
-                  ...(asked.effort === undefined ? {} : { effort: asked.effort }),
-                },
-                undefined,
-                true,
-              )
-              return yield* on('hand_on', {
-                kind: 'retry',
-                agentId: handed.agentId,
-                ...(handed.model === null ? {} : { model: handed.model }),
-                ...('effort' in handed ? { effort: handed.effort } : {}),
-              })
+              return yield* on('hand_on', yield* handedTo(asked.agent))
             }
           }
         })
@@ -1312,11 +1371,13 @@ export class TaskActions extends Context.Service<
           const changed = yield* plainly(runs.changeTeam({ taskId: task.id, steps: [step], actorId, atShip }), task.slug)
           if (changed.review === undefined) return []
           const when =
-            changed.review.when === 'next_round'
-              ? ', from its next round'
-              : changed.review.when === 'next_ship'
-                ? ', reading what ships next'
-                : ''
+            changed.review.handed === true
+              ? ': the review was held for a usage limit, and starts now on the new model'
+              : changed.review.when === 'next_round'
+                ? ', from its next round'
+                : changed.review.when === 'next_ship'
+                  ? ', reading what ships next'
+                  : ''
           return [`reviewer set to ${named(step)}${when}`]
         })
 
@@ -2564,7 +2625,7 @@ export class TaskActions extends Context.Service<
             roles: POOL,
             failed,
             description:
-              'Answers a task\'s stuck step as its card\'s buttons do. as_is is a review\'s "Accept it as it is" (out of rounds) and skip_review its "Skip the review": either goes on without another review, and the task is ready. again tries the step again on the agent it had ("Review again"); hand_on hands it to another agent (agent, and model and effort where you pick them: "Review with another model"). read_task says whether a task has a stuck step, and why. It acts at once, with a line in your thread and the task’s. One call for each task.',
+              'Answers a task\'s stuck step as its card\'s buttons do. as_is is a review\'s "Accept it as it is" (out of rounds) and skip_review its "Skip the review": either goes on without another review, and the task is ready. again tries the step again on the agent it had ("Review again"); hand_on hands it to another agent (agent, and model and effort where you pick them: "Review with another model"), and does so for a step held for an agent’s usage limit too, as its card’s Hand over. read_task says whether a task has a stuck step, and why. It acts at once, with a line in your thread and the task’s. One call for each task.',
             input: {
               type: 'object',
               properties: {

@@ -10,7 +10,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { Agents } from '../../store/instance/config'
 import { envelope } from '../../store/records/envelope'
-import { type GitFailed, NotFound, ShipRefused, TaskRefused } from '../../kit/errors/errors'
+import { type GitFailed, NotFound, NotHeld, ShipRefused, TaskRefused } from '../../kit/errors/errors'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
 import { moveAttempt } from '../../store/records/nodeAttempts'
@@ -28,6 +28,7 @@ import {
   type ShipOptions,
   type Store,
   type TeamChanged,
+  decodeHold,
   reviewerChange,
   roundOf,
 } from './runRecords'
@@ -51,6 +52,9 @@ interface RunPlanChangesDependencies {
     SqlClient.SqlClient
   >
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly handOverHeld: (
+    input: Parameters<Runs['Service']['handOverHeld']>[0] & { readonly only?: 'review' },
+  ) => Effect.Effect<void, unknown, Store>
   readonly instance: InstanceInfo
   readonly mergeReviews: MergeReviews['Service']
   readonly mergeWakes: Map<string, Queue.Queue<void, never>>
@@ -82,6 +86,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
     currentRun,
     fromItsStart,
     going,
+    handOverHeld,
     instance,
     mergeReviews,
     mergeWakes,
@@ -93,6 +98,53 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
     shipHeads,
     unstuck,
   } = dependencies
+
+  /** The task's review round held for a usage limit, with no reviewer at it; undefined where none is. */
+  const heldReview = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const current = yield* currentRun(taskId)
+      if (current === undefined) return undefined
+      const [held] = yield* sql<{ output: string | null }>`
+            SELECT a.output FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.execution_id = ${current.executionId} AND n.node_key = 'review' AND a.state = 'held' AND a.hold_reason = 'usage_limit'
+            LIMIT 1`
+      return held
+    })
+
+  /**
+   * A review round held for a usage limit given to the reviewer now named, by the held card's own Hand over: `handed`. `kept`,
+   * held still, on that very agent and model, whose reset it waits for; `gone`, not held any more, as where the reset or the
+   * person's Hand over came first: the round is that reviewer's, and nothing starts twice. The hold names the model it ran on,
+   * where a plan may name none, for the agent's own default: `was`, the reviewer planned until now, says that one is the same.
+   */
+  const handHeldReview = (taskId: string, reviewer: PlanStep, was: PlanStep | undefined, actorId: ActorId) =>
+    Effect.gen(function* () {
+      const held = yield* heldReview(taskId)
+      if (held === undefined) return 'gone' as const
+      const hold = yield* decodeHold(held.output ?? '').pipe(Effect.orElseSucceed(() => undefined))
+      const model = reviewer.model ?? null
+      const asPlanned = was?.agentId === reviewer.agentId && (was.model ?? null) === model
+      if (hold?.heldFor === reviewer.agentId && ((hold.model ?? null) === model || asPlanned)) return 'kept' as const
+      const answer = {
+        kind: 'retry' as const,
+        agentId: reviewer.agentId,
+        ...(reviewer.model === null ? {} : { model: reviewer.model }),
+        ...(reviewer.effort == null ? {} : { effort: reviewer.effort }),
+      }
+      return yield* handOverHeld({
+        envelope: yield* envelope('task.hand_over_held', { taskId, answer }, undefined, actorId),
+        taskId,
+        answer,
+        only: 'review',
+      }).pipe(
+        Effect.as('handed' as const),
+        Effect.catchIf(
+          (error) => error instanceof NotHeld,
+          () => Effect.succeed('gone' as const),
+        ),
+      )
+    })
 
   const makeChange = (taskId: string, review: PlanStep | null, end: TaskEnd | null, actorId: ActorId) =>
     Effect.gen(function* () {
@@ -425,8 +477,10 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       if (input.word === false && reviewChanges && !reviews && reviewOffTakesWord({ state: plan.state, parameters: before }, true))
         return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
       const reviewAt: ReviewerChange = !reviewChanges ? 'now' : merged ? 'next_ship' : yield* reviewerChange(input.taskId)
-      // Removing it ends the current round now; choosing another reviewer takes effect at the next round.
+      // Removing it ends the current round now; choosing another reviewer takes effect at the next round, or now where the round
+      // is held for a usage limit, with no reviewer at it (`handHeldReview`).
       const reviewWhen: ReviewerChange = !reviews && reviewAt === 'next_round' ? 'now' : reviewAt
+      const wasHeld = reviewChanges && reviews && reviewAt === 'now' && (yield* heldReview(input.taskId)) !== undefined
       // A review put on before the work ships, where the plan read it only once it merged (the fast lane): it reads it before now.
       const clearsAfterMerge = reviewChanges && before.reviewAfterMerge === true
       const at = yield* timestamp
@@ -544,6 +598,9 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
             ? ('next_turn' as const)
             : ('now' as const)
           : ('now' as const)
+      // Its plan names the reviewer by now, so whichever way the held round starts again, it is one review.
+      const held =
+        wasHeld && wantedReview !== undefined ? yield* handHeldReview(input.taskId, wantedReview, review, input.actorId) : undefined
       yield* touchCard(input.taskId)
       // A review added where its run is over, or at its ending, has no round to come in it: where its work is up in an open
       // pull request, it reads the head now; where it isn't, Ship reviews it before sending it up.
@@ -569,7 +626,8 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
         done.review = {
           step: reviews && wantedReview !== undefined ? { ...wantedReview, key: 'review', skipped: false } : null,
           was: reviewed ? (review ?? null) : null,
-          when: reviewWhen,
+          when: held === 'gone' ? 'next_round' : reviewWhen,
+          ...(held === 'handed' ? { handed: true } : {}),
         }
       return done as TeamChanged
     })

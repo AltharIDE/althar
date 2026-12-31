@@ -159,6 +159,62 @@ export const ReviewerSwapped: Story = {
   },
 }
 
+/** Its reviewer's plan is nearly out, and the project waits for resets: its row says what is left and that the review will wait. Its picker is the way to another. */
+export const ReviewerShortOfUsage: Story = {
+  render: () => (
+    <Launch
+      preset="Change"
+      plan={[
+        { id: 'implement', label: 'Implement', agents: [OPUS], defaultEffort: 'High' },
+        {
+          id: 'review',
+          label: 'Review',
+          agents: [CODEX],
+          optional: true,
+          short: '4% of its five-hour limit left, until 14:00. Started before then, it waits for the reset.',
+        },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/^4% of its five-hour limit left, until 14:00/)).toBeVisible()
+    await expect(c.getByRole('button', { name: /^Review/ })).toBeInTheDocument()
+  },
+}
+
+/** Both short, the lead with a little more: each row says its own, a reviewer put on instead of another keeping that line too. */
+export const LeadAndReviewerShortOfUsage: Story = {
+  render: () => (
+    <Launch
+      preset="Change"
+      plan={[
+        {
+          id: 'implement',
+          label: 'Implement',
+          agents: [OPUS],
+          defaultEffort: 'High',
+          short: '8% of its weekly limit left, until Mon 09:00. Once it runs out, you’re asked who takes it.',
+        },
+        {
+          id: 'review',
+          label: 'Review',
+          agents: [CODEX],
+          optional: true,
+          note: 'Instead of Opus 5, which leads it too',
+          short: '0% of its five-hour limit left, until 14:00. Started before then, you’re asked who takes it.',
+        },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/^8% of its weekly limit left/)).toBeVisible()
+    await expect(c.getByText('Instead of Opus 5, which leads it too')).toBeVisible()
+    await expect(c.getByText(/^0% of its five-hour limit left/)).toBeVisible()
+  },
+}
+
 /** A review proposed with two agents can go down to one: the second's picker has Remove from this step. */
 export const OneReviewerInsteadOfTwo: Story = {
   render: () => <Launch />,

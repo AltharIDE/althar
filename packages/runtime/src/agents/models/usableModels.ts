@@ -21,7 +21,8 @@ import { SignIns } from '../accounts/signIns'
  * best way, on a plan with room before one nearly out, and a plan before a
  * key. Each way says how much room its plan has, as last read, so the
  * coordinator can pick with that in mind. An agent marked out is read again before it is left out, as the person may have reset it
- * since, and a fresh reading with room ends the out state (Limits).
+ * since, and a fresh reading with room ends the out state (Limits). One whose last reading has nothing left, though no turn has
+ * hit its limit yet, is left out until it is read again or its window resets.
  */
 
 /** One way to a model: the agent that runs it, its id for it there, whether a plan pays, and how hard it can think there. */
@@ -109,6 +110,8 @@ export const usableModels = (projectId?: string) =>
         // A plan pays where that account is on one, not just any signed in, or where the model goes through a provider that is one (OpenCode Go).
         const plan = account.paidBy === 'plan' || onPlanProvider(entry.definition, through)
         const room = plan ? Option.getOrNull(yield* limits.room(starts.value.id, named)) : null
+        // Nothing left by its last reading is out of usage too, before any turn hit the limit: no way work can go now, as Limits ranks it.
+        if (room !== null && room.leftPercent <= 0) continue
         if (through !== undefined && !refusing.has(starts.value.id)) {
           const rows = (yield* signIns.providers(starts.value, account)) ?? []
           refusing.set(starts.value.id, new Map(rows.flatMap((row) => (row.refusedAt === null ? [] : [[row.id, row.name] as const]))))

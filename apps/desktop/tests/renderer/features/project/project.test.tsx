@@ -1351,6 +1351,34 @@ describe('the Talk room', () => {
     expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
   })
 
+  it('says a model the plan names is short of usage, and what the project then does, until another is picked', async () => {
+    const plan = card().plan!
+    const short = {
+      step: 'review',
+      agentId: 'codex',
+      model: null,
+      leftPercent: 4.6,
+      resetsAt: null,
+      kind: 'five_hour',
+      label: null,
+      rule: 'ask',
+      atStart: true,
+    } as const
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () =>
+        coordinatorSnapshot({ items: [items.card(card({ plan: { ...plan, startsAt: null, short: [short] } }))] }),
+      ),
+    })
+    withServices(<Project room={Room.Talk} />, client)
+    const said = '4% of its five-hour limit left. As it starts, you’re asked who takes it.'
+    // Said once, under the review alone, and only from what the card was sent.
+    expect(await screen.findAllByText(said)).toHaveLength(1)
+    expect(client.getModelRooms).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /^Review: / }))
+    await userEvent.click(await screen.findByRole('radio', { name: /Claude Code default/ }))
+    await waitFor(() => expect(screen.queryByText(said)).toBeNull())
+  })
+
   it('lets the person change a started plan while its first step waits for a free agent, saying what it waits for', async () => {
     const waitingCard = card({ phase: 'running', step: 'implement', queued: { busy: 4, atOnce: 4 }, planWaits: true })
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(waitingCard)] })) })

@@ -1335,6 +1335,27 @@ export const PlanStep = Schema.Struct({
 })
 export type PlanStep = typeof PlanStep.Type
 
+/**
+ * A step of a plan whose model is short of usage as last read, and what the project's rule for usage limits does with it: said
+ * on its card before it starts, while the step is still that agent's and model's.
+ */
+export const ShortUsage = Schema.Struct({
+  step: Schema.Literals(['implement', 'review']),
+  agentId: Schema.String,
+  model: Schema.NullOr(Schema.String),
+  /** 0 to 100, of the tightest window of the account with the most room. */
+  leftPercent: Schema.Number,
+  resetsAt: Schema.NullOr(Schema.String),
+  kind: UsageWindowKind,
+  /** The agent's name for the window, where it gave one: a model's. */
+  label: Schema.NullOr(Schema.String),
+  /** What happens to the step: it moves to another model, waits for the reset, or the person is asked. */
+  rule: UsageLimit,
+  /** So little is left that it happens as the step starts, unless the reset came first; else only once it runs out. */
+  atStart: Schema.Boolean,
+})
+export type ShortUsage = typeof ShortUsage.Type
+
 export const WorkerPlanRequirements = Schema.Struct({
   repositoryCount: Schema.Int,
   workspaceOnly: Schema.Boolean,
@@ -1710,6 +1731,8 @@ export const TaskCard = Schema.Struct({
        * (its provider signed in again). Absent otherwise, and from an older workspace.
        */
       reviewerNote: Schema.optional(Schema.String),
+      /** Its steps whose model is short of usage, before it starts. Absent where none is, and from an older workspace. */
+      short: Schema.optional(Schema.Array(ShortUsage)),
       /** The task working Local now, which it would wait for there; null where Local is free. */
       localTaken: Schema.optional(Schema.NullOr(OtherTask)),
       /** The branch its work goes into, where it isn't the default (ADR-093): release/0.8.0; null or absent for the default. */
@@ -1798,8 +1821,8 @@ export const TaskCard = Schema.Struct({
   /** A change ready that built nothing: no commits on its branch and no pull request open or merged. Absent otherwise. */
   nothingBuilt: Schema.optional(Schema.Boolean),
   /**
-   * When a change of its reviewer takes effect, once its steps have begun: `now`, before its review round starts or between
-   * rounds; `next_round`, in a round under way; `next_ship`, once a review of it ran to its end or it merged: the reviewer named
+   * When a change of its reviewer takes effect, once its steps have begun: `now`, before its review round starts, between
+   * rounds, or in one held for a usage limit; `next_round`, in any other round under way; `next_ship`, once a review of it ran to its end or it merged: the reviewer named
    * reads what ships next. A skipped review, or one never planned, is not a done one. Absent before its plan runs.
    */
   reviewerChange: Schema.optional(Schema.Literals(['now', 'next_round', 'next_ship'])),

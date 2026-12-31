@@ -34,11 +34,13 @@ export const teamChanges = (changed: TeamChanged, named: ModelNamer): ReadonlyAr
         : {
             verb: 'changed',
             thing: `the review to ${named(review.step)}`,
-            ...(review.when === 'next_round'
-              ? { note: 'It starts from the next round.' }
-              : review.when === 'next_ship'
-                ? { note: 'It reads what ships next.' }
-                : {}),
+            ...(review.handed === true
+              ? { note: 'The review was held for a usage limit, and starts now on the new model.' }
+              : review.when === 'next_round'
+                ? { note: 'It starts from the next round.' }
+                : review.when === 'next_ship'
+                  ? { note: 'It reads what ships next.' }
+                  : {}),
           },
     )
   return lines
