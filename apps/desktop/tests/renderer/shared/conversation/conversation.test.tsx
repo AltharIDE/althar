@@ -144,13 +144,18 @@ describe('what a conversation’s composer gives back', () => {
       },
       { wrapper: ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider> },
     )
-    const send = (now = false) =>
-      act(async () =>
+    // What its draft kept is read first: nothing is sent without it.
+    const send = async (now = false) => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      return act(async () =>
         view.result.current.submit(draftOf(DRAFT).text, now, {
           receiver: { name: 'Claude Code', takes: true },
           deliver: (words) => said(words),
         }),
       )
+    }
     return { ...view, send, handOver }
   }
   const write = () =>

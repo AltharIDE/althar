@@ -1,5 +1,5 @@
 import type { LineComment, SessionSummary } from '@althar/contracts'
-import { type PickSource, quoteInto } from '@althar/ui/composer'
+import { type PickSource, quoteInto, withNotes } from '@althar/ui/composer'
 
 import {
   canvasCommentsOf,
@@ -60,7 +60,8 @@ export const takeMessage = (draft: string, images: Attachments, receiver: Receiv
   const crops = pictures ? cropsOf(gathered) : { sent: [], pictures: [] }
   const lines = gathered.filter(isDiffDraft).map(toLineComment)
   return {
-    words: withComments(body, gathered, own.sent.length, pictures),
+    // The person's words, the notes of their pins under them, then the comments.
+    words: withComments(withNotes(body, own.notes ?? ''), gathered, own.sent.length, pictures),
     outgoing: {
       ...own,
       sent: [...own.sent, ...crops.sent],
