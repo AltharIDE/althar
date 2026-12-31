@@ -1380,7 +1380,7 @@ impl Window {
         let shows = self.shows_in(self.content_mask());
         let past = reach.filter(|_| {
             facts.last.borrow().drawn_in.is_some()
-                && self.next_frame.scene.takes_cut(shows)
+                && self.next_frame.scene.takes_cut()
                 && self.rotation() == crate::TransformationMatrix::unit()
         });
         if let Some(reach) = past {
@@ -4446,6 +4446,8 @@ mod tests {
         pressed: Rc<RefCell<Vec<usize>>>,
         motion: crate::LoopMotion,
         sticks: bool,
+        /// In a dialog, whose round corners cut each of its own.
+        round: bool,
         /// Where the pointer was heard to move to.
         moved: Rc<RefCell<Vec<Point<Pixels>>>>,
     }
@@ -4458,6 +4460,7 @@ mod tests {
             let (drawn, cards, pressed) =
                 (self.drawn.clone(), self.cards.clone(), self.pressed.clone());
             let (slides, sticks, motion) = (self.slides, self.sticks, self.motion.clone());
+            let round = self.round;
             let lane = kept("lane", (), move |_, _: &mut App| {
                 drawn.set(drawn.get() + 1);
                 let all = (0..CARDS).map(|at| {
@@ -4521,6 +4524,11 @@ mod tests {
             });
             // It scrolls sideways where it is too narrow for its lanes, as a board does: here it isn't.
             let board = div().id("board").size_full().overflow_x_scroll();
+            let dialog = |lane| div().w(px(200.)).overflow_hidden().rounded(px(24.)).child(lane);
+            let lane = match round {
+                true => dialog(lane).into_any_element(),
+                false => lane.into_any_element(),
+            };
             let moved = self.moved.clone();
             (div().size_full().bg(rgb(0xeeeeee)))
                 .on_mouse_move(move |event, _, _| moved.borrow_mut().push(event.position))
@@ -4548,6 +4556,7 @@ mod tests {
         let (lane, cx) = cx.add_window_view(|_, _| Lane {
             slides,
             sticks,
+            round: false,
             drawn: Rc::default(),
             cards: Rc::default(),
             pressed: Rc::default(),
@@ -4618,6 +4627,44 @@ mod tests {
         // And so is one that holds what keeps to its place in the window.
         let (view, cx) = lane(true, true, 2., cx);
         assert_eq!(wheel(&view, -40., cx).0, 1);
+    }
+
+    /// The round corners around a box that scrolls stay where they are as what it holds goes, and cut what comes to them.
+    #[gpui::test]
+    fn what_a_box_holds_goes_under_the_round_corners_around_it(cx: &mut TestAppContext) {
+        for scale in [1., 1.25, 2.] {
+            let (view, cx) = lane(true, false, scale, cx);
+            view.update(cx, |lane, cx| {
+                lane.round = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.executor().advance_clock(READY);
+            cx.run_until_parked();
+            view.read_with(cx, |lane, _| (lane.drawn.take(), lane.cards.take()));
+            for step in 0..40 {
+                let by = if step < 25 { -47.3 } else { 60.1 };
+                let (lane, cards) = wheel(&view, by, cx);
+                assert!(
+                    lane == 0 && cards <= 2,
+                    "step {step} at {scale}: {lane}, {cards}"
+                );
+                let corners = cx.update(|window, _| {
+                    let quads = &window.rendered_frame.scene.quads;
+                    let round = quads.iter().map(|quad| quad.rounding.bounds);
+                    round.filter(|bounds| !bounds.is_empty()).collect::<Vec<_>>()
+                });
+                let dialog = Bounds::new(Point::default(), size(px(200.), px(300.))).scale(scale);
+                assert!(!corners.is_empty(), "step {step} at {scale}");
+                assert!(corners.iter().all(|one| *one == dialog), "{corners:?}");
+                let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+                assert_eq!(stale, None, "step {step} at {scale}");
+                view.read_with(cx, |lane, _| {
+                    lane.drawn.set(0);
+                    lane.cards.borrow_mut().clear();
+                });
+            }
+        }
     }
 
     /// The pointer moves as the wheel turns, as a hand's does: the lane isn't drawn for it, what it is over is lit, and what

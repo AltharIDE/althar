@@ -4522,6 +4522,7 @@ impl Window {
                 None => self.snapped_content_mask().bounds,
             },
             loose: self.snapped_content_mask().bounds,
+            corners: self.next_frame.scene.corners(),
         }
     }
 

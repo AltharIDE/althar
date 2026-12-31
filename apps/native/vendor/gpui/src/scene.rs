@@ -11,7 +11,7 @@ use crate::{
     Size, TimedTransformation,
     bounds_tree::BoundsTree,
     leaving::LeavingMark,
-    looped::{Cut, LoopMotion, Looped, PaintedLoop, SceneLoop, covered, posed},
+    looped::{Cut, LoopMotion, Looped, PaintedLoop, SceneLoop, covered, posed, shown},
     point, size,
 };
 use gpui_scheduler::Instant;
@@ -103,6 +103,8 @@ pub struct Scene {
     /// What all that is inserted now shows in, where it is kept for what is past that too: a part that can be drawn from
     /// this scene elsewhere ([`Self::replay_moved`]).
     pub(crate) cut: Option<Bounds<ScaledPixels>>,
+    /// The round corners that cut some of that, where any do.
+    corners: Option<Rc<Rounding>>,
     /// The groups being painted that fade as one ([`Self::start_group`]), the outermost first.
     groups: Vec<Group>,
     /// Whether in some group one thing is over another, so the scene is put together again as it is finished.
@@ -132,6 +134,7 @@ pub(crate) struct PaintedThrough {
     ink: Option<Ink>,
     drained: f32,
     clip: Option<RoundedClip>,
+    corners: Option<Rc<Rounding>>,
     /// How many loops it is in: what is painted in one is kept as that moves it.
     loops: usize,
 }
@@ -144,6 +147,7 @@ impl PaintedThrough {
             && self.ink == other.ink
             && self.loops == other.loops
             && self.drained == other.drained
+            && self.corners == other.corners
             && match (&self.clip, &other.clip) {
                 (Some(one), Some(other)) => {
                     let near = |clip: &RoundedClip| clip.rounding.corners_in(bounds);
@@ -387,6 +391,7 @@ impl Scene {
         self.drained = 0.;
         self.clip = None;
         self.cut = None;
+        self.corners = None;
         self.groups.clear();
         self.overlaps = false;
         self.regrouping = false;
@@ -497,7 +502,7 @@ impl Scene {
                 PaintOperation::Looped(looped) => {
                     (covered(&self.loops, looped, 0), looped.primitive.kind())
                 }
-                PaintOperation::Cut(primitive, to) => {
+                PaintOperation::Cut(primitive, to, _) => {
                     let shown = primitive.clipped_bounds().intersect(to);
                     if shown.is_empty() {
                         continue;
@@ -649,7 +654,7 @@ impl Scene {
             PaintOperation::Looped(looped) => {
                 (covered(&self.loops, looped, 0), looped.primitive.kind())
             }
-            PaintOperation::Cut(primitive, to) => {
+            PaintOperation::Cut(primitive, to, _) => {
                 let covered = primitive.clipped_bounds();
                 let shown = covered.intersect(to);
                 if shown.is_empty() && !covered.is_empty() {
@@ -680,8 +685,8 @@ impl Scene {
                 match operation.clone() {
                     PaintOperation::Looped(looped) => self.push_looped(looped, order),
                     PaintOperation::Primitive(primitive) => self.push_primitive(primitive, order),
-                    PaintOperation::Cut(primitive, to) => {
-                        for shown in primitive.shown_in(to) {
+                    PaintOperation::Cut(primitive, to, corners) => {
+                        for shown in primitive.shown_in(to, corners.as_deref()) {
                             self.push_primitive(shown, order);
                         }
                     }
@@ -711,8 +716,9 @@ impl Scene {
 
     /// `operation` as the groups being painted fade it, where they aren't drawn as one: in parts, each as opaque as it is.
     fn faded(&self, operation: &PaintOperation) -> Vec<PaintOperation> {
-        if let PaintOperation::Cut(primitive, to) = operation {
-            let shown = primitive.clone().shown_in(*to).into_iter();
+        if let PaintOperation::Cut(primitive, to, corners) = operation {
+            let shown = primitive.clone().shown_in(*to, corners.as_deref());
+            let shown = shown.into_iter();
             return shown
                 .flat_map(|primitive| self.faded(&PaintOperation::Primitive(primitive)))
                 .collect();
@@ -884,7 +890,7 @@ impl Scene {
                 continue;
             }
             let at = looped.index;
-            match posed(&self.loops, &poses, looped) {
+            match shown(&self.loops, &poses, looped) {
                 Primitive::Shadow(one) => put(&mut self.shadows, at, one, |it| &mut it.order),
                 Primitive::Quad(one) => put(&mut self.quads, at, one, |it| &mut it.order),
                 Primitive::Underline(one) => put(&mut self.underlines, at, one, |it| &mut it.order),
@@ -943,8 +949,11 @@ impl Scene {
             // The system draws it, and has let go of it.
             PaintOperation::Primitive(Primitive::NativeView(_)) => None,
             PaintOperation::Primitive(primitive) => Some(of(primitive)),
-            PaintOperation::Cut(primitive, to) => Some(of(&primitive.clone().within(*to))),
-            PaintOperation::Looped(looped) => Some(of(&posed(&self.loops, &[], looped))),
+            PaintOperation::Cut(primitive, to, corners) => {
+                let shown = primitive.clone().within(*to);
+                Some(of(&shown.within_corners(corners.as_deref())))
+            }
+            PaintOperation::Looped(looped) => Some(of(&shown(&self.loops, &[], looped))),
             PaintOperation::StartLoop(_)
             | PaintOperation::EndLoop { .. }
             | PaintOperation::StartLeaving
@@ -1050,13 +1059,16 @@ impl Scene {
         for index in layer.primitives.into_iter().flatten() {
             let primitive = match &self.paint_operations[index] {
                 PaintOperation::Primitive(primitive) => primitive.clone(),
-                PaintOperation::Cut(primitive, to) => primitive.clone().within(*to),
+                PaintOperation::Cut(primitive, to, corners) => {
+                    let shown = primitive.clone().within(*to);
+                    shown.within_corners(corners.as_deref())
+                }
                 // Drawn in parts, it isn't followed: it stands as it rests.
                 PaintOperation::Looped(looped) => {
                     let looped = looped.clone();
                     let root = self.loops[looped.within].root;
                     self.loops[root].moves = false;
-                    posed(&self.loops, &[], &looped)
+                    shown(&self.loops, &[], &looped)
                 }
                 _ => continue,
             };
@@ -1188,7 +1200,7 @@ impl Scene {
             if let Some(to) = self.cut.filter(|_| primitive.is_moved_by_the_scene()) {
                 // By what of it shows, once that is known.
                 primitive.round(clip.rounding);
-                return self.keep(PaintOperation::Cut(primitive, to));
+                return self.keep(PaintOperation::Cut(primitive, to, self.corners.clone()));
             }
             if primitive.is_plain()
                 && let Some(parts) = clip.rounding.beside_the_corners(covered)
@@ -1205,8 +1217,13 @@ impl Scene {
         }
         self.keep(match (self.cut, &primitive) {
             (None, _) => PaintOperation::Primitive(primitive),
-            (Some(to), one) if one.is_moved_by_the_scene() => PaintOperation::Cut(primitive, to),
-            (Some(to), _) => PaintOperation::Primitive(primitive.within(to)),
+            (Some(to), one) if one.is_moved_by_the_scene() => {
+                PaintOperation::Cut(primitive, to, self.corners.clone())
+            }
+            (Some(to), _) => {
+                let shown = primitive.within(to).within_corners(self.corners.as_deref());
+                PaintOperation::Primitive(shown)
+            }
         })
     }
 
@@ -1255,7 +1272,7 @@ impl Scene {
             | Primitive::Surface(_)
             | Primitive::NativeView(_) => return,
         };
-        self.push_primitive(posed(&self.loops, &[], &looped), order);
+        self.push_primitive(shown(&self.loops, &[], &looped), order);
         // What a loop moves is anywhere on its way.
         if let Some(drawn) = self.drawn.last_mut() {
             (drawn.bounds, drawn.plain) = (covered(&self.loops, &looped, 0), None);
@@ -1320,6 +1337,7 @@ impl Scene {
             ink: self.ink.clone(),
             drained: self.drained,
             clip: self.clip,
+            corners: self.corners.clone(),
             loops: self.loop_stack.len(),
         }
     }
@@ -1332,6 +1350,7 @@ impl Scene {
             ink: std::mem::replace(&mut self.ink, through.ink),
             drained: std::mem::replace(&mut self.drained, through.drained),
             clip: std::mem::replace(&mut self.clip, through.clip),
+            corners: std::mem::replace(&mut self.corners, through.corners),
             loops: self.loop_stack.len(),
         }
     }
@@ -1355,7 +1374,7 @@ impl Scene {
         let kept = self.paint_operations.iter_mut();
         let kept = kept.filter_map(|operation| match operation {
             PaintOperation::Primitive(Primitive::PolychromeSprite(sprite))
-            | PaintOperation::Cut(Primitive::PolychromeSprite(sprite), _) => Some(sprite),
+            | PaintOperation::Cut(Primitive::PolychromeSprite(sprite), ..) => Some(sprite),
             _ => None,
         });
         for sprite in self.polychrome_sprites.iter_mut().chain(kept) {
@@ -1373,6 +1392,7 @@ impl Scene {
         let drained = std::mem::take(&mut self.drained);
         let clip = self.clip.take();
         let cut = self.cut.take();
+        let corners = self.corners.take();
         self.replay_operations(range, prev_scene);
         self.turn = turn;
         self.fades = fades;
@@ -1380,28 +1400,35 @@ impl Scene {
         self.drained = drained;
         self.clip = clip;
         self.cut = cut;
+        self.corners = corners;
     }
 
     /// Whether what is painted now can be cut to `to` only as it is drawn, for [`Self::replay_moved`]: nothing around it says
     /// how it looks by where it is.
-    pub(crate) fn takes_cut(&self, to: Bounds<ScaledPixels>) -> bool {
+    pub(crate) fn takes_cut(&self) -> bool {
         self.cut.is_none()
             && self.takes_groups()
             && self.fades.is_empty()
             && self.ink.is_none()
             && self.groups.is_empty()
-            && !(self.clip.iter()).any(|clip| clip.rounding.cuts(to))
     }
 
-    /// Cuts what is inserted from now on to `to` as it is drawn, in place of the round corners around it, which cut none of
+    /// Cuts what is inserted from now on to `to` as it is drawn, and by the round corners around it where they cut some of
     /// that; what they were, for [`Self::end_cut`].
     pub(crate) fn start_cut(&mut self, to: Bounds<ScaledPixels>) -> Option<RoundedClip> {
-        self.cut = Some(to);
-        self.clip.take()
+        let clip = self.clip.take();
+        let corners = (clip.map(|clip| clip.rounding)).filter(|corners| corners.cuts(to));
+        (self.cut, self.corners) = (Some(to), corners.map(Rc::new));
+        clip
+    }
+
+    /// The round corners that cut what [`Self::start_cut`] cuts.
+    pub(crate) fn corners(&self) -> Option<Rc<Rounding>> {
+        self.corners.clone()
     }
 
     pub(crate) fn end_cut(&mut self, clip: Option<RoundedClip>) {
-        self.cut = None;
+        (self.cut, self.corners) = (None, None);
         self.clip = clip;
     }
 
@@ -1410,7 +1437,7 @@ impl Scene {
     pub(crate) fn can_move(&self, range: Range<usize>) -> bool {
         self.paint_operations[range].iter().all(|operation| {
             let primitive = match operation {
-                PaintOperation::Cut(primitive, _) => primitive,
+                PaintOperation::Cut(primitive, ..) => primitive,
                 PaintOperation::StartLayer
                 | PaintOperation::EndLayer
                 | PaintOperation::Stack(_)
@@ -1445,7 +1472,8 @@ impl Scene {
     ) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Cut(primitive, _) => {
+                PaintOperation::Cut(primitive, _, corners) => {
+                    let corners = corners.clone();
                     let moved = primitive.clone().moved(by);
                     if let Primitive::MonochromeSprite(sprite) = &moved
                         && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
@@ -1458,9 +1486,9 @@ impl Scene {
                             sprite_index: usize::MAX,
                             ..*animation
                         });
-                        self.keep(PaintOperation::Cut(sprite.into(), cut));
+                        self.keep(PaintOperation::Cut(sprite.into(), cut, corners));
                     } else {
-                        self.keep(PaintOperation::Cut(moved, cut));
+                        self.keep(PaintOperation::Cut(moved, cut, corners));
                     }
                 }
                 PaintOperation::StartLayer => self.push_layer(),
@@ -1522,13 +1550,13 @@ impl Scene {
                         self.insert_primitive(primitive.clone());
                     }
                 }
-                PaintOperation::Cut(primitive, to) => {
+                PaintOperation::Cut(primitive, to, corners) => {
                     if let Primitive::MonochromeSprite(sprite) = primitive
                         && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
                     {
-                        self.cut = Some(*to);
+                        (self.cut, self.corners) = (Some(*to), corners.clone());
                         self.insert_animated_sprite(*sprite, *animation);
-                        self.cut = None;
+                        (self.cut, self.corners) = (None, None);
                     } else {
                         self.keep(operation.clone());
                     }
@@ -1857,7 +1885,8 @@ pub(crate) enum PaintOperation {
     Primitive(Primitive),
     /// What a part that may be moved painted, past where it is cut to, and what that is ([`Scene::cut`]): cut as it is
     /// drawn, so that more of it shows once it has moved.
-    Cut(Primitive, Bounds<ScaledPixels>),
+    /// By the round corners around it too, if they cut any of that: they stay where they are as it moves.
+    Cut(Primitive, Bounds<ScaledPixels>, Option<Rc<Rounding>>),
     StartLayer,
     EndLayer,
     /// What a loop moves, as it rests.
@@ -2076,8 +2105,12 @@ impl Primitive {
     }
 
     /// What of it shows in `to`: whole, or beside the round corners that cut it, as [`Scene::insert_drawn`] has it.
-    fn shown_in(self, to: Bounds<ScaledPixels>) -> SmallVec<[Primitive; 1]> {
-        let mut shown = self.within(to);
+    fn shown_in(
+        self,
+        to: Bounds<ScaledPixels>,
+        corners: Option<&Rounding>,
+    ) -> SmallVec<[Primitive; 1]> {
+        let mut shown = self.within(to).within_corners(corners);
         let rounding = shown.rounding();
         if rounding == Rounding::default() {
             return SmallVec::from_buf([shown]);
@@ -2112,6 +2145,20 @@ impl Primitive {
             Primitive::Surface(it) => it.rounding,
             Primitive::NativeView(_) => Rounding::default(),
         }
+    }
+
+    /// Cut by `corners` too, round what its own cut it in: by both where they share one, as
+    /// [`Window::with_rounded_mask`](crate::Window::with_rounded_mask) has one box in another.
+    pub(crate) fn within_corners(mut self, corners: Option<&Rounding>) -> Primitive {
+        let covered = self.clipped_bounds();
+        if let Some(corners) = corners.filter(|corners| corners.cuts(covered)) {
+            let own = self.rounding();
+            self.round(match own.cuts(covered) {
+                true => own.within(corners),
+                false => *corners,
+            });
+        }
+        self
     }
 
     /// Cut to `bounds` too.

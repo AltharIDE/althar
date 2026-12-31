@@ -366,6 +366,8 @@ pub(crate) struct PaintedLoop {
     /// The same but for what of it shows where it is drawn past that, to be put elsewhere
     /// ([`Scene::replay_moved`](crate::Scene::replay_moved)).
     pub(crate) loose: Bounds<ScaledPixels>,
+    /// The round corners around what shows of it there, which stay where they are as it is put elsewhere.
+    pub(crate) corners: Option<Rc<Rounding>>,
 }
 
 impl PaintedLoop {
@@ -379,6 +381,7 @@ impl PaintedLoop {
             scale: self.scale,
             mask: loose.intersect(&cut),
             loose,
+            corners: self.corners.clone(),
         }
     }
 }
@@ -548,6 +551,12 @@ pub(crate) fn posed(loops: &[SceneLoop], poses: &[Placed], looped: &Looped) -> P
         primitive.round(clip.rounding);
     }
     primitive.cut(mask)
+}
+
+/// [`posed`], cut by the round corners around what shows of the loop too.
+pub(crate) fn shown(loops: &[SceneLoop], poses: &[Placed], looped: &Looped) -> Primitive {
+    let corners = loops[looped.within].place.corners.as_deref();
+    posed(loops, poses, looped).within_corners(corners)
 }
 
 impl Placed {
@@ -1074,6 +1083,7 @@ mod tests {
             scale: 1.,
             mask: Bounds::default(),
             loose: Bounds::default(),
+            corners: None,
         };
         let quarter = painted.placed(&LoopPose {
             turn: Radians(std::f32::consts::FRAC_PI_2),

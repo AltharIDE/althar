@@ -1068,6 +1068,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 245. **What doesn't fade is moved by the scene in a layer too** (`gpui`). In a layer nothing fades as one, so the scene moved
     nothing once there (`paint_moving`): a board's card that slides over the others is painted in one. It is moved now where its
     motion only moves it.
+246. **What a round corner cuts is moved under it** (`gpui`). A box that scrolls wasn't drawn ahead, nor moved, where a round
+    corner around it cut some of it: the file tree, in a dialog, was drawn again for each frame of its scroll. What is cut as it
+    is drawn is cut by those corners too now, which stay where they are as it goes. A test holds each step of a scroll to what is
+    drawn anew there.
 
 ### What the patches don't do yet
 
