@@ -150,6 +150,8 @@ impl Settings {
             }
         }
         self.know_accounts(&mut ready, [&now, &change]).await?;
+        // Looked at again as it is written: what the person changed meanwhile stays theirs.
+        let change = (Some(stood.clone()), change);
         let planned = self
             .plan(section, &project_id, change, ready, !forward)
             .await?;

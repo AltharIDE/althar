@@ -9710,6 +9710,19 @@ impl AppProjectsAutomationInThread {
 pub struct AppProjectsAutomationCard {
     /// There was no reviewer before the change.
     pub no_reviewer: &'static str,
+    pub(crate) at_effort: fn(&str, &str) -> String,
+    pub(crate) own_effort: fn(&str) -> String,
+}
+impl AppProjectsAutomationCard {
+    /// Who does a run's work and how hard it thinks, where a change moved that: Claude Opus 5, high effort.
+    pub fn at_effort(&self, model: &str, effort: &str) -> String {
+        crate::js::Whole::whole((self.at_effort)(model, effort))
+    }
+
+    /// At none set for it, so at the model's own.
+    pub fn own_effort(&self, model: &str) -> String {
+        crate::js::Whole::whole((self.own_effort)(model))
+    }
 }
 
 /// What ⌘K finds: the rows made of the workspace's projects and documents.

@@ -37,6 +37,8 @@ pub struct AutomationAskProps {
     pub schedule: SharedString,
     /// The person said yes: it folds to a line.
     pub done: bool,
+    /// It changed since it was asked, so nothing is: the way to it is offered instead.
+    pub changed: bool,
     pub busy: bool,
 }
 
@@ -46,6 +48,7 @@ pub struct AutomationAsk {
     props: AutomationAskProps,
     text: Option<AutomationAskText>,
     on_answer: Option<Act>,
+    on_open: Option<Act>,
     style: StyleRefinement,
 }
 
@@ -56,6 +59,7 @@ impl AutomationAsk {
             props,
             text: None,
             on_answer: None,
+            on_open: None,
             style: StyleRefinement::default(),
         }
     }
@@ -67,6 +71,12 @@ impl AutomationAsk {
 
     pub fn on_answer(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> AutomationAsk {
         self.on_answer = Some(Rc::new(on));
+        self
+    }
+
+    /// Opens it in the project's Automations.
+    pub fn on_open(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> AutomationAsk {
+        self.on_open = Some(Rc::new(on));
         self
     }
 }
@@ -109,7 +119,14 @@ impl RenderOnce for AutomationAsk {
                 Part::Item(item) => what.child(item),
             });
         let busy = props.busy;
-        let foot = self.on_answer.map(|on| {
+        let opens = self.on_open.filter(|_| props.changed).map(|on| {
+            AskFoot::new().child(
+                Button::new(named(&id, "open"), t.open)
+                    .variant(ButtonVariant::Quiet)
+                    .on_click(move |_, window, cx| on(window, cx)),
+            )
+        });
+        let foot = self.on_answer.filter(|_| !props.changed).map(|on| {
             AskFoot::new().child(
                 Button::new(
                     named(&id, "answer"),
@@ -133,8 +150,12 @@ impl RenderOnce for AutomationAsk {
             t.kicker(&props.project),
         )
         .what(what)
-        .child(el(&STYLES, "askWhen").tag("p").text(props.schedule.clone()))
-        .when_some(foot, |card, foot| card.child(foot));
+        .quiet(props.changed)
+        .child(el(&STYLES, "askWhen").tag("p").text(match props.changed {
+            true => t.changed.into(),
+            false => props.schedule.clone(),
+        }))
+        .when_some(opens.or(foot), |card, foot| card.child(foot));
         card.style().refine(&self.style);
         El::new()
             .attr("data-rhythm", Rhythm::Card.name())

@@ -118,6 +118,11 @@ pub fn set_run_outside(writing: &Writing<'_>, to: AppSettingsRunOutside) -> Resu
     say(writing, "runOutside")
 }
 
+/// Keeps whether every automation is paused: none is without a row. Whoever pauses them says so once their cards do.
+pub fn keep_automations_paused(writing: &Writing<'_>, paused: bool) -> Result<(), WriteError> {
+    keep(writing, AUTOMATIONS_PAUSED, switch(paused, false))
+}
+
 /// What a message sent while an agent works does: it waits its turn without a row.
 pub fn set_send_mid_turn(
     writing: &Writing<'_>,

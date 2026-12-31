@@ -3,10 +3,11 @@
 use althar_wire::generated::{
     AttachPullRequestPayload, Attachment, AttachmentKind, ClosePullRequestPayload,
     ClosePullRequestSuccess, DropChangePayload, JoinChangesPayload, LeaveMergeLinePayload,
-    LeaveOutCommitsPayload, MarkReadyPayload, MergeHerePayload, MergeNotePayload, MergeNoteSuccess,
-    MergePayload, MergePayloadHow, MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload,
-    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload,
-    ShipPayload, ShipRoute, StopListeningPayload,
+    LeaveOutCommitsPayload, LookForConflictsPayload, MarkReadyPayload, MergeHerePayload,
+    MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
+    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
+    ReplacePullRequestPayload, ResolveConflictsNowPayload, RouteShipPayload, ShipPayload,
+    ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -22,6 +23,20 @@ use crate::errors::change_failed;
 /// `RefreshTask`.
 pub async fn refresh_task(asked: Commanded<RefreshTaskPayload>) -> Answered<()> {
     asked.services.changes.refresh(&asked.payload.task_id);
+    Ok(())
+}
+
+/// `ResolveConflictsNow`.
+pub async fn resolve_conflicts_now(asked: Commanded<ResolveConflictsNowPayload>) -> Answered<()> {
+    let changes = &asked.services.changes;
+    changes.resolve_now(asked.payload.task_id.clone()).await;
+    Ok(())
+}
+
+/// `LookForConflicts`.
+pub async fn look_for_conflicts(asked: Commanded<LookForConflictsPayload>) -> Answered<()> {
+    let changes = &asked.services.changes;
+    changes.look_for_conflicts(asked.payload.project_id.clone());
     Ok(())
 }
 

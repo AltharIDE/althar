@@ -13,6 +13,7 @@ pub mod keeping;
 pub mod line;
 pub(crate) mod links;
 mod local;
+pub mod looked_for;
 pub mod on_board;
 pub(crate) mod on_git;
 mod on_it;

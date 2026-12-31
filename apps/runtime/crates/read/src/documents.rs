@@ -124,7 +124,7 @@ const SAID: &str = "WITH batch AS MATERIALIZED (
         SELECT 'said:' || i.id AS id, 'said' AS kind, i.project_id, t.id AS thread_id, t.task_id, i.id AS item_id,
           trim(coalesce(json_extract(i.content, '$.text'), json_extract(i.content, '$.summary'), '') || char(10) ||
             coalesce((SELECT group_concat(coalesce(json_extract(f.value, '$.title') || ' ', '') || json_extract(f.value, '$.claim'), char(10))
-              FROM json_each(i.content, '$.findings') f), ''), char(10)) AS title,
+              FROM json_each(i.content, '$.findings') f WHERE f.type = 'object'), ''), char(10)) AS title,
           coalesce(json_extract(i.content, '$.built'), '') AS body, coalesce(k.title, 'Conversation') AS ref, NULL AS url,
           i.created_at AS changed_at, '' AS state
         FROM batch JOIN thread_items i ON i.id = batch.id

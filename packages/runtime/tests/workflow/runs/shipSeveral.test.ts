@@ -190,7 +190,10 @@ const goes = (taskId: string) => Effect.flatMap(Changes, (changes) => changes.pu
 const byHand = (path: string, message: string, minutes = 10) => {
   commitIn(path, 'by-hand.txt', message)
   const at = new Date(Date.now() + minutes * 60_000).toISOString()
-  git(path, ...AS, 'commit', '-q', '--amend', '--no-edit', '--date', at)
+  execFileSync('git', [...AS, 'commit', '-q', '--amend', '--no-edit', '--date', at], {
+    cwd: path,
+    env: { ...process.env, GIT_COMMITTER_DATE: at },
+  })
   return git(path, 'rev-parse', 'HEAD')
 }
 

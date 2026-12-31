@@ -16,8 +16,9 @@ import {
 import { AutomationCard, type AutomationCardProps, type AutomationLabel, type AutomationPick } from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/models/ModelChoice'
-import { useModelNames } from '../../shared/models/modelNames'
+import { useEffortNames, useModelNames } from '../../shared/models/modelNames'
 import {
+  changedLimitWords,
   endsFor,
   endsValueOf,
   endsWords,
@@ -87,7 +88,7 @@ export interface AutomationCardOfProps extends Pick<
   | 'memory'
 > {
   definition: HeardAutomationDefinition
-  /** What the coordinator changed it from. */
+  /** What each change is marked against, struck through: what the person last approved, or what the coordinator changed it from. */
   was?: HeardAutomationDefinition | null
   project: string
   /** When it runs next, as the runtime says. */
@@ -119,11 +120,25 @@ export function AutomationCardOf({
   // What a change is made from: the definition as the window can send it back, where it can.
   const known = knownDefinition(definition)
   const edit = known === null || onChange === undefined ? null : { known, change: onChange }
-  const nameOf = (step: AutomationStep) => named(step.agentId, step.model).name
+  const effortOf = useEffortNames()
+  const nameOf = (step: AutomationStep, hard = false) => {
+    const { name } = named(step.agentId, step.model)
+    if (!hard) return name
+    const effort = step.effort ?? null
+    const t = words.app.projects.automationCard
+    return effort === null ? t.ownEffort(name) : t.atEffort(name, effortOf(step.agentId, step.model, effort) ?? effort)
+  }
+  const reviewer = work.kind === 'task' ? work.review : null
+  const reviewerWas = was?.work.kind === 'task' ? was.work.review : null
+  // How hard each thinks is said where a change moved it.
+  const effortMoved = (now: AutomationStep | null, then: AutomationStep | null | undefined) =>
+    was !== null && now !== null && (now.effort ?? null) !== (then?.effort ?? null)
+  const leadHard = effortMoved(definition.lead, was?.lead)
+  const reviewHard = effortMoved(reviewer, reviewerWas)
   const picker = ({ role, owner }: AutomationPick) => {
-    const step = role === 'lead' ? definition.lead : work.kind === 'task' ? work.review : null
+    const step = role === 'lead' ? definition.lead : reviewer
     if (step === null) return null
-    if (edit === null) return nameOf(step)
+    if (edit === null) return nameOf(step, role === 'lead' ? leadHard : reviewHard)
     return (
       <ModelChoice
         owner={owner}
@@ -142,11 +157,11 @@ export function AutomationCardOf({
     )
   }
   const reviewWas =
-    was === null || work.kind !== 'task' || was.work.kind !== 'task' || sameStep(was.work.review, work.review)
+    was === null || work.kind !== 'task' || sameStep(reviewerWas, reviewer)
       ? undefined
-      : was.work.review === null
+      : reviewerWas === null
         ? words.app.projects.automationCard.noReviewer
-        : nameOf(was.work.review)
+        : nameOf(reviewerWas, reviewHard)
   const { schedule } = definition
   // What each start was on when the person picked another, to go back to.
   const left = useRef(new Map<Start, { readonly schedule: Schedule; readonly work: AutomationWork }>())
@@ -161,7 +176,9 @@ export function AutomationCardOf({
       stage={stage}
       name={definition.name}
       project={project}
+      {...(was === null || was.name === definition.name ? {} : { nameWas: was.name })}
       prompt={definition.prompt}
+      {...(was === null || was.prompt === definition.prompt ? {} : { promptWas: was.prompt })}
       when={whenStarts(schedule)}
       whenValue={whenValueOf(schedule)}
       whenWords={whenWords(schedule)}
@@ -170,7 +187,7 @@ export function AutomationCardOf({
       {...(next === null ? {} : { next: nextWords(next) })}
       {...(was === null || sameSchedule(was.schedule, definition.schedule) ? {} : { whenWas: whenWords(was.schedule) })}
       picker={picker}
-      {...(was === null || sameStep(was.lead, definition.lead) ? {} : { leadWas: nameOf(was.lead) })}
+      {...(was === null || sameStep(was.lead, definition.lead) ? {} : { leadWas: nameOf(was.lead, leadHard) })}
       {...(work.kind === 'task'
         ? {
             review: {
@@ -188,7 +205,7 @@ export function AutomationCardOf({
       ends={endsFor(schedule)}
       endsValue={endsValueOf(work)}
       {...(was === null || endsValueOf(was.work) === endsValueOf(work) ? {} : { endsWas: endsWords(was.work, was.schedule) })}
-      limits={limitWords(definition)}
+      limits={was === null ? limitWords(definition) : changedLimitWords(definition, was)}
       {...(edit === null
         ? {}
         : {

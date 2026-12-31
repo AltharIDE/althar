@@ -12,7 +12,7 @@ use super::planner::{Planning, text};
 use crate::settings::{Asked, Asking, Changer};
 
 /// What was given, as the record keeps it: an object's fields in the order JavaScript has them.
-fn kept(given: &Json) -> Kept {
+pub(super) fn kept(given: &Json) -> Kept {
     match given {
         Json::Null => Kept::Null,
         Json::Bool(is) => Kept::Bool(*is),

@@ -3831,6 +3831,9 @@ pub struct AutomationAskText {
     pub run_button: &'static str,
     pub resumed: &'static str,
     pub started: &'static str,
+    /// In the button's place, where the automation changed since it was asked.
+    pub changed: &'static str,
+    pub open: &'static str,
 }
 impl AutomationAskText {
     pub fn kicker(&self, project: &str) -> String {

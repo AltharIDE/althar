@@ -18,6 +18,14 @@
     },
     {
       "of": [
+        "LookForConflicts",
+        "ResolveConflictsNow"
+      ],
+      "waits": "The round that resolves conflicts",
+      "what": "What conflicts and is its lead's to resolve is found, and its lead isn't asked; the log says so."
+    },
+    {
+      "of": [
         "Interrupt",
         "StopSession",
         "StopTask"
@@ -96,15 +104,6 @@
       "part": "carrying a task's agent on with its answer",
       "waits": "A task's lead",
       "what": "A task's question."
-    },
-    {
-      "of": [
-        "AnswerSettingChange",
-        "UndoSettingChange"
-      ],
-      "part": "pausing every automation",
-      "waits": "The automations",
-      "what": "An agent's change to whether automations are paused, which nothing here starts yet."
     },
     {
       "of": [

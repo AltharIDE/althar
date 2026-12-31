@@ -139,6 +139,9 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
         [undo('$last.setting'), { ...undo('$last.setting'), ...refused }, { say: 'As it was.' }],
         [change('project/rules', { never: ['force-push', 'deploy'], leadsReachWeb: false }), { say: 'Never.' }],
         [change('althar/pull-requests', { coAuthor: false }), { say: 'Off.' }],
+        [change('althar/pull-requests', { coAuthor: false }), { say: 'Off.' }],
+        // On again by the person since: their word stays.
+        [{ ...undo('$last.setting'), ...refused }, { say: 'It is on, as you set it.' }],
       ],
     },
     steps: [
@@ -162,6 +165,12 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
       ...changed,
       undoes(),
       { call: 'UndoSettingChange', with: { itemId: 'item_none' } },
+      said('Off again.'),
+      goesBy,
+      { call: 'SetCoAuthor', with: { on: true } },
+      said('Undo that.'),
+      goesBy,
+      { call: 'GetSettings' },
     ],
   },
   {
@@ -290,6 +299,8 @@ export const coordinatorsSettings: ReadonlyArray<Scenario> = [
         [
           change('althar/skills', { skills: { alpha: false } }),
           change('althar/skills', { skills: { alpha: false, beta: false } }),
+          // All of them or none.
+          { ...change('althar/skills', { skills: { alpha: false, gone: false } }), ...refused },
           { ...change('althar/skills', { skills: { gone: false } }), ...refused },
           { say: 'Off.' },
         ],

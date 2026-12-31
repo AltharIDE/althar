@@ -8,7 +8,7 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 import { PROJECT_SETTINGS_SECTIONS, SETTINGS_SECTIONS, type SettingChangeCard } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { AgentStartFailed } from '@althar/provider-adapters'
-import { Effect, Layer } from 'effect'
+import { Effect, Fiber, Layer, Scheduler } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { install } from '../../../../skills/tests/support'
@@ -26,6 +26,7 @@ import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { SCREEN_CHANGES, SettingsTools } from '../../../src/coordinator/tools/settingsTools'
+import { reviewSeal, setReviewSealStyle } from '../../../src/workflow/changes/pullRequestReview'
 import { setShipRoute, shipRouteSetting } from '../../../src/workflow/runs/shipRoute'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import type { RuntimeOptions } from '../../../src/store/instance/config'
@@ -1005,6 +1006,11 @@ describe('each section of the settings, as agents change it', () => {
       // The person's Undo on a line changed again since does nothing, and says so; on a card it is nothing.
       const name = yield* callTool(lead, 'change_settings', { section: 'althar/pull-requests', change: { reviewSealStyle: 'colophon' } })
       yield* callTool(coordinator, 'change_settings', { section: 'althar/pull-requests', change: { reviewSealStyle: 'wax' } })
+      // Nor does the agent's own undo put back over it, which says what changed.
+      assert.match(
+        yield* callTool(lead, 'change_settings', { undo: undoId(name) }),
+        /^Pull requests changed again since \(The seal’s look: colophon → wax\), so that change isn't undone: read_settings shows how it is now\./,
+      )
       const [row] = yield* sql<{ itemId: string }>`SELECT item_id FROM setting_changes WHERE id = ${undoId(name)}`
       yield* settings.undo(row?.itemId ?? '')
       const line = (yield* lines(lead.threadId)).at(-1)
@@ -1033,6 +1039,31 @@ describe('each section of the settings, as agents change it', () => {
       assert.isNull(sealRow?.projectId)
       yield* settings.undo(sealRow?.itemId ?? '')
       assert.match(yield* callTool(lead, 'read_settings', { section: 'althar/pull-requests' }), /reviewSeal \(The review seal\): true/)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('an undo never puts back over what the person sets as it goes, wherever in it that lands', () =>
+    Effect.gen(function* () {
+      const { lead, turn } = yield* opened
+      const settings = yield* SettingsTools
+      yield* turn(lead, 'carry on', false)
+      const style = Effect.map(reviewSeal, (seal) => seal.style)
+      // One step at a time, and the person's pick after so many of them.
+      for (const by of ['agent', 'person'] as const)
+        for (let steps = 0; steps <= 1200; steps += 60) {
+          yield* setReviewSealStyle('ring')
+          const done = yield* callTool(lead, 'change_settings', {
+            section: 'althar/pull-requests',
+            change: { reviewSealStyle: 'colophon' },
+          })
+          const itemId = (yield* lineIds(lead.threadId)).at(-1) ?? ''
+          const undoing = by === 'agent' ? callTool(lead, 'change_settings', { undo: undoId(done) }) : settings.undo(itemId)
+          const undone = yield* Effect.forkChild(undoing.pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)))
+          for (let step = 0; step < steps; step++) yield* Effect.yieldNow
+          yield* setReviewSealStyle('wax')
+          yield* Fiber.join(undone)
+          assert.strictEqual(yield* style, 'wax', `${by}, ${steps} steps in`)
+        }
     }).pipe(Effect.provide(withQueries())),
   )
 
@@ -1366,6 +1397,12 @@ describe('skills, as the Skills screen turns them on and off', () => {
         assert.match(
           yield* callTool(coordinator, 'change_settings', { section: 'althar/skills', change: { skills: { alpha: false } } }),
           /^Changed Skills: Skills on › alpha: on → off/,
+        )
+        assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/skills' }), '{"alpha":false,"beta":true}')
+        // All of them or none: beta stays on where the other can't be turned.
+        assert.match(
+          yield* callTool(coordinator, 'change_settings', { section: 'althar/skills', change: { skills: { beta: false, gone: false } } }),
+          /^gone is not installed/,
         )
         assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/skills' }), '{"alpha":false,"beta":true}')
         yield* callTool(coordinator, 'change_settings', { section: 'althar/skills', change: { skills: { alpha: true } } })

@@ -110,9 +110,11 @@ pub fn automation(item_id: &str, one: &Rc<AutomationInThread>, with: &CardsWith)
                     },
                     schedule: When::from(&card.definition.schedule).words().into(),
                     done: card.ask.as_ref().is_some_and(|ask| ask.done),
+                    changed: card.changed == Some(true),
                     busy: one.busy(),
                 },
             )
+            .on_open(opens)
             .on_answer(press(one, AutomationInThread::answer)),
         ),
         Stage::Line => {
@@ -146,7 +148,8 @@ pub fn automation(item_id: &str, one: &Rc<AutomationInThread>, with: &CardsWith)
             let drawn = CardOf {
                 id,
                 definition: &card.definition,
-                was: card.was.as_ref(),
+                // What the person approved, where the coordinator changed it more than once since.
+                was: card.approved.as_ref().or(card.was.as_ref()),
                 project: &with.project,
                 next_at: card.next_at.as_deref(),
                 from_schedule: !changed,

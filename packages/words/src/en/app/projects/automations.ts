@@ -195,6 +195,10 @@ const automationInThread = {
 const automationCard = {
   /** There was no reviewer before the change. */
   noReviewer: 'None',
+  /** Who does a run's work and how hard it thinks, where a change moved that: Claude Opus 5, high effort. */
+  atEffort: (model: string, effort: string) => `${model}, ${effort.toLowerCase()} effort`,
+  /** At none set for it, so at the model's own. */
+  ownEffort: (model: string) => `${model}, its default effort`,
 }
 
 export const automations = { automationWords, automationsView, automationInThread, automationCard }

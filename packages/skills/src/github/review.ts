@@ -362,19 +362,29 @@ export const rollBack = (root: string, id: string): Effect.Effect<Install, Skill
     }),
   )
 
-/** Turns an install on or off for later runs. One never reviewed cannot be turned on. */
-export const setActive = (root: string, id: string, active: boolean): Effect.Effect<Install, SkillError> =>
+/** Turns installs on or off for later runs, by id: all of them, or none where one can't be. One never reviewed cannot be turned on. */
+export const setEachActive = (root: string, turns: Readonly<Record<string, boolean>>): Effect.Effect<ReadonlyArray<Install>, SkillError> =>
   serialized(
     root,
     Effect.gen(function* () {
-      const { all, was } = yield* installOf(root, id)
-      if (was === undefined) return yield* refused(`${id} is not installed`)
-      if (active && was.review === 'not-reviewed') return yield* refused(`${id} hasn't been reviewed, so it can't be turned on`)
-      const install = { ...was, active }
-      yield* writeInstalls(root, withInstall(all, install))
-      return install
+      let all = yield* readInstalls(root)
+      const turned: Array<Install> = []
+      for (const [id, active] of Object.entries(turns)) {
+        const was = all.installs.find((install) => install.id === id)
+        if (was === undefined) return yield* refused(`${id} is not installed`)
+        if (active && was.review === 'not-reviewed') return yield* refused(`${id} hasn't been reviewed, so it can't be turned on`)
+        const install = { ...was, active }
+        all = withInstall(all, install)
+        turned.push(install)
+      }
+      yield* writeInstalls(root, all)
+      return turned
     }),
   )
+
+/** Turns an install on or off for later runs. One never reviewed cannot be turned on. */
+export const setActive = (root: string, id: string, active: boolean): Effect.Effect<Install, SkillError> =>
+  Effect.map(setEachActive(root, { [id]: active }), ([install]) => install!)
 
 /**
  * Removes an install from later runs, and says what it was; nothing where none is installed. Its stored versions are kept.

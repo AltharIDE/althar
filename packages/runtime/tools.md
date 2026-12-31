@@ -6370,7 +6370,7 @@ Restarts a task, as its Start now, Resume and Reopen do: a held one starts, a st
 
 ### resume_automation
 
-Turns a paused automation on again, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.
+Asks the person to turn a paused automation on again, by its id or its name, when they want it back: a small card they press, whatever they said, since only they turn one on. One they haven’t approved as it is now waits on its own card.
 
 ```json
 {
@@ -6483,7 +6483,7 @@ Plans a review of a pull request, when the person asks for one or pastes a pull 
 
 ### run_automation_now
 
-Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.
+Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, where it is on, else a small card they press, since a run spends their plan. One they haven’t approved as it is now waits on its own card.
 
 ```json
 {

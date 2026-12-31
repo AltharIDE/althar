@@ -34,7 +34,7 @@ import { Issues } from '../../connections/issues/issues'
 import { RESTATE_START, type RoundItem, restateWords, toRestate } from '../../store/threads/lastMessage'
 import { LeftBehind } from '../tasks/leftBehind'
 import { Limits, type ModelChoice, noReportWords } from '../../agents/accounts/limits'
-import type { LiveEvent, TurnStopper } from '../../store/instance/live'
+import type { LiveEvent } from '../../store/instance/live'
 import { type MoveConsent, type Moved, dropMove } from '../../workspace/worktrees/local'
 import { lastDone } from '../../store/threads/lastDone'
 import { carryOnLost } from './lostLead'
@@ -93,6 +93,7 @@ import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
 import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
+import { STOPPED_REVIEW, decodeEnded, stoppedLead } from './stopped'
 import { stepOwes } from '../changes/stepPublishing'
 import { Sessions } from '../../sessions/sessions'
 import { type GiveUp, watchStalls } from '../../sessions/stalls/stalls'
@@ -103,34 +104,6 @@ import { addItem } from '../../store/threads/threads'
 import { ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { stuckWhyOf, summarize } from '../../store/words/words'
-
-/**
- * Whether an end is a stop of its thread's lead: its session's or its turn's, by the person or a task's stop. An older release's
- * session's end didn't say why.
- */
-const stoppedLead = (event: TurnEnd | SessionEnd) =>
-  event._tag === 'SessionEnded'
-    ? event.state === 'completed' && (event.reason === undefined || event.reason === 'stopped')
-    : event.state === 'interrupted' && (event.stoppedBy === 'person' || event.stoppedBy === 'task_stop')
-
-/** How a session's end says why it ended, where something said: the reason in its fact (`cutShort`). */
-/** Why a review stopped, by who stopped its reviewer's turn, as its card and the task's thread say it. */
-const STOPPED_REVIEW: Record<TurnStopper | 'unsaid', { readonly title: string; readonly detail: string }> = {
-  person: { title: 'you interrupted it', detail: 'You interrupted it.' },
-  task_stop: { title: 'its turn was stopped with stop_task', detail: 'Its turn was stopped with stop_task, by the coordinator or a lead.' },
-  stall: {
-    title: 'Althar stopped its turn to tell it something',
-    detail: 'Althar stopped its turn to tell it something, before it reported.',
-  },
-  loop: { title: 'it kept repeating a command', detail: 'It kept repeating a command, so Althar stopped its turn.' },
-  connection: {
-    title: "its agent couldn't reach its service",
-    detail: "Althar stopped its turn while its agent couldn't reach its service, before it reported.",
-  },
-  unsaid: { title: 'its turn was stopped before it reported', detail: 'Its turn was stopped before it reported.' },
-}
-
-const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })))
 
 export class Runs extends Context.Service<
   Runs,
