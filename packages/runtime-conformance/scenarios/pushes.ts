@@ -205,6 +205,8 @@ export const pushes: ReadonlyArray<Scenario> = [
     name: 'a task’s branch with no pull request, its remote asked where it is as the person looks, never pushed and then pushed elsewhere',
     seed: 'fresh',
     folders,
+    // Not the fresh reads' own answers: the remote is asked beside them, and may say before they are over or after.
+    compared: ['answers › 9 ', 'answers › 11 ', 'answers › 15 ', 'database'],
     steps: [
       ...atWork,
       { byHand: commits('a.txt', 'one') },

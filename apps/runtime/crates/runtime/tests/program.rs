@@ -45,6 +45,13 @@ fn serves_until_it_is_told_to_stop() {
     ]) {
         assert!(line.starts_with(begins), "{log}");
     }
+    let holds = "level=INFO message=\"Startup profile\" projects=";
+    let held = lines
+        .iter()
+        .find(|line| line.starts_with(holds))
+        .expect(&log);
+    let (_, bytes) = held.split_once(" database_bytes=").expect(&log);
+    assert!(bytes.parse::<u64>().unwrap() > 0, "{log}");
 }
 
 /// What the app's folder picker hands on: a grant for each folder, one chosen while the store opens too.

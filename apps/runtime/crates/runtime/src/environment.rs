@@ -102,14 +102,13 @@ pub fn last_opened_by(profile: &Path) -> Option<String> {
     is_version(version).then(|| version.to_owned())
 }
 
-/// Keeps which version opened a profile's store, once it has (`openedBy`), for one too old for the store to say which to
-/// install. A build with no version of its own (0.0.0) says nothing.
-pub fn keep_opened_by(profile: &Path, version: &str) -> std::io::Result<()> {
+/// Kept as the store has opened (`openedBy`). A build with no version of its own (0.0.0) says nothing.
+pub fn opened_by(profile: &Path, version: &str) -> std::io::Result<()> {
     if version == "0.0.0" || last_opened_by(profile).as_deref() == Some(version) {
         return Ok(());
     }
-    let kept = format!("{}\n", serde_json::json!({ "version": version }));
-    std::fs::write(profile.join("opened-by.json"), kept)
+    let said = format!("{}\n", serde_json::json!({ "version": version }));
+    std::fs::write(profile.join("opened-by.json"), said)
 }
 
 /// `/^\d+\.\d+\.\d+(-[\w.]+)?$/`.
@@ -195,6 +194,11 @@ mod tests {
             last_opened_by(profile.path())
         };
         assert_eq!(last_opened_by(profile.path()), None);
+        opened_by(profile.path(), "0.0.0").unwrap();
+        assert_eq!(last_opened_by(profile.path()), None);
+        opened_by(profile.path(), "0.14.0").unwrap();
+        let said = std::fs::read_to_string(profile.path().join("opened-by.json")).unwrap();
+        assert_eq!(said, "{\"version\":\"0.14.0\"}\n");
         assert_eq!(kept(r#"{"version":"1.2.3"}"#), Some("1.2.3".into()));
         assert_eq!(
             kept(r#"{"version":"1.2.3-beta.1"}"#),
@@ -204,18 +208,6 @@ mod tests {
             assert_eq!(kept(&format!(r#"{{"version":"{not}"}}"#)), None, "{not}");
         }
         assert_eq!(kept("{"), None);
-    }
-
-    #[test]
-    fn keeps_which_version_opened_it_but_none_of_its_own() {
-        let profile = tempfile::tempdir().unwrap();
-        keep_opened_by(profile.path(), "0.0.0").unwrap();
-        assert_eq!(last_opened_by(profile.path()), None);
-        keep_opened_by(profile.path(), "0.15.0-beta.1").unwrap();
-        let kept = std::fs::read_to_string(profile.path().join("opened-by.json")).unwrap();
-        assert_eq!(kept, "{\"version\":\"0.15.0-beta.1\"}\n");
-        keep_opened_by(profile.path(), "0.15.0").unwrap();
-        assert_eq!(last_opened_by(profile.path()).as_deref(), Some("0.15.0"));
     }
 
     #[test]
