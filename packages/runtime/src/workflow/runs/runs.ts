@@ -740,9 +740,10 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           yield* holdPastStep(run)
-          yield* sql.withTransaction(ends(run, state))
+          const over = yield* sql.withTransaction(ends(run, state))
           yield* rest(run.taskId)
           yield* touchCard(run.taskId)
+          return over
         })
 
       /** Where Althar keeps, by worktree, the commit it was on when the task's last run ended: what a round its lead's report opens starts from. */
@@ -760,10 +761,13 @@ export class Runs extends Context.Service<
             yield* Effect.ignore(git(worktree.path, 'update-ref', `${RESTED}${worktree.id}`, 'HEAD'))
         }).pipe(Effect.ignore)
 
-      /** The run ends, inside the caller's transaction: unless its task's stop suspended it meanwhile, when it waits to be resumed. */
+      /**
+       * The run ends, inside the caller's transaction: unless its task's stop suspended it meanwhile, when it waits to be resumed.
+       * Whether it did.
+       */
       const ends = (run: RunRow, state: 'succeeded' | 'failed' | 'cancelled') =>
         Effect.gen(function* () {
-          if (!(yield* going(run))) return
+          if (!(yield* going(run))) return false
           const at = yield* timestamp
           yield* change('run_attempts', run.runAttemptId, { state, endedAt: at })
           yield* change('workflow_executions', run.executionId, { state, endedAt: at })
@@ -776,6 +780,7 @@ export class Runs extends Context.Service<
             type: `run.${state}`,
             actorId: instance.systemId,
           })
+          return true
         })
 
       /** What a step that Althar does itself reported, in a line. */
@@ -865,7 +870,7 @@ export class Runs extends Context.Service<
           return live.some((session) => Option.exists(session, (one) => one.turnRunning))
         })
 
-      const publish = (taskId: string) =>
+      const publish = (taskId: string, asks: 'person' | 'round' = 'person') =>
         changes.exclusive(
           taskId,
           Effect.gen(function* () {
@@ -894,9 +899,10 @@ export class Runs extends Context.Service<
             WHERE r.task_id = ${taskId} ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`
             // Work under way opens its pull request as it ends; work that stopped short, stopped or failed, opens it now, as a draft:
             // so does a run whose lead's turn was cut short, as the person interrupting it leaves it, with no agent at work on it.
+            // All of it on the person's own press: a round opens its next by itself only as it ended, and nothing began since.
             if (
               last === undefined ||
-              !['succeeded', 'suspended', 'failed', 'cancelled', 'running'].includes(last.state) ||
+              !(asks === 'person' ? ['succeeded', 'suspended', 'failed', 'cancelled', 'running'] : ['succeeded']).includes(last.state) ||
               (last.state === 'running' && (yield* atWork(taskId)))
             )
               return yield* new NoChangeToOpen({ taskId, why: 'working' })
@@ -1003,7 +1009,7 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           // A quick task whose lead changed nothing in the repository has no branch, and nothing to send anywhere: it is done.
-          if (yield* unbranched(run.taskId)) return yield* finish(run, 'succeeded')
+          if (yield* unbranched(run.taskId)) return yield* Effect.asVoid(finish(run, 'succeeded'))
           const ending = yield* stepsOf(run)
           // A Ship ends by sending up what waited, past the hold, as the plan ends, or as the project's, where it says none. Work
           // kept on this Mac goes up as a draft once the person ships it.
@@ -1050,12 +1056,14 @@ export class Runs extends Context.Service<
             }
             // Under way from before the round ends until it opens or can't, so its card never reads Ready in between (DEV-173).
             yield* changes.opensNext(run.taskId, true)
-            yield* finish(run, 'succeeded').pipe(Effect.onError(() => changes.opensNext(run.taskId, false)))
+            const over = yield* finish(run, 'succeeded').pipe(Effect.onError(() => changes.opensNext(run.taskId, false)))
+            // Stopped as it ended, nothing goes up: resumed, it ends again, and opens it then.
+            if (!over) return yield* Effect.andThen(changes.opensNext(run.taskId, false), Effect.ignore(touchCard(run.taskId)))
             yield* Effect.ignore(changes.settleIfMerged(run.taskId))
             // Apart: publishing takes the task's lock, which what ends the round may hold. Where it can't, the card offers it.
             return yield* Effect.forkIn(
               provide(
-                publish(run.taskId).pipe(
+                publish(run.taskId, 'round').pipe(
                   Effect.catchCause((cause) =>
                     Cause.hasInterruptsOnly(cause)
                       ? Effect.interrupt
@@ -1076,7 +1084,7 @@ export class Runs extends Context.Service<
           const end = ruled === 'here' ? null : ruled
           if (end === null) {
             if (!kept) yield* onBranch(run)
-            return yield* finish(run, 'succeeded')
+            return yield* Effect.asVoid(finish(run, 'succeeded'))
           }
           // Admitted and under way in one transaction, which a stop can't come between: once it is running, publishing has begun.
           const admitted = yield* unlessStopped(
@@ -2412,7 +2420,7 @@ export class Runs extends Context.Service<
               severity: 'info',
               title: 'The review didn’t run: the branch has nothing built yet.',
             })
-            return yield* finish(run, 'succeeded')
+            return yield* Effect.asVoid(finish(run, 'succeeded'))
           }
           const begun = yield* Effect.exit(reviewRound(run, round, settled, step, attemptId, accountId))
           if (begun._tag === 'Failure')
