@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./agent-runs": "./src/agentRuns/agentRuns.ts",
     "./grpc": "./src/grpc/grpc.ts",
-    "./relay": "./src/relay/relayClient.ts"
+    "./relay": "./src/relay/relayClient.ts",
+    "./testing": "./src/testing/worker.ts"
   },
   "scripts": {
     "generate": "buf generate && vp fmt src/gen",

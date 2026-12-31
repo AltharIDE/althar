@@ -2,11 +2,12 @@
 //! lets more start. It is kept where places are given out (`crates/workflow`, busy), made after the reads are, and asked by
 //! them through [`Minding`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_store::live::LeftShown;
+use althar_rt_workers::enrolled::{NoWorkers, WorkersHere};
 use althar_wire::generated::PlacesWhy;
 
 use super::Agent;
@@ -51,8 +52,8 @@ pub struct Capacity {
 /// What of the waiting work doesn't stand where its kind would.
 #[derive(Clone, Debug, Default)]
 pub struct Standings {
-    /// The tasks whose place freed while more of them waited: theirs first.
-    pub owed: HashSet<String>,
+    /// The tasks whose place freed while more of them waited: theirs first, where its agent held it, here or on that worker.
+    pub owed: HashMap<String, HashSet<Option<String>>>,
     /// The tasks the person started anyway: what waits of them stands as what the person did.
     pub anyway: HashSet<String>,
 }
@@ -74,6 +75,12 @@ pub trait Minds: Send + Sync {
 
     /// Why a task is held back for now, where it would have a place by the person's number.
     fn held_back(&self, task_id: &str) -> Option<PlacesWhy>;
+
+    /// The tasks whose leads are starting on each of the workspace's workers, by the worker's id.
+    fn claims(&self) -> HashMap<String, HashSet<String>>;
+
+    /// The worker a task's work waited for as the queue was last looked at.
+    fn waits_for_worker(&self, task_id: &str) -> Option<String>;
 
     fn is_online(&self) -> bool;
 }
@@ -109,6 +116,14 @@ impl Minds for Nobody {
         None
     }
 
+    fn claims(&self) -> HashMap<String, HashSet<String>> {
+        HashMap::new()
+    }
+
+    fn waits_for_worker(&self, _: &str) -> Option<String> {
+        None
+    }
+
     fn is_online(&self) -> bool {
         true
     }
@@ -126,9 +141,37 @@ pub struct Minding {
     minds: Arc<OnceLock<Arc<dyn Minds>>>,
     /// The tasks whose next pull request Althar opens by itself, their round over (ADR-034).
     opening: Tasks,
+    /// The workspace's workers, once they are there.
+    workers: Arc<OnceLock<Arc<dyn WorkersHere>>>,
+    /// The most memory each worker has said free since this workspace started, in MiB.
+    free: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl Minding {
+    /// The workspace's workers are these from here on; the first to say so does.
+    pub fn workers_are(&self, workers: Arc<dyn WorkersHere>) {
+        let _ = self.workers.set(workers);
+    }
+
+    /// The workspace's workers: none until they are there.
+    pub fn workers(&self) -> &dyn WorkersHere {
+        match self.workers.get() {
+            Some(workers) => &**workers,
+            None => &NoWorkers,
+        }
+    }
+
+    /// The most memory a worker has said free since this workspace started, `free` among it: a default that stays put as tasks
+    /// start against one report.
+    pub fn most_free(&self, worker_id: &str, free: Option<i64>) -> i64 {
+        let mut seen = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(free) = free {
+            let most = seen.entry(worker_id.to_owned()).or_default();
+            *most = free.max(*most);
+        }
+        seen.get(worker_id).copied().unwrap_or(0)
+    }
+
     /// `minds` keeps it from here on; the first to say so does.
     pub fn is_by(&self, minds: Arc<dyn Minds>) {
         let _ = self.minds.set(minds);

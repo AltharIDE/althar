@@ -257,6 +257,7 @@ impl Host {
         }
         runtime.tells_settled(self.control.clone(), background, scope);
         runtime.tells_usage(self.control.clone(), background, scope);
+        runtime.tells_workers(self.control.clone(), background, scope);
         let (failures, control) = (runtime.failures().clone(), self.control.clone());
         background.run("Host.failures", scope, |looping| async move {
             while let Ok(failure) = looping.take(failures.told()).await {

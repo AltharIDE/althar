@@ -13,10 +13,12 @@ const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g
  * A place's checkpoint in a log, a folder's grant, a tool server's token, the folder what is sent with a message is copied
  * into: random by the store or the computer, not by the seed.
  */
-const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32}|(?<=\.althar\/attachments\/)[0-9a-f]{12})\b/g
+const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32}|[0-9a-f]{24}|(?<=\.althar\/attachments\/)[0-9a-f]{12})\b/g
 
 /** A temporary folder's own ending (`mkdtemp`), and the port a server of Althar's was given. */
 const TEMPORARY = /(<run>\/tmp\/[\w.-]*-)[A-Za-z0-9]{6}\b/g
+/** A certificate, whose key was made as the run began. */
+const CERTIFICATE = /-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/gs
 const PORT = /\b(127\.0\.0\.1|localhost|althar\.local):\d+/g
 
 /**
@@ -99,6 +101,7 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
       .replace(UUID, (id) => name(id, 'uuid'))
       .replace(RANDOM, (id) => name(id, 'random'))
       .replace(TEMPORARY, '$1*')
+      .replace(CERTIFICATE, '<certificate>')
       .replace(PORT, '$1:*')
   }
   return { named: (text) => through(text, made), ordered: (text) => through(text, (_, kind) => `${kind}#`) }
@@ -120,7 +123,8 @@ export const isApart = (field: string, value: unknown, of: object) =>
   field === 'disk' ||
   (field === 'bytes' && 'approximate' in of) ||
   (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
-  (field === 'worked' && Number(value) % 60_000 !== 0)
+  (field === 'worked' && Number(value) % 60_000 !== 0) ||
+  isWorkers(field, of)
 
 /**
  * What a pairing code made is random in: a bearer, its link and its hash. What it says is compared as a device reads it (devices.ts).
@@ -129,6 +133,13 @@ const CODE = new Set(['code', 'link', 'tokenHash'])
 /** What of an answer nobody could guess, a key made as the run began or a challenge's: only that it is there is compared. */
 const isUnguessable = (field: string, of: object) =>
   (CODE.has(field) && 'tokenHash' in of && 'link' in of) || (field === 'nonce' && 'expiresAt' in of)
+
+/** What a worker is signed with, a key made as the run began, and where this computer may be reached; and what its code says. */
+const SIGNED = new Set(['authority', 'certificate', 'port', 'addresses'])
+const isWorkers = (field: string, of: object) =>
+  (SIGNED.has(field) && 'serverName' in of) ||
+  (field === 'addresses' && 'enabled' in of) ||
+  (field === 'code' && 'expiresAt' in of && 'id' in of)
 
 type Fields = (value: object) => ReadonlyArray<[string, unknown]>
 

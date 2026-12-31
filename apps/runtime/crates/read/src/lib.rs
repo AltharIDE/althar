@@ -52,6 +52,7 @@ pub mod tasks;
 pub mod thread;
 pub mod tools;
 pub mod usage_data;
+pub mod workers;
 pub mod worktrees;
 
 use std::sync::{Arc, Mutex, PoisonError};
