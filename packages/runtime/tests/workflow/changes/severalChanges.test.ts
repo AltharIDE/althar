@@ -414,7 +414,7 @@ describe('a task with several changes', () => {
       git(task.path, 'add', 'idea.txt')
       // Made before any turn, by both of its dates.
       const at = '2026-01-02T03:04:05Z'
-      execFileSync('git', ['commit', '-q', '-m', 'An idea'], {
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'An idea'], {
         cwd: task.path,
         env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
       })

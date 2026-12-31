@@ -125,7 +125,7 @@ const byHand = (path: string, file: string) => {
   writeFileSync(join(path, file), 'by hand\n')
   git(path, 'add', file)
   const at = '2020-01-01T00:00:00Z'
-  execFileSync('git', ['commit', '-q', '-m', 'By hand'], {
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'By hand'], {
     cwd: path,
     env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
   })
