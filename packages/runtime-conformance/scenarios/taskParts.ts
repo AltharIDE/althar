@@ -317,4 +317,67 @@ export const taskParts: ReadonlyArray<Scenario> = [
       ...looked,
     ],
   },
+  {
+    name: 'a coordinator that moves a task to the person’s checkout off a commit of theirs, on no branch, which it is put back on',
+    ...beside,
+    turns: {
+      coordinator: [
+        [part('change_part', 'folder', { to: 'checkout' }, 'retry-checkout'), { say: 'It moves.' }],
+        [part('change_part', 'folder', { to: 'worktree' }, 'retry-checkout'), { say: 'It moves back.' }],
+      ],
+    },
+    steps: [
+      ...built,
+      {
+        byHand: [
+          { git: ['switch', '-q', '--detach'], at: '$made.api' },
+          { git: ['commit', '-q', '--allow-empty', '-m', 'A try of mine'], at: '$made.api' },
+        ],
+      },
+      toCoordinator('Work Local.'),
+      goesBy,
+      toCoordinator('Work apart.'),
+      goesBy,
+      ...looked,
+    ],
+  },
+  {
+    name: 'a coordinator that has a task review someone’s pull request as a part of it, beside its own work, and then no more',
+    ...beside,
+    turns: {
+      coordinator: [
+        [
+          { ...part('add_part', 'reviewing', {}, 'retry-checkout'), ...refused },
+          { ...part('add_part', 'reviewing', { pull_request: '#9' }, 'retry-checkout'), ...refused },
+          part('add_part', 'reviewing', { pull_request: 1, why: 'You asked.' }, 'retry-checkout'),
+          part('change_part', 'reviewing', { pull_request: ' #1 ' }, 'retry-checkout'),
+          { say: 'It reads it too.' },
+        ],
+        [
+          part('remove_part', 'reviewing', { pull_request: '#1' }, 'retry-checkout'),
+          part('remove_part', 'reviewing', {}, 'retry-checkout'),
+          { say: 'It reads it no more.' },
+        ],
+      ],
+      lead: [ready, [{ say: 'I read it.' }]],
+    },
+    steps: [
+      ...built,
+      ...leads,
+      {
+        byHand: [
+          ...theirs('sam/retry'),
+          // Where its host keeps each pull request's head, which a review's copy is made of.
+          { git: ['push', '-q', '$made.kestrel', 'HEAD:refs/pull/1/head'], at: '$made.api' },
+        ],
+      },
+      ...opens('sam/retry'),
+      toCoordinator('Have it review Sam’s pull request too.'),
+      goesBy,
+      goesBy,
+      toCoordinator('No more.'),
+      goesBy,
+      ...looked,
+    ],
+  },
 ]

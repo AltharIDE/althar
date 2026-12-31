@@ -64,12 +64,6 @@
       "what": "Screenshots turned on where a pull request is open."
     },
     {
-      "of": [],
-      "part": "a pull request a task reviews",
-      "waits": "Reviews of other people's pull requests",
-      "what": "Nothing of a call: an agent's `add_part` and `change_part` of someone else's pull request for its task to review, as `add_review` is."
-    },
-    {
       "of": [
         "SetRepository"
       ],
