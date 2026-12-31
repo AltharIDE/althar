@@ -77,14 +77,18 @@ pub fn find_bundle(named: Option<&Path>) -> io::Result<PathBuf> {
     ))
 }
 
-/// The runtime in Rust, in place of the bundle on Node: the one named, else, in development, `ALTHAR_RUNTIME_PROGRAM`
-/// (`target/debug/althar-runtime`). None is the TypeScript's, which every packaged app runs until the switch.
+/// The runtime in Rust, in place of the bundle on Node: the one named, else the one a packaged app carries alone, else, in
+/// development, `ALTHAR_RUNTIME_PROGRAM` (`target/debug/althar-runtime`). None is the TypeScript's, which a packaged app
+/// that carries it runs, the Rust beside it or not.
 pub fn find_program(named: Option<&Path>) -> Option<PathBuf> {
     let said = || {
         let said = std::env::var_os("ALTHAR_RUNTIME_PROGRAM")?;
         (!crate::services::packaged() && !said.is_empty()).then(|| said.into())
     };
-    named.map(Path::to_owned).or_else(said)
+    named
+        .map(Path::to_owned)
+        .or_else(resources::program_alone)
+        .or_else(said)
 }
 
 /// The bundle a launch goes by: the one it runs, or, where `program` runs in its place, the one whose folder the adapters'

@@ -7,8 +7,15 @@
 
 use std::path::{Path, PathBuf};
 
-/// The runtime's bundle in the resources: a folder with one is a packaged app's.
+/// The runtime's bundle in the resources: a folder with one, or with the [`PROGRAM`] in its place, is a packaged app's.
 const RUNTIME: &str = "runtime/runtime.js";
+/// The runtime in Rust, beside where the bundle is or would be: what runs in its place is told the same folder, which the
+/// agents' adapters are found from.
+const PROGRAM: &str = if cfg!(windows) {
+    "runtime/althar-runtime.exe"
+} else {
+    "runtime/althar-runtime"
+};
 /// The Node in the resources, as Electron's package keeps it (`NODE_IN_APP`).
 const NODE: &str = if cfg!(windows) {
     "node/bin/node.exe"
@@ -20,7 +27,7 @@ const NODE: &str = if cfg!(windows) {
 fn beside(folder: &Path) -> Option<PathBuf> {
     [folder.join("resources"), folder.join("../Resources")]
         .into_iter()
-        .find(|resources| resources.join(RUNTIME).is_file())
+        .find(|resources| [RUNTIME, PROGRAM].iter().any(|it| resources.join(it).is_file()))
 }
 
 /// This app's resources; none in a build from source.
@@ -31,6 +38,22 @@ pub fn folder() -> Option<PathBuf> {
 /// The runtime's bundle a packaged app carries.
 pub fn runtime() -> Option<PathBuf> {
     Some(folder()?.join(RUNTIME))
+}
+
+/// The runtime in Rust a packaged app carries, beside the bundle or in its place (`scripts/package/runtimes.ts`).
+pub fn program() -> Option<PathBuf> {
+    Some(folder()?.join(PROGRAM)).filter(|program| program.is_file())
+}
+
+/// The runtime in Rust a packaged app runs: the one it carries where it has no bundle. One that carries both runs the
+/// bundle until it is told otherwise.
+pub fn program_alone() -> Option<PathBuf> {
+    alone_in(&folder()?)
+}
+
+fn alone_in(resources: &Path) -> Option<PathBuf> {
+    let program = resources.join(PROGRAM);
+    (program.is_file() && !resources.join(RUNTIME).is_file()).then_some(program)
 }
 
 /// The Node a packaged app carries.
@@ -76,6 +99,15 @@ mod tests {
             beside(&mac.join("MacOS")),
             Some(mac.join("MacOS").join("../Resources"))
         );
+
+        // The runtime in Rust runs where it is alone, and makes a package of its folder.
+        let resources = linux.join("resources");
+        assert_eq!(alone_in(&resources), None);
+        std::fs::write(resources.join(PROGRAM), "").unwrap();
+        assert_eq!(alone_in(&resources), None);
+        std::fs::remove_file(resources.join(RUNTIME)).unwrap();
+        assert_eq!(alone_in(&resources), Some(resources.join(PROGRAM)));
+        assert_eq!(beside(&linux), Some(resources));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

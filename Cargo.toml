@@ -120,6 +120,14 @@ tempfile = "=3.27.0"
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
+# The runtime as people have it (apps/native/scripts/package/program.ts). It unwinds: a call that panics is caught, and
+# answered as failed.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = true
+
 # The access rules as WebAssembly for the workspaces' TypeScript (packages/access/scripts/build.ts): small, and no unwinding
 # to carry, since nothing there catches a panic.
 [profile.wasm]

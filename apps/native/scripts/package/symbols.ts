@@ -22,18 +22,18 @@ export const SYMBOLS_ENV: Readonly<Record<string, string>> = {
   ...(process.platform === 'linux' ? { CARGO_PROFILE_DIST_STRIP: 'none' } : { CARGO_PROFILE_DIST_SPLIT_DEBUGINFO: 'packed' }),
 }
 
-/** Keeps the symbols of the program cargo built into `programs`, in `folder` under a build's own name; their file. */
-export const keepSymbols = (programs: string, folder: string, build: string): string => {
+/** Keeps the symbols of a program cargo built into `programs`, the app unless said, in `folder` under a build's own name; their file. */
+export const keepSymbols = (programs: string, folder: string, build: string, program = 'althar-native'): string => {
   mkdirSync(folder, { recursive: true })
   if (process.platform === 'linux') {
     const kept = join(folder, `${build}.debug`)
-    execFileSync('objcopy', ['--only-keep-debug', '--compress-debug-sections=zlib', join(programs, 'althar-native'), kept])
+    execFileSync('objcopy', ['--only-keep-debug', '--compress-debug-sections=zlib', join(programs, program), kept])
     return kept
   }
   if (process.platform === 'darwin') {
     const kept = join(folder, `${build}.dwarf`)
     // Cargo names the bundle after the program, and leaves the one file in it the name it was linked by, a hash at its end.
-    const held = join(programs, 'althar-native.dSYM/Contents/Resources/DWARF')
+    const held = join(programs, `${program}.dSYM/Contents/Resources/DWARF`)
     const [made, ...others] = readdirSync(held)
     if (made === undefined || others.length > 0)
       throw new Error(`${held} holds ${[made, ...others].join(', ') || 'nothing'}, not one program's symbols.`)
@@ -43,9 +43,8 @@ export const keepSymbols = (programs: string, folder: string, build: string): st
   // Windows' are read through the program they are of, which names them: both, in a folder of their own.
   const both = join(folder, build)
   mkdirSync(both, { recursive: true })
-  copyFileSync(join(programs, 'althar_native.pdb'), join(both, 'althar_native.pdb'))
-  copyFileSync(join(programs, 'althar-native.exe'), join(both, 'althar-native.exe'))
-  return join(both, 'althar-native.exe')
+  for (const name of [`${program.replaceAll('-', '_')}.pdb`, `${program}.exe`]) copyFileSync(join(programs, name), join(both, name))
+  return join(both, `${program}.exe`)
 }
 
 /** Takes a Linux program's symbols out of it, as it ships. */
