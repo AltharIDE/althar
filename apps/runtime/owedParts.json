@@ -10,13 +10,6 @@
     },
     {
       "of": [
-        "StopRunning"
-      ],
-      "waits": "A task's lead",
-      "what": "The review's lead isn't told; the log says so."
-    },
-    {
-      "of": [
         "GetAgentCatalog"
       ],
       "waits": "Workers (R5)",

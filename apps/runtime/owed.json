@@ -16,7 +16,6 @@
     "ReadWorkerSnapshotChunk",
     "ReleaseWorkerSnapshot",
     "RemoveWorker",
-    "RunIt",
     "SetWorkerAgentsAtOnce",
     "SetWorkerProjects",
     "StopHelper",

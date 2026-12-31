@@ -5,11 +5,8 @@
       "area": "Reviews",
       "needs": "The review drafts’ store and the runs of reviews.",
       "tools": [
-        "run_it",
-        "offer_review",
         "skip_review",
         "review_after_merge",
-        "add_review",
         "answer_review_after_merge"
       ]
     },
