@@ -527,6 +527,19 @@ async fn begin(
     changes.follow_ends();
     changes.follow_closes();
     changes.sweep();
+    let line = MergeLine::new(line::Parts {
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        launch_id: launch_id.clone(),
+        connections: connections.clone(),
+        git: git.clone(),
+        clock: home.clock.shared(),
+        changes: changes.clone(),
+        hears: Arc::new(NobodyHears),
+        background: home.background.clone(),
+        scope: open.child(),
+        after_open: AfterOpen::immediate(),
+    });
     let tools = PullRequestTools::default();
     tools.stand_on(tools::Parts {
         changes: changes.clone(),
@@ -539,28 +552,17 @@ async fn begin(
             going: Arc::new(NothingGoes),
             lead: lead.clone(),
             follow_ups: follow_ups.clone(),
-            launch_id: launch_id.clone(),
+            launch_id,
         }),
         ledger: home.ledger.clone(),
         reads: Reads::new(home.ledger.store().clone()),
-        instance: instance.clone(),
-        connections: connections.clone(),
-        git: git.clone(),
-        clock: home.clock.shared(),
-        says: |failed| Fault::of("Failed", &failed.says()),
-    });
-    let line = MergeLine::new(line::Parts {
-        ledger: home.ledger.clone(),
         instance,
-        launch_id,
         connections,
         git,
         clock: home.clock.shared(),
-        changes: changes.clone(),
-        hears: Arc::new(NobodyHears),
-        background: home.background.clone(),
-        scope: open.child(),
-        after_open: AfterOpen::immediate(),
+        line: line.clone(),
+        worktree_root: home.root().join("trees"),
+        says: |failed| Fault::of("Failed", &failed.says()),
     });
     home.background.settled().await;
     (changes, line, queries, follow_ups, tools)
