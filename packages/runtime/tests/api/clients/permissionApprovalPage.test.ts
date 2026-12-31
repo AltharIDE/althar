@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { permissionApprovalPage } from '../../../src/api/clients/permissionApprovalPage'
@@ -149,5 +152,21 @@ describe('the page that sets up a security key', () => {
     expect(text('check')).toBe('Before you install it on the workspace, check that its SHA-256 matches:')
     expect(text('fingerprint')).toMatch(/^[0-9a-f]{64}$/)
     expect(text('then')).toContain('once it’s installed and the workspace’s service has restarted')
+  })
+})
+
+describe('the pages the Rust runtime serves', () => {
+  // Written whole with ALTHAR_WRITE_VECTORS=1, `{{nonce}}` where each has its own (security_keys/page.rs).
+  const pages = join(import.meta.dirname, '../../../../../apps/runtime/crates/reach/src/approvals/security_keys/page')
+  it.each([
+    { name: 'approve.html', enrollment: false },
+    { name: 'enroll.html', enrollment: true },
+  ])('has $name as it is served here', ({ name, enrollment }) => {
+    const [file, page] = [join(pages, name), permissionApprovalPage('{{nonce}}', enrollment)]
+    if (process.env.ALTHAR_WRITE_VECTORS === '1') {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, page)
+    }
+    expect(readFileSync(file, 'utf8')).toBe(page)
   })
 })
