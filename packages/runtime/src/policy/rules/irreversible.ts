@@ -88,7 +88,7 @@ const cardOf = (request: PermissionRequest, context: RuleContext): Irreversible 
         kind: act.kind,
         verb: act.verb,
         done: `${act.done}.`,
-        stays: act.stays,
+        stays: act.on === undefined ? act.stays : `It’s passed on to ${act.on}. ${act.stays}`,
         ...(act.words === undefined ? {} : { words: act.words }),
         through: { server: act.server, tool: act.tool },
       }

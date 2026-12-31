@@ -672,12 +672,12 @@ const pickOf = (named: string) => {
 export const reviewerOfPreset = (before: PresetPlan, parts: PresetParts, models?: PresetModels): ReviewerPick | null => {
   const lead = before.steps.find((step) => step.key === 'implement')
   const review = before.steps.find((step) => step.key === 'review')
-  const named = models?.named ?? ((pick: ModelPick) => pick)
+  const named: PresetModels['named'] = models?.named ?? ((pick) => pick)
   const implement = lead === undefined ? undefined : { ...lead, ...(parts.lead === null ? {} : named(pickOf(parts.lead))) }
   return parts.checked === 'none'
     ? null
     : parts.reviewer !== null
-      ? named(pickOf(parts.reviewer))
+      ? named(pickOf(parts.reviewer), true)
       : implement === undefined || models === undefined
         ? review === undefined
           ? null

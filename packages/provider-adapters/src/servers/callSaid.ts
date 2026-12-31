@@ -292,6 +292,12 @@ const servedElsewhere = (known: Served | undefined, served: Served, call: McpCal
   return wrote ? !whole(call).startsWith(`${written(served.name)}__`) : served.name !== call.server
 }
 
+/**
+ * Whether an input says again, or goes on from, one its call had: beside a call named by a bridge that doesn't shape the input,
+ * the arguments of its tool still, though they are shaped as a call, as a gateway's are. One from nowhere is another call.
+ */
+const repeats = (had: unknown, now: unknown): boolean => isRecord(had) && Object.keys(had).length > 0 && begins(had, now)
+
 /** What a message says of a call that disagrees with what is known of it, or with the rest of the message; undefined where it all agrees. */
 const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined): 'server' | 'call' | undefined => {
   const bridge = stated(own, names)
@@ -307,8 +313,12 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   if (local && titledElsewhere(known, own, its)) return 'call'
   // Or said to be a server's in another bridge's field, by its mark, or by an input shaped as such a call.
   if (local && saysServers(own)) return 'call'
+  const cached = names !== 'input' && known.named === true && repeats(known.rawInput, own.input)
   // By any other title, only the bridge says a tool it named is another: a command may be titled as anything.
-  const reads = bridge === undefined && known.tool === undefined ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined) : undefined
+  const reads =
+    bridge === undefined && known.tool === undefined
+      ? anyMcpCallOf({ ...own, title: own.title ?? '', ...(cached ? { input: undefined } : {}) }, undefined)
+      : undefined
   const now = bridge === undefined ? reads : bridge.call
   const said = known.title?.trim() ?? ''
   const wrote = known.call === undefined ? writtenIn(own, names) : known.wrote === true
@@ -336,7 +346,7 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   const title = own.title?.trim() ?? ''
   if (own.input !== undefined && own.input !== null && !restated) {
     const shaped = mcpCallInInput(own.input)
-    if (shaped === undefined ? known.byInput === true : !exactly(shaped, call)) return 'call'
+    if (!cached && (shaped === undefined ? known.byInput === true : !exactly(shaped, call))) return 'call'
     // A command, where nothing beside it says it is the tool's own argument: for a bridge Althar doesn't know, its title does.
     if (givesCommand(own.input) && !(names === undefined && titles(title, call, writing))) return 'call'
   }

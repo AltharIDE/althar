@@ -317,4 +317,23 @@ describe('a reviewer on an agent that can’t review', () => {
       { agentId: 'codex', model: 'gpt-6-1-sol' },
     )
   })
+
+  it('is passed over for a preset’s own reviewer whose agent is off, though its way to that model comes first', () => {
+    const zen = { ...SOL.routes[0]!, agentId: 'opencode', model: 'opencode-go/gpt-6-1-sol' }
+    const both = { ...SOL, routes: [...added(SOL).routes, zen] }
+    const reviewed = { ...change, reviewer: 'codex/gpt-6-1-sol' }
+    const reviewerIn = (usable: ReadonlyArray<UsableModel>) =>
+      planFromPreset(proposed({ steps: [LEAD] }), reviewed, presetModels(usable, ['codex'], ['acp-example'])).steps.find(
+        ({ key }) => key === 'review',
+      )
+    assert.deepInclude(reviewerIn([OPUS, both]), { agentId: 'opencode', model: 'opencode-go/gpt-6-1-sol', skipped: false })
+    // With no way but that one, it stays as the preset names it. A lead may go that way.
+    assert.deepInclude(reviewerIn([OPUS, added(SOL)]), { agentId: 'codex', model: 'gpt-6-1-sol' })
+    const [lead] = planFromPreset(
+      proposed({ steps: [LEAD] }),
+      { ...change, lead: 'codex/gpt-6-1-sol' },
+      presetModels([OPUS, both], ['codex'], ['acp-example']),
+    ).steps
+    assert.strictEqual(lead?.agentId, 'acp-example')
+  })
 })

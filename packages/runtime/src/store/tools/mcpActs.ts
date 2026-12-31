@@ -29,6 +29,8 @@ export interface McpAct {
   readonly done: string
   /** What can't be taken back, in one line, for one of the kinds. */
   readonly stays?: string
+  /** Where a gateway's tool passes it on to, for one of the kinds: each server and tool, and what it names there. */
+  readonly on?: string
   /** The words it would post, for one that speaks for the person. */
   readonly words?: string
 }
@@ -111,19 +113,40 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
+/** What a passed-on call names there, as a repository or a branch, only as such a name is written: never free words, nor a whole address. */
+const placeOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<string> => {
+  const owner = stringOf(input, ['owner'])
+  const repo = stringOf(input, ['repo', 'repository'])
+  const repository = owner !== undefined && repo !== undefined ? `${owner}/${repo}` : (repo ?? owner)
+  const address = stringOf(input, ['path', 'endpoint', 'url']) ?? ''
+  const [, path] =
+    /(?:^|\/)((?:repos\/[\w.-]+\/[\w.-]+|projects\/[\w.%-]+)(?:\/(?:pulls|issues|merge_requests)\/\d+)?)(?:[/?#]|$)/.exec(address) ?? []
+  const named = [repository, stringOf(input, ['project', 'project_id', 'projectId']), stringOf(input, ['branch', 'ref', 'tag', 'tag_name'])]
+  return [...named, path].filter((one) => one !== undefined && /^[\w./%-]{1,100}$/.test(one)) as ReadonlyArray<string>
+}
+
 /**
  * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
- * A gateway's tool is given a call it passes on to another server, and does what that one does where it can't be undone, but
- * for a tool whose own name says it only reads, such as one that describes another.
+ * A gateway's tool is given a call it passes on to another server, and does what that one does where it can't be undone, up to
+ * a tool that only reads, such as one that describes another.
  */
 export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
   const act = actOf(call, rawInput)
   if (READS.has(wordsInName(call.tool)[0] ?? '')) return act
+  const route: Array<string> = []
   let input = rawInput
   for (let passed = mcpCallInInput(input); passed !== undefined; passed = mcpCallInInput(input)) {
+    // The first may be the call itself, as Codex's bridge gives it.
+    const itself = input === rawInput && passed.server === call.server && passed.tool === call.tool
+    if (!itself) route.push(`${passed.server}: ${passed.tool}`)
     // By the gateway's own name too, as a general one says what it does by what it is given.
-    const its = [actOf(call, input), actOf(passed, input)].find(({ kind }) => kind !== undefined)
-    if (its !== undefined) return { ...its, server: call.server, tool: call.tool }
+    const its = actOf(passed, input)
+    const lasting = [actOf(call, input), its].find(({ kind }) => kind !== undefined)
+    if (lasting !== undefined) {
+      const on = [route.join(', then '), ...placeOf(record(mcpArgumentsOf(input)))].join(', ')
+      return { ...lasting, server: call.server, tool: call.tool, ...(route.length === 0 ? {} : { on }) }
+    }
+    if (!itself && !its.acts) return act
     input = mcpArgumentsOf(input)
   }
   return act

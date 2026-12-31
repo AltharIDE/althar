@@ -85,6 +85,30 @@ describe('MCP calls', () => {
     assert.strictEqual(mcpActOf({ server: 'a', tool: 'call' }, { server: 'b', tool: 'call', arguments: merges }).kind, 'publish')
     assert.isUndefined(mcpActOf({ server: 'gateway', tool: 'describe_tool' }, merges).kind)
     assert.isUndefined(mcpActOf({ server: 'gateway', tool: 'call' }, { ...merges, tool: 'get_pull_request' }).kind)
+    // Nor past a tool that only reads, further in: what it is given is what it describes. On Codex's bridge too.
+    const describes = { server: 'docs', tool: 'describe_tool', arguments: merges }
+    const codexs = { server: 'gateway', tool: 'call', arguments: describes }
+    for (const input of [describes, codexs]) assert.isUndefined(mcpActOf({ server: 'gateway', tool: 'call' }, input).kind)
+  })
+
+  it('says on the card where a gateway passes a call on to, so two of them read apart', () => {
+    const staysOf = (server: string, repo: string, bridge: 'claude' | 'codex' = 'claude') => {
+      const given = { server, tool: 'merge_pull_request', arguments: { owner: 'kestrel', repo, pull_number: 7 } }
+      const rawInput = bridge === 'claude' ? given : { server: 'gateway', tool: 'call', arguments: given }
+      const card = irreversibleOf({ ...call('Call it', rawInput), mcp: { server: 'gateway', tool: 'call' } }, everything)
+      assert.strictEqual(card?.verb, 'Merge #7')
+      assert.deepStrictEqual(card?.through, { server: 'gateway', tool: 'call' })
+      return card?.stays ?? ''
+    }
+    assert.include(staysOf('github', 'kestrel'), 'It’s passed on to github: merge_pull_request, kestrel/kestrel. Its commits stay')
+    assert.strictEqual(staysOf('github', 'kestrel', 'codex'), staysOf('github', 'kestrel'))
+    assert.strictEqual(new Set([staysOf('github', 'kestrel'), staysOf('forge', 'kestrel'), staysOf('github', 'heron')]).size, 3)
+    // Of an address, only the repository and the change in it, never what may be a secret; and no free words.
+    const api = (path: string, more: object = {}) =>
+      mcpActOf({ server: 'gateway', tool: 'call' }, { server: 'one', tool: 'api', arguments: { method: 'POST', path, ...more } }).on
+    assert.strictEqual(api('/repos/kestrel/kestrel/pulls/7/merge?token=synthetic'), 'one: api, repos/kestrel/kestrel/pulls/7')
+    assert.strictEqual(api('/hooks/synthetic-secret/merge', { branch: 'two words' }), 'one: api')
+    assert.isUndefined(mcpActOf({ server: 'github', tool: 'merge_pull_request' }, { pull_number: 7 }).on)
   })
 
   it('asks before a merge through the person’s server, with everything allowed, and lets the rest through', () => {

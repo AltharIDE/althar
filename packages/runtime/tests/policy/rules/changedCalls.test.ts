@@ -283,6 +283,14 @@ describe('a call its agent named in more than one way', () => {
       // Said once, or the same again, it is one call: a server and tool it is given are its own arguments, on every bridge.
       for (const said of [[to('one')], [to('one'), to('one'), {}], [to('one', 'api', {}), to('one', 'api', {}), {}]])
         assert.isUndefined(requestSaid(names, said).changed, names)
+      // Its arguments by themselves, once its bridge named it, are no other name for it; turned elsewhere so, it is changed.
+      if (names !== 'input') {
+        const alone = (server: string) => ({ input: opens[names]({ server, tool: 'api', arguments: merges }).input })
+        const repeated = requestSaid(names, [to('one'), alone('one'), {}])
+        assert.isUndefined(repeated.changed, names)
+        assert.deepStrictEqual(repeated.mcp, pair, names)
+        twice(names, [to('one'), alone('two'), {}])
+      }
       // What it passes on is read, however far in: a merge by its path, and one by the tool's own name.
       for (const one of [to('one'), to('github', 'merge_pull_request', { pull_number: 635 })]) {
         const asked = requestSaid(names, [one, {}])

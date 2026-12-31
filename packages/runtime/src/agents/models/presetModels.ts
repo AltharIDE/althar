@@ -25,8 +25,8 @@ export interface ReviewerPick extends ModelPick {
 
 /** What a preset's plan needs of the models Althar can use now. */
 export interface PresetModels {
-  /** A model the preset names, as its agent lists it: `claude-opus-5-5` is the `claude-opus-5` Claude Code offers. Itself where it isn't listed. */
-  readonly named: (pick: ModelPick) => ModelPick
+  /** A model the preset names, as its agent lists it: `claude-opus-5-5` is the `claude-opus-5` Claude Code offers. Itself where it isn't listed. `reviews`: for a reviewer, whose model goes another way only on an agent that can review. */
+  readonly named: (pick: ModelPick, reviews?: boolean) => ModelPick
   /** A model as people know it (Claude Opus 5.5), from what the agents offer; null where none of them offers it. */
   readonly nameOf: (pick: ModelPick) => string | null
   /**
@@ -84,9 +84,9 @@ export const presetModels = (
     (model === null ? undefined : usable.find((one) => goesBy(one, model)))?.routes.find(takes)
   /** A way a review can start on now. */
   const reviews = (route: Route) => startable(route) && !noReviewer.includes(route.agentId)
-  const named = (pick: ModelPick): ModelPick => {
+  const named = (pick: ModelPick, forReview = false): ModelPick => {
     if (off.includes(pick.agentId)) {
-      const route = elsewhere(pick.model)
+      const route = elsewhere(pick.model, forReview ? reviews : startable)
       return route === undefined ? pick : { agentId: route.agentId, model: route.model }
     }
     const route = modelOf(usable, pick)?.routes.find((one) => one.agentId === pick.agentId)
