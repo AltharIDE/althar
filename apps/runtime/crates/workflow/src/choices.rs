@@ -14,15 +14,15 @@ use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
-/// The task's own say on its lead resolving conflicts, or none for its project's. Newly on, what conflicts now is resolved
-/// at once, which its lead does: refused for now where the task has work of its own that could.
+/// The task's own say on its lead resolving conflicts, or none for its project's. Whether it is newly on, so what conflicts now
+/// is to be resolved (`Changes::resolves_conflicts`).
 pub fn resolve_conflicts(
     writing: &Writing<'_>,
     by: &Reviser<'_>,
     envelope: &Envelope,
     task_id: &str,
     resolves: Option<bool>,
-) -> Result<(), ActError> {
+) -> Result<bool, ActError> {
     let found: Option<(String, Option<bool>)> = writing.read(|connection| {
         first(
             connection,
@@ -34,7 +34,7 @@ pub fn resolve_conflicts(
     })?;
     let (project_id, was) = found.ok_or_else(|| ActError::not_found("task", task_id))?;
     if was == resolves {
-        return Ok(());
+        return Ok(false);
     }
     let rules = by.current(writing, &project_id)?.rules;
     let revision = writing.change(task_id, &set!("tasks"; "resolve_conflicts" => resolves))?;
@@ -49,17 +49,7 @@ pub fn resolve_conflicts(
         command_id: Some(&envelope.command_id),
     })?;
     touch_card(writing, task_id)?;
-    if !rules.resolves_conflicts_for(was) && rules.resolves_conflicts_for(resolves) {
-        let works = writing.read(|connection| {
-            let sql = "SELECT 1 FROM tasks k JOIN folders f ON f.task_id = k.id AND f.access = 'write' AND f.state <> 'cleaned'
-                WHERE k.id = ?1 AND k.state = 'open'";
-            Ok::<_, ActError>(first(connection, sql, [task_id], |_| Ok(()))?.is_some())
-        })?;
-        if works {
-            return Err(ActError::owed("a lead resolving what conflicts now"));
-        }
-    }
-    Ok(())
+    Ok(!rules.resolves_conflicts_for(was) && rules.resolves_conflicts_for(resolves))
 }
 
 /// Whether a review after the merge has a reviewer to do it: the task's latest plan names one, its step not skipped, or

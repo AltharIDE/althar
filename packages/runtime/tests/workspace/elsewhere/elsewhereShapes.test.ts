@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -298,6 +298,9 @@ describe('tools’ stores', () => {
         },
       }),
     )
+    // Its folder by its other name too, as a Mac's disk, which ignores case, has it.
+    const named = join(home, 'Library', 'Application Support', 'Orca')
+    if (!existsSync(named)) symlinkSync(orca, named, 'junction')
     // T3 Code: the older projection, and its settings' folders.
     put(
       join(home, '.t3', 'userdata', 'settings.json'),
@@ -325,8 +328,9 @@ describe('tools’ stores', () => {
     assert.strictEqual(by('/trees/a')?.createdAt, '2026-11-01T00:00:00.000Z')
     assert.isNull(by('/trees/b')?.pullRequest)
     assert.isUndefined(by('/trees/c'))
-    // Orca's folder is named either way, one folder where the disk ignores case, as a Mac's does.
-    assert.deepStrictEqual([...new Set(stores.roots.orca)], [resolve('/r', '../trees'), '/abs/trees'])
+    // Named either way, Orca's folder is read once.
+    assert.strictEqual(stores.worktrees.filter((one) => one.path === '/trees/a').length, 1)
+    assert.deepStrictEqual(stores.roots.orca, [resolve('/r', '../trees'), '/abs/trees'])
     assert.strictEqual(by('/t3then/x')?.name, 'Old thread')
     assert.deepStrictEqual(stores.roots.t3, ['/t3now', '/t3then'])
     assert.deepStrictEqual(

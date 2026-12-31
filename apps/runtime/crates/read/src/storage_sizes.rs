@@ -207,8 +207,15 @@ mod tests {
         bytes(sizes.size(&PlaceId::Worktrees, false).await);
     }
 
-    #[tokio::test]
-    async fn is_measured_once_for_all_who_ask_and_no_more_once_they_gave_up() {
+    #[test]
+    fn is_measured_once_for_all_who_ask_and_no_more_once_they_gave_up() {
+        // One thread for the disk, which the test can hold, so that nothing is measured before it is given up on.
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        let runtime = runtime.max_blocking_threads(1).enable_all().build();
+        runtime.unwrap().block_on(measured_once());
+    }
+
+    async fn measured_once() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("trees")).unwrap();
         let sizes = places(root.path());
@@ -217,7 +224,11 @@ mod tests {
         assert_eq!((one, sizes.sizes().walks), (other, 1));
         sizes.forget(&PlaceId::Worktrees);
         // Begun, and given up on.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let holding = tokio::task::spawn_blocking(move || held.recv());
         assert!(ask().now_or_never().is_none());
+        drop(release);
+        holding.await.unwrap().unwrap_err();
         assert_eq!(sizes.sizes().walks, 2);
         assert_eq!(ask().await, one);
         assert_eq!(sizes.sizes().walks, 3);

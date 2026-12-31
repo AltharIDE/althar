@@ -1,8 +1,9 @@
 //! A task's change on its code host (docs/architecture/06; packages/runtime/src/workflow/changes): the pull request it ends
-//! with, and listening to it. So far it hears how one stands, what its checks and its people say, and what it conflicts with;
+//! with, and listening to it: how one stands, what its checks and its people say, and what it conflicts with, for its lead to resolve;
 //! what the person publishes, pushes or merges comes with those commands, as do a merge's issue and the review owed after it.
 
 mod after_end;
+mod after_look;
 mod ahead;
 mod aside;
 mod askable;
@@ -56,6 +57,7 @@ mod reaching;
 pub mod records;
 pub(crate) mod redescribing;
 mod reruns;
+mod resolving;
 mod retargeting;
 pub(crate) mod retitling;
 mod review_record;
@@ -72,7 +74,7 @@ mod upstream;
 mod voices;
 mod waiting;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use althar_git::Git;
@@ -105,10 +107,12 @@ pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::{Anew, refusal_of};
+use self::resolving::Rounds;
 pub(crate) use self::retargeting::{MovesToward, Retargeted};
 use self::ship::Ships;
 use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
+use crate::busy::Busy;
 use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
@@ -149,6 +153,8 @@ pub struct Parts {
     pub local: Arc<Local>,
     /// How a thread says why a step stopped, as the window would.
     pub says: Says,
+    /// The places among the agents at work.
+    pub busy: Busy,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -180,14 +186,14 @@ impl Changes {
             launch_id: parts.launch_id,
             system_id: parts.instance.system_id.clone(),
         };
-        let remotes = RecordedRemotes::new(
+        let remotes = Arc::new(RecordedRemotes::new(
             parts.git.clone(),
             parts.ledger.clone(),
             parts.instance.device_id.clone(),
             parts.clock.clone(),
-        );
-        let listening = Listening {
-            remotes: Arc::new(remotes),
+        ));
+        let listening = |itself: &Weak<Inner>| Listening {
+            remotes,
             memory: Memory::new(parts.ledger.clone()),
             agents: parts.agents,
             models: parts.models,
@@ -215,14 +221,19 @@ impl Changes {
             ends: Ends::default(),
             pace: PaceKept::default(),
             looks: Looks::default(),
+            busy: parts.busy,
+            rounds: Rounds::default(),
+            itself: itself.clone(),
         };
-        Self(Arc::new(Inner {
-            listening,
+        let changes = Self(Arc::new_cyclic(|itself| Inner {
+            listening: listening(itself),
             following,
             wake: Queue::sliding(16),
             ships: Ships::default(),
             reviews: OnceLock::new(),
-        }))
+        }));
+        changes.starts_rounds();
+        changes
     }
 
     /// Listens, a turn every half minute, and sooner for a task that asks: which takes none of the rest's time, so tasks
@@ -267,13 +278,15 @@ impl Changes {
         });
     }
 
-    /// At launch, once the first screen is there: a worktree's move onto its next pull request's branch, and a merge here, that a
+    /// At launch, once the first screen is there: a lead an earlier one left resolving a conflict is asked again, or what it did is
+    /// settled; a worktree's move onto its next pull request's branch, and a merge here, that a
     /// stop left unrecorded are taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have,
     /// and what a lead left goes up, where its project's rules push it on its own.
     pub fn sweep(&self) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         let gate = listening.after_open.clone();
         let sweeping = async move {
+            inner.listening.take_rounds_up().await;
             inner.listening.take_all_up().await;
             inner.listening.take_merges_up().await;
             inner.listening.hold_after_restart().await;
@@ -374,6 +387,13 @@ impl Changes {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         listening.looking(&task_id).await;
         let looking = async move { inner.listening.resolve_now(&task_id).await };
+        (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
+    }
+
+    /// Looks now for what a task's branches conflict with, as its lead is to resolve that on its own from now on.
+    pub fn resolves_conflicts(&self, task_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let looking = async move { inner.listening.conflicts_of_task(&task_id, false).await };
         (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
     }
 

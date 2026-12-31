@@ -36,6 +36,12 @@ const kilobytes = (pid: number) => {
   return { pss: of('Pss'), anonymous: of('Pss_Anon'), private: of('Private_Clean') + of('Private_Dirty') }
 }
 
+/** How long a process has worked, in milliseconds, all its threads together: what is its own of an answer's time, whatever its client does with it. */
+const working = (pid: number) => {
+  const after = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]?.split(' ') ?? []
+  return (Number(after[11]) + Number(after[12])) * 10
+}
+
 const median = (all: ReadonlyArray<number>) => all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)] ?? NaN
 
 describe.skipIf(RUNS === 0)('the two runtimes', () => {
@@ -118,7 +124,7 @@ describe.skipIf(RUNS === 0)('a long thread', () => {
     () =>
       Effect.gen(function* () {
         const store = yield* busy({ items: 5000, turns: 100, old: 200 })
-        const { ts, rs } = yield* both(store)
+        const { ts, rs, runtime } = yield* both(store)
         const [long] = store.tasks
         if (long === undefined) return assert.fail('no task')
         const known = new DatabaseSync(store.database, { readOnly: true })
@@ -129,6 +135,7 @@ describe.skipIf(RUNS === 0)('a long thread', () => {
         const lines: Array<string> = []
         for (const how of ['nothing moved', 'its worktree staged', 'afresh'] as const) {
           const took = { node: [] as Array<number>, rust: [] as Array<number> }
+          const worked = working(runtime.pid)
           for (let index = 0; index < RUNS + 3; index += 1) {
             if (how === 'its worktree staged') {
               writeFileSync(join(path, `measured-${index}.ts`), 'export {}\n')
@@ -143,7 +150,9 @@ describe.skipIf(RUNS === 0)('a long thread', () => {
               took[name].push(performance.now() - from)
             }
           }
-          lines.push(`${how}: node ${median(took.node.slice(3)).toFixed(1)} ms, rust ${median(took.rust.slice(3)).toFixed(1)} ms`)
+          lines.push(
+            `${how}: node ${median(took.node.slice(3)).toFixed(1)} ms, rust ${median(took.rust.slice(3)).toFixed(1)} ms, of which its own work ${((working(runtime.pid) - worked) / (RUNS + 3)).toFixed(1)} ms`,
+          )
         }
         process.stderr.write(`GetThread of 5,000 items, median of ${RUNS}\n${lines.join('\n')}\n`)
       }).pipe(Effect.scoped),
