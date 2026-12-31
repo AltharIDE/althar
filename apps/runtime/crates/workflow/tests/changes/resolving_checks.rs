@@ -3,8 +3,10 @@
 
 use althar_connectors::model::ChecksOverall;
 
+use crate::merged::id;
 use crate::opening::{BRANCH, Ready};
 use crate::resolving::{asked_once, done, notice, rounds};
+use crate::stage::TASK;
 use crate::waiting::{commit, git};
 
 /// The checks take longer to show they run again than Althar waits for.
@@ -158,4 +160,50 @@ async fn main_gone_on_again_the_next_conflict_is_a_round_of_its_own() {
     on.stage.later(125).await;
     assert_eq!(rounds(&on.stage), ["resolved 1", "resolving 1"]);
     assert_eq!(on.stage.told().len(), 1);
+}
+
+#[tokio::test]
+async fn one_that_ended_as_a_launch_took_up_another_isn_t_ended_again() {
+    let mut on = pushed().await;
+    let (task, thread, round) = (id("task", 77), id("thr", 77), id("cres", 77));
+    let copied = |table: &str, sets: &str, of: &str| {
+        format!(
+            "CREATE TEMP TABLE one AS SELECT * FROM {table} WHERE {of}; UPDATE one SET {sets};
+             INSERT INTO {table} SELECT * FROM one; DROP TABLE one;"
+        )
+    };
+    let its = format!("task_id = '{TASK}'");
+    // Another task's, left resolving, is taken up first; as it ends, the person's stop has ended this one.
+    on.stage.run(&[
+        "UPDATE external_links SET listening = 0;".to_owned(),
+        copied("tasks", &format!("id = '{task}', slug = 'another'"), &format!("id = '{TASK}'")),
+        copied("threads", &format!("id = '{thread}', task_id = '{task}'"), &format!("{its} AND kind = 'task'")),
+        copied(
+            "conflict_resolutions",
+            &format!("id = '{round}', task_id = '{task}', state = 'resolving', pushed_head = NULL, ended = NULL"),
+            &its,
+        ),
+        format!(
+            "CREATE TRIGGER stops AFTER UPDATE OF state ON conflict_resolutions WHEN NEW.id = '{round}' BEGIN
+               UPDATE conflict_resolutions SET state = 'resolved', settled_at = updated_at, revision = revision + 1 WHERE {its};
+             END;"
+        ),
+    ]
+    .concat());
+    let said = |on: &Ready| {
+        on.stage.one::<i64>(&format!(
+            "SELECT count(*) FROM thread_items i JOIN threads t ON t.id = i.thread_id WHERE t.{its}"
+        ))
+    };
+    let revision = |on: &Ready| {
+        on.stage.one::<i64>(&format!(
+            "SELECT revision FROM conflict_resolutions WHERE {its}"
+        ))
+    };
+    let (before, was) = (said(&on), revision(&on));
+    *on.stage.lead.running.lock().unwrap() = false;
+    on.stage.starts_again().await;
+    let other = format!("SELECT state FROM conflict_resolutions WHERE id = '{round}'");
+    assert_eq!(on.stage.one::<String>(&other), "failed");
+    assert_eq!((said(&on), revision(&on)), (before, was + 1));
 }

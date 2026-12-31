@@ -70,6 +70,21 @@ fn ended_since(connection: &Connection, round: &Round) -> Result<bool, ReadError
     Ok(first::<i64>(connection, sql, of, |row| row.get(0))?.is_some())
 }
 
+fn stop_since(
+    connection: &Connection,
+    task_id: &str,
+    since: &str,
+) -> Result<Option<String>, ReadError> {
+    first(
+        connection,
+        "SELECT o.payload ->> '$.how' AS how FROM observations o JOIN external_links l ON l.id = o.subject_id
+            WHERE o.subject_type = 'external_link' AND l.task_id = ?1 AND o.kind = 'taken' AND o.observed_at >= ?2
+              AND how IN ('stopped', 'interrupted') ORDER BY o.observed_at DESC LIMIT 1",
+        [task_id, since],
+        |row| row.get(0),
+    )
+}
+
 /// The round a lead whose turn or session ended was asked for, where that is looked at now: not while more waits for it on the
 /// thread, which comes in its next turn, nor while it asks the person something, nor where another agent took over since.
 fn looked_at(
@@ -204,6 +219,13 @@ impl Listening {
         Ok(standing)
     }
 
+    /// How the person stopped a round's lead since it was last asked, which is recorded as they press, before anything waits.
+    async fn stop_since(&self, round: &Round) -> Result<Option<String>, Failed> {
+        let (task, since) = (round.task_id.clone(), round.updated_at.clone());
+        let read = self.read(move |connection| stop_since(connection, &task, &since));
+        Ok(read.await?)
+    }
+
     /// Looks at a round once the lead's turn on it is over. Resolving the conflict, it is resolved or not; fixing the checks that
     /// failed on what Althar pushed, a fix is committed on top of it or not. Done, it goes on, unless its lead was stopped, when
     /// it waits for the person; not, the lead is asked once more with why, unless it was stopped or has been asked enough, and
@@ -211,11 +233,16 @@ impl Listening {
     pub(in crate::changes) async fn settle_round(
         &self,
         id: &str,
-        how: Settling,
+        looked: Settling,
     ) -> Result<(), Failed> {
         let round = self.round_now(id).await?;
         let Some(round) = round.filter(Round::is_resolving) else {
             return Ok(());
+        };
+        // Stopped while this waited for the task, or as Althar stopped: the round is the person's all the same.
+        let how = match self.stop_since(&round).await? {
+            Some(stop) if !looked.stopped => Settling::stopped(format!("You {stop} the lead.")),
+            _ => looked,
         };
         let conflicts = round.on()?;
         let Standing {
@@ -344,7 +371,8 @@ impl Listening {
         }
         let conflicts = round.on()?;
         let standing = self.round_stands(&round.task_id, &conflicts).await?;
-        if round.pushed_head.is_some() || standing.unread {
+        let stopped = self.stop_since(&round).await?.is_some();
+        if round.pushed_head.is_some() || standing.unread || stopped {
             let how = Settling::because(STOPPED_MIDWAY);
             return self.settle_round(id, how).await;
         }
@@ -359,9 +387,11 @@ impl Listening {
         Ok(self.ledger.write(None, waiting).await?)
     }
 
-    /// A round on a pull request Althar no longer listens to: the person's, since nothing it does there is heard.
+    /// A round on a pull request Althar no longer listens to: the person's, since nothing it does there is heard. Nothing where it
+    /// is over meanwhile, as one the person stopped.
     pub(super) async fn unfollow_round(&self, id: &str) -> Result<(), Failed> {
-        let Some(round) = self.round_now(id).await? else {
+        let round = self.round_now(id).await?;
+        let Some(round) = round.filter(Round::is_under_way) else {
             return Ok(());
         };
         let ended = self.ended_of(&round.task_id, &round.on()?).await?;

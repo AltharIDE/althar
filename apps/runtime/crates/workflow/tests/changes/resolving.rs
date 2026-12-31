@@ -219,6 +219,44 @@ async fn what_isn_t_the_merge_alone_or_was_asked_for_by_another_waits_for_the_pe
     assert!(notice(&on.stage).ends_with("and pushed the merge and its fix to PR #2."));
 }
 
+/// The person pressed Stop just now, and what else that does waits for what holds the task.
+fn stop_pressed(stage: &Stage) {
+    stage.run(&format!(
+        "INSERT INTO observations (id, project_id, subject_type, subject_id, kind, payload, source, observed_at)
+           SELECT '{}', project_id, 'external_link', id, 'taken', '{{\"id\":\"taken:now\",\"how\":\"stopped\"}}', 'althar', '2026-11-02T09:59:00.000Z'
+             FROM external_links WHERE task_id = '{TASK}'",
+        id("obs", 77),
+    ));
+}
+
+#[tokio::test]
+async fn a_stop_pressed_while_the_round_waited_for_the_task_leaves_its_merge_to_the_person() {
+    // As its turn ends, and as Althar starts.
+    for starts in [false, true] {
+        let mut on = asked_once().await;
+        let was = on.up();
+        on.takes_main_in();
+        stop_pressed(&on.stage);
+        if starts {
+            *on.stage.lead.running.lock().unwrap() = false;
+            on.stage.starts_again().await;
+        } else {
+            done(&on.stage).await;
+        }
+        assert_eq!(on.up(), was);
+        assert_eq!(rounds(&on.stage), ["resolved 1"]);
+        assert!(notice(&on.stage).ends_with("Not pushed to PR #2."));
+        assert!(on.stage.told().is_empty());
+    }
+    // Not resolved, nobody is asked again.
+    let on = asked_once().await;
+    stop_pressed(&on.stage);
+    done(&on.stage).await;
+    let why = "failed 1 You stopped the lead. origin/main isn't merged into the branch.";
+    assert_eq!(rounds(&on.stage), [why]);
+    assert!(on.stage.told().is_empty());
+}
+
 #[tokio::test]
 async fn what_a_round_left_to_the_person_waits_until_more_comes_on_it() {
     for again in [true, false] {
