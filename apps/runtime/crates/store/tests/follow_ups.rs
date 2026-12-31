@@ -388,7 +388,7 @@ async fn owed_by_a_launch_that_stopped_is_given_again_first_in_order_and_once() 
 }
 
 #[tokio::test]
-async fn what_ends_as_the_runtime_quits_is_owed_to_the_next_launch() {
+async fn nothing_follows_from_what_ends_as_the_runtime_quits_and_what_it_cut_off_is_owed() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("a.sqlite");
     let takes = [EndKind::TurnEnded];
@@ -409,21 +409,15 @@ async fn what_ends_as_the_runtime_quits_is_owed_to_the_next_launch() {
             .iter()
             .any(|said| said.ends_with("over") || said.starts_with("t2"))
     );
-    assert_eq!(first.kept().await, ["t1 claimed 1", "t2 claimed 1"]);
+    assert_eq!(first.kept().await, ["t1 claimed 1", "t2 done 1"]);
     first.stop().await;
 
     let (second, heard) = (followed(&file, 2, by).await, Heard::default());
     listen(&second, "Test.reacts", &takes, &heard, &opened());
     second.follow_ups.resume().await;
     second.background.settled().await;
-    let again = [
-        "t1 again begins",
-        "t1 again over",
-        "t2 again begins",
-        "t2 again over",
-    ];
-    assert_eq!(heard.all(), again);
-    assert_eq!(second.kept().await, ["t1 done 2", "t2 done 2"]);
+    assert_eq!(heard.all(), ["t1 again begins", "t1 again over"]);
+    assert_eq!(second.kept().await, ["t1 done 2", "t2 done 1"]);
     second.stop().await;
 }
 

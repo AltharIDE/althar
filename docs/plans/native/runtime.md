@@ -145,9 +145,9 @@ goes on as it last was, with a line in its thread; one let in with the person's 
 waits on them; a review's round is read again by the reviewer it was on; a round whose lead's last turn was over ends where it made nothing
 new; and one Althar crashed on twice, soon after it was carried on, asks. A run's own publishing carries on once the first screen is there,
 as a Ship's does (`changes/ship/recovery.rs`). As Althar quits, what follows from ends stops first (`FollowUps::close`), so nothing takes
-its own stop of an agent for one of the agent's: those ends are the next launch's. What a step waits for otherwise (a limit, the connection,
-a cause here, something outside) is read from the store by its own loop, and needs no marking. Held by `scenarios/recovering.ts`, which
-quits and crashes in each.
+its own stop of an agent for one of the agent's; what a reaction was cut off in is given again by the next launch. What a step waits for
+otherwise (a limit, the connection, a cause here, something outside) is read from the store by its own loop, and needs no marking. Held by
+`scenarios/recovering.ts`, which quits and crashes in each.
 
 Owed before R6, beside what the parts below say:
 
