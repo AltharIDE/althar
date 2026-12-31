@@ -291,7 +291,17 @@ impl Core {
             return Ok(false);
         }
         if !idle {
-            looping.outside(self.batches.ready(thread_id)).await;
+            // A stop ends the wait: a message may be long in coming, as while its attachments are made ready.
+            let over = async {
+                tokio::select! {
+                    () = self.batches.ready(thread_id) => {}
+                    () = running.stop_recorded.wait() => {}
+                }
+            };
+            looping.outside(over).await;
+            if running.now().stopping {
+                return Ok(false);
+            }
         }
         // From here to its prompt going out is the turn getting ready, which its timings keep.
         let from = self.now();
