@@ -15,6 +15,7 @@ use althar_domain::AggregateType;
 use althar_git::Git;
 use althar_kit::background::KeyedLock;
 use althar_kit::errors::{ErrorCode, TaskRefusal};
+use althar_kit::files::TaskRoot;
 use althar_kit::files::real_path;
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::content;
@@ -145,7 +146,7 @@ pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub room: Room,
 }
 
@@ -155,7 +156,7 @@ pub struct Folders {
     ledger: Ledger,
     reads: Reads,
     instance: Instance,
-    worktree_root: PathBuf,
+    worktree_root: TaskRoot,
     room: Room,
     /// A task's folders go and come back one at a time: removing them waits for one coming back, and the other way round.
     held: KeyedLock,
@@ -206,7 +207,7 @@ impl Folders {
         let (device, task) = (self.instance.device_id.clone(), task_id.to_owned());
         let read = move |connection: &Connection| removed(connection, &device, &task);
         let kept = self.reads.run(Lane::Interactive, read).await?;
-        let root = self.worktree_root.clone();
+        let root = self.worktree_root.now();
         let looked = on_disk(move || {
             // Removed to free the disk, or a worktree of Althar's own that stands ready where its folder is gone: deleted by
             // hand, in a file manager or with rm -rf.

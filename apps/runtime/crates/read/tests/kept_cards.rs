@@ -53,7 +53,7 @@ impl Home {
             coordinator_id: one("act"),
         };
         let config = Config {
-            worktree_root: held.path().to_owned(),
+            worktree_root: held.path().to_owned().into(),
             artifacts: Artifacts::new(held.path().to_owned()),
             app_version: String::new(),
             machine: Size::here(),

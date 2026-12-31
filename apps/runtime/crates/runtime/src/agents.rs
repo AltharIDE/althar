@@ -19,7 +19,7 @@ use althar_record::Ledger;
 use althar_rt_api::{Editors, OpenTerminal};
 use althar_rt_place::agents::accounts::copilot::{Clients, CopilotAccounts, CopilotParts};
 use althar_rt_place::agents::accounts::usage::{Sources, UsageSources};
-use althar_rt_place::agents::installs::{Installs, InstallsOptions};
+use althar_rt_place::agents::installs::{Installs, InstallsOptions, OnDevice};
 use althar_rt_place::agents::models::facts::FactsFrom;
 use althar_rt_place::agents::services::{AgentServices, Given};
 use althar_rt_place::agents::tools::ToolsGiven;
@@ -33,12 +33,16 @@ use crate::agents_log::agents_log;
 use crate::connections;
 use crate::editors::EditorsHere;
 use crate::environment::Environment;
+use crate::on_device::Device;
 use crate::sealing::{Seal, Sealing};
 #[cfg(feature = "testing")]
 use crate::testing::agents::Fakes;
 
 /// What is known of models beside what their agents say (`MODEL_LIST`).
 const MODEL_LIST: &str = "https://openrouter.ai/api/v1/models";
+
+/// What starts the Codex out on the device a Flatpak's Codex adapter drives (apps/desktop/flatpak/codex-host.sh).
+const CODEX_BRIDGE: &str = "/app/bin/althar-host-codex";
 
 /// What the app's environment says of the agents.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -157,9 +161,18 @@ pub async fn begin(
     let given = &environment.agents;
     let real = given.are_real();
     let within = |name: &str| (environment.profile.join(name).to_string_lossy()).into_owned();
-    let computer = Arc::new(Computer::here());
+    let mut computer = Computer::here();
     let spawner: Arc<dyn Spawner> = Arc::new(Lanes::new());
-    let web = Web::new(computer.env.proxies());
+    // The person's own agents and editors where a Flatpak's sandbox can't see them.
+    let device = Device::here(&computer, spawner.as_ref())
+        .await
+        .map(Arc::new);
+    if device.is_some() {
+        // The Codex its adapter drives, out on the device, where Codex's own sandbox works.
+        computer.env.set("CODEX_PATH", CODEX_BRIDGE);
+    }
+    let computer = Arc::new(computer);
+    let web = Web::new(environment.proxies.clone());
     let processes = Processes::new(background, computer.env.clone());
     let adapters = Adapters::new(given.node.as_str(), given.packages.clone());
     let registry = Registry::new((*computer).clone(), adapters);
@@ -169,8 +182,7 @@ pub async fn begin(
         computer: computer.clone(),
         // The person's own only on the PATH a harness gives: not in the usual places outside it, which are this computer's.
         dirs: (!real).then(Vec::new),
-        // Out of a Flatpak's sandbox isn't looked yet: an agent on the device alone reads as not here.
-        on_device: None,
+        on_device: device.clone().map(|device| device as Arc<dyn OnDevice>),
         downloads: Arc::new(web.clone()),
         spawner: spawner.clone(),
         clock: background.clock().clone(),
@@ -208,7 +220,7 @@ pub async fn begin(
         folder: environment.profile.join("agent-sync"),
         skills: environment.profile.join("skills"),
     };
-    let editors = Arc::new(EditorsHere::new(computer.clone(), spawner.clone()));
+    let editors = Arc::new(EditorsHere::new(computer.clone(), spawner.clone(), device));
     let base = Base {
         ledger: standing.ledger,
         reads: standing.reads,

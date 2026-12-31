@@ -41,7 +41,7 @@ impl Tools {
             let Some((project, copies)) = found.await? else {
                 return Ok(Vec::new());
             };
-            let folder = coordinator_folder_at(&self.worktree_root, &project);
+            let folder = coordinator_folder_at(&self.worktree_root.now(), &project);
             let copies = copies.iter().map(|copy| folder.join(copy));
             let folders = copies.chain([folder.clone()]);
             return Ok(folders

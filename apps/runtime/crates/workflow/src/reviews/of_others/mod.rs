@@ -13,13 +13,13 @@ mod leading;
 mod running;
 mod starting;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_git::Git;
 use althar_kit::background::KeyedLock;
 use althar_kit::errors::{ErrorCode, ReviewRefusedWhy as Why};
+use althar_kit::files::TaskRoot;
 use althar_record::Ledger;
 use althar_rt_place::agents::Agents;
 use althar_rt_place::connections::Connections;
@@ -40,7 +40,7 @@ pub struct Parts {
     pub connections: Connections,
     pub git: Git,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub room: Room,
     pub sessions: Sessions,
     /// The agents Althar has, any of which may lead one.
@@ -57,7 +57,7 @@ struct Inner {
     instance: Instance,
     git: Git,
     projects: Projects,
-    worktree_root: PathBuf,
+    worktree_root: TaskRoot,
     room: Room,
     sessions: Sessions,
     agents: Agents,

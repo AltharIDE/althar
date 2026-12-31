@@ -21,6 +21,7 @@ import { basename, join } from 'node:path'
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
 import { OPENS, signApp, signer } from './mac.ts'
+import { RUNTIME_PROGRAM } from './program.ts'
 import { productName, version } from './stage.ts'
 import { endSession } from './session.ts'
 
@@ -36,6 +37,8 @@ import { endSession } from './session.ts'
  * - on a Mac, it downloads the engine its pages are drawn by, and the helper in its bundle draws one;
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
  * - uninstalled, on Windows, it leaves nothing it put there.
+ *
+ * Where the package carries the runtime in Rust (runtimes.ts), that starts here; and where it carries it alone, Althar opens on it.
  *
  * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task, or what dictation writes down. `--no-update` leaves out the update, and
  * `--arch=x64` tries a Mac's Intel build on Apple silicon, under Rosetta.
@@ -267,14 +270,31 @@ tries("the computer's driver loads", () =>
     join(modules, '@trycua', 'cua-driver', 'dist', 'index.js'),
   ),
 )
-tries("a terminal's shell starts", () =>
-  runs(
-    '-e',
-    `const pty = require(process.argv[1]).spawn(${windows ? `'cmd.exe', ['/c', 'echo here']` : `'/bin/sh', ['-c', 'echo here']`}, {});` +
-      "let said = ''; pty.onData((data) => (said += data)); pty.onExit(({ exitCode }) => { process.stdout.write(said.includes('here') ? 'here' : ''); process.exit(said.includes('here') ? exitCode : 1) })",
-    join(modules, 'node-pty'),
-  ),
+/** Which runtimes it carries: the one in Rust runs only where it is alone. */
+const inRust = join(resources, 'runtime', RUNTIME_PROGRAM)
+const carries = { bundle: existsSync(join(resources, 'runtime', 'runtime.js')), rust: existsSync(inRust) }
+process.stdout.write(
+  `It carries ${carries.bundle ? "the TypeScript runtime's bundle" : 'no bundle'}${carries.rust ? ', and the runtime in Rust' : ''}\n`,
 )
+if (carries.rust) {
+  // Started by nobody it knows, it says so and stops: its libraries are all here, and it is for this processor.
+  const { status, stderr, error } = spawnSync(inRust, [], { encoding: 'utf8', timeout: 60_000 })
+  check(
+    'the runtime in Rust starts, and runs for Althar alone',
+    status === 1 && stderr.trim() !== '',
+    `${status} ${error?.message} ${stderr}`,
+  )
+}
+// The bundle's terminals: the runtime in Rust has its own.
+if (carries.bundle)
+  tries("a terminal's shell starts", () =>
+    runs(
+      '-e',
+      `const pty = require(process.argv[1]).spawn(${windows ? `'cmd.exe', ['/c', 'echo here']` : `'/bin/sh', ['-c', 'echo here']`}, {});` +
+        "let said = ''; pty.onData((data) => (said += data)); pty.onExit(({ exitCode }) => { process.stdout.write(said.includes('here') ? 'here' : ''); process.exit(said.includes('here') ? exitCode : 1) })",
+      join(modules, 'node-pty'),
+    ),
+  )
 /** What a packaged process answers over its pipes, as the app speaks to it (crates/shell: dictation/speech.rs, computer/worker.rs). */
 const says = async (script: string, question: Record<string, unknown>) => {
   const env = { ...process.env, ALTHAR_SPEECH: join(home, 'speech') }
@@ -392,11 +412,12 @@ const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(hom
   encoding: 'utf8',
   timeout: 60_000,
 })
-check(
-  '`althar` on the command line reaches it',
-  inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout),
-  `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`,
-)
+const reached = inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout)
+if (carries.bundle)
+  check('`althar` on the command line reaches it', reached, `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`)
+// Owed before the switch: the runtime in Rust doesn't listen on the profile's private socket. Once it does, this says so.
+else
+  check('OWED: `althar` on the command line doesn’t reach the runtime in Rust yet', !reached, 'it does now: ask it as the bundle is asked')
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 

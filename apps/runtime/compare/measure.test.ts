@@ -21,11 +21,22 @@ import { busy, quiet } from './seeds'
  *   cd packages/runtime && ALTHAR_MEASURE=5 ALTHAR_RUNTIME=…/release/althar-runtime ALTHAR_NODE=…/node \
  *     bunx vp test run --config ../../apps/runtime/compare/vite.config.ts measure
  *
+ * Several builds of the Rust one are told apart by turns where `ALTHAR_BUILDS` names them (`thin=…/a,fat=…/b`), and with
+ * `ALTHAR_NODE_TOO=0` alone.
+ *
  * The Node runtime runs with the native app's own flags and allocator setting, and a compile cache warmed by a run not
  * counted. Neither finds an agent: the home is empty and the PATH holds only the system's own.
  */
 const RUNS = Number(process.env.ALTHAR_MEASURE ?? 0)
 const REST = Number(process.env.ALTHAR_REST ?? 30_000)
+
+/** Each runtime measured, by its name: the Rust one's builds, and the TypeScript's, which has no program of its own. */
+const builds = (): ReadonlyMap<string, string | undefined> => {
+  const named = (process.env.ALTHAR_BUILDS ?? '').split(',').filter((one) => one !== '')
+  const rust = named.map((one) => [one.slice(0, one.indexOf('=')), one.slice(one.indexOf('=') + 1)] as const)
+  const node = process.env.ALTHAR_NODE_TOO === '0' ? [] : [['node', undefined] as const]
+  return new Map([...node, ...(rust.length === 0 ? [['rust', program()] as const] : rust)])
+}
 
 const root = join(import.meta.dirname, '../../..')
 const bundle = join(root, 'apps/desktop/dist/runtime/runtime.js')
@@ -51,7 +62,7 @@ describe.skipIf(RUNS === 0)('the two runtimes', () => {
       Effect.gen(function* () {
         const { database, worktreeRoot } = yield* quiet
         const cache = folder('cache')
-        const run = (name: 'node' | 'rust', store: string) =>
+        const run = (built: string | undefined, store: string) =>
           Effect.scoped(
             Effect.gen(function* () {
               const home = folder('home')
@@ -72,8 +83,8 @@ describe.skipIf(RUNS === 0)('the two runtimes', () => {
               const node = process.env.ALTHAR_NODE ?? process.execPath
               const from = performance.now()
               const runtime =
-                name === 'rust'
-                  ? started(profile, worktreeRoot, env, [program()])
+                built !== undefined
+                  ? started(profile, worktreeRoot, env, [built])
                   : started(
                       profile,
                       worktreeRoot,
@@ -95,18 +106,18 @@ describe.skipIf(RUNS === 0)('the two runtimes', () => {
             }),
           )
         // Opened once by the runtime that writes: it says who the workspace is and keeps the cards the others then read.
-        const { store } = yield* run('node', database)
-        const all = { node: [] as Array<Effect.Success<ReturnType<typeof run>>>, rust: [] as Array<Effect.Success<ReturnType<typeof run>>> }
-        for (let index = 0; index < RUNS; index += 1) for (const name of ['node', 'rust'] as const) all[name].push(yield* run(name, store))
-        const said = (name: 'node' | 'rust') => {
+        const { store } = yield* run(undefined, database)
+        const all = new Map([...builds().keys()].map((name) => [name, [] as Array<Effect.Success<ReturnType<typeof run>>>]))
+        for (let index = 0; index < RUNS; index += 1) for (const [name, built] of builds()) all.get(name)?.push(yield* run(built, store))
+        const said = ([name, runs]: readonly [string, ReadonlyArray<Effect.Success<ReturnType<typeof run>>>]) => {
           const of = (key: 'ready' | 'first' | 'pss' | 'anonymous' | 'private', unit: number) => {
-            const values = all[name].map((one) => one[key] / unit)
+            const values = runs.map((one) => one[key] / unit)
             return `${median(values).toFixed(1)} (${Math.min(...values).toFixed(1)}–${Math.max(...values).toFixed(1)})`
           }
           return `${name}: ready ${of('ready', 1)} ms, first GetHome ${of('first', 1)} ms, PSS ${of('pss', 1024)} MB, anonymous ${of('anonymous', 1024)} MB, private ${of('private', 1024)} MB`
         }
         process.stderr.write(
-          `Measured, median (least–most) of ${RUNS}, ${REST / 1000} s at rest, a store of ${(statSync(store).size / 1024 / 1024).toFixed(1)} MB\n${said('node')}\n${said('rust')}\n`,
+          `Measured, median (least–most) of ${RUNS}, ${REST / 1000} s at rest, a store of ${(statSync(store).size / 1024 / 1024).toFixed(1)} MB\n${[...all].map(said).join('\n')}\n`,
         )
       }).pipe(Effect.scoped),
     30 * 60_000,

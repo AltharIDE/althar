@@ -10,29 +10,6 @@
     },
     {
       "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "Workers (R5)",
-      "what": "`workerPrograms` is left out."
-    },
-    {
-      "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "An agent installed outside a Flatpak's sandbox reads as not here."
-    },
-    {
-      "of": [
-        "ListEditors",
-        "OpenInEditor",
-        "OpenCode"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "The person's editors outside a Flatpak's sandbox aren't found, nor opened."
-    },
-    {
-      "of": [
         "StartTask"
       ],
       "waits": "Workers (R5)",
@@ -47,23 +24,6 @@
       "part": "carrying on a step that waited for a place",
       "waits": "The runs",
       "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as a restart had it carried on."
-    },
-    {
-      "of": [
-        "StartSession",
-        "Send",
-        "SwitchAgent",
-        "SetAgent",
-        "SetModel",
-        "SetEffort",
-        "TryAgain",
-        "Interrupt",
-        "StopSession",
-        "CompactContext"
-      ],
-      "part": "the sessions of a task's helpers",
-      "waits": "Helpers",
-      "what": "On a thread of a task that neither its lead nor a reviewer of it is on."
     },
     {
       "of": [
@@ -86,14 +46,6 @@
       "part": "a review put on a task whose pull request is open",
       "waits": "A reviewer's session, a review that reads a pull request's head",
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
-    },
-    {
-      "of": [
-        "MarkTaskDone"
-      ],
-      "part": "taking back an aside that waits for its checkout",
-      "waits": "The runs",
-      "what": "An aside that still waits for its checkout."
     },
     {
       "of": [

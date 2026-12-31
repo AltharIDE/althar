@@ -203,7 +203,7 @@ struct Inner {
 pub struct Pool(Arc<Inner>);
 
 /// A worker connected now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools, reason = "each is a thing of its own")]
 pub struct Connected {
     pub worker_id: String,

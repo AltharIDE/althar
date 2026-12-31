@@ -27,4 +27,5 @@ pub mod setups;
 pub mod starts_from;
 pub mod task_kinds;
 pub mod tool_roles;
+pub mod workers;
 pub mod worktrees;

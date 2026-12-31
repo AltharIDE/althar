@@ -155,7 +155,7 @@ impl Yard {
             ),
         });
         let config = Config {
-            worktree_root: trees.clone(),
+            worktree_root: trees.clone().into(),
             artifacts: Artifacts::new(root.join("artifacts")),
             app_version: String::new(),
             machine: Size::here(),
@@ -170,7 +170,7 @@ impl Yard {
             git: git.clone(),
             ledger: home.ledger.clone(),
             instance: instance.clone(),
-            worktree_root: trees.clone(),
+            worktree_root: trees.clone().into(),
             room: Room::default(),
         });
         let setups = Setups::new(setups::Parts {
@@ -189,7 +189,7 @@ impl Yard {
             ledger: home.ledger.clone(),
             queries,
             instance,
-            worktree_root: trees.clone(),
+            worktree_root: trees.clone().into(),
             folders: Arc::new(task_folders),
             going: going(&trees),
             setups: setups.clone(),

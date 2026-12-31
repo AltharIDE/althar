@@ -78,7 +78,9 @@ import { tools } from './tools'
 import { turns } from './turns'
 import { towards } from './towards'
 import { elsewhere } from './elsewhere'
+import { helpers } from './helpers'
 import { waiting } from './waiting'
+import { workers } from './workers'
 import { worktreeTools } from './worktreeTools'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
@@ -91,6 +93,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...hosting,
   ...towards,
   ...elsewhere,
+  ...helpers,
   ...settings,
   ...rules,
   ...folders,
@@ -127,6 +130,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...approvals,
   ...attention,
   ...devices,
+  ...workers,
   ...waiting,
   ...plans,
   ...steps,

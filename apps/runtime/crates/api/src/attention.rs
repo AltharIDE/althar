@@ -99,7 +99,7 @@ impl Nudges {
                 return Ok(());
             }
         }
-        let read = queries.read_cards_like(Lane::Background, "nudges", |connection, reading| {
+        let read = queries.read_cards_unseen(Lane::Background, "nudges", |connection, reading| {
             Ok((
                 feed::cursor(connection)?,
                 needs(connection, reading)?,

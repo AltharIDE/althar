@@ -117,7 +117,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let reads = Reads::new(Store::open(Options::file(profile.join("althar.sqlite")))?);
     let instance = reads.run(Lane::Interactive, Instance::read).await?;
     let config = Config {
-        worktree_root: profile.join("worktrees"),
+        worktree_root: profile.join("worktrees").into(),
         artifacts: Artifacts::new(profile.join("artifacts")),
         app_version: "0.0.0-test".to_owned(),
         machine: Size::here(),

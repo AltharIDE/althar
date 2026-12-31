@@ -1,0 +1,63 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+
+/*
+ * Which runtime a package carries, by one input of its build, `ALTHAR_PACKAGE_RUNTIME`:
+ *
+ * - `node`, or nothing: the TypeScript's bundle, on the package's Node, as every release does until the switch
+ *   (docs/plans/native/runtime.md, R6);
+ * - `both`: the runtime in Rust beside it, which nothing runs yet;
+ * - `rust`: the runtime in Rust in its place, which the app then runs, with Node for the agents' adapters, dictation and the
+ *   computer alone.
+ */
+
+const CARRIED = ['node', 'both', 'rust'] as const
+export type Carried = (typeof CARRIED)[number]
+
+export const carriedIn = (env: Readonly<Record<string, string | undefined>>): Carried => {
+  const asked = env.ALTHAR_PACKAGE_RUNTIME ?? ''
+  const carried = CARRIED.find((one) => one === (asked === '' ? 'node' : asked))
+  if (carried === undefined) throw new Error(`ALTHAR_PACKAGE_RUNTIME is one of ${CARRIED.join(', ')}, not ${asked}.`)
+  return carried
+}
+
+/** What only the TypeScript runtime loads of the packages beside it: the runtime in Rust has terminals of its own. */
+export const BUNDLES_OWN: ReadonlyArray<string> = ['node-pty']
+
+/**
+ * The public ids of Althar's own apps, for signing in through the browser: the build is given each in its environment and
+ * keeps it, as the bundle's is (apps/desktop/vite.node.config.ts). None is a secret, and none is in the repository.
+ */
+export const APP_IDS: Readonly<Record<string, string>> = {
+  ALTHAR_GITHUB_CLIENT_ID: "GitHub's sign-in in the browser",
+  ALTHAR_GITHUB_APP: "the page that installs Althar's GitHub App",
+  ALTHAR_GITLAB_CLIENT_ID: "GitLab's sign-in in the browser",
+  ALTHAR_LINEAR_CLIENT_ID: "Linear's sign-in in the browser",
+  ALTHAR_TRELLO_CLIENT_ID: "Trello's sign-in in the browser",
+  ALTHAR_COPILOT_CLIENT_ID: "Copilot's accounts",
+}
+
+/** What a runtime built in this environment lacks, a line for each id it isn't given; none where it has them all. */
+export const lacking = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> =>
+  Object.entries(APP_IDS)
+    .filter(([name]) => (env[name] ?? '') === '')
+    .map(([name, what]) => `The runtime in Rust is built without ${name}: it has no ${what.replace(/^the /, '')}.`)
+
+/** A module a chunk names, imported as it starts or later. */
+const NAMED = /(?:\bfrom|\bimport)\s*\(?\s*["'`](\.{1,2}\/[^"'`]+)["'`]/g
+
+/** Every file of a build's that these entries of it load, themselves too, by its path in the build: what ships without the rest. */
+export const reached = (dist: string, entries: ReadonlyArray<string>): ReadonlySet<string> => {
+  const found = new Set<string>()
+  const next = [...entries]
+  for (let at = next.pop(); at !== undefined; at = next.pop()) {
+    if (found.has(at)) continue
+    found.add(at)
+    for (const [, named = ''] of readFileSync(join(dist, at), 'utf8').matchAll(NAMED)) {
+      const file = join(dist, dirname(at), named)
+      // Words in a string can read as an import does.
+      if (existsSync(file)) next.push(relative(dist, file).replaceAll('\\', '/'))
+    }
+  }
+  return found
+}

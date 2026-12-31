@@ -14,6 +14,7 @@ pub mod computer;
 mod drafting;
 mod fetching;
 mod goals;
+mod helpers;
 mod in_place;
 mod issues;
 mod leads;
@@ -130,6 +131,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         .and(of_the_app(planning))
         .and(settings(planning))
         .and(automations(planning))
+        .and(helping(planning))
         .and(canvases::handlers(planning))
 }
 
@@ -203,6 +205,21 @@ fn reviews<A>(planning: &Planning) -> Handlers<A> {
             offering::offer_review(offers.clone(), call)
         })
         .with("run_it", move |call| reviewing::run_it(runs.clone(), call))
+}
+
+/// The agents a lead starts beside it.
+fn helping<A>(planning: &Planning) -> Handlers<A> {
+    let [starts, asks, stops] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("start_helper", move |call| {
+            helpers::start_helper(starts.clone(), call)
+        })
+        .with("ask_helper", move |call| {
+            helpers::ask_helper(asks.clone(), call)
+        })
+        .with("stop_helper", move |call| {
+            helpers::stop_helper(stops.clone(), call)
+        })
 }
 
 /// What starts work by itself.

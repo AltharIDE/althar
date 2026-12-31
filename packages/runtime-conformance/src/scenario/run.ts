@@ -14,6 +14,7 @@ import { RpcClient, RpcSchema } from 'effect/rpc'
 import { approvalsOf } from '../process/approvals'
 import { cloudHere } from '../process/cloud'
 import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
+import { type WorkerAct, workerKeyOf, workersHere } from '../process/workers'
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
 import { type AppAsk, type AppDoes, processRuntime } from '../process/processRuntime'
@@ -91,25 +92,27 @@ const nameOf = (step: Step) =>
                       : 'offline'
                     : 'cloud' in step
                       ? 'the cloud'
-                      : 'accounts' in step
-                        ? `accounts ${step.accounts ? 'on' : 'off'}`
-                        : 'enroll' in step
-                          ? `${step.enroll} enrolls`
-                          : 'pair' in step
-                            ? `${step.pair} pairs`
-                            : 'knock' in step
-                              ? `knocks at ${step.knock.path}`
-                              : 'cut' in step
-                                ? `${step.cut} cut`
-                                : 'answered' in step
-                                  ? `${step.answered} answered`
-                                  : 'starts' in step
-                                    ? `starts ${step.starts}`
-                                    : 'recorded' in step
-                                      ? `${step.recorded.last} recorded`
-                                      : 'there' in step
-                                        ? 'there'
-                                        : step.do
+                      : 'worker' in step
+                        ? `the worker ${step.worker}`
+                        : 'accounts' in step
+                          ? `accounts ${step.accounts ? 'on' : 'off'}`
+                          : 'enroll' in step
+                            ? `${step.enroll} enrolls`
+                            : 'pair' in step
+                              ? `${step.pair} pairs`
+                              : 'knock' in step
+                                ? `knocks at ${step.knock.path}`
+                                : 'cut' in step
+                                  ? `${step.cut} cut`
+                                  : 'answered' in step
+                                    ? `${step.answered} answered`
+                                    : 'starts' in step
+                                      ? `starts ${step.starts}`
+                                      : 'recorded' in step
+                                        ? `${step.recorded.last} recorded`
+                                        : 'there' in step
+                                          ? 'there'
+                                          : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -218,6 +221,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         `cmd_${createHash('sha256').update(`${scenario.name}:${name}`).digest('hex').slice(0, 32)}`
       const kept: Record<string, unknown> = {
         command: new Proxy({}, { get: (_, name) => commandId(String(name)) }),
+        worker: new Proxy({}, { get: (_, name) => workerKeyOf(String(name)) }),
         repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
         made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, made)])),
         binding: bindingsIn(home.profile),
@@ -237,6 +241,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const cloud = scenario.steps.some((step) => 'cloud' in step)
         ? yield* Effect.acquireRelease(Effect.promise(cloudHere), (here) => Effect.promise(here.close))
         : undefined
+      const workers = yield* Effect.acquireRelease(Effect.sync(workersHere), (here) => Effect.sync(here.close))
       let launches = 0
       const launched = (clock: string) =>
         Effect.gen(function* () {
@@ -466,6 +471,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             if (step.cloud === 'heard') return { answer: cloud?.heard() }
             cloud?.act(step.cloud)
             return { answer: null }
+          }
+          if ('worker' in step) {
+            const does = resolved(step.does, kept) as WorkerAct
+            return { answer: (yield* Effect.promise(() => workers.act(step.worker, does))) ?? null }
           }
           if ('accounts' in step) {
             yield* runtime.accounts(step.accounts)

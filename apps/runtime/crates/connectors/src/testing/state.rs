@@ -125,6 +125,8 @@ pub(super) struct About {
     pub pushable: bool,
     /// The commit of its target its branch has: where its target was when it opened, or was brought up to date.
     pub up_to: Option<String>,
+    /// The commit its branch was last seen pushed at.
+    pub pushed_at: Option<String>,
     pub comments: Vec<Comment>,
     pub reviews: Vec<Review>,
     pub checks: Vec<Check>,

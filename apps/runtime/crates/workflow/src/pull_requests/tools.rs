@@ -3,12 +3,12 @@
 //! workflow/pullRequests/coordinatorPullRequests.ts). What each tool is, its words and its input, is the catalog's
 //! (`althar_tools::catalog`), and so is who may call it.
 
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use althar_git::Git;
 use althar_kit::clock::SharedClock;
 use althar_kit::errors::ErrorCode;
+use althar_kit::files::TaskRoot;
 use althar_record::Ledger;
 use althar_record::json::Json;
 use althar_rt_place::code_hosts::pull_request_list::{Sought, find_pull_requests};
@@ -47,7 +47,7 @@ pub struct Parts {
     pub line: MergeLine,
     pub errands: Arc<Errands>,
     /// Where the coordinators' copies are.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     /// The runtime's words for what of a change didn't go.
     pub says: fn(Failed) -> Fault,
 }
@@ -65,7 +65,7 @@ pub(super) struct Tools {
     clock: SharedClock,
     pub line: MergeLine,
     pub errands: Arc<Errands>,
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     says: fn(Failed) -> Fault,
 }
 

@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 19:24:20 +0000
+Subject: [PATCH] What only fades can hold a shape
+
+---
+ gpui/src/looped.rs | 81 ++++++++++++++++++++++++++++++++++++++++++++++
+ gpui/src/scene.rs  | 14 ++++----
+ 2 files changed, 87 insertions(+), 8 deletions(-)
+
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index 05da946..8bea9ea 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -284,6 +284,17 @@ impl LoopMotion {
+         self.0.poses.iter().any(|pose| pose.opacity != 1.)
+     }
+ 
++    /// Whether it only fades: all of it is where it rests.
++    fn stands(&self) -> bool {
++        let rest = LoopPose::default();
++        self.0.poses.iter().all(|pose| {
++            LoopPose {
++                opacity: rest.opacity,
++                ..*pose
++            } == rest
++        })
++    }
++
+     pub(crate) fn turns(&self) -> bool {
+         self.0.poses.iter().any(|pose| pose.turn.0 != 0.)
+     }
+@@ -492,6 +503,8 @@ impl SceneLoop {
+             | Primitive::Shadow(_)
+             | Primitive::Underline(_)
+             | Primitive::PolychromeSprite(_) => !self.motion.turns(),
++            // As opaque as it is by then, where it stands.
++            Primitive::Path(_) => self.motion.stands(),
+             _ => false,
+         }
+     }
+@@ -865,6 +878,74 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// What only fades can hold a shape, as a scrollbar's arrow, which is as opaque as the rest of it by then; and another
++    /// shape, drawn over more and so after it, though painted before, is left as it is.
++    #[crate::test]
++    fn the_scene_fades_a_shape(cx: &mut TestAppContext) {
++        struct Shapes(LoopMotion, Rc<std::cell::Cell<bool>>);
++        impl Render for Shapes {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (motion, took) = (self.0.clone(), self.1.clone());
++                let shape = |bounds: Bounds<Pixels>, ink: u32, window: &mut Window| {
++                    let mut path = crate::PathBuilder::fill();
++                    path.move_to(bounds.origin);
++                    path.line_to(bounds.top_right());
++                    path.line_to(bounds.bottom_right());
++                    window.paint_path(path.build().unwrap(), rgb(ink));
++                };
++                canvas(
++                    |_, _, _| (),
++                    move |_, _, window, _| {
++                        let at = |y| Bounds::new(point(px(0.), px(y)), size(px(20.), px(20.)));
++                        // One over a box over one: it is drawn after both, and after the one that fades.
++                        shape(at(0.), 0xff0000, window);
++                        window.paint_quad(fill(at(0.), rgb(0x111111)));
++                        shape(at(0.), 0xff0000, window);
++                        took.set(window.paint_looped(
++                            &motion,
++                            at(50.),
++                            at(50.).center(),
++                            |window| {
++                                shape(at(50.), 0x00ff00, window);
++                            },
++                        ));
++                    },
++                )
++                .size_full()
++            }
++        }
++        let start = cx.executor().now();
++        let took = Rc::new(std::cell::Cell::new(false));
++        let motion = LoopMotion::new(Duration::from_secs(1), start, |at| LoopPose {
++            opacity: at,
++            ..LoopPose::default()
++        });
++        let window = cx.add_window(|_, _| Shapes(motion, took.clone()));
++        cx.run_until_parked();
++        assert!(took.get());
++        cx.executor().advance_clock(Duration::from_millis(250));
++        window
++            .update(cx, |_, window, cx| {
++                window.advance_scene(cx);
++                let paths = window.rendered_frame.scene.paths.iter();
++                let mut drawn: Vec<_> = paths
++                    .map(|path| {
++                        (
++                            path.paint.bounds.origin.y.0,
++                            path.paint.color.as_solid().unwrap().a,
++                        )
++                    })
++                    .collect();
++                drawn.sort_by(|one, other| one.0.total_cmp(&other.0));
++                assert_eq!(
++                    drawn.iter().map(|it| it.1).collect::<Vec<_>>(),
++                    [1., 1., 0.25]
++                );
++                assert!(drawn[1].0 < drawn[2].0, "each where it was");
++            })
++            .unwrap();
++    }
++
+     /// The ink of what is painted in it eases from another to its own with nothing drawn, and stands there.
+     #[crate::test]
+     fn the_scene_eases_an_ink(cx: &mut TestAppContext) {
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 1623737..1aea889 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -910,10 +910,8 @@ impl Scene {
+                 Primitive::PolychromeSprite(one) => {
+                     put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
+                 }
+-                Primitive::Backdrop(_)
+-                | Primitive::Path(_)
+-                | Primitive::Surface(_)
+-                | Primitive::NativeView(_) => {}
++                Primitive::Path(one) => put(&mut self.paths, at, one, |it| &mut it.order),
++                Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
+             }
+         }
+     }
+@@ -1270,14 +1268,12 @@ impl Scene {
+         looped.index = match &looped.primitive {
+             Primitive::Shadow(_) => self.shadows.len(),
+             Primitive::Quad(_) => self.quads.len(),
++            Primitive::Path(_) => self.paths.len(),
+             Primitive::Underline(_) => self.underlines.len(),
+             Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
+             Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
+             Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
+-            Primitive::Backdrop(_)
+-            | Primitive::Path(_)
+-            | Primitive::Surface(_)
+-            | Primitive::NativeView(_) => return,
++            Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return,
+         };
+         self.push_primitive(shown(&self.loops, &[], &looped), order);
+         // What a loop moves is anywhere on its way.
+@@ -1677,6 +1673,7 @@ impl Scene {
+         }
+         let shadows = places(&self.shadows, |it| (it.order, 0));
+         let quads = places(&self.quads, |it| (it.order, 0));
++        let paths = places(&self.paths, |it| (it.order, 0));
+         let underlines = places(&self.underlines, |it| (it.order, 0));
+         let mono = places(&self.monochrome_sprites, |it| {
+             (it.order, it.tile.texture_id.index)
+@@ -1691,6 +1688,7 @@ impl Scene {
+             let places = match looped.primitive {
+                 Primitive::Shadow(_) => &shadows,
+                 Primitive::Quad(_) => &quads,
++                Primitive::Path(_) => &paths,
+                 Primitive::Underline(_) => &underlines,
+                 Primitive::MonochromeSprite(_) => &mono,
+                 Primitive::SubpixelSprite(_) => &subpixel,

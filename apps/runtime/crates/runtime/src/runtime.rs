@@ -21,6 +21,7 @@ use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::canvases::look::Draws;
 use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
+use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
@@ -43,6 +44,7 @@ use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
+use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -64,6 +66,7 @@ use althar_rt_read::host::store_size;
 use althar_rt_read::load::ThisComputer;
 use althar_rt_read::load::{self, MachineLoad};
 use althar_rt_read::storage_sizes::{Places, StorageSizes};
+use althar_rt_read::workers::WorkerLists;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
 use althar_rt_sessions::sessions::Sessions;
@@ -76,6 +79,8 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workers::execution::Execution;
+use althar_rt_workers::network;
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Catalog, Changes};
@@ -96,12 +101,14 @@ use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::tools::RunTools;
 use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
 use althar_rules::system::Machine;
+use althar_web::{Proxies, Web};
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
 use crate::connections;
+use crate::environment::worker_release;
 use crate::environment::{Environment, opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
@@ -163,6 +170,8 @@ pub struct Runtime {
     follow_ups: FollowUps,
     sessions: Sessions,
     failures: Failures,
+    /// The network its own requests go over.
+    web: Web,
     /// The port its agents' tools are served on.
     tools_port: u16,
     /// Woken as the store grows, for what tells the app of itself (`host_answers.rs`): the tasks that are over, and usage data.
@@ -276,6 +285,19 @@ impl Runtime {
         });
         // Had by what is made before the sessions are, and none goes on until they are open.
         let later = Later::default();
+        let workers = Execution::new(
+            network::Opens {
+                profile: environment.profile.clone(),
+                worktrees: environment.worktrees.clone(),
+                workspace_id: launch.instance.workspace_id.clone(),
+                background: background.clone(),
+                release: worker_release(),
+                connects: None,
+            },
+            git.clone(),
+            scope,
+        );
+        reading.minding.workers_are(Arc::new(workers.clone()));
         let busy = Busy::new(busy::Parts {
             ledger: ledger.clone(),
             machine,
@@ -837,6 +859,20 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let helpers = Helpers::new(helpers::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            sessions: sessions.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            follow_ups: follow_ups.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+        });
+        let helpers = helpers.await.map_err(StartError::Agents)?;
+        helpers.follow(scope);
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -852,6 +888,7 @@ impl Runtime {
             runs: runs.clone(),
             reviews: reviews.clone(),
             goals: Default::default(),
+            helpers: helpers.clone(),
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
@@ -911,6 +948,7 @@ impl Runtime {
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
         automations.begin(scope);
+        helpers.begin(scope);
         canvas_saves.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
@@ -922,14 +960,41 @@ impl Runtime {
             background.clock().clone(),
             verifier,
         );
+        let sources = Sources {
+            git: queries.git.clone(),
+            connections: connections.clone(),
+        };
+        let device_id = launch.instance.device_id.clone();
+        let worker_fetches = WorkerFetches::new(
+            workers.clone(),
+            sources,
+            reads.clone(),
+            device_id,
+            background,
+            scope,
+        );
+        let worker_lists = WorkerLists::new(queries.clone(), worker_fetches, background, scope);
+        workers.listen().await;
+        let (named, installs) = (
+            agents.services.base.agents.clone(),
+            agents.services.installs.clone(),
+        );
+        workers.wants_installed(move || {
+            let mut installed = named.all();
+            installed.retain(|agent| installs.is_installed(agent));
+            installed.iter().map(|agent| agent.id.clone()).collect()
+        });
         let services = Services {
             queries,
+            workers: workers.clone(),
+            worker_lists,
             projects,
             tasks,
             busy,
             plans,
             elsewhere,
             automations,
+            helpers,
             runs,
             moves,
             settings,
@@ -951,7 +1016,10 @@ impl Runtime {
             drafts,
             merge_line,
             identities: identities.clone(),
-            pairings: DevicePairings::new(identities.clone(), background.clock().clone(), None),
+            pairings: DevicePairings::new(identities.clone(), background.clock().clone(), {
+                let workers = workers.clone();
+                Some(Arc::new(move |names: &[String]| workers.relay_names(names)))
+            }),
             approvals: ApprovalChallenges::new(
                 approvers.clone(),
                 reads.clone(),
@@ -1014,7 +1082,7 @@ impl Runtime {
             cloud: Arc::new(Signed(cloud)),
             tls: tls.clone(),
             software: format!("Althar {version}"),
-            workers: None,
+            workers: Some(Arc::new(workers)),
             reaches,
             over: Default::default(),
             scope: scope.child(),
@@ -1043,6 +1111,7 @@ impl Runtime {
             follow_ups,
             sessions,
             failures,
+            web,
             tools_port,
             settles,
             used,
@@ -1099,6 +1168,11 @@ impl Runtime {
         &self.serving.api.0.projects
     }
 
+    /// Has its own requests go by these proxies from here on.
+    pub fn follow(&self, proxies: Proxies) {
+        self.web.follow(proxies);
+    }
+
     /// How hard the computer works, read on its own while the app says the meter is on.
     pub fn load(&self) -> &MachineLoad {
         &self.serving.api.0.load
@@ -1115,8 +1189,9 @@ impl Runtime {
     }
 
     /// The ports it listens on for its agents, which no canvas may reach (ADR-104).
-    pub fn ports(&self) -> [u16; 1] {
-        [self.tools_port]
+    pub fn ports(&self) -> Vec<u16> {
+        let workers = self.services().workers.port();
+        [self.tools_port].into_iter().chain(workers).collect()
     }
 
     /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
@@ -1127,6 +1202,7 @@ impl Runtime {
         // First, so what they free starts nothing.
         self.serving.api.0.busy.closes();
         self.sessions.stop_all().await;
+        self.services().workers.close().await;
     }
 
     /// Records that it ended, once nothing of it runs any more.

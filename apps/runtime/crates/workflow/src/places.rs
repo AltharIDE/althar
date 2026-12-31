@@ -5,7 +5,8 @@ use althar_kit::machine::at_once::{AtOnce, at_once_for, clamp};
 use althar_kit::machine::size::Size;
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, sql};
-use althar_rt_read::standing::line::own;
+use althar_rt_read::standing::line::on_workers::at_once_key;
+use althar_rt_read::standing::line::{KEY, own};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
@@ -34,20 +35,31 @@ pub fn at_once(connection: &Connection, machine: Size) -> Result<Capacity, ReadE
 
 /// Sets the person's own number, or, none, goes back to the machine's. Those told look at what waits again.
 pub fn set_at_once(writing: &Writing<'_>, count: Option<i64>) -> Result<(), ActError> {
+    keep(writing, KEY, count)
+}
+
+/// Sets the person's own number for one of the workspace's workers, or, none, goes back to what it is good for. The cards of what
+/// waits for it say so once they are read again ([`crate::busy::Busy::says_again`]).
+pub fn set_worker_at_once(
+    writing: &Writing<'_>,
+    worker_id: &str,
+    count: Option<i64>,
+) -> Result<(), ActError> {
+    keep(writing, &at_once_key(worker_id), count)
+}
+
+fn keep(writing: &Writing<'_>, key: &str, count: Option<i64>) -> Result<(), ActError> {
     let Some(count) = count else {
-        writing.run(
-            sql!("DELETE FROM settings WHERE key = 'agents_at_once'"),
-            [],
-        )?;
+        writing.run(sql!("DELETE FROM settings WHERE key = ?1"), [key])?;
         return Ok(());
     };
     let (count, at) = (clamp(count).to_string(), writing.timestamp()?);
     writing.run(
         sql!(
-            "INSERT INTO settings (key, value, updated_at) VALUES ('agents_at_once', ?1, ?2)
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
               ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
         ),
-        [count, at],
+        [key, &count, &at],
     )?;
     Ok(())
 }

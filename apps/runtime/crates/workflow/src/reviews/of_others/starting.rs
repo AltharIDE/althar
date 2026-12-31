@@ -455,7 +455,7 @@ impl Reviews {
             binding: place.binding,
             outside,
             device_id: inner.instance.device_id.clone(),
-            worktree_root: inner.worktree_root.clone(),
+            worktree_root: inner.worktree_root.now(),
             pull,
         };
         let (actor_id, url) = (
