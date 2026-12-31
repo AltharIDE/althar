@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use althar_record::Envelope;
 use althar_record::json::Json;
+use althar_record::ledger::pressed;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
@@ -46,7 +47,7 @@ impl Lead for Leads {
                 command_type: "thread.send",
                 actor_id: (told.actor_id).unwrap_or_else(|| self.instance.system_id.clone()),
                 on_behalf_of: None,
-                device_id: self.instance.device_id.clone(),
+                device_id: pressed::device().unwrap_or_else(|| self.instance.device_id.clone()),
                 aggregate_id: None,
                 payload: Json::Fields(vec![
                     ("threadId".to_owned(), thread_id.into()),
