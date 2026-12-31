@@ -76,6 +76,14 @@ pub struct AutomationReview {
     pub was: Option<SharedString>,
 }
 
+/// One of its limits: named, then said, and what it was where the coordinator changed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutomationLimit {
+    pub name: SharedString,
+    pub said: SharedString,
+    pub was: Option<SharedString>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationStage {
@@ -93,9 +101,12 @@ pub enum AutomationStage {
 #[serde(rename_all = "camelCase", default)]
 pub struct AutomationCardProps {
     pub name: SharedString,
+    /// What it was called, where the coordinator changed it.
+    pub name_was: Option<SharedString>,
     pub project: SharedString,
     /// What each run is asked, as the person would say it to the coordinator.
     pub prompt: SharedString,
+    pub prompt_was: Option<SharedString>,
     /// The prompt last given it, where that didn't go through: what Edit begins from.
     pub prompt_unsent: Option<SharedString>,
     pub stage: AutomationStage,
@@ -140,7 +151,8 @@ type Picker = Rc<dyn Fn(AutomationPick, &mut Window, &mut App) -> AnyElement>;
 /// What the card keeps across frames.
 #[derive(Default)]
 struct Kept {
-    limits_shown: bool,
+    /// As the person left them; until then, out where one of them changed.
+    limits_shown: Option<bool>,
     /// When it runs is half written: turned on or tried from here, it says what it lacks first.
     unfinished: bool,
     asked: bool,
@@ -154,7 +166,7 @@ pub struct AutomationCard {
     id: ElementId,
     props: AutomationCardProps,
     picker: Picker,
-    limits: Vec<(SharedString, AnyElement)>,
+    limits: Vec<AutomationLimit>,
     text: Option<AutomationCardText>,
     on_prompt_change: Option<ActWith<SharedString>>,
     on_when_change: Option<ActWith<SharedString>>,
@@ -215,11 +227,8 @@ impl AutomationCard {
         }
     }
 
-    /// Its limits, folded out from the foot: each named, then said.
-    pub fn limits(
-        mut self,
-        limits: impl IntoIterator<Item = (SharedString, AnyElement)>,
-    ) -> AutomationCard {
+    /// Its limits, folded out from the foot; where one changed, out from the start.
+    pub fn limits(mut self, limits: impl IntoIterator<Item = AutomationLimit>) -> AutomationCard {
         self.limits = limits.into_iter().collect();
         self
     }
@@ -386,10 +395,11 @@ impl RenderOnce for AutomationCard {
         let t = self.text.unwrap_or(words().kit.coordinator.automation_card);
         let id = self.id.clone();
         let state = window.use_keyed_state(named(&id, "automation"), cx, |_, _| Kept::default());
+        let changed_limit = self.limits.iter().any(|limit| limit.was.is_some());
         let (limits_shown, asked, away) = {
             let kept = state.read(cx);
             (
-                kept.limits_shown,
+                kept.limits_shown.unwrap_or(changed_limit),
                 kept.asked && kept.unfinished,
                 kept.away.clone(),
             )
@@ -413,7 +423,13 @@ impl RenderOnce for AutomationCard {
                         )
                         .text(t.kicker(&props.project, props.stage == AutomationStage::Changed)),
                 )
-                .child(el(&LAUNCH, "title").tag("p").text(props.name.clone()));
+                .child({
+                    let title = el(&LAUNCH, "title").tag("p").text(props.name.clone());
+                    match &props.name_was {
+                        Some(value) => title.text(" ").child(was(value, &t)),
+                        None => title,
+                    }
+                });
         }
         head = head.child(
             prompt::Prompt {
@@ -429,6 +445,9 @@ impl RenderOnce for AutomationCard {
             }
             .el(window, cx),
         );
+        if let Some(value) = &props.prompt_was {
+            head = head.child(el(&STYLES, "prompt").tag("p").child(was(value, &t)));
+        }
 
         // When
         let when = when::When {
@@ -559,6 +578,17 @@ impl RenderOnce for AutomationCard {
             .child(head)
             .child(rows);
         if limits_shown && has_limits {
+            let limits = limits.into_iter().map(|limit| {
+                let said = match &limit.was {
+                    None => limit.said.into_any_element(),
+                    Some(value) => El::new()
+                        .text(limit.said)
+                        .text(" ")
+                        .child(was(value, &t))
+                        .into_any_element(),
+                };
+                (limit.name, said)
+            });
             card =
                 card.child(el(&STYLES, "limits").element(KeyValues::new(limits).key_width(170.)));
         }
@@ -593,7 +623,7 @@ impl RenderOnce for AutomationCard {
                         .expanded(limits_shown)
                         .on_click(move |_, _, cx| {
                             state.update(cx, |kept, cx| {
-                                kept.limits_shown = !kept.limits_shown;
+                                kept.limits_shown = Some(!limits_shown);
                                 cx.notify();
                             })
                         }),

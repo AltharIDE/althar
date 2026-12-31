@@ -20,8 +20,8 @@ import s from './Automations.module.css'
  * shows struck through, with Undo: a change that widens what it does waits
  * to be turned on again (the runtime puts it back to proposed); any other
  * holds from its next run. Asked to
- * resume it or run it now, one button, and once done, a line. Deleted, a
- * line saying so. What the person pressed shows from the press, as its page
+ * resume it or run it now, one button, and once done, a line; changed since,
+ * it asks nothing, and offers the way to it. Deleted, a line saying so. What the person pressed shows from the press, as its page
  * shows it (turned on or off, its change undone, its ask done), held until
  * the card comes back changed after the answer; what can't be foreseen, a
  * run tried once, stays pressed until then. What couldn't be done is said
@@ -118,6 +118,8 @@ export function AutomationInThread({
           schedule={whenWords(definition.schedule)}
           done={now.ask.done}
           busy={pressed}
+          changed={now.changed === true}
+          onOpen={() => onOpen(id)}
           onAnswer={() =>
             act(
               () => (ask === 'resume' ? actions.turnOn(id, itemId, seen) : actions.runNow(id, itemId, seen)),
@@ -135,7 +137,8 @@ export function AutomationInThread({
       <>
         <AutomationCardOf
           definition={definition}
-          was={now.was}
+          // What the person approved, where the coordinator changed it more than once since.
+          was={now.approved ?? now.was}
           project={project}
           nextAt={now.nextAt}
           agents={agents}

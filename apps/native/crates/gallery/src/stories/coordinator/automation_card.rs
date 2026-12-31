@@ -8,8 +8,9 @@ use althar_kit::primitives::{ModelInfo, SelectOption};
 use althar_kit_composer::model_pick::{ModelPick, ModelPickProps, ModelPickVariant, Opens};
 use althar_kit_coordinator::{
     AutomationAsk, AutomationAskProps, AutomationCard, AutomationCardProps, AutomationChoice,
-    AutomationFilter, AutomationLabel, AutomationMatch, AutomationNote, AutomationNoteProps,
-    AutomationOnly, AutomationPick, AutomationReview, AutomationRole, AutomationTime,
+    AutomationFilter, AutomationLabel, AutomationLimit, AutomationMatch, AutomationNote,
+    AutomationNoteProps, AutomationOnly, AutomationPick, AutomationReview, AutomationRole,
+    AutomationTime,
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, ParentElement as _,
@@ -77,6 +78,7 @@ fn harness(story: &str) -> bool {
     ![
         "changed",
         "changed-needs-turning-on",
+        "changed-throughout",
         "read-only",
         "all-states",
     ]
@@ -274,21 +276,27 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let states = kept.clone();
     let pick_id = id.clone();
     let needs = story == "screens-automationpage--needs-attention";
+    let throughout = story == "coordinator-automationcard--changed-throughout";
     let mut built = AutomationCard::new(id, data, move |pick, _, cx| {
         if wired {
             picker(pick_id.clone(), pick, &states, cx)
         } else if needs {
             codex(pick_id.clone(), pick)
+        } else if throughout {
+            div().child("Claude Opus 5, high effort").into_any_element()
         } else {
             div().child("Claude Opus 5").into_any_element()
         }
     });
-    let limits: Vec<(SharedString, SharedString)> = props.get("limits").unwrap_or_default();
-    built = built.limits(
-        limits
-            .into_iter()
-            .map(|(key, value)| (key, value.into_any_element())),
-    );
+    let limits: Vec<Vec<SharedString>> = props.get("limits").unwrap_or_default();
+    built = built.limits(limits.into_iter().filter_map(|limit| {
+        let mut parts = limit.into_iter();
+        Some(AutomationLimit {
+            name: parts.next()?,
+            said: parts.next()?,
+            was: parts.next(),
+        })
+    }));
     if wired && !events {
         let (when, ends, add, skip, prompt, timed) = (
             kept.clone(),
@@ -433,6 +441,9 @@ fn ask(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 window.refresh();
             }
         });
+    }
+    if let Some(on) = props.handler("onOpen") {
+        ask = ask.on_open(move |_, _| on.call(()));
     }
     ask.into_any_element()
 }

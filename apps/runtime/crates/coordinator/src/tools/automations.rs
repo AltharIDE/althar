@@ -144,6 +144,8 @@ struct Found {
     name: String,
     state: String,
     revision: i64,
+    /// The person said yes to it as it is.
+    approved: bool,
     definition: Value,
 }
 
@@ -202,6 +204,7 @@ impl Planner {
             let row = automations::find(connection, &project_id, &named)?;
             Ok(Found {
                 definition: row.defined()?,
+                approved: automations::is_approved(connection, &row.id, row.revision)?,
                 id: row.id,
                 name: row.name,
                 state: row.state,
@@ -382,8 +385,14 @@ pub(super) async fn pause(planning: Planning, call: Call) -> Result<Answer, Fail
     )))
 }
 
-/// `resume_automation`: asked of the person on a card, always. The TypeScript turns it on at once in a turn any message of theirs
-/// started, one the agent proposed or widened itself included.
+/// Said of one the person hasn't approved as it is: a small card would say only its name and when it runs.
+fn waits(name: &str, press: &str) -> Answer {
+    Answer::Text(format!(
+        "“{name}” waits for the person already: they haven't approved it as it is now, and nobody but them {press}, from its own card, which shows it whole, or in Automations. Point them to it in a sentence."
+    ))
+}
+
+/// `resume_automation`: asked of the person on a card, whatever they said: only they turn one on, and only as they approved it.
 pub(super) async fn resume(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let planner = planning.get()?;
     let given = call.input.unwrap_or_default();
@@ -391,6 +400,9 @@ pub(super) async fn resume(planning: Planning, call: Call) -> Result<Answer, Fai
     let name = now.name;
     if now.state == "on" {
         return Ok(Answer::Text(format!("“{name}” is on already.")));
+    }
+    if now.state != "paused" || !now.approved {
+        return Ok(waits(&name, "turns it on"));
     }
     let asked = planner.does(&call.access, move |writing, _, at| {
         automations::ask_to_resume(writing, at, &now.id)

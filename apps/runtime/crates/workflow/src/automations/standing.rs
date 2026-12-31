@@ -11,8 +11,8 @@ use althar_rt_store::items::At;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
-use super::cards::{self, Shows};
-use super::{Definition, becomes, load, refused};
+use super::cards::{self, Asks, Shows};
+use super::{Definition, becomes, is_approved, load, refused, unseen};
 
 /// Moves one to where it stands now.
 fn stand(
@@ -27,8 +27,8 @@ fn stand(
     becomes(writing, row, &set, fact, actor_id)
 }
 
-/// Turns one on, as the person saw it: a change since, the coordinator's, refuses their press. The card they answered, where they
-/// did, is done.
+/// Turns one on, as the person saw it: a change since, the coordinator's, refuses their press. From a card that asks, it is
+/// only one paused, and as the card asked, whatever the window sent. The card they answered, where they did, is done.
 pub fn turn_on(
     writing: &Writing<'_>,
     actor_id: &str,
@@ -36,8 +36,14 @@ pub fn turn_on(
     item_id: Option<&str>,
     seen: Option<i64>,
 ) -> Result<(), ActError> {
+    let asks = cards::asks(writing, item_id)?;
     let row = load(writing, automation_id)?;
-    if seen.is_some_and(|seen| seen != row.revision) {
+    let is_seen = match asks {
+        Asks::Nothing => seen.is_none_or(|seen| seen == row.revision),
+        Asks::About(revision) => revision == row.revision && row.state != "proposed",
+        Asks::Unapproved => false,
+    };
+    if !is_seen {
         let what = DraftChangedWhat::Automation;
         return Err(ErrorCode::DraftChanged { what }.into());
     }
@@ -113,14 +119,21 @@ pub fn set_all_paused(writing: &Writing<'_>, paused: bool) -> Result<(), ActErro
     Ok(())
 }
 
-/// Asks the person on a card to turn one on again, as it is now.
+/// Asks the person on a card to turn on again one that is paused, as they approved it: the card says only its name and when it
+/// runs, so what they haven't said yes to waits on a card that shows it whole.
 pub fn ask_to_resume(writing: &Writing<'_>, at: &At, automation_id: &str) -> Result<(), ActError> {
     let row = load(writing, automation_id)?;
     let definition = Definition::of(&row.defined()?)
         .ok_or_else(|| refused(format!("“{}” can't be read; make it again.", row.name)))?;
+    let approved = writing.read(|connection| {
+        is_approved(connection, &row.id, row.revision).map_err(ActError::from)
+    })?;
+    if !approved {
+        return Err(unseen(&row.name));
+    }
     let shows = Shows {
-        was: None,
         asks: Some("resume"),
+        ..Shows::default()
     };
     cards::add(writing, at, &row.id, (&definition, row.revision), &shows)
 }

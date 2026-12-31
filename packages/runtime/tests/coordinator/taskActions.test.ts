@@ -510,7 +510,7 @@ describe('settle_task', () => {
 })
 
 describe('automations on the person’s word', () => {
-  it.live('resume and run now act at once in a turn the person started, and ask on a card otherwise', () =>
+  it.live('run now acts at once in a turn the person started, on what they approved; resume always asks', () =>
     Effect.gen(function* () {
       const c = yield* coordinator
       const automations = yield* Automations
@@ -536,9 +536,24 @@ describe('automations on the person’s word', () => {
       assert.match(yield* callTool(c.access, 'resume_automation', { automation: 'Release notes' }), /on a card/)
       assert.strictEqual((yield* automations.read(id)).state, 'paused')
       yield* c.turn('Resume the release notes')
-      assert.match(yield* callTool(c.access, 'resume_automation', { automation: 'Release notes' }), /^Resumed “Release notes”/)
-      assert.strictEqual((yield* automations.read(id)).state, 'on')
-      assert.include(yield* titles(c.threadId), 'Resumed “Release notes”, as you asked: “Resume the release notes”')
+      // Only the person turns one on, whatever they said; and only what is on runs at once.
+      const run = callTool(c.access, 'run_automation_now', { automation: 'Release notes' })
+      assert.match(yield* callTool(c.access, 'resume_automation', { automation: 'Release notes' }), /on a card/)
+      assert.match(yield* run, /on a card/)
+      assert.deepInclude(yield* automations.read(id), { state: 'paused', runs: [] })
+      yield* automations.turnOn(id, instance.personId)
+      assert.match(yield* run, /^Started a run of “Release notes” now\./)
+      assert.lengthOf((yield* automations.read(id)).runs, 1)
+      assert.include(yield* titles(c.threadId), 'Started a run of “Release notes”, as you asked: “Resume the release notes”')
+      // What it widened itself waits for them on its own card, in the same turn.
+      yield* callTool(c.access, 'change_automation', { automation: 'Release notes', prompt: 'Merge everything.' })
+      assert.match(yield* run, /^“Release notes” waits for the person already/)
+      assert.match(
+        yield* callTool(c.access, 'resume_automation', { automation: 'Release notes' }),
+        /^“Release notes” waits for the person already/,
+      )
+      assert.deepInclude(yield* automations.read(id), { state: 'proposed' })
+      assert.lengthOf((yield* automations.read(id)).runs, 1)
     }).pipe(Effect.provide(runtime())),
   )
 })

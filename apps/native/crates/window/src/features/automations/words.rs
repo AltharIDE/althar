@@ -500,6 +500,32 @@ pub fn limit_words(definition: &HeardAutomationDefinition) -> Vec<(String, Strin
     limits
 }
 
+/// Its limits where the coordinator changed it, each with what it was where that moved: one its work or its start didn't
+/// have then is what it would have been with neither set.
+pub fn changed_limit_words(
+    definition: &HeardAutomationDefinition,
+    was: &HeardAutomationDefinition,
+) -> Vec<(String, String, Option<String>)> {
+    let mut then = was.clone();
+    then.schedule = definition.schedule.clone();
+    let is_review = |work: &AutomationWork| matches!(work, AutomationWork::Review(_));
+    if is_review(&was.work) != is_review(&definition.work) {
+        then.work = match &definition.work {
+            AutomationWork::Review(_) => review_work(ReviewOptions::default()),
+            work => work.clone(),
+        };
+    }
+    let then = limit_words(&then);
+    let limits = limit_words(definition).into_iter();
+    limits
+        .map(|(name, said)| {
+            let was = then.iter().find(|(named, _)| *named == name);
+            let was = was.map(|(_, was)| was.clone());
+            (name, said.clone(), was.filter(|was| *was != said))
+        })
+        .collect()
+}
+
 /* ---- to start from ---- */
 
 /// One the tab offers while there are none: a new automation, filled in, for the person to change or keep.

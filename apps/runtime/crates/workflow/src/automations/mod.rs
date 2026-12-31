@@ -3,6 +3,7 @@
 //! deleted, with its cards in the coordinator's thread. One an agent makes, or changes to reach further, waits for the person
 //! to turn it on. Nothing here starts a run yet.
 
+mod approval;
 mod cards;
 mod definition;
 mod making;
@@ -14,6 +15,7 @@ use althar_record::{Fact, Set, Writing};
 use althar_rt_read::automations::Automation;
 use althar_rt_store::{ActError, ReadError};
 
+pub use approval::is_approved;
 pub use definition::Definition;
 pub use making::{Changed, Seen, change, change_for, make, propose, undo};
 pub use standing::{
@@ -33,6 +35,13 @@ fn refused(words: impl Into<String>) -> ActError {
         by: "AutomationRefused",
         words: words.into(),
     })
+}
+
+/// Said where the person hasn't said yes to what one is now, and a card that shows only its name and when it runs would ask.
+fn unseen(name: &str) -> ActError {
+    refused(format!(
+        "“{name}” waits for the person already: only they turn on what they haven't seen."
+    ))
 }
 
 /// One that isn't deleted, of a project that is still there.

@@ -15,6 +15,8 @@ mod pressing;
 mod reading;
 mod rows;
 mod sections;
+#[cfg(test)]
+mod tests;
 mod values;
 mod widens;
 mod words;
@@ -115,6 +117,9 @@ struct Planned {
     section: &'static Section,
     project_id: String,
     change: Json,
+    /// What its settings held as they were looked at, which must hold still as it is made: a change goes back, or is said yes
+    /// to, only from there.
+    stood: Option<Json>,
     ready: Ready,
     steps: Vec<SettingStep>,
 }
@@ -138,6 +143,7 @@ impl Planned {
             section,
             project_id,
             change,
+            stood,
             mut ready,
             steps,
         } = self;
@@ -147,6 +153,9 @@ impl Planned {
             })
         };
         let before = read(&ready)?;
+        if stood.is_some_and(|stood| !all_hold(section, &before, &stood)) {
+            return Err(Unmade::Moot);
+        }
         let making = Making {
             instance,
             actor_id,
@@ -338,12 +347,9 @@ impl Settings {
         if let Some(row) = &undoing
             && !all_hold(section, &now, &row.after)
         {
-            self.know_accounts(&mut ready, [&now, &row.after]).await?;
-            return Err(refused(format!(
-                "{} changed again since ({}), so that change isn't undone: read_settings shows how it is now.",
-                section.title,
-                said(&since(section, &row.after, &now, &ready))
-            )));
+            return Err(self
+                .changed_since(section, &row.after, (&now, ready))
+                .await?);
         }
         change.retain(|(key, value)| {
             let map = section.field(key).map(|field| field.map);
@@ -358,8 +364,9 @@ impl Settings {
             change = making::skills_moved(&change, &mut ready)?;
         }
         self.know_accounts(&mut ready, [&now, &change]).await?;
+        let left = undoing.as_ref().map(|row| row.after.clone());
         let planned = self
-            .plan(section, &project_id, change, ready, false)
+            .plan(section, &project_id, (left.clone(), change), ready, false)
             .await?;
         let instance = &self.0.parts.instance;
         let actor_id = match by.is_lead {
@@ -414,7 +421,13 @@ impl Settings {
                 ))
             }
             Err(Unmade::Failed(error)) => Err(error),
-            Err(Unmade::Nothing | Unmade::Moot) => Ok(already()),
+            // It changed between the look and the write.
+            Err(Unmade::Moot) => {
+                let left = left.unwrap_or(Json::Null);
+                let (ready, now) = self.look(section, &project_id).await?;
+                Err(self.changed_since(section, &left, (&now, ready)).await?)
+            }
+            Err(Unmade::Nothing) => Ok(already()),
             Err(Unmade::Waits(waits, decided)) => {
                 let waits: Vec<_> = waits.into_iter().map(|one| one.words).collect();
                 let why = asked.why.map(|why| js::trim(&why).to_owned());
@@ -438,6 +451,30 @@ impl Settings {
         }
     }
 
+    /// Why a change isn't undone where its settings aren't as it left them: what changed since.
+    async fn changed_since(
+        &self,
+        section: &'static Section,
+        left: &Json,
+        (now, mut ready): (&Json, Ready),
+    ) -> Result<ActError, ActError> {
+        self.know_accounts(&mut ready, [now, left]).await?;
+        let since = since(section, left, now, &ready);
+        Ok(refused(if since.is_empty() {
+            // And back again.
+            format!(
+                "{} changed just now, so that change isn't undone: undo it again.",
+                section.title
+            )
+        } else {
+            format!(
+                "{} changed again since ({}), so that change isn't undone: read_settings shows how it is now.",
+                section.title,
+                said(&since)
+            )
+        }))
+    }
+
     /// The change an agent asks to undo: one of its project or of Althar's own, made and not undone.
     async fn to_undo(&self, project_id: &str, id: String) -> Result<Kept, ActError> {
         let (project_id, named) = (project_id.to_owned(), id.clone());
@@ -456,12 +493,13 @@ impl Settings {
         Ok(row)
     }
 
-    /// Asks git what a change to a section needs of it, before the transaction that makes it.
+    /// Asks git what a change to a section needs of it, before the transaction that makes it: where it goes only from what its
+    /// settings `stood` as, with that, which must hold there still.
     async fn plan(
         &self,
         section: &'static Section,
         project_id: &str,
-        change: Json,
+        (stood, change): (Option<Json>, Json),
         ready: Ready,
         back: bool,
     ) -> Result<Planned, ActError> {
@@ -471,6 +509,7 @@ impl Settings {
             section,
             project_id: project_id.to_owned(),
             change,
+            stood,
             ready,
             steps,
         })

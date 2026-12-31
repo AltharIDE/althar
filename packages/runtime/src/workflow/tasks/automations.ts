@@ -7,6 +7,7 @@ import {
   type AutomationView,
   type AutomationWork,
   type EventSchedule,
+  type HeardAutomationDefinition,
   isTimed,
   scheduleInLine,
   subjectOf,
@@ -43,6 +44,7 @@ import { Tasks } from './tasks'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
 import type { Issues } from '../../connections/issues/issues'
+import { approvedOf } from './automationApproval'
 import { type Sighted, type Sighting, sight } from './automationEvents'
 import { ofChange, passing as passingOf, PatternTooSlow } from './automationFilters'
 
@@ -253,9 +255,31 @@ export const widens = (before: AutomationDefinition, after: AutomationDefinition
   return now > was || JSON.stringify(rest) !== JSON.stringify(next)
 }
 
-/** Whether a change has it listen for something else: another event, or the same narrowed another way. */
-const listensAnew = (before: AutomationDefinition | undefined, after: AutomationDefinition) =>
-  !isTimed(after.schedule) && !isDeepStrictEqual(before?.schedule, after.schedule)
+/** A definition no automation has, by number. */
+const NEVER = 0
+
+/** Whether it runs at another time, or listens for something else, than before: what came before that doesn't run it. */
+const startsAnew = (before: AutomationDefinition | undefined, after: AutomationDefinition) =>
+  !isDeepStrictEqual(before?.schedule, after.schedule)
+
+/** What each part of a definition is, in a sentence that says it changed. */
+const PARTS = {
+  name: 'its name',
+  prompt: 'what each run is asked',
+  schedule: 'when it runs',
+  zone: 'its time zone',
+  lead: 'its lead',
+  work: 'what each run ends in',
+  allowEverything: 'what it may do without asking',
+  minutes: 'how long a run may work',
+  late: 'what a missed time does',
+} as const satisfies Record<keyof AutomationDefinition, string>
+
+/** What differs between two definitions, each part in words. */
+const differing = (one: HeardAutomationDefinition, other: HeardAutomationDefinition) =>
+  (Object.keys(PARTS) as ReadonlyArray<keyof typeof PARTS>)
+    .filter((part) => !isDeepStrictEqual(one[part], other[part]))
+    .map((part) => PARTS[part])
 
 /** Where a run's outcome leaves its slot, of the occurrences that slot has: made something where any did, failed only where all did. */
 const slotOutcome = (states: ReadonlyArray<AutomationRun['state']>): 'made' | 'nothing' | 'failed' | null => {
@@ -291,10 +315,12 @@ export class Automations extends Context.Service<
     /**
      * The coordinator changes an automation, its card saying what it was: a
      * change that reaches further needs the person to turn it on again.
-     * Whether it does.
+     * Whether it does. `seen`, the definition the coordinator read, by number:
+     * one changed since is left as it is.
      */
     changeFor(input: {
       readonly automationId: string
+      readonly seen?: number | undefined
       readonly threadId: string
       readonly definition: AutomationDefinition
       readonly actorId: ActorId
@@ -310,11 +336,17 @@ export class Automations extends Context.Service<
     runNow(automationId: string, actorId: ActorId, itemId?: string, seen?: number): Effect.Effect<void, unknown>
     /** Deletes an automation: nothing of it starts again; the tasks its runs made stay. */
     remove(automationId: string, actorId: ActorId): Effect.Effect<void, unknown>
-    /** Puts back what the coordinator changed an automation from, as its card shows it. */
+    /** Whether the person said yes to what an automation is now (`approvedOf`), wherever it stands. */
+    approved(automationId: string): Effect.Effect<boolean, unknown>
+    /**
+     * Puts back what the coordinator changed an automation from, as its card shows it, only from what that change made of it:
+     * one changed again since is refused, saying what changed. It leaves on nothing the person hasn't said yes to, and turns
+     * on nothing paused since.
+     */
     undo(itemId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /** Whether an automation's reviews post themselves once drafted. */
     setPostsReviews(automationId: string, on: boolean, actorId: ActorId): Effect.Effect<void, unknown>
-    /** The coordinator asks the person to resume an automation, or run it now: a small card in its thread. */
+    /** The coordinator asks the person to resume an automation, or run it now, as they approved it: a small card in its thread. */
     ask(input: { readonly automationId: string; readonly threadId: string; readonly what: 'resume' | 'run' }): Effect.Effect<void, unknown>
     /** Whether every automation is paused. */
     readonly allPaused: Effect.Effect<boolean, unknown>
@@ -390,6 +422,15 @@ export class Automations extends Context.Service<
           onSome: Effect.succeed,
         })
 
+      /** One of its definitions, by number; none where it can't be read. */
+      const definitionAt = (automationId: string, number: number) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [kept] = yield* sql<Pick<Row, 'name' | 'prompt' | 'parts'>>`
+            SELECT name, prompt, parts FROM automation_definitions WHERE automation_id = ${automationId} AND number = ${number}`
+          return kept === undefined ? undefined : Option.getOrUndefined(definitionOf(kept))
+        })
+
       const allPaused = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [row] = yield* sql<{ value: string }>`SELECT value FROM settings WHERE key = ${ALL_PAUSED}`
@@ -426,8 +467,10 @@ export class Automations extends Context.Service<
             if (content === undefined) continue
             yield* updateItem(item.projectId, item.id, 'automation', {
               ...content,
-              // A card showing what the coordinator changed keeps it; any other shows the automation as it is now.
-              ...(content.was === null && definition !== null ? { definition, revision: row.definition } : {}),
+              // A card showing what the coordinator changed keeps it, and one that asks what it asked about, saying where that
+              // changed; any other shows the automation as it is now.
+              ...(content.was === null && content.ask === null && definition !== null ? { definition, revision: row.definition } : {}),
+              ...(content.ask !== null && !content.ask.done && content.revision !== row.definition ? { changed: true } : {}),
               state: row.state,
               nextAt: definition === null ? null : nextAtOf(row, definition, paused),
             })
@@ -443,12 +486,14 @@ export class Automations extends Context.Service<
         readonly revision: number
         readonly was?: AutomationDefinition
         readonly wasState?: Row['state']
+        readonly approved?: AutomationDefinition | undefined
         readonly ask?: 'resume' | 'run'
       }) =>
         addItem({ projectId: input.projectId, threadId: input.threadId }, 'automation', {
           automationId: input.automationId,
           definition: input.definition,
           was: input.was ?? null,
+          ...(input.approved === undefined ? {} : { approved: input.approved }),
           ask: input.ask === undefined ? null : { what: input.ask, done: false },
           state: 'proposed',
           nextAt: null,
@@ -593,17 +638,37 @@ export class Automations extends Context.Service<
       /** Whether an automation is still on the definition the person saw: a change since, the coordinator's, refuses their press. */
       const asSeen = (row: Row, seen: number | undefined) => seen === undefined || row.definition === seen
 
+      /**
+       * What the person saw as they pressed: what their window said, and, on a card that asks, which says only its name and
+       * when it runs, the definition it asked about, one they said yes to before. A card of an earlier Althar may ask about
+       * one they never did, and then nothing they saw will do.
+       */
+      const askShows = (itemId: string | undefined, seen: number | undefined) =>
+        Effect.gen(function* () {
+          if (itemId === undefined) return { seen, asks: false }
+          const sql = yield* SqlClient.SqlClient
+          const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
+          const card = item === undefined ? undefined : contentOf('automation', item.content)
+          if (card === undefined || card.ask === null) return { seen, asks: false }
+          const theirs = (yield* approvedOf(card.automationId)).includes(card.revision ?? NEVER)
+          return { seen: theirs ? card.revision : NEVER, asks: true }
+        })
+
       const turnOn = (automationId: string, actorId: ActorId, itemId?: string, seen?: number) =>
         Effect.gen(function* () {
+          const shown = yield* askShows(itemId, seen)
           const moved = yield* stand(
             automationId,
-            (row) => row.state !== 'on' && asSeen(row, seen),
+            (row) => row.state !== 'on' && asSeen(row, shown.seen) && (!shown.asks || row.state === 'paused'),
             { state: 'on', since: yield* timestamp, pausedBy: null, pauseReason: null },
             'automation.turned_on',
             actorId,
           )
-          if (!moved && !asSeen(yield* load(automationId), seen))
-            return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
+          if (!moved) {
+            const row = yield* load(automationId)
+            if (row.state !== 'on' || !asSeen(row, shown.seen))
+              return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
+          }
           yield* answered(itemId)
         })
 
@@ -1337,7 +1402,8 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const row = yield* load(automationId)
           // Run as the person saw it: the definition it runs is the one read here, which they saw, or none runs.
-          if (!asSeen(row, seen)) return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
+          if (!asSeen(row, (yield* askShows(itemId, seen)).seen))
+            return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
           const definition = yield* definitionIn(row)
           yield* fire(row, definition, 'now', null, nowOf())
           yield* answered(itemId)
@@ -1876,24 +1942,22 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const row = yield* load(automationId)
-              // What is so already is so before it: only what comes after runs it.
-              const listens = listensAnew(Option.getOrUndefined(definitionOf(row)), definition)
-              yield* define(
-                row,
-                definition,
-                actorId,
-                'automation.changed',
-                row.state === 'on' && listens ? { since: yield* timestamp } : {},
-              )
+              // Its last time was before it, and what is so already is so before it: only what comes after runs it.
+              const anew = startsAnew(Option.getOrUndefined(definitionOf(row)), definition)
+              yield* define(row, definition, actorId, 'automation.changed', row.state === 'on' && anew ? { since: yield* timestamp } : {})
             }),
           ),
         changeFor: (input) =>
           provide(
             Effect.gen(function* () {
               const row = yield* load(input.automationId)
+              // It is of what the coordinator read: whatever the person changed as it did stays theirs.
+              if (!asSeen(row, input.seen))
+                return yield* refused(`“${row.name}” changed as you asked, so nothing of it was changed. Call it again.`)
               const was = yield* definitionIn(row)
               // What reaches further needs the person to turn it on again; a shorter time doesn't.
               const again = row.state !== 'proposed' && widens(was, input.definition)
+              const approved = (yield* approvedOf(row.id)).at(-1)
               yield* define(
                 row,
                 input.definition,
@@ -1910,6 +1974,7 @@ export class Automations extends Context.Service<
                 revision: row.definition + 1,
                 was,
                 wasState: row.state,
+                approved: approved === undefined || approved === row.definition ? undefined : yield* definitionAt(row.id, approved),
               })
               yield* refreshCards(row.id)
               return { again }
@@ -1928,28 +1993,44 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
-              const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
+              const [item] = yield* sql<{ projectId: ProjectId; content: string }>`
+                SELECT project_id, content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
               if (item === undefined) return yield* new NotFound({ kind: 'thread item', id: itemId })
               const card = contentOf('automation', item.content)
               if (card === undefined || card.was === null) return
               const row = yield* load(card.automationId)
-              // Back to what it was, and where it stood: the person had turned that one on.
-              const stood = card.wasState === 'on' || card.wasState === 'paused' ? card.wasState : row.state
-              // On all along, it starts over where it listens for something else, as a change of the person's does.
-              const listens = row.state === 'on' && listensAnew(Option.getOrUndefined(definitionOf(row)), card.was)
+              const now = Option.getOrUndefined(definitionOf(row))
+              // From before a card said which definition it made: the one it shows, where that is what it still is.
+              const made = card.revision ?? (isDeepStrictEqual(now, card.definition) ? row.definition : NEVER)
+              if (row.definition !== made) {
+                const since = now === undefined ? [] : differing(card.definition, now)
+                const what = since.length === 0 ? '' : `: ${new Intl.ListFormat('en-GB').format(since)}`
+                return yield* refused(
+                  `“${row.name}” changed again since this${what}. Undoing it would lose that, so nothing was undone. Change it in Automations.`,
+                )
+              }
+              // Back to what it was. Off meanwhile, as it waited, it stands where it stood; on or paused since, it stays so; and
+              // where the person never said yes to what it was, it waits for them, wherever it stands.
+              const theirs = (card.wasState === 'on' || card.wasState === 'paused') && (yield* approvedOf(row.id)).includes(made - 1)
+              const stands = !theirs ? 'proposed' : row.state === 'proposed' ? card.wasState : row.state
               yield* define(
                 row,
                 card.was,
                 actorId,
                 'automation.changed',
-                stood === row.state
-                  ? listens
+                stands === row.state
+                  ? row.state === 'on' && startsAnew(now, card.was)
                     ? { since: yield* timestamp }
                     : {}
-                  : stood === 'on'
+                  : stands === 'on'
                     ? { state: 'on', since: yield* timestamp, pausedBy: null, pauseReason: null }
-                    : { state: 'paused', pausedBy: 'person', pauseReason: null },
+                    : stands === 'paused'
+                      ? { state: 'paused', pausedBy: 'person', pauseReason: null }
+                      : { state: 'proposed', since: null, pausedBy: null, pauseReason: null },
               )
+              // Undone, the card shows no change any more: the automation as it is, with nothing left to undo.
+              yield* updateItem(item.projectId, itemId, 'automation', { ...card, was: null })
+              yield* refreshCards(row.id)
             }),
           ),
         setPostsReviews: (automationId, on, actorId) =>
@@ -1964,11 +2045,21 @@ export class Automations extends Context.Service<
               ),
             ),
           ),
+        approved: (automationId) =>
+          provide(
+            Effect.gen(function* () {
+              const row = yield* load(automationId)
+              return (yield* approvedOf(row.id)).at(-1) === row.definition
+            }),
+          ),
         ask: (input) =>
           provide(
             Effect.gen(function* () {
               const row = yield* load(input.automationId)
               const definition = yield* definitionIn(row)
+              // The card says only its name and when it runs: what they haven't said yes to waits on a card that shows it whole.
+              if ((yield* approvedOf(row.id)).at(-1) !== row.definition)
+                return yield* refused(`“${row.name}” waits for the person already: only they turn on what they haven't seen.`)
               yield* cardIn({
                 projectId: row.projectId,
                 threadId: input.threadId,

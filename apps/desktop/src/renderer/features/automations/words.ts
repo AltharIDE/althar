@@ -520,6 +520,23 @@ export const limitWords = (definition: HeardAutomationDefinition): ReadonlyArray
   ...(endsInPullRequest(definition.work) ? [[text.pullRequests, text.pullRequestsWords] as const] : []),
 ]
 
+/**
+ * Its limits where the coordinator changed it, each with what it was where that moved: one its work or its start didn't have
+ * then is what it would have been with neither set.
+ */
+export const changedLimitWords = (
+  definition: HeardAutomationDefinition,
+  was: HeardAutomationDefinition,
+): ReadonlyArray<readonly [string, string, string?]> => {
+  const work =
+    was.work.kind === definition.work.kind ? was.work : definition.work.kind === 'review' ? { kind: 'review' as const } : definition.work
+  const before = new Map(limitWords({ ...was, schedule: definition.schedule, work }))
+  return limitWords(definition).map(([name, said]) => {
+    const then = before.get(name)
+    return then === undefined || then === said ? [name, said] : [name, said, then]
+  })
+}
+
 /* ---- to start from ------------------------------------------------------------------------ */
 
 /** One the tab offers while there are none: a new automation, filled in, for the person to change or keep. */
