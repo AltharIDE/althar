@@ -113,8 +113,11 @@ says whether the computer is online; the harness sets it, and what the computer 
    With `wait_for` the lead's step waits on a pull request, a commit's checks or a time with no agent at work (`runs/outside/`): looked at every
    half minute, later each time where its host can't be read, and carried on as it is over, or the person asked where it can't be.
    Only the person takes it back: by words of their own (`wordsRead`), or by stopping its turn, its session or its task. A turn that a client of the
-   API's words began, or that Althar or the agent ended, leaves it as it is, and so does a session let go at rest. Its deadline is said to have
-   passed only once what it waits for was looked at and hadn't come.
+   API's words began, or that Althar or the agent ended, leaves it as it is, and so does a session let go at rest, or one Althar stopped as it
+   stalled: a session's end says who stopped it (`stoppedBy`). Its deadline is said to have passed only once what it waits for was looked at
+   and hadn't come. Where that can't be read, it is looked at for an hour more, from the first look past the deadline (a computer that just woke
+   has no network yet), and then the person is asked, told so. The pull request of work cut short opens on the person's word alone
+   (`Asks::Person`): `open_task_pull_request`, once it is here, asks for it as `Asks::Itself` in a turn their message didn't start.
 5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
    `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout` and `StopTask`

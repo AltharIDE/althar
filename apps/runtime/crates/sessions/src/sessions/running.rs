@@ -84,7 +84,15 @@ impl StopRequest {
     pub fn said(&self) -> Json {
         match self {
             Self::Completed(reason) => {
-                fields! { "state" => "completed", "reason" => reason.as_str() }
+                let by = match reason {
+                    StopReason::Stopped(by) => *by,
+                    _ => None,
+                };
+                fields! {
+                    "state" => "completed",
+                    "reason" => reason.as_str(),
+                    "stoppedBy" if by.map(|by| by.as_str()),
+                }
             }
             Self::Lost => fields! { "state" => "lost" },
             Self::Superseded(by) => fields! { "state" => "superseded", "by" => by.clone() },

@@ -168,8 +168,8 @@ fn refused(why: OpenRefusal) -> Failed {
 pub(super) enum Asks {
     /// The person, by their own press: from work that stopped short too.
     Person,
-    /// A round of work that ended, by itself: only as it ended, and nothing began since.
-    Round,
+    /// A round of work that ended, or a tool nobody asked, by itself: only as its work ended, and nothing began since.
+    Itself,
 }
 
 impl Changes {
@@ -212,7 +212,7 @@ impl Listening {
         // so does a run whose lead's turn was cut short, as the person interrupting it leaves it, with no agent at work on it.
         let last = task.last.filter(|last| match last.state.as_str() {
             "succeeded" => true,
-            _ if asks == Asks::Round => false,
+            _ if asks == Asks::Itself => false,
             "suspended" | "failed" | "cancelled" => true,
             "running" => !at_work,
             _ => false,
