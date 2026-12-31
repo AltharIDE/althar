@@ -1250,6 +1250,39 @@ describe('automations', () => {
     }).pipe(Effect.provide(clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))))
   })
 
+  it.live('count none of the time the computer slept as minutes a run worked', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    const going: AutomationDefinition = { ...NOTES, prompt: 'Write release notes.', minutes: 5 }
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const instance = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const automationId = yield* automations.make({ projectId, definition: going, on: true, actorId: instance.personId })
+      clock.set('2026-10-21T08:00:05Z')
+      const [running] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'running')
+      const turns = sql<{ deliveredAt: string | null }>`
+        SELECT t.delivered_at FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id WHERE h.task_id = ${running?.taskId ?? ''}`
+      yield* until(turns, (rows) => typeof rows[0]?.deliveredAt === 'string')
+      // Three hours go by asleep, its turn under way: another whose time came meanwhile runs, and the look has been past both.
+      const after = yield* automations.make({
+        projectId,
+        definition: { ...NOTES, schedule: { every: 'week', days: [1, 2, 3, 4, 5], at: '12:00' } },
+        on: true,
+        actorId: instance.personId,
+      })
+      clock.set('2026-10-21T11:00:05Z')
+      yield* until(occurrencesOf(after), (rows) => rows[0]?.state === 'made')
+      assert.strictEqual((yield* occurrencesOf(automationId))[0]?.state, 'running')
+      // Its turn, as if it had been given ten minutes sooner.
+      yield* sql`
+        UPDATE turn_deliveries SET delivered_at = strftime('%Y-%m-%dT%H:%M:%fZ', delivered_at, '-10 minutes')
+        WHERE thread_id IN (SELECT id FROM threads WHERE task_id = ${running?.taskId ?? ''})`
+      const [stopped] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'failed')
+      assert.strictEqual(stopped?.reason, 'Stopped after 5 minutes of work.')
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
   it.live('start a run Althar stopped before its task was made, once it is back, and fail one whose automation is off by then', () => {
     const clock = clockAt('2026-10-21T10:00:00Z')
     const database = join(mkdtempSync(join(tmpdir(), 'althar-automations-')), 'althar.sqlite')

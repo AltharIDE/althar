@@ -16,6 +16,7 @@ use super::hearing::Heard;
 use super::limits::Placed;
 use super::occurrences::{self, Cause, Went};
 use super::starting::LATE;
+use super::watching::Slept;
 
 /// How long at most between two looks.
 const TICK: i64 = 30_000;
@@ -30,6 +31,7 @@ const SOONEST: i64 = 1_000;
 struct Looked {
     at: i64,
     settled: i64,
+    slept: Slept,
     heard: Heard,
 }
 
@@ -65,6 +67,7 @@ pub(super) fn begin(inner: Arc<Inner>, scope: &Scope) {
         let mut looked = Looked {
             at: inner.now(),
             settled: inner.now() + SETTLE,
+            slept: Slept::default(),
             heard: Heard::new(),
         };
         looping.round(Box::pin(inner.recover())).await;
@@ -72,7 +75,7 @@ pub(super) fn begin(inner: Arc<Inner>, scope: &Scope) {
             let mut next = 0;
             let round = looping.round(Box::pin(async {
                 next = inner.look(&mut looked).await;
-                inner.watch().await;
+                inner.watch(&looked.slept).await;
             }));
             round.await;
             let wait = (next - inner.now()).clamp(SOONEST, TICK);
@@ -92,6 +95,7 @@ impl Inner {
         // Asleep, the clock didn't look: what came meanwhile waits for the computer to settle.
         if at - looked.at > 3 * TICK + 60_000 {
             looked.settled = at + SETTLE;
+            looked.slept.keep(looked.at, at);
         }
         looked.at = at;
         let device = self.instance.device_id.clone();

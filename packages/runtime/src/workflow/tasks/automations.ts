@@ -106,6 +106,9 @@ const LATE = Duration.minutes(5)
 /** How often one that runs as pull requests come in looks for new ones. */
 const LISTEN = Duration.minutes(5)
 
+/** A task's turns as a look reads them: when each was given, and when it ended. */
+const Turns = Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])))
+
 /** What a run says where it reviews on an event that isn't a pull request's. */
 const ONLY_PULL_REQUESTS =
   'A review can follow a time, or something that happens to a pull request; not this. Have it end in a task, or run it on a pull request.'
@@ -1675,6 +1678,11 @@ export class Automations extends Context.Service<
       /** When the clock last looked, to tell a computer that slept; and until when a run that came while it did waits. */
       let lookedAt = nowOf()
       let settledAt = nowOf() + settle
+      /** When the computer slept, as far as this launch saw. */
+      const slept: Array<{ readonly from: number; readonly to: number }> = []
+      /** How long the computer was awake between two times: no agent works while it sleeps, and nobody answers one. */
+      const awake = (from: number, to: number) =>
+        slept.reduce((left, one) => left - Math.max(0, Math.min(to, one.to) - Math.max(from, one.from)), to - from)
 
       /**
        * Looks at every automation on, on this computer: a slot that came starts,
@@ -1685,7 +1693,10 @@ export class Automations extends Context.Service<
         const sql = yield* SqlClient.SqlClient
         const at = nowOf()
         // Asleep, the clock didn't look: what came meanwhile waits for the computer to settle.
-        if (at - lookedAt > 3 * tick + 60_000) settledAt = at + settle
+        if (at - lookedAt > 3 * tick + 60_000) {
+          settledAt = at + settle
+          slept.push({ from: lookedAt, to: at })
+        }
         lookedAt = at
         const zone = zoneOf()
         const rows = yield* sql<Row>`
@@ -1737,8 +1748,7 @@ export class Automations extends Context.Service<
        */
       const watch = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        // Turns are stamped by the runtime's own clock, so how long a run worked is read by it too.
-        const at = yield* timestamp
+        const at = nowOf()
         const running = yield* sql<{
           id: string
           automationId: string
@@ -1749,11 +1759,11 @@ export class Automations extends Context.Service<
           reviewing: number
           leadState: string | null
           turnState: string | null
-          turnEnded: number | null
+          turnEnded: string | null
           queued: number
           inReview: number
           publishing: number
-          worked: number | null
+          turns: string
           parts: string
           name: string
           prompt: string
@@ -1766,7 +1776,7 @@ export class Automations extends Context.Service<
               WHERE h.task_id = k.id AND h.kind = 'task' ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1) AS lead_state,
             (SELECT t.state FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id
               WHERE h.task_id = k.id AND h.kind = 'task' ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1) AS turn_state,
-            (SELECT (julianday(${at}) - julianday(t.ended_at)) * 86400000 FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id
+            (SELECT t.ended_at FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id
               WHERE h.task_id = k.id AND h.kind = 'task' ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1) AS turn_ended,
             (SELECT count(*) FROM user_inputs i JOIN threads h ON h.id = i.thread_id
               WHERE h.task_id = k.id AND h.kind = 'task' AND i.state = 'queued') AS queued,
@@ -1777,8 +1787,8 @@ export class Automations extends Context.Service<
             (SELECT count(*) FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions x ON x.id = n.execution_id
               JOIN runs r ON r.id = x.run_id
               WHERE r.task_id = k.id AND r.state = 'running' AND n.node_key = 'publish' AND a.state IN ('admitted', 'running')) AS publishing,
-            (SELECT sum((julianday(coalesce(t.ended_at, ${at})) - julianday(t.delivered_at)) * 86400000)
-              FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id WHERE h.task_id = k.id AND t.delivered_at IS NOT NULL) AS worked,
+            (SELECT json_group_array(json_array(t.delivered_at, t.ended_at))
+              FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id WHERE h.task_id = k.id AND t.delivered_at IS NOT NULL) AS turns,
             d.parts, d.name, d.prompt
           FROM automation_occurrences o JOIN tasks k ON k.id = o.task_id
           JOIN automation_definitions d ON d.automation_id = o.automation_id AND d.number = o.definition
@@ -1796,7 +1806,7 @@ export class Automations extends Context.Service<
               // A turn that failed may be taken over, as after a usage limit, and one the person stopped from the composer is
               // theirs to carry on: only one left so, with nothing waiting, for as long as the run may work ends it.
               const allowed = (Option.getOrUndefined(definitionOf(one))?.minutes ?? 45) * 60_000
-              const quiet = one.queued === 0 && (one.turnEnded ?? 0) > allowed
+              const quiet = one.queued === 0 && one.turnEnded !== null && awake(Date.parse(one.turnEnded), at) > allowed
               if (quiet && one.turnState === 'failed')
                 return yield* end(one.id, 'failed', 'Its lead’s last turn failed before it drafted a review.')
               if (quiet && one.turnState === 'interrupted') return yield* end(one.id, 'failed', REVIEW_STOPPED)
@@ -1828,7 +1838,9 @@ export class Automations extends Context.Service<
             }
             const definition = Option.getOrUndefined(definitionOf(one))
             const minutes = definition?.minutes ?? 45
-            if ((one.worked ?? 0) > minutes * 60_000) {
+            const turns = yield* Schema.decodeUnknownEffect(Turns)(one.turns)
+            const worked = turns.reduce((all, [from, to]) => all + awake(Date.parse(from), to === null ? at : Date.parse(to)), 0)
+            if (worked > minutes * 60_000) {
               // Its lead's work is done and its review is what runs on: the review is what stops, not the task. It goes on
               // without one and ends as it was to, its work published, not stopped with it kept from the person.
               if (one.inReview > 0) {
