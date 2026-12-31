@@ -207,8 +207,8 @@ export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
     name: 'a pull request merged now with what waited here: read once it merged',
     seed: 'opened',
     folders,
-    // How often its host is looked at as it merges is each runtime's own.
     compared: [...shipped, 'database › merge_reviews '],
+    looksInOwnTime: true,
     turns: { lead: [works], reviewer: [passes('It holds.')] },
     steps: [
       ...opened,
