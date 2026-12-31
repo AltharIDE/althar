@@ -52,6 +52,16 @@ pub async fn pointed_at(
     Ok(pointed)
 }
 
+/// An id of its own for an ask to work toward another branch: a random one, as `randomUUID` makes them.
+pub fn ask_id(writing: &Writing<'_>) -> Result<String, ActError> {
+    let id = "SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a'
+      || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))";
+    writing.read(|connection| {
+        let made = first(connection, id, [], |row| row.get(0))?;
+        made.ok_or_else(|| ReadError::unreadable("an id", "none was made").into())
+    })
+}
+
 /// Points the folders there. An ask still waiting to be moved to is a folder about to move: this word takes its place in the
 /// same order, as a later ask of its own, even where it names what the task works toward now, so the waiting one can never
 /// move it after. Any other is pointed at once.
@@ -61,17 +71,13 @@ pub fn set_toward(
     pointed: &[Pointed],
 ) -> Result<(), ActError> {
     for Pointed { folder, toward } in pointed {
-        let (waiting, ask): (bool, String) = writing.read(|connection| {
-            // A random id, as the rest of the asks have.
-            let asks = "SELECT toward_asked_id IS NOT NULL,
-              lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a'
-                || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
-              FROM folders WHERE id = ?1";
-            first(connection, asks, [&folder.id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        let waiting: bool = writing.read(|connection| {
+            let waits = "SELECT toward_asked_id IS NOT NULL FROM folders WHERE id = ?1";
+            first(connection, waits, [&folder.id], |row| row.get(0))?
                 .ok_or_else(|| ReadError::not_found("folder", &folder.id))
                 .map_err(ActError::from)
         })?;
-        let ask = waiting.then_some(ask);
+        let ask = waiting.then(|| ask_id(writing)).transpose()?;
         if ask.is_none() && *toward == folder.toward {
             continue;
         }

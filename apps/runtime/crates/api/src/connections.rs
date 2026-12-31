@@ -41,7 +41,7 @@ use crate::{Asked, lane};
 type Done<T> = Result<T, ConnectionError>;
 
 /// What the connectors say, as the contract has it, or the contract as they do: one word, or a shape both write alike.
-fn wired<T: DeserializeOwned>(said: impl Serialize) -> Done<T> {
+pub(crate) fn wired<T: DeserializeOwned>(said: impl Serialize) -> Done<T> {
     let read = serde_json::to_value(said).and_then(serde_json::from_value);
     read.map_err(|error| ReadError::unreadable("what a connection says", error).into())
 }

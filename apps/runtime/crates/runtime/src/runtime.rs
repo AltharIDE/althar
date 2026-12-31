@@ -18,6 +18,8 @@ use althar_protocol::pipe::Role;
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::errors::change_said;
 use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
+use althar_rt_coordinator::canvases::look::Draws;
+use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
@@ -26,6 +28,7 @@ use althar_rt_coordinator::settings::{self, Settings};
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
+use althar_rt_place::elsewhere::places::Places as ToolPlaces;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
@@ -53,6 +56,7 @@ use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::load::{self, MachineLoad, ThisComputer};
+use althar_rt_read::storage_sizes::{Places, StorageSizes};
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
 use althar_rt_sessions::sessions::Sessions;
@@ -71,6 +75,7 @@ use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
+use althar_rt_workflow::elsewhere::{self, Elsewhere};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
@@ -123,6 +128,14 @@ pub enum StartError {
     Sessions(ActError),
 }
 
+/// What only the app can do, which the runtime asks of it.
+pub struct App {
+    /// Its keychain.
+    pub sealer: Arc<dyn Sealer>,
+    /// Its window for screenshots.
+    pub draws: Arc<dyn Draws>,
+}
+
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
 pub struct Runtime {
     serving: Arc<Serving>,
@@ -150,7 +163,7 @@ impl Runtime {
     pub async fn start(
         environment: &Environment,
         ground: Ground,
-        sealer: Arc<dyn Sealer>,
+        asks: App,
         after_open: AfterOpen,
         background: &Background,
         scope: &Scope,
@@ -281,7 +294,7 @@ impl Runtime {
             reads: reads.clone(),
             launch: launch.clone(),
             after_open: after_open.clone(),
-            sealer,
+            sealer: asks.sealer,
         };
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
@@ -645,6 +658,20 @@ impl Runtime {
         });
         plans.settle_left().await;
         plans.begin(background, scope);
+        let computer = &agents.services.base.computer;
+        let elsewhere = Elsewhere::new(elsewhere::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            projects: projects.clone(),
+            plans: plans.clone(),
+            changes: changes.clone(),
+            limits: agents.services.limits.clone(),
+            spawner: agents.services.base.spawner.clone(),
+            system: computer.system,
+            places: ToolPlaces::of(computer.home.as_ref(), &computer.env, computer.system),
+            worktree_root: environment.worktrees.clone(),
+        });
         let automations = Automations::new(running::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -704,6 +731,20 @@ impl Runtime {
             cleanup: cleanup.clone(),
             automations: automations.clone(),
         });
+        let moving = sessions.clone();
+        let canvas_saves = CanvasSaves::new(saves::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            artifacts: queries.reading.config.artifacts.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            worktree_root: environment.worktrees.clone(),
+            host_moved: Arc::new(move |project_id| moving.host_moved(project_id)),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -721,6 +762,8 @@ impl Runtime {
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
+            saves: canvas_saves.clone(),
+            draws: asks.draws,
             says_change: tools::change_worded,
             background: background.clone(),
             scope: Arc::new(scope.child()),
@@ -751,6 +794,7 @@ impl Runtime {
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
         automations.begin(scope);
+        canvas_saves.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let verifier = attestations(environment, &web, background, scope);
@@ -767,6 +811,7 @@ impl Runtime {
             tasks,
             busy,
             plans,
+            elsewhere,
             automations,
             runs,
             moves,
@@ -775,6 +820,13 @@ impl Runtime {
             task_folders,
             setups,
             cleanup,
+            storage: environment.agents.logs.clone().map(|logs| {
+                StorageSizes::new(Places {
+                    profile: environment.profile.clone(),
+                    logs,
+                    worktrees: environment.worktrees.clone(),
+                })
+            }),
             chats,
             changes,
             drafts,
@@ -803,10 +855,12 @@ impl Runtime {
             sessions: sessions.clone(),
             coordinator,
             drafting,
+            canvas_saves,
             policies,
             agents: agents.services,
             connections,
             open_terminal: agents.open_terminal,
+            editors: agents.editors,
             live,
             presence,
             saying_presence: Default::default(),

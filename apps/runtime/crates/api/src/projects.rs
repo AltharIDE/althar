@@ -3,12 +3,12 @@
 
 use althar_rt_read::{automations, canvases, devices, project, search, tasks};
 use althar_wire::generated::{
-    AutomationSnapshot, AutomationsSnapshot, CanvasDetail, CanvasSummary, CanvasText, ClientPage,
-    FoundTasks, GetAutomationPayload, GetAutomationsPayload, GetCanvasPayload,
-    GetInstructionsPayload, GetPinsPayload, GetProjectNotesPayload, GetProjectPulsePayload,
-    GetProjectTrackerPayload, Instructions, ListCanvasesPayload, ListClientDevicesPayload,
-    ListTasksPayload, ProjectNote, ProjectPulse, ProjectTracker, ReadCanvasTextPayload,
-    SearchTasksPayload, TaskList,
+    ArtifactDrawing, AutomationSnapshot, AutomationsSnapshot, CanvasDetail, CanvasSummary,
+    CanvasText, ClientPage, FoundTasks, GetAutomationPayload, GetAutomationsPayload,
+    GetCanvasPayload, GetInstructionsPayload, GetPinsPayload, GetProjectNotesPayload,
+    GetProjectPulsePayload, GetProjectTrackerPayload, Instructions, ListArtifactsDrawingPayload,
+    ListCanvasesPayload, ListClientDevicesPayload, ListTasksPayload, ProjectNote, ProjectPulse,
+    ProjectTracker, ReadCanvasTextPayload, SearchTasksPayload, TaskList,
 };
 use althar_wire::server::Answered;
 
@@ -88,6 +88,21 @@ pub async fn list_canvases(asked: Asked<ListCanvasesPayload>) -> Answered<Vec<Ca
         let archived = payload.archived == Some(true);
         canvases::list(connection, &payload.project_id, archived)
     })
+    .await
+}
+
+/// `ListArtifactsDrawing`.
+pub async fn list_artifacts_drawing(
+    asked: Asked<ListArtifactsDrawingPayload>,
+) -> Answered<Vec<ArtifactDrawing>> {
+    let on_tasks = asked.0.sessions.on_tasks().into_iter();
+    let turning = on_tasks.filter(|(_, on)| on.in_turn());
+    let turning = turning.map(|(task, _)| task).collect();
+    read(
+        "ListArtifactsDrawing",
+        asked,
+        move |connection, _, payload| canvases::drawing(connection, &payload.project_id, &turning),
+    )
     .await
 }
 

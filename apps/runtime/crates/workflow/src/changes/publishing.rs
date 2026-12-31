@@ -22,6 +22,7 @@ use althar_record::Writing;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::code_hosts::push_failure::push_failure_of;
 use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
+use althar_rt_place::connections::git_target;
 use althar_rt_place::connections::{HostOf, PushCause, Resolved, State};
 use althar_rt_read::standing::{IN_TARGET, LEFT_OUT, after_last, is_held_below, shipping};
 use althar_rt_store::cards::off_scratch;
@@ -32,7 +33,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use super::holding::{Unheld, kept_open};
 use super::next_branch::{Onto, no_change};
 use super::opening::{Opened, Opening};
-use super::pushed::{Pull, branch_repository_of, git_target};
+use super::pushed::{Pull, branch_repository_of};
 use super::records::{Snapshot, same_path};
 use super::shipping::{Sending, head_of};
 use super::turns::Listening;
@@ -51,6 +52,8 @@ pub(super) struct Of<'a> {
     pub shipping: Option<Sending<'a>>,
     /// What a run's step sends.
     pub up_to: Option<UpTo<'a>>,
+    /// Only these of its folders, where they are said: those a change moved onto a fresh branch.
+    pub only: Option<&'a [String]>,
 }
 
 /// What a run's step sends, kept with its attempt (`plan_ending.rs`): each branch up to that commit, a folder that isn't among
@@ -360,6 +363,9 @@ impl Listening {
         let mut done: Vec<Published> = Vec::new();
         let mut unconnected = None;
         for row in repositories {
+            if of.only.is_some_and(|only| !only.contains(&row.folder_id)) {
+                continue;
+            }
             let next = after.iter().find(|one| one.folder_id == row.folder_id);
             if of.again && next.is_none() {
                 continue;
