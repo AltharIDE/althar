@@ -37,6 +37,10 @@ export interface ProcessRuntime {
   readonly under: Effect.Effect<void, Error>
   /** Tells it whether the computer is online, as the app does. */
   readonly online: (online: boolean) => Effect.Effect<void>
+  /** What it answers the app's main process itself, which no window asks (`AppAsk`). */
+  readonly app: (asked: AppAsk) => Effect.Effect<unknown, Error>
+  /** What it told the app of itself since this was last asked: usage data, and what came to be over. */
+  readonly told: Effect.Effect<ReadonlyArray<unknown>>
   /** Where its clock stands. */
   readonly now: () => string
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
@@ -57,6 +61,25 @@ export interface Starting {
 
 /** How long a runtime has to stop, of the computer's time. */
 const STOPS_WITHIN = '30 seconds'
+
+/** What the app's main process asks a runtime for itself: before it quits, for a report, or for what it keeps beside a task. */
+export type AppAsk =
+  | { readonly type: 'work' | 'names' | 'own-servers' | 'own-skills' }
+  | { readonly type: 'facts'; readonly threadId: string | null }
+  | { readonly type: 'settled-among'; readonly owners: ReadonlyArray<string> }
+
+/** Its answer. */
+interface AppAnswer {
+  readonly type: AppAsk['type']
+  readonly requestId: string
+  readonly value?: unknown
+  readonly error?: string
+}
+
+/** What it tells the app unasked. */
+type Told =
+  | { readonly type: 'usage'; readonly usage: unknown; readonly usageAt: number }
+  | { readonly type: 'settled'; readonly owners: ReadonlyArray<string> }
 
 /** The last of what the process wrote, for a failure to say. */
 const tail = () => {
@@ -130,8 +153,15 @@ export const processRuntime = ({
     const channels = channelsOver({ readable: pipe, writable: pipe })
     const ready = Deferred.makeUnsafe<void, Error>()
     const asks = new Map<string, Deferred.Deferred<string | null, Error>>()
+    const appAsks = new Map<string, Deferred.Deferred<unknown, Error>>()
+    let told: ReadonlyArray<Told> = []
     channels.control.listen((message) => {
-      const said = message as { readonly type: 'runtime-ready' | 'store-failed' | 'profile-in-use' } | Closed | TestAnswer
+      const said = message as
+        | { readonly type: 'runtime-ready' | 'store-failed' | 'profile-in-use' }
+        | Closed
+        | TestAnswer
+        | AppAnswer
+        | Told
       if (said.type === 'runtime-ready') Deferred.doneUnsafe(ready, Exit.void)
       else if (said.type === 'store-failed' || said.type === 'profile-in-use')
         Deferred.doneUnsafe(ready, Exit.fail(new Error(`${program.name} can't serve the profile: ${JSON.stringify(said)}`)))
@@ -140,6 +170,12 @@ export const processRuntime = ({
         const asked = asks.get(said.requestId)
         asks.delete(said.requestId)
         if (asked !== undefined) Deferred.doneUnsafe(asked, 'error' in said ? Exit.fail(new Error(said.error)) : Exit.succeed(said.value))
+      } else if (said.type === 'usage' || said.type === 'settled') told = [...told, said]
+      else if ('requestId' in said) {
+        const asked = appAsks.get(said.requestId)
+        appAsks.delete(said.requestId)
+        if (asked !== undefined)
+          Deferred.doneUnsafe(asked, said.error === undefined ? Exit.succeed(said.value) : Exit.fail(new Error(said.error)))
       }
     })
 
@@ -168,6 +204,15 @@ export const processRuntime = ({
         return orGone(Deferred.await(answered))
       })
 
+    const app: ProcessRuntime['app'] = (what) =>
+      Effect.suspend(() => {
+        const requestId = `app ${++asked}`
+        const answered = Deferred.makeUnsafe<unknown, Error>()
+        appAsks.set(requestId, answered)
+        channels.control.post({ ...what, requestId })
+        return orGone(Deferred.await(answered))
+      })
+
     yield* orGone(Deferred.await(ready))
     // The first screen drawn, as the app says once its window has it: what waits for that starts now, and settles.
     channels.control.post({ type: 'first-screen' })
@@ -188,6 +233,12 @@ export const processRuntime = ({
     return {
       connect,
       ask,
+      app,
+      told: Effect.sync(() => {
+        const all = told
+        told = []
+        return all
+      }),
       settled,
       under: settling(waiting),
       online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),

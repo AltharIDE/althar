@@ -126,4 +126,33 @@ export const resolving: ReadonlyArray<Scenario> = [
       ...looked,
     ],
   },
+  {
+    name: 'a pull request someone else pushed to, which its lead is told once to bring in, and again as they push once more',
+    seed: 'fresh',
+    folders,
+    compared,
+    turns: { lead: [ready, [{ say: 'I will.' }], [{ say: 'Again.' }]] },
+    steps: [
+      ...atRest,
+      { call: 'OpenChange', with: task },
+      ...[1, 2].flatMap((time): ReadonlyArray<Step> => [
+        {
+          byHand: [
+            { git: ['fetch', '-q', '$made.kestrel', 'althar/retry-checkout'], at: '$made.api' },
+            { git: ['switch', '-q', '--detach', 'FETCH_HEAD'], at: '$made.api' },
+            { write: '$made.api/theirs.txt', text: `${time}\n` },
+            { git: ['add', '-A'], at: '$made.api' },
+            { git: ['commit', '-q', '-m', `Theirs ${time}`], at: '$made.api' },
+            { git: ['push', '-q', '$made.kestrel', 'HEAD:althar/retry-checkout'], at: '$made.api' },
+          ],
+        },
+        { commitAt: '$made.api', keep: `theirs${time}` },
+        { host: [{ act: 'push', number: 1, head: `$theirs${time}` }] },
+        { call: 'RefreshTask', with: task },
+        goesBy,
+        { call: 'RefreshTask', with: task },
+        ...looked,
+      ]),
+    ],
+  },
 ]

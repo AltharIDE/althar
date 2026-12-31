@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
+import { hostname } from 'node:os'
 import { MessageChannel } from 'node:worker_threads'
 import type { Duplex } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
@@ -58,6 +59,8 @@ const opened = (database: string, worktreeRoot: string) =>
         worktreeRoot,
         appVersion: APP_VERSION,
         deviceName: 'Test Mac',
+        // The person's own, with its place for chats with no project, named as the Rust names the computer it runs on.
+        ownComputer: { name: hostname() },
         agents: fakeAgents({}),
         secrets: Secrets.memory(),
         connectors: fakeConnectors({}),

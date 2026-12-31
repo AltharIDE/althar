@@ -2596,15 +2596,6 @@ export class Runs extends Context.Service<
           if (Option.isSome(onIt) && Option.isNone(roomier) && !kept) yield* Effect.ignore(sessions.stop(threadId))
           const live = kept ? onIt : Option.none()
           const on = accountId ?? Option.getOrUndefined(Option.map(roomier, (moved) => moved.accountId))
-          const sessionId = Option.isSome(live)
-            ? live.value.sessionId
-            : yield* sessions.start({
-                threadId,
-                agentId: step.agentId,
-                ...(step.model === null ? {} : { model: step.model }),
-                ...(step.effort == null ? {} : { effort: step.effort }),
-                ...(on === undefined ? {} : { accountId: on }),
-              })
           // A reviewer carrying on has the brief it started with: the lead's evidence as it stands now, written out again, goes with the round.
           const shown =
             Option.isSome(live) && first !== undefined
@@ -2636,6 +2627,16 @@ export class Runs extends Context.Service<
               body: `A check of the fixes, not another review. The lead settled your findings:\n\n${settled ?? ''}\n\nYour copy now holds the settled work${reread === null ? '' : `; what the fixes changed is \`git diff ${reread.slice(0, 12)}\` in it`}. Read only the fixes, against your findings, and say whether each is settled: pass where they all are. Reopen only a finding a fix didn't settle, saying which and why, and don't raise again what the lead set aside unless you have new evidence. Don't review the rest of the change again.${shown === '' ? '' : `\n\nAs it stands now, in place of what you were told before:\n\n${shown}`}`,
               quiet: true,
             })
+          // One that starts is told what the round reads with its brief: told once it runs, its first turn could go without.
+          const sessionId = Option.isSome(live)
+            ? live.value.sessionId
+            : yield* sessions.start({
+                threadId,
+                agentId: step.agentId,
+                ...(step.model === null ? {} : { model: step.model }),
+                ...(step.effort == null ? {} : { effort: step.effort }),
+                ...(on === undefined ? {} : { accountId: on }),
+              })
           yield* begin(run, attemptId, sessionId, threadId)
           yield* sessions.wake(threadId)
           yield* touchCard(run.taskId)

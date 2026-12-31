@@ -7,6 +7,7 @@ import { finishing } from './finishing'
 import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
+import { app } from './app'
 import { attaching } from './attaching'
 import { computerChats } from './chats'
 import { commands } from './commands'
@@ -39,6 +40,9 @@ import { questions } from './questions'
 import { resolving } from './resolving'
 import { reads } from './reads'
 import { resuming } from './resuming'
+import { reviewing } from './reviewing'
+import { reviewsCut } from './reviewsCut'
+import { shipReviews } from './shipReviews'
 import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
@@ -58,6 +62,7 @@ import { waiting } from './waiting'
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
   ...reads,
+  ...app,
   ...settings,
   ...rules,
   ...folders,
@@ -91,6 +96,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...holds,
   ...computerChats,
   ...finishing,
+  ...reviewing,
+  ...reviewsCut,
+  ...shipReviews,
   ...handing,
   ...outside,
   ...stopping,

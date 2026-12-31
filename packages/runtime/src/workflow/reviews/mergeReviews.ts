@@ -13,7 +13,7 @@ import { Models } from '../../agents/models/models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
 import { touchTask } from '../../store/threads/cards'
 import { envelope } from '../../store/records/envelope'
-import { FollowUps, type TurnEnd } from '../../store/records/followUps'
+import { FollowUps, type SessionEnd, type TurnEnd } from '../../store/records/followUps'
 import { forgetGone, git } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -981,24 +981,35 @@ export class MergeReviews extends Context.Service<
       /*
        * A reviewer whose turn ended without its report is told once more to
        * make it; ending again without one, its review stops, said in the
-       * task's thread with Try again.
+       * task's thread with Try again. One whose turn failed, or whose agent
+       * went by itself, is owed again.
        */
       const reminded = new Set<string>()
-      const watched = (event: TurnEnd) =>
+      const owedAgain = (row: Row, why: string) =>
         Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* sql`
+            UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${`Its reviewer’s turn failed (${why}).`},
+              updated_at = ${yield* timestamp}
+            WHERE url = ${row.url}`
+        })
+      const watched = (event: TurnEnd | SessionEnd) =>
+        Effect.gen(function* () {
+          // Its agent gone by itself: what follows is its session's end's to say, its turn's with it. Started again already, it
+          // is that session that counts; and one stopped was stopped by who knows what comes next.
+          const gone = event._tag === 'SessionEnded'
+          if (gone && (event.state !== 'lost' || Option.isSome(yield* sessions.running(event.threadId)))) return
           const row = yield* runningOn(event.threadId)
           if (row === undefined) return
           const key = `${row.url}`
+          if (gone) {
+            reminded.delete(key)
+            return yield* owedAgain(row, 'agent_exited')
+          }
           if (event.state !== 'completed' || event.errorClass !== undefined) {
             // A turn that failed (out of usage, out of reach) is tried again by the retry, from the start: after a longer wait each
             // time, as each try is a session starting on the task.
-            if (event.errorClass !== undefined && event.errorClass !== 'turn_in_progress') {
-              const sql = yield* SqlClient.SqlClient
-              yield* sql`
-                UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${`Its reviewer’s turn failed (${event.errorClass}).`},
-                  updated_at = ${yield* timestamp}
-                WHERE url = ${row.url}`
-            }
+            if (event.errorClass !== undefined && event.errorClass !== 'turn_in_progress') yield* owedAgain(row, event.errorClass)
             return
           }
           if (!reminded.has(key)) {
@@ -1029,10 +1040,10 @@ export class MergeReviews extends Context.Service<
           const sessionId = turn?.providerSessionId ?? (Option.isSome(running) ? running.value.sessionId : undefined)
           yield* background.fork('MergeReviews.done', provide(doneWith(row, { threadId: event.threadId, sessionId })), scope)
         })
-      // As what follows from a turn's end (store/records/followUps.ts). After a restart, a review cut short starts again (`retry`), so of a
+      // As what follows from a turn's end, and a session's (store/records/followUps.ts). After a restart, a review cut short starts again (`retry`), so of a
       // turn's end an earlier launch didn't follow nothing is done twice.
-      yield* followUps.after('MergeReviews.watched', ['TurnEnded'], (turn, { afterRestart }) =>
-        afterRestart ? Effect.void : provide(watched(turn)),
+      yield* followUps.after('MergeReviews.watched', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
+        afterRestart ? Effect.void : provide(watched(ended)),
       )
 
       return MergeReviews.of({

@@ -70,19 +70,24 @@ pub struct ReviewRecord {
     pub tiny: Option<Tiny>,
 }
 
-/// What the head of the description says when the task went on with fixes no review read: plain, outside the fold, whatever
-/// the person chose to show of the review.
-pub fn unreviewed_note(passes: Option<usize>) -> String {
+/// What the task and its pull request say when it went on with fixes no review read, in one line.
+pub fn unreviewed_line(passes: Option<usize>) -> String {
     let times = match passes {
         None => None,
         Some(0 | 1) => Some("once".to_owned()),
         Some(2) => Some("twice".to_owned()),
         Some(many) => Some(format!("{many} times")),
     };
-    let line = times.map_or_else(
+    times.map_or_else(
         || "The last fixes weren’t reviewed.".to_owned(),
         |times| format!("Reviewed {times}; the last fixes weren’t reviewed."),
-    );
+    )
+}
+
+/// What the head of the description says when the task went on with fixes no review read: plain, outside the fold, whatever
+/// the person chose to show of the review.
+pub fn unreviewed_note(passes: Option<usize>) -> String {
+    let line = unreviewed_line(passes);
     format!("> **{line}** The code changed after the last review pass, and no later pass read it.")
 }
 

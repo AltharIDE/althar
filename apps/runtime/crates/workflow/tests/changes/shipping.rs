@@ -9,7 +9,6 @@ use althar_record::{Envelope, fields};
 use althar_rt_place::policy::revisions::starting_rules;
 use althar_rt_place::settings::NewProjectDefaults;
 use althar_rt_read::thread::ship::Route;
-use althar_rt_store::ActError;
 use althar_rt_store::decided_from::Sender;
 use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::failed::Failed;
@@ -289,20 +288,15 @@ async fn crashed_on_twice_in_a_row_it_needs_the_person() {
 }
 
 #[tokio::test]
-async fn its_review_first_is_refused_before_anything_of_it_begins() {
+async fn its_review_first_sends_nothing_until_it_is_over() {
     let review = r#",{"key":"review","agentId":"claude","model":null,"skipped":false}"#;
     let on = Ready::merged_with(&[("c.txt", "three")]).await;
     let on = on.with_plan(review);
-    let owed = on.ships(None, None).await.unwrap_err();
-    assert!(
-        !matches!(owed, Failed::Act(ActError::Refused(ref code)) if matches!(**code, ErrorCode::ShipRefused { .. })),
-        "{owed:?}"
-    );
-    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded"]);
+    on.ships(None, None).await.unwrap();
+    on.stage.home.background.settled().await;
+    // Its run waits on the review, which the runs begin: nothing is pushed, nor opened.
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
     assert_eq!(on.opened().len(), 1);
-    // Without it, as the route says, it goes.
-    on.ship("push").await.unwrap();
-    assert_eq!(on.opened().len(), 2);
 }
 
 #[tokio::test]

@@ -64,6 +64,7 @@ pub mod review_shown;
 mod rounds;
 pub mod rules_change;
 mod said;
+mod settled;
 mod settling;
 pub mod ship;
 pub(crate) mod shipping;
@@ -72,17 +73,18 @@ mod upstream;
 mod voices;
 mod waiting;
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use althar_git::Git;
-use althar_kit::background::{AfterOpen, Background, KeyedLock, Queue, Scope, contained};
+use althar_kit::background::{AfterOpen, Background, KeyedLock, Queue, Scope, contained, startup};
 use althar_kit::clock::SharedClock;
 use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
 use althar_record::{Cause, Ledger};
 use althar_rt_place::agents::Agents;
 use althar_rt_place::agents::models::offered::AgentModels;
 use althar_rt_place::code_hosts::credit_branch::Memory;
+use althar_rt_place::code_hosts::recorded_remotes::{RECENT, RecordedRemotes, RemotesOf};
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
@@ -106,6 +108,7 @@ pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::{Anew, refusal_of};
 use self::resolving::Rounds;
 use self::ship::Ships;
+use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
 use crate::busy::Busy;
 use crate::failed::Failed;
@@ -161,6 +164,8 @@ struct Inner {
     following: Following,
     wake: Queue<Option<String>>,
     ships: Ships,
+    /// What has a Ship's work read before it goes up, which is made after.
+    reviews: OnceLock<Arc<dyn Reviews>>,
 }
 
 impl Changes {
@@ -179,7 +184,14 @@ impl Changes {
             launch_id: parts.launch_id,
             system_id: parts.instance.system_id.clone(),
         };
+        let remotes = Arc::new(RecordedRemotes::new(
+            parts.git.clone(),
+            parts.ledger.clone(),
+            parts.instance.device_id.clone(),
+            parts.clock.clone(),
+        ));
         let listening = |itself: &Weak<Inner>| Listening {
+            remotes,
             memory: Memory::new(parts.ledger.clone()),
             agents: parts.agents,
             models: parts.models,
@@ -216,6 +228,7 @@ impl Changes {
             following,
             wake: Queue::sliding(16),
             ships: Ships::default(),
+            reviews: OnceLock::new(),
         }));
         changes.starts_rounds();
         changes
@@ -278,6 +291,46 @@ impl Changes {
             inner.listening.push_now(None).await;
         };
         (listening.background).after_open("Changes.sweep", &listening.scope, gate, sweeping);
+        self.read_again();
+    }
+
+    /// At launch, once the first screen is there: how the pull requests settled tasks left open stand now, and each repository's
+    /// remotes as its clone has them, so one added since is known.
+    fn read_again(&self) {
+        let listening = &self.0.listening;
+        let (background, scope) = (&listening.background, &listening.scope);
+        let inner = self.0.clone();
+        let settled = async move {
+            let listening = &inner.listening;
+            startup(
+                &listening.clock,
+                "settled-pull-requests",
+                listening.read_settled(),
+            )
+            .await;
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.readSettled", scope, gate, settled);
+        let (clock, remotes) = (listening.clock.clone(), listening.remotes.clone());
+        let read = async move {
+            startup(
+                &clock,
+                "repository-remotes",
+                remotes.refresh(RemotesOf::All, None),
+            )
+            .await;
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.remotes", scope, gate, read);
+    }
+
+    /// Repositories' remotes read again from their clones, apart: one added while Althar runs is found on the next read, and
+    /// what asks for their host never waits on git. Publishing and a run's ending read them first, and wait.
+    pub fn look_at_remotes(&self, of: RemotesOf) {
+        let listening = &self.0.listening;
+        let remotes = listening.remotes.clone();
+        let reading = async move { remotes.refresh(of, Some(RECENT)).await };
+        (listening.background).fork("Changes.remotes", &listening.scope, reading);
     }
 
     /// What a lead's turn ending, or its session going, is looked at for, as what follows from them, in the order they came.

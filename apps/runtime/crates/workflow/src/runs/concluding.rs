@@ -109,7 +109,11 @@ impl Runs {
     /// A run whose work is done goes to its ending, and is over. What its step made is in the record by then: failed before its
     /// publishing could ask, or as it was kept, its run would read as going on with nothing under way. The person is asked, as
     /// of a publishing that failed.
-    pub(super) async fn conclude(&self, run: &Run) -> Result<(), ActError> {
+    pub(super) fn conclude<'a>(&'a self, run: &'a Run) -> BoxFuture<'a, Result<(), ActError>> {
+        Box::pin(self.ends_or_asks(run))
+    }
+
+    async fn ends_or_asks(&self, run: &Run) -> Result<(), ActError> {
         let Err(error) = self.concludes(run).await else {
             return Ok(());
         };
