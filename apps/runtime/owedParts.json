@@ -115,19 +115,23 @@
     },
     {
       "of": [
-        "AnswerStuck"
+        "AnswerStuck",
+        "AnswerTaskAsk",
+        "ResumeTask"
       ],
       "part": "carrying a review on",
       "waits": "Reviews",
-      "what": "A review's call."
+      "what": "A review's call; and a stopped task whose review was cut short, resumed or restarted."
     },
     {
       "of": [
-        "AnswerStuck"
+        "AnswerStuck",
+        "AnswerTaskAsk",
+        "ResumeTask"
       ],
       "part": "settling what a review found",
       "waits": "Reviews",
-      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step."
+      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step; and a task stopped in such a step, resumed or restarted."
     },
     {
       "of": [],
@@ -165,12 +169,10 @@
       "what": "draft_task with a pull request: refused before anything is drafted."
     },
     {
-      "of": [
-        "AnswerTaskAsk"
-      ],
-      "part": "carrying a stopped task on",
-      "waits": "ResumeTask",
-      "what": "The person's yes, and restart_task, on a stopped task or one discarded with a run cut short, which isn't opened again either."
+      "of": [],
+      "part": "a planned task given its review and its ending where it stands",
+      "waits": "ChangeTeam and ShapeTask",
+      "what": "make_it_a_change of a task that isn't a quick one any more: refused before anything changes."
     },
     {
       "of": [

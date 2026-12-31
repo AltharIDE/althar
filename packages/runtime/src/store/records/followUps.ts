@@ -130,6 +130,7 @@ const SessionKept = Schema.Struct({
   sessionId: Schema.String,
   state: Schema.String,
   reason: Schema.optionalKey(Schema.Literals(['stopped', 'shutdown', 'settled', 'idle'])),
+  stoppedBy: Schema.optionalKey(Schema.Literals(['person', 'task_stop', 'stall', 'loop', 'connection'])),
 })
 const CallKept = Schema.Struct({
   threadId: Schema.String,

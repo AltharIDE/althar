@@ -11,7 +11,6 @@ use althar_kit::errors::{ErrorCode, ShipRefusal};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
-use althar_record::states::runs::new_run;
 use althar_record::states::tasks::move_task;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::worktrees::first_write::unbranched;
@@ -32,6 +31,7 @@ use crate::changes::records::{Snapshot, seen_of};
 use crate::changes::shipping::Heads;
 use crate::changes::turns::Listening;
 use crate::failed::Failed;
+use crate::runs::making::NewRun;
 use crate::runs::retire_run;
 
 /// Whose moves these are.
@@ -274,39 +274,6 @@ impl Admitting {
             retire_run(writing, of, &why, &self.actor, BY)?;
         }
         reopened_to_ship(writing, (project, task), &self.actor, BY)?;
-        let at = writing.timestamp()?;
-        let columns = set!("runs";
-            "id" => run.clone(),
-            "project_id" => project.clone(),
-            "task_id" => task.clone(),
-            "plan_id" => None::<String>,
-            "workflow_version_id" => last.version.clone(),
-            "policy_id" => self.policy.clone(),
-            "parameters" => self.parameters.text(),
-            "created_at" => at.clone(),
-        );
-        new_run(writing, RunState::Running, columns, "RunShipping.ship")?;
-        writing.insert(&set!("run_attempts";
-            "id" => writing.id::<kinds::RunAttempt>()?,
-            "project_id" => project.clone(),
-            "run_id" => run.clone(),
-            "attempt_number" => 1,
-            "device_id" => self.device.clone(),
-            "controller_generation" => 1,
-            "controller_instance_id" => self.launch.clone(),
-            "state" => "active".to_owned(),
-            "started_at" => at.clone(),
-        ))?;
-        let execution = writing.id::<kinds::WorkflowExecution>()?;
-        writing.insert(&set!("workflow_executions";
-            "id" => execution.clone(),
-            "project_id" => project.clone(),
-            "run_id" => run.clone(),
-            "workflow_version_id" => last.version.clone(),
-            "graph_revision" => 1,
-            "state" => "running".to_owned(),
-            "created_at" => at.clone(),
-        ))?;
         let steps = match self.parameters.get("steps") {
             Some(Json::List(steps)) => {
                 let steps = steps
@@ -317,24 +284,23 @@ impl Admitting {
             _ => Vec::new(),
         };
         let graph = fields! { "steps" => steps, "round" => true, "ships" => true };
-        writing.insert(&set!("execution_graph_revisions";
-            "project_id" => project.clone(),
-            "execution_id" => execution,
-            "revision" => 1,
-            "graph" => graph.text(),
-            "cause" => "materialized".to_owned(),
-            "created_at" => at,
-        ))?;
-        writing.record(&Fact {
-            project_id: Some(project),
-            aggregate_type: AggregateType::Run,
-            aggregate_id: &run,
-            revision: 1,
-            kind: "run.admitted",
-            payload: fields! { "round" => true, "ships" => true, "after" => last.id.as_str() },
-            actor_id: &self.actor,
-            command_id: None,
-        })?;
+        NewRun {
+            id: &run,
+            project,
+            task,
+            plan: None,
+            version: &last.version,
+            policy: &self.policy,
+            parameters: &self.parameters.text(),
+            graph,
+            device: &self.device,
+            launch: &self.launch,
+        }
+        .make(
+            writing,
+            (&self.actor, "RunShipping.ship"),
+            fields! { "round" => true, "ships" => true, "after" => last.id.as_str() },
+        )?;
         touch_card(writing, task)
     }
 }

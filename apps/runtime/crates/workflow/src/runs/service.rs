@@ -193,7 +193,7 @@ impl Inner {
 
     /// Stops the agent on a thread, whatever becomes of it: Althar's doing, so its goal stands.
     pub async fn stops(&self, thread_id: &str) {
-        if let Err(error) = self.sessions.stop_agent(thread_id).await {
+        if let Err(error) = self.sessions.stop_agent(thread_id, None).await {
             tracing::warn!(%error, thread = thread_id, "Could not stop a step’s agent");
         }
     }

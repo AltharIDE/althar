@@ -157,6 +157,30 @@ describe('what two runs may differ in', () => {
     assert.isNotEmpty(differing(heard({}, project(0)), heard({}, project(1))))
   })
 
+  it('is when a card moves next, said while agents were at work, not once they had come to rest', () => {
+    const card = (turnsAt: string | null, during?: true) =>
+      made({
+        steps: [
+          {
+            step: '1',
+            given: { answer: null },
+            feed: [
+              {
+                _tag: 'Changed',
+                log: '',
+                aggregateType: 'card',
+                aggregateId: `task_${hex(1)}`,
+                objects: [{ kind: 'card', id: `task_${hex(1)}`, turnsAt }],
+              },
+            ],
+            ...(during === undefined ? {} : { during }),
+          },
+        ],
+      })
+    assert.deepStrictEqual(differing(card(null, true), card('2026-12-01T09:00:30.000Z', true)), [])
+    assert.isNotEmpty(differing(card(null), card('2026-12-01T09:00:30.000Z')))
+  })
+
   it('is whether a turn’s changes name the command that started it, not whether the command’s own do', () => {
     const changes = [change(1, 'task', 1), change(2, 'turn_delivery', 2), change(3, 'item', 3)]
     const steps = [1, 2, 3]

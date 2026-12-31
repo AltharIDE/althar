@@ -266,12 +266,14 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
 - **Staggered:** each automation starts a fixed few minutes after its time,
   from a hash of its id, so nine automations at 9:00 don't start at once and
   nothing hammers the hour (GitHub, Claude's desktop tasks, gh-aw do the
-  same).
+  same). One turned on, or given another time, runs from the first whose
+  start, those minutes with it, is still to come, as its page says.
 - **Missed:** once, if still within a window (half the time to its next
   slot, at most 12 hours, from when it was due rather than from its
   staggered start: a nightly 2:00 still runs at 8:52, a weekday 9:00 review
   still runs at 14:00, even on a Friday, and an hourly one only within half
-  an hour), otherwise "missed", said in its history. Never every slot it
+  an hour), otherwise "missed", said in its history, as one that hadn't
+  started yet when it was paused or given another time is. Never every slot it
   missed: launchd and systemd coalesce to one, Claude's desktop tasks run
   "exactly one catch-up run for the most recently missed time", and Codex's
   replayed eight runs in 21 minutes.

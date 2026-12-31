@@ -36,6 +36,7 @@ use super::records::{Snapshot, seen_of};
 use super::shipping::{Heads, Sending};
 use super::{Changes, Inner, cut_short};
 use crate::failed::Failed;
+use crate::runs::record::Run;
 
 /// The Ships that wait to merge, as they are kept in memory.
 #[derive(Default)]
@@ -109,6 +110,13 @@ impl Changes {
             ..Asked::default()
         };
         self.0.presses(cause, task_id, asked).await
+    }
+
+    /// Carries a Ship a stop cut short to its end: what it sent already is found where it went.
+    pub(crate) async fn carry_ship_on(&self, run: &Run) {
+        let ending = Box::pin(self.0.concludes(run, None));
+        let locks = &self.0.listening.locks;
+        locks.with_lock(&run.task, ending).await;
     }
 
     /// Merges the task's pull requests, `url` alone where it is given, with what waits here: shipped, or sent up as it is.

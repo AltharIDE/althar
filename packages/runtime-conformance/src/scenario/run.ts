@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
@@ -7,7 +8,7 @@ import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/con
 import type { HostAct } from '@althar/connectors/testing'
 import type { TestAsk } from '@althar/contracts/testing'
 import { played, type Received, type Script, script, type Turn } from '@althar/provider-adapters/testing'
-import { Context, Effect, Exit, Scope, Stream } from 'effect'
+import { Context, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { RpcSchema } from 'effect/rpc'
 
 import { type ByHand, homeOn } from '../process/home'
@@ -30,6 +31,7 @@ import {
   type Refusing,
   putBeside,
   readTables,
+  recorded,
   type Tables,
 } from './tables'
 
@@ -44,6 +46,8 @@ export interface Ran {
   /** The ids its seed had: the same in every run. */
   readonly known: ReadonlySet<string>
   readonly steps: ReadonlyArray<{
+    /** Its agents were at work as it ended, so what they had come to is a matter of time. */
+    readonly during?: true
     readonly step: string
     readonly given: Given
     /** What the watch of the logs heard from the step before until this one settled. */
@@ -80,7 +84,15 @@ const nameOf = (step: Step) =>
                   ? step.online
                     ? 'online'
                     : 'offline'
-                  : step.do
+                  : 'answered' in step
+                    ? `${step.answered} answered`
+                    : 'starts' in step
+                      ? `starts ${step.starts}`
+                      : 'recorded' in step
+                        ? `${step.recorded.last} recorded`
+                        : 'there' in step
+                          ? 'there'
+                          : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -159,6 +171,12 @@ const wire = () => {
   }
 }
 
+/** A client, and what came on its connection. */
+interface Speaking {
+  readonly client: Client
+  readonly said: ReturnType<typeof wire>
+}
+
 /** What the board and search keep of the record, a moment after it. */
 const CATCH_UP: ReadonlySet<string> = new Set(['board_card_views', 'finder_dirty', 'finder_rows'])
 
@@ -181,7 +199,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         worktrees: join(home.root, 'worktrees'),
       }
       const turns: Script = script(asAnswered(scenario.turns, () => turns.answered, kept))
-      const { path, received, waiting } = yield* scriptServer(turns)
+      const { path, received, waiting, ...agents } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
       let launches = 0
       const launched = (clock: string) =>
@@ -194,7 +212,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         })
       let { running, runtime } = yield* launched(CLOCK)
 
-      const clients = new Map<Who, { readonly client: Client; readonly said: ReturnType<typeof wire> }>()
+      const clients = new Map<Who, Speaking>()
       const clientOf = (who: Who) =>
         Effect.suspend(() => {
           const open = clients.get(who)
@@ -208,6 +226,9 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             }),
           )
         })
+
+      /** The calls asked and not waited for, each by its name. */
+      const unanswered = new Map<string, Fiber.Fiber<Given, unknown>>()
 
       const positions = Effect.flatMap(clientOf('person'), ({ client }) =>
         Effect.map(client.GetConnectionInfo({}), (info) => info.positions),
@@ -268,6 +289,37 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }),
         )
 
+      const command = (step: Extract<Step, { readonly call: string }>, index: number) => {
+        const rpc = Api.requests.get(step.call)
+        const id = createHash('sha256')
+          .update(`${scenario.name}:${step.command ?? index}`)
+          .digest('hex')
+          .slice(0, 32)
+        const its = rpc !== undefined && Context.get(rpc.annotations, IsCommand) ? { commandId: `cmd_${id}` } : {}
+        return { ...its, ...(resolved(step.with ?? {}, kept) as object) }
+      }
+      /** A call of a client's, whose messages `said` reads. */
+      const asking = ({ client, said }: Speaking, step: Extract<Step, { readonly call: string }>, payload: unknown) => {
+        const call = client[step.call] as unknown as (payload: unknown) => Effect.Effect<unknown, unknown>
+        return Effect.gen(function* () {
+          // What the connection was told before is no answer to this call: one its client refuses would take it for its own.
+          said.answer()
+          const exit = yield* Effect.exit(call(payload))
+          // One its own client refused, as with a payload the contract doesn't take, never reached the runtime.
+          return said.answer() ?? (yield* Effect.flatMap(exit, () => Effect.die(new Error(`${step.call} was never answered`))))
+        })
+      }
+
+      /** Waits for what only the computer's own time brings. */
+      const comes = (what: string, has: () => boolean) =>
+        Effect.gen(function* () {
+          const from = Date.now()
+          while (!has()) {
+            if (Date.now() - from > UNTIL) return yield* Effect.fail(new Error(`${scenario.name}: never came to ${what}`))
+            yield* Effect.promise(() => setTimeout(20))
+          }
+        })
+
       const take = (step: Step, index: number): Effect.Effect<Given, unknown> =>
         Effect.gen(function* () {
           if ('watch' in step) {
@@ -302,32 +354,47 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             yield* runtime.online(step.online)
             return { answer: null }
           }
+          if ('answered' in step) {
+            const asked = unanswered.get(step.answered)
+            if (asked === undefined) return yield* Effect.fail(new Error(`${scenario.name}: nothing asked before is ${step.answered}`))
+            unanswered.delete(step.answered)
+            return yield* Fiber.join(asked)
+          }
+          if ('starts' in step) {
+            if (step.starts === 'held') agents.holdStarts()
+            if (step.starts === 'let') agents.letStart()
+            if (step.starts === 'reached') yield* comes('an agent starting', () => agents.starting() > 0)
+            return { answer: null }
+          }
+          if ('there' in step) {
+            const path = resolved(step.there, kept) as string
+            yield* comes(step.there, () => existsSync(path))
+            return { answer: null }
+          }
+          if ('recorded' in step) {
+            yield* comes(JSON.stringify(step.recorded), () => recorded(home.profile, step.recorded))
+            return { answer: null }
+          }
           if ('do' in step) {
             const { keep: _keep, during: _during, ...asked } = step
             return { answer: yield* runtime.ask(resolved(asked, kept) as TestAsk) }
           }
-          const { client, said } = yield* clientOf(step.as ?? 'person')
           const rpc = Api.requests.get(step.call)
-          const command = rpc !== undefined && Context.get(rpc.annotations, IsCommand)
-          const id = createHash('sha256')
-            .update(`${scenario.name}:${step.command ?? index}`)
-            .digest('hex')
-            .slice(0, 32)
-          const payload = { ...(command ? { commandId: `cmd_${id}` } : {}), ...(resolved(step.with ?? {}, kept) as object) }
+          const payload = command(step, index)
+          if (step.unanswered !== undefined) {
+            // On a connection of its own, as each reads the answer that came last.
+            const said = wire()
+            const client = yield* Scope.provide(runtime.connect(step.as ?? 'person', said.heard), running)
+            unanswered.set(step.unanswered, yield* Effect.forkIn(asking({ client, said }, step, payload), whole))
+            return { answer: null }
+          }
           if (rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)) {
             const given = yield* listened(step, payload)
             if ('refused' in given !== (step.refused === true))
               return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: ${step.call} gave ${JSON.stringify(given)}`))
             return given
           }
-          const call = client[step.call] as unknown as (payload: unknown) => Effect.Effect<unknown, unknown>
-          const asked = Effect.gen(function* () {
-            // What the connection was told before is no answer to this call: one its client refuses would take it for its own.
-            said.answer()
-            const exit = yield* Effect.exit(call(payload))
-            // One its own client refused, as with a payload the contract doesn't take, never reached the runtime.
-            return said.answer() ?? (yield* Effect.flatMap(exit, () => Effect.die(new Error(`${step.call} was never answered`))))
-          })
+          const asked = asking(yield* clientOf(step.as ?? 'person'), step, payload)
           let given = yield* asked
           const { until } = step
           const from = Date.now()
@@ -364,13 +431,26 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         kept.last = lastIn(home.profile)
         const given = yield* take(step, index)
         if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
+        // Nothing is over while a call is still to be answered: what is written meanwhile is of the step that waits for it.
+        if (unanswered.size > 0) {
+          settles.push(settles.at(-1) ?? placesIn(home.profile))
+          steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: [] })
+          continue
+        }
         yield* 'during' in step && step.during === true ? runtime.under : runtime.settled
         settles.push(placesIn(home.profile))
         // What a change by hand sets going ends in its own time: where the next step waits for it, it is heard with that step.
         const next = scenario.steps[index + 1]
         const waited = 'byHand' in step && next !== undefined && 'until' in next && next.until !== undefined
-        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: waited ? [] : yield* feed.heard })
+        steps.push({
+          step: `${index + 1} ${nameOf(step)}`,
+          given,
+          feed: waited ? [] : yield* feed.heard,
+          ...('during' in step && step.during === true ? { during: true as const } : {}),
+        })
       }
+      if (unanswered.size > 0)
+        return yield* Effect.fail(new Error(`${scenario.name}: never waited for ${[...unanswered.keys()].join(', ')}`))
       yield* Effect.promise(() => indexed(home.profile))
       // The board and search catch up on the computer's own time, so how far they get as Althar stops an agent at work goes by
       // how fast it does: what they keep is read before.

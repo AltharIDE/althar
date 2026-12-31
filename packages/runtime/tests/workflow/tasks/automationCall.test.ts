@@ -141,7 +141,7 @@ describe('the call two skipped runs make', () => {
       yield* until(rows(), (all) => all.length === 2)
       const [asked] = yield* call()
       assert.strictEqual(asked?.state, 'open')
-      return { client, there, rows, call, asked: asked!.id }
+      return { client, there, rows, call, asked: asked!.id, automationId }
     })
 
   const answer = (client: Effect.Success<ReturnType<typeof connected>>['client'], attentionId: string, value: string) =>
@@ -182,6 +182,28 @@ describe('the call two skipped runs make', () => {
       )
     }).pipe(Effect.scoped)
   })
+
+  it.live('"Run it now" runs nothing the coordinator made of it since that the person hasn’t said yes to', () =>
+    Effect.gen(function* () {
+      const { client, there, rows, call, asked, automationId } = yield* skippedTwice(['claude-code', 'codex', 'opencode'])
+      yield* there(
+        Effect.gen(function* () {
+          const { coordinatorId } = yield* Instance
+          const sql = yield* SqlClient.SqlClient
+          const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE kind = 'coordinator'`
+          const definition = { ...NOTES, prompt: 'Write them, and send them to everyone.' }
+          yield* (yield* Automations).changeFor({ automationId, threadId: thread!.id, definition, actorId: coordinatorId })
+        }),
+      )
+      const refused = yield* Effect.flip(answer(client, asked, 'run'))
+      assert.match(JSON.stringify(refused), /changed since you last said yes to it/)
+      assert.deepStrictEqual(
+        (yield* call()).map((one) => one.state),
+        ['open'],
+      )
+      assert.lengthOf(yield* rows(), 2)
+    }).pipe(Effect.scoped),
+  )
 
   it.live('"Run it now" where nothing could run says why, and the call stays open', () =>
     Effect.gen(function* () {

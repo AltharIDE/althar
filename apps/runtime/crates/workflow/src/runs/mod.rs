@@ -2,6 +2,7 @@
 //! anything of it begins, what follows the person's words, and the checkouts its tasks work in.
 
 pub mod admission;
+mod after_stop;
 pub mod answering;
 mod answering_checkout;
 mod beginning;
@@ -16,6 +17,7 @@ mod holding;
 mod kept_answers;
 mod leading;
 mod letting_go;
+pub(crate) mod making;
 mod moving_on;
 mod outside;
 mod person;
@@ -24,6 +26,7 @@ mod quiet;
 pub mod record;
 mod resuming;
 mod retiring;
+pub mod rounds;
 mod service;
 mod starting;
 pub(crate) mod steps;

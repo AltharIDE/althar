@@ -100,7 +100,8 @@ impl Core {
         }
         if self.calls.stopped_since(thread_id, since) {
             // Stopped as it was handed over, its stop having answered: it stops, as the stop asked.
-            let stopped = StopRequest::Completed(StopReason::Stopped);
+            let stopped =
+                StopRequest::Completed(StopReason::Stopped(self.calls.stopper(thread_id)));
             self.stop_running(previous, stopped).await;
             return;
         }

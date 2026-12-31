@@ -20,7 +20,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, fakeConnectors, HOST, hosted, notices, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, notices, runtime, settle, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -279,6 +279,8 @@ describe('what a lead left, sent by itself', () => {
     )
     return Effect.gen(function* () {
       const task = yield* opened(working)
+      // So it is this push the host holds, not a look of Althar's own after the lead's turn.
+      yield* settle()
       commitIn(task.path, 'retry.txt', 'Retry twice')
       gate.holds = true
       const going = yield* Effect.forkChild(goes(task.taskId))

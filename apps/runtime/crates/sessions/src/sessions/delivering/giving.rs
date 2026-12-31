@@ -4,10 +4,9 @@
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use althar_agents::connection::{CompactionStatus, SessionEvent, ToolCallStatus, Turn};
-use althar_agents::failures::{AgentError, Classified};
+use althar_agents::failures::Classified;
 use althar_domain::AggregateType;
 use althar_kit::background::{Exit, Latch, Loop, panic_said};
 use althar_record::ledger::Table;
@@ -35,9 +34,6 @@ use super::streaming::Stream;
 use super::telling::Ready;
 use crate::goals::rounds::start_goal_round;
 use crate::state::thread::ThreadContext;
-
-/// How long a turn whose agent has gone waits for its session to end with it.
-const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// A turn whose input is its own, on its way to its agent.
 pub(super) struct Turning {
@@ -105,9 +101,6 @@ impl Core {
         let gone = AssertUnwindSafe(going).catch_unwind().await;
         let gone = gone.map_err(|panicked| panic_said(&*panicked));
         let broken = Broken::of(running, ready, turn_id, gone.is_ok());
-        if matches!(&gone, Ok((_, went)) if matches!(went.failed, Some(AgentError::Exited(_)))) {
-            looping.outside(self.ends_with_it(running)).await;
-        }
         // Its end is recorded and said whole, though its session ends meanwhile: that waits for it.
         let finishing = running.finishing.clone().lock_owned().await;
         let (core, of, broke) = (self.clone(), running.clone(), broken.clone());
@@ -126,17 +119,6 @@ impl Core {
                 let _finishing = running.finishing.lock().await;
                 self.breaks(running, broken, &panicked).await
             }
-        }
-    }
-
-    /// Waits for the session of an agent that has gone to end, which records its turn's end with its own and cuts this
-    /// short: one end, in one order, whichever heard first that it had. Not for ever, so the turn never reads as running
-    /// where nothing ends its session.
-    async fn ends_with_it(&self, running: &Running) {
-        let clock = self.background.clock().clone();
-        tokio::select! {
-            () = running.ended.wait() => {}
-            () = clock.sleep(ENDS_WITHIN) => {}
         }
     }
 

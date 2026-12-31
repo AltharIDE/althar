@@ -1043,7 +1043,7 @@ describe('a Ship', () => {
         (card) => card?.phase === 'kept' && card.held === undefined,
       )
       // The person opens its pull request on purpose, from its Change card: a draft.
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       assert.deepStrictEqual([github.changes[0]?.source, github.changes[0]?.draft], [BRANCH, true])
       const [card] = yield* until(cards(task.projectId), (all) => all[0]?.change?.number === 1)
       assert.isUndefined(card?.held)
@@ -1188,7 +1188,7 @@ describe('a Ship', () => {
       assert.lengthOf(github.changes, 1)
       // Theirs to open all the same: had the round opened one, this would be refused.
       yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       assert.deepStrictEqual(
         github.changes.map((change) => change.source),
         [BRANCH, `${BRANCH}-2`],

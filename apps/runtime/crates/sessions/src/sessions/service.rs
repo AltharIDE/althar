@@ -6,6 +6,7 @@ use std::time::Duration;
 use althar_kit::background::{Exit, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope};
+use althar_rt_place::policy::questions::Questions;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::{ActError, Lane};
 use futures_util::future::{join, join_all};
@@ -136,6 +137,11 @@ impl Sessions {
     /// The session running on a thread.
     pub fn on(&self, thread_id: &str) -> Option<Arc<Running>> {
         self.0.on(thread_id)
+    }
+
+    /// What agents ask the person.
+    pub fn questions(&self) -> &Questions {
+        &self.0.questions
     }
 
     /// Accepts a message, once: its place in its thread's line. By work of its own, so a caller that gives up never leaves one
@@ -298,20 +304,30 @@ impl Sessions {
     }
 
     /// The person's stop of a thread: of its agent (`stop_agent`), and of the goal it works toward, which no launch carries on
-    /// until they resume it.
-    pub async fn stop(&self, thread_id: &str) -> Result<(), ActError> {
-        self.stops(thread_id, true).await
+    /// until they resume it. `by`, who stops it.
+    pub async fn stop(&self, thread_id: &str, by: TurnStopper) -> Result<(), ActError> {
+        self.stops(thread_id, Some(by), true).await
     }
 
     /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
-    /// what it started itself, so this doesn't wait for it. Its goal stands.
-    pub async fn stop_agent(&self, thread_id: &str) -> Result<(), ActError> {
-        self.stops(thread_id, false).await
+    /// what it started itself, so this doesn't wait for it. Its goal stands. `by`, who stops it: none, where Althar does for
+    /// work of its own.
+    pub async fn stop_agent(
+        &self,
+        thread_id: &str,
+        by: Option<TurnStopper>,
+    ) -> Result<(), ActError> {
+        self.stops(thread_id, by, false).await
     }
 
-    async fn stops(&self, thread_id: &str, with_goal: bool) -> Result<(), ActError> {
+    async fn stops(
+        &self,
+        thread_id: &str,
+        by: Option<TurnStopper>,
+        with_goal: bool,
+    ) -> Result<(), ActError> {
         let core = &self.0;
-        let stopped = core.calls.stop(thread_id);
+        let stopped = core.calls.stop(thread_id, by);
         // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
         core.recovery.forget(thread_id);
         // What is said from here is said after the stop, though the session has yet to hear of it.
@@ -334,7 +350,7 @@ impl Sessions {
                     return on.is_some();
                 };
                 stopping
-                    .stop_running(&running, StopRequest::Completed(StopReason::Stopped))
+                    .stop_running(&running, StopRequest::Completed(StopReason::Stopped(by)))
                     .await;
                 true
             };

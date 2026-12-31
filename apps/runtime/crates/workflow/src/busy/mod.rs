@@ -38,6 +38,7 @@ pub use entering::{Entering, Follows};
 pub use mind::Hold;
 use mind::Mind;
 pub use sampling::ReadsPressure;
+pub(crate) use turns::person_said;
 
 /// What the places are kept with.
 pub struct Parts {

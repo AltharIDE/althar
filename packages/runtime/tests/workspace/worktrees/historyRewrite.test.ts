@@ -134,7 +134,7 @@ describe('a task after a history rewrite of its base', () => {
       git(working, 'update-ref', 'refs/remotes/fork/main', git(task.path, 'rev-parse', 'HEAD'))
 
       // The person opens its pull request: it opens, from the branch as rewritten.
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       assert.deepStrictEqual([github.changes[0]?.source, github.changes[0]?.target], [BRANCH, 'main'])
       assert.strictEqual(git(bare, 'rev-parse', BRANCH), git(task.path, 'rev-parse', 'HEAD'))
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), committed)

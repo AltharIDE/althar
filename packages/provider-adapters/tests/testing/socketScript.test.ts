@@ -30,6 +30,24 @@ describe('a script served to agents in processes of their own', () => {
     await served.close()
   })
 
+  it('holds a session as it starts until it is let go, and those after it no more', async () => {
+    const path = scriptSocket(dir)
+    const served = await serveScript(script({}), path)
+    const agent = await scriptAt(path)
+    await agent.beforeNewSession?.()
+    served.holdStarts()
+    let started = false
+    const starting = agent.beforeNewSession?.().then(() => (started = true))
+    await expect.poll(served.starting).toBe(1)
+    await agent.promptAsked?.('Still held')
+    expect(started).toBe(false)
+    served.letStart()
+    await starting
+    await agent.beforeNewSession?.()
+    expect(served.starting()).toBe(0)
+    await served.close()
+  })
+
   it('goes on serving once an agent is gone with an answer unread', async () => {
     const path = scriptSocket(dir)
     const served = await serveScript(script({}), path)

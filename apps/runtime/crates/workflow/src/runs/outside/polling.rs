@@ -16,7 +16,7 @@ use althar_rt_store::external_waits::{ExternalWait, Mode, Target, external_wait_
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
-use super::{Observation, Outcome, Unseen, outcome, time, told_by_person};
+use super::{Observation, Outcome, Unseen, outcome, time, told_by_person, undecided};
 use crate::busy::Entering;
 use crate::runs::carrying::{Carrying, StepAnswer};
 use crate::runs::record::Run;
@@ -26,6 +26,9 @@ use crate::runs::stuck_info::{On, StepKind, StuckInfo};
 /// How often what it waits on is asked about, and at most how long between two looks where it can't be read, in milliseconds.
 pub(in crate::runs) const EVERY: i64 = 30_000;
 const AT_MOST: i64 = 15 * 60_000;
+
+/// How long a wait past its deadline is still looked at while it can't be read, before the person is asked, in milliseconds.
+const READ_WITHIN: i64 = 60 * 60_000;
 
 /// A step that waits on something outside.
 #[derive(Clone, Debug)]
@@ -98,8 +101,13 @@ impl Outside {
     }
 }
 
-/// When a wait that isn't over is looked at next, by what was seen of it.
-fn next_look(wait: &ExternalWait, seen: &[Observation], (now, failures): (i64, i64)) -> i64 {
+/// When a wait that isn't over is looked at next, by what was seen of it: at the latest at `last`, as it ends.
+fn next_look(
+    wait: &ExternalWait,
+    seen: &[Observation],
+    (now, failures): (i64, i64),
+    last: i64,
+) -> i64 {
     let delay = match failures {
         0 => EVERY,
         failures => AT_MOST.min(EVERY << failures.min(8)),
@@ -109,7 +117,7 @@ fn next_look(wait: &ExternalWait, seen: &[Observation], (now, failures): (i64, i
     let retry = retry.filter_map(date_parse).max().unwrap_or(0);
     let is_time = |target: &Target| matches!(target, Target::Time { .. });
     let conditions = &wait.conditions;
-    let mut due = date_parse(wait.deadline.as_str()).unwrap_or(now + delay);
+    let mut due = last;
     if !conditions.iter().all(|one| is_time(&one.target)) {
         due = due.min((now + delay).max(retry));
     }
@@ -195,17 +203,28 @@ impl Inner {
                 Ok(self.asks_of_wait(&run, held, blocked).await?)
             }
             Outcome::Waiting => {
-                let after = seen_so(wait, &seen, now)?;
+                let late = date_parse(wait.deadline.as_str()).is_some_and(|at| now >= at);
+                let unread = late && undecided(wait.mode, &seen);
+                let since = unread.then(|| unread_since(wait, now));
+                let after = seen_so(wait, &seen, now, since)?;
                 // Expired only as what it waits for was just seen not to be so: the computer may have slept, or Althar been
                 // closed, as it came to be, and a time within the wait was reached.
-                if date_parse(wait.deadline.as_str()).is_some_and(|deadline| now >= deadline) {
-                    let last = (after.error.as_ref()).map(|error| format!(" Last check: {error}"));
+                let last = (after.error.as_ref()).map(|error| format!(" Last check: {error}"));
+                if late && !unread {
                     let expired = format!(
                         "Wait expired: {}. Check what is blocking it, then tell the lead whether to keep waiting or change the task.{}",
                         wait.reason,
                         last.unwrap_or_default(),
                     );
                     return Ok(self.asks_of_wait(&run, held, asks(&expired)).await?);
+                }
+                if since.is_some_and(|since| now >= since + READ_WITHIN) {
+                    let over = format!(
+                        "Wait over, but Althar couldn’t read whether it was met: {}. Check it, then tell the lead whether to go on, keep waiting or change the task.{}",
+                        wait.reason,
+                        last.unwrap_or_default(),
+                    );
+                    return Ok(self.asks_of_wait(&run, held, asks(&over)).await?);
                 }
                 Ok(self.keeps_wait(&run, held, after).await?)
             }
@@ -342,8 +361,21 @@ impl Inner {
     }
 }
 
-/// A wait that goes on, with what was seen of it, and when it is looked at next.
-fn seen_so(wait: &ExternalWait, seen: &[Observation], now: i64) -> Result<ExternalWait, ActError> {
+/// Since when a wait past its deadline couldn't be read. One that can't be is looked at for an hour more: a computer that just
+/// woke has no network yet. The hour starts over where Althar slept through its next look.
+fn unread_since(wait: &ExternalWait, now: i64) -> i64 {
+    let slept = date_parse(wait.next_check.as_str()).is_some_and(|due| now - due > AT_MOST);
+    let since = wait.unread_since.filter(|_| !slept);
+    since.and_then(|at| date_parse(at.as_str())).unwrap_or(now)
+}
+
+/// A wait that goes on, with what was seen of it, and when it is looked at next: past its deadline, unread since `since`.
+fn seen_so(
+    wait: &ExternalWait,
+    seen: &[Observation],
+    now: i64,
+    since: Option<i64>,
+) -> Result<ExternalWait, ActError> {
     let errors: Vec<&str> = seen.iter().filter_map(|one| one.error.as_deref()).collect();
     let failures = match errors.is_empty() {
         true => 0,
@@ -357,7 +389,10 @@ fn seen_so(wait: &ExternalWait, seen: &[Observation], now: i64) -> Result<Extern
         one.met = Some(seen.met);
     }
     after.last_check = Some(time(now)?);
-    after.next_check = time(next_look(wait, seen, (now, failures)))?;
+    let deadline = date_parse(wait.deadline.as_str()).unwrap_or(now + EVERY);
+    let last = since.map_or(deadline, |since| since + READ_WITHIN);
+    after.unread_since = since.map(time).transpose()?;
+    after.next_check = time(next_look(wait, seen, (now, failures), last))?;
     after.failures = failures;
     after.error = (!errors.is_empty()).then(|| slice_to(&errors.join("; "), 1000));
     Ok(after)

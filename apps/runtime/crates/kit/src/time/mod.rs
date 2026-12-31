@@ -8,9 +8,9 @@ pub use local_time::{
     TIME_AGAIN_AFTER, TimeTold, local_time_words, time_again, time_again_line, time_line,
 };
 pub use slots::{
-    MOST_LATE, MOST_STAGGER, Minute, NotASlot, Slot, TimeOfDay, TimedSchedule, Zone, instant_of,
-    last_come, local_of, local_zone, next_to_come, slot_after, slot_at_or_before, stagger_of,
-    window_of,
+    MOST_LATE, MOST_STAGGER, Minute, NotASlot, Slot, TimeOfDay, TimedSchedule, Zone, comes_at,
+    instant_of, last_come, local_of, local_zone, next_to_come, slot_after, slot_at_or_before,
+    stagger_of, window_of,
 };
 
 /// A duration in words: 6 hours, 90 minutes (`spanOf`, packages/runtime/src/sessions/stalls/stallWatch.ts).

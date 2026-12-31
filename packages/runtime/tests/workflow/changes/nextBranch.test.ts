@@ -32,7 +32,7 @@ const standing = (path: string) => ({
   aside: existsSync(asideOf(path)) ? readdirSync(asideOf(path)) : [],
 })
 
-const opens = (taskId: string) => Effect.flatMap(Runs, (runs) => runs.publish(taskId))
+const opens = (taskId: string) => Effect.flatMap(Runs, (runs) => runs.publish(taskId, 'person'))
 const refused = (taskId: string) => Effect.map(Effect.flip(opens(taskId)), (error) => error as NoChangeToOpen)
 
 interface Task {

@@ -1,4 +1,5 @@
 import type { Put, Scenario } from '../src/index'
+import { holds, lets, pushing, stoppedAs } from './resuming'
 import { at, atWork, commits, folders, models, ran, reached, started } from './pushes'
 
 const worktree = '$worktrees/api/retry-checkout/api'
@@ -143,6 +144,30 @@ export const shipping: ReadonlyArray<Scenario> = [
       soon,
       checks(1, 'passed', 'three'),
       sweep,
+    ],
+  },
+  {
+    name: 'a Ship as far as merged, stopped as its push is refused, and stopped again as it pushes once more: nothing merges until it is carried on',
+    seed: 'fresh',
+    folders,
+    compared,
+    steps: [
+      ...opened,
+      { host: [{ act: 'requires', checks: ['build'] }] },
+      ...waits('b.txt', 'two', 1),
+      checks(1, 'passed', 'two'),
+      sweep,
+      { byHand: [{ git: ['config', 'receive.hideRefs', 'refs/heads'], at: '$made.kestrel' }] },
+      { call: 'Ship', with: goes('merge') },
+      soon,
+      { call: 'StopTask', with: task },
+      holds,
+      ...stoppedAs(pushing, lets),
+      soon,
+      sweep,
+      { call: 'ResumeTask', with: task },
+      sweep,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
   {

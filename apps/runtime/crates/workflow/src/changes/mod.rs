@@ -336,7 +336,7 @@ impl Changes {
 
     /// The same as a run ends with commits past its last, by itself.
     pub async fn open_next(&self, task_id: String) -> Result<(), Failed> {
-        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Round);
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
         self.in_turn("Runs.publish", task_id, opens).await
     }
 

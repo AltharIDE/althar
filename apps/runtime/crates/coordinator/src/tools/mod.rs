@@ -7,6 +7,7 @@ mod acting;
 mod artifacts;
 mod automations;
 mod buttons;
+mod changing;
 mod drafting;
 mod goals;
 mod leads;
@@ -55,7 +56,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
     let [drafts, proposes, starts, draws, renames, sets] =
         std::array::from_fn(|_| planning.clone());
-    let [passes, retries, compacts, tunes] = std::array::from_fn(|_| planning.clone());
+    let [changes, passes, retries, compacts, tunes] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("draft_task", move |call| {
             drafting::draft_task(drafts.clone(), call)
@@ -71,6 +72,9 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .with("rename_task", move |call| {
             leads::rename_task(renames.clone(), call)
+        })
+        .with("make_it_a_change", move |call| {
+            changing::make_it_a_change(changes.clone(), call)
         })
         .with("set_goal", move |call| goals::set_goal(sets.clone(), call))
         .with("message_lead", move |call| {

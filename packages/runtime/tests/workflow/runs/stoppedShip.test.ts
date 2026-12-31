@@ -239,7 +239,8 @@ describe('a stopped publication that may still be at the host', () => {
       const stillRefused = yield* Effect.flip(runs.ship(press))
       assert.instanceOf(stillRefused, ShipRefused)
       // Explicitly resuming the original reconciles the accepted host result, without creating a second pull request.
-      yield* runs.resume({ envelope: yield* Runtime.envelope('task.resume', {}), taskId: task.taskId })
+      const goesOn = yield* runs.resume({ envelope: yield* Runtime.envelope('task.resume', {}), taskId: task.taskId })
+      yield* goesOn ?? Effect.void
       const resumed = yield* until(runStates(task.taskId), (all) => all[0]?.state === 'succeeded')
       assert.lengthOf(resumed, 1)
       assert.strictEqual(resumed[0]?.id, before[0]?.id)
