@@ -33,12 +33,16 @@ pub mod looked;
 pub mod looked_at;
 mod merge_needs;
 pub mod moved;
+#[cfg(test)]
+mod nudge_vectors;
+pub mod nudges;
 mod nulls;
 pub mod objects;
 pub mod output;
 pub mod presets;
 pub mod project;
 pub mod projects;
+pub mod ready;
 pub mod search;
 pub mod sent;
 pub mod standing;

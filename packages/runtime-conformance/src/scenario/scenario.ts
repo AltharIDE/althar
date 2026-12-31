@@ -51,7 +51,7 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly during?: true
   /** Asked again until its answer says this, and still does once what brought it is over, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. Of a stream, it is listened to until it says this, and what it said up to there is compared, or, of one that says events, the event that does; one that isn't to say anything, to its end. */
   readonly until?: string
-  /** Asked, and not waited for: the steps after are taken while it is still to be answered, until one waits for it by this name (`answered`); nothing settles meanwhile. */
+  /** Asked, and not waited for: the steps after are taken while it is still to be answered, until one waits for it by this name (`answered`); nothing settles meanwhile. A stream is listened to from then on, past how things stood, until it says `until`. */
   readonly unanswered?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true

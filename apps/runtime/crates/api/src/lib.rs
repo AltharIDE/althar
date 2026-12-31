@@ -5,6 +5,7 @@
 mod accounts;
 mod agent_words;
 mod approvals;
+pub mod attention;
 mod automations;
 mod change_words;
 mod changes;
@@ -192,6 +193,8 @@ pub struct Services {
     /// The phones that may approve, and the challenges they approve calls by.
     pub approvers: Approvers,
     pub approvals: ApprovalChallenges,
+    /// What needs the person, as the app's notifications and its badge say it.
+    pub nudges: attention::Nudges,
     /// How it is reached from anywhere, through Althar's relay.
     pub relay: RelayReaches,
     /// The folders granted this launch.

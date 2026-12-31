@@ -21,10 +21,11 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::{client_refused, not_yet_served};
 use crate::{
-    Services, accounts, approvals, automations, changes, connections, devices, drafts, folders,
-    goals, home, keeps, launches, live_lane, marks, models, places, plans, presets, previews,
-    projects, repositories, rules as project_rules, runs, search, sending, sessions, settings,
-    skills, starting, stuck, task_folders, tasks, teams, terminals, threads, tools, workspace,
+    Services, accounts, approvals, attention, automations, changes, connections, devices, drafts,
+    folders, goals, home, keeps, launches, live_lane, marks, models, places, plans, presets,
+    previews, projects, repositories, rules as project_rules, runs, search, sending, sessions,
+    settings, skills, starting, stuck, task_folders, tasks, teams, terminals, threads, tools,
+    workspace,
 };
 
 /// The API, as far as it is served.
@@ -452,6 +453,7 @@ served! {
     command AnswerQuestion => sessions::answer_question;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
+    stream WatchAttention => attention::watch_attention;
     stream WatchLive => workspace::watch_live;
 }
 

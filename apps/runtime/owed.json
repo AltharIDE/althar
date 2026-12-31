@@ -59,7 +59,6 @@
     "TrustBot",
     "UnlinkCloudProvider",
     "UpdateWorker",
-    "WatchAttention",
     "WorkToward"
   ]
 }

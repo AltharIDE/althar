@@ -305,7 +305,11 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       let feed = yield* watching([], yield* positions)
 
       /** What a stream says on a connection of its own, until it says `until`, and no further, or to its end. */
-      const listened = (step: Extract<Step, { readonly call: string }>, payload: unknown): Effect.Effect<Given, unknown> =>
+      const listened = (
+        step: Extract<Step, { readonly call: string }>,
+        payload: unknown,
+        begun: () => void = () => {},
+      ): Effect.Effect<Given, unknown> =>
         Effect.scoped(
           Effect.gen(function* () {
             const said = wire()
@@ -322,6 +326,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             const listening = Stream.runForEachWhile(stream, (one) =>
               Effect.sync(() => {
                 given = joined(given, one)
+                begun()
                 return upTo() === undefined
               }),
             )
@@ -474,6 +479,15 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           const rpc = Api.requests.get(step.call)
           const payload = command(step, index)
+          const streams = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)
+          if (step.unanswered !== undefined && streams) {
+            // Listened to from here: what the steps after bring comes once it has said how things stand.
+            let begins = false
+            const listening = listened(step, payload, () => (begins = true))
+            unanswered.set(step.unanswered, yield* Effect.forkIn(listening, whole))
+            yield* comes(`${step.call} saying how things stand`, () => begins)
+            return { answer: null }
+          }
           if (step.unanswered !== undefined) {
             // On a connection of its own, as each reads the answer that came last.
             const said = wire()
@@ -481,7 +495,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             unanswered.set(step.unanswered, yield* Effect.forkIn(asking({ client, said }, step, payload), whole))
             return { answer: null }
           }
-          if (rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)) {
+          if (streams) {
             const given = yield* listened(step, payload)
             if ('refused' in given !== (step.refused === true))
               return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: ${step.call} gave ${JSON.stringify(given)}`))

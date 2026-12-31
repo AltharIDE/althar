@@ -197,7 +197,8 @@ impl Runtime {
         let drafts_wake = discards.clone();
         let settles = Queue::sliding(1);
         let used = Queue::sliding(1);
-        let told_wake = [settles.clone(), used.clone()];
+        let nudged = Queue::sliding(1);
+        let told_wake = [settles.clone(), used.clone(), nudged.clone()];
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
@@ -787,6 +788,7 @@ impl Runtime {
                 background.clock().clone(),
             ),
             approvers,
+            nudges: Default::default(),
             relay: RelayReaches::new(identities.clone(), accounts.allow()),
             folders,
             going,
@@ -816,7 +818,9 @@ impl Runtime {
         };
         let pairings = services.pairings.clone();
         let reaches = services.relay.clone();
+        let nudges = services.nudges.clone();
         let serving = Arc::new(Serving::new(services, launch.id.clone()));
+        nudges.begin(serving.api.0.clone(), nudged, scope);
         let listens = Listens {
             identities,
             pairings,
