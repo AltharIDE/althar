@@ -213,7 +213,7 @@ impl Inner {
         if one.is_in_review {
             let skipping = async {
                 let said = self.system_says("task.skip_review", &one.task_id).await?;
-                self.runs.skip_review(&one.task_id, said.cause()).await
+                self.runs.skip_review(&one.task_id, said).await
             };
             self.went("Automations.skipReview", skipping).await;
             return Ok(());

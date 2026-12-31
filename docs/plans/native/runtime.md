@@ -132,7 +132,9 @@ says whether the computer is online; the harness sets it, and what the computer 
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
    picked. `HandOverHeld` (`handing.rs`): a step held for a usage limit goes to who the person, or `change_lead`, names, before its reset.
    `AnswerQuestion` (`asked.rs`): an agent's question answered goes back to it once it has a place, kept until then, and is told to the one
-   on its thread next, or one started for it, where it has gone. A step that waits for a place as a restart left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
+   on its thread next, or one started for it, where it has gone. A step that waits for a place as a restart left it gets none until (c). Then `ChangeTeam` and `ShapeTask` (`team.rs`,
+   `reshaping.rs`; the coordinator's `shaping.rs`), `SkipReview`, and a review taken out of a Ship's route as it reads, stopped behind the press as
+   `SkipReview` stops it. Owed until 5: a review put on a task whose pull request is open, which reads the pull request's head.
 
 Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here. `AroundTurns` has a turn's place already.
 The coordinator hears of a run through FollowUps, never by a call down.

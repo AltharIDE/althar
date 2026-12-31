@@ -1,6 +1,7 @@
 //! Who does a task, how its work is checked and how it ends, changed at any time (packages/runtime/src/api/{coordinator,reviews,
 //! tasks}.ts). A socket may change them, but not take off a review under way or the one after its merge: the person's word.
 
+use althar_record::fields;
 use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
@@ -71,7 +72,8 @@ pub async fn change_team(asked: Commanded<ChangeTeamPayload>) -> Answered<()> {
 /// `SkipReview`.
 pub async fn skip_review(asked: Commanded<SkipReviewPayload>) -> Answered<()> {
     let task_id = asked.payload.task_id.as_str();
-    let skipped = Box::pin(asked.services.runs.skip_review(task_id, asked.cause())).await;
+    let said = asked.envelope("task.skip_review", fields! { "taskId" => task_id });
+    let skipped = Box::pin(asked.services.runs.skip_review(task_id, said)).await;
     skipped.map_err(act_failed("SkipReview"))
 }
 

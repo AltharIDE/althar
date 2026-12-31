@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 
 use crate::fields;
 use crate::json::{Json, sha256_hex};
-use crate::ledger::{Cause, WriteError, Writing};
+use crate::ledger::{WriteError, Writing};
 use crate::set;
 
 /// A command, ready to run (`CommandEnvelope`, `@althar/domain`).
@@ -29,16 +29,6 @@ pub struct Envelope {
     pub aggregate_id: Option<String>,
     /// What it says, digested so its id can't come again with something else.
     pub payload: Json,
-}
-
-impl Envelope {
-    /// Who makes it, and it, as what it writes says.
-    pub fn cause(&self) -> Cause {
-        Cause {
-            actor_id: self.actor_id.clone(),
-            command_id: Some(self.command_id.clone()),
-        }
-    }
 }
 
 impl Envelope {

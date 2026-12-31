@@ -138,7 +138,8 @@ impl Runs {
             return Ok(());
         }
         if steps.ships {
-            inner.changes.carry_ship_on(run).await;
+            let shipping: BoxFuture<'_, ()> = Box::pin(inner.changes.carry_ship_on(run));
+            shipping.await;
             return Ok(());
         }
         // But for the round a quick task was made a change in, which ends as the person asked.

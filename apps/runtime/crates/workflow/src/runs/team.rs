@@ -212,6 +212,8 @@ impl Change {
 struct Written {
     thread: String,
     lead: Option<(Planned, Planned)>,
+    /// Who its session is told leads it from its next turn.
+    tells: Option<Planned>,
     review: Option<ReviewChanged>,
 }
 
@@ -223,15 +225,15 @@ fn of_step(step: &PlanStep) -> Planned {
     }
 }
 
-/// Who leads a task from its next turn, as its plan and its thread say.
+/// Who leads a task from its next turn, as its plan and its thread say, and whether its session was never told of them.
 fn leads(
     connection: &Connection,
     (thread, plan, changed_at): (&str, &Plan, Option<&str>),
     planned: Planned,
     held: Option<&HeldLead>,
-) -> Result<Planned, ReadError> {
+) -> Result<(Planned, bool), ReadError> {
     if !plan.is_accepted {
-        return Ok(planned);
+        return Ok((planned, false));
     }
     let step = PlanStep {
         key: StepKey::Implement,
@@ -241,7 +243,7 @@ fn leads(
         skipped: false,
     };
     let leads = team_leads_of(connection, thread, step, changed_at, held)?;
-    Ok(of_step(&leads.next))
+    Ok((of_step(&leads.next), leads.untold))
 }
 
 /// Whether a review put on a task has no round to come in it: its run is over, or at its ending.
@@ -316,7 +318,7 @@ impl Inner {
             return Err(refused(TaskRefusal::NoLead));
         };
         self.may_read(&before, &asked.steps)?;
-        let lead = writing.read(|connection| {
+        let (lead, untold) = writing.read(|connection| {
             let changed_at = before.text_of("leadChanged").unwrap_or(&plan.proposed_at);
             let of = (thread.as_str(), &plan, Some(changed_at));
             leads(connection, of, led, held).map_err(ActError::from)
@@ -328,6 +330,9 @@ impl Inner {
         // One that names no model or effort keeps that part of the same agent's choice.
         let other =
             |wanted: &Option<String>, has: &Option<String>| wanted.is_some() && wanted != has;
+        // The plan has this lead already, and its session was never told, as a change that failed part of the way left it.
+        let tells = wanted_lead.as_ref().filter(|_| untold);
+        let tells = tells.map(|_| lead.clone());
         let new_lead = wanted_lead.filter(|wanted| {
             wanted.agent_id != lead.agent_id
                 || other(&wanted.model, &lead.model)
@@ -350,7 +355,12 @@ impl Inner {
                     }))
         });
         if new_lead.is_none() && !review_changes {
-            return Ok(None);
+            return Ok(tells.map(|lead| Written {
+                thread,
+                lead: None,
+                tells: Some(lead),
+                review: None,
+            }));
         }
         let comes_off = review_changes && !reviews;
         if !asked.word && comes_off && review_off_takes_word(&before, plan.is_accepted, true) {
@@ -400,6 +410,7 @@ impl Inner {
         }
         Ok(Some(Written {
             thread,
+            tells: new_lead.clone().or(tells),
             lead: new_lead.map(|new| (new, lead)),
             review: change.review.map(|review| ReviewChanged {
                 reviewer: review.as_ref().and_then(Planned::of),
@@ -450,7 +461,7 @@ impl Runs {
                 None => None,
                 Some(lead) => {
                     let at = (thread.as_str(), &of, plan.text_of("leadChanged"));
-                    Some(leads(connection, at, lead, held.as_ref())?)
+                    Some(leads(connection, at, lead, held.as_ref())?.0)
                 }
             };
             Ok(Some(Team {
@@ -482,26 +493,32 @@ impl Runs {
             return Ok(TeamChanged::default());
         };
         // Its review off ends the one under way too, as its card's own command does.
-        if let Some(review) = &written.review
-            && review.reviewer.is_none()
-            && review.when != Reviews::NextShip
-        {
-            let said = self.skips_as(&asked).await?;
-            self.skip_review(&asked.task_id, said.cause()).await?;
-        }
-        let lead = match written.lead {
-            None => None,
-            Some((lead, was)) => {
+        let off = written
+            .review
+            .as_ref()
+            .is_some_and(|review| review.reviewer.is_none() && review.when != Reviews::NextShip);
+        let skipped = match off {
+            true => self.skips_for(&asked).await,
+            false => Ok(()),
+        };
+        // The lead it has now takes over whatever became of that: its plan names it already.
+        let when = match &written.tells {
+            None => Leads::Now,
+            Some(lead) => {
                 let next = LeadChoice {
                     agent_id: lead.agent_id.clone(),
                     model: lead.model.clone(),
                     effort: lead.effort.clone(),
                 };
                 let when = inner.sessions.lead_by(&written.thread, next).await?;
-                let when = when.unwrap_or(Leads::Now);
-                Some(LeadChanged { lead, was, when })
+                when.unwrap_or(Leads::Now)
             }
         };
+        skipped?;
+        if written.lead.is_none() && written.review.is_none() {
+            return Ok(TeamChanged::default());
+        }
+        let lead = (written.lead).map(|(lead, was)| LeadChanged { lead, was, when });
         let task = asked.task_id;
         (inner.write(move |writing| touch_card(writing, &task))).await?;
         Ok(TeamChanged {
@@ -510,10 +527,10 @@ impl Runs {
         })
     }
 
-    /// The command that skips a task's review, as whoever changes its team has it.
-    async fn skips_as(&self, asked: &TeamAsked) -> Result<Envelope, ActError> {
-        let (task, actor) = (asked.task_id.clone(), asked.actor_id.clone());
-        self.skips(&task, &actor).await
+    /// Skips a task's review as its team changes, by whoever changes it.
+    async fn skips_for(&self, asked: &TeamAsked) -> Result<(), ActError> {
+        let said = self.skips(&asked.task_id, &asked.actor_id).await?;
+        self.skip_review(&asked.task_id, said).await
     }
 
     /// The command that skips a task's review, by `actor_id`.

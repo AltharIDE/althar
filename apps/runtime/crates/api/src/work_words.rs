@@ -74,6 +74,7 @@ pub fn code_words(code: &Code) -> Option<String> {
                 PlacementRefusedWhy::Aside => table.aside.to_owned(),
                 PlacementRefusedWhy::NoneFree => table.none_free.to_owned(),
                 PlacementRefusedWhy::Started => table.started.to_owned(),
+                PlacementRefusedWhy::OnWorker => table.on_worker(worker, home),
                 PlacementRefusedWhy::Workspace => work.plan_unfit.workspace(home),
                 PlacementRefusedWhy::Review => work.plan_unfit.review(home),
                 PlacementRefusedWhy::Local => work.plan_unfit.local.to_owned(),
