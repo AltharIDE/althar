@@ -782,7 +782,7 @@
       "rust": ["apps/runtime/crates/store/tests/evidence.rs"],
       "vectors": ["apps/runtime/crates/store/tests/vectors/evidence.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
-      "owed": "What of it is written out for a reviewer comes with reviews, and a picture of the computer's screen handed as evidence is held only where there is none."
+      "owed": "A picture of the computer's screen handed as evidence is held only where there is none."
     },
     "packages/runtime/tests/store/artifacts/evidenceWords.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/evidence.rs"],
