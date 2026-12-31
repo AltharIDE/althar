@@ -345,6 +345,24 @@ impl Inner {
             said: carrying.said.clone(),
             ..onto
         });
+        let starting = self.starts_told(run, (step, attempt_id), onto, carrying);
+        let starting: BoxFuture<'_, _> = Box::pin(starting);
+        if !(self.sessions.starting_told(&run.thread, starting)).await? {
+            return Ok(());
+        }
+        self.sessions.wake(&run.thread);
+        Ok(self.touched(run).await?)
+    }
+
+    /// The lead of a step carried on, started or kept, and told how: whether the step still goes on with it.
+    async fn starts_told(
+        &self,
+        run: &Run,
+        (step, attempt_id): (StepKind, Option<&str>),
+        onto: Option<Onto>,
+        carrying: Carrying,
+    ) -> Result<bool, SessionError> {
+        let tells = matches!(carrying.answer, StepAnswer::Tell { .. });
         let session = self.lead_on(run, onto).await?;
         // The words before the step says it runs, which is when it stops keeping them.
         if tells && self.still_open(run, attempt_id).await? {
@@ -355,7 +373,7 @@ impl Inner {
             if !self.begins(run, attempt_id, on, true).await?
                 || !self.still_open(run, Some(attempt_id)).await?
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         if !tells {
@@ -373,8 +391,7 @@ impl Inner {
             };
             self.sessions.send(message).await?;
         }
-        self.sessions.wake(&run.thread);
-        Ok(self.touched(run).await?)
+        Ok(true)
     }
 
     /// Tries a step again by itself on `lead`, on its model and effort, told to carry on by a command of this `payload`.

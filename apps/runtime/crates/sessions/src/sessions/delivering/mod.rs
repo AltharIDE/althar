@@ -291,7 +291,18 @@ impl Core {
             return Ok(false);
         }
         if !idle {
-            looping.outside(self.batches.ready(thread_id)).await;
+            // Its stop waits for this to be over: what is still being said goes to whoever has the thread next.
+            let said = async {
+                tokio::select! {
+                    biased;
+                    () = self.batches.ready(thread_id) => true,
+                    _ = running.stop_recorded.wait() => false,
+                }
+            };
+            if !looping.outside(said).await {
+                running.now().stop_next = None;
+                return Ok(false);
+            }
         }
         // From here to its prompt going out is the turn getting ready, which its timings keep.
         let from = self.now();
