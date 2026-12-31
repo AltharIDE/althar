@@ -16,7 +16,7 @@ import type { FollowUps, Owed } from '../store/records/followUps'
 import type { Instance } from '../store/instance/instance'
 import { type LeftRunning, type ShownLeftRunning, shownOf } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
-import type { Live, TurnStopper } from '../store/instance/live'
+import type { Live, SessionStop, TurnStopper } from '../store/instance/live'
 import type { TimeTold } from '../kit/time/localTime'
 import { type Models, modelsOf } from '../agents/models/models'
 import type { Permissions, RequestContext } from '../policy/permissions/permissions'
@@ -637,7 +637,7 @@ export const heardContext = (running: Running, event: SessionEvent) => {
 export const accountOf = (input: { readonly accountId?: string }) => (input.accountId === undefined ? {} : { accountId: input.accountId })
 
 export type StopRequest =
-  | { readonly state: 'completed'; readonly reason: 'stopped' | 'shutdown' | 'settled' | 'idle' }
+  | { readonly state: 'completed'; readonly reason: SessionStop }
   | { readonly state: 'lost' }
   | { readonly state: 'superseded'; readonly by: string }
 

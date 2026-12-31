@@ -104,6 +104,15 @@ import { ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { stuckWhyOf, summarize } from '../../store/words/words'
 
+/**
+ * Whether an end is a stop of its thread's lead: its session's or its turn's, by the person or a task's stop. An older release's
+ * session's end didn't say why.
+ */
+const stoppedLead = (event: TurnEnd | SessionEnd) =>
+  event._tag === 'SessionEnded'
+    ? event.state === 'completed' && (event.reason === undefined || event.reason === 'stopped')
+    : event.state === 'interrupted' && (event.stoppedBy === 'person' || event.stoppedBy === 'task_stop')
+
 /** How a session's end says why it ended, where something said: the reason in its fact (`cutShort`). */
 /** Why a review stopped, by who stopped its reviewer's turn, as its card and the task's thread say it. */
 const STOPPED_REVIEW: Record<TurnStopper | 'unsaid', { readonly title: string; readonly detail: string }> = {
@@ -1955,14 +1964,19 @@ export class Runs extends Context.Service<
             )
         })
 
-      /** A monotonic count fences a host read against a newer instruction, even before its event is handled. */
-      const externalInstructions = (threadId: string) =>
+      /**
+       * What the person told a thread, from a window or a paired device, and how much of it its lead hasn't read. It only grows,
+       * so it fences a host read against their newer words, even before those are handled. What releases a wait (`heardPerson`)
+       * and what fences it count the same words: a wait fenced by words that never release it would never be looked at again.
+       * A socket's message, though by the person's actor, is not their word: it waits for the lead's next turn.
+       */
+      const toldByPerson = (threadId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [inputs] = yield* sql<{ total: number; queued: number }>`
             SELECT count(*) AS total, coalesce(sum(CASE WHEN u.state = 'queued' THEN 1 ELSE 0 END), 0) AS queued
             FROM user_inputs u JOIN actors a ON a.id = u.author_actor_id
-            WHERE u.thread_id = ${threadId} AND a.kind = 'person'`
+            WHERE u.thread_id = ${threadId} AND a.kind = 'person' AND u.sender_kind IN ('window', 'paired_device')`
           return inputs ?? { total: 0, queued: 0 }
         })
 
@@ -1979,8 +1993,8 @@ export class Runs extends Context.Service<
             WHERE t.id = ${threadId}`
               for (const one of waiting) {
                 // A delayed turn-start event must not cancel a wait the lead set after reading that instruction.
-                const count = externalWaitOf(one.output)?.instructionCount
-                if (why === 'person' && count !== undefined && count >= (yield* externalInstructions(threadId)).total) continue
+                const read = externalWaitOf(one.output)?.wordsRead
+                if (why === 'person' && read !== undefined && read >= (yield* toldByPerson(threadId)).total) continue
                 const revision = yield* moveAttempt(one.id, {
                   to: 'running',
                   set: { holdReason: null, output: null },
@@ -2076,18 +2090,15 @@ export class Runs extends Context.Service<
               return
             }
           }
-          // A declared external wait is a valid end of turn, not a missing report or a blank answer.
+          // A declared external wait is a valid end of turn, not a missing report or a blank answer. Only a stop takes it back: a
+          // lead at rest let go, for its worker to update, say, still waits, as one does whose turn Althar stopped or whose agent went.
           const [watching] = yield* sql<{ id: string }>`
             SELECT a.id FROM threads t JOIN runs r ON r.task_id = t.task_id AND r.state = 'running'
             JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
             JOIN node_attempts a ON a.node_id = n.id AND a.state = 'held' AND a.hold_reason = 'external'
             WHERE t.id = ${event.threadId} LIMIT 1`
           if (watching !== undefined) {
-            if (
-              (event._tag === 'SessionEnded' && event.state === 'completed') ||
-              (event._tag === 'TurnEnded' && event.state === 'interrupted')
-            )
-              yield* releaseExternalOn(event.threadId, 'lead_stopped')
+            if (stoppedLead(event)) yield* releaseExternalOn(event.threadId, 'lead_stopped')
             else return
           }
           if (event._tag === 'TurnEnded' && event.state === 'completed' && event.errorClass === undefined) {
@@ -3205,7 +3216,7 @@ export class Runs extends Context.Service<
         digestAll,
         dropped,
         ended,
-        externalInstructions,
+        toldByPerson,
         going,
         holdsChanged,
         instance,
@@ -3258,7 +3269,7 @@ export class Runs extends Context.Service<
         connectivity,
         currentRun,
         externalEvery,
-        externalInstructions,
+        toldByPerson,
         finish,
         holdPastStep,
         going,

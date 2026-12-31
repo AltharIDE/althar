@@ -32,7 +32,11 @@ export const ExternalWait = Schema.Struct({
   reason: Schema.String,
   conditions: Schema.Array(Condition).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
   mode: Schema.Literals(['any', 'all']),
-  instructionCount: Schema.optional(Schema.Int),
+  /**
+   * How much the person had told the lead as it began to wait, by the count that also releases it (`toldByPerson`). Released
+   * versions kept another count as `instructionCount`, of a socket's messages too, which is left unread.
+   */
+  wordsRead: Schema.optional(Schema.Int),
   since: Timestamp,
   deadline: Timestamp,
   nextCheck: Timestamp,
