@@ -9,6 +9,7 @@ use std::sync::Arc;
 use althar_agents::system::Variables;
 use althar_connectors::code_hosts::branch_copy_git::GitCopies;
 use althar_connectors::model::Product;
+use althar_connectors::products::{available, takes_a_code};
 use althar_git::Git;
 use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::machine::spawner::Spawner;
@@ -87,10 +88,14 @@ impl ConnectionsGiven {
                 ),
             ),
         ];
+        // A sign-in that comes back to this computer's loopback address is nobody's where their browser is on another
+        // (`deviceSignInsOnly`): a workspace's host says so.
+        let comes_back = text("ALTHAR_LOOPBACK_SIGN_IN").is_none_or(|on| on != "0");
         let known = client_ids.into_iter();
         Self {
             apps: Apps {
                 client_ids: known
+                    .filter(|(product, _)| comes_back || takes_a_code(*product))
                     .filter_map(|(product, id)| Some((product, id?)))
                     .collect(),
                 github: given("ALTHAR_GITHUB_APP", option_env!("ALTHAR_GITHUB_APP")),
@@ -98,6 +103,13 @@ impl ConnectionsGiven {
             #[cfg(feature = "testing")]
             fake: FakeCodeHost::read(&text),
         }
+    }
+
+    /// The services with a sign-in in the browser that this Althar has no app of its own at, so each takes a pasted token.
+    pub fn without_apps(&self) -> impl Iterator<Item = Product> {
+        let signs_in = available().filter(|info| info.browser.is_some());
+        let missing = signs_in.filter(|info| !self.apps.client_ids.contains_key(&info.product));
+        missing.map(|info| info.product)
     }
 
     /// The person's connections, over what there is to connect to.
@@ -153,5 +165,31 @@ mod tests {
         let linear = read.apps.client_ids.get(&Product::Linear);
         assert_eq!(linear.map(String::as_str), Some("a-developer's"));
         assert_eq!(read.apps.github.as_deref(), Some("althar-dev"));
+        assert!(
+            !read
+                .without_apps()
+                .any(|product| product == Product::Linear)
+        );
+    }
+
+    #[test]
+    fn a_host_whose_person_is_elsewhere_takes_only_the_sign_ins_by_a_code() {
+        let products = |loopback: Option<&str>| {
+            let read = ConnectionsGiven::read(|name| {
+                let id = name.ends_with("_CLIENT_ID").then(|| "made-up".into());
+                id.or_else(|| {
+                    loopback
+                        .filter(|_| name == "ALTHAR_LOOPBACK_SIGN_IN")
+                        .map(Into::into)
+                })
+            });
+            let mut products: Vec<Product> = read.apps.client_ids.into_keys().collect();
+            products.sort_by_key(|product| product.as_str());
+            products
+        };
+        let codes = [Product::GitHub, Product::GitLab];
+        let all = [codes[0], codes[1], Product::Linear, Product::Trello];
+        assert_eq!(products(Some("0")), codes);
+        assert_eq!(products(None), all);
     }
 }

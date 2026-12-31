@@ -24,28 +24,12 @@
     },
     {
       "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "An agent installed outside a Flatpak's sandbox reads as not here."
-    },
-    {
-      "of": [
         "GetRelayReach",
         "SetRelayReach",
         "NewRelayKey"
       ],
       "waits": "The person's Althar account (R5)",
       "what": "Nobody reads as signed in, so the relay is never linked; its link, its door and its switch are here."
-    },
-    {
-      "of": [
-        "ListEditors",
-        "OpenInEditor",
-        "OpenCode"
-      ],
-      "waits": "The look out of a Flatpak's sandbox",
-      "what": "The person's editors outside a Flatpak's sandbox aren't found, nor opened."
     },
     {
       "of": [

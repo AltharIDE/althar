@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use althar_connectors::model::Product;
 use althar_kit::background::{AfterOpen, Background, Opener, Scope};
 use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
@@ -62,7 +63,18 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         pid = std::process::id(),
         "Startup"
     );
-    // The app shows how far a slow start has come: the device's part has nothing to it here.
+    let without: Vec<&str> = (environment.connections.without_apps())
+        .map(Product::as_str)
+        .chain((environment.agents.copilot_client_id.is_none()).then_some("copilot"))
+        .collect();
+    if !without.is_empty() {
+        let services = without.join(", ");
+        tracing::info!(
+            services,
+            "This build has no app of Althar's at these services"
+        );
+    }
+    // The app shows how far a slow start has come: a Flatpak's device is asked as the agents begin.
     control.post(&json!({ "type": "startup-stage", "stage": "device" }));
     control.post(&json!({ "type": "startup-stage", "stage": "data" }));
     let background = Background::new(ground.clock.clone());

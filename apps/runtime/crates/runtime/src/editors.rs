@@ -13,9 +13,11 @@ use althar_kit::machine::left;
 use althar_kit::machine::spawner::{Command, Spawner};
 use althar_record::json::Json;
 use althar_rt_api::{Editor, Editors, OpenAt};
+use althar_rt_place::agents::installs::OnDevice as _;
 use futures_util::future::BoxFuture;
 
 use crate::agents::took;
+use crate::on_device::{Device, SPAWN};
 
 /// How an editor's command is told a file and a line.
 #[derive(Clone, Copy)]
@@ -299,23 +301,49 @@ fn found(
     KNOWN.iter().filter(here).map(said).collect()
 }
 
+/// The commands editors go by on Linux.
+pub(crate) fn commands() -> impl Iterator<Item = &'static str> {
+    KNOWN.iter().filter_map(|known| Some(known.cli?.0))
+}
+
+/// The same command run out on the device, outside a Flatpak's sandbox, and left running there: an editor of the person's
+/// needs their display and their session, so it has all of the device's environment.
+fn out_there(step: Step, path: impl Fn(&str) -> String) -> Step {
+    let (command, args) = match step {
+        Step::Ends(command, args) => (command.to_owned(), args),
+        Step::Stays(command, args) => (command, args),
+    };
+    let args = args.iter().map(|arg| path(arg));
+    let args = ["--host".to_owned(), command].into_iter().chain(args);
+    Step::Stays(SPAWN.to_owned(), args.collect())
+}
+
 /// This computer's editors.
 pub struct EditorsHere {
     computer: Arc<Computer>,
     spawner: Arc<dyn Spawner>,
+    /// The device outside a Flatpak's sandbox, where the person's own are.
+    device: Option<Arc<Device>>,
 }
 
 impl EditorsHere {
-    pub fn new(computer: Arc<Computer>, spawner: Arc<dyn Spawner>) -> Self {
-        Self { computer, spawner }
+    pub fn new(
+        computer: Arc<Computer>,
+        spawner: Arc<dyn Spawner>,
+        device: Option<Arc<Device>>,
+    ) -> Self {
+        Self {
+            computer,
+            spawner,
+            device,
+        }
     }
 }
 
-/// Where an editor's command is: the person's, on the PATH or where installers put it. In a Flatpak theirs are outside the
-/// sandbox, where nothing looks yet.
-fn command_on(computer: &Computer, cli: &str) -> Option<String> {
-    if computer.flatpak().is_some() {
-        return None;
+/// Where an editor's command is: the person's, on the PATH or where installers put it; in a Flatpak, out on the device.
+fn command_on(computer: &Computer, device: Option<&Device>, cli: &str) -> Option<String> {
+    if let Some(device) = device {
+        return device.place_of(cli);
     }
     let none = Copies {
         bundled: None,
@@ -338,18 +366,31 @@ async fn off<T: Default + Send + 'static>(look: impl FnOnce() -> T + Send + 'sta
 
 impl Editors for EditorsHere {
     fn found(&self) -> BoxFuture<'static, Vec<Editor>> {
-        let computer = self.computer.clone();
+        let (computer, device) = (self.computer.clone(), self.device.clone());
         Box::pin(off(move || {
-            found(&computer, Path::exists, |cli| command_on(&computer, cli))
+            found(&computer, Path::exists, |cli| {
+                command_on(&computer, device.as_deref(), cli)
+            })
         }))
     }
 
     fn open(&self, editor: String, at: OpenAt) -> BoxFuture<'static, bool> {
         let (computer, spawner) = (self.computer.clone(), self.spawner.clone());
+        let device = self.device.clone();
         Box::pin(async move {
             let system = computer.system;
-            let steps =
-                off(move || steps(system, &editor, &at, |cli| command_on(&computer, cli))).await;
+            let steps = off(move || {
+                let device = device.as_deref();
+                let steps = steps(system, &editor, &at, |cli| {
+                    command_on(&computer, device, cli)
+                });
+                let there = |step| match device {
+                    Some(device) => out_there(step, |arg| device.path(arg)),
+                    None => step,
+                };
+                steps.into_iter().map(there).collect::<Vec<_>>()
+            })
+            .await;
             let mut opened = false;
             for step in steps {
                 opened = match step {
@@ -489,6 +530,33 @@ mod tests {
             [ends("open", &["/w/a.pdf"])]
         );
         assert_eq!(steps("emacs", None, None), []);
+    }
+
+    #[test]
+    fn open_out_on_the_device_where_a_flatpak_can_not_see_them() {
+        let path = |path: &str| path.replace("/run/flatpak/doc", "/run/user/1000/doc");
+        let place = at(
+            "/run/flatpak/doc/w",
+            Some("/run/flatpak/doc/w/a.ts"),
+            Some(3.0),
+        );
+        let steps = |editor: &str| {
+            let steps = steps(System::Linux, editor, &place, |cli| {
+                Some(format!("/usr/bin/{cli}"))
+            });
+            (steps.into_iter().map(|step| out_there(step, path))).collect::<Vec<_>>()
+        };
+        let there = |args: &[&str]| stays("flatpak-spawn", args);
+        let folder = "/run/user/1000/doc/w";
+        assert_eq!(
+            steps("vscode"),
+            [
+                there(&["--host", "/usr/bin/code", folder]),
+                there(&["--host", "/usr/bin/code", "-g", &format!("{folder}/a.ts:3")]),
+            ]
+        );
+        assert_eq!(steps("files"), [there(&["--host", "xdg-open", folder])]);
+        assert!(commands().any(|command| command == "code"));
     }
 
     #[test]
