@@ -3,6 +3,7 @@ import { BUILT, BUILT_FIXED, DESCRIBED, played, type Script, script, type Turn }
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
+import { SqlClient } from 'effect/sql'
 
 import { Queries } from '../../../src/read/queries/queries'
 import { askedIn, fixesCode } from '../../../src/workflow/changes/othersAtWork'
@@ -104,6 +105,13 @@ const askClaude = (github: FakeService, threadId: string, body = '@claude the te
     github.commentAs(1, 'dana', body)
     yield* until(arrivals(threadId), (all) => all.some((one) => one.kind === 'comment' && one.from === 'dana' && one.text === body))
   })
+
+/** How often Althar sent a lead word that its checks failed, taken up by it or waiting for its next turn. */
+const checksTold = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const [told] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM observations WHERE kind = 'checks_sent'`
+  return told?.count ?? 0
+})
 
 /** What the person says to the lead in the task's thread. */
 const say = (threadId: string, body: string) =>
@@ -336,8 +344,13 @@ describe('checks that fail while another agent is at work on the pull request', 
     const { working, bare } = hosted()
     const { github, at } = pullRequest(bare)
     // What the person said and that the checks failed come to it together, or one turn after the other, as the session
-    // takes them: its first turn after commits a fix, and a second, where there is one, has nothing left to do.
-    const agent = script({ lead: [did, fixes, [{ say: 'Fixed them already.' }]] })
+    // takes them: its first turn after commits a fix, and a second, where there is one, has nothing left to do. The fix is
+    // done only once Althar told it: held for their push before, it is told nothing it has already mended.
+    let goOn = () => {}
+    const told = new Promise<void>((resolve) => (goOn = resolve))
+    const [commits, ...pushes] = fixes
+    const once: Turn = [commits as Turn[number], { call: 'push_to_pull_request', input: () => told.then(() => ({})) }, ...pushes.slice(1)]
+    const agent = script({ lead: [did, once, [{ say: 'Fixed them already.' }]] })
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
@@ -348,6 +361,8 @@ describe('checks that fail while another agent is at work on the pull request', 
       // The person tells the lead to take them: it is told they failed, with no wait left, and fixes them. Its fix, made in
       // a turn the person started, waits for their push (ADR-072).
       yield* say(threadId, 'Go ahead and fix the checks yourself.')
+      yield* until(checksTold, (count) => count === 1)
+      goOn()
       yield* until(
         Effect.sync(() => toldLead(agent).slice(1).join('\n')),
         (said) => said.includes('Checks failed on PR #1'),

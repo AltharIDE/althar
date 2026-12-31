@@ -325,7 +325,7 @@ export const drafts: ReadonlyArray<Scenario> = [
       reads,
       { call: 'GetBoard', with: { projectId: '$project.id' } },
       { host: [{ act: 'fail', method: 'create', reason: 'rejected', message: 'Issues are off here.' }] },
-      { call: 'FileIssueDraft', with: { draftId: LEADS } },
+      { call: 'FileIssueDraft', with: { draftId: LEADS }, as: 'device' },
       soon,
       // Too many calls, and no word of when: asked again after a wait of its own, which its card says meanwhile.
       { host: [{ act: 'fail', method: 'create', reason: 'rate_limited', message: 'Slow down.' }] },
@@ -364,9 +364,9 @@ export const drafts: ReadonlyArray<Scenario> = [
       { call: 'ApplyIssueChanges', with: { changesId: CHANGES }, refused: true },
       { host: [{ act: 'fail', method: 'comment', reason: 'unreachable', message: 'No answer.' }] },
       // Its lead is told of each, in its next turn: none has begun, so the clock stays where it is.
-      { call: 'ApplyIssueChanges', with: { changesId: MORE } },
+      { call: 'ApplyIssueChanges', with: { changesId: MORE }, as: 'device' },
       reads,
-      { call: 'ApplyIssueChanges', with: { changesId: MORE } },
+      { call: 'ApplyIssueChanges', with: { changesId: MORE }, as: 'device' },
       reads,
     ],
   },
@@ -405,7 +405,8 @@ export const drafts: ReadonlyArray<Scenario> = [
       { call: 'PreferIssueCards', with: { threadId: 'thr_gone', atOnce: false }, refused: true },
       { call: 'GetBoard', with: { projectId: '$listed.projects.1.id' }, keep: 'board' },
       // No turn has begun of what either is told now, so the clock stays where it is.
-      { call: 'PreferIssueCards', with: { threadId: '$board.tasks.0.threadId', atOnce: false } },
+      // From their phone: its lead hears it from there too, as its receipt says.
+      { call: 'PreferIssueCards', with: { threadId: '$board.tasks.0.threadId', atOnce: false }, as: 'device' },
       { call: 'GetThread', with: { threadId: '$board.tasks.0.threadId' } },
       { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
     ],

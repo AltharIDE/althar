@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use althar_protocol::Caller;
+use althar_record::ledger::pressed;
 use althar_wire::generated::ApiError;
 use althar_wire::generated::areas;
 use althar_wire::generated::calls::{self, CALLS};
@@ -69,7 +70,8 @@ where
                     return Box::pin(async move { Err(Failure::Fail(refused)) });
                 }
                 let cause = cause(&asked.caller.identity, &asked.command_id);
-                let answering = cause.over(handle(asked));
+                let device = asked.caller.identity.device_id.clone();
+                let answering = pressed::over(device, cause.over(handle(asked)));
                 Box::pin(async move { encode(&answering.await?) })
             }),
         };

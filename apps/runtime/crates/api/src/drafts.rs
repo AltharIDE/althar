@@ -148,7 +148,6 @@ async fn preferring(asked: &Commanded<PreferIssueCardsPayload>) -> Result<(), Se
     let envelope = Envelope {
         command_id: format!("cmd_{}", &once[..32]),
         actor_id: asked.instance().system_id.clone(),
-        device_id: asked.instance().device_id.clone(),
         ..asked.envelope(
             "thread.send",
             fields! { "threadId" => thread_id, "preferIssueCards" => at_once },
