@@ -175,6 +175,49 @@ Althar starts the same agent afresh when it loses its session or the task
 moves to another folder. The replacement receives the task's records and
 earlier conversation before it carries on.
 
+## What changed while it was away
+
+A lead can stop for hours: at a usage limit, for a lost connection, a restart, or
+just between turns. Meanwhile the person may fix something in its folder
+themselves. The lead still remembers the files as it left them, and could write
+its old version back. So a lead's turn opens by naming what changed since its
+last turn ended: "Changed in your folder since your last turn: `src/vat.ts`,
+`src/vat.test.ts`. You didn't make these changes. Read them again before you
+edit them, and keep them unless asked otherwise." Five files are named at most,
+and the rest are counted. Nothing is said where nothing changed. It works the
+same way for every agent and every way a turn starts. It is said once, in the
+turn's opening news, and never in a brief, so a lead handed over to another
+agent hears it once too. A fresh session's first turn, its brief alone with
+nothing said to it, still carries it before the brief's closing.
+
+- **What the lead last saw is kept as each of its turns ends,** where the agent
+  was given the turn. Each folder's files are kept as a commit under
+  `refs/althar/seen/<thread>/<folder>`. Untracked files are included and
+  ignored ones left out, and Althar's own folder is never staged, so a clone
+  kept there can't stop the read. A compaction moves nothing. Nor does a turn
+  that failed before its agent said or did anything: it saw nothing, and what
+  carries its step on isn't kept waiting for its end. A lead's first turn has
+  nothing to compare with, so git isn't asked, and a removed project's
+  repositories are neither read nor written. As the next turn
+  is made, before its prompt, the folder now is compared with that. This costs
+  one snapshot in git's own processes, about 40 to 60 ms for a 6,000-file
+  worktree, and nothing on a thread that answers the person.
+- **Its worktrees and a Local checkout on this computer are read.** Local is
+  where the person's own edits are likeliest. A worker's folder isn't read yet:
+  its files are on the worker, and reading them there is a later step.
+- **What Althar changed itself is left out.** A commit Althar makes as itself
+  (`althar@localhost`, as when it brings a merged base into a stacked change)
+  isn't named, unless someone else's commit or an edit changed the same file
+  since. Commits are read along the branch's own line, so a merge Althar made
+  counts as its own, whoever wrote the commits it brought in. What a Take back puts back counts as seen. Althar's commits of the
+  lead's own work change no file, so they show nothing. A rebase or split Althar
+  makes as the person when it ships is named like any other change, since the
+  lead didn't make it either.
+- **A helper's work isn't named as the person's.** The words say only that the
+  lead didn't make the change, never who did. A writing helper works in its own
+  copy, and its work comes in when the lead brings it in. A helper that writes
+  in the lead's worktree is named with the rest.
+
 ## Reading plan usage
 
 Althar shows how much of each plan's windows is left, and steers new work away from an account that is nearly out. ACP doesn't carry plan windows, so Althar reads them from the agent first: Claude's live `_meta`, Codex's app-server, and OpenCode's own server for OpenCode Go. Where the agent says nothing, Althar may make one **usage read**. That is the single exception to the rule that Althar never reads an agent's credentials.
@@ -216,3 +259,4 @@ People asked what a task cost. What they want to know is how much of each subscr
 - 13 Nov 2026: account selection is a choice of strategies in Settings and project rules. Model pickers show models and effort; account quota stays in Plan usage. Keep model records its next-turn choice immediately; a work headline excludes queue and startup time and never joins separate model turns across an idle gap.
 - 2 Dec 2026: an agent can be turned off as a whole, its work going to the next fallback and never to a sign-in; any account can be removed, the usual folder's too, with Undo.
 - 19 Dec 2026: what is sent now is said in the turn running where its agent can take it (Claude Code), rather than the turn being stopped ([Steering a turn](#steering-a-turn), DEV-244).
+- 23 Dec 2026: a lead's turn opens by naming the files that changed in its folder since its last turn, which it didn't change ([What changed while it was away](#what-changed-while-it-was-away), DEV-354).

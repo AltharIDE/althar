@@ -26,6 +26,7 @@ import {
   worktreeOf,
 } from '../../../src/connections/codeHosts/lineComments'
 import { Secrets } from '../../../src/connections/secrets'
+import { changedLine } from '../../../src/sessions/turns/whileAway'
 import { hunksOf } from '../../../src/workspace/worktrees/taskFindings'
 
 import { fakeAgents, fakeConnectors, repository, ROOMY } from '../../support/support'
@@ -212,7 +213,11 @@ describe('comments on the diff, from the window', () => {
           const { client, task } = yield* connected
           const { threadId } = task
           yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
-          const started = yield* until(client.GetThread({ threadId }), (thread) => idle(thread) && thread.task.worktree !== null)
+          // Its first turn answered: idle before it starts isn't done with it.
+          const started = yield* until(
+            client.GetThread({ threadId }),
+            (thread) => idle(thread) && thread.task.worktree !== null && replies(thread).length > 0,
+          )
           const worktree = started.task.worktree ?? ''
           // What the lead wrote so far, not committed yet: the person comments on its second and third lines, and on the first.
           writeFileSync(join(worktree, 'notes.md'), 'one\ntwo\nthree\nfour\n')
@@ -246,7 +251,9 @@ describe('comments on the diff, from the window', () => {
           const answered = yield* until(client.GetThread({ threadId }), (thread) => idle(thread) && replies(thread).length > before)
 
           // The lead's next turn read them after the person's words: each with its file, its lines and its code (the fake agent echoes what it reads).
-          assert.strictEqual(replies(answered).at(-1), `echo: ${withLineComments('Two things.', [onTwo, onOne])}`)
+          // Written between its turns, the file is named first, as one it didn't change (sessions/turns/whileAway.ts).
+          const changed = changedLine([{ path: 'notes.md', deleted: false }])
+          assert.strictEqual(replies(answered).at(-1), `echo: ${changed}\n\n${withLineComments('Two things.', [onTwo, onOne])}`)
           assert.include(replies(answered).at(-1), 'Comment 1, on `notes.md`, lines 2–3:\n\n```md\ntwo\nthree\n```\n\nSay why these two.')
 
           // The thread shows the person's words as they wrote them, and the comments beside them, each by its id.

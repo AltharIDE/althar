@@ -19,6 +19,7 @@ import {
   TurnSnapshot,
   type RestorePlan,
 } from './snapshots'
+import { foldSeen } from './whileAway'
 
 const fail = (why: Parameters<typeof UndoRefused.of>[0]) => UndoRefused.of(why)
 const content = UserMessageItem.fields.content.fields
@@ -230,7 +231,7 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
     yield* sql`INSERT OR REPLACE INTO turn_undo_recoveries ${sql.insert({ commandId: input.envelope.commandId, threadId: target.threadId, plans: JSON.stringify(plans), state: 'prepared' })}`
     return yield* Effect.gen(function* () {
       for (const plan of plans) yield* applyRestore(plan)
-      return yield* commands.execute({
+      const undone = yield* commands.execute({
         envelope: input.envelope,
         projectId: target.projectId,
         result: UndoTurnResult,
@@ -271,6 +272,15 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
           }
         }),
       })
+      // What it put back is Althar's, not the person's: its lead isn't told it changed while it was away (whileAway.ts).
+      for (const folder of current)
+        yield* foldSeen(
+          target.threadId,
+          folder.id,
+          folder.path,
+          plans.filter((plan) => plan.cwd === folder.path).flatMap((plan) => plan.paths),
+        )
+      return undone
     }).pipe(
       Effect.onError(() =>
         recoverTurnUndo(target.threadId).pipe(Effect.catchCause((cause) => Effect.logError('Chat undo recovery is pending', cause))),
