@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+import { budget } from '@althar/testing/budget'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
@@ -233,7 +234,9 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
     const coordinator = pills.getByRole('tab', { name: 'Coordinator', exact: true })
     await expect(coordinator).toHaveAttribute('aria-selected', 'true')
 
-    await startAside(page, 'Which file holds the retry?\n[lead:finish] [lead:answered]')
+    // Its lead works until it is stopped, so the × always lands while that lead is still at work, as it does whenever CI is
+    // slow (#941): the clear is what stops it.
+    await startAside(page, 'Which file holds the retry?\n[lead:wait]')
     const aside = pills.getByRole('tab', { name: 'Which file holds the retry?' })
     await expect(aside).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('button', { name: 'Make it a task' })).toBeVisible()
@@ -292,7 +295,9 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
     await page.screenshot({ path: 'test-results/aside-waiting.png', scale: 'css' })
     const workId = (await work.getAttribute('data-aside')) ?? ''
     // Refused, the person is brought back from the task to the aside, with why, and can press it again.
-    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
+    // A second writer beside the runtime, which may be writing as it does: it waits its turn at the store's lock, as the
+    // runtime's own connections do, rather than fail on the first write it meets ("database is locked").
+    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { timeout: budget.medium })
     store.exec(
       "CREATE TRIGGER refused BEFORE UPDATE OF shelf ON tasks WHEN NEW.shelf IS NULL BEGIN SELECT RAISE(ABORT, 'held back by the test'); END",
     )
