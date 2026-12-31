@@ -45,7 +45,7 @@ fn team(home: &Home, input: &Json) -> Value {
     let planned = read_as(input.get("planned").unwrap());
     let changed_at = input.text_of("changedAt");
     let team = team_leads_of(&home.beside, THREAD, planned, changed_at, held.as_ref()).unwrap();
-    json!({ "current": team.current.as_ref().map(step), "next": step(&team.next) })
+    json!({ "current": team.current.as_ref().map(step), "next": step(&team.next), "untold": team.untold })
 }
 
 fn stands_in(home: &Home) -> Value {
