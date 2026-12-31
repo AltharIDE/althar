@@ -1287,6 +1287,7 @@ fn keep_painted_rows(
             opacity: window.element_opacity(),
             paint_scale: window.paint_scale(),
             turns: 0,
+            carried: window.carrying(),
         };
         window.keep_painted_line(line);
     }

@@ -135,6 +135,11 @@ impl<K> Kept<K> {
 
 /// How far past what shows of it a part that travels is drawn, each way.
 const REACH: Pixels = px(600.);
+/// Scrolled faster than this, in px a second, what goes by under a pointer isn't lit by it: a row would be for less time than
+/// it takes to be lit and go out again. It is slow again at a part of that, so none is lit and not by turns.
+const FAST: f32 = 250.;
+const SLOW: f32 = 0.6 * FAST;
+
 /// How far past what shows of it what a box holds is drawn, for it to scroll there with nothing drawn ([`OfABox`]).
 const AHEAD: Pixels = px(2000.);
 /// How long after a box is first drawn what it holds is drawn so.
@@ -634,6 +639,8 @@ pub(crate) struct Keeping {
     pub(crate) notified: FxHashSet<EntityId>,
     /// The parts that turned out, as they were painted from the last frame, to have to be drawn anew.
     again: SmallVec<[EntityId; 2]>,
+    /// Those that turned out to be under the pointer now, or not to be any more: the next frame's to draw.
+    lit: SmallVec<[EntityId; 2]>,
     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
     counts: (usize, usize),
     /// Which were drawn anew in this frame, and why, where the frame's phases are said ([`Phases`]).
@@ -655,6 +662,9 @@ pub(crate) struct Keeping {
     /// The parts put where they weren't drawn, when the last was, and what draws them there once they rest.
     adrift: Vec<Weak<Facts>>,
     travelled_at: Option<Instant>,
+    /// The frame that was, and whether it goes fast ([`FAST`]).
+    travelled_in: usize,
+    goes_fast: bool,
     resting: Option<Task<()>>,
     /// When a wheel was last turned.
     pub(crate) wheeled_at: Option<Instant>,
@@ -1370,7 +1380,7 @@ impl Window {
         let shows = self.shows_in(self.content_mask());
         let past = reach.filter(|_| {
             facts.last.borrow().drawn_in.is_some()
-                && self.next_frame.scene.takes_cut(shows)
+                && self.next_frame.scene.takes_cut()
                 && self.rotation() == crate::TransformationMatrix::unit()
         });
         if let Some(reach) = past {
@@ -1791,7 +1801,7 @@ impl Window {
             }
             self.slides(part, &mut alone, travel.by, cx);
             self.keeping.adrift.push(Rc::downgrade(part));
-            self.has_moved(cx);
+            self.has_moved(travel.by, cx);
         } else {
             // It could a moment ago, as the frame was asked for.
             self.keeping.unsound = true;
@@ -2053,9 +2063,36 @@ impl Window {
             && just(self.keeping.wheeled_at)
     }
 
+    /// What a wheel takes by fast isn't under the pointer: nothing in it is lit, nor drawn for that.
+    pub(crate) fn passes_what_goes_fast(&mut self) {
+        if !self.keeping.goes_fast || self.mouse_hit_test.ids.is_empty() {
+            return;
+        }
+        let mut passes = FxHashSet::default();
+        for part in self.keeping.adrift.iter().filter_map(Weak::upgrade) {
+            if let Some(record) = self.next_frame.records.get(part.record) {
+                let (start, end) = (&record.prepaint.start, &record.prepaint.end);
+                let held = &self.next_frame.hitboxes[start.hitboxes_index..end.hitboxes_index];
+                passes.extend(held.iter().map(|hitbox| hitbox.id));
+            }
+        }
+        let hit = &mut self.mouse_hit_test;
+        let lit = hit.ids.iter().take(hit.hover_hitbox_count);
+        hit.hover_hitbox_count = lit.filter(|id| !passes.contains(id)).count();
+        hit.ids.retain(|id| !passes.contains(id));
+    }
+
     /// Something that travels has: it is drawn where it is once it rests.
-    fn has_moved(&mut self, cx: &mut App) {
-        self.keeping.travelled_at = Some(cx.background_executor().clock_now());
+    fn has_moved(&mut self, by: Point<Pixels>, cx: &mut App) {
+        let now = cx.background_executor().clock_now();
+        let was = self.keeping.travelled_at.replace(now);
+        if mem::replace(&mut self.keeping.travelled_in, self.keeping.frame) != self.keeping.frame {
+            let since = was.map(|was| now.saturating_duration_since(was));
+            let limit = if self.keeping.goes_fast { SLOW } else { FAST };
+            let far = by.x.0.abs().max(by.y.0.abs());
+            self.keeping.goes_fast = self.slides_by_hand(cx)
+                && since.is_some_and(|since| since < RESTS && far > limit * since.as_secs_f32());
+        }
         if self.keeping.resting.is_some() {
             return;
         }
@@ -2088,6 +2125,7 @@ impl Window {
     /// Has what was put where it wasn't drawn drawn there in the next frame: whether there is any.
     fn lands(&mut self) -> bool {
         let mut any = false;
+        self.keeping.goes_fast = false;
         for part in mem::take(&mut self.keeping.adrift) {
             if let Some(part) = part.upgrade() {
                 part.spoil();
@@ -2593,6 +2631,11 @@ impl Window {
         mem::take(&mut self.keeping.again)
     }
 
+    /// The parts that turned out to be pointed at, or not to be any more.
+    pub(crate) fn take_lit(&mut self) -> SmallVec<[EntityId; 2]> {
+        mem::take(&mut self.keeping.lit)
+    }
+
     // What `Entity::cached` keeps its views by.
 
     /// Whether the view, in `bounds`, can be prepainted as the last frame has it: then it is.
@@ -2690,7 +2733,7 @@ impl Window {
                 self.keeping.again.push(facts.view);
             }
         }
-        let mut again: SmallVec<[EntityId; 2]> = SmallVec::new();
+        let mut lit: SmallVec<[EntityId; 2]> = SmallVec::new();
         let alone: Vec<RecordId> = self
             .keeping
             .alone
@@ -2700,10 +2743,10 @@ impl Window {
         facts.each(&|part| alone.contains(&part.record), &mut |part| {
             let hovers = &part.last.borrow().reads.hovers;
             if !(hovers.iter()).all(|(hitbox, over)| hitbox.is_hovered_now(self) == *over) {
-                again.push(part.view);
+                lit.push(part.view);
             }
         });
-        self.keeping.again.extend(again);
+        self.keeping.lit.extend(lit);
     }
 }
 
@@ -2850,7 +2893,7 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                 {
                     window.prepaint_moved(&facts, place, travel, cx);
                     window.keeping.adrift.push(Rc::downgrade(&facts));
-                    window.has_moved(cx);
+                    window.has_moved(travel.by, cx);
                     return (None, held);
                 }
                 if window.shape_stands(&facts)
@@ -3741,12 +3784,16 @@ mod tests {
         let (rows, cx) = rows(cx);
         cx.simulate_mouse_move(point(px(150.), px(16.)), None, Modifiers::default());
         assert_eq!(drawn_by(&rows, cx, |_, _| {}), [0]);
-        // Covered under a pointer that is still, it isn't hovered any more, in the same frame.
+        // Covered under a pointer that is still, it isn't hovered any more: the next frame draws it, and it alone, and not the
+        // one that covers it a second time.
         let covered = drawn_by(&rows, cx, |rows, cx| {
             rows.over = true;
             cx.notify();
         });
-        assert_eq!(covered, [0]);
+        assert!(covered.is_empty(), "{covered:?}");
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(drawn_by(&rows, cx, |_, _| {}), [0]);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     /// Asks for the next frame `left` times, as what moves does.
@@ -4399,6 +4446,8 @@ mod tests {
         pressed: Rc<RefCell<Vec<usize>>>,
         motion: crate::LoopMotion,
         sticks: bool,
+        /// In a dialog, whose round corners cut each of its own.
+        round: bool,
         /// Where the pointer was heard to move to.
         moved: Rc<RefCell<Vec<Point<Pixels>>>>,
     }
@@ -4411,6 +4460,7 @@ mod tests {
             let (drawn, cards, pressed) =
                 (self.drawn.clone(), self.cards.clone(), self.pressed.clone());
             let (slides, sticks, motion) = (self.slides, self.sticks, self.motion.clone());
+            let round = self.round;
             let lane = kept("lane", (), move |_, _: &mut App| {
                 drawn.set(drawn.get() + 1);
                 let all = (0..CARDS).map(|at| {
@@ -4474,6 +4524,16 @@ mod tests {
             });
             // It scrolls sideways where it is too narrow for its lanes, as a board does: here it isn't.
             let board = div().id("board").size_full().overflow_x_scroll();
+            // Over the window, as a dialog is, in words that are no longer the window's own.
+            let dialog = |lane| {
+                let dialog = div().w(px(200.)).overflow_hidden().rounded(px(24.));
+                let over = crate::deferred(dialog.child(lane));
+                div().text_color(rgb(0x334455)).child(over)
+            };
+            let lane = match round {
+                true => dialog(lane).into_any_element(),
+                false => lane.into_any_element(),
+            };
             let moved = self.moved.clone();
             (div().size_full().bg(rgb(0xeeeeee)))
                 .on_mouse_move(move |event, _, _| moved.borrow_mut().push(event.position))
@@ -4501,6 +4561,7 @@ mod tests {
         let (lane, cx) = cx.add_window_view(|_, _| Lane {
             slides,
             sticks,
+            round: false,
             drawn: Rc::default(),
             cards: Rc::default(),
             pressed: Rc::default(),
@@ -4573,6 +4634,44 @@ mod tests {
         assert_eq!(wheel(&view, -40., cx).0, 1);
     }
 
+    /// The round corners around a box that scrolls stay where they are as what it holds goes, and cut what comes to them.
+    #[gpui::test]
+    fn what_a_box_holds_goes_under_the_round_corners_around_it(cx: &mut TestAppContext) {
+        for scale in [1., 1.25, 2.] {
+            let (view, cx) = lane(true, false, scale, cx);
+            view.update(cx, |lane, cx| {
+                lane.round = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.executor().advance_clock(READY);
+            cx.run_until_parked();
+            view.read_with(cx, |lane, _| (lane.drawn.take(), lane.cards.take()));
+            for step in 0..40 {
+                let by = if step < 25 { -47.3 } else { 60.1 };
+                let (lane, cards) = wheel(&view, by, cx);
+                assert!(
+                    lane == 0 && cards <= 2,
+                    "step {step} at {scale}: {lane}, {cards}"
+                );
+                let corners = cx.update(|window, _| {
+                    let quads = &window.rendered_frame.scene.quads;
+                    let round = quads.iter().map(|quad| quad.rounding.bounds);
+                    round.filter(|bounds| !bounds.is_empty()).collect::<Vec<_>>()
+                });
+                let dialog = Bounds::new(Point::default(), size(px(200.), px(300.))).scale(scale);
+                assert!(!corners.is_empty(), "step {step} at {scale}");
+                assert!(corners.iter().all(|one| *one == dialog), "{corners:?}");
+                let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+                assert_eq!(stale, None, "step {step} at {scale}");
+                view.read_with(cx, |lane, _| {
+                    lane.drawn.set(0);
+                    lane.cards.borrow_mut().clear();
+                });
+            }
+        }
+    }
+
     /// The pointer moves as the wheel turns, as a hand's does: the lane isn't drawn for it, what it is over is lit, and what
     /// hears it is told once the scroll rests, or before a press is.
     #[gpui::test]
@@ -4597,6 +4696,43 @@ mod tests {
         cx.simulate_mouse_move(to(30), None, Modifiers::none());
         cx.simulate_mouse_down(to(30), crate::MouseButton::Left, Modifiers::none());
         assert_eq!(moved(cx), [to(30)]);
+    }
+
+    /// Fast, what goes by isn't lit: the card that was goes out, and then none is drawn for a frame. Slow, or at rest, the one
+    /// the pointer is over is.
+    #[gpui::test]
+    fn what_goes_by_fast_is_not_lit_and_is_as_it_slows(cx: &mut TestAppContext) {
+        let (view, cx) = lane(true, false, 2., cx);
+        let at = point(px(100.), px(150.));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        let mut went = 0.;
+        let mut turn = |by: f32, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(8));
+            went += by;
+            // What it brings under the pointer, or takes from it, is the next frame's to draw.
+            let now = wheel(&view, -by, cx).1;
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            now + view.read_with(cx, |lane, _| lane.cards.borrow_mut().drain(..).count())
+        };
+        // One px in 8 ms: each card is lit as it comes.
+        let slow: usize = (0..70).map(|_| turn(1., cx)).sum();
+        assert!((2..=6).contains(&slow), "{slow}");
+        // 1,500 px a second.
+        let out: usize = (0..3).map(|_| turn(12., cx)).sum();
+        assert!((1..=2).contains(&out), "it went out: {out}");
+        let fast: usize = (0..40).map(|_| turn(12., cx)).sum();
+        assert_eq!(fast, 0);
+        let again: usize = (0..4).map(|_| turn(1., cx)).sum();
+        assert_eq!(again, 1, "it slowed");
+        (0..10).for_each(|_| _ = turn(12., cx));
+        cx.executor().advance_clock(RESTS * 2);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        let under = ((went + 150.) / CARD) as usize;
+        cx.simulate_click(at, Modifiers::none());
+        let pressed = view.read_with(cx, |lane, _| lane.pressed.borrow().last().copied());
+        assert_eq!(pressed, Some(under));
     }
 
     #[gpui::test]
