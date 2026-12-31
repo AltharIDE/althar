@@ -13,11 +13,11 @@ const worktree = '$worktrees/api/retry-checkout/api'
 
 /** The person's own git reaches it too. */
 export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
-/** A commit made in the task's worktree, of a file that says `text`. */
-export const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
+/** A commit made in the task's worktree, of a file that says `text`, by both of its dates where they are said. */
+export const commits = (file: string, text: string, dated?: string): ReadonlyArray<ByHand> => [
   { write: `${worktree}/${file}`, text: `${text}\n` },
   { git: ['add', '-A'], at: worktree },
-  { git: ['commit', '-q', ...how, '-m', text], at: worktree },
+  { git: ['commit', '-q', '-m', text], at: worktree, ...(dated === undefined ? {} : { dated }) },
 ]
 
 /** A project with a task at work in a worktree of its own. */

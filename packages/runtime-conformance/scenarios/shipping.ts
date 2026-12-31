@@ -199,7 +199,7 @@ export const shipping: ReadonlyArray<Scenario> = [
       { byHand: [...commits('c.txt', 'three'), { git: ['push', '-q', '$made.kestrel', 'HEAD:althar/retry-checkout'], at: worktree }] },
       { byHand: commits('d.txt', 'four') },
       ...pushesAgain,
-      { byHand: commits('e.txt', 'five', '--date', '2026-12-01T12:00:00Z') },
+      { byHand: commits('e.txt', 'five', '2026-12-01T12:00:00Z') },
       ...pushesAgain,
       { call: 'Merge', with: { ...task, head: '$two' }, refused: true },
     ],
@@ -235,7 +235,7 @@ export const shipping: ReadonlyArray<Scenario> = [
     steps: [
       ...opened,
       { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
-      { byHand: commits('c.txt', 'mine', '--date', '2026-12-01T12:00:00Z') },
+      { byHand: commits('c.txt', 'mine', '2026-12-01T12:00:00Z') },
       tells('Retry twice.'),
       minute,
       { call: 'GetThread', with: { threadId: '$task.threadId' } },
