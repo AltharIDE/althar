@@ -39,6 +39,11 @@ pub fn head(at: &Path, of: &str) -> String {
 
 impl Pushed {
     pub async fn new() -> Self {
+        Self::pushed_at(|remote| remote.to_owned()).await
+    }
+
+    /// One whose host says its remote's address so.
+    pub async fn pushed_at(says: fn(&str) -> String) -> Self {
         let root = tempfile::tempdir().unwrap();
         let (remote, work) = (root.path().join("remote.git"), root.path().join("work"));
         std::fs::create_dir(&work).unwrap();
@@ -57,7 +62,7 @@ impl Pushed {
         let first = head(&work, "HEAD");
         let at = remote.clone();
         let stage = Stage::on(FakeServiceOptions {
-            push_url: Some(Arc::new(move |_| to.clone())),
+            push_url: Some(Arc::new(move |_| says(&to))),
             head_of: Some(Arc::new(move |_| {
                 Some(head(&at, "refs/heads/althar/round-up"))
             })),

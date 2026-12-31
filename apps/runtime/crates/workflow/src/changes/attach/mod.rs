@@ -204,7 +204,6 @@ impl Listening {
             };
             return Err(refused(AttachRefusedWhy::TaskClosed, because));
         }
-        self.is_here(task_id).await?;
         // A folder a stop left on the branch of its next pull request is that branch's from here on.
         self.take_up_in(task_id).await?;
         let places = self.places_of(&folders).await?;

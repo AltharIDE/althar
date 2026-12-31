@@ -93,6 +93,7 @@ use althar_rt_place::code_hosts::recorded_remotes::{RECENT, RecordedRemotes, Rem
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_store::follow_ups::{EndKind, FollowUps};
@@ -131,6 +132,9 @@ pub type Catalog = Arc<dyn Fn() -> BoxFuture<'static, Vec<AgentModels>> + Send +
 /// What went wrong, in words for the person.
 pub type Says = Arc<dyn Fn(Failed) -> String + Send + Sync>;
 
+/// How often a worker that wasn't connected as its work was asked for is looked for.
+const COMES_BACK_EVERY: Duration = Duration::from_secs(5);
+
 /// What tasks' changes stand on.
 pub struct Parts {
     pub ledger: Ledger,
@@ -160,6 +164,8 @@ pub struct Parts {
     pub says: Says,
     /// The places among the agents at work.
     pub busy: Busy,
+    /// Tasks' work on their workers, brought back and pushed from there.
+    pub work_back: WorkBack,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -175,6 +181,24 @@ struct Inner {
     asking: asking_remotes::Asking,
     /// What has a Ship's work read before it goes up, which is made after.
     reviews: OnceLock<Arc<dyn Reviews>>,
+}
+
+impl Inner {
+    async fn work_comes_back(&self) {
+        let listening = &self.listening;
+        let back = listening.work_back.comes_back().await;
+        let back = back.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not tell whose work comes back from its worker");
+            Vec::new()
+        });
+        for task_id in back {
+            let bringing = listening.work_back.from_worker(&task_id, None);
+            let bringing = listening.locks.with_lock(&task_id, bringing);
+            if let Some(Err(error)) = contained(Box::pin(bringing)).await {
+                tracing::warn!(%error, "Could not bring a task's work back from its worker");
+            }
+        }
+    }
 }
 
 impl Changes {
@@ -229,6 +253,7 @@ impl Changes {
             pace: PaceKept::default(),
             looks: Looks::default(),
             busy: parts.busy,
+            work_back: parts.work_back,
             rounds: Rounds::default(),
             itself: itself.clone(),
         };
@@ -273,6 +298,15 @@ impl Changes {
                 if all {
                     due = inner.listening.now() + every;
                 }
+            }
+        });
+        let inner = self.0.clone();
+        // A task's work on a worker that wasn't connected comes back by itself once it is, as Try again would bring it: its card then
+        // says nothing of it, with nothing the person had to do, after an update's restart or a dropped connection.
+        background.run("Changes.workComesBack", scope, move |looping| async move {
+            loop {
+                looping.sleep(COMES_BACK_EVERY).await;
+                looping.round(Box::pin(inner.work_comes_back())).await;
             }
         });
         let inner = self.0.clone();
@@ -550,6 +584,17 @@ impl Changes {
         self.asked(cause, "Changes.mergeNote", task_id, move |of, task_id| async move {
             of.listening.merge_note(&task_id, url.as_deref()).await
         })
+        .await
+    }
+
+    /// Brings back what the task's lead did on its worker, for the card's Try again.
+    pub async fn push_from_worker(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.pushFromWorker",
+            task_id,
+            |of, task_id| async move { of.listening.back_first(&task_id).await },
+        )
         .await
     }
 

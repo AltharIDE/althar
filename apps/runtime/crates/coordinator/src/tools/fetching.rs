@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use althar_kit::js;
 use althar_rt_place::connections::fetches::{Fetched, Wanted};
-use althar_rt_store::ActError;
 use althar_rt_store::reads::rows;
+use althar_rt_workers::runs::files::Ref;
 use althar_rules::json::Json;
 use althar_tools::failure::Failure;
 use althar_tools::json::said;
@@ -20,6 +20,7 @@ struct Place {
     name: String,
     slug: String,
     repository: PathBuf,
+    worktree: PathBuf,
 }
 
 fn refused<T>(words: impl Into<String>) -> Result<T, Failure> {
@@ -45,7 +46,12 @@ fn wanted(given: &Json) -> Option<Wanted> {
 }
 
 /// What was fetched, and how to look at it, in words for the lead.
-fn told(got: &Fetched, subject: &str) -> String {
+struct Told {
+    fetched: String,
+    switching: String,
+}
+
+fn told(got: &Fetched, subject: &str) -> Told {
     let short = js::slice_to(&got.commit, 12);
     let remote_branch = got.at.strip_prefix("refs/remotes/");
     let at = remote_branch
@@ -68,10 +74,13 @@ fn told(got: &Fetched, subject: &str) -> String {
         }
         _ => format!("To look at it: `git switch --detach {short}`."),
     };
-    format!(
-        "Fetched {what} from {}: {at} is at {short}{subject}. {switching}",
-        got.remote
-    )
+    Told {
+        fetched: format!(
+            "Fetched {what} from {}: {at} is at {short}{subject}",
+            got.remote
+        ),
+        switching,
+    }
 }
 
 impl Planner {
@@ -81,7 +90,7 @@ impl Planner {
         let read = self.read(move |connection| {
             rows(
                 connection,
-                "SELECT b.display_name, b.slug, l.path FROM folders w
+                "SELECT b.display_name, b.slug, l.path, w.path FROM folders w
                 JOIN repository_bindings b ON b.id = w.binding_id
                 JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ?2
                 WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write'
@@ -92,6 +101,7 @@ impl Planner {
                         name: row.get(0)?,
                         slug: row.get(1)?,
                         repository: row.get::<_, String>(2)?.into(),
+                        worktree: row.get::<_, String>(3)?.into(),
                     })
                 },
             )
@@ -127,18 +137,31 @@ pub(super) async fn fetch_from_remote(planning: Planning, call: Call) -> Result<
     let [place] = places.as_slice() else {
         return refused(format!("Say which repository, as repository: {all}."));
     };
-    // Before anything is fetched: on a worker, its checkout there has to have it too.
-    let away = planner.setups.works_away(task_id).await;
-    if away.map_err(|error| planner.failed(error))? {
-        let owed = ActError::owed("a fetch for a task on a worker");
-        return Err(planner.failed(owed));
-    }
     let got = planner.fetches.fetch(&place.repository, &wanted).await;
     let got = got.map_err(|why| Failure::Refused(why.0))?;
     let git = &planner.queries.git;
     let subject = ["log", "-1", "--format=%s", &got.commit];
     let subject = git.git(&place.repository, subject).await;
-    Ok(Answer::Text(told(&got, &subject.unwrap_or_default())))
+    let Told { fetched, switching } = told(&got, &subject.unwrap_or_default());
+    // Working on a worker, its checkout there has it too, as the workspace has it now.
+    let refs = [Ref {
+        name: got.at.clone(),
+        commit: got.commit.clone(),
+    }];
+    let work_back = &planner.work_back;
+    match work_back.bring(task_id, &place.worktree, &refs).await {
+        Err(why) => refused(format!(
+            "{fetched} on the workspace, but couldn’t bring it to your checkout on the worker: {why} Don’t fetch it there yourself: it carries no sign-in."
+        )),
+        Ok(there) => {
+            let there = if there {
+                " in your checkout on the worker"
+            } else {
+                ""
+            };
+            Ok(Answer::Text(format!("{fetched}{there}. {switching}")))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -156,6 +179,11 @@ mod tests {
             pull_request: None,
             label: "v1".to_owned(),
         }
+    }
+
+    fn told(got: &Fetched, subject: &str) -> String {
+        let Told { fetched, switching } = super::told(got, subject);
+        format!("{fetched}. {switching}")
     }
 
     #[test]

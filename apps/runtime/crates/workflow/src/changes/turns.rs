@@ -17,6 +17,7 @@ use althar_rt_place::code_hosts::recorded_remotes::RecordedRemotes;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::standing::{Folder, worktree_of};
@@ -144,6 +145,8 @@ pub(super) struct Listening {
     pub looks: Looks,
     /// The places among the agents at work, which a lead asked to resolve one takes.
     pub busy: Busy,
+    /// Tasks' work on their workers, brought back and pushed from there.
+    pub work_back: WorkBack,
     pub rounds: Rounds,
     /// What this is of, for what goes on after what began it.
     pub itself: Weak<Inner>,

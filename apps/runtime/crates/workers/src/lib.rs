@@ -59,7 +59,7 @@ pub fn is_protocol_id(text: &str, prefix: &str) -> bool {
 }
 
 /// A new id of the worker protocol's: a random UUID's digits.
-pub(crate) fn new_id(prefix: &str) -> Result<String, WorkersError> {
+pub fn new_id(prefix: &str) -> Result<String, WorkersError> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| no_random())?;
     bytes[6] = bytes[6] & 0x0f | 0x40;

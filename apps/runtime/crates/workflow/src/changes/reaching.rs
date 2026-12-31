@@ -153,17 +153,10 @@ impl Listening {
         })
     }
 
-    /// Refuses a task whose work is done on a worker: that pushes it itself, which isn't here yet, and nothing of the copy here,
-    /// behind it, goes.
-    pub(super) async fn is_here(&self, task_id: &str) -> Result<(), Failed> {
-        let task = task_id.to_owned();
-        let away = self
-            .read(move |connection| on_worker(connection, &task))
-            .await?;
-        if away {
-            return Err(ActError::owed("pushing a task’s work from its worker").into());
-        }
-        Ok(())
+    /// What the task's lead did on its worker brought back first. Refused where it can't be: nothing of the copy here, behind it,
+    /// goes.
+    pub(super) async fn back_first(&self, task_id: &str) -> Result<(), Failed> {
+        Ok(self.work_back.back_first(task_id).await?)
     }
 
     /// Where the task's pull request takes its commits from and goes to: its repository's worktree here, where a push of it goes

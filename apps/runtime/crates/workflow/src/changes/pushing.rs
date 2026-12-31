@@ -200,7 +200,7 @@ impl Listening {
         if kept_open {
             return Err(Failed::Refused(KEPT_OPEN.into()));
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         // One a Ship never sends waits for none of what is held elsewhere in the task.
         if held && !self.is_theirs(task_id, url).await {
             return Err(ErrorCode::ShipRefused {
@@ -328,11 +328,13 @@ impl Listening {
             onto: Some(of.onto()),
             lease: None,
         };
-        let mut pushed = self.git.push_to(path, &of.to, branch, push).await;
+        let back = &self.work_back;
+        let task_id = &of.on.link.task_id;
+        let mut pushed = back.push_to(task_id, path, &of.to, branch, push).await;
         if let Err(failed) = &pushed
             && let Some(own) = own_sign_in(of.is_contributors(), &of.to, failed)
         {
-            pushed = self.git.push_to(path, &own, branch, push).await;
+            pushed = back.push_to(task_id, path, &own, branch, push).await;
         }
         pushed.map_err(|failed| PushRefused::of(of.on.seen.name(), &failed, None))?;
         Ok(())
@@ -350,7 +352,7 @@ impl Listening {
         replaces: &str,
         url: Option<&str>,
     ) -> Result<(), Failed> {
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         self.takes(task_id).await?;
         if !WHOLE_ID.test(replaces) {
             return Err(changed(None));
@@ -381,8 +383,8 @@ impl Listening {
             lease: Some(replaces),
         };
         let pushed = self
-            .git
-            .push_to(path, &of.to, &of.folder.branch, push)
+            .work_back
+            .push_to(task_id, path, &of.to, &of.folder.branch, push)
             .await;
         pushed.map_err(|failed| match STALE.test(&failed.stderr) {
             true => PushRefused::unsent(PushRefusal::Moved, &to),

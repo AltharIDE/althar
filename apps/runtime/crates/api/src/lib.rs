@@ -83,6 +83,7 @@ use althar_rt_place::projects::found::HomeFolders;
 use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::snapshots::Snapshots;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_reach::approvals::approvers::Approvers;
 use althar_rt_reach::approvals::challenges::ApprovalChallenges;
@@ -229,6 +230,8 @@ pub struct Services {
     pub workers: Execution,
     /// Them as its windows list them.
     pub worker_lists: WorkerLists,
+    /// Copies of tasks' folders on them, for a device to download.
+    pub snapshots: Snapshots,
     /// The devices that may reach the workspace, each checked again before every call it makes.
     pub identities: ClientIdentities,
     /// The codes that pair one, and where phones reach the workspace.

@@ -365,7 +365,7 @@ impl Listening {
         if task.unbranched {
             return Err(nothing());
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         let at = self.at_press(task_id, &asked.at).await?;
         // A move onto a next branch that a stop kept from the record is taken up first, and a base a history rewrite pruned is
         // found again: what waits, and its push, are read from them. What is in a folder on another branch isn't its change's.

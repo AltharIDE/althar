@@ -31,6 +31,7 @@ use althar_rt_place::going::NothingGoes;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::secrets::{InMemory, Secrets as _};
 use althar_rt_place::setups::{self, Setups};
+use althar_rt_place::workers::back::{self, WorkBack};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
@@ -61,6 +62,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::mpsc;
 
 use crate::support::home::{Home, PERSON, PROJECT};
+use crate::workers::FakeWorkers;
 
 const AT: &str = "2026-11-02T08:00:00.000Z";
 pub const DEVICE: &str = "dev_00000000000000000000000000000001";
@@ -296,6 +298,8 @@ pub struct Stage {
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
     pub others: Arc<Others>,
+    /// The workers tasks may be placed on.
+    pub workers: Arc<FakeWorkers>,
     /// The places among the agents at work.
     pub busy: Busy,
     pub changes: Changes,
@@ -351,7 +355,8 @@ impl Stage {
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
         let others = Arc::new(Others::default());
-        let begun = begin((&home, 1), &open, &host, (&lead, &others)).await;
+        let workers = Arc::new(FakeWorkers::default());
+        let begun = begin((&home, 1), &open, &host, (&lead, &others, &workers)).await;
         let (busy, (changes, line, queries, follow_ups, tools, errands)) = begun;
         follow_ups.resume().await;
         Self {
@@ -361,6 +366,7 @@ impl Stage {
             host,
             lead,
             others,
+            workers,
             busy,
             changes,
             line,
@@ -387,7 +393,7 @@ impl Stage {
             (&self.home, self.launches),
             &self.open,
             &self.host,
-            (&self.lead, &self.others),
+            (&self.lead, &self.others, &self.workers),
         );
         (
             self.busy,
@@ -571,7 +577,7 @@ async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
-    (lead, others): (&Arc<Recorder>, &Arc<Others>),
+    (lead, others, workers): (&Arc<Recorder>, &Arc<Others>, &Arc<FakeWorkers>),
 ) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
@@ -616,6 +622,16 @@ async fn begin(
         machine: Size::here(),
     };
     let reading = Reading::new(instance.clone(), config, home.clock.shared());
+    let work_back = WorkBack::new(back::Parts {
+        sends: workers.clone(),
+        ledger: home.ledger.clone(),
+        reads: reads.clone(),
+        instance: instance.clone(),
+        git: git.clone(),
+        clock: home.clock.shared(),
+        not_back: reading.not_back.clone(),
+        says: |code| serde_json::to_string(code).unwrap(),
+    });
     let secrets = InMemory::default();
     let token = Secret::new("made-up-for-a-test");
     secrets.set("its-token", token).await.unwrap();
@@ -696,6 +712,7 @@ async fn begin(
         after_open: AfterOpen::immediate(),
         says: Arc::new(|failed| failed.says()),
         busy: busy.clone(),
+        work_back,
     });
     changes.reconcile().await;
     changes.begin();

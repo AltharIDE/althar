@@ -4,6 +4,7 @@
 use std::cell::Cell;
 
 use althar_kit::js::date_parse;
+use althar_rt_place::workers::back::NotBack;
 use althar_rt_store::reads::first;
 use althar_rt_store::{Instance, ReadError};
 use rusqlite::Connection;
@@ -22,6 +23,8 @@ pub struct Facts<'a> {
     pub minding: &'a Minding,
     /// What looking for conflicts found that the record doesn't say.
     pub looked_for: &'a LookedFor,
+    /// Which tasks' work on their workers didn't come back.
+    pub not_back: &'a NotBack,
     pub now: i64,
     pub asked: &'a Asked,
     /// Whether git says its part (`WorktreeDetails`).
@@ -43,6 +46,7 @@ impl<'a> Facts<'a> {
             instance: &reading.instance,
             minding: &reading.minding,
             looked_for: &reading.looked_for,
+            not_back: &reading.not_back,
             now,
             asked,
             details,

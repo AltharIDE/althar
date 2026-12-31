@@ -7,11 +7,6 @@
     "MakeItAFullTask",
     "MoveTaskTo",
     "PostScreenshots",
-    "PrepareWorkerSnapshot",
-    "PushFromWorker",
-    "ReadWorkerFile",
-    "ReadWorkerSnapshotChunk",
-    "ReleaseWorkerSnapshot",
     "RunIt",
     "StopHelper",
     "TrustBot"
