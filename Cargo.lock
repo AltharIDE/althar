@@ -442,6 +442,7 @@ dependencies = [
 name = "althar-rt-workers"
 version = "0.0.0"
 dependencies = [
+ "althar-git",
  "althar-kit",
  "althar-rt-reach",
  "althar-rt-store",

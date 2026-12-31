@@ -24,6 +24,20 @@ pub struct Part {
 }
 
 impl Part {
+    /// One made here, as a test's: its bytes in a file of its own.
+    pub fn holding(bytes: &[u8]) -> io::Result<Self> {
+        if bytes.is_empty() {
+            return Ok(Self::default());
+        }
+        let folder = Arc::new(tempfile::tempdir()?);
+        let path = folder.path().join("part");
+        std::fs::write(&path, bytes)?;
+        Ok(Self {
+            kept: Some((folder, path)),
+            size: bytes.len() as u64,
+        })
+    }
+
     /// Where it is; none for an empty one.
     pub fn path(&self) -> Option<&Path> {
         self.kept.as_ref().map(|(_, path)| path.as_path())

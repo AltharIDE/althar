@@ -70,6 +70,22 @@ pub fn file_id(file: &File) -> Option<u64> {
     system::identity_of(file).map(|identity| identity.file)
 }
 
+/// How many names an open file has, which was opened at this path: more than one, and it may be another's from outside its
+/// folder.
+#[cfg(unix)]
+pub fn names_of(file: &File, _: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    file.metadata().ok().map(|found| found.nlink())
+}
+
+/// How many names an open file has, which was opened at this path: more than one, and it may be another's from outside its
+/// folder.
+#[cfg(windows)]
+pub fn names_of(file: &File, path: &Path) -> Option<u64> {
+    let (there, names) = system::links_of(path).ok()?;
+    (there.is_some() && there == which(file)).then_some(names)
+}
+
 /// Which file is at a path, itself where it is a link, and how many names it has.
 #[cfg(windows)]
 pub(super) fn links_of(path: &Path) -> std::io::Result<(Option<(u64, u64)>, u64)> {

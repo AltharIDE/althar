@@ -8,6 +8,7 @@ pub mod authority;
 pub mod codes;
 pub mod enrolling;
 pub mod exchange;
+pub mod folder;
 pub mod ledger;
 pub mod listener;
 pub mod network;

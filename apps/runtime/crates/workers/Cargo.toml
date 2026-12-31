@@ -18,6 +18,7 @@ protoc-bin-vendored.workspace = true
 
 [dependencies]
 althar-kit = { path = "../kit" }
+althar-git = { path = "../git" }
 althar-rt-reach = { path = "../reach" }
 althar-rt-store = { path = "../store" }
 bytes.workspace = true
