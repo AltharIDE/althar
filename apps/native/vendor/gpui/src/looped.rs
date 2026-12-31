@@ -252,6 +252,10 @@ impl LoopMotion {
         Some(still.max(self.0.every))
     }
 
+    pub(crate) fn fades(&self) -> bool {
+        self.0.poses.iter().any(|pose| pose.opacity != 1.)
+    }
+
     pub(crate) fn turns(&self) -> bool {
         self.0.poses.iter().any(|pose| pose.turn.0 != 0.)
     }

@@ -2211,6 +2211,8 @@ pub struct PaintedText {
     /// under one its line box is turned, its top at the box's right, so its baseline, ascent
     /// and descent are measured from there leftwards.
     pub turns: u8,
+    /// What the scene moves it with, once, where it does.
+    pub carried: Option<crate::Carrying>,
 }
 
 impl Window {
@@ -4480,19 +4482,20 @@ impl Window {
     ) -> bool {
         motion.painted_by(self.current_view());
         let painted = self.painted_loop(motion, bounds, origin);
-        // In what is turned, or drawn as a whole, nothing fades as one.
+        // In what is turned, or drawn as a whole, nothing fades as one: only what doesn't is moved there.
         let takes = self.next_frame.scene.takes_opacity();
         match takes {
             true => self.next_frame.scene.start_moving(painted),
             false => self.next_frame.scene.start_loop(painted),
         }
+        // For the lines of text a test reads.
+        #[cfg(any(test, feature = "test-support"))]
+        self.prepaint_moving(motion, bounds, origin, |window| window.paint_unmasked(paint));
+        #[cfg(not(any(test, feature = "test-support")))]
         self.paint_unmasked(paint);
         match takes {
             true => self.next_frame.scene.end_moving(),
-            false => {
-                self.next_frame.scene.end_loop();
-                false
-            }
+            false => self.next_frame.scene.end_loop() && !motion.fades(),
         }
     }
 

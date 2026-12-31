@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 09:18:48 +0000
+Subject: [PATCH] What doesn't fade is moved by the scene in a layer too
+
+---
+ gpui/src/looped.rs           |  4 ++++
+ gpui/src/text_system/line.rs |  1 +
+ gpui/src/window.rs           | 13 ++++++++-----
+ 3 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index e698b31..30b2f07 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -252,6 +252,10 @@ impl LoopMotion {
+         Some(still.max(self.0.every))
+     }
+ 
++    pub(crate) fn fades(&self) -> bool {
++        self.0.poses.iter().any(|pose| pose.opacity != 1.)
++    }
++
+     pub(crate) fn turns(&self) -> bool {
+         self.0.poses.iter().any(|pose| pose.turn.0 != 0.)
+     }
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index dd4e99c..612581d 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -1287,6 +1287,7 @@ fn keep_painted_rows(
+             opacity: window.element_opacity(),
+             paint_scale: window.paint_scale(),
+             turns: 0,
++            carried: window.carrying(),
+         };
+         window.keep_painted_line(line);
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 49baaa5..3b96b4f 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -2211,6 +2211,8 @@ pub struct PaintedText {
+     /// under one its line box is turned, its top at the box's right, so its baseline, ascent
+     /// and descent are measured from there leftwards.
+     pub turns: u8,
++    /// What the scene moves it with, once, where it does.
++    pub carried: Option<crate::Carrying>,
+ }
+ 
+ impl Window {
+@@ -4480,19 +4482,20 @@ impl Window {
+     ) -> bool {
+         motion.painted_by(self.current_view());
+         let painted = self.painted_loop(motion, bounds, origin);
+-        // In what is turned, or drawn as a whole, nothing fades as one.
++        // In what is turned, or drawn as a whole, nothing fades as one: only what doesn't is moved there.
+         let takes = self.next_frame.scene.takes_opacity();
+         match takes {
+             true => self.next_frame.scene.start_moving(painted),
+             false => self.next_frame.scene.start_loop(painted),
+         }
++        // For the lines of text a test reads.
++        #[cfg(any(test, feature = "test-support"))]
++        self.prepaint_moving(motion, bounds, origin, |window| window.paint_unmasked(paint));
++        #[cfg(not(any(test, feature = "test-support")))]
+         self.paint_unmasked(paint);
+         match takes {
+             true => self.next_frame.scene.end_moving(),
+-            false => {
+-                self.next_frame.scene.end_loop();
+-                false
+-            }
++            false => self.next_frame.scene.end_loop() && !motion.fades(),
+         }
+     }
+ 

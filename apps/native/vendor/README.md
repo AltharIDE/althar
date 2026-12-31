@@ -1065,6 +1065,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     no longer to be, was thrown away and drawn a second time in its place: the finder's first, a page's first, and each in which a
     row came under the pointer. It is shown now, and the next draws those parts alone, as Chromium has `:hover` after what is
     under a still pointer changed. A part painted through something else is still drawn anew at once.
+245. **What doesn't fade is moved by the scene in a layer too** (`gpui`). In a layer nothing fades as one, so the scene moved
+    nothing once there (`paint_moving`): a board's card that slides over the others is painted in one. It is moved now where its
+    motion only moves it.
 
 ### What the patches don't do yet
 

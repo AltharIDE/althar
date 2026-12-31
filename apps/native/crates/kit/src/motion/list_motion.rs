@@ -35,17 +35,21 @@
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity,
-    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Notes, ParentElement, Pixels, Point, ScrollEvent, SharedString,
-    Size, StandsIn, Styled, WeakEntity, Window, div, point, px,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, LoopMotion, LoopPose,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Notes, ParentElement, Pixels, Point,
+    ScrollEvent, SharedString, Size, StandsIn, Styled, WeakEntity, Window, div, point, px,
 };
 
-use crate::{dom::Unsaid, primitives::Provide};
+use crate::{
+    dom::Unsaid,
+    foundations::{ByScene, MovedByScene},
+    primitives::Provide,
+};
 
 use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
 
@@ -91,6 +95,53 @@ type Copy = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// How an item comes in, and since when.
 type Coming = (Enter, Instant);
 
+/// What the scene plays of an item's motion, drawn once where it goes, whole: nothing of the list is drawn again until it is
+/// over, or it is pressed on its way ([`Window::paint_moving`]).
+#[derive(Clone, Debug)]
+struct Played {
+    motion: LoopMotion,
+    by: ByScene,
+}
+
+impl Played {
+    /// Over `length` from `since`, `at` giving how it is drawn so long after.
+    fn new(length: Duration, since: Instant, at: impl Fn(Duration) -> Transform + 'static) -> Self {
+        let pose = move |share: f32| {
+            let drawn = at(length.mul_f32(share));
+            LoopPose {
+                shift: point(drawn.dx, drawn.dy),
+                scale: point(drawn.scale, drawn.scale),
+                opacity: drawn.opacity.clamp(0., 1.),
+                ..LoopPose::default()
+            }
+        };
+        Played {
+            motion: LoopMotion::once(length, since, pose),
+            by: ByScene::once(),
+        }
+    }
+
+    /// Whether the scene does play it: until it says it can't, or it is pressed.
+    fn plays(&self) -> bool {
+        #[cfg(test)]
+        if tests::DRAWN_EACH.get() {
+            return false;
+        }
+        self.by.moves() && !self.motion.is_settled()
+    }
+
+    /// How the window last showed it.
+    fn shown(&self) -> Transform {
+        let pose = self.motion.shown();
+        Transform {
+            dx: pose.shift.x,
+            dy: pose.shift.y,
+            scale: pose.scale.x,
+            opacity: pose.opacity,
+        }
+    }
+}
+
 /// Where an item stood as it was last drawn: where it is laid out, and where it showed, a move of ours included. A box that
 /// scrolls takes it on from there undrawn ([`Stood::now`]).
 #[derive(Clone)]
@@ -101,16 +152,31 @@ struct Stood {
     enter: Transform,
     coming: Option<Coming>,
     within: StandsIn,
+    /// What the scene moved it from there by, and brought it in by.
+    moved: Option<Played>,
+    arrives: Option<Played>,
 }
 
 impl Stood {
     /// Where the last frame showed it.
     fn shown_now(&self) -> Bounds<Pixels> {
-        self.shown + self.within.gone()
+        let shown = match &self.moved {
+            Some(moved) => {
+                let by = moved.shown();
+                self.laid + point(px(by.dx), px(by.dy))
+            }
+            None => self.shown,
+        };
+        shown + self.within.gone()
+    }
+
+    /// How it was coming in as the last frame showed it.
+    fn enter_now(&self) -> Transform {
+        (self.arrives.as_ref()).map_or(self.enter, Played::shown)
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Journey {
     /// From where it stood to where it goes, at its start.
     by: Point<Pixels>,
@@ -122,6 +188,21 @@ struct Journey {
     /// How far it goes: the furthest of an update rides above the rest.
     far: f32,
     update: u64,
+    played: Played,
+    /// The same of what is painted under it between lists, which comes in as it goes.
+    ground: Played,
+}
+
+/// How far from where it goes what set off `by` from there is, so long after.
+fn left(by: Point<Pixels>, elapsed: Duration) -> Transform {
+    let left = 1. - MOVE.progress(elapsed);
+    Transform::by(f32::from(by.x) * left, f32::from(by.y) * left)
+}
+
+/// How much of what was behind an item is painted under it, so long after it set off for another list.
+fn filled(elapsed: Duration) -> f32 {
+    let filled = elapsed.as_secs_f32() / althar_tokens::FAST.as_secs_f32();
+    althar_tokens::EASE.sample(filled.min(1.))
 }
 
 impl Journey {
@@ -142,6 +223,7 @@ struct Gone {
     coming: Option<Coming>,
     to: Transform,
     update: u64,
+    played: Option<Played>,
 }
 
 impl Gone {
@@ -153,9 +235,10 @@ impl Gone {
         (reduced, pop): (bool, f32),
         update: u64,
     ) -> Gone {
+        let enter = stood.enter_now();
         let from = Transform {
             opacity: 1.,
-            ..stood.enter
+            ..enter
         };
         // Drawn smaller, the web lays it out at its size in whole px (`offsetWidth`), and as much smaller.
         let whole = stood.laid.size.map(|side| side.round());
@@ -168,19 +251,44 @@ impl Gone {
             false => (stood.laid.size, from.scale),
         };
         let from = Transform { scale, ..from };
-        Gone {
+        let mut gone = Gone {
             copy,
             at: Bounds::new(stood.shown_now().origin, size),
             since: now,
             timing: if reduced { FADE } else { EXIT },
             from,
-            coming: stood.coming.filter(|_| !stood.enter.is_none()),
+            coming: stood.coming.filter(|_| !enter.is_none()),
             to: Transform {
                 opacity: 0.,
                 scale: from.scale * if reduced { 1. } else { pop },
                 ..from
             },
             update,
+            played: None,
+        };
+        let drawn = gone.drawn(reduced, pop);
+        gone.played = Some(Played::new(gone.timing.duration, now, drawn));
+        gone
+    }
+
+    /// How it is drawn so long after it went.
+    fn drawn(&self, reduced: bool, pop: f32) -> impl Fn(Duration) -> Transform + 'static {
+        let (timing, from, to, since) = (self.timing, self.from, self.to, self.since);
+        let coming = self.coming;
+        move |elapsed| {
+            let coming = coming.and_then(|(how, came)| {
+                entering(
+                    how,
+                    reduced,
+                    pop,
+                    (since + elapsed).saturating_duration_since(came),
+                )
+            });
+            let from = Transform {
+                scale: coming.map_or(from.scale, |coming| coming.scale),
+                ..from
+            };
+            from.mix(&to, timing.progress(elapsed))
         }
     }
 }
@@ -215,6 +323,8 @@ struct State {
     journeys: HashMap<SharedString, Journey>,
     furthest: Option<(SharedString, f32)>,
     entering: HashMap<SharedString, (Instant, u64)>,
+    /// What the scene brings each of those in by.
+    arrives: HashMap<SharedString, Played>,
     gone: Vec<Gone>,
     copies: HashMap<SharedString, Copy>,
     revision: u64,
@@ -459,19 +569,20 @@ impl State {
         copy: Option<Copy>,
         (viewport, now): (Size<Pixels>, Instant),
         within: StandsIn,
+        arrives: Option<Played>,
     ) -> Option<Journey> {
         if let Some(copy) = copy {
             self.copies.insert(key.clone(), copy);
         }
         self.placed.insert(key.clone());
-        let mut journey = self.journeys.get(key).copied();
+        let mut journey = self.journeys.get(key).cloned();
         if let (Some(update), Some(was)) = (self.update.as_ref(), self.stood.get(key))
             && !update.shifted
             && !self.still
             && !self.held.contains(key)
         {
             // On its way to where it is laid out already: it carries on.
-            let carries = journey.is_some_and(|it| !moved_from(it.to, laid));
+            let carries = (journey.as_ref()).is_some_and(|it| !moved_from(it.to, laid));
             if !carries {
                 journey = None;
                 let travel = update.travelled.contains(key);
@@ -507,14 +618,20 @@ impl State {
                         travel,
                         far,
                         update: update.number,
+                        played: Played::new(MOVE.duration, now, move |after| left(by, after)),
+                        ground: Played::new(MOVE.duration, now, move |after| Transform {
+                            opacity: filled(after),
+                            ..left(by, after)
+                        }),
                     });
                 }
             }
         }
-        let by = journey.and_then(|it| it.by_at(now));
+        let by = journey.as_ref().and_then(|it| it.by_at(now));
         match by {
             Some(_) => {
-                self.journeys.insert(key.clone(), journey.expect("going"));
+                self.journeys
+                    .insert(key.clone(), journey.clone().expect("going"));
             }
             None => {
                 self.journeys.remove(key);
@@ -530,6 +647,10 @@ impl State {
                 enter,
                 coming,
                 within,
+                moved: (journey.as_ref())
+                    .map(|journey| journey.played.clone())
+                    .filter(Played::plays),
+                arrives,
             },
         );
         journey
@@ -592,7 +713,7 @@ pub struct Lists {
     reduced: bool,
     pop: f32,
     now: Instant,
-    entering: Rc<HashMap<SharedString, Instant>>,
+    entering: Rc<HashMap<SharedString, (Instant, Played)>>,
     held: Rc<HeldPress>,
 }
 
@@ -614,15 +735,24 @@ pub fn list_motion(
         state
             .entering
             .retain(|_, (since, _)| entering(options.enter, reduced, pop, now - *since).is_some());
-        let entering = state
-            .entering
-            .iter()
-            .map(|(key, (since, _))| (key.clone(), *since))
+        let coming = &state.entering;
+        (state.arrives).retain(|key, _| coming.contains_key(key));
+        for (key, (since, _)) in coming {
+            let how = options.enter;
+            let length = if reduced { FADE } else { ENTER }.duration;
+            (state.arrives.entry(key.clone())).or_insert_with(|| {
+                Played::new(length, *since, move |after| {
+                    entering(how, reduced, pop, after).unwrap_or(Transform::NONE)
+                })
+            });
+        }
+        let entering = (state.entering.iter())
+            .map(|(key, (since, _))| (key.clone(), (*since, state.arrives[key].clone())))
             .collect::<HashMap<_, _>>();
         let held = (state.held_press).get_or_insert_with(|| Rc::new(HeldPress { state: itself }));
         (entering, held.clone())
     });
-    if !entering.is_empty() {
+    if entering.values().any(|(_, played)| !played.plays()) {
         window.request_animation_frame();
     }
     Lists {
@@ -777,10 +907,12 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
 
     fn into_element(self) -> ItemElement {
         let lists = self.lists;
-        let coming = (lists.entering.get(&self.key))
-            .filter(|since| !self.seen || **since != lists.now)
-            .map(|since| (lists.enter, *since));
-        let enter = coming
+        let coming =
+            (lists.entering.get(&self.key)).filter(|(since, _)| !self.seen || *since != lists.now);
+        let arrives = coming.map(|(_, played)| played.clone());
+        let arrives = arrives.filter(Played::plays);
+        let coming = coming.map(|(since, _)| (lists.enter, *since));
+        let enter = (coming.filter(|_| arrives.is_none()))
             .and_then(|(how, since)| entering(how, lists.reduced, lists.pop, lists.now - since));
         let enter = enter.unwrap_or(Transform::NONE);
         let child = match enter.opacity {
@@ -788,10 +920,17 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
             _ => self.child.into_any_element(),
         };
         let standing = crate::observe::Standing::default();
+        let rides = Rides::default();
+        let child = Ridden {
+            child: standing.of(child),
+            rides: rides.clone(),
+        };
         ItemElement {
             state: lists.state,
             key: self.key,
-            child: Some(standing.of(child)),
+            child: Some(child.into_any_element()),
+            rides,
+            arrives,
             standing,
             enter,
             coming,
@@ -803,10 +942,89 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
     }
 }
 
+type Rides = Rc<std::cell::RefCell<Option<(Played, Option<Hsla>)>>>;
+
+/// An item as it is drawn, and as the scene moves it with what is painted under it, wherever that is put.
+struct Ridden {
+    child: AnyElement,
+    rides: Rides,
+}
+
+impl Element for Ridden {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        match &*self.rides.borrow() {
+            Some((played, _)) => {
+                window.prepaint_moving(&played.motion, bounds, bounds.center(), |window| {
+                    child.prepaint(window, cx);
+                });
+            }
+            None => _ = child.prepaint(window, cx),
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        let Some((played, behind)) = &*self.rides.borrow() else {
+            return child.paint(window, cx);
+        };
+        let moves = window.paint_moving(&played.motion, bounds, bounds.center(), |window| {
+            if let Some(behind) = behind {
+                window.paint_quad(gpui_kit::fill(bounds, *behind));
+            }
+            child.paint(window, cx)
+        });
+        if !moves {
+            played.by.cant(window);
+        }
+    }
+}
+
 pub struct ItemElement {
     state: Entity<State>,
     key: SharedString,
     child: Option<AnyElement>,
+    /// What the scene is to move it by, said once it is known where it goes.
+    rides: Rides,
+    arrives: Option<Played>,
     /// Where it stands, for when it is drawn above the page.
     standing: crate::observe::Standing,
     enter: Transform,
@@ -887,6 +1105,7 @@ impl Element for ItemElement {
                 copy,
                 (viewport, now),
                 within,
+                self.arrives.clone(),
             )
         });
         // Where it stands is where it sets off from.
@@ -901,8 +1120,17 @@ impl Element for ItemElement {
                 })
             }
         });
-        let by = journey.and_then(|it| it.by_at(now)).unwrap_or_default();
-        if journey.is_some() || !self.enter.is_none() {
+        // What comes in as it goes somewhere is drawn a frame at a time.
+        let rides = match (&journey, &self.arrives) {
+            (Some(journey), None) if self.enter.is_none() => Some(journey.played.clone()),
+            (None, Some(arrives)) => Some(arrives.clone()),
+            _ => None,
+        };
+        let rides = rides.filter(Played::plays);
+        let by = (journey.as_ref()).and_then(|it| it.by_at(now));
+        let by = by.filter(|_| rides.is_none()).unwrap_or_default();
+        if (journey.is_some() || self.arrives.is_some()) && rides.is_none() || !self.enter.is_none()
+        {
             window.request_animation_frame();
         }
         let offset = point(px(self.enter.dx), px(self.enter.dy)) + by;
@@ -910,20 +1138,26 @@ impl Element for ItemElement {
         let origin = bounds.center() + whole;
         let scale = self.enter.scale;
         let mut child = self.child.take().expect("drawn once");
-        if journey.is_some_and(|it| it.travel) {
+        if let Some(journey) = journey.as_ref().filter(|it| it.travel) {
             // Above the page, which no list's edge cuts off; its place waits empty.
             // See-through, it is filled with what was behind it, as its own transition brings that in.
-            let since = journey.map_or(now, |it| it.since);
-            let filled = now.saturating_duration_since(since).as_secs_f32()
-                / althar_tokens::FAST.as_secs_f32();
-            let filled = althar_tokens::EASE.sample(filled.min(1.));
+            let filled = match rides {
+                Some(_) => 1.,
+                None => filled(now.saturating_duration_since(journey.since)),
+            };
             let behind = (self.backdrop).map(|behind| behind.opacity(filled));
             if let Some(behind) = behind {
-                let mut ground = gpui_kit::div().size_full().bg(behind).into_any_element();
+                let ground = gpui_kit::div().size_full().bg(behind);
+                let Played { motion, by } = journey.ground.clone();
+                let mut ground = match rides {
+                    Some(_) => MovedByScene::new(ground, motion, by).into_any_element(),
+                    None => ground.into_any_element(),
+                };
                 ground.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
                 window.defer_draw(ground, bounds.origin + offset, 0, None);
             }
             self.standing.here(offset, behind);
+            *self.rides.borrow_mut() = rides.map(|played| (played, None));
             window.defer_draw(child, window.element_offset() + offset, 0, None);
             return Drawn {
                 scale,
@@ -933,7 +1167,20 @@ impl Element for ItemElement {
                 behind: None,
             };
         }
-        let behind = (self.backdrop).filter(|_| journey.is_some_and(|it| it.by_at(now).is_some()));
+        let behind = (self.backdrop)
+            .filter(|_| (journey.as_ref()).is_some_and(|it| it.by_at(now).is_some()));
+        if let Some(played) = rides {
+            *self.rides.borrow_mut() = Some((played, behind));
+            child.prepaint(window, cx);
+            self.child = Some(child);
+            return Drawn {
+                scale,
+                rest,
+                origin,
+                above: false,
+                behind: None,
+            };
+        }
         window.with_element_offset(whole, |window| {
             Moved::painted(scale, rest, origin, window, |window| {
                 crate::observe::sliding(offset, scale, behind, || child.prepaint(window, cx))
@@ -1022,7 +1269,8 @@ impl Element for Root {
         self.child.prepaint(window, cx);
         let now = cx.background_executor().now();
         // What goes, as its own copy where it stood, above the page.
-        let going: Vec<(Copy, Bounds<Pixels>, Transform)> = self.state.update(cx, |state, _| {
+        type Going = (Copy, Bounds<Pixels>, Result<Played, Transform>);
+        let going: Vec<Going> = self.state.update(cx, |state, _| {
             if state.drawn(now) {
                 window.request_animation_frame();
             }
@@ -1031,34 +1279,31 @@ impl Element for Root {
             state
                 .gone
                 .retain(|gone| !gone.timing.done(now.saturating_duration_since(gone.since)));
-            state
-                .gone
-                .iter()
-                .map(|gone| {
-                    let progress = gone
-                        .timing
-                        .progress(now.saturating_duration_since(gone.since));
-                    let coming = gone.coming.and_then(|(how, since)| {
-                        entering(how, reduced, pop, now.saturating_duration_since(since))
-                    });
-                    let from = Transform {
-                        scale: coming.map_or(gone.from.scale, |coming| coming.scale),
-                        ..gone.from
-                    };
-                    (gone.copy.clone(), gone.at, from.mix(&gone.to, progress))
-                })
+            let drawn = |gone: &Gone| match gone.played.clone().filter(Played::plays) {
+                Some(played) => Ok(played),
+                None => Err(gone.drawn(reduced, pop)(
+                    now.saturating_duration_since(gone.since),
+                )),
+            };
+            (state.gone.iter())
+                .map(|gone| (gone.copy.clone(), gone.at, drawn(gone)))
                 .collect()
         });
-        if !going.is_empty() {
+        if going.iter().any(|(.., drawn)| drawn.is_err()) {
             window.request_animation_frame();
         }
-        for (copy, at, transform) in going {
+        for (copy, at, drawn) in going {
             let still = div()
                 .w(at.size.width)
                 .h(at.size.height)
                 // Gone, it is read by nothing: an item put back while its copy fades would be there twice.
                 .child(Unsaid::new(crate::observe::leaving_item(copy(window, cx))));
-            let mut copy = moved(still, transform).into_any_element();
+            let mut copy = match drawn {
+                Ok(Played { motion, by }) => {
+                    MovedByScene::new(still, motion, by).into_any_element()
+                }
+                Err(transform) => moved(still, transform).into_any_element(),
+            };
             copy.layout_as_root(at.size.map(AvailableSpace::Definite), window, cx);
             // Where it stood, in the window's px, as items are told where they are laid out.
             window.defer_draw(copy, at.origin, 0, None);
@@ -1126,7 +1371,25 @@ mod tests {
 
     use super::*;
 
-    type Seen = Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>;
+    thread_local! {
+        /// Whether each frame of a motion is drawn, as where the scene can't play it.
+        pub(super) static DRAWN_EACH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn near(is: (f32, f32), at: (f32, f32)) {
+        let same = (is.0 - at.0).abs() < 0.01 && (is.1 - at.1).abs() < 0.01;
+        assert!(same, "{is:?}, not {at:?}");
+    }
+
+    /// Where each was drawn, and what the scene moves it with from there.
+    type Seen = Rc<RefCell<HashMap<SharedString, (Bounds<Pixels>, Option<gpui_kit::Carrying>)>>>;
+
+    /// Where the window shows it now.
+    fn shown_of(seen: &Seen, key: &str) -> Option<Bounds<Pixels>> {
+        let seen = seen.borrow();
+        let (at, carried) = seen.get(&SharedString::from(key.to_string()))?;
+        Some((carried.as_ref()).map_or(*at, |carried| carried.shows(*at)))
+    }
 
     /// Lanes 100 wide side by side, each a column of rows 20 high, below `top` px.
     struct Board {
@@ -1144,10 +1407,14 @@ mod tests {
         line: Option<(Vec<&'static str>, bool)>,
         seen: Seen,
         copies: Seen,
+        renders: Option<Rc<std::cell::Cell<usize>>>,
     }
 
     impl Render for Board {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if let Some(renders) = &self.renders {
+                renders.set(renders.get() + 1);
+            }
             let lists = list_motion("board", self.lanes.clone(), self.options, window, cx);
             self.seen.borrow_mut().clear();
             self.copies.borrow_mut().clear();
@@ -1177,8 +1444,14 @@ mod tests {
                                 key,
                                 div().h(px(tall)).child(
                                     canvas(
-                                        move |bounds, _, _| {
-                                            seen.borrow_mut().insert(mine.clone(), bounds)
+                                        move |bounds, window, _| {
+                                            seen.borrow_mut().insert(
+                                                mine.clone(),
+                                                (
+                                                    window.paint_scale().map_bounds(bounds),
+                                                    window.carrying(),
+                                                ),
+                                            )
                                         },
                                         |_, _, _, _| {},
                                     )
@@ -1197,8 +1470,14 @@ mod tests {
                                     .size_full()
                                     .child(
                                         canvas(
-                                            move |bounds, _, _| {
-                                                copies.borrow_mut().insert(key.clone(), bounds)
+                                            move |bounds, window, _| {
+                                                copies.borrow_mut().insert(
+                                                    key.clone(),
+                                                    (
+                                                        window.paint_scale().map_bounds(bounds),
+                                                        window.carrying(),
+                                                    ),
+                                                )
                                             },
                                             |_, _, _, _| {},
                                         )
@@ -1256,6 +1535,7 @@ mod tests {
             line: None,
             seen: seen.clone(),
             copies: copies.clone(),
+            renders: None,
         });
         cx.simulate_resize(size(px(800.), px(600.)));
         frame(cx);
@@ -1271,6 +1551,7 @@ mod tests {
         cx.update(|window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
+            window.advance_scene(cx);
         });
     }
 
@@ -1288,14 +1569,12 @@ mod tests {
 
         /// Where `key` is drawn: its left and top.
         fn at(&self, key: &str) -> (f32, f32) {
-            let bounds = self.seen.borrow()[&SharedString::from(key.to_string())];
+            let bounds = shown_of(&self.seen, key).expect("an item drawn");
             (bounds.origin.x.into(), bounds.origin.y.into())
         }
 
         fn copy(&self, key: &str) -> Option<(f32, f32)> {
-            self.copies
-                .borrow()
-                .get(&SharedString::from(key.to_string()))
+            shown_of(&self.copies, key)
                 .map(|bounds| (bounds.origin.x.into(), bounds.origin.y.into()))
         }
     }
@@ -1427,6 +1706,8 @@ mod tests {
             enter,
             coming: None,
             within: StandsIn::default(),
+            moved: None,
+            arrives: None,
         };
         let copy: Copy = Rc::new(|_, _| div().into_any_element());
         let gone = Gone::of(copy, stood, Instant::now(), (false, 0.96), 1);
@@ -1438,14 +1719,19 @@ mod tests {
     fn brings_a_new_item_in_rising_and_fades_a_gone_one_where_it_stood() {
         let mut drawn = board(lanes(&[&["a", "b"]]), false);
         drawn.set(|it| it.lanes = lanes(&[&["a", "b", "c"]]));
-        // Risen 6px below its place, as it comes.
-        assert_eq!(drawn.at("c"), (0., 46.));
+        // Risen 6px below its place, as it comes, and 96% as large.
+        near(drawn.at("c"), (2., 46.4));
         drawn.after(250);
         assert_eq!(drawn.at("c"), (0., 40.));
         drawn.set(|it| it.lanes = lanes(&[&["a", "c"]]));
-        assert_eq!(drawn.copy("b"), Some((0., 20.)));
+        near(drawn.copy("b").expect("it fades"), (0., 20.));
+        // Smaller, about its middle.
         drawn.after(100);
-        assert_eq!(drawn.copy("b"), Some((0., 20.)));
+        let copy = drawn.copy("b").expect("it fades");
+        assert!(
+            copy.0 > 1. && copy.0 < 2. && copy.1 > 20.2 && copy.1 < 20.4,
+            "{copy:?}"
+        );
         drawn.after(50);
         assert_eq!(drawn.copy("b"), None);
     }
@@ -1468,9 +1754,9 @@ mod tests {
     fn fades_an_item_gone_as_it_came_in_from_where_it_showed() {
         let mut drawn = board(lanes(&[&["a"]]), false);
         drawn.set(|it| it.lanes = lanes(&[&["a", "b"]]));
-        assert_eq!(drawn.at("b"), (0., 26.));
+        near(drawn.at("b"), (2., 26.4));
         drawn.set(|it| it.lanes = lanes(&[&["a"]]));
-        assert_eq!(drawn.copy("b"), Some((0., 26.)));
+        near(drawn.copy("b").expect("it fades"), (2., 26.4));
     }
 
     #[test]
@@ -1673,16 +1959,22 @@ mod tests {
                     let (seen, copies) = (seen.clone(), copies.clone());
                     let (mine, copied) = (key.clone(), key.clone());
                     let row = canvas(
-                        move |bounds, _, _| {
-                            seen.borrow_mut().insert(mine.clone(), bounds);
+                        move |bounds, window, _| {
+                            seen.borrow_mut().insert(
+                                mine.clone(),
+                                (window.paint_scale().map_bounds(bounds), window.carrying()),
+                            );
                         },
                         |_, _, _, _| {},
                     );
                     let copy = move |_: &mut Window, _: &mut App| {
                         let (copies, copied) = (copies.clone(), copied.clone());
                         let still = canvas(
-                            move |bounds, _, _| {
-                                copies.borrow_mut().insert(copied.clone(), bounds);
+                            move |bounds, window, _| {
+                                copies.borrow_mut().insert(
+                                    copied.clone(),
+                                    (window.paint_scale().map_bounds(bounds), window.carrying()),
+                                );
                             },
                             |_, _, _, _| {},
                         );
@@ -1748,14 +2040,80 @@ mod tests {
             });
             cx.run_until_parked();
             let at = |of: &Seen, at: usize| -> f32 {
-                let key = SharedString::from(format!("row {at}"));
-                of.borrow()[&key].origin.y.into()
+                let bounds = shown_of(of, &format!("row {at}")).expect("a row");
+                bounds.origin.y.into()
             };
             // Down 120 px: the seventh is 20 px down the box, and the eighth was 40 px down it.
             assert_eq!(at(&seen, 7), 20., "within: {within}");
             assert_eq!(at(&copies, 8), 40., "within: {within}");
             // Those after it slide up from 20 px further down.
             assert_eq!(at(&seen, 9), 60., "within: {within}");
+        }
+    }
+
+    /// Whatever moves is at each moment where it would be drawn for that frame, though the scene plays it: a slide, a journey
+    /// between lists, one turned back on its way, what comes and what goes. And the lists are drawn as each change begins and
+    /// once it is over, not between.
+    #[test]
+    fn the_scene_plays_each_motion_as_it_would_be_drawn() {
+        let play = |each: bool, reduced: bool| {
+            DRAWN_EACH.set(each);
+            let mut drawn = board(lanes(&[&["a", "b", "c"], &["d", "e"]]), reduced);
+            let renders = Rc::new(std::cell::Cell::new(0));
+            drawn.cx.update(|_, cx| {
+                let counts = renders.clone();
+                drawn.view.update(cx, |it, _| it.renders = Some(counts));
+            });
+            let changes: [&[&[&'static str]]; 4] = [
+                &[&["b", "c", "a"], &["d", "e"]],
+                // Before that is over: across, with one gone and one come.
+                &[&["b", "a", "f"], &["c", "d"]],
+                &[&["a", "b", "f"], &["d"]],
+                &[&["a"], &["d", "b", "g"]],
+            ];
+            let mut seen = Vec::new();
+            for change in changes {
+                drawn.set(|it| it.lanes = lanes(change));
+                renders.set(0);
+                for _ in 0..14 {
+                    let at = |of: &Seen| {
+                        let keys = ["a", "b", "c", "d", "e", "f", "g"].iter();
+                        keys.map(|key| shown_of(of, key)).collect::<Vec<_>>()
+                    };
+                    seen.push((at(&drawn.seen), at(&drawn.copies)));
+                    drawn.cx.executor().advance_clock(Duration::from_millis(16));
+                    drawn.cx.update(|window, cx| window.simulate_next_frame(cx));
+                    drawn.cx.run_until_parked();
+                    drawn.cx.update(|window, cx| window.advance_scene(cx));
+                }
+                // What goes is over first, and what comes, while the rest is still on its way.
+                let most = if each { 15 } else { 3 };
+                assert!(renders.get() <= most, "{} at {change:?}", renders.get());
+                assert!(!each || reduced || renders.get() >= 13, "{}", renders.get());
+            }
+            DRAWN_EACH.set(false);
+            seen
+        };
+        for reduced in [false, true] {
+            let (each, played) = (play(true, reduced), play(false, reduced));
+            for (at, (each, played)) in each.iter().zip(&played).enumerate() {
+                for (each, played) in [(&each.0, &played.0), (&each.1, &played.1)] {
+                    for (key, (each, played)) in each.iter().zip(played).enumerate() {
+                        let (Some(each), Some(played)) = (each, played) else {
+                            // One is let go of a frame after the other: it is seen through by then.
+                            continue;
+                        };
+                        let apart = [
+                            each.origin.x - played.origin.x,
+                            each.origin.y - played.origin.y,
+                            each.size.width - played.size.width,
+                            each.size.height - played.size.height,
+                        ];
+                        let near = apart.iter().all(|by| by.abs() <= px(1.));
+                        assert!(near, "frame {at}, {key}: {each:?}, played {played:?}");
+                    }
+                }
+            }
         }
     }
 }
