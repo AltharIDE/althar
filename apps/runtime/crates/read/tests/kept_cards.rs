@@ -243,10 +243,11 @@ async fn is_said_where_a_read_showed_it_otherwise_though_it_moved_before_this_ru
     watch_cards(&background, &scope, queries, ledger, grown.clone(), last);
     // A window reads it before it is looked at, as it was in between, with more cards than a round looks at.
     for other in 0..8 {
-        home.looked.shown(&format!("earlier_{other}"), "[]", 0);
+        home.looked
+            .shown(&format!("earlier_{other}"), "[]", (last, 0));
     }
     let shown = json!([kept]).to_string();
-    home.looked.shown(&one("task"), &shown, 0);
+    home.looked.shown(&one("task"), &shown, (last, 0));
     background.settled().await;
     assert_eq!(home.said().await, 1);
     scope.close().await;

@@ -21,10 +21,26 @@ struct Out {
     /// Settled, it is looked at once: only a change moves it.
     settled: bool,
     turns_at: Option<i64>,
+    /// How far the feed was read where the card was last said: whoever read it from before that hears it.
+    said: i64,
 }
 
-/// A card as reads showed it, each view once.
-pub type Views = Vec<Arc<str>>;
+/// A card as reads showed it, each view once, with how far the feed was where it was last shown so.
+pub type Views = Vec<(Arc<str>, i64)>;
+
+/// A card as the watcher found it.
+pub struct Look<'a> {
+    /// None for a task that is gone.
+    pub view: Option<&'a str>,
+    /// The views of `shown_of` it was held to.
+    pub held_to: &'a [(Arc<str>, i64)],
+    /// How far the feed was read as it was.
+    pub to: i64,
+    pub now: i64,
+    pub said: bool,
+    pub settled: bool,
+    pub turns_at: Option<i64>,
+}
 
 #[derive(Default)]
 struct Held {
@@ -68,35 +84,31 @@ impl Looked {
         out.and_then(|out| out.turns_at)
     }
 
-    /// A card came out at `now`, the feed read to `to`; none for a task that is gone. What a read showed of it otherwise is
-    /// looked at again, but for the views in `looked_at`, which this look was held to.
-    pub fn worked_out(
-        &self,
-        task_id: &str,
-        view: Option<&str>,
-        looked_at: &[Arc<str>],
-        (to, now): (i64, i64),
-        settled: bool,
-        turns_at: Option<i64>,
-    ) {
+    /// A card came out so. What a read showed of it otherwise is looked at again, but for what this look was held to and what
+    /// was read before the card was said: that reader hears it.
+    pub fn worked_out(&self, task_id: &str, look: Look) {
         let mut held = self.held();
+        let before = held.out.get(task_id).map(|out| out.said);
+        let said = if look.said { Some(look.to) } else { before }.unwrap_or(-1);
         if let Some(shown) = held.shown.get_mut(task_id) {
-            shown.retain(|one| view.is_some_and(|view| **one != *view) && !looked_at.contains(one));
+            let is_so = |one: &str| look.view.is_none_or(|view| view == one);
+            shown.retain(|one| !is_so(&one.0) && one.1 > said && !look.held_to.contains(one));
             if shown.is_empty() {
                 held.shown.remove(task_id);
             }
         }
-        match view {
+        match look.view {
             None => {
                 held.out.remove(task_id);
             }
             Some(view) => {
                 let out = Out {
                     view: view.into(),
-                    to,
-                    at: now,
-                    settled,
-                    turns_at,
+                    to: look.to,
+                    at: look.now,
+                    settled: look.settled,
+                    turns_at: look.turns_at,
+                    said,
                 };
                 held.out.insert(task_id.to_owned(), out);
             }
@@ -105,22 +117,24 @@ impl Looked {
 
     /// A read showed a task's card so, worked out from the record alone, or a while ago, or otherwise than the watcher last
     /// had it: it is looked at again. Whoever read it is told where it comes out otherwise, though to the watcher it is as
-    /// it was: a card can move and move back between two of its looks.
-    pub fn shown(&self, task_id: &str, view: &str, now: i64) {
+    /// it was: a card can move and move back between two of its looks. `at`, how far the feed was as it was read.
+    pub fn shown(&self, task_id: &str, view: &str, (at, now): (i64, i64)) {
         let Some((_, wake)) = self.watched.get() else {
             return;
         };
         let mut held = self.held();
-        let stands = (held.out.get(task_id))
-            .is_some_and(|out| *out.view == *view && (out.settled || now - out.at < KEPT_FOR));
-        if stands {
-            return;
+        if let Some(out) = held.out.get(task_id) {
+            let is_so = *out.view == *view;
+            if is_so && (out.settled || now - out.at < KEPT_FOR) || !is_so && at <= out.said {
+                return;
+            }
         }
         let views = held.shown.entry(task_id.to_owned()).or_default();
-        if views.iter().any(|one| **one == *view) {
-            return;
+        match views.iter_mut().find(|(one, _)| **one == *view) {
+            Some((_, before)) if *before >= at => return,
+            Some((_, before)) => *before = at,
+            None => views.push((view.into(), at)),
         }
-        views.push(view.into());
         drop(held);
         wake.offer(());
     }
@@ -143,26 +157,44 @@ impl Looked {
 mod tests {
     use super::*;
 
+    fn so(view: &str, to: i64, now: i64) -> Look<'_> {
+        Look {
+            view: Some(view),
+            held_to: &[],
+            to,
+            now,
+            said: false,
+            settled: false,
+            turns_at: None,
+        }
+    }
+
     #[test]
     fn a_card_shown_is_looked_at_once_until_it_is_old() {
         let looked = Looked::default();
-        looked.shown("task_a", "[]", 0);
+        looked.shown("task_a", "[]", (9, 0));
         assert!(looked.to_look_at(1).0.is_empty(), "nobody watches yet");
         looked.watched(7, Queue::unbounded());
         assert!(looked.is_since_opening(8) && !looked.is_since_opening(7));
-        looked.shown("task_a", "[1]", 0);
-        looked.shown("task_b", "[2]", 0);
+        looked.shown("task_a", "[1]", (9, 0));
+        looked.shown("task_b", "[2]", (9, 0));
         let (first, more) = looked.to_look_at(1);
         assert_eq!((first.len(), more), (1, true));
         looked.worked_out(
             "task_a",
-            Some("[3]"),
-            &["[1]".into()],
-            (9, 100),
-            false,
-            Some(500),
+            Look {
+                held_to: &[("[1]".into(), 9)],
+                turns_at: Some(500),
+                ..so("[3]", 9, 100)
+            },
         );
-        looked.worked_out("task_b", Some("[2]"), &[], (9, 100), true, None);
+        looked.worked_out(
+            "task_b",
+            Look {
+                settled: true,
+                ..so("[2]", 9, 100)
+            },
+        );
         assert!(looked.stands("task_a", "[3]", 9));
         assert_eq!(looked.turns_at("task_a", "[3]"), Some(500));
         assert_eq!(looked.turns_at("task_a", "[1]"), None);
@@ -171,10 +203,10 @@ mod tests {
             !looked.stands("task_a", "[1]", 9),
             "a read of before it was written"
         );
-        looked.shown("task_a", "[3]", 200);
-        looked.shown("task_b", "[2]", 100_000);
+        looked.shown("task_a", "[3]", (9, 200));
+        looked.shown("task_b", "[2]", (9, 100_000));
         assert!(looked.to_look_at(4).0.is_empty());
-        looked.shown("task_a", "[3]", 100 + KEPT_FOR);
+        looked.shown("task_a", "[3]", (9, 100 + KEPT_FOR));
         assert_eq!(looked.to_look_at(4).0.len(), 1);
     }
 
@@ -182,14 +214,42 @@ mod tests {
     fn what_a_read_showed_while_a_card_was_looked_at_is_left_to_the_next_look() {
         let looked = Looked::default();
         looked.watched(7, Queue::unbounded());
-        looked.worked_out("task_a", Some("[1]"), &[], (8, 0), false, None);
-        looked.shown("task_a", "[2]", 1);
+        looked.worked_out("task_a", so("[1]", 8, 0));
+        looked.shown("task_a", "[2]", (9, 1));
         let held_to = looked.shown_of("task_a");
-        assert_eq!(held_to, ["[2]".into()]);
-        looked.shown("task_a", "[3]", 1);
-        looked.worked_out("task_a", Some("[1]"), &held_to, (9, 1), false, None);
-        assert_eq!(looked.shown_of("task_a"), ["[3]".into()]);
-        looked.worked_out("task_a", Some("[3]"), &[], (10, 1), false, None);
+        assert_eq!(held_to, [("[2]".into(), 9)]);
+        looked.shown("task_a", "[3]", (9, 1));
+        looked.worked_out(
+            "task_a",
+            Look {
+                held_to: &held_to,
+                ..so("[1]", 9, 1)
+            },
+        );
+        assert_eq!(looked.shown_of("task_a"), [("[3]".into(), 9)]);
+        looked.worked_out("task_a", so("[3]", 10, 1));
         assert!(looked.shown_of("task_a").is_empty());
+    }
+
+    #[test]
+    fn what_was_read_before_a_card_was_said_is_not_looked_at_for_its_reader_hears_it() {
+        let looked = Looked::default();
+        looked.watched(7, Queue::unbounded());
+        looked.shown("task_a", "[2]", (9, 1));
+        looked.shown("task_a", "[3]", (10, 1));
+        looked.worked_out(
+            "task_a",
+            Look {
+                said: true,
+                ..so("[1]", 9, 1)
+            },
+        );
+        assert_eq!(looked.shown_of("task_a"), [("[3]".into(), 10)]);
+        looked.worked_out("task_a", so("[3]", 10, 1));
+        // A read that took its time, from before it was said.
+        looked.shown("task_a", "[2]", (9, 2));
+        assert!(looked.shown_of("task_a").is_empty());
+        looked.shown("task_a", "[2]", (11, 2));
+        assert_eq!(looked.to_look_at(4).0.len(), 1);
     }
 }

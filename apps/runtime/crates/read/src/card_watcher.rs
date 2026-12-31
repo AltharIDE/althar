@@ -25,7 +25,7 @@ use serde_json::Value;
 use crate::calls::{CallRow, call_rows};
 use crate::cards::Cards;
 use crate::json::parse;
-use crate::looked::Views;
+use crate::looked::{Look, Views};
 use crate::moved::{Moving, cards_as_of, moving, others_moved, tasks_moved};
 use crate::objects::waiting;
 use crate::{Queries, feed};
@@ -331,8 +331,11 @@ impl Watcher {
             let last = self.said.get(&id);
             let as_shown = matches!(why, Why::Shown);
             // A window that read it otherwise is told, whatever it is worked out for.
-            let otherwise =
-                |shown: &Shown| read[&id].iter().any(|before| !same(before, &shown.view));
+            let otherwise = |shown: &Shown| {
+                read[&id]
+                    .iter()
+                    .any(|(before, _)| !same(before, &shown.view))
+            };
             let is_said = shown.as_ref().is_some_and(otherwise)
                 || match (&why, &shown) {
                     (Why::Moved { .. }, Some(shown)) => last != Some(&shown.whole),
@@ -393,6 +396,7 @@ impl Watcher {
             .is_none_or(|(at, before)| now - at >= AS_OF_APART && found.to > before);
         let all = self.behind.is_empty() && self.failing.is_empty();
         let as_of = (further && all).then_some(found.to);
+        let told: HashSet<String> = said.iter().map(|said| said.id.clone()).collect();
         self.write(views, said, as_of).await?;
         if let Some(to) = as_of {
             self.written = Some((now, to));
@@ -404,14 +408,19 @@ impl Watcher {
             };
         }
         for (id, shown) in &out {
-            let view = shown.as_ref().map(|shown| shown.view.as_str());
-            let to = shown.as_ref().map_or(found.to, |shown| shown.to);
-            let settled = shown.as_ref().is_some_and(|shown| shown.settled);
-            let turns_at = shown
-                .as_ref()
-                .filter(|shown| !shown.among)
-                .and_then(|shown| shown.until);
-            looked.worked_out(id, view, &read[id], (to, now), settled, turns_at);
+            let shown = shown.as_ref();
+            let look = Look {
+                view: shown.map(|shown| shown.view.as_str()),
+                held_to: &read[id],
+                to: shown.map_or(found.to, |shown| shown.to),
+                now,
+                said: told.contains(id),
+                settled: shown.is_some_and(|shown| shown.settled),
+                turns_at: shown
+                    .filter(|shown| !shown.among)
+                    .and_then(|shown| shown.until),
+            };
+            looked.worked_out(id, look);
         }
         self.after = found.to;
         Ok(more)
