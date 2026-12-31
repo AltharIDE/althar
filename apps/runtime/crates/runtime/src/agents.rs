@@ -25,7 +25,7 @@ use althar_rt_place::agents::services::{AgentServices, Given};
 use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_place::secrets::{Sealed, Sealer, Secrets, SecretsUnavailable};
-use althar_rt_store::{Launch, ReadError, Reads};
+use althar_rt_store::{Failures, Launch, ReadError, Reads};
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 
@@ -135,6 +135,7 @@ pub struct Standing {
     pub launch: Launch,
     pub after_open: AfterOpen,
     pub sealer: Arc<dyn Sealer>,
+    pub failures: Failures,
 }
 
 /// Which agents there are, and what of the person's they are asked with.
@@ -219,6 +220,7 @@ pub async fn begin(
         background: background.clone(),
         scope: scope.clone(),
         after_open: standing.after_open,
+        failures: standing.failures,
     };
     let services = AgentServices::begin(Given {
         base,

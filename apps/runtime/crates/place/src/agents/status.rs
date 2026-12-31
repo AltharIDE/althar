@@ -10,6 +10,7 @@ use althar_agents::registry::{Accounts, Agent, PaidBy, SignInWay};
 use althar_agents::sign_in::{SignInCheck, SignInStatus};
 use althar_kit::background::startup;
 use althar_rt_store::ActError;
+use althar_rt_store::failures::Failure;
 use althar_wire::generated::{
     AccountStatus, AccountStatusProvider, AccountStatusProviderPays, AgentStatus,
     AgentStatusDownload, AgentStatusWay, SignIn,
@@ -112,9 +113,20 @@ impl AgentServices {
             Ok(status) => status,
             Err(error) => {
                 tracing::warn!(agent = account.agent_id, %error, "An account couldn't be looked at");
+                self.reports("Status.account", &account.agent_id, &error);
                 account_view(account, &unknown())
             }
         }
+    }
+
+    /// Kept to the agent whose it is, the others are shown as they are; and the app hears of it, for a crash report.
+    fn reports(&self, place: &'static str, agent_id: &str, error: &ActError) {
+        self.base.failures.report(Failure {
+            place,
+            agent: Some(agent_id.to_owned()),
+            name: "StoreFailed",
+            message: error.to_string(),
+        });
     }
 
     async fn account_stands(
@@ -160,6 +172,7 @@ impl AgentServices {
             Ok(status) => status,
             Err(error) => {
                 tracing::warn!(agent = agent.id, %error, "An agent couldn't be looked at");
+                self.reports("Status.agent", &agent.id, &error);
                 let words = format!(
                     "Althar couldn't check {}. Its log has the details.",
                     agent.name

@@ -295,7 +295,9 @@ impl Runtime {
             git: git.clone(),
             after_open: after_open.clone(),
         };
+        let failures = Failures::default();
         let standing = Standing {
+            failures: failures.clone(),
             ledger: ledger.clone(),
             reads: reads.clone(),
             launch: launch.clone(),
@@ -389,7 +391,6 @@ impl Runtime {
         .await;
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
-        let failures = Failures::default();
         // What a turn begins on is the runs' to keep, which are made below.
         let begins = TurnsBegin::default();
         let shared = sessions::Shared {

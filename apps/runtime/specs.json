@@ -108,6 +108,7 @@
     "opens",
     "optionalChecks",
     "otherWords",
+    "outputs",
     "pageLink",
     "panes",
     "phoneApprovals",
@@ -118,6 +119,7 @@
     "project",
     "projectKept",
     "push",
+    "pushFails",
     "questions",
     "queuedEdit",
     "readAhead",
@@ -227,7 +229,7 @@
     },
     {
       "specs": ["crashes"],
-      "why": "An agent that can't be checked is said only in the log, and no crash report is sent of it."
+      "why": "The stand-in's: a status command that isn't there reads as unknown in Rust, so nothing fails to be reported, where the TypeScript's stand-in throws. That a check that does fail is reported is held by crates/runtime/tests/agent_checks.rs."
     },
     {
       "specs": ["rules"],
@@ -235,11 +237,7 @@
     },
     {
       "specs": ["shipRoute"],
-      "why": "Not explained yet: a Ship to merged doesn't say that it waits for a required check."
-    },
-    {
-      "specs": ["outputs", "pushFails"],
-      "why": "Being mended: a branch's remote is asked now where it stands, and the specs are to be run again."
+      "why": "The fake code host's: it never learns of a push and says `head-1` for good, so a Ship to merged goes on only where a look at the pull request lands between its push and its merge, which the Rust runtime is too quick for. Mended by a fake that follows pushes, in both languages."
     },
     {
       "specs": [
