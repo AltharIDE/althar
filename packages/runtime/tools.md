@@ -1023,6 +1023,42 @@ Changes one of the project's automations, by its id or its name, as the person a
           "minimum": 0,
           "maximum": 59
         },
+        "day_of_month": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 31
+        },
+        "nth_weekday": {
+          "type": "object",
+          "properties": {
+            "nth": {
+              "type": "string",
+              "enum": [
+                "first",
+                "second",
+                "third",
+                "fourth",
+                "last"
+              ]
+            },
+            "weekday": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            }
+          },
+          "required": [
+            "nth",
+            "weekday"
+          ]
+        },
         "on": {
           "type": "string",
           "enum": [
@@ -4751,7 +4787,7 @@ Proposes an automation, when the person asks for work that should start by itsel
     },
     "when": {
       "type": "object",
-      "description": "Days and a time, every hour at a minute past, or an event.",
+      "description": "Days and a time; or monthly, a day of the month or the nth weekday of it, and a time; or every hour at a minute past; or an event. One kind only. A day a month doesn't have, the 31st in April, runs on its last day.",
       "properties": {
         "days": {
           "type": "array",
@@ -4778,6 +4814,44 @@ Proposes an automation, when the person asks for work that should start by itsel
           "minimum": 0,
           "maximum": 59,
           "description": "Instead of days and a time: every hour, at these minutes past."
+        },
+        "day_of_month": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 31,
+          "description": "Monthly, on this day of the month, at the time in at: 1 to 31, or -1 for the last day of the month. No days."
+        },
+        "nth_weekday": {
+          "type": "object",
+          "description": "Monthly, on the first, second, third, fourth or last weekday of the month, at the time in at: \"the second Tuesday\". No days.",
+          "properties": {
+            "nth": {
+              "type": "string",
+              "enum": [
+                "first",
+                "second",
+                "third",
+                "fourth",
+                "last"
+              ]
+            },
+            "weekday": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            }
+          },
+          "required": [
+            "nth",
+            "weekday"
+          ]
         },
         "on": {
           "type": "string",

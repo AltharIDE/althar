@@ -51,6 +51,16 @@ export interface AutomationTime {
   at: string
 }
 
+/**
+ * A day of every month and a time, as "Monthly…" sets them: a day of the month
+ * (1 to 31, or -1 for the last day), or the nth weekday of it (nth 1 to 4, or
+ * -1 for the last; weekday as ISO numbers it, 1 for Monday).
+ */
+export interface AutomationMonth {
+  on: { day: number } | { weekday: number; nth: number }
+  at: string
+}
+
 /** Who a picker is for: the lead of each run, or its reviewer. */
 export interface AutomationPick {
   role: 'lead' | 'review'
@@ -105,6 +115,11 @@ export type AutomationCardProps = RootProps<
     /** Days and a time of the person's own, from "Another time…", starting from these. Without it, the menu doesn't offer one. */
     time?: AutomationTime
     onTimeChange?: (time: AutomationTime) => void
+    /** A day of the month or the nth weekday of it and a time, from "Monthly…", starting from these. Without it, the menu doesn't offer one. */
+    month?: AutomationMonth
+    onMonthChange?: (month: AutomationMonth) => void
+    /** A note under When, said where the schedule is set: a monthly day some months lack. */
+    whenNote?: string
     /** The label it is on, where its choice asks for one, and how one can be compared. */
     label?: AutomationLabel
     labelMatches?: readonly AutomationMatch[]
@@ -283,6 +298,9 @@ export function AutomationCard({
   whenWas,
   time,
   onTimeChange,
+  month,
+  onMonthChange,
+  whenNote,
   label,
   labelMatches,
   onLabelChange,
@@ -356,6 +374,9 @@ export function AutomationCard({
           {...(onStartChange === undefined ? {} : { onStart: onStartChange })}
           {...(time === undefined ? {} : { time })}
           {...(onTimeChange === undefined ? {} : { onTimeChange })}
+          {...(month === undefined ? {} : { month })}
+          {...(onMonthChange === undefined ? {} : { onMonthChange })}
+          {...(whenNote === undefined ? {} : { note: whenNote })}
           {...(label === undefined ? {} : { label })}
           {...(labelMatches === undefined ? {} : { labelMatches })}
           {...(onLabelChange === undefined ? {} : { onLabelChange })}

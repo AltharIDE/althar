@@ -6,8 +6,9 @@ import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Select } from '../../primitives/Select/Select'
-import type { AutomationCardText, AutomationChoice, AutomationTime } from './AutomationCard'
+import type { AutomationCardText, AutomationChoice, AutomationMonth, AutomationTime } from './AutomationCard'
 import { Pick } from './Pick'
 import { Row, Was } from './Row'
 import s from './AutomationCard.module.css'
@@ -76,6 +77,10 @@ export interface AutomationWhenProps {
   onStart?: (start: string) => void
   time?: AutomationTime
   onTimeChange?: (time: AutomationTime) => void
+  month?: AutomationMonth
+  onMonthChange?: (month: AutomationMonth) => void
+  /** A note under When: what the schedule it is on does in a short month. */
+  note?: string
   /** The label the choice that asks for one is on. */
   label?: AutomationLabel
   labelMatches?: readonly AutomationMatch[]
@@ -112,6 +117,10 @@ function AnotherTime({
   const [days, setDays] = useState<readonly number[]>(start.days)
   const [at, setAt] = useState(start.at)
   const [missing, setMissing] = useState(false)
+  // Done on an empty time keeps the editor open, saying why.
+  const [noTime, setNoTime] = useState(false)
+  const time = useRef<HTMLInputElement>(null)
+  const timeErrorId = useId()
   const first = useRef<HTMLButtonElement>(null)
   const errorId = useId()
   useEffect(() => {
@@ -154,12 +163,17 @@ function AnotherTime({
         {t.at}
       </span>
       <Field
+        ref={time}
         type="time"
         aria-label={t.time}
         className={s.time}
         value={at}
-        invalid={asked}
-        onChange={(event) => setAt(event.target.value)}
+        invalid={asked || noTime}
+        aria-describedby={noTime ? timeErrorId : undefined}
+        onChange={(event) => {
+          setAt(event.target.value)
+          if (event.target.value !== '') setNoTime(false)
+        }}
         required
       />
       <span className={s.anotherEnd}>
@@ -172,7 +186,12 @@ function AnotherTime({
               first.current?.focus()
               return
             }
-            if (at !== '') onSet({ days, at })
+            if (at === '') {
+              setNoTime(true)
+              time.current?.focus()
+              return
+            }
+            onSet({ days, at })
           }}
         >
           {t.set}
@@ -183,6 +202,137 @@ function AnotherTime({
           <FieldError id={errorId}>{said}</FieldError>
         </span>
       )}
+      {noTime && (
+        <span className={s.whenError}>
+          <FieldError id={timeErrorId}>{t.noTime}</FieldError>
+        </span>
+      )}
+    </li>
+  )
+}
+
+/** A day of every month and a time of the person's own, set in place under When: which day, its weekday or number, the time, and Done. */
+function AnotherMonth({
+  start,
+  asked,
+  onSet,
+  onCancel,
+  t,
+}: {
+  start: AutomationMonth
+  asked: boolean
+  onSet: (month: AutomationMonth) => void
+  onCancel: () => void
+  t: AutomationCardText
+}) {
+  const [by, setBy] = useState<'day' | 'weekday'>('day' in start.on ? 'day' : 'weekday')
+  const [day, setDay] = useState('day' in start.on ? start.on.day : 1)
+  const [nth, setNth] = useState('weekday' in start.on ? start.on.nth : 1)
+  const [weekday, setWeekday] = useState('weekday' in start.on ? start.on.weekday : 1)
+  const [at, setAt] = useState(start.at)
+  // Done on an empty time keeps the editor open, saying why.
+  const [missing, setMissing] = useState(false)
+  const time = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  const first = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    first.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
+  }, [])
+  const days = [...Array.from({ length: 31 }, (_, i) => i + 1), -1].map((one) => ({ value: String(one), label: t.dayOfMonth(one) }))
+  const nths = [1, 2, 3, 4, -1].map((one, i) => ({ value: String(one), label: t.nths[i] ?? '' }))
+  const weekdays = t.dayNames.map((label, i) => ({ value: String(i + 1), label }))
+  return (
+    <li
+      className={s.another}
+      /* its Escape, not a panel's round it */
+      data-own-escape=""
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <div ref={first} className={s.monthBy}>
+        <Segmented
+          className={s.monthSegment}
+          label={t.monthBy}
+          value={by}
+          onChange={setBy}
+          options={[
+            { value: 'day', label: t.byDay },
+            { value: 'weekday', label: t.byWeekday },
+          ]}
+        />
+      </div>
+      {by === 'day' ? (
+        <Select
+          label={t.monthDay}
+          variant="filled"
+          width={110}
+          options={days}
+          value={String(day)}
+          onChange={(value) => setDay(Number(value))}
+        />
+      ) : (
+        <>
+          <Select
+            label={t.monthNth}
+            variant="filled"
+            width={96}
+            options={nths}
+            value={String(nth)}
+            onChange={(value) => setNth(Number(value))}
+          />
+          <Select
+            label={t.monthWeekday}
+            variant="filled"
+            width={128}
+            options={weekdays}
+            value={String(weekday)}
+            onChange={(value) => setWeekday(Number(value))}
+          />
+        </>
+      )}
+      <span className={s.at} aria-hidden="true">
+        {t.at}
+      </span>
+      <Field
+        ref={time}
+        type="time"
+        aria-label={t.time}
+        className={s.time}
+        value={at}
+        invalid={missing || asked}
+        aria-describedby={missing || asked ? errorId : undefined}
+        onChange={(event) => {
+          setAt(event.target.value)
+          if (event.target.value !== '') setMissing(false)
+        }}
+        required
+      />
+      <span className={s.anotherEnd}>
+        <LinkButton onClick={onCancel}>{t.cancel}</LinkButton>
+        <Button
+          size="small"
+          onClick={() => {
+            if (at === '') {
+              setMissing(true)
+              time.current?.focus()
+              return
+            }
+            onSet({ on: by === 'day' ? { day } : { weekday, nth }, at })
+          }}
+        >
+          {t.set}
+        </Button>
+      </span>
+      {(missing || asked) && (
+        <span className={s.whenError}>
+          <FieldError id={errorId}>{missing ? t.noTime : t.unset}</FieldError>
+        </span>
+      )}
+      {by === 'day' && day >= 29 && <span className={s.anotherNote}>{t.shortMonth(day)}</span>}
     </li>
   )
 }
@@ -401,6 +551,9 @@ export function AutomationWhen({
   onStart,
   time,
   onTimeChange,
+  month,
+  onMonthChange,
+  note: scheduleNote,
   label,
   labelMatches = [],
   onLabelChange,
@@ -413,10 +566,12 @@ export function AutomationWhen({
   t,
 }: AutomationWhenProps) {
   // What was picked and isn't kept yet: a time being set, or the choice that asks for a label, until it has one.
-  const [pending, setPending] = useState<'time' | { readonly asks: string } | null>(null)
-  if (pending !== null && pending !== 'time' && pending.asks === value) setPending(null)
-  const asks = pending !== null && pending !== 'time' && pending.asks !== value ? pending.asks : null
-  const setting = pending === 'time' && time !== undefined && onTimeChange !== undefined
+  const [pending, setPending] = useState<'time' | 'month' | { readonly asks: string } | null>(null)
+  if (typeof pending === 'object' && pending !== null && pending.asks === value) setPending(null)
+  const asks = typeof pending === 'object' && pending !== null && pending.asks !== value ? pending.asks : null
+  const settingTime = pending === 'time' && time !== undefined && onTimeChange !== undefined
+  const settingMonth = pending === 'month' && month !== undefined && onMonthChange !== undefined
+  const setting = settingTime || settingMonth
   const on = asks ?? value
 
   // A label as it is written: what is kept, until it is changed here, or elsewhere.
@@ -441,9 +596,25 @@ export function AutomationWhen({
     onUnfinished(unfinished)
   }, [unfinished, onUnfinished])
 
-  const note = was !== undefined ? <Was value={was} t={t} /> : next !== undefined ? t.next(t.untimed(next, said)) : undefined
+  // Changed, it says what it was, and still when it first runs on the new one.
+  const coming = next === undefined ? undefined : t.next(t.untimed(next, said))
+  const note =
+    was === undefined ? (
+      coming
+    ) : (
+      <>
+        <Was value={was} t={t} />
+        {coming !== undefined && ` · ${coming}`}
+      </>
+    )
+  const short = scheduleNote === undefined ? undefined : <li className={s.whenNote}>{scheduleNote}</li>
   if (onChange === undefined || start === undefined)
-    return <Row icon="clock" label={t.when} who={<span className={s.plain}>{said}</span>} why={note} />
+    return (
+      <>
+        <Row icon="clock" label={t.when} who={<span className={s.plain}>{said}</span>} why={note} />
+        {short}
+      </>
+    )
 
   const keepLabel = (compared: AutomationLabel) => {
     setHeld({ ...drafted, draft: compared })
@@ -451,7 +622,15 @@ export function AutomationWhen({
     if (lacks(changed) !== undefined || JSON.stringify(changed) === JSON.stringify(keptLabel)) return
     onLabelChange?.(changed)
   }
-  const takesTime = start.timed === true && time !== undefined && onTimeChange !== undefined
+  // A schedule's times end in two of the person's own: days and a time, or a day of the month.
+  const others = [
+    ...(start.timed === true && time !== undefined && onTimeChange !== undefined
+      ? [{ label: t.another, onOpen: () => setPending('time') }]
+      : []),
+    ...(start.timed === true && month !== undefined && onMonthChange !== undefined
+      ? [{ label: t.monthly, onOpen: () => setPending('month') }]
+      : []),
+  ]
   return (
     <>
       <li
@@ -488,14 +667,14 @@ export function AutomationWhen({
           <Pick
             label={t.whenMenu}
             value={setting ? '' : on}
-            {...(setting ? { shown: t.another } : {})}
+            {...(setting ? { shown: settingMonth ? t.monthly : t.another } : {})}
             options={start.choices}
             onChange={(picked) => {
               const asking = start.choices.find((one) => one.value === picked)?.asks !== undefined && picked !== value
               setPending(asking ? { asks: picked } : null)
               if (!asking && picked !== value) onChange(picked)
             }}
-            {...(takesTime ? { another: t.another, onAnother: () => setPending('time') } : {})}
+            others={others}
           />
           {labelled && (
             <Compared
@@ -522,7 +701,8 @@ export function AutomationWhen({
           </span>
         )}
       </li>
-      {setting && (
+      {asks === null && !setting && short}
+      {settingTime && (
         <AnotherTime
           start={time}
           asked={asked}
@@ -531,6 +711,18 @@ export function AutomationWhen({
           onSet={(chosen) => {
             setPending(null)
             onTimeChange(chosen)
+          }}
+        />
+      )}
+      {settingMonth && (
+        <AnotherMonth
+          start={month}
+          asked={asked}
+          t={t}
+          onCancel={() => setPending(null)}
+          onSet={(chosen) => {
+            setPending(null)
+            onMonthChange(chosen)
           }}
         />
       )}
