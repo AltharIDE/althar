@@ -36,6 +36,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::replied::replied_at;
 use althar_rt_store::{ActError, Instance, Lane, Live, ReadError};
 
+use crate::changes::ship::kept::KeptShips;
 use crate::tasks::see;
 use letting_go::{LettingGo, Why, release_holds};
 pub(crate) use putting_away::quiet_chat;
@@ -53,6 +54,8 @@ pub struct Parts {
     /// What follows once an aside is made a task: its lead, waiting only for that, carries on.
     pub follow_ups: FollowUps,
     pub live: Live,
+    /// The Ships leads asked for in their turns, let go of as their task is stopped.
+    pub kept_ships: KeptShips,
 }
 
 /// The tasks' courses.
@@ -66,6 +69,7 @@ pub struct Course {
     going: Arc<dyn Going>,
     follow_ups: FollowUps,
     live: Live,
+    kept_ships: KeptShips,
     /// A task's course changes one at a time, through stopping its agents and starting them.
     turns: KeyedLock,
     /// The tasks being settled now, each as often as it is.
@@ -186,6 +190,7 @@ impl Course {
             going: parts.going,
             follow_ups: parts.follow_ups,
             live: parts.live,
+            kept_ships: parts.kept_ships,
             turns: KeyedLock::new(),
             stopping: Arc::default(),
         }

@@ -1,18 +1,19 @@
 //! Shipping (packages/runtime/src/workflow/runs/runShipping.ts): what waits on a task's branches goes up as the person says,
 //! past the hold, in a run of its own, which keeps the commits it was asked with and how far it goes.
 //!
-//! The review Merge now owes after it is refused as owed, before anything begins. What an agent's own turn leads to, a Ship
-//! asked for by its tool, comes with the sessions.
+//! The review Merge now owes after it is refused as owed, before anything begins. One its lead asks for in its own turn is
+//! kept until that turn is over ([`kept`]).
 
 mod again;
 mod ending;
+pub mod kept;
 mod marks;
 pub(crate) mod parameters;
 pub mod pressing;
 mod queue;
 mod records;
 pub mod recovery;
-mod rerouting;
+pub mod rerouting;
 pub(crate) mod reviewing;
 pub mod skipping;
 mod standing;
@@ -30,6 +31,7 @@ use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
 use tokio::sync::oneshot;
 
+use self::kept::KeptShips;
 pub(super) use self::marks::Worktree;
 use self::parameters::owes_review;
 use self::pressing::{Asked, Pressed};
@@ -51,9 +53,18 @@ pub(super) struct Ships {
     unanswered: Mutex<HashMap<String, i64>>,
     /// Those, by the same, that couldn't be looked at: since when, and the checks seen red on them.
     unseen: Mutex<HashMap<String, (i64, Vec<String>)>>,
+    /// Those not under way yet, kept for after their lead's turn.
+    kept: KeptShips,
 }
 
 impl Ships {
+    pub(super) fn with(kept: KeptShips) -> Self {
+        Self {
+            kept,
+            ..Self::default()
+        }
+    }
+
     fn wakes(&self) -> MutexGuard<'_, HashMap<String, Arc<Queue<()>>>> {
         self.wakes.lock().unwrap_or_else(PoisonError::into_inner)
     }

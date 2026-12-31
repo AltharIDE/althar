@@ -111,6 +111,7 @@ impl Pushed {
         changes
             .push(person(), TASK.to_owned(), seen.to_owned(), None)
             .await
+            .map(|url| assert!(url.ends_with("/pull/1"), "{url}"))
     }
 
     pub async fn replace(&self, seen: &str, replaces: &str) -> Result<(), Failed> {
@@ -386,6 +387,7 @@ async fn a_branch_with_no_pull_request_goes_to_its_remote_up_to_what_was_seen() 
             .changes
             .push_branch(person(), TASK.to_owned(), heads)
             .await
+            .map(|went| assert_eq!(went, [("althar/round-up".to_owned(), "origin".to_owned())]))
     };
     let seen = on.commits("c.txt", "three");
     on.commits("d.txt", "four");

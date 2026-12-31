@@ -46,6 +46,7 @@ use althar_rt_workflow::busy::agents::OnTask;
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::lead::{Idle, Lead, Leave, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
+use althar_rt_workflow::changes::ship::kept::KeptShips;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::drafts::{self, Drafts};
 use althar_rt_workflow::errands::Errands;
@@ -295,6 +296,8 @@ pub struct Stage {
     /// The places among the agents at work.
     pub busy: Busy,
     pub changes: Changes,
+    /// The Ships kept for after its lead's turn, which its stop lets go of.
+    pub kept: KeptShips,
     /// The merge line, which a test of it begins.
     pub line: MergeLine,
     pub queries: Queries,
@@ -347,7 +350,8 @@ impl Stage {
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
         let others = Arc::new(Others::default());
-        let begun = begin((&home, 1), &open, &host, (&lead, &others)).await;
+        let kept = KeptShips::default();
+        let begun = begin((&home, 1), &open, &host, (&lead, &others, &kept)).await;
         let (busy, (changes, line, queries, follow_ups, tools, errands)) = begun;
         follow_ups.resume().await;
         Self {
@@ -359,6 +363,7 @@ impl Stage {
             others,
             busy,
             changes,
+            kept,
             line,
             queries,
             follow_ups,
@@ -383,7 +388,7 @@ impl Stage {
             (&self.home, self.launches),
             &self.open,
             &self.host,
-            (&self.lead, &self.others),
+            (&self.lead, &self.others, &self.kept),
         );
         (
             self.busy,
@@ -567,7 +572,7 @@ async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
-    (lead, others): (&Arc<Recorder>, &Arc<Others>),
+    (lead, others, kept): (&Arc<Recorder>, &Arc<Others>, &KeptShips),
 ) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
@@ -692,6 +697,7 @@ async fn begin(
         after_open: AfterOpen::immediate(),
         says: Arc::new(|failed| failed.says()),
         busy: busy.clone(),
+        kept_ships: kept.clone(),
     });
     changes.reconcile().await;
     changes.begin();
