@@ -9,6 +9,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
 import { Limits } from '../../agents/accounts/limits'
+import { Installs, isInstalled } from '../../agents/installs/installs'
 import { Agents } from '../../store/instance/config'
 import { type AgentModels, Models, takesWork } from '../../agents/models/models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
@@ -161,7 +162,18 @@ export const fixBrief = (merged: string, findings: string) =>
 
 const countOf = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Live | FollowUps | Ledger | SecureRandom.SecureRandom | Agents | Models | Limits
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Sessions
+  | Live
+  | FollowUps
+  | Ledger
+  | SecureRandom.SecureRandom
+  | Agents
+  | Models
+  | Limits
+  | Installs
 
 export class MergeReviews extends Context.Service<
   MergeReviews,
@@ -639,7 +651,8 @@ export class MergeReviews extends Context.Service<
         })
 
       /**
-       * Whether a review can start on the agent's model now, and there: neither of them turned off, nor its last model, an account
+       * Whether a review can start on the agent's model now, and there: its command on this computer, as its models may be known
+       * from before it went, neither of them turned off, nor its last model, an account
        * to run on, and usage left, or a limit the project waits out. Else a session would refuse it, or take it elsewhere.
        */
       const takesReview = (
@@ -650,6 +663,8 @@ export class MergeReviews extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const limits = yield* Limits
+          const entry = (yield* Agents).list.find((one) => one.definition.id === choice.agentId)
+          if (entry === undefined || !isInstalled(yield* Installs, entry.definition)) return false
           const models = offered?.models ?? []
           if (models.length > 0 && !models.some((model) => takesWork(offered, model.id))) return false
           const way = yield* limits.route({ ...choice, projectId, reads: true, ...(lead === undefined ? {} : { reviewing: lead }) })

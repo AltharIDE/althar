@@ -252,6 +252,34 @@ describe('a call whose messages contradict each other', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('is no retry by a call of Althar’s own, or one here, given the same, but is by the very one it was said to be', () =>
+    Effect.gen(function* () {
+      const { ask, card } = yield* setup
+      const input = { issue_number: 7 }
+      const own = (name: string) => ({
+        ...tool('', input),
+        meta: { claudeCode: { toolName: `mcp__althar__${name}`, mcpServer: { name: 'althar', source: 'sdk' } } },
+      })
+      const counted = (refused: number, clean: number, cards: number) =>
+        Effect.map(contradictedCalls, (now) => assert.deepStrictEqual(now, { refused, clean, card: cards }))
+      const said = [tool('mcp__notes__list', input), tool('mcp__files__get', input), {}]
+      assert.include(reasonOf(yield* ask('lead', said)), again)
+      // Another tool, of Althar's own server or of the agent's own, of the same kind and given the same.
+      assert.strictEqual((yield* ask('lead', [own('read_issue')])).decision, 'allow')
+      yield* ask('lead', [tool('ToolSearch', input)]).pipe(Effect.timeoutOption('1 second'))
+      yield* counted(1, 0, 0)
+      // One said to be Althar's own is made again as that one, and not as another of its tools.
+      assert.include(reasonOf(yield* ask('lead', [own('read_issue'), tool('mcp__files__put', input), {}])), again)
+      assert.strictEqual((yield* ask('lead', [own('find_issues')])).decision, 'allow')
+      yield* counted(2, 0, 0)
+      assert.strictEqual((yield* ask('lead', [own('read_issue')])).decision, 'allow')
+      yield* counted(2, 1, 0)
+      // The first still has its retry, which is the person's to decide.
+      yield* card(ask('lead', said))
+      yield* counted(2, 1, 1)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('is refused by the project’s rules before anything else, with no word of making it again', () =>
     Effect.gen(function* () {
       const { ask, sql } = yield* setup

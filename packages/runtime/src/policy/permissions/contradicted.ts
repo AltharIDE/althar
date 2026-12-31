@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { mcpArgumentsOf, type PermissionRequest } from '@althar/provider-adapters'
+import { ALTHAR, fromAlthar, mcpArgumentsOf, type McpCall, type PermissionRequest } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -41,6 +41,8 @@ export const contradictedCalls = Effect.gen(function* () {
 interface Act {
   /** The servers' tools it was said to be, each by its server, its name and where that server's definition came from. */
   readonly tools: ReadonlyArray<string>
+  /** Whether it was said to be the agent's own, a command or a file here, and not only a server's: a title alone doesn't say so. */
+  readonly local: boolean
   readonly kinds: ReadonlyArray<string>
   readonly paths: ReadonlyArray<string>
   /** Everything it was given; `{}` where that is nothing, which is a target of its own: a tool may fill in the rest. */
@@ -57,13 +59,20 @@ const targetOf = (rawInput: unknown): unknown => {
   return rest
 }
 
+/** A server's tool by all that names it. Althar's own is one, whether its request names only the tool or says who gave the server. */
+const toolOf = ({ server, tool }: McpCall, from: string | undefined): string =>
+  JSON.stringify([server, tool, server === ALTHAR && fromAlthar(from) ? null : (from ?? null)])
+
 const actOf = (request: PermissionRequest): Act => {
-  const named = [{ call: request.mcp, from: request.serverFrom }, ...(request.saidAs ?? [])]
-  const tools = named.flatMap(({ call, from }) => (call === undefined ? [] : [JSON.stringify([call.server, call.tool, from ?? null])]))
+  const own = request.althar === undefined ? undefined : { server: ALTHAR, tool: request.althar }
+  const saidAs = request.saidAs ?? []
+  const named = [{ call: own }, { call: request.mcp, from: request.serverFrom }, ...saidAs]
+  const tools = named.flatMap(({ call, from }) => (call === undefined ? [] : [toolOf(call, from)]))
   const given = inputsOf(request)
   const paths = [...given.flatMap((rawInput) => pathsOf({ ...request, rawInput })), ...request.paths, ...(request.saidPaths ?? [])]
   return {
     tools,
+    local: tools.length === 0 || saidAs.some(({ call, titled }) => call === undefined && titled === undefined),
     kinds: [request.kind, ...(request.saidKinds ?? [])],
     paths,
     inputs: given.length === 0 ? [{}] : given.map(targetOf),
@@ -74,6 +83,7 @@ const actOf = (request: PermissionRequest): Act => {
 /** Whether a call says nothing of what it does, or to what, that a refused one didn't: on another record, it is another call. */
 const within = (now: Act, refused: Act): boolean =>
   now.title === refused.title &&
+  (!now.local || refused.local) &&
   now.tools.every((tool) => refused.tools.includes(tool)) &&
   now.kinds.every((kind) => refused.kinds.includes(kind)) &&
   now.paths.every((path) => refused.paths.includes(path)) &&

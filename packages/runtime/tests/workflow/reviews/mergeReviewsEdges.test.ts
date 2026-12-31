@@ -1018,6 +1018,15 @@ describe('the review after a merge, at its edges', () => {
       )
       agents.register?.(codex)
       yield* until(codexOffers, (offers) => offers?.probing === false)
+      // Its command gone from this computer, though its last session still lists the plan's model: another agent, which starts.
+      agents.register?.({ ...codex, definition: { ...codex.definition, cli: { name: 'althar-no-such-command' } } })
+      const gone = yield* codexOffers
+      assert.isTrue(gone?.probing === false && gone.models.some((model) => model.id === 'retired'), JSON.stringify(gone))
+      yield* keep
+      yield* tryAgain
+      assert.notInclude(['acp-example', 'codex'], (yield* now).agentId)
+      agents.register?.(codex)
+      yield* until(codexOffers, (offers) => offers?.probing === false)
       // Nor can the plan's: another agent free to review, never the one that can't nor the lead's own model.
       yield* sql`UPDATE task_plans SET parameters = replace(parameters, '"agentId":"codex"', '"agentId":"acp-example"') WHERE task_id = ${task.taskId}`
       yield* keep
