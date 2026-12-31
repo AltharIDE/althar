@@ -161,8 +161,7 @@ async fn a_merge_asked_for_again_is_the_one_that_waits_unless_that_one_merges_mo
     stage.word();
     let errands = || stage.one::<i64>("SELECT count(*) FROM errands");
     let merges = async |message: &str| {
-        let head = "a".repeat(40);
-        let asked = json!({ "pull_request": "#1", "head": head, "message": message });
+        let asked = json!({ "pull_request": "#1", "head": "head-1", "message": message });
         stage.calls("merge_pull_request", asked).await.unwrap()
     };
     let waits = merges(WORD).await;
