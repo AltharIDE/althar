@@ -316,6 +316,7 @@ impl Listening {
                 heads: &heads,
                 opened: &opened,
             }),
+            only: None,
         });
         let published = publishing.await?;
         // Committed since an earlier try, it is held for Ship before anything else can send it.

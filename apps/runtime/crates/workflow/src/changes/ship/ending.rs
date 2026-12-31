@@ -410,6 +410,7 @@ impl Inner {
             end,
             shipping: Some(ship.sending()),
             up_to: None,
+            only: None,
         });
         let published = Some(publishing.await?);
         Ok(Sent {

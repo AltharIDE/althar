@@ -20,14 +20,15 @@ use althar_rt_store::canvas_comments::SentComment;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::{
-    ClientIdentity, ClientRole, Disposition as WireDisposition, SendPayload, SentCanvasComment,
-    SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
+    CanvasAnchor, ClientIdentity, ClientRole, Disposition as WireDisposition, SendPayload,
+    SentCanvasComment, SentFile, SentImage, SwitchAgentPayload, TakeBackPayload,
 };
 use althar_wire::server::Answered;
 use serde::Serialize;
 
 use crate::Services;
 use crate::commanded::Commanded;
+use crate::errors::still_open;
 use crate::goals::said_goal;
 use crate::sessions::session_failed;
 
@@ -97,11 +98,38 @@ fn as_sent(of: &impl Serialize) -> Json {
     Json::parse(&text).unwrap_or(Json::Null)
 }
 
+/// Where a comment points, its fields in the contract's order, as the TypeScript keeps them.
+fn anchored(anchor: &CanvasAnchor) -> Json {
+    match anchor {
+        CanvasAnchor::Whole(_) => fields! { "kind" => "whole" },
+        CanvasAnchor::Passage(at) => fields! {
+            "kind" => "passage",
+            "text" => at.text.as_str(),
+            "heading" => at.heading.clone(),
+        },
+        CanvasAnchor::Area(at) => fields! {
+            "kind" => "area",
+            "x" => f64::from(at.x),
+            "y" => f64::from(at.y),
+            "width" => f64::from(at.width),
+            "height" => f64::from(at.height),
+        },
+        CanvasAnchor::Element(at) => fields! {
+            "kind" => "element",
+            "selector" => at.selector.as_str(),
+            "label" => at.label.as_str(),
+            "text" => at.text.as_str(),
+            "page" if at.page.clone(),
+            "board" if at.board.clone(),
+        },
+    }
+}
+
 fn canvas_comment(comment: &SentCanvasComment) -> SentComment {
     SentComment {
         canvas_id: comment.canvas_id.clone(),
         version: comment.version.0 as i64,
-        anchor: as_sent(&comment.anchor),
+        anchor: anchored(&comment.anchor),
         body: comment.body.clone(),
     }
 }
@@ -114,6 +142,15 @@ pub async fn send(asked: Commanded<SendPayload>) -> Answered<()> {
     sessions.accepting(&thread_id, sending(asked)).await
 }
 
+/// Refused, before anything of it is kept, while another process has a conversation brought into the thread open: the window
+/// puts the message back in the composer, and the person sends it again once it is closed.
+async fn closed_elsewhere(services: &Services, thread_id: &str) -> Answered<()> {
+    match services.elsewhere.open_elsewhere(thread_id).await {
+        None => Ok(()),
+        Some(agent) => Err(still_open(agent)),
+    }
+}
+
 async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
@@ -121,6 +158,7 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     if said_goal(&asked).await.map_err(asked.failed())? {
         return Ok(());
     }
+    closed_elsewhere(services, thread_id).await?;
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let words = Words {
@@ -237,6 +275,10 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
     let services = &asked.services;
     let given = &asked.payload;
     let thread_id = given.thread_id.as_str();
+    // Handed over with words, it waits as a send does.
+    if given.body.is_some() {
+        closed_elsewhere(services, thread_id).await?;
+    }
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let message = match &given.body {

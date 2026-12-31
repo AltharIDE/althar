@@ -17,7 +17,7 @@ fn serves_until_it_is_told_to_stop() {
     let profile = profile();
     let mut app = start(profile.path());
     app.ready();
-    // Asked for a report and before a quit, it says that nothing is at work, and that nothing of its own is kept.
+    // Asked before a quit and for a report, it says that nothing is at work, and that nothing of its own is kept.
     app.post(0, json!({ "type": "work", "requestId": "w" }));
     assert_eq!(
         app.said(),

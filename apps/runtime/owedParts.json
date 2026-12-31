@@ -45,6 +45,22 @@
       ],
       "waits": "The person's Althar account (R5)",
       "what": "Nobody reads as signed in, so the relay is never linked; its link, its door and its switch are here."
+    },
+    {
+      "of": [
+        "ListEditors",
+        "OpenInEditor",
+        "OpenCode"
+      ],
+      "waits": "The look out of a Flatpak's sandbox",
+      "what": "The person's editors outside a Flatpak's sandbox aren't found, nor opened."
+    },
+    {
+      "of": [
+        "StartTask"
+      ],
+      "waits": "Workers (R5)",
+      "what": "A canvas a project's coordinator opens or publishes for a task on a worker isn't put in the task's folder there (`canvas_get`, `canvas_publish`)."
     }
   ],
   "refused": [
