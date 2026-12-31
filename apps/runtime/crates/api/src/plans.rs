@@ -1,5 +1,5 @@
 //! What the person says of work before it goes out, of the `plans`, `reviews`, `changes`, `models` and `tasks` areas
-//! (packages/runtime/src/api): a plan held, a draft discarded, and one task's own say over its project's rules.
+//! (packages/runtime/src/api): a plan held, and one task's own say over its project's rules.
 
 use althar_record::fields;
 use althar_record::json::Json;
@@ -7,13 +7,12 @@ use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_read::thread::end_of;
 use althar_rt_store::Lane;
 use althar_rt_store::reads::first;
+use althar_rt_workflow::choices;
 use althar_rt_workflow::plans::{Choice, On, Reshaped};
-use althar_rt_workflow::{choices, drafts};
 use althar_wire::generated::{
-    ApplyPresetPayload, ChangePlanPayload, DiscardIssueChangesPayload, DiscardIssueDraftPayload,
-    DiscardReviewDraftPayload, HoldDraftPayload, HoldPlanPayload, PlacePlanPayload, PlanStep,
-    SetReviewAfterMergePayload, SetTaskResolveConflictsPayload, StartPlanPayload, TaskEnd,
-    WorkerSelection,
+    ApplyPresetPayload, ChangePlanPayload, HoldDraftPayload, HoldPlanPayload, PlacePlanPayload,
+    PlanStep, SetReviewAfterMergePayload, SetTaskResolveConflictsPayload, StartPlanPayload,
+    TaskEnd, WorkerSelection,
 };
 use althar_wire::server::Answered;
 
@@ -116,33 +115,6 @@ pub async fn hold_draft(asked: Commanded<HoldDraftPayload>) -> Answered<()> {
     let task_id = given.task_id.as_deref();
     let held = (asked.services.drafting).hold(by, &given.thread_id, &given.key, task_id);
     held.await.map_err(asked.failed())
-}
-
-/// `DiscardReviewDraft`.
-pub async fn discard_review_draft(asked: Commanded<DiscardReviewDraftPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let by = &asked.caller.identity.actor_id;
-        drafts::discard_review(writing, by, &asked.payload.draft_id)
-    })
-    .await
-}
-
-/// `DiscardIssueDraft`.
-pub async fn discard_issue_draft(asked: Commanded<DiscardIssueDraftPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let by = &asked.caller.identity.actor_id;
-        drafts::discard_issue(writing, by, &asked.payload.draft_id)
-    })
-    .await
-}
-
-/// `DiscardIssueChanges`.
-pub async fn discard_issue_changes(asked: Commanded<DiscardIssueChangesPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let by = &asked.caller.identity.actor_id;
-        drafts::discard_changes(writing, by, &asked.payload.changes_id)
-    })
-    .await
 }
 
 /// `SetTaskResolveConflicts`.

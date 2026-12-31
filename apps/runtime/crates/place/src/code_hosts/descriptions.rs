@@ -4,6 +4,7 @@
 
 use althar_kit::js::{is_space, patterns, slice_to, trim, trim_end};
 
+use super::pull_request_words::{Issue, issue_lines};
 use crate::policy::conventions::Doc;
 
 /// How the lead writes the pull request's description: for whoever reviews it on the code host, who hasn't seen the task in
@@ -41,6 +42,19 @@ patterns! {
 /// Whether two descriptions say the same, as hosts may give back line ends of their own.
 pub fn same_description(a: &str, b: &str) -> bool {
     trim(&a.replace("\r\n", "\n")) == trim(&b.replace("\r\n", "\n"))
+}
+
+/// Where Althar's credit last starts in `text`.
+fn credit_in(text: &str) -> Option<usize> {
+    paragraphs(text).rfind(|at| text[*at..].starts_with(CREDIT))
+}
+
+/// Where the last of `text`'s paragraphs that names issues starts and ends.
+fn issues_in(text: &str) -> Option<(usize, usize)> {
+    paragraphs(text).rev().find_map(|at| {
+        let lines = text[at..].split(PARAGRAPH).next()?;
+        ISSUES.test(lines).then_some((at, at + lines.len()))
+    })
 }
 
 /// A description in its parts.
@@ -97,12 +111,8 @@ pub fn framed_of(body: &str) -> Framed {
     }
     // Althar's end starts at the first of its parts: the fold, wherever it closes; the issues' lines, where the credit or the
     // end follows them at once; the credit.
-    let credit = paragraphs(rest).rfind(|at| rest[*at..].starts_with(CREDIT));
-    let issues = paragraphs(rest).rev().find_map(|at| {
-        let lines = rest[at..].split(PARAGRAPH).next()?;
-        ISSUES.test(lines).then_some((at, at + lines.len()))
-    });
-    let issues = issues.filter(|(_, end)| {
+    let credit = credit_in(rest);
+    let issues = issues_in(rest).filter(|(_, end)| {
         *end == rest.len() || credit.is_some_and(|credit| credit == end + PARAGRAPH.len())
     });
     let fold = rest.rfind(FOLD).filter(|at| {
@@ -129,6 +139,30 @@ pub fn with_described(body: &str, described: &str) -> String {
         .chain([trim(described).to_owned()])
         .chain(tail);
     let parts: Vec<String> = parts.filter(|part| !part.is_empty()).collect();
+    parts.join(PARAGRAPH)
+}
+
+/// A description naming the issues given, as they are now: its issues' lines given anew where Althar put them, else put before
+/// Althar's credit, or at its end. Whatever else it says, the lead's part and someone's on the host, stays as it was. With no
+/// issues, their lines go.
+pub fn with_issues(body: &str, issues: &[Issue]) -> String {
+    let Framed {
+        head,
+        described,
+        tail,
+    } = framed_of(body);
+    let end = tail.unwrap_or_default();
+    let before = || credit_in(&end).unwrap_or(end.len());
+    let (from, to) = issues_in(&end).unwrap_or_else(|| (before(), before()));
+    let lines = issue_lines(issues);
+    let parts = [
+        described.as_str(),
+        trim(&end[..from]),
+        &lines,
+        trim(&end[to..]),
+    ];
+    let parts = head.iter().map(String::as_str).chain(parts);
+    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
     parts.join(PARAGRAPH)
 }
 

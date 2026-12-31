@@ -6,6 +6,7 @@
 mod error;
 mod feed;
 mod making;
+pub mod pressed;
 mod receipts;
 mod rows;
 mod statement;
@@ -56,15 +57,15 @@ impl Cause {
     }
 
     /// The same `work`, caused as what the task asking for it now is, where that answers a command: for a part of the
-    /// answer done by work of its own.
+    /// answer done by work of its own. It is from the same device too ([`pressed`]).
     pub fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
         let answering = Self::answered();
-        async move {
+        pressed::carried(async move {
             match answering {
                 Some(cause) => cause.over(work).await,
                 None => work.await,
             }
-        }
+        })
     }
 }
 

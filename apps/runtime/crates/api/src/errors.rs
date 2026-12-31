@@ -11,7 +11,7 @@ use althar_kit::errors::{
     DraftChangedWhat, DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
     InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
     PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
-    RuleOnAnotherListList, TaskRefusal, gone,
+    ReviewDraftIncompleteMissing, RuleOnAnotherListList, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_place::agents::tools::SkillActError;
@@ -301,6 +301,7 @@ fn code_words(code: &Code) -> Option<String> {
             }
         }
         Code::RulesChanged => general.rules_changed,
+        Code::DraftUntitled => general.draft_untitled,
         Code::RuleOnAnotherList {
             pattern,
             exact,
@@ -337,6 +338,15 @@ fn code_words(code: &Code) -> Option<String> {
                 Some(ReviewDraftClosedState::Discarded) => table.discarded,
                 Some(ReviewDraftClosedState::Posting) => table.posting,
                 Some(ReviewDraftClosedState::Unknown) => return None,
+            }
+        }
+        Code::ReviewDraftIncomplete { missing } => {
+            let table = &errors.host.review_draft_incomplete;
+            match missing {
+                ReviewDraftIncompleteMissing::Verdict => table.verdict,
+                ReviewDraftIncompleteMissing::Summary => table.summary,
+                ReviewDraftIncompleteMissing::Comment => table.comment,
+                ReviewDraftIncompleteMissing::Unknown => return None,
             }
         }
         Code::DraftChanged { what } => {

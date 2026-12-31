@@ -1,9 +1,9 @@
 //! Stopping, holding, restarting and settling a task, and answering the step of it that needs the person.
 
-use althar_record::fields;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_rt_read::standing::{built_nothing, commits_in, shipped};
+use althar_record::{Cause, fields};
+use althar_rt_read::standing::built_nothing;
 use althar_rt_read::thread::course::Course;
 use althar_rt_store::decided_from::DecidedFrom;
 use althar_rt_store::live::TurnStopper;
@@ -289,17 +289,20 @@ impl Moves {
             }
             // Merged, with commits after its pull requests in none yet: discarding leaves those out, as its menu's Abandon does.
             "done" => {
-                if standing.actions(true, true).contains(&"leaveOut")
-                    && self.has_unshipped(&task.id).await?
-                {
-                    return Err(ActError::owed(
-                        "leaving out what a merged task committed after its pull request",
-                    )
-                    .into());
-                }
-                return Ok(Outcome::Nothing(format!(
-                    "{slug} merged: it is done, and there is nothing to discard."
-                )));
+                let before = self.revision(&task.id).await?;
+                let cause = Cause {
+                    actor_id: actor_id.to_owned(),
+                    command_id: Some(self.ledger.making().id_as("cmd").map_err(ActError::from)?),
+                };
+                Box::pin(self.changes.leave_out(cause, task.id.clone())).await?;
+                return Ok(match before == self.revision(&task.id).await? {
+                    true => Outcome::Nothing(format!(
+                        "{slug} merged: it is done, and there is nothing to discard."
+                    )),
+                    false => Outcome::Done(format!(
+                        "Left out the commits {slug} made after its pull request: it stays merged, and they stay on its branch."
+                    )),
+                });
             }
             _ => {}
         }
@@ -326,13 +329,11 @@ impl Moves {
         built.await.unwrap_or(false)
     }
 
-    /// Whether its branches have commits after their last pull request merged or closed.
-    async fn has_unshipped(&self, task_id: &str) -> Result<bool, ActError> {
+    async fn revision(&self, task_id: &str) -> Result<Option<i64>, ReadError> {
         let task = task_id.to_owned();
-        let shipped = (self.queries).read_afresh(Lane::Interactive, move |connection, reading| {
-            shipped(connection, reading, &task)
-        });
-        Ok(commits_in(&self.queries.git, &shipped.await?).await? > 0)
+        let revision = "SELECT revision FROM tasks WHERE id = ?1";
+        self.read(move |connection| first(connection, revision, [&task], |row| row.get(0)))
+            .await
     }
 
     /// Answers the step of the task that needs the person, as its card's buttons do.

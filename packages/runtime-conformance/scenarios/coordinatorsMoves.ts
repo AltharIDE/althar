@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 import type { Put } from '../src/scenario/tables'
-import { at, atWork as open, commits, folders, reached, started as pushed } from './pushes'
+import { at, atWork as open, commits, folders, merged, models, ran, reached, started as pushed } from './pushes'
 import { cardSaid, coordinator, goesBy, opened, said, type Step, works } from './turns'
 
 const project = '$listed.projects.1.id'
@@ -570,6 +570,27 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
       { beside: [listedCard('2', 102, '2026-12-01T09:01:30.000Z')] },
       yes('2'),
       { call: 'GetCoordinator', with: { projectId: project } },
+    ],
+  },
+  {
+    name: 'a merged task discarded: what it committed after its pull request is left out, and with nothing there it stays as it is',
+    seed: 'opened',
+    folders,
+    steps: [
+      ...open,
+      { byHand: [...pushed, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { call: 'OpenChange', with: { taskId: '$task.id' } },
+      { call: 'MarkReady', with: { taskId: '$task.id' } },
+      ...merged(1),
+      { beside: [card('1', 101, 'discard'), card('2', 102, 'discard'), card('3', 103, 'discard')] },
+      yes('1'),
+      { byHand: commits('b.txt', 'two') },
+      yes('2'),
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      yes('3'),
+      { call: 'GetCoordinator', with: { projectId: '$project.id' } },
     ],
   },
 ]

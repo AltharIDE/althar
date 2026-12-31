@@ -5,8 +5,8 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    RunItemContent, SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere,
-    ThreadSnapshotTask,
+    IssueChangesCard, IssueDraftCard, ReviewDraftCard, RunItemContent, SessionSummary,
+    SmallChangeItemContent, TaskCard, TaskRepositoryHere, ThreadSnapshotTask,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -170,6 +170,27 @@ impl<T: SaysNulls> SaysNulls for Vec<T> {
     fn say_nulls(&mut self, said: &Value) {
         for (one, said) in self.iter_mut().zip(said.as_array().into_iter().flatten()) {
             one.say_nulls(said);
+        }
+    }
+}
+
+impl SaysNulls for ReviewDraftCard {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["automation"]);
+    }
+}
+
+impl SaysNulls for IssueDraftCard {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["waitingUntil"]);
+    }
+}
+
+impl SaysNulls for IssueChangesCard {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["noteUrl", "task"]);
+        for (at, issue) in self.issues.iter_mut().enumerate() {
+            keep(&mut issue.extra, &said["issues"][at], &["became", "from"]);
         }
     }
 }

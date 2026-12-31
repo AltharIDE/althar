@@ -22,7 +22,6 @@ struct Issue {
     key: String,
     url: String,
     seen: Value,
-    connection_id: Option<String>,
     part_of: bool,
 }
 
@@ -55,7 +54,7 @@ impl Issue {
 fn issues(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Issue>, ReadError> {
     rows(
         facts.connection,
-        "SELECT id, product, ref, key, url, snapshot, connection_id, part_of FROM external_links
+        "SELECT id, product, ref, key, url, snapshot, part_of FROM external_links
         WHERE task_id = ?1 AND kind = 'issue' ORDER BY created_at, rowid",
         [task_id],
         |row| {
@@ -66,8 +65,7 @@ fn issues(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Issue>, ReadError> {
                 key: row.get(3)?,
                 url: row.get(4)?,
                 seen: parse(&row.get::<_, String>(5)?),
-                connection_id: row.get(6)?,
-                part_of: row.get::<_, i64>(7)? == 1,
+                part_of: row.get::<_, i64>(6)? == 1,
             })
         },
     )
@@ -96,7 +94,6 @@ pub fn links(
             said["partOf"] = true.into();
         }
         said["link"] = issue.id.as_str().into();
-        said["connectionId"] = issue.connection_id.clone().into();
         Some(said)
     });
     put("fromIssues", from.collect());

@@ -5,6 +5,7 @@
 
 mod accepting;
 mod answering;
+mod shaping;
 mod steering;
 mod words;
 
@@ -33,6 +34,8 @@ use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_rt_workflow::runs::stuck_info::StuckInfo;
 use futures_util::future::BoxFuture;
 
+use crate::picks::Picks;
+
 pub use accepting::{Here, OpenChange};
 pub use words::{cant_merge, push_refused, quoted};
 
@@ -48,6 +51,9 @@ pub struct Moves {
     pub runs: Runs,
     pub checkouts: Checkouts,
     pub changes: Changes,
+    pub picks: Picks,
+    /// What went wrong with a change, in the words a call refused for it says.
+    pub says: fn(Failed) -> String,
     /// A card is answered once, however often it is pressed.
     pub answering: Arc<KeyedLock>,
 }

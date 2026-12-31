@@ -63,11 +63,27 @@ impl Planner {
         access: &Access,
         given: &Json,
         task: &Named,
-        (what, here): (String, &str),
+        said: (String, &str),
     ) -> Result<(), Failure> {
+        self.said_from(access, given, task, said, None).await
+    }
+
+    /// The same, with when it takes effect, where that isn't at once: after why, in both threads.
+    pub(super) async fn said_from(
+        &self,
+        access: &Access,
+        given: &Json,
+        task: &Named,
+        (what, here): (String, &str),
+        note: Option<&str>,
+    ) -> Result<(), Failure> {
+        let note = note.map(|note| format!(". {note}")).unwrap_or_default();
         let why = because_of(text(given, "why"));
         let by = self.who_of(access, task).await?;
-        let lines = (format!("{what}{why}"), format!("{by} {here}{why}"));
+        let lines = (
+            format!("{what}{why}{note}"),
+            format!("{by} {here}{why}{note}"),
+        );
         self.says_both(access, task, Some(lines), None).await
     }
 

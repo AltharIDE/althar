@@ -215,12 +215,13 @@ describe('a task Althar can’t look at here, where its host says it merges clea
     return Effect.gen(function* () {
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:resolve]')
       url = join(tmpdir(), 'althar-nowhere', randomBytes(4).toString('hex'))
-      moveHostMainOn(working, bare)
       // What git said comes with it, its home folder shortened.
       assert.strictEqual(
         yield* uncheckedOf(projectId),
         `Althar couldn’t fetch main to merge it with the branch here: '${homeShortened(url)}' does not appear to be a git repository.`,
       )
+      // Only now, as no fetch that could still reach it is under way to find it moved on.
+      moveHostMainOn(working, bare)
       assert.deepStrictEqual(yield* rounds(taskId), [])
       // Back: Look again fetches anew, finds the conflict, and the card says no more of why.
       url = bare

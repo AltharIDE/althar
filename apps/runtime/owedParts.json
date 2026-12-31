@@ -169,17 +169,17 @@
     },
     {
       "of": [],
-      "part": "a planned task given its review and its ending where it stands",
-      "waits": "ChangeTeam and ShapeTask",
-      "what": "make_it_a_change of a task that isn't a quick one any more: refused before anything changes."
+      "part": "handing a held step to another agent",
+      "waits": "HandOverHeld",
+      "what": "change_lead of a lead whose step waits for a usage limit: refused before anything changes."
     },
     {
       "of": [
-        "AnswerTaskAsk"
+        "ChangeTeam"
       ],
-      "part": "leaving out what a merged task committed after its pull request",
-      "waits": "LeaveOutCommits",
-      "what": "The person's yes, and settle_task's discard, on a merged task with commits after its pull request."
+      "part": "a review put on a task whose pull request is open",
+      "waits": "A reviewer's session, a review that reads a pull request's head",
+      "what": "Put on once its run is over, or at its ending: refused before anything changes."
     },
     {
       "of": [
@@ -212,22 +212,6 @@
       "part": "a pull request’s copy brought back",
       "waits": "The reviews of other people's pull requests",
       "what": "A review whose copy of the pull request was removed."
-    },
-    {
-      "of": [
-        "DiscardIssueDraft"
-      ],
-      "part": "telling a lead its issue draft was discarded",
-      "waits": "A task's lead",
-      "what": "One whose lead is to be told."
-    },
-    {
-      "of": [
-        "DiscardIssueChanges"
-      ],
-      "part": "telling a lead its changes to an issue were discarded",
-      "waits": "A task's lead",
-      "what": "One whose lead is to be told."
     },
     {
       "of": [

@@ -496,6 +496,8 @@ export class Changes extends Context.Service<
     read(taskId: string): Effect.Effect<string, unknown>
     /** The task's changes, as last seen. */
     ofTask(taskId: string): Effect.Effect<ReadonlyArray<ChangeSummary>, unknown>
+    /** Those of them that can be read, for what goes on whatever they say: one that can't hides none of the others. */
+    readableOf(taskId: string): Effect.Effect<ReadonlyArray<ChangeSummary>>
     /**
      * The task's pull request at `url`, with its host and repository, as the
      * person's actions on it reach them: fails where Althar isn't connected
@@ -2228,6 +2230,11 @@ export class Changes extends Context.Service<
         redescribe: (taskId, given, built) => provide(locked(taskId)(redescribe(taskId, given, built))),
         read: (taskId) => provide(read(taskId)),
         ofTask: (taskId) => provide(Effect.flatMap(linksOf(taskId), (links) => Effect.forEach(links, summaryOf))),
+        readableOf: (taskId) =>
+          provide(Effect.flatMap(linksOf(taskId), (links) => Effect.forEach(links, (link) => Effect.option(summaryOf(link))))).pipe(
+            Effect.map((all) => all.flatMap((one) => (Option.isSome(one) ? [one.value] : []))),
+            Effect.orElseSucceed(() => []),
+          ),
         pullRequest: (taskId, url) =>
           provide(
             Effect.gen(function* () {

@@ -332,7 +332,7 @@ impl Listening {
             command_id: format!("cmd_{}", &by[..32]),
             actor_id: Some(by_actor.to_owned()),
             thread_id,
-            link_id: row.id.clone(),
+            about: ("heard", row.id.clone()),
             body,
             note: true,
         };

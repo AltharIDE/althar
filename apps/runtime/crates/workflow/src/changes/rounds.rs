@@ -197,8 +197,8 @@ impl Changes {
         Box::pin(self.alone(task_id, branched)).await
     }
 
-    /// A task made a change gets its branch now, whether or not its lead changed anything.
-    pub(crate) async fn branches_change(&self, task_id: &str) -> Result<(), ActError> {
+    /// A task made a change gets its branch now, whether or not its lead changed anything: the branches made.
+    pub(crate) async fn branches_change(&self, task_id: &str) -> Result<Vec<String>, ActError> {
         let listening = &self.0.listening;
         let writes = Writes {
             task_id,
@@ -207,7 +207,7 @@ impl Changes {
         };
         let (git, ledger) = (&listening.git, &listening.ledger);
         let branched = branch_on_first_write(git, ledger, &listening.instance, &writes);
-        Box::pin(self.alone(task_id, branched)).await.map(drop)
+        Box::pin(self.alone(task_id, branched)).await
     }
 
     /// Stops what a settled task left running, its agents once their turns end.

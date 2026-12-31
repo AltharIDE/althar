@@ -19,6 +19,15 @@ pub enum Line {
     },
 }
 
+impl Line {
+    /// What of the issue it changes.
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::To { field, .. } | Self::Among { field, .. } => field,
+        }
+    }
+}
+
 /// The fields a line may set.
 const FIELDS: [&str; 16] = [
     "status",
