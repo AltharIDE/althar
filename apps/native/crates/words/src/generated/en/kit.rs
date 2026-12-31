@@ -1457,6 +1457,8 @@ pub(crate) const KIT: Kit = Kit {
             run_button: "Run now",
             resumed: "Resumed.",
             started: "Started a run.",
+            changed: "It changed since this was asked. Look at it again first.",
+            open: "Open in Automations",
         },
         issue: IssueText {
             opens_in: crate::generated::en::kit::coordinator::issue_opens_in,

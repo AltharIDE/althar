@@ -408,9 +408,13 @@ pub struct HeardAttentionWorking {
 /// The contract's `HeardAutomationCard`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeardAutomationCard {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<HeardAutomationDefinition>,
     pub ask: Option<HeardAutomationCardAsk>,
     #[serde(rename = "automationId")]
     pub automation_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
     pub definition: HeardAutomationDefinition,
     #[serde(rename = "nextAt")]
     pub next_at: Option<String>,

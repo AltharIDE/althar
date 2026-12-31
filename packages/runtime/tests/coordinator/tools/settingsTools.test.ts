@@ -8,7 +8,7 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 import { PROJECT_SETTINGS_SECTIONS, SETTINGS_SECTIONS, type SettingChangeCard } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { AgentStartFailed } from '@althar/provider-adapters'
-import { Effect, Layer } from 'effect'
+import { Effect, Fiber, Layer, Scheduler } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { install } from '../../../../skills/tests/support'
@@ -26,6 +26,7 @@ import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { SCREEN_CHANGES, SettingsTools } from '../../../src/coordinator/tools/settingsTools'
+import { reviewSeal, setReviewSealStyle } from '../../../src/workflow/changes/pullRequestReview'
 import { setShipRoute, shipRouteSetting } from '../../../src/workflow/runs/shipRoute'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import type { RuntimeOptions } from '../../../src/store/instance/config'
@@ -1038,6 +1039,31 @@ describe('each section of the settings, as agents change it', () => {
       assert.isNull(sealRow?.projectId)
       yield* settings.undo(sealRow?.itemId ?? '')
       assert.match(yield* callTool(lead, 'read_settings', { section: 'althar/pull-requests' }), /reviewSeal \(The review seal\): true/)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('an undo never puts back over what the person sets as it goes, wherever in it that lands', () =>
+    Effect.gen(function* () {
+      const { lead, turn } = yield* opened
+      const settings = yield* SettingsTools
+      yield* turn(lead, 'carry on', false)
+      const style = Effect.map(reviewSeal, (seal) => seal.style)
+      // One step at a time, and the person's pick after so many of them.
+      for (const by of ['agent', 'person'] as const)
+        for (let steps = 0; steps <= 1200; steps += 60) {
+          yield* setReviewSealStyle('ring')
+          const done = yield* callTool(lead, 'change_settings', {
+            section: 'althar/pull-requests',
+            change: { reviewSealStyle: 'colophon' },
+          })
+          const itemId = (yield* lineIds(lead.threadId)).at(-1) ?? ''
+          const undoing = by === 'agent' ? callTool(lead, 'change_settings', { undo: undoId(done) }) : settings.undo(itemId)
+          const undone = yield* Effect.forkChild(undoing.pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)))
+          for (let step = 0; step < steps; step++) yield* Effect.yieldNow
+          yield* setReviewSealStyle('wax')
+          yield* Fiber.join(undone)
+          assert.strictEqual(yield* style, 'wax', `${by}, ${steps} steps in`)
+        }
     }).pipe(Effect.provide(withQueries())),
   )
 

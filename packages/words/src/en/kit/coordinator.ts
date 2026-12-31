@@ -203,6 +203,9 @@ interface AutomationAskText {
   runButton: string
   resumed: string
   started: string
+  /** In the button's place, where the automation changed since it was asked. */
+  changed: string
+  open: string
 }
 
 const automationAsk: AutomationAskText = {
@@ -213,6 +216,8 @@ const automationAsk: AutomationAskText = {
   runButton: 'Run now',
   resumed: 'Resumed.',
   started: 'Started a run.',
+  changed: 'It changed since this was asked. Look at it again first.',
+  open: 'Open in Automations',
 }
 
 /* ---- issues -------------------------------------------------------------------------------- */

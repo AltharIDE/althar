@@ -3289,6 +3289,8 @@ pub(crate) const APP: App = App {
         },
         automation_card: AppProjectsAutomationCard {
             no_reviewer: "None",
+            at_effort: crate::generated::en::app::projects_automations::automation_card_at_effort,
+            own_effort: crate::generated::en::app::projects_automations::automation_card_own_effort,
         },
         finder_entries: AppProjectsFinderEntries {
             stands: AppProjectsFinderEntriesStands {
@@ -6814,6 +6816,16 @@ pub(crate) mod projects_automations {
     use crate::formats::{ListType, Plural};
     use crate::generated::*;
     use crate::{js, NumOrStr, Part, Slot};
+
+    /// `app.projects.automationCard.atEffort`
+    pub(crate) fn automation_card_at_effort(model: &str, effort: &str) -> String {
+        format!("{}, {} effort", model, effort.to_lowercase())
+    }
+
+    /// `app.projects.automationCard.ownEffort`
+    pub(crate) fn automation_card_own_effort(model: &str) -> String {
+        format!("{}, its default effort", model)
+    }
 
     /// `app.projects.automationInThread.failed`
     pub(crate) fn automation_in_thread_failed(why: &str) -> String {

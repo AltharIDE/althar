@@ -20,6 +20,19 @@ const PULL_REQUEST_EVENTS: [&str; 11] = [
     "pullRequestClosed",
 ];
 
+/// What each part of a definition is, in a sentence that says it changed (`PARTS`).
+const PARTS: [(&str, &str); 9] = [
+    ("name", "its name"),
+    ("prompt", "what each run is asked"),
+    ("schedule", "when it runs"),
+    ("zone", "its time zone"),
+    ("lead", "its lead"),
+    ("work", "what each run ends in"),
+    ("allowEverything", "what it may do without asking"),
+    ("minutes", "how long a run may work"),
+    ("late", "what a missed time does"),
+];
+
 /// An automation's definition, which keeps every rule of its schema.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition(Json);
@@ -35,6 +48,22 @@ impl Definition {
         whole.push(("work".to_owned(), work(&given["work"])));
         whole.extend(picked(given, &["allowEverything", "minutes", "late"]));
         Some(Self(Json::Fields(whole)))
+    }
+
+    /// One a card kept.
+    pub(super) fn kept(kept: &Json) -> Option<Self> {
+        serde_json::from_str(&kept.text())
+            .ok()
+            .and_then(|given| Self::of(&given))
+    }
+
+    /// One the store keeps, from its columns.
+    pub(super) fn stored(name: &str, prompt: &str, parts: &str) -> Option<Self> {
+        let mut whole: Value = serde_json::from_str(parts).ok()?;
+        let fields = whole.as_object_mut()?;
+        fields.insert("name".to_owned(), name.into());
+        fields.insert("prompt".to_owned(), prompt.into());
+        Self::of(&whole)
     }
 
     /// Whole, as a card keeps it.
@@ -97,10 +126,16 @@ impl Definition {
         !is_shorter || rest(self) != rest(before)
     }
 
-    /// Whether it listens for something else than `before`: another event, or the same narrowed another way.
-    pub(super) fn listens_anew(&self, before: Option<&Self>) -> bool {
-        let was = before.and_then(|before| before.0.get("schedule"));
-        !self.is_timed() && was != self.0.get("schedule")
+    /// What differs from `other`, each part in words.
+    pub(super) fn differing(&self, other: &Self) -> Vec<String> {
+        let differs = |(part, _): &&(&str, &str)| self.0.get(part) != other.0.get(part);
+        let parts = PARTS.iter().filter(differs);
+        parts.map(|(_, words)| (*words).to_owned()).collect()
+    }
+
+    /// Whether it runs at another time, or listens for something else, than `before`: what came before that doesn't run it.
+    pub(super) fn starts_anew(&self, before: Option<&Self>) -> bool {
+        before.and_then(|before| before.0.get("schedule")) != self.0.get("schedule")
     }
 
     /// When it runs, inside a sentence: every weekday at 9:00.

@@ -5,6 +5,7 @@ import { AutomationRunState } from '@althar/ui/foundations'
 import { usualLead } from '../../../../src/renderer/features/automations/lead'
 import { blankDefinition } from '../../../../src/renderer/features/automations/useAutomations'
 import {
+  changedLimitWords,
   comesIn,
   endsFor,
   endsInPullRequest,
@@ -244,6 +245,28 @@ describe('when an automation runs, in words', () => {
     expect(runAt(local(28, 9).toISOString(), NOON)).toBe('Yesterday 9:00')
     expect(runAt(local(25, 16).toISOString(), NOON)).toBe(`${weekday(local(25, 16), 'short')} 16:00`)
     expect(runAt(local(10, 9).toISOString(), NOON)).toBe(`${date(local(10, 9))} 9:00`)
+  })
+})
+
+describe('its limits where the coordinator changed it', () => {
+  const moved = (now: Parameters<typeof definition>[0], was: Parameters<typeof definition>[0]) =>
+    changedLimitWords(definition(now), definition(was)).filter(([, , then]) => then !== undefined)
+
+  it('says what each was where it moved, and of a review what it would be where it wasn’t one', () => {
+    expect(moved({}, {})).toEqual([])
+    expect(moved({ minutes: 120, late: 'skip' }, {})).toEqual([
+      ['Stops after', '2 hours', '45 minutes'],
+      ['If the Mac is asleep', 'Skip it, and wait for the next time', 'Run once when it’s back, if it’s not too late'],
+    ])
+    const wider = { kind: 'review', newPushes: true } as const
+    const task = { kind: 'task', review: null, end: null } as const
+    const asked = { kind: 'review', reviewRequested: true } as const
+    expect(moved({ work: wider }, { work: asked })).toEqual([
+      ['Pull requests to review', 'Every pull request', 'Only those that ask for my review'],
+      ['Review new pushes', 'On', 'Off'],
+    ])
+    expect(moved({ work: wider }, { work: task })).toEqual([['Review new pushes', 'On', 'Off']])
+    expect(moved({ work: task }, { work: wider })).toEqual([])
   })
 })
 

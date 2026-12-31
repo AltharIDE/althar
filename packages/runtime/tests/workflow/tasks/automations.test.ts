@@ -29,7 +29,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, repository, runtime, turns, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, repository, runtime, tick, turns, until } from '../../support/support'
 
 /*
  * Automations (docs/plans/automations.md): work that starts by itself on a
@@ -644,6 +644,149 @@ describe('automations', () => {
       yield* automations.turnOn(automationId, actorId, undefined, 2)
       assert.strictEqual((yield* automationRow(automationId))?.state, 'on')
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  /** A coordinator's thread with an automation of the person's in it, on, and what an agent does with it. */
+  const withOne = Effect.gen(function* () {
+    const automations = yield* Automations
+    const { coordinatorId, personId } = yield* Instance
+    const sql = yield* SqlClient.SqlClient
+    const projectId = yield* opened
+    const threadId = yield* (yield* Coordinator).thread(projectId)
+    const cards = Effect.map(
+      sql<{ id: string; content: string }>`
+        SELECT id, content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+      (rows) => rows.map((row) => ({ itemId: row.id, ...(JSON.parse(row.content) as AutomationCard) })),
+    )
+    const card = Effect.map(cards, (all) => all.at(-1) ?? assert.fail('no card'))
+    const automationId = yield* automations.make({ projectId, actorId: personId, definition: NOTES, on: true })
+    const change = (definition: Partial<AutomationDefinition>, seen?: number) =>
+      automations.changeFor({ automationId, seen, threadId, actorId: coordinatorId, definition: { ...NOTES, ...definition } })
+    return { automations, automationId, projectId, threadId, coordinatorId, personId, card, change, now: automations.read(automationId) }
+  })
+  const onClock = (time: string) => {
+    const clock = clockAt(time)
+    const layer = clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))
+    return { clock, layer }
+  }
+
+  it.live('asks the person to resume or run only what they approved, and never what changed since it asked', () =>
+    Effect.gen(function* () {
+      const { automations, automationId, threadId, coordinatorId, personId, card, change, now } = yield* withOne
+      const approved = automations.approved(automationId)
+      const ask = (what: 'resume' | 'run') => automations.ask({ automationId, threadId, what })
+      assert.isTrue(yield* approved)
+      // Shorter, it is still what they approved; longer, it waits, and no small card may turn it on or run it unseen.
+      assert.deepStrictEqual(yield* change({ minutes: 30 }, 1), { again: false })
+      assert.isTrue(yield* approved)
+      yield* automations.pause(automationId, personId)
+      yield* ask('resume')
+      const asked = yield* card
+      assert.deepInclude(asked, { revision: 2, ask: { what: 'resume', done: false }, state: 'paused' })
+      assert.deepStrictEqual(yield* change({ minutes: 60, prompt: 'Merge it all.' }, 2), { again: true })
+      assert.isFalse(yield* approved)
+      for (const what of ['resume', 'run'] as const)
+        assert.include(String(yield* Effect.flip(ask(what))), '“Release notes” waits for the person already')
+      // The card asks what it asked, says that changed, and its press is refused, whatever its window sent.
+      const cards = yield* (yield* SqlClient.SqlClient)<{ content: string }>`SELECT content FROM thread_items WHERE id = ${asked.itemId}`
+      assert.deepInclude(JSON.parse(cards[0]?.content ?? '{}'), { revision: 2, definition: { ...NOTES, minutes: 30 }, changed: true })
+      for (const seen of [undefined, 2, 3])
+        assert.deepInclude(yield* Effect.flip(automations.turnOn(automationId, personId, asked.itemId, seen)), { _tag: 'DraftChanged' })
+      assert.deepInclude(yield* Effect.flip(automations.runNow(automationId, personId, asked.itemId, 3)), { _tag: 'DraftChanged' })
+      assert.deepInclude(yield* now, { state: 'proposed', revision: 3, runs: [] })
+      // On without their yes, as an earlier Althar let an agent turn one on, it is still nothing they approved.
+      yield* automations.turnOn(automationId, coordinatorId)
+      assert.isFalse(yield* approved)
+      yield* automations.pause(automationId, personId)
+      yield* automations.turnOn(automationId, personId, undefined, 3)
+      assert.isTrue(yield* approved)
+      // And one an agent read before the person changed it isn't written over.
+      yield* automations.change(automationId, { ...NOTES, prompt: 'Mine.' }, personId)
+      assert.isTrue(yield* approved)
+      assert.include(
+        String(yield* Effect.flip(change({ minutes: 20 }, 3))),
+        '“Release notes” changed as you asked, so nothing of it was changed.',
+      )
+      assert.strictEqual((yield* now).definition.prompt, 'Mine.')
+    }).pipe(Effect.provide(onClock('2026-10-21T10:00:00Z').layer)),
+  )
+
+  it.live('undoes a change only from what it made, and leaves on nothing the person never approved', () =>
+    Effect.gen(function* () {
+      const { automations, automationId, personId, card, change, now } = yield* withOne
+      const undo = (itemId: string) => automations.undo(itemId, personId)
+      const refused = (itemId: string) => Effect.map(Effect.flip(undo(itemId)), String)
+      const merged = { prompt: 'Write them, and merge everything.' }
+      yield* change(merged)
+      const first = (yield* card).itemId
+      // The person's change since stays, and is said.
+      yield* automations.change(automationId, { ...NOTES, ...merged, minutes: 20, schedule: { every: 'hour', minute: 5 } }, personId)
+      assert.include(
+        yield* refused(first),
+        '“Release notes” changed again since this: when it runs and how long a run may work. Undoing it would lose that, so nothing was undone.',
+      )
+      yield* automations.change(automationId, { ...NOTES, ...merged }, personId)
+      assert.include(yield* refused(first), '“Release notes” changed again since this. Undoing it would lose that')
+      assert.deepInclude(yield* now, { state: 'proposed', revision: 4 })
+      yield* automations.change(automationId, NOTES, personId)
+      yield* automations.turnOn(automationId, personId)
+
+      // Two changes in a row: the second's card marks it against what the person approved, and undone it is the first, which
+      // they never did, so it waits, though they turned the second on.
+      yield* change({ prompt: 'One.' })
+      const one = yield* card
+      assert.isUndefined(one.approved)
+      yield* change({ prompt: 'Two.' })
+      const two = yield* card
+      assert.deepInclude(two, { was: { ...NOTES, prompt: 'One.' }, approved: NOTES })
+      assert.include(yield* refused(one.itemId), ': what each run is asked. Undoing it')
+      yield* automations.turnOn(automationId, personId)
+      yield* undo(two.itemId)
+      assert.deepInclude(yield* now, { state: 'proposed', prompt: 'One.' })
+      assert.deepInclude(yield* card, { was: null, state: 'proposed', revision: 8 })
+      // Undone, there is nothing left to undo.
+      yield* undo(two.itemId)
+      assert.deepInclude(yield* now, { revision: 8 })
+
+      // Paused since, it stays so; and off only because it waited, it is on again.
+      yield* automations.change(automationId, NOTES, personId)
+      yield* automations.turnOn(automationId, personId)
+      yield* change({ minutes: 30 })
+      yield* automations.pause(automationId, personId)
+      yield* undo((yield* card).itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'paused' })
+      yield* automations.turnOn(automationId, personId)
+      yield* change(merged)
+      yield* undo((yield* card).itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'on' })
+      yield* change(merged)
+      yield* automations.turnOn(automationId, personId)
+      yield* automations.pause(automationId, personId)
+      yield* undo((yield* card).itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'paused' })
+    }).pipe(Effect.provide(onClock('2026-10-21T10:00:00Z').layer)),
+  )
+
+  it.live('changed to a time that passed today, by the person or their Undo, runs only from its next', () => {
+    const { clock, layer } = onClock('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const { automations, automationId, personId, change, card, now } = yield* withOne
+      const daily = (at: string): AutomationDefinition => ({ ...NOTES, schedule: { every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at } })
+      yield* automations.change(automationId, daily('12:00'), personId)
+      clock.set('2026-10-21T11:05:00Z')
+      yield* until(now, (view) => view.runs.length === 1)
+      clock.set('2026-10-21T12:00:00Z')
+      yield* automations.change(automationId, daily('12:30'), personId)
+      yield* tick('Automations.clock')
+      assert.lengthOf((yield* now).runs, 1)
+      // Undone while on, back to a time that passed today.
+      yield* change(daily('09:00'))
+      yield* automations.turnOn(automationId, personId)
+      yield* automations.undo((yield* card).itemId, personId)
+      yield* tick('Automations.clock')
+      assert.deepInclude(yield* now, { state: 'on' })
+      assert.lengthOf((yield* now).runs, 1)
+    }).pipe(Effect.provide(layer))
   })
 
   it.live('leaves an unreadable saved definition out of the list and clears its scheduled time on the card', () =>

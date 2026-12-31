@@ -15,10 +15,10 @@ use althar_window::features::automations::schedule::{
     match_name, reads_as_pattern, when_starts,
 };
 use althar_window::features::automations::words::{
-    Dot, ReviewOptions, RunState, Stands, Tone, ends_for, ends_in_pull_request, ends_value_of,
-    ends_words, first_work, in_order, limit_words, mark_of, minute_choices, needs_you, next_short,
-    next_words, review_options, review_work, run_at, run_words, same_step, standing_of, starters,
-    task, work_of, work_on,
+    Dot, ReviewOptions, RunState, Stands, Tone, changed_limit_words, ends_for,
+    ends_in_pull_request, ends_value_of, ends_words, first_work, in_order, limit_words, mark_of,
+    minute_choices, needs_you, next_short, next_words, review_options, review_work, run_at,
+    run_words, same_step, standing_of, starters, task, work_of, work_on,
 };
 use jiff::{ZonedDateTime, civil, tz::TimeZone};
 use serde_json::{Value, json};
@@ -518,6 +518,41 @@ fn tells_leads_apart() {
         Some(&step("claude-code", Some("high")))
     ));
     assert!(!same_step(Some(&lead), None) && same_step(None, None));
+}
+
+#[test]
+fn says_what_each_limit_was_where_the_coordinator_changed_it() {
+    let moved = |now: Value, was: Value| {
+        changed_limit_words(&definition(now), &definition(was))
+            .into_iter()
+            .filter_map(|(name, said, was)| Some((name, said, was?)))
+            .collect::<Vec<_>>()
+    };
+    let limit = |name: &str, said: &str, was: &str| (name.into(), said.into(), was.into());
+    assert_eq!(moved(json!({}), json!({})), []);
+    assert_eq!(
+        moved(json!({ "minutes": 120 }), json!({})),
+        [limit("Stops after", "2 hours", "45 minutes")]
+    );
+    let wider = json!({ "work": { "kind": "review", "newPushes": true } });
+    let task = json!({ "work": { "kind": "task", "review": null, "end": null } });
+    let asked = json!({ "work": { "kind": "review", "reviewRequested": true } });
+    assert_eq!(
+        moved(wider.clone(), asked),
+        [
+            limit(
+                "Pull requests to review",
+                "Every pull request",
+                "Only those that ask for my review"
+            ),
+            limit("Review new pushes", "On", "Off"),
+        ]
+    );
+    assert_eq!(
+        moved(wider.clone(), task.clone()),
+        [limit("Review new pushes", "On", "Off")]
+    );
+    assert_eq!(moved(task, wider), []);
 }
 
 #[test]

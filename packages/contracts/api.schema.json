@@ -14315,6 +14315,16 @@
     "HeardAutomationCard": {
       "additionalProperties": true,
       "properties": {
+        "approved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeardAutomationDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ask": {
           "anyOf": [
             {
@@ -14338,6 +14348,16 @@
         },
         "automationId": {
           "type": "string"
+        },
+        "changed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "definition": {
           "$ref": "#/$defs/HeardAutomationDefinition"
