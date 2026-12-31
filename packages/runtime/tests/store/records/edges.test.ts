@@ -160,6 +160,32 @@ describe('listening', () => {
     }).pipe(Effect.provide(runtimeWith({ github })), onTestClock)
   })
 
+  it.effect('looks once the host’s wait is over, though a Ship asked meanwhile whether its checks ran again', () => {
+    const { working, bare } = hosted()
+    // It says whether it conflicts: one that hasn't yet is asked again every turn.
+    const github = makeFakeService({ pushUrl: () => bare, conflictsOf: () => false })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { taskId } = yield* withPullRequest(github, bare, working)
+      const changes = yield* Changes
+      const asked = () => github.calls.filter((call) => call === 'change').length
+      yield* settle()
+      const before = asked()
+      github.failNext('change', 'rate_limited', new Date(Date.now() + 50_000).toISOString())
+      yield* changes.refresh(taskId)
+      yield* until(Effect.sync(asked), (count) => count > before)
+      yield* settle()
+      const told = asked()
+      yield* TestClock.adjust('40 seconds')
+      const [{ url } = { url: '' }] = yield* changes.ofTask(taskId)
+      assert.strictEqual(yield* changes.checksRunAgain(taskId, url, '', []), 'unseen')
+      assert.strictEqual(asked(), told)
+      // Put off, it wasn't asked: its turn comes as it would have.
+      yield* TestClock.adjust('21 seconds')
+      yield* until(Effect.sync(asked), (count) => count > told)
+    }).pipe(Effect.provide(runtimeWith({ github }, Duration.minutes(1))), onTestClock)
+  })
+
   it.effect('stops when the person says: the task shows it, and nothing said after arrives', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
