@@ -5,6 +5,7 @@
 //! with ([`pipe`]). A client of the profile's private socket says who it is first
 //! ([`handshake`]). The calls are answered through `althar-wire`'s area traits, by the runtime; nothing here does work.
 
+pub mod approval;
 pub mod frames;
 pub mod handshake;
 pub mod lanes;
@@ -14,4 +15,4 @@ pub mod server;
 
 pub use lanes::Behind;
 pub use rules::{Headers, Refusal, Workspace};
-pub use server::{Caller, Connection, Ended, serve, serve_frames};
+pub use server::{Authority, Caller, Connection, Ended, serve, serve_frames};

@@ -872,9 +872,12 @@ export class Canvases extends Context.Service<
           const resolved = yield* sql.withTransaction(
             Effect.gen(function* () {
               let n = 0
+              // Each looked for before any is marked: where one isn't there, nothing is.
               for (const id of ids) {
                 const [comment] = yield* sql<{ id: string }>`SELECT id FROM canvas_comments WHERE id = ${id} AND canvas_id = ${canvas.id}`
                 if (comment === undefined) return { missing: id }
+              }
+              for (const id of ids) {
                 yield* sql`INSERT INTO canvas_resolutions (comment_id, sequence, resolved, by_version, note, actor_id, session_id, created_at)
                     VALUES (${id}, (SELECT coalesce(max(sequence), 0) + 1 FROM canvas_resolutions WHERE comment_id = ${id}), 1, ${byVersion}, ${note}, ${actorId}, ${access.sessionId}, ${at})`
                 n += 1

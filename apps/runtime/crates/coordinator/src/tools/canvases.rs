@@ -1014,19 +1014,22 @@ async fn resolve(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let (count, canvas_id) = (ids.len(), canvas.id.clone());
     let resolving = planner.writes(move |writing| {
         let at = writing.timestamp()?;
-        for id in ids {
+        // Each looked for before any is marked: where one isn't there, nothing is.
+        for id in &ids {
             let there: Option<i64> = writing.read(|connection| {
                 let there = first(
                     connection,
                     "SELECT 1 FROM canvas_comments WHERE id = ?1 AND canvas_id = ?2",
-                    [&id, &canvas_id],
+                    [id, &canvas_id],
                     |row| row.get(0),
                 );
                 there.map_err(ActError::from)
             })?;
             if there.is_none() {
-                return Ok(Some(id));
+                return Ok(Some(id.clone()));
             }
+        }
+        for id in ids {
             writing.run(
                 sql!(
                     "INSERT INTO canvas_resolutions (comment_id, sequence, resolved, by_version, note, actor_id, session_id, created_at)

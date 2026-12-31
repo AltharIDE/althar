@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_words;
+mod approvals;
 mod automations;
 mod change_words;
 mod changes;
@@ -29,6 +30,7 @@ mod plans;
 mod presets;
 mod previews;
 mod projects;
+mod reach_words;
 mod receipts;
 mod repositories;
 pub mod router;
@@ -78,6 +80,11 @@ use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
+use althar_rt_reach::approvals::approvers::Approvers;
+use althar_rt_reach::approvals::challenges::ApprovalChallenges;
+use althar_rt_reach::identities::ClientIdentities;
+use althar_rt_reach::pairings::DevicePairings;
+use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::load::MachineLoad;
 use althar_rt_read::storage_sizes::StorageSizes;
 use althar_rt_read::{Connection, Queries, Reading};
@@ -212,6 +219,15 @@ pub struct Services {
     pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
+    /// The devices that may reach the workspace, each checked again before every call it makes.
+    pub identities: ClientIdentities,
+    /// The codes that pair one, and where phones reach the workspace.
+    pub pairings: DevicePairings,
+    /// The phones that may approve, and the challenges they approve calls by.
+    pub approvers: Approvers,
+    pub approvals: ApprovalChallenges,
+    /// How it is reached from anywhere, through Althar's relay.
+    pub relay: RelayReaches,
     /// The folders granted this launch.
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.

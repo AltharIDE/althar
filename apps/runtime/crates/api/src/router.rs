@@ -19,12 +19,13 @@ use serde_json::Value;
 
 use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
-use crate::errors::not_yet_served;
+use crate::errors::{client_refused, not_yet_served};
 use crate::{
-    Services, accounts, automations, changes, connections, devices, drafts, elsewhere, folders,
-    goals, home, keeps, launches, live_lane, marks, models, places, plans, presets, previews,
-    projects, repositories, rules as project_rules, runs, search, sending, sessions, settings,
-    skills, starting, stuck, task_folders, tasks, teams, terminals, threads, tools, workspace,
+    Services, accounts, approvals, automations, changes, connections, devices, drafts, elsewhere,
+    folders, goals, home, keeps, launches, live_lane, marks, models, places, plans, presets,
+    previews, projects, repositories, rules as project_rules, runs, search, sending, sessions,
+    settings, skills, starting, stuck, task_folders, tasks, teams, terminals, threads, tools,
+    workspace,
 };
 
 /// The API, as far as it is served.
@@ -53,7 +54,10 @@ where
     Routed::Command(Box::new(move |refused: Option<Box<ApiError>>| {
         let commands = services.commands.clone();
         let command_id = payload["commandId"].as_str().unwrap_or_default().to_owned();
-        let identity = caller.identity.clone();
+        // An approved command is the person's, its receipt too: a retry of it, approved again, finds what it answered.
+        let approval = caller.approval.get().cloned();
+        let made_as = approval.as_ref().map(|approval| &approval.identity);
+        let identity = made_as.unwrap_or(&caller.identity).clone();
         let asked = Commanded {
             services,
             caller,
@@ -65,14 +69,28 @@ where
             method: C::RULES.tag,
             payload,
             gives,
+            approval,
             work: Box::new(move || {
+                let identities = asked.services.identities.clone();
+                let identity = asked.caller.identity.clone();
+                // Again as its turn comes, as it may have waited while its client's leave was taken.
+                let checked = async move {
+                    let checked = identities.check(&identity).await;
+                    checked.map_err(|error| Failure::Fail(client_refused(error)))
+                };
                 if let Some(refused) = refused {
-                    return Box::pin(async move { Err(Failure::Fail(refused)) });
+                    return Box::pin(async move {
+                        checked.await?;
+                        Err(Failure::Fail(refused))
+                    });
                 }
                 let cause = cause(&asked.caller.identity, &asked.command_id);
                 let device = asked.caller.identity.device_id.clone();
                 let answering = pressed::over(device, cause.over(handle(asked)));
-                Box::pin(async move { encode(&answering.await?) })
+                Box::pin(async move {
+                    checked.await?;
+                    encode(&answering.await?)
+                })
             }),
         };
         Box::pin(async move { commands.execute(request).await })
@@ -187,6 +205,33 @@ served! {
     answer GetTaskFindings => search::get_task_findings;
     answer GetLineComments => search::get_line_comments;
     answer ListClientDevices => projects::list_client_devices;
+    command IssueDevicePairing gives("homeId", "expiresAt") => devices::issue_device_pairing;
+    answer CreatePairingCode => devices::create_pairing_code;
+    answer GetPairingStatus => devices::get_pairing_status;
+    answer GetPhoneAccess => devices::get_phone_access;
+    command SetPhoneAccess gives("origin", "switchable", "on") => devices::set_phone_access;
+    command RegisterClientDevice gives(
+        "deviceId", "name", "publicKey", "role", "revision", "createdAt", "revokedAt"
+    ) => devices::register_client_device;
+    command RevokeClientDevice => devices::revoke_client_device;
+    command RevokeConnectionDevice => devices::revoke_connection_device;
+    answer GetRelayReach => devices::get_relay_reach;
+    command SetRelayReach gives("switchable", "on", "state", "why", "problem", "missed", "deviceId", "name", "at") => devices::set_relay_reach;
+    command NewRelayKey gives("switchable", "on", "state", "why", "problem", "missed", "deviceId", "name", "at") => devices::new_relay_key;
+    command ReportUnreached => devices::report_unreached;
+    answer BeginApproval => approvals::begin_approval;
+    answer CreateApproverEnrollment => approvals::create_approver_enrollment;
+    command EnrollApprover gives(
+        "approverId", "deviceId", "fingerprint", "platform", "protection", "unlock", "enrolledAt", "confirmedAt", "revokedAt"
+    ) => approvals::enroll_approver;
+    command ConfirmApprover gives(
+        "approverId", "deviceId", "fingerprint", "platform", "protection", "unlock", "enrolledAt", "confirmedAt", "revokedAt"
+    ) => approvals::confirm_approver;
+    command RevokeApprover => approvals::revoke_approver;
+    answer ListApprovers => approvals::list_approvers;
+    answer GetOwnApprover => approvals::get_own_approver;
+    answer GetOwnApproverEnrollment => approvals::get_own_approver_enrollment;
+    command RevokeOwnApprover => approvals::revoke_own_approver;
     command SetInstructions => settings::set_instructions;
     command SetCoAuthor => settings::set_co_author;
     command SetReviewSeal => settings::set_review_seal;

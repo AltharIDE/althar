@@ -2,14 +2,15 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { scenarios } from '../scenarios/index'
-import { compare, owed, reference, report, run, servedOnly, underTest, within } from '../src/index'
+import { type Scenario, compare, owed, reference, report, run, servedOnly, underTest, within, withoutLooks } from '../src/index'
 
 /*
  * Every scenario against a pair of runtimes, two at once, and nothing they gave differs. Without a program named
  * (ALTHAR_RUNTIME_PROGRAM) the TypeScript runtime is held to itself: what it gives twice alike is what the other is held
  * to. ALTHAR_SCENARIO_TIMES runs each so many times, and ALTHAR_SCENARIOS_SERVED=1 only those whose calls the Rust
  * runtime serves (apps/runtime/owed.json): the others, and one that says what it owes, say it doesn't yet, and nothing of the two.
- * ALTHAR_SCENARIOS_PART=2/3 runs the second of three parts of them, so several machines share them.
+ * ALTHAR_SCENARIOS_PART=2/3 runs the second of three parts of them, so several machines share them, and with
+ * ALTHAR_SCENARIOS_EACH_STEP=1 the first to take each kind of step as well, so a part reaches the whole harness.
  */
 
 const pair = [reference(), underTest()] as const
@@ -29,7 +30,24 @@ const part = () => {
   const [at = 0, of = 0] = said.split('/').map(Number)
   if (!(Number.isInteger(at) && Number.isInteger(of) && at >= 1 && at <= of))
     throw new Error(`ALTHAR_SCENARIOS_PART is a part of so many, as 2/3, not ${said}`)
-  return those().filter((_, index) => index % of === at - 1)
+  const ours = those()
+  const firsts = process.env.ALTHAR_SCENARIOS_EACH_STEP === '1' ? firstOfEach(ours) : new Set()
+  return ours.filter((scenario, index) => index % of === at - 1 || firsts.has(scenario))
+}
+
+/** What a step is, by what it is given: a call is one kind, whichever it is, and a knock with a proof another than one without. */
+const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
+  'call' in step
+    ? ['call']
+    : Object.entries(step).flatMap(([name, given]) =>
+        typeof given === 'object' && given !== null && !Array.isArray(given) ? Object.keys(given).map((key) => `${name}.${key}`) : [name],
+      )
+
+/** The first scenario to take each kind of step. */
+const firstOfEach = (ours: ReadonlyArray<Scenario>): ReadonlySet<unknown> => {
+  const firsts = new Map<string, Scenario>()
+  for (const scenario of ours) for (const kind of scenario.steps.flatMap(kindsOf)) if (!firsts.has(kind)) firsts.set(kind, scenario)
+  return new Set(firsts.values())
 }
 
 describe(`${pair[0].name} and ${pair[1].name}`, () => {
@@ -37,7 +55,8 @@ describe(`${pair[0].name} and ${pair[1].name}`, () => {
     for (let time = 1; time <= times; time++)
       it.live(times === 1 ? scenario.name : `${scenario.name} (${time} of ${times})`, () =>
         Effect.gen(function* () {
-          const [one, other] = yield* Effect.all([run(scenario, pair[0]), run(scenario, pair[1])], { concurrency: 2 })
+          const ran = yield* Effect.all([run(scenario, pair[0]), run(scenario, pair[1])], { concurrency: 2 })
+          const [one, other] = scenario.looksInOwnTime === true ? [withoutLooks(ran[0]), withoutLooks(ran[1])] : ran
           const differences = within(scenario, compare(scenario.name, one, other))
           assert.strictEqual(report(scenario.name, one, other, differences), '')
         }),

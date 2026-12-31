@@ -179,6 +179,8 @@ export default defineConfig({
       'packages/access/core/tests/vectors.json',
       // What the TypeScript answers, for the runtime's crates to answer the same (@althar/testing/vectors): one case a line.
       'apps/runtime/crates/*/tests/vectors/**',
+      // What the Rust runtime owes, written by more than one hand at once: a word to a line, so their changes merge.
+      'apps/runtime/owedParts.json',
       // The tools agents are offered, for the Rust to serve (tests/agents/tools/toolCatalog.test.ts): one a line.
       'packages/runtime/tools.json',
       // What the native app's generators write and check as written (apps/native/scripts): laid out again, each `--check`
