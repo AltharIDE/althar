@@ -40,16 +40,21 @@ pub struct Automation {
 }
 
 impl Automation {
-    /// One that isn't deleted, of a project that is still there.
+    /// One that isn't deleted, of a project that is still there: refused where it is gone.
     pub fn load(connection: &Connection, automation_id: &str) -> Result<Self, ReadError> {
+        Self::there(connection, automation_id)?
+            .ok_or_else(|| ReadError::not_found("automation", automation_id))
+    }
+
+    /// One that isn't deleted, of a project that is still there; none where it is gone.
+    pub fn there(connection: &Connection, automation_id: &str) -> Result<Option<Self>, ReadError> {
         let sql = format!(
             "SELECT {COLUMNS}
             FROM automations a JOIN automation_definitions d ON d.automation_id = a.id AND d.number = a.definition
             JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL
             WHERE a.id = ?1 AND a.state <> 'deleted'"
         );
-        first(connection, &sql, [automation_id], Self::read)?
-            .ok_or_else(|| ReadError::not_found("automation", automation_id))
+        first(connection, &sql, [automation_id], Self::read)
     }
 
     /// One wherever it stands, a deleted one's too, as its cards say it.

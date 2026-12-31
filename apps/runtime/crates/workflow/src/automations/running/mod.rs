@@ -4,8 +4,10 @@
 
 mod asking;
 mod clock;
+mod hearing;
 mod limits;
 mod occurrences;
+mod seen;
 mod starting;
 mod watching;
 
@@ -16,6 +18,7 @@ use althar_kit::time::Zone;
 use althar_record::Ledger;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::limits::Limits;
+use althar_rt_place::connections::Connections;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_read::automations::Automation;
 use althar_rt_store::live::Live;
@@ -39,6 +42,8 @@ pub struct Parts {
     /// Which stops the task of a run that worked too long.
     pub course: Arc<Course>,
     pub changes: Changes,
+    /// Where one on an event looks for what happened.
+    pub connections: Connections,
     /// Whether its agents can work now.
     pub limits: Limits,
     pub live: Live,
@@ -57,6 +62,7 @@ struct Inner {
     plans: Plans,
     course: Arc<Course>,
     changes: Changes,
+    connections: Connections,
     limits: Limits,
     live: Live,
     background: Background,
@@ -76,6 +82,7 @@ impl Automations {
             plans: parts.plans,
             course: parts.course,
             changes: parts.changes,
+            connections: parts.connections,
             limits: parts.limits,
             live: parts.live,
             background: parts.background,
@@ -125,13 +132,10 @@ impl Automations {
 }
 
 impl Definition {
-    /// Whether this Althar can run it yet: a task from its prompt, at a time.
+    /// Whether this Althar can run it yet: a task from its prompt.
     fn runs_here(&self) -> Result<(), ActError> {
         if !self.is_task() {
             return Err(ActError::owed("the reviews an automation starts"));
-        }
-        if !self.is_timed() {
-            return Err(ActError::owed("an automation’s run on what happened"));
         }
         Ok(())
     }

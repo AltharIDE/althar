@@ -2330,8 +2330,21 @@
     },
     "packages/runtime/tests/workflow/tasks/automations.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/automations.rs", "apps/runtime/crates/runtime/tests/automations.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/automations.ts", "packages/runtime-conformance/scenarios/automationRuns.ts"],
-      "owed": "The reviews an automation starts, and what runs one as something happens (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/automations.ts",
+        "packages/runtime-conformance/scenarios/automationRuns.ts",
+        "packages/runtime-conformance/scenarios/automationEvents.ts"
+      ],
+      "owed": "The reviews an automation starts (R4)."
+    },
+    "packages/runtime/tests/workflow/tasks/automationFilters.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/given.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/givenPatterns.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/automationEvents.ts"]
+    },
+    "packages/runtime/tests/workflow/tasks/patternVectors.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/given.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/givenPatterns.json"]
     },
     "packages/runtime/tests/workflow/runs/strandedVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/stranded.rs"],

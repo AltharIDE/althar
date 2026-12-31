@@ -3,6 +3,7 @@
 //! JavaScript namesake does over what it is given here, as its comment bounds it, and no more.
 
 mod decoder;
+pub mod given;
 pub mod pattern;
 
 use std::cmp::Ordering;

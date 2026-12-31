@@ -79,17 +79,19 @@ pub fn pause(writing: &Writing<'_>, actor_id: &str, automation_id: &str) -> Resu
     stand(writing, actor_id, &row, paused, "automation.paused")
 }
 
-/// Pauses one that is on by itself, saying why: the person turns it on again.
+/// Pauses one that is on by itself, saying why: the person turns it on again. One gone since, deleted or its project archived,
+/// is nothing to pause, and the run that ended ends all the same.
 pub(super) fn pause_itself(
     writing: &Writing<'_>,
     system_id: &str,
     automation_id: &str,
     why: &str,
 ) -> Result<(), ActError> {
-    let row = load(writing, automation_id)?;
-    if row.state != "on" {
+    let row = writing
+        .read(|connection| Automation::there(connection, automation_id).map_err(ActError::from))?;
+    let Some(row) = row.filter(|row| row.state == "on") else {
         return Ok(());
-    }
+    };
     misses_what_came(writing, &row)?;
     let paused = set!("automations";
         "state" => "paused".to_owned(),

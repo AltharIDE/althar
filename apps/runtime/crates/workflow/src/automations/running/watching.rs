@@ -178,11 +178,11 @@ impl Inner {
             return Ok(());
         };
         let id = one.automation_id.clone();
-        let read = move |connection: &Connection| Automation::standing(connection, &id);
+        let read = move |connection: &Connection| Automation::there(connection, &id);
         let row = self.reads.run(Lane::Background, read).await?;
         let of = (one.project_id.as_str(), one.task_id.as_str());
         let _one = self.admitting.lock().await;
-        if row.is_none_or(|row| row.state == "deleted") {
+        if row.is_none() {
             return self.planned(of, definition, Before::Starts).await;
         }
         match self.placed(&one.project_id, definition).await? {

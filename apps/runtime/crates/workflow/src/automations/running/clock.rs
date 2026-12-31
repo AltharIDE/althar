@@ -12,6 +12,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::super::Definition;
 use super::Inner;
+use super::hearing::Heard;
 use super::limits::Placed;
 use super::occurrences::{self, Cause, Went};
 use super::starting::LATE;
@@ -29,6 +30,7 @@ const SOONEST: i64 = 1_000;
 struct Looked {
     at: i64,
     settled: i64,
+    heard: Heard,
 }
 
 /// A run an earlier launch left starting, with no task.
@@ -63,6 +65,7 @@ pub(super) fn begin(inner: Arc<Inner>, scope: &Scope) {
         let mut looked = Looked {
             at: inner.now(),
             settled: inner.now() + SETTLE,
+            heard: Heard::new(),
         };
         looping.round(Box::pin(inner.recover())).await;
         loop {
@@ -97,7 +100,7 @@ impl Inner {
         let on = self.went("Automations.look", read).await;
         let mut next = at + TICK;
         for row in on.unwrap_or_default() {
-            let due = Box::pin(self.look_at(&row, at, looked.settled));
+            let due = Box::pin(self.look_at(&row, at, looked));
             if let Some(due) = self.went("Automations.look", due).await {
                 next = next.min(due);
             }
@@ -106,12 +109,23 @@ impl Inner {
     }
 
     /// Looks at one: when to look at it again.
-    async fn look_at(&self, row: &Automation, at: i64, settled: i64) -> Result<i64, ActError> {
+    async fn look_at(
+        &self,
+        row: &Automation,
+        at: i64,
+        looked: &mut Looked,
+    ) -> Result<i64, ActError> {
+        let settled = looked.settled;
         let again = at + TICK;
         let definition = row.definition().and_then(|kept| Definition::of(&kept));
         let Some(definition) = definition.filter(|one| one.runs_here().is_ok()) else {
             return Ok(again);
         };
+        if let (Some(event), Some(since)) = (definition.event(), &row.since) {
+            let of = (row, &definition, since.as_str());
+            let heard = &mut looked.heard;
+            return Box::pin(self.listen(of, &event, (at, settled), heard)).await;
+        }
         let Some(schedule) = definition.timed().filter(|_| row.since.is_some()) else {
             return Ok(again);
         };
@@ -143,7 +157,7 @@ impl Inner {
             return Ok(settled);
         }
         let slot = Some(came.slot.as_str());
-        self.fire(row, &definition, (Cause::Schedule, slot), came.time)
+        self.fire(row, &definition, (Cause::Schedule, slot), came.time, None)
             .await?;
         Ok(coming)
     }
@@ -161,7 +175,7 @@ impl Inner {
     async fn start_again(&self, one: &Left) -> Result<(), ActError> {
         let id = one.automation_id.clone();
         let read = move |connection: &Connection| {
-            let row = Automation::standing(connection, &id)?;
+            let row = Automation::there(connection, &id)?;
             Ok((row, all_paused(connection)?))
         };
         let (row, is_paused) = self.reads.run(Lane::Background, read).await?;
@@ -191,7 +205,9 @@ impl Inner {
             }
         };
         let runs = instead.as_deref().unwrap_or(&definition);
-        self.work(&row.project_id, runs, &one.id, one.due).await
+        let starting = (one.id.as_str(), one.due);
+        self.start_or_fail((&row.project_id, runs), starting, None)
+            .await
     }
 
     /// Keeps the line saying a run went to another plan.

@@ -377,16 +377,7 @@
       ],
       "part": "the reviews an automation starts",
       "waits": "Reviews of other people's pull requests",
-      "what": "One whose work is a review. Its times come and start nothing, with no run kept."
-    },
-    {
-      "of": [
-        "RunAutomationNow",
-        "AnswerQuestion"
-      ],
-      "part": "an automation’s run on what happened",
-      "waits": "What an automation listens to on the code host",
-      "what": "One that runs on an event. It hears nothing, with no run kept."
+      "what": "One whose work is a review. Its times come, and what it runs on happens, and start nothing, with no run kept."
     }
   ]
 }

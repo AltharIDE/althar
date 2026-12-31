@@ -121,15 +121,23 @@ describe('the vectors of its runs the Rust reads', () => {
   const { vector, kept } = vectors(RUNS)
   afterAll(kept)
 
-  const held = (name: string, more: object, due: string, zone: string, lateBy = 0) =>
+  const held = (
+    name: string,
+    more: object,
+    due: string,
+    zone: string,
+    lateBy = 0,
+    on?: { readonly title: string; readonly said: string; readonly url: string },
+  ) =>
     it(name, () => {
       const given = { ...NIGHTLY, ...more }
       const definition = Option.getOrThrow(decoded(given))
       const [from, at] = [Date.parse(due), Date.parse(due) + lateBy]
+      const subject = on === undefined ? undefined : { ...on, key: 'one', named: on.url, head: null }
       vector(
         name,
-        { given, due: from, at, zone },
-        { title: titleOf(definition.name, from, zone), brief: briefOf(definition, from, at, zone) },
+        { given, due: from, at, zone, ...(on === undefined ? {} : { on }) },
+        { title: titleOf(definition.name, from, zone, on?.title), brief: briefOf(definition, from, at, zone, subject) },
       )
     })
   const long = 'Every Friday, write the release notes from what merged this week'
@@ -147,4 +155,12 @@ describe('the vectors of its runs the Rust reads', () => {
   held('a name cut inside a pair', { name: `${'x'.repeat(50)}😀😀😀` }, '2026-10-03T15:00:00Z', 'UTC')
   held('a name that just fits', { name: 'x'.repeat(52) }, '2026-10-23T15:00:00Z', 'UTC')
   held('each hour', { schedule: { every: 'hour', minute: 5 } }, '2026-05-01T00:05:00Z', 'UTC')
+  const happened = (name: string, more: object, title: string, said: string, url: string) =>
+    held(name, { schedule: { every: 'pullRequestOpened' }, ...more }, '2026-05-01T00:05:00Z', 'UTC', 0, { title, said, url })
+  const page = 'https://github.test/kestrel/api/pull/12'
+  happened('on what happened', {}, '#12 Fix it', 'Pull request #12 (titled “Fix it”) was opened by sam.', page)
+  happened('its page said already', {}, '#12 Fix it', `sam commented on pull request #12 (titled “Fix it”) (${page}).`, page)
+  happened('on what has no page', { schedule: { every: 'branchPushed' } }, 'main at abc1234', 'main of kestrel/api got new commits.', '')
+  happened('on a title cut at a word', { name: 'Triage' }, `#12 ${'Mend the export '.repeat(5)}`, 'It was opened.', page)
+  happened('on a title of one long word', { name: 'x'.repeat(60) }, '#12 Fix it', 'It was opened.', page)
 })

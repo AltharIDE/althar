@@ -14,7 +14,9 @@ use althar_rt_read::automations::{Automation, all_paused};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
+use super::super::events::Sighting;
 use super::super::{Definition, standing};
+use super::seen;
 use super::starting::clock_of;
 
 /// Failures in a row that pause an automation.
@@ -80,6 +82,8 @@ pub(super) struct Occurrence<'a> {
     pub(super) cause: Cause,
     /// What it is of, which has one run: its time where the computer is, or a press of its own.
     pub(super) slot: Slot<'a>,
+    /// What it is on, of all its slot found, where it runs on an event.
+    pub(super) subject: Option<&'a Sighting>,
     pub(super) due: i64,
     pub(super) begins: Begins,
     pub(super) reason: Option<&'a str>,
@@ -87,10 +91,15 @@ pub(super) struct Occurrence<'a> {
 
 /// What an occurrence is of.
 pub(super) enum Slot<'a> {
-    /// A time, as its automation's schedule names it.
+    /// A time, as its automation's schedule names it, or a look at what happened.
     At(&'a str),
     /// The person's press.
     Pressed,
+}
+
+/// The slot of the person's press, by the run it made.
+pub(super) fn pressed(id: &str) -> String {
+    format!("now:{id}")
 }
 
 /// What keeping a run came to.
@@ -145,6 +154,7 @@ pub(super) fn miss(
         row,
         cause: Cause::Schedule,
         slot: Slot::At(&came.slot),
+        subject: None,
         due: came.time,
         begins: Begins::Missed,
         reason: Some(&reason),
@@ -205,14 +215,17 @@ pub(super) fn record(
     let id = writing.id::<kinds::AutomationOccurrence>()?;
     let slot = match one.slot {
         Slot::At(slot) => slot.to_owned(),
-        Slot::Pressed => format!("now:{id}"),
+        Slot::Pressed => pressed(&id),
     };
+    let subject = one.subject.map_or("", |subject| &subject.key);
     let found = writing.read(|connection| {
         if !stands(connection, one)? {
             return Ok(Some(Kept::Moved));
         }
-        let had = "SELECT 1 FROM automation_occurrences WHERE automation_id = ?1 AND slot = ?2 AND subject = ''";
-        let had = first(connection, had, (&one.row.id, &slot), |_| Ok(Kept::Had));
+        let had = "SELECT 1 FROM automation_occurrences WHERE automation_id = ?1 AND slot = ?2 AND subject = ?3";
+        let had = first(connection, had, (&one.row.id, &slot, subject), |_| {
+            Ok(Kept::Had)
+        });
         had.map_err(ActError::from)
     })?;
     if let Some(found) = found {
@@ -232,13 +245,20 @@ pub(super) fn record(
         "definition" => one.row.revision,
         "cause" => one.cause.word().to_owned(),
         "slot" => slot.clone(),
+        "subject" => subject.to_owned(),
+        "subject_title" => one.subject.map(|subject| subject.title.clone()),
+        "head" => one.subject.and_then(|subject| subject.head.clone()),
         "state" => state.to_owned(),
         "reason" => one.reason.map(str::to_owned),
         "due_at" => iso_of_millis(one.due),
         "fired_at" => at,
         "ended_at" => ended,
     ))?;
-    let payload = fields! { "automationId" => one.row.id.as_str(), "slot" => slot };
+    let payload = fields! {
+        "automationId" => one.row.id.as_str(),
+        "slot" => slot,
+        "subject" if one.subject.map(|subject| subject.key.clone()),
+    };
     said(
         writing,
         (&one.row.project_id, &id),
@@ -294,7 +314,8 @@ fn now(writing: &Writing<'_>, id: &str) -> Result<Option<Now>, ActError> {
 }
 
 /// Names an occurrence's task, in the transaction that makes the task (`linkTask`): the occurrence is running from then, and a
-/// restart in between finds the task and never makes a second.
+/// restart in between finds the task and never makes a second. What an event's run is on is seen from then too, whether its look
+/// goes on or Althar stops, so no later look runs on it again; asked to run now as well.
 pub(super) fn link_task(
     writing: &Writing<'_>,
     id: &str,
@@ -316,7 +337,26 @@ pub(super) fn link_task(
         (revision, "automation_occurrence.started"),
         payload,
         system_id,
-    )
+    )?;
+    let on = "SELECT o.subject, a.since, d.name, d.prompt, d.parts
+        FROM automation_occurrences o JOIN automations a ON a.id = o.automation_id
+        JOIN automation_definitions d ON d.automation_id = o.automation_id AND d.number = o.definition
+        WHERE o.id = ?1 AND o.subject <> '' AND a.since IS NOT NULL";
+    let on: Option<(String, String, Option<Definition>)> = writing.read(|connection| {
+        let on = first(connection, on, [id], |row| {
+            let (name, prompt): (String, String) = (row.get(2)?, row.get(3)?);
+            let definition = Definition::stored(&name, &prompt, &row.get::<_, String>(4)?);
+            Ok((row.get(0)?, row.get(1)?, definition))
+        });
+        on.map_err(ActError::from)
+    })?;
+    match on {
+        Some((subject, since, Some(definition))) if definition.hears() => {
+            let of = (one.automation_id.as_str(), one.project_id.as_str());
+            seen::keep(writing, of, &since, &subject)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Two sentences as one reason; none where there is neither.

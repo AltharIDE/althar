@@ -2083,14 +2083,11 @@ describe('automations', () => {
         (all) => all.length === count && all.every((one) => one.state !== 'starting' && one.state !== 'running'),
       )
 
-    const listening = (github: ReturnType<typeof withOneToReview>['github'], clock: ReturnType<typeof clockAt>) =>
-      clock.on(
-        runtime(
-          ':memory:',
-          {},
-          { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
-        ),
-      )
+    const listening = (
+      github: ReturnType<typeof withOneToReview>['github'],
+      clock: ReturnType<typeof clockAt>,
+      listen: Duration.Duration = Duration.millis(150),
+    ) => clock.on(runtime(':memory:', {}, { automations: { ...clock.options, listen }, connectors: fakeConnectors({ github }) }))
 
     it.live('runs a task on each pull request whose checks fail after it was turned on, once a head, and the latest when run now', () => {
       const clock = clockAt('2026-10-21T10:00:00Z')
@@ -2207,6 +2204,132 @@ describe('automations', () => {
         yield* lookedAgain(looks)
         assert.lengthOf(yield* occurrencesOf(automationId), 2)
       }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('never runs on what its own runs did: their pull requests merged, the branch they moved, the issues they filed', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* openedOn(at.working)
+        const on = (name: string, schedule: AutomationDefinition['schedule']) =>
+          automations.make({ projectId, actorId, definition: { ...NOTES, name, schedule }, on: true })
+        const moved = yield* on('Changelog', { every: 'branchPushed' })
+        const merged = yield* on('Announce', { every: 'pullRequestMerged' })
+        const opened = yield* on('Triage', { every: 'issueOpened' })
+        const labelled = yield* on('Triage bugs', { every: 'issueLabeled', label: 'bug' })
+        yield* until(openBefore(moved), (rows) => rows.length === 2)
+        for (const one of [merged, opened, labelled]) yield* until(openBefore(one), (rows) => rows.length > 0)
+        yield* lookedAgain(looks)
+
+        // Each has a run, on what a teammate did.
+        host.clockAt(new Date(clock.now()).toISOString())
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        host.mergeByHand(2)
+        host.addIssue({ ref: 'meridian/api#8', title: 'Export is broken', with: { labels: ['bug'] } })
+        const all = [moved, merged, opened, labelled]
+        const tasks = new Map<string, string>()
+        for (const one of all) {
+          const rows = yield* until(occurrencesOf(one), (rows) => rows.length === 2 && rows[1]?.taskId !== null)
+          tasks.set(one, rows[1]?.taskId ?? '')
+          yield* settled(one, 2)
+        }
+
+        // The run's own #3 merges, and its agent filed an issue, labelled as it is: none of them runs on its own.
+        const three = byTeammate('Changelog for two', 'log.ts', 'export const log = 2\n')
+        const written = new Date(clock.now()).toISOString()
+        for (const [i, one] of [moved, merged].entries())
+          yield* sql`INSERT INTO external_links ${sql.insert({
+            id: `xlink_${String(i + 1).repeat(32)}`,
+            projectId,
+            taskId: tasks.get(one) ?? '',
+            product: 'github',
+            kind: 'change',
+            externalId: three.id,
+            ref: '3',
+            key: '#3',
+            url: three.url,
+            snapshot: JSON.stringify(three),
+            createdAt: written,
+            updatedAt: written,
+            state: 'open',
+          })}`
+        const [connection] = yield* sql<{ id: string }>`SELECT id FROM connections LIMIT 1`
+        const filed = [
+          { by: opened, ref: 'meridian/api#9', labels: [] },
+          { by: labelled, ref: 'meridian/api#10', labels: ['bug'] },
+          { by: labelled, ref: 'meridian/api#11', labels: [] },
+        ]
+        for (const [i, one] of filed.entries()) {
+          const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${tasks.get(one.by) ?? ''} LIMIT 1`
+          yield* sql`INSERT INTO issue_drafts ${sql.insert({
+            id: `idr_${String(i + 1).repeat(32)}`,
+            projectId,
+            threadId: thread?.id ?? '',
+            connectionId: connection?.id ?? '',
+            product: 'github',
+            trackerName: 'GitHub',
+            container: 'meridian/api',
+            containerName: 'meridian/api',
+            title: 'Follow up',
+            body: '',
+            labels: JSON.stringify(one.labels),
+            state: 'filed',
+            issueRef: one.ref,
+            issueKey: `#${one.ref.split('#')[1]}`,
+            issueUrl: `https://github.com/${one.ref.replace('#', '/issues/')}`,
+            draftedByActorId: actorId,
+            createdAt: written,
+            updatedAt: written,
+          })}`
+        }
+        host.mergeByHand(3)
+        host.addIssue({ ref: 'meridian/api#9', title: 'Follow up', with: { labels: ['idea'] } })
+        host.addIssue({ ref: 'meridian/api#10', title: 'Follow up', with: { labels: ['bug'] } })
+        // Each still hears of the other's: an issue it filed gets its label from someone after, too.
+        host.addIssue({ ref: 'meridian/api#11', title: 'Labelled since', with: { labels: ['bug'] } })
+        const titles = (id: string) => Effect.map(occurrencesOf(id), (rows) => rows.flatMap((one) => one.subjectTitle ?? []))
+        yield* until(titles(labelled), (rows) => rows.includes('#11 Labelled since'))
+        yield* until(titles(opened), (rows) => rows.length === 3)
+        yield* lookedAgain(looks)
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* titles(labelled), ['#8 Export is broken', '#11 Labelled since'])
+        assert.deepStrictEqual([...(yield* titles(opened))].toSorted(), ['#10 Follow up', '#11 Labelled since', '#8 Export is broken'])
+        assert.deepStrictEqual(yield* titles(merged), ['#2 Their two'])
+        assert.lengthOf(yield* titles(moved), 1)
+
+        // Someone's push after is news again.
+        byTeammate('Their four', 'four.ts', 'export const four = 4\n')
+        host.mergeByHand(4)
+        yield* until(titles(moved), (rows) => rows.length === 2)
+        yield* until(titles(merged), (rows) => rows.includes('#4 Their four'))
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('has seen what it runs on from the moment its task is made, asked to run now too', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const automationId = yield* automations.make({ projectId, actorId, definition: FIX, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 1)
+        const two = byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        host.checksAt(two.headSha ?? '', 'failed')
+        yield* automations.runNow(automationId, actorId)
+        const rows = yield* occurrencesOf(automationId)
+        assert.deepInclude(rows[1], { cause: 'now', subjectTitle: '#2 Their two' })
+        // No look came after: a stop here finds it seen as it finds its task.
+        assert.deepStrictEqual(
+          (yield* openBefore(automationId)).map((one) => one.subject),
+          ['', rows[1]?.subject ?? 'none'],
+        )
+      }).pipe(Effect.provide(listening(github, clock, Duration.hours(6))))
     })
 
     it.live('changed to another event, or narrowed another way, while it is on, runs only on what comes after', () => {

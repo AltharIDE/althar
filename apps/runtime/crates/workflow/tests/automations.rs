@@ -65,10 +65,11 @@ fn a_run_is_called_and_its_lead_told_as_the_typescript_says_it() {
             Some(Json::Number(at)) => *at as i64,
             _ => panic!("no {name}"),
         };
+        let on = |name: &str| input.get("on").and_then(|on| on.text_of(name));
         let zone = Zone::named(input.text_of("zone").unwrap());
         let run = althar_record::fields! {
-            "title" => title_of(given.name(), at("due"), &zone),
-            "brief" => brief_of(&given, at("due"), at("at"), &zone),
+            "title" => title_of(given.name(), at("due"), &zone, on("title")),
+            "brief" => brief_of(&given, (at("due"), at("at")), &zone, on("said").zip(on("url"))),
         };
         assert_eq!(run.pretty(), output.pretty(), "{name}");
     }

@@ -77,6 +77,7 @@ on:
       - 'packages/runtime/tests/support/storeVectors.ts'
       - 'packages/runtime/tests/support/tool*.ts'
       - 'packages/runtime/tests/workflow/tasks/automationVectors.test.ts'
+      - 'packages/runtime/tests/workflow/tasks/patternVectors.test.ts'
       - 'packages/runtime/tests/workspace/launches/launchVectors.test.ts'
       - 'packages/runtime/tests/workspace/launches/setupVectors.test.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
@@ -143,7 +144,8 @@ jobs:
       # what an automation is.
       - run: >-
           bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
-          tests/workspace/tasks/automationWords.test.ts tests/workflow/tasks/automationVectors.test.ts --maxWorkers=1
+          tests/workspace/tasks/automationWords.test.ts tests/workflow/tasks/automationVectors.test.ts
+          tests/workflow/tasks/patternVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # A project's rules, its conventions, and each request and question from asked to answered, over a store the test makes.
       - run: >-

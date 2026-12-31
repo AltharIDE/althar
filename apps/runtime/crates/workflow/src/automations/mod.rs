@@ -1,11 +1,13 @@
 //! Automations: work that starts by itself on a schedule or an event, on this computer (packages/runtime/src/workflow/tasks/
 //! automations.ts; docs/plans/automations.md). Here is what each is and where it stands: made, changed, turned on, paused and
 //! deleted, with its cards in the coordinator's thread. One an agent makes, or changes to reach further, waits for the person
-//! to turn it on. `running` starts one as its time comes, or as the person says.
+//! to turn it on. `running` starts one as its time comes, as what it listens for happens (`events`), or as
+//! the person says.
 
 mod approval;
 mod cards;
 mod definition;
+mod events;
 mod making;
 pub mod running;
 mod standing;

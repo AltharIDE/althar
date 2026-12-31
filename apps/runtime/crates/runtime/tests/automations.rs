@@ -308,3 +308,49 @@ fn a_run_left_starting_ends_once_and_starts_nothing_paused_since() {
     let stopped = "Althar stopped before its task started.";
     assert_eq!((state.as_str(), reason.as_str()), ("failed", stopped));
 }
+
+#[test]
+fn a_run_of_one_that_is_gone_ends_as_the_third_that_failed_and_pauses_nothing() {
+    let since = "2026-12-01T08:00:00.000Z";
+    let (project, id) = (ones("proj"), ones("auto"));
+    let ended = |then: &str| {
+        let profile = profile();
+        seeded(profile.path(), since, daily("09:00"), "once");
+        let run = |digit: &str, slot: &str, state: &str| {
+            let ended = (state == "failed").then(|| format!("'{slot}:00.000Z'"));
+            let ended = ended.unwrap_or_else(|| "NULL".to_owned());
+            format!(
+                "INSERT INTO automation_occurrences (id, project_id, automation_id, definition, cause, slot, state, due_at, fired_at, ended_at)
+                   VALUES ('occ_{}', '{project}', '{id}', 1, 'schedule', '{slot}', '{state}', '{slot}:00.000Z', '{slot}:00.000Z', {ended});",
+                digit.repeat(32)
+            )
+        };
+        let rows = [
+            run("1", "2026-11-29T09:00", "failed"),
+            run("2", "2026-11-30T09:00", "failed"),
+            run("3", "2026-12-01T09:00", "starting"),
+            then.to_owned(),
+        ];
+        store(profile.path()).execute_batch(&rows.concat()).unwrap();
+        let mut open = open(profile.path(), at("2026-12-01T09:10:00.000Z"), "UTC");
+        open.awake_until(at("2026-12-01T09:16:00.000Z"));
+        open.window.stop();
+        let sql = "SELECT o.state, o.reason, a.state FROM automation_occurrences o JOIN automations a ON a.id = o.automation_id
+            WHERE o.slot = '2026-12-01T09:00'";
+        let read = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+        let ended: (String, Option<String>, String) =
+            store(profile.path()).query_row(sql, [], read).unwrap();
+        ended
+    };
+    let stopped = Some("Althar stopped before its task started.".to_owned());
+    let failed = |stands: &str| ("failed".to_owned(), stopped.clone(), stands.to_owned());
+    assert_eq!(
+        ended("UPDATE automations SET state = 'deleted'"),
+        failed("deleted")
+    );
+    let archived = format!("UPDATE projects SET archived_at = '{since}'");
+    assert_eq!(ended(&archived), failed("on"));
+    // One that is there pauses itself, as its third.
+    let tried = Some("Althar couldn’t start its task.".to_owned());
+    assert_eq!(ended(""), ("failed".to_owned(), tried, "paused".to_owned()));
+}

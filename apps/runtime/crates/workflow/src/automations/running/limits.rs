@@ -35,7 +35,7 @@ pub(super) enum Placed {
 }
 
 /// Whether a run of it is still going: starting, or its task under way.
-fn is_going(connection: &Connection, automation_id: &str) -> Result<bool, ReadError> {
+pub(super) fn is_going(connection: &Connection, automation_id: &str) -> Result<bool, ReadError> {
     let going = "SELECT 1 FROM automation_occurrences WHERE automation_id = ?1 AND state IN ('starting', 'running') LIMIT 1";
     Ok(first(connection, going, [automation_id], |_| Ok(()))?.is_some())
 }

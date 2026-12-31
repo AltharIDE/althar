@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 
-use super::{By, FakeCheck, FakeComment, FakeFailure, FakePullRequest, FakeService};
+use super::{By, FakeCheck, FakeComment, FakeFailure, FakeIssue, FakePullRequest, FakeService};
 use crate::errors::Reason;
 use crate::json::Num;
 use crate::model::{ChangeState, CheckState, ChecksOverall, LeftQueue, Verdict};
@@ -117,6 +117,18 @@ enum HostAct {
         number: u64,
         why: LeftQueue,
     },
+    Clock {
+        at: String,
+    },
+    Issue {
+        #[serde(rename = "ref")]
+        reference: String,
+        title: String,
+        #[serde(default)]
+        labels: Vec<String>,
+        #[serde(default)]
+        assigned: bool,
+    },
     Queues {},
     Requires {
         checks: Vec<String>,
@@ -218,6 +230,19 @@ impl FakeService {
             HostAct::Draft { number } => self.draft_by_hand(number),
             HostAct::Enqueue { number } => self.enqueue_by_hand(number),
             HostAct::Dequeue { number, why } => self.dequeue(number, why),
+            HostAct::Clock { at } => self.clock_at(&at),
+            HostAct::Issue {
+                reference,
+                title,
+                labels,
+                assigned,
+            } => {
+                let issue = FakeIssue {
+                    assigned,
+                    ..FakeIssue::new(reference, title)
+                };
+                self.add_issue_with(issue, |issue| issue.labels = labels);
+            }
             HostAct::Queues {} => self.merge_queue(),
             HostAct::Requires { checks } => self.requires(checks),
             HostAct::Fail {

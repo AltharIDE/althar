@@ -8,19 +8,7 @@ use althar_record::json::Json;
 use althar_rt_read::automations::{definition, in_line};
 use serde_json::Value;
 
-const PULL_REQUEST_EVENTS: [&str; 11] = [
-    "pullRequestOpened",
-    "reviewRequested",
-    "pullRequestPushed",
-    "checksFailed",
-    "pullRequestConflicted",
-    "pullRequestApproved",
-    "changesRequested",
-    "pullRequestCommented",
-    "mentioned",
-    "pullRequestMerged",
-    "pullRequestClosed",
-];
+use super::events::{Event, Every};
 
 /// How long a run may work, where its automation can't be read.
 pub(super) const MINUTES: f64 = 45.0;
@@ -114,6 +102,17 @@ impl Definition {
         serde_json::from_str(&schedule.text()).ok()
     }
 
+    /// What it runs on, where that is something that happens.
+    pub(super) fn event(&self) -> Option<Event> {
+        let schedule = self.0.get("schedule").filter(|_| !self.is_timed())?;
+        Event::of(&serde_json::from_str(&schedule.text()).ok()?)
+    }
+
+    /// Whether it runs on an event through what its looks sight, rather than listing pull requests to review as they open.
+    pub(super) fn hears(&self) -> bool {
+        !self.is_timed() && (self.every() != "pullRequestOpened" || self.is_task())
+    }
+
     fn work(&self) -> Option<&Json> {
         self.0.get("work")
     }
@@ -173,7 +172,9 @@ impl Definition {
     /// where it happens to one.
     pub(super) fn fits(&self) -> bool {
         let work = self.0.get("work").and_then(|work| work.text_of("kind"));
-        work != Some("review") || self.is_timed() || PULL_REQUEST_EVENTS.contains(&self.every())
+        work != Some("review")
+            || self.is_timed()
+            || Every::of(self.every()).is_some_and(Every::is_of_pull_request)
     }
 
     /// Whether this reaches further than `before`, so it needs the person to turn it on again: anything but a shorter time.
