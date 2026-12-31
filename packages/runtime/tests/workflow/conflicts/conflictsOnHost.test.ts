@@ -157,6 +157,23 @@ describe('a conflict its pull request’s host reports', () => {
     }).pipe(Effect.provide(runtimeWith({ github }, {}, undefined, { script: lead })))
   })
 
+  it.live('is the person’s, with why, where the lead couldn’t be asked', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '[lead:resolve]')
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER unasked BEFORE INSERT ON user_inputs WHEN NEW.body LIKE 'main has moved on%'
+        BEGIN SELECT RAISE(ABORT, 'no room'); END`
+      moveHostMainOn(working, bare)
+      yield* titled(threadId, 'The lead couldn’t resolve the conflict with main, in change.txt.')
+      const said = (yield* notices(threadId)).find((notice) => notice.title?.startsWith('The lead couldn’t resolve') === true)
+      assert.isTrue(said?.description?.startsWith("The lead couldn't start."), said?.description ?? '')
+      assert.strictEqual((yield* rounds(taskId))[0]?.state, 'failed')
+      assert.deepStrictEqual(yield* asked(threadId), [])
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
   it.live('waits for the person to push a merge where they said something to the lead meanwhile', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)

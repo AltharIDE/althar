@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import type { ChangeRequest, Check, CodeHost, Repository } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
+import { Cause, Clock, Duration, Effect, Exit, Option, Result, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Busy } from '../busy/busy'
@@ -533,12 +533,17 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     ): Effect.Effect<void, unknown, Store> =>
       Effect.gen(function* () {
         yield* bringConflicts(round).pipe(contained('Changes.bringConflicts', () => undefined))
-        const accepted = yield* sessions.send({
-          envelope: yield* envelope('thread.send', { threadId: round.threadId, resolving: round.id, attempt }),
-          threadId: round.threadId,
-          body,
-          quiet: true,
-        })
+        const sent = yield* Effect.exit(
+          Effect.flatMap(envelope('thread.send', { threadId: round.threadId, resolving: round.id, attempt }), (asking) =>
+            sessions.send({ envelope: asking, threadId: round.threadId, body, quiet: true }),
+          ),
+        )
+        // Never left as though it were at it.
+        if (Exit.isFailure(sent))
+          return yield* Cause.hasInterruptsOnly(sent.cause)
+            ? Effect.failCause(sent.cause)
+            : settleRound(round.id, { why: `The lead couldn't start. ${summarize(sent.cause)}`.trim() })
+        const accepted = sent.value
         yield* reviseRound(
           round,
           'conflict_resolution.asked',
