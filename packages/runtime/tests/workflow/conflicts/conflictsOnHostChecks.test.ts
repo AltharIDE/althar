@@ -12,7 +12,7 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Policies } from '../../../src/policy/policies'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { hosted, items, notices, turns, until } from '../../support/support'
+import { hosted, items, notices, settle, turns, until } from '../../support/support'
 import {
   runtimeWith,
   git,
@@ -386,7 +386,16 @@ describe('a conflict its pull request’s host reports, and the checks on its me
       const [round] = yield* rounds(taskId)
       assert.deepStrictEqual([round?.state, round?.pushedHead], ['resolved', null])
       const [waiting] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 4)
-      assert.strictEqual(waiting?.change?.localHead, git((yield* worktreeOf(taskId)).path, 'rev-parse', 'HEAD'))
+      const here = git((yield* worktreeOf(taskId)).path, 'rev-parse', 'HEAD')
+      assert.strictEqual(waiting?.change?.localHead, here)
+      // Nor does it as Althar starts, only as the person has the project's commits pushed.
+      const changes = yield* Changes
+      yield* changes.pushNow({})
+      yield* settle()
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), before)
+      yield* changes.pushNow({ projectId })
+      yield* settle()
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), here)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

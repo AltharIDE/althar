@@ -173,7 +173,8 @@ impl Look<'_> {
         let its = id.clone();
         let read = self.read(move |connection| {
             let sent = sent_to(connection, &link.project_id, &url)?;
-            Ok(sent.as_ref() == Some(&at)
+            // Bitbucket Cloud says a head cut short.
+            Ok(sent.is_some_and(|sent| sent.starts_with(&at))
                 || heard_at(connection, &link.id, "parted", &its)?.is_some()
                 || is_under_way(connection, &link.task_id, None)?)
         });

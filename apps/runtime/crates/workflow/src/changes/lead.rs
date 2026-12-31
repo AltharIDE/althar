@@ -298,8 +298,12 @@ impl ToLead<'_> {
             note: to.note,
         };
         self.of.lead.tell(told).await?;
-        if !to.running && !to.note {
-            self.of.lead.start_last(to.thread_id).await?;
+        // Told, it reads it once it starts, whoever starts it: one that can't now isn't told again.
+        if !to.running
+            && !to.note
+            && let Err(error) = self.of.lead.start_last(to.thread_id).await
+        {
+            tracing::warn!(%error, "Could not start the lead for what it was told");
         }
         Ok(())
     }

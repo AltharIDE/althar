@@ -89,6 +89,8 @@ pub struct Recorder {
     pub running: Mutex<bool>,
     /// Whether one not running has a session to start again from.
     pub starts: Mutex<bool>,
+    /// Its agent can't start.
+    pub unstartable: Mutex<bool>,
     /// Telling it fails, once.
     pub fails: Mutex<bool>,
     /// Althar stops once it was told, before it hears so.
@@ -107,6 +109,7 @@ impl Recorder {
             hears: Mutex::new(true),
             running: Mutex::new(true),
             starts: Mutex::new(true),
+            unstartable: Mutex::new(false),
             fails: Mutex::new(false),
             stops: Mutex::new(false),
             idle: Mutex::new(Idle::Idle),
@@ -144,7 +147,12 @@ impl Lead for Recorder {
     }
 
     fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
-        Box::pin(async { Ok(*self.starts.lock().unwrap()) })
+        Box::pin(async {
+            if *self.unstartable.lock().unwrap() {
+                return Err(ActError::owed("an agent that can’t start").into());
+            }
+            Ok(*self.starts.lock().unwrap())
+        })
     }
 
     fn until_idle(&self, _: String, _: Duration) -> BoxFuture<'_, Idle> {

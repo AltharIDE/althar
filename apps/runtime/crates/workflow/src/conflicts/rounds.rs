@@ -88,6 +88,10 @@ impl Round {
         self.state == "resolving"
     }
 
+    pub fn is_under_way(&self) -> bool {
+        self.is_resolving() || self.state == "checking"
+    }
+
     /// Where its thread is.
     pub fn thread(&self) -> (&str, &str) {
         (&self.project_id, &self.thread_id)

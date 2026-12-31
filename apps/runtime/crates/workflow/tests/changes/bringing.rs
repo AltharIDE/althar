@@ -1,5 +1,7 @@
 //! Someone else pushing to a task's pull request: its lead is told once a head to bring that in.
 
+use std::sync::Arc;
+
 use crate::conflicting::opened;
 use crate::opening::{BRANCH, Ready};
 use crate::waiting::{commit, git};
@@ -62,4 +64,41 @@ async fn cut_short_once_it_was_told_the_next_look_doesn_t_tell_it_again() {
     on.stage.looks(2).await;
     assert_eq!(on.stage.column::<String>(PARTED).len(), 1);
     assert!(on.stage.told().is_empty());
+}
+
+#[tokio::test]
+async fn one_that_can_t_start_is_told_once_all_the_same() {
+    let (on, _) = opened().await;
+    pushed_there(&on, "e.txt");
+    *on.stage.lead.running.lock().unwrap() = false;
+    *on.stage.lead.unstartable.lock().unwrap() = true;
+    on.stage.look().await;
+    assert_eq!(on.stage.told().len(), 1);
+    assert_eq!(on.stage.column::<String>(PARTED).len(), 1);
+    on.stage.looks(2).await;
+    assert!(on.stage.told().is_empty());
+}
+
+#[tokio::test]
+async fn where_its_host_cuts_a_head_short_what_althar_pushed_is_still_no_one_else_s() {
+    let on = Ready::hosted(|options| {
+        let whole = options.head_of.clone().unwrap();
+        options.head_of = Some(Arc::new(move |number| {
+            whole(number).map(|head| head[..12].to_owned())
+        }));
+    })
+    .await;
+    on.open().await.unwrap();
+    // What went up isn't on the branch any more.
+    git(&on.work, &["commit", "-q", "--amend", "-m", "again"]);
+    on.stage.looks(2).await;
+    assert!(on.stage.told().is_empty());
+    let there = pushed_there(&on, "e.txt");
+    on.stage.looks(2).await;
+    let told = on.stage.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].0.contains(&format!("git merge {there}")),
+        "{told:?}"
+    );
 }
