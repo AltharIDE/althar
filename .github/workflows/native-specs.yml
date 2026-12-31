@@ -38,6 +38,10 @@ on:
         description: Whether to use the app at random for an hour from each seed the parts name, instead of the specs.
         type: boolean
         default: false
+      rust:
+        description: Whether the app starts the runtime in Rust (apps/runtime) in place of the TypeScript's, with what tests set of it built in.
+        type: boolean
+        default: false
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -102,16 +106,25 @@ jobs:
           cargo run --locked --release -p althar-web --example install_cef -- "${{ steps.cef.outputs.data }}"
           mv "${{ steps.cef.outputs.data }}/web" "$GITHUB_WORKSPACE/native-web"
         working-directory: apps/native
+      # The runtime in Rust, as the app starts it where it is named one, and the fake agent its sessions are: a process each, where
+      # the TypeScript's are within it.
+      - if: inputs.rust
+        run: cargo build --locked -p althar-runtime --features althar-runtime/testing
+      - if: inputs.rust
+        run: bunx vp build --config vite.agent.config.ts
+        working-directory: packages/runtime-conformance
       # As one archive, which keeps that the app may be run.
       - run: |
           files=(apps/desktop/dist "apps/native/target/release/althar-native$EXE")
           if [ "$WEB" = true ]; then files+=("apps/native/target/release/althar-web-helper$EXE" native-web); fi
           # What names the app's own part of a crash's stack, where the build leaves it apart.
           if [ -f apps/native/target/release/althar_native.pdb ]; then files+=(apps/native/target/release/althar_native.pdb); fi
+          if [ "$RUST" = true ]; then files+=("target/debug/althar-runtime$EXE" packages/runtime-conformance/dist); fi
           tar -czf native-specs.tgz "${files[@]}"
         env:
           EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
           WEB: ${{ inputs.web }}
+          RUST: ${{ inputs.rust }}
       - uses: actions/upload-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
@@ -201,6 +214,14 @@ jobs:
           run-id: ${{ inputs.built || github.run_id }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz
+      - if: inputs.rust
+        run: |
+          {
+            echo "ALTHAR_RUNTIME_PROGRAM=${GITHUB_WORKSPACE//\\//}/target/debug/althar-runtime$EXE"
+            echo "ALTHAR_FAKE_AGENT=${GITHUB_WORKSPACE//\\//}/packages/runtime-conformance/dist/fakeAgent.js"
+          } >> "$GITHUB_ENV"
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
       # Windows keeps what the app was as it crashed, read below: else all a spec has of it is the code it ended with.
       - if: runner.os == 'Windows'
         shell: pwsh

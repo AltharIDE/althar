@@ -91,6 +91,8 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         #[cfg(feature = "testing")]
         testing: (ground.stand.take())
             .map(|stand| TestControl::new(stand, control.clone(), background.clone())),
+        #[cfg(feature = "testing")]
+        refuses: environment.specs.refuses.clone(),
     };
 
     let ending = {
@@ -195,6 +197,9 @@ struct Host {
     /// The conformance harness's hold on it, where one started it.
     #[cfg(feature = "testing")]
     testing: Option<TestControl>,
+    /// The file that names the calls an end-to-end spec has refused.
+    #[cfg(feature = "testing")]
+    refuses: Option<std::path::PathBuf>,
 }
 
 impl Host {
@@ -245,6 +250,9 @@ impl Host {
             #[cfg(feature = "testing")]
             opened_as,
         } = client;
+        #[cfg(feature = "testing")]
+        let (incoming, outgoing) =
+            crate::testing::refusals::refusing((incoming, outgoing), self.refuses.clone());
         // Until its connection closes, as when a window reloads. Its way out goes with it, which closes the app's end.
         background.run("Host.window", &self.clients, move |_| async move {
             let identity = runtime.person(role);
@@ -419,6 +427,8 @@ mod tests {
             phones: Default::default(),
             accounts: Default::default(),
             development: Default::default(),
+            #[cfg(feature = "testing")]
+            specs: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

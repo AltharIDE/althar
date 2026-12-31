@@ -35,7 +35,7 @@ use crate::editors::EditorsHere;
 use crate::environment::Environment;
 use crate::sealing::{Seal, Sealing};
 #[cfg(feature = "testing")]
-use crate::testing::agents::{Fakes, NoEndpoint};
+use crate::testing::agents::Fakes;
 
 /// What is known of models beside what their agents say (`MODEL_LIST`).
 const MODEL_LIST: &str = "https://openrouter.ai/api/v1/models";
@@ -280,8 +280,8 @@ impl AgentsGiven {
     async fn computer_name(&self, spawner: &dyn Spawner) -> String {
         const SAYS_WITHIN: Duration = Duration::from_secs(2);
         #[cfg(feature = "testing")]
-        if self.fakes.is_some() {
-            return std::env::var("ALTHAR_COMPUTER_NAME").unwrap_or_else(|_| "Test Mac".to_owned());
+        if let Some(fakes) = &self.fakes {
+            return (fakes.computer.clone()).unwrap_or_else(|| "Test Mac".to_owned());
         }
         if cfg!(target_os = "macos") {
             let command = Command::new("scutil").args(["--get", "ComputerName"]);
@@ -323,10 +323,13 @@ impl AgentsGiven {
     ) -> Result<Theirs, ReadError> {
         #[cfg(feature = "testing")]
         if let Some(fakes) = &self.fakes {
+            let mut agents = fakes.agents(registry, &environment.profile)?;
+            let others = here(registry, installs).into_iter();
+            agents.extend(others.filter(|agent| fakes.is_another(&agent.id)));
             return Ok(Theirs {
-                agents: fakes.agents(registry, &environment.profile)?,
+                agents,
                 secrets: Arc::<althar_rt_place::secrets::InMemory>::default(),
-                usage: Arc::new(NoEndpoint(sources)),
+                usage: Arc::new(fakes.usage(sources)),
             });
         }
         Ok(Theirs {

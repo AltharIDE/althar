@@ -44,6 +44,7 @@ use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
+use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_reach::approvals::approvers::Approvers;
@@ -55,7 +56,9 @@ use althar_rt_reach::phones::{Phones, PhonesTls};
 use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
-use althar_rt_read::load::{self, MachineLoad, ThisComputer};
+#[cfg(not(feature = "testing"))]
+use althar_rt_read::load::ThisComputer;
+use althar_rt_read::load::{self, MachineLoad};
 use althar_rt_read::storage_sizes::{Places, StorageSizes};
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
@@ -90,7 +93,7 @@ use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
 use crate::connections;
-use crate::environment::Environment;
+use crate::environment::{Environment, keep_opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
@@ -170,6 +173,8 @@ impl Runtime {
     ) -> Result<Self, StartError> {
         let folder = environment.profile.clone();
         let options = Options::file(environment.database()).backups(environment.backups());
+        #[cfg(feature = "testing")]
+        let options = environment.specs.store(options);
         // It makes the folder of a new person's profile, takes the lock, copies and migrates, all of which block. Not
         // background work: the start waits for it.
         let opened = tokio::task::spawn_blocking(move || {
@@ -449,12 +454,16 @@ impl Runtime {
         })
         .await;
         let runs = launches.clone();
+        #[cfg(feature = "testing")]
+        let computer = environment.specs.computer();
+        #[cfg(not(feature = "testing"))]
+        let computer = Arc::new(ThisComputer);
         let load = MachineLoad::begin(load::Parts {
             reads: reads.clone(),
             launch_id: launch.id.clone(),
             agents: credited.clone(),
             runs: Arc::new(move || runs.running()),
-            computer: Arc::new(ThisComputer),
+            computer,
             app: app(),
             clock: background.clock().clone(),
             background: background.clone(),
@@ -897,6 +906,11 @@ impl Runtime {
         let relay = RelayHere::begin(relayed).await;
         phones.beside(relay.clone());
         phones.keeps_its_certificate();
+        let (profile, version) = (environment.profile.clone(), environment.app_version.clone());
+        let kept = on_disk(move || keep_opened_by(&profile, &version)).await;
+        if let Some(Err(error)) = kept {
+            tracing::warn!(%error, "Which version opened the store could not be kept");
+        }
         Ok(Self {
             serving,
             phones,

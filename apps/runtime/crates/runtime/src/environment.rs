@@ -10,9 +10,11 @@ use serde_json::Value;
 use crate::agents::AgentsGiven;
 use crate::connections::ConnectionsGiven;
 use crate::reach::phones_given;
+#[cfg(feature = "testing")]
+use crate::testing::specs::Specs;
 
 /// The environment as the runtime read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Environment {
     /// The profile's folder.
     pub profile: PathBuf,
@@ -32,6 +34,9 @@ pub struct Environment {
     pub accounts: bool,
     /// Whether this Althar is one being developed, which takes a phone app that is too.
     pub development: bool,
+    /// What an end-to-end spec sets of it.
+    #[cfg(feature = "testing")]
+    pub specs: Specs,
 }
 
 /// A variable the runtime can't start without.
@@ -61,6 +66,8 @@ impl Environment {
             phones: phones_given(&variable),
             accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
             development: set("ALTHAR_DEVELOPMENT").is_some_and(|on| on == "1"),
+            #[cfg(feature = "testing")]
+            specs: Specs::read(&|name| set(name)?.into_string().ok()),
         })
     }
 
@@ -93,6 +100,16 @@ pub fn last_opened_by(profile: &Path) -> Option<String> {
     let kept: Value = serde_json::from_slice(&kept).ok()?;
     let version = kept.get("version")?.as_str()?;
     is_version(version).then(|| version.to_owned())
+}
+
+/// Keeps which version opened a profile's store, once it has (`openedBy`), for one too old for the store to say which to
+/// install. A build with no version of its own (0.0.0) says nothing.
+pub fn keep_opened_by(profile: &Path, version: &str) -> std::io::Result<()> {
+    if version == "0.0.0" || last_opened_by(profile).as_deref() == Some(version) {
+        return Ok(());
+    }
+    let kept = format!("{}\n", serde_json::json!({ "version": version }));
+    std::fs::write(profile.join("opened-by.json"), kept)
 }
 
 /// `/^\d+\.\d+\.\d+(-[\w.]+)?$/`.
@@ -187,6 +204,18 @@ mod tests {
             assert_eq!(kept(&format!(r#"{{"version":"{not}"}}"#)), None, "{not}");
         }
         assert_eq!(kept("{"), None);
+    }
+
+    #[test]
+    fn keeps_which_version_opened_it_but_none_of_its_own() {
+        let profile = tempfile::tempdir().unwrap();
+        keep_opened_by(profile.path(), "0.0.0").unwrap();
+        assert_eq!(last_opened_by(profile.path()), None);
+        keep_opened_by(profile.path(), "0.15.0-beta.1").unwrap();
+        let kept = std::fs::read_to_string(profile.path().join("opened-by.json")).unwrap();
+        assert_eq!(kept, "{\"version\":\"0.15.0-beta.1\"}\n");
+        keep_opened_by(profile.path(), "0.15.0").unwrap();
+        assert_eq!(last_opened_by(profile.path()).as_deref(), Some("0.15.0"));
     }
 
     #[test]

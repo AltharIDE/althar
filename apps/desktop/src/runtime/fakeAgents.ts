@@ -1,9 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 import { agents, type AgentDefinition } from '@althar/provider-adapters'
-import { codexLikeMeanings, FAKE_SCRIPT, fakeAgent, fileHolds, fileScript } from '@althar/provider-adapters/testing'
+import { codexLikeMeanings, FAKE_SCRIPT, fakeAgent, fakeSettings } from '@althar/provider-adapters/testing'
 import { type AgentEntry, Agents } from '@althar/runtime'
 import { Layer } from 'effect'
 
@@ -22,25 +21,9 @@ const unchecked = new Set((process.env.ALTHAR_FAKE_UNCHECKED ?? '').split(',').f
 const signedOut = new Set((process.env.ALTHAR_FAKE_SIGNED_OUT ?? '').split(',').filter((agentId) => agentId !== ''))
 
 /**
- * The fake agents' connection, where ALTHAR_FAKE_CONNECTION names a file:
- * what it says as each prompt starts, `offline`, `server` or `waits`, ends
- * the prompt as the real agents' did when theirs was down (ADR-060); empty
- * or missing, it is up. Their service is at ALTHAR_FAKE_SERVICE where that
- * is set, a test's own server, so whether it answers is the test's; else
- * they have none, and only whether the computer is online counts.
+ * The agents' service, where a test says ALTHAR_FAKE_SERVICE: a server of its own, so whether it answers is the test's;
+ * else they have none, and only whether the computer is online counts.
  */
-const connectionFile = process.env.ALTHAR_FAKE_CONNECTION
-const connection =
-  connectionFile === undefined
-    ? undefined
-    : () => {
-        try {
-          const said = readFileSync(connectionFile, 'utf8').trim()
-          return said === 'offline' || said === 'server' || said === 'waits' || said === 'lost' ? said : undefined
-        } catch {
-          return undefined
-        }
-      }
 const serviceUrl = process.env.ALTHAR_FAKE_SERVICE
 
 // Its commands run in no sandbox, as a scripted agent starts none: what the real one's holds on a Mac still meets the rules.
@@ -68,34 +51,8 @@ const definition = ({ service, holds: _holds, ...real }: AgentDefinition): Agent
   permissionJudge: { sessionMeta: { fake: { tools: [] } } },
 })
 
-/**
- * Agents out of usage: ALTHAR_FAKE_OUT lists them, each with the seconds
- * from launch until it is back (`claude-code:3600`), or without, out for good
- * and saying no reset time. One account alone is named by its folder's name,
- * or `usual` for the agent's usual folder: `codex@usual:3600`.
- */
-const out = new Map(
-  (process.env.ALTHAR_FAKE_OUT ?? '')
-    .split(',')
-    .filter((entry) => entry !== '')
-    .map((entry) => {
-      const [agentId = '', seconds] = entry.split(':')
-      return [agentId, seconds === undefined ? {} : { until: Date.now() + Number(seconds) * 1000 }] as const
-    }),
-)
-
-/** How long each fake agent takes to start a session, in milliseconds, where ALTHAR_FAKE_SLOW_START says: for what shows meanwhile. */
-const slowStart = process.env.ALTHAR_FAKE_SLOW_START === undefined ? undefined : Number(process.env.ALTHAR_FAKE_SLOW_START)
-// A test can make subsequent starts fail after it has prepared a task.
-const failStart = process.env.ALTHAR_FAKE_FAIL_START
-
-/** A spec releases each named marker by writing its file, after it has asserted the waiting state. */
-const held = process.env.ALTHAR_FAKE_AGENT_HELD
-const heldMarkers = held === undefined ? undefined : fileHolds(JSON.parse(held) as Readonly<Record<string, string>>)
-
-/** A spec gives the agents' next turns by writing them to this file, as a script (`fileScript`). */
-const turnsFile = process.env.ALTHAR_FAKE_AGENT_SCRIPT
-const turns = turnsFile === undefined ? undefined : fileScript(turnsFile)
+/** What the test's settings have each do. */
+const settingsOf = fakeSettings(process.env)
 
 /**
  * The fake agents as processes, for a harness that serves their script on the socket ALTHAR_FAKE_SCRIPT names, each
@@ -140,40 +97,13 @@ export const fakeAgents = Layer.succeed(
   Agents,
   apart ??
     Agents.from([
-      ...[agents['claude-code'], agents.codex].map((real) => {
-        const limited = out.get(real.id)
-        return {
-          definition: definition(real),
-          transport: (_cwd: string, env: Readonly<Record<string, string>> = {}) => {
-            const home = env.ALTHAR_FAKE_HOME
-            const own = out.get(`${real.id}@${home === undefined ? 'usual' : basename(home)}`) ?? limited
-            return {
-              _tag: 'InProcess' as const,
-              agent: fakeAgent({
-                ...(heldMarkers === undefined ? {} : { holds: heldMarkers }),
-                ...(turns === undefined ? {} : { script: turns }),
-                ...(own === undefined ? {} : { outOfUsage: own }),
-                ...(slowStart === undefined ? {} : { slowStart }),
-                ...(failStart === undefined
-                  ? {}
-                  : {
-                      beforeNewSession: async () => {
-                        if (existsSync(failStart)) throw new Error('Fake agent could not start')
-                      },
-                    }),
-                ...(connection === undefined ? {} : { connection }),
-                ...(connectionFile === undefined
-                  ? {}
-                  : {
-                      closed: () => {
-                        if (connection?.() === 'lost') writeFileSync(`${connectionFile}.closed`, '')
-                      },
-                    }),
-              }),
-            }
-          },
-        }
-      }),
+      ...[agents['claude-code'], agents.codex].map((real) => ({
+        definition: definition(real),
+        transport: (_cwd: string, env: Readonly<Record<string, string>> = {}) => ({
+          _tag: 'InProcess' as const,
+          agent: fakeAgent(settingsOf(real.id, env.ALTHAR_FAKE_HOME)),
+        }),
+      })),
       ...others(),
     ]),
 )
