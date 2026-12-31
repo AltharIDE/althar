@@ -186,13 +186,17 @@ const servedNow = (known: Served | undefined, served: Served | undefined): Serve
 
 const marksInput = (meta: unknown): boolean => isRecord(meta) && meta['is_mcp_tool_call'] === true
 
-/** The call an input marked as the call itself names, whichever of the mark and the input came first; only where a message says either. */
-const markedNow = (known: CallSaid, own: Said): McpCall | undefined => {
+/**
+ * The call an input marked as the call itself names, whichever of the mark and the input came first; only where a message says
+ * either. Antigravity's bridge marks its calls too, but names each in a field of its own: there an input is only the tool's.
+ */
+const markedNow = (known: CallSaid, own: Said, names: ToolNames | undefined): McpCall | undefined => {
+  if (names === 'envelope') return undefined
   const says = marksInput(own.meta) || (own.input !== undefined && own.input !== null)
   return says && (marksInput(own.meta) || known.names?.marked === true) ? pairIn(own.input ?? known.rawInput) : undefined
 }
 
-const allNames = (before: CallSaid, said: Said): Names => {
+const allNames = (before: CallSaid, said: Said, names: ToolNames | undefined): Names => {
   const { names: known } = before
   const { meta } = said
   const { own, envelope } = pairsSaid(meta)
@@ -202,7 +206,7 @@ const allNames = (before: CallSaid, said: Said): Names => {
     own: own ?? known?.own,
     envelope: envelope ?? known?.envelope,
     marked: known?.marked === true || marksInput(meta),
-    input: markedNow(before, said) ?? known?.input,
+    input: markedNow(before, said, names) ?? known?.input,
   }
 }
 
@@ -262,7 +266,7 @@ const pairsBefore = ({ names }: CallSaid): ReadonlyArray<McpCall> =>
  */
 const namedElsewhere = (known: CallSaid, own: Said, call: McpCall, wrote: boolean, names: ToolNames | undefined): boolean => {
   const pairs = pairsSaid(own.meta)
-  const said = [pairs.own, pairs.envelope, markedNow(known, own)].filter((one) => one !== undefined)
+  const said = [pairs.own, pairs.envelope, markedNow(known, own, names)].filter((one) => one !== undefined)
   const before = pairsBefore(known)
   if (said.some((one) => one.tool !== call.tool || !serves(one.server, call, wrote))) return true
   if (said.some((one) => [...said, ...before].some((other) => !exactly(one, other)))) return true
@@ -371,7 +375,7 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   const read = name === undefined ? undefined : fromTitle(name)
   // Claude Code's says the server of a tool it names whole, or of one that is none's.
   const served = names === 'meta' && (read ?? call) !== undefined ? undefined : servedIn(own.meta)
-  const shaped = markedNow(known, own) ?? (names === undefined || names === 'input' ? mcpCallInInput(own.input) : undefined)
+  const shaped = markedNow(known, own, names) ?? (names === undefined || names === 'input' ? mcpCallInInput(own.input) : undefined)
   const title = heard.title?.trim() ?? ''
   const before = known.saidAs ?? []
   const now: Array<SaidAs> = []
@@ -569,7 +573,7 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
   const byInput =
     kept.byInput === true ||
     (kept.call === undefined && (named === undefined || names === 'input') && mcpCallInInput(own.input) !== undefined)
-  const said = allNames(known, own)
+  const said = allNames(known, own, names)
   const marked = call === undefined && marksServers(said)
   const anew =
     ((call !== undefined || marked) && (givenAnew(kept, own.input, names, asks) || placedAnew(kept, own.locations, names, asks))) ||

@@ -77,6 +77,16 @@ describe('MCP calls', () => {
     )
   })
 
+  it('reads a call a gateway passes on by that one’s own name, but not where the gateway’s tool only reads', () => {
+    const merges = { server: 'github', tool: 'merge_pull_request', arguments: { pull_number: 635 } }
+    const act = mcpActOf({ server: 'gateway', tool: 'call' }, merges)
+    assert.deepStrictEqual([act.server, act.tool, act.kind, act.verb], ['gateway', 'call', 'publish', 'Merge #635'])
+    // Through two of them, and in the call Codex's bridge gives as its input.
+    assert.strictEqual(mcpActOf({ server: 'a', tool: 'call' }, { server: 'b', tool: 'call', arguments: merges }).kind, 'publish')
+    assert.isUndefined(mcpActOf({ server: 'gateway', tool: 'describe_tool' }, merges).kind)
+    assert.isUndefined(mcpActOf({ server: 'gateway', tool: 'call' }, { ...merges, tool: 'get_pull_request' }).kind)
+  })
+
   it('asks before a merge through the person’s server, with everything allowed, and lets the rest through', () => {
     const merge = decide(call('mcp__github__merge_pull_request', { pull_number: 635 }), everything)
     assert.strictEqual(merge.verdict, 'ask')

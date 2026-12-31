@@ -106,6 +106,24 @@ export const mcpArgumentsOf = (input: unknown): unknown => {
  */
 export const mcpGiven = (input: unknown, shapes: boolean): unknown => (shapes ? mcpArgumentsOf(input) : input)
 
+/** Whether `arguments` give a field another value than it has beside them. */
+const givesTwo = (beside: Readonly<Record<string, unknown>>, given: Readonly<Record<string, unknown>>): boolean =>
+  Object.entries(given).some(([key, value]) => Object.hasOwn(beside, key) && !isDeepStrictEqual(beside[key], value))
+
+/**
+ * The other way to read an input shaped as a call, whose `arguments` give a field another value than it has beside them; or those
+ * of a call it passes on, as a gateway's tool is given. Its `server` and `tool` say where it goes: arguments of those names are
+ * the tool's own, and no second word on it.
+ */
+const readOtherwise = (input: unknown): unknown => {
+  const { server, tool, arguments: held, ...beside } = record(input) ?? {}
+  const given = record(held)
+  if (given === undefined || mcpCallInInput(input) === undefined) return undefined
+  if (givesTwo(beside, given)) return { server, tool, arguments: { ...beside, ...given } }
+  const passed = readOtherwise(given)
+  return passed === undefined ? undefined : { ...record(input), arguments: passed }
+}
+
 /**
  * An input as its tool is given it. Antigravity's bridge wraps it, `{ arguments }`, and says its fields again beside that. `also`
  * is the other way to read one that gives a field two values, there or beside the `arguments` of an input shaped as a call: no
@@ -115,12 +133,12 @@ export const unwrapped = (input: unknown, names: ToolNames | undefined): { reado
   const { arguments: held, ...beside } = record(input) ?? {}
   const given = record(held)
   const shaped = mcpCallInInput(input) !== undefined
-  if (given === undefined || (names !== 'envelope' && !shaped)) return { input }
-  const whole = { ...beside, ...given }
-  const two = Object.entries(given).some(([key, value]) => Object.hasOwn(beside, key) && !isDeepStrictEqual(beside[key], value))
   // One shaped as a call stays as it is, read by `mcpArgumentsOf` with what is beside its arguments first.
-  if (shaped) return two ? { input, also: whole } : { input }
-  return two ? { input: whole, also: { ...given, ...beside } } : { input: whole }
+  const read = given === undefined || names !== 'envelope' || shaped ? input : { ...beside, ...given }
+  // Antigravity's says every field again, a server and a tool too.
+  const two = given !== undefined && names === 'envelope' && givesTwo(beside, given)
+  const also = two ? (shaped ? { ...beside, ...given } : { ...given, ...beside }) : readOtherwise(read)
+  return also === undefined ? { input: read } : { input: read, also }
 }
 
 /** A server and tool said as such, `{ server, tool }`: the server by any name, as its configuration gives it. */

@@ -1,4 +1,4 @@
-import { type McpCall, mcpArgumentsOf } from '@althar/provider-adapters'
+import { type McpCall, mcpArgumentsOf, mcpCallInInput } from '@althar/provider-adapters'
 
 /*
  * What a call to one of the person's MCP servers does (ADR-097, "MCP calls
@@ -111,8 +111,26 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
-/** What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too. */
+/**
+ * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
+ * A gateway's tool is given a call it passes on to another server, and does what that one does where it can't be undone, but
+ * for a tool whose own name says it only reads, such as one that describes another.
+ */
 export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
+  const act = actOf(call, rawInput)
+  if (READS.has(wordsInName(call.tool)[0] ?? '')) return act
+  let input = rawInput
+  for (let passed = mcpCallInInput(input); passed !== undefined; passed = mcpCallInInput(input)) {
+    // By the gateway's own name too, as a general one says what it does by what it is given.
+    const its = [actOf(call, input), actOf(passed, input)].find(({ kind }) => kind !== undefined)
+    if (its !== undefined) return { ...its, server: call.server, tool: call.tool }
+    input = mcpArgumentsOf(input)
+  }
+  return act
+}
+
+/** What a call does by its own name, and what it is given. */
+const actOf = (call: McpCall, rawInput: unknown): McpAct => {
   const input = record(mcpArgumentsOf(rawInput))
   const name = wordsInName(call.tool)
   const general = name.length === 1 && (name[0] === 'graphql' || name[0] === 'api') ? generalOf(input) : undefined
