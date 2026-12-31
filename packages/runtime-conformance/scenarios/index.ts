@@ -36,6 +36,7 @@ import { reads } from './reads'
 import { resuming } from './resuming'
 import { reviewing } from './reviewing'
 import { reviewsCut } from './reviewsCut'
+import { shipReviews } from './shipReviews'
 import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
@@ -86,6 +87,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...finishing,
   ...reviewing,
   ...reviewsCut,
+  ...shipReviews,
   ...handing,
   ...outside,
   ...stopping,

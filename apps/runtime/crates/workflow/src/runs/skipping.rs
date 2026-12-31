@@ -3,11 +3,12 @@
 
 use althar_domain::{AggregateType, AttentionState, NodeAttemptState};
 use althar_record::json::Json;
+use althar_record::ledger::Cause;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::attention::move_attention;
 use althar_record::states::node_attempts::move_attempt;
-use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::policy::questions::touch_question;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
@@ -31,7 +32,7 @@ fn reviewing(connection: &Connection, run: &Run) -> Result<Vec<(String, String)>
 /// What one says it was skipped by.
 struct Skipping<'a> {
     run: &'a Run,
-    said: &'a Envelope,
+    said: &'a Cause,
 }
 
 impl Skipping<'_> {
@@ -49,7 +50,7 @@ impl Skipping<'_> {
             kind,
             payload,
             actor_id: &self.said.actor_id,
-            command_id: Some(&self.said.command_id),
+            command_id: self.said.command_id.as_deref(),
         })?;
         Ok(())
     }
@@ -128,7 +129,7 @@ impl Skipping<'_> {
 
 impl Runs {
     /// Skips the review a task's run is to have, or stops the one it is on, as `said`. Nothing where it has none.
-    pub async fn skip_review(&self, task_id: &str, said: Envelope) -> Result<(), ActError> {
+    pub async fn skip_review(&self, task_id: &str, said: Cause) -> Result<(), ActError> {
         let inner = &self.0;
         let Some(run) = inner.current(task_id).await? else {
             return Ok(());

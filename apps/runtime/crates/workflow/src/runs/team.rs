@@ -487,7 +487,7 @@ impl Runs {
             && review.when != Reviews::NextShip
         {
             let said = self.skips_as(&asked).await?;
-            self.skip_review(&asked.task_id, said).await?;
+            self.skip_review(&asked.task_id, said.cause()).await?;
         }
         let lead = match written.lead {
             None => None,

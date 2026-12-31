@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use althar_kit::js::{patterns, slice_to};
 use althar_record::json::Json;
+use althar_record::ledger::Cause;
 use althar_record::rusqlite::Connection;
 use althar_record::sql;
 use althar_rt_read::standing::built_nothing;
@@ -372,6 +373,9 @@ impl Changes {
 pub trait Reviews: Send + Sync {
     /// Has the Ship's reviewer read it, whose end carries it on.
     fn review(&self, run: Run) -> BoxFuture<'static, Result<(), ActError>>;
+
+    /// Stops the review of the task's Ship, as `said`, which goes on to its push.
+    fn skip(&self, task_id: String, said: Cause) -> BoxFuture<'static, Result<(), ActError>>;
 }
 
 impl Changes {
@@ -409,5 +413,22 @@ impl Inner {
         {
             tracing::warn!(%error, "Could not have a Ship reviewed");
         }
+    }
+
+    /// Stops the review of a Ship behind the press that turned it off, as Skip review stops it.
+    pub(super) fn skips_review(self: &Arc<Self>, task_id: String, said: Cause) {
+        let inner = self.clone();
+        let skipping = Cause::carried(async move {
+            let Some(reviews) = inner.reviews.get() else {
+                return;
+            };
+            if let Err(error) = reviews.skip(task_id, said).await
+                && inner.cut().is_ok()
+            {
+                tracing::warn!(%error, "Could not stop the review of a Ship");
+            }
+        });
+        let listening = &self.listening;
+        (listening.background).fork("Changes.skipReview", &listening.scope, skipping);
     }
 }

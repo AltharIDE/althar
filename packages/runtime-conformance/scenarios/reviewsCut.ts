@@ -19,11 +19,11 @@ const waited: ReadonlyArray<Step> = [
   ...under.slice(2),
 ]
 
-const reading = [{ say: 'Reading the rounding.' }, { steered: 'takes' }] as const
+export const reading = [{ say: 'Reading the rounding.' }, { steered: 'takes' }] as const
 const settling = [{ say: 'Looking at what it found.' }, { steered: 'takes' }] as const
 
 /** All but the feed: which step hears a turn begin is a matter of how long starting an agent takes. */
-const APART = ['answers ›', 'database ›', 'disk ›']
+export const APART = ['answers ›', 'database ›', 'disk ›']
 
 const still = { ...half, claim: 'A negative amount still goes up.' }
 
@@ -73,6 +73,22 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     folders: MADE,
     turns: { lead: [works], reviewer: [reading, passes('It holds.')] },
     steps: [...under, ...goesOn(6), stops, ...looked, resumes(), ...goesOn(6), ...looked],
+  },
+  {
+    name: 'a review skipped as it reads: its agent stops, and the task goes on to its ending without it',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [works], reviewer: [reading] },
+    steps: [
+      ...under,
+      ...goesOn(6),
+      { call: 'SkipReview', with: { taskId: '$task.id' }, during: true },
+      ...goesOn(4),
+      ...looked,
+      { call: 'SkipReview', with: { taskId: '$task.id' }, during: true },
+      ...looked,
+    ],
   },
   {
     name: 'a review stopped with its task as its lead settles it, and carried on: settled by its lead, told what is open',

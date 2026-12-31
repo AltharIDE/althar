@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use althar_domain::NodeAttemptState;
 use althar_record::json::Json;
+use althar_record::ledger::Cause;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
 use althar_record::{fields, set};
@@ -91,6 +92,16 @@ impl Reviews for Called {
                 return Ok(());
             };
             inner.reviews(&run, 0, Reviewing::default()).await.map(drop)
+        })
+    }
+
+    fn skip(&self, task_id: String, said: Cause) -> BoxFuture<'static, Result<(), ActError>> {
+        let runs = self.runs();
+        Box::pin(async move {
+            match runs {
+                Some(runs) => runs.skip_review(&task_id, said).await,
+                None => Ok(()),
+            }
         })
     }
 }

@@ -216,7 +216,7 @@ impl Moves {
         let actor_id = of.cause.actor_id.as_str();
         let payload = fields! { "taskId" => of.task.id.as_str() };
         let said = self.said("task.skip_review", payload, actor_id)?;
-        let skipped = Box::pin(self.runs.skip_review(&of.task.id, said)).await;
+        let skipped = Box::pin(self.runs.skip_review(&of.task.id, said.cause())).await;
         skipped.map_err(|error| self.plainly(&of.task.slug, error))
     }
 
