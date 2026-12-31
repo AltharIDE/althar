@@ -291,7 +291,8 @@ export class Tasks extends Context.Service<
       /*
        * A task's course changes one at a time, through stopping its agents
        * and starting them: a resume pressed while a stop still waits for its
-       * agents to go runs once they have.
+       * agents to go runs once they have. Not through what a resume goes on
+       * to, which a stop cuts short.
        */
       const inTurn = makeKeyedLock().withLock
       const oneAtATime = <A, E>(taskId: string, effect: Effect.Effect<A, E, Store>) => provide(inTurn(taskId, effect))
@@ -400,8 +401,8 @@ export class Tasks extends Context.Service<
 
       const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
         Effect.gen(function* () {
-          if (!actionsOf(yield* standingOf(input.taskId)).includes('resume')) return
-          yield* runs.resume(input)
+          if (!actionsOf(yield* standingOf(input.taskId)).includes('resume')) return undefined
+          return yield* runs.resume(input)
         })
 
       // Whether there is anything to leave out, and whether an open task's pull requests all merged, are git's and its host's to say:
@@ -930,7 +931,9 @@ export class Tasks extends Context.Service<
         writtenTo,
         rename: (input) => provide(rename(input)),
         stop: (input) => oneAtATime(input.taskId, stop(input)),
-        resume: (input) => oneAtATime(input.taskId, resume(input)),
+        // What goes on once it runs again is done with its turn over: a stop while its lead starts, or its work goes up, waits for
+        // neither.
+        resume: (input) => Effect.flatMap(oneAtATime(input.taskId, resume(input)), (goesOn) => goesOn ?? Effect.void),
         leaveOut: (input) => oneAtATime(input.taskId, leaveOut(input)),
         abandon: (input) => oneAtATime(input.taskId, abandon(input)),
         reopen: (input) => oneAtATime(input.taskId, reopen(input)),

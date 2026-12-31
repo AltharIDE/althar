@@ -150,7 +150,11 @@ export class Runs extends Context.Service<
      * with its last lead, or the one given. Nothing happens to a run that
      * isn't suspended.
      */
-    resume(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }): Effect.Effect<void, unknown>
+    resume(input: {
+      readonly envelope: CommandEnvelope
+      readonly taskId: string
+      readonly lead?: Lead
+    }): Effect.Effect<Effect.Effect<void, unknown> | undefined, unknown>
     /** Tells the person's answer to a question whose agent has gone since it asked: to the agent on its thread next, started for it. */
     answered(input: {
       readonly envelope: CommandEnvelope
@@ -3801,7 +3805,7 @@ export class Runs extends Context.Service<
         publish: (taskId, asks) => provide(publishAsked(taskId, asks)),
         answerStuck: (input) => provide(answerStuck(input)),
         handOverHeld: (input) => provide(handOverHeld(input)),
-        resume: (input) => provide(resume(input)),
+        resume: (input) => provide(Effect.map(resume(input), (goesOn) => (goesOn === undefined ? undefined : provide(goesOn)))),
         answered: (input) => provide(answered(input)),
         readOwed: (threadId) => provide(readAnswer(threadId, true)),
         planWaits,

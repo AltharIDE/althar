@@ -1112,6 +1112,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           )
       })
 
+    /**
+     * Carries on the run a stop suspended: it runs again, its lead's step admitted; none where there is none to carry on. What
+     * this gives is what goes on from there, its agent starting or its work going up, for its caller to run once a stop can
+     * come between again.
+     */
     const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -1150,9 +1155,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             return true
           }),
         )
-        if (!resumed) return
+        if (!resumed) return undefined
         const current = yield* currentRun(input.taskId)
-        if (current === undefined) return
+        if (current === undefined) return undefined
         // An answer kept for a place when the task stopped is the lead's to read as it carries on, as anything said meanwhile.
         for (const kept of yield* keptAnswers(input.taskId)) {
           const told = yield* questions.tell(kept.id)
@@ -1207,14 +1212,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             severity: 'info',
             title: 'The review waits: the branch has nothing built yet. Its lead carries on with the work.',
           })
-        if (cut !== undefined && step === 'review' && !empty) {
-          // Its round again, on its reviewer, with what the lead settled before it, after the first: once it has a place.
-          const settled = cut.iteration > 0 ? yield* settledBefore(current) : undefined
-          const reviewer =
-            cut.ranOn === null ? { agentId: config.agentId, model: config.model ?? null } : { agentId: cut.ranOn, model: cut.ranModel }
-          yield* review(current, cut.iteration, settled, reviewer.agentId, reviewer.model, undefined, lead)
-        } else if (cut !== undefined && step === 'publish') yield* conclude(current)
-        else {
+        if (cut === undefined || empty || (step !== 'review' && step !== 'publish')) {
           // The lead's step: the one cut short, else the lead's latest, else Implement.
           const leadCut = empty ? undefined : cut
           const [own] =
@@ -1247,16 +1245,29 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               ),
             { order: 'person' },
           )
-          if (admitted.room) yield* resumeLead(current, admitted.attemptId, key, iteration, lead, input.envelope)
-          return yield* touchCard(current.taskId)
+          return Effect.gen(function* () {
+            if (admitted.room) yield* resumeLead(current, admitted.attemptId, key, iteration, lead, input.envelope)
+            yield* touchCard(current.taskId)
+          })
         }
-        // Beside a review or publishing, what the person said is read now: the lead starts for it.
-        const [waiting] = yield* sql<{ id: string }>`
+        return Effect.gen(function* () {
+          if (step === 'review') {
+            // Its round again, on its reviewer, with what the lead settled before it, after the first: once it has a place.
+            const settled = cut.iteration > 0 ? yield* settledBefore(current) : undefined
+            const reviewer =
+              cut.ranOn === null ? { agentId: config.agentId, model: config.model ?? null } : { agentId: cut.ranOn, model: cut.ranModel }
+            yield* review(current, cut.iteration, settled, reviewer.agentId, reviewer.model, undefined, lead)
+          } else yield* conclude(current)
+          // Beside a review or publishing, what the person said is read now: the lead starts for it, unless the task was
+          // stopped again meanwhile.
+          const [waiting] = yield* sql<{ id: string }>`
             SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-            WHERE i.thread_id = ${current.threadId} AND i.state = 'queued' AND a.kind = 'person' LIMIT 1`
-        if (waiting !== undefined && Option.isNone(yield* sessions.running(current.threadId)))
-          yield* Effect.ignore(leadOn(current, lead.agentId, lead.model, undefined, lead.effort))
-        yield* touchCard(current.taskId)
+            WHERE i.thread_id = ${current.threadId} AND i.state = 'queued' AND a.kind = 'person'
+              AND NOT EXISTS (SELECT 1 FROM runs WHERE id = ${current.runId} AND state = 'suspended') LIMIT 1`
+          if (waiting !== undefined && Option.isNone(yield* sessions.running(current.threadId)))
+            yield* Effect.ignore(leadOn(current, lead.agentId, lead.model, undefined, lead.effort))
+          yield* touchCard(current.taskId)
+        })
       })
 
     /** The last line in the task's thread that said Althar carried the step on by itself, keyed so; and whether a crash came before it. */
