@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_words;
+mod approvals;
 mod automations;
 mod change_words;
 mod changes;
@@ -77,6 +78,8 @@ use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
+use althar_rt_reach::approvals::approvers::Approvers;
+use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::pairings::DevicePairings;
 use althar_rt_reach::relay::reaches::RelayReaches;
@@ -186,6 +189,9 @@ pub struct Services {
     pub identities: ClientIdentities,
     /// The codes that pair one, and where phones reach the workspace.
     pub pairings: DevicePairings,
+    /// The phones that may approve, and the challenges they approve calls by.
+    pub approvers: Approvers,
+    pub approvals: ApprovalChallenges,
     /// How it is reached from anywhere, through Althar's relay.
     pub relay: RelayReaches,
     /// The folders granted this launch.

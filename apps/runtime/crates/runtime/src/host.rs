@@ -403,6 +403,7 @@ mod tests {
             connections: Default::default(),
             phones: Default::default(),
             accounts: Default::default(),
+            development: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

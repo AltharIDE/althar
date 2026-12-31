@@ -57,6 +57,8 @@ export interface Starting {
   readonly waiting?: () => number
   /** Where phones reach it once they are let in (devices.ts). */
   readonly phones?: { readonly host: string; readonly port: number }
+  /** The root its phones' attestations end in, its DER (approvals.ts). */
+  readonly attestationRoot?: Uint8Array
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -92,6 +94,7 @@ export const processRuntime = ({
   script,
   waiting = () => 0,
   phones,
+  attestationRoot,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -116,6 +119,7 @@ export const processRuntime = ({
             ALTHAR_FAKE_AGENT: FAKE_AGENT,
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
             ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
+            ...(attestationRoot === undefined ? {} : { ALTHAR_FAKE_ATTESTATION_ROOT: Buffer.from(attestationRoot).toString('base64') }),
             [TEST_CONTROL]: JSON.stringify(start),
           },
         }),

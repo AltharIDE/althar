@@ -572,6 +572,13 @@ pub fn skill_act_failed(tag: &'static str) -> impl Fn(SkillActError) -> Failure 
 pub fn reach_failed(tag: &'static str) -> impl Fn(ReachError) -> Failure {
     move |error| match error {
         ReachError::Refused { reason, code } => Failure::Fail(coded_as(reason, &code)),
+        ReachError::Ruled(refusal, call) => Failure::Fail(refusal.error(&call)),
+        ReachError::Lacks(call) => {
+            let mut error = coded(&Code::WorkspaceLacks { call: call.clone() });
+            error.detail = Some(call);
+            Failure::Fail(error)
+        }
+        ReachError::Failed => Failure::Fail(coded(&Code::RequestFailed)),
         ReachError::PortTaken(port) => {
             let why = PhonesRefusedWhy::PortTaken;
             let said = words().main.processes.phones.port_taken(port.into());

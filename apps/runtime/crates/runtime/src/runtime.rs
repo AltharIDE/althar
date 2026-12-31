@@ -43,6 +43,8 @@ use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
+use althar_rt_reach::approvals::approvers::Approvers;
+use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::network::Listens;
 use althar_rt_reach::pairings::DevicePairings;
@@ -87,7 +89,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
-use crate::reach::{NobodySignedIn, Serving};
+use crate::reach::{NobodySignedIn, Serving, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
@@ -281,6 +283,7 @@ impl Runtime {
             Arc::new(agents.outside.web.clone()),
         );
         let given = &environment.connections;
+        let web = agents.outside.web.clone();
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
         let questions = Questions::new(
@@ -738,6 +741,14 @@ impl Runtime {
         automations.begin(scope);
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
+        let verifier = attestations(environment, &web, background, scope);
+        let approvers = Approvers::new(
+            ledger.clone(),
+            reads.clone(),
+            launch.instance.clone(),
+            background.clock().clone(),
+            verifier,
+        );
         let services = Services {
             queries,
             projects,
@@ -758,6 +769,12 @@ impl Runtime {
             merge_line,
             identities: identities.clone(),
             pairings: DevicePairings::new(identities.clone(), background.clock().clone(), None),
+            approvals: ApprovalChallenges::new(
+                approvers.clone(),
+                reads.clone(),
+                background.clock().clone(),
+            ),
+            approvers,
             relay: RelayReaches::new(identities.clone(), accounts.allow()),
             folders,
             going,

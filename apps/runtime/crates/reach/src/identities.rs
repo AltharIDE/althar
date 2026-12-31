@@ -41,7 +41,7 @@ pub(crate) fn unauthenticated() -> ReachError {
 }
 
 /// What the store wouldn't read or write of the devices: what failed is in the log, and the device hears only that it did.
-fn unreadable(error: ReachError) -> ReachError {
+pub(crate) fn unreadable(error: ReachError) -> ReachError {
     let ReachError::Act(error) = error else {
         return error;
     };
@@ -454,7 +454,7 @@ impl ClientIdentities {
 }
 
 /// A device paired or revoked, as the workspace's own log says it.
-fn changed(device_id: &str, revision: i64) -> Change<'_> {
+pub(crate) fn changed(device_id: &str, revision: i64) -> Change<'_> {
     Change {
         project_id: None,
         aggregate_type: AggregateType::ClientDevice,

@@ -1,5 +1,8 @@
 //! A workspace the tests ask, and nothing else of the runtime.
 
+// Each test file takes what it needs of it.
+#![allow(dead_code)]
+
 use std::sync::Arc;
 
 use althar_domain::{MovePolicy, SeededRandom};
@@ -18,6 +21,8 @@ pub struct Home {
     pub clock: SteppedClock,
     pub identities: ClientIdentities,
     pub pairings: DevicePairings,
+    pub ledger: Ledger,
+    pub reads: Reads,
     _folder: tempfile::TempDir,
 }
 
@@ -47,12 +52,15 @@ pub async fn home_of(workspace_id: &str) -> Home {
         writing.insert(&set!("actors"; "id" => person, "kind" => "person".to_owned(), "display_name" => "You".to_owned(), "created_at" => AT.to_owned()))
     });
     made.await.unwrap();
-    let identities = ClientIdentities::new(ledger, Reads::new(store), instance, clock.shared());
+    let reads = Reads::new(store);
+    let identities = ClientIdentities::new(ledger.clone(), reads.clone(), instance, clock.shared());
     let pairings = DevicePairings::new(identities.clone(), clock.shared(), None);
     Home {
         clock,
         identities,
         pairings,
+        ledger,
+        reads,
         _folder: folder,
     }
 }

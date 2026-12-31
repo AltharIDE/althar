@@ -49,6 +49,7 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 - **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
 - **`{ accounts: true }`** says the person's Althar account is on, as the app does; no launch has it on until then, and none reaches Althar's own cloud.
 - **`{ pair: 'Phone', code: '$made.code' }`** has a phone read a pairing code and pair by it, over the runtime's own HTTPS listener, once `SetPhoneAccess` let phones in; a call says `by: 'Phone'` to be made as it. `knock` is one request of the listener by hand, with what it is answered, and `cut` waits until the runtime ends a phone's connection.
+- **`{ enroll: 'Phone', by: '$enrollment' }`** has a paired phone enroll its approval key with what an Android phone's keystore would prove of it, and `approval: { of: '$challenge' }` beside a call sends it signed with that key. `$command.answer` is the id of the command of that name, for the payload `BeginApproval` binds.
 - **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time. Of a scenario that leaves an agent at work, what search and the board keep is read before the runtime stops, as either may still be catching up with what the stop changed.
 
 ## What is compared

@@ -115,6 +115,8 @@ const LOAD = new Set(['cpu', 'memory', 'memoryUsed', 'swap', 'althar', 'history'
 export const isApart = (field: string, value: unknown, of: object) =>
   isOrder(field, value) ||
   isUnguessable(field, of) ||
+  // A challenge's digest of its payload, which is beside it and compared: it may hold an id made in another order.
+  (field === 'payloadDigest' && 'facts' in of) ||
   field === 'disk' ||
   (LOAD.has(field) && ('memoryUsed' in of || 'processes' in of)) ||
   (field === 'worked' && Number(value) % 60_000 !== 0)

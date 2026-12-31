@@ -3,8 +3,8 @@ import type { Put } from '../src/scenario/tables'
 import { at, atWork, commits, folders, models, ran, reached, started } from './pushes'
 
 const digits = '2'.repeat(32)
-const task = { taskId: '$task.id' }
-const url = 'https://github.test/kestrel/api/pull/2'
+export const task = { taskId: '$task.id' }
+export const url = 'https://github.test/kestrel/api/pull/2'
 /** What the change above's pull request is on the harness's GitHub: into the first change's branch. */
 const opens = { act: 'open', path: ['kestrel', 'api'], title: 'Send receipts', author: 'sam', source: 'althar/receipts' } as const
 
@@ -35,7 +35,7 @@ const above = (into: string): ReadonlyArray<Put> => {
 const into = 'althar/retry-checkout'
 
 /** A task with a pull request, and another stacked on it. */
-const stacked: Scenario['steps'] = [
+export const stacked: Scenario['steps'] = [
   ...atWork,
   // What a lead left on its branch is the person's to push: what Althar does before a merge comes with sessions.
   { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 2, resolveConflicts: false, pushCommits: false } },

@@ -5,18 +5,26 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use althar_kit::background::Queue;
+use althar_kit::background::{Background, Queue, Scope};
+use althar_protocol::approval::{Approval, Asking};
 use althar_protocol::frames::{Incoming, Outgoing};
+use althar_protocol::server::Admitted;
 use althar_protocol::{Authority, Behind, Connection, Ended, Workspace, serve_frames};
 use althar_rt_api::errors::client_refused;
 use althar_rt_api::{Api, Services};
+use althar_rt_reach::approvals::attestation::Verifier;
+use althar_rt_reach::approvals::attestation::revocations::{Revocations, from_google};
+use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::phones::PhonesGiven;
 use althar_rt_reach::relay::here::{CloudAnswer, CloudRefused, RelayCloud};
 use althar_rt_reach::relay::reaches::Allowed;
+use althar_web::Web;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use futures_util::future::BoxFuture;
+
+use crate::environment::Environment;
 
 /// What serves the API to every client of the runtime's.
 pub struct Serving {
@@ -27,8 +35,11 @@ pub struct Serving {
     connected: AtomicU64,
 }
 
-/// Whether a client may still ask anything, by the devices as they stand.
-struct StillMay(ClientIdentities);
+/// Whether a client may still ask anything, by the devices as they stand, and the call a phone approved.
+struct StillMay {
+    identities: ClientIdentities,
+    approvals: ApprovalChallenges,
+}
 
 impl std::fmt::Debug for StillMay {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -41,7 +52,36 @@ impl Authority for StillMay {
         &'a self,
         identity: &'a ClientIdentity,
     ) -> BoxFuture<'a, Result<(), Box<ApiError>>> {
-        Box::pin(async move { self.0.check(identity).await.map_err(client_refused) })
+        Box::pin(async move {
+            let checked = self.identities.check(identity).await;
+            checked.map_err(client_refused)
+        })
+    }
+
+    fn admit<'a>(&'a self, asking: Asking<'a>) -> BoxFuture<'a, Admitted> {
+        Box::pin(async move {
+            let Asking {
+                identity,
+                admin_listener,
+                rules,
+                said,
+                payload,
+            } = asking;
+            let admitted = (self.approvals)
+                .admit(identity, admin_listener, rules, said, payload)
+                .await
+                .map_err(client_refused)?;
+            Ok(admitted.map(|approved| {
+                let (approvals, id) = (self.approvals.clone(), approved.challenge_id.clone());
+                let take = move || approvals.take(&id).map_err(client_refused);
+                Approval::new(
+                    approved.identity,
+                    approved.approver_id,
+                    approved.challenge_id,
+                    take,
+                )
+            }))
+        })
     }
 }
 
@@ -81,7 +121,10 @@ impl Serving {
             },
             admin_listener,
             behind: self.behind.clone(),
-            authority: Some(Arc::new(StillMay(services.identities.clone()))),
+            authority: Some(Arc::new(StillMay {
+                identities: services.identities.clone(),
+                approvals: services.approvals.clone(),
+            })),
         };
         let served = serve_frames(incoming, outgoing, connection, self.api.clone());
         async move {
@@ -150,6 +193,27 @@ impl RelayCloud for NobodySignedIn {
 
     fn changes(&self) -> Queue<()> {
         Queue::sliding(1)
+    }
+}
+
+/// What checks a phone's approval key as it is enrolled: Althar's app, a development build's only where this one is too, and
+/// Google's list of the keys it no longer vouches for read as the rest of the network is. A harness's reads no network, and
+/// its phones' chains end in its own root.
+pub fn attestations(
+    environment: &Environment,
+    web: &Web,
+    background: &Background,
+    scope: &Scope,
+) -> Verifier {
+    let clock = background.clock().clone();
+    if environment.agents.are_real() {
+        let list = Revocations::new(from_google(web.clone()), background, scope.child());
+        return Verifier::new(clock, environment.development, Some(list));
+    }
+    let verifier = Verifier::new(clock, false, None);
+    match environment.agents.attestation_root() {
+        Some(root) => verifier.pinning(root),
+        None => verifier,
     }
 }
 

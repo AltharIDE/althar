@@ -5,6 +5,7 @@ import type { HostAct } from '@althar/connectors/testing'
 import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
+import type { Enrolling } from '../process/approvals'
 import type { ByHand, Folder } from '../process/home'
 import type { Knock } from '../process/devices'
 import type { Seed } from '../process/seeds'
@@ -17,7 +18,7 @@ import type { Changed, Put, Recorded, Refusing } from './tables'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.asking`, what they were asked last, answered or not, `$last.question`, the item of the question asked last, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last. */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.asking`, what they were asked last, answered or not, `$last.question`, the item of the question asked last, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last; `$command.answer`, the id of the command of that name (`command`). */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined
@@ -39,6 +40,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly as?: Who
   /** The paired device it is made as (`pair`), over the HTTPS listener. */
   readonly by?: string
+  /** The challenge it is approved by, which `BeginApproval` gave, signed by the phone it is made as, or by another's key (`signedBy`). */
+  readonly approval?: { readonly of: Ref; readonly signedBy?: string }
   /** The command it is, by a name of the scenario's: steps of one name share its id, as a retry does. Each is its own unless said. */
   readonly command?: string
   /** The name its answer is kept under, for the steps after (`Ref`). */
@@ -81,6 +84,8 @@ export type Step =
       readonly refused?: true
       readonly keep?: string
     }
+  /** A paired phone enrolls its approval key by an enrollment made for it (approvals.ts), as an honest one unless said. */
+  | (Enrolling & { readonly enroll: string; readonly by: Ref; readonly keep?: string; readonly refused?: true })
   /** A request made of the listener by hand (devices.ts), and what it was answered. */
   | { readonly knock: Knock }
   /** Over once the runtime has cut a paired device's connection to the API. */

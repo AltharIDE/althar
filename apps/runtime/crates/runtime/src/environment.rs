@@ -30,6 +30,8 @@ pub struct Environment {
     pub phones: PhonesGiven,
     /// Whether the person's Althar account is on.
     pub accounts: bool,
+    /// Whether this Althar is one being developed, which takes a phone app that is too.
+    pub development: bool,
 }
 
 /// A variable the runtime can't start without.
@@ -58,6 +60,7 @@ impl Environment {
             connections: ConnectionsGiven::read(&variable),
             phones: phones_given(&variable),
             accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
+            development: set("ALTHAR_DEVELOPMENT").is_some_and(|on| on == "1"),
         })
     }
 

@@ -26,7 +26,7 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::{Context, Poll};
 
 use althar_wire::generated::{ApiError, ClientIdentity};
@@ -39,17 +39,27 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 
+use crate::approval::{APPROVAL_HEADER, Approval, Asking};
 use crate::frames::{Frames, FramesOut, Incoming, MAX_FRAME, Outgoing};
 use crate::lanes::{Behind, in_background, queues};
 use crate::rules::{Headers, Refusal, Workspace, api_version_refusal, refused_by};
 
-/// Whether a connection's client may still ask anything: asked before each call it makes, so one whose leave to come in
-/// was taken is refused from then on.
+/// What a call's approval came to: none where nothing it could lift refuses the call, which is refused as it was.
+pub type Admitted = Result<Option<Approval>, Box<ApiError>>;
+
+/// What says whether a connection's client may make a call, beyond the rules every call has: asked before each it makes, so one
+/// whose leave to come in was taken is refused from then on.
 pub trait Authority: Send + Sync + std::fmt::Debug {
     fn check<'a>(
         &'a self,
         identity: &'a ClientIdentity,
     ) -> Pin<Box<dyn Future<Output = Result<(), Box<ApiError>>> + Send + 'a>>;
+
+    /// The approval a call its rules refuse carries, checked: refused where it doesn't hold.
+    fn admit<'a>(
+        &'a self,
+        asking: Asking<'a>,
+    ) -> Pin<Box<dyn Future<Output = Admitted> + Send + 'a>>;
 }
 
 /// A connection's client and what it may make: who the workspace took it for, the workspace's own person and device (to
@@ -83,6 +93,8 @@ pub struct Caller {
     pub background: bool,
     /// What its connection began and it alone may follow and end, by id: a socket's sign-ins. Kept as long as it lasts.
     pub began: Arc<Mutex<HashSet<String>>>,
+    /// The phone's approval it is made by, where that is what let it through: set before its handler runs, for this call alone.
+    pub approval: OnceLock<Arc<Approval>>,
 }
 
 /// How a connection ended.
@@ -550,7 +562,10 @@ fn start<H: Router<Caller>>(
         admin_listener: connection.admin_listener,
         background,
         began: shared.began.clone(),
+        approval: OnceLock::new(),
     });
+    // Kept beside the call only where an approval is to be checked against it.
+    let approving = caller.headers.get(APPROVAL_HEADER).map(|_| payload.clone());
     let routed = match router.route(&caller, &tag, payload) {
         None => return shared.send(died(&id, &unknown())),
         Some(Routed::Refused(why)) => return shared.send(died(&id, &why)),
@@ -583,6 +598,7 @@ fn start<H: Router<Caller>>(
     let call = Call {
         id: id.clone(),
         caller,
+        approving,
         connection: connection.clone(),
         shared: shared.clone(),
     };
@@ -598,6 +614,8 @@ fn start<H: Router<Caller>>(
 struct Call {
     id: RequestId,
     caller: Arc<Caller>,
+    /// Its payload, where it carries an approval.
+    approving: Option<Value>,
     connection: Connection,
     shared: Arc<Shared>,
 }
@@ -637,8 +655,27 @@ impl Call {
             &self.connection.workspace,
             self.connection.admin_listener,
         );
+        // A phone's approval of this call alone lifts what refuses a socket (ADR-119); without one, refused as before.
+        let approval = match refused {
+            Some(Refusal::Socket | Refusal::Admin) => match self.approval().await {
+                Ok(approval) => approval,
+                Err(refusal) => return Some(fail(&refusal)),
+            },
+            _ => None,
+        };
+        let refused = refused.filter(|_| approval.is_none());
         if let Some(refusal) = refused.filter(|refusal| *refusal != Refusal::Admin) {
             return Some(fail(&refusal.error(rules.tag)));
+        }
+        if let Some(approval) = approval {
+            // A command uses its challenge up as its receipt is made, in turn with every other's.
+            if !matches!(routed, Routed::Command(_))
+                && let Err(refusal) = approval.take()
+            {
+                return Some(fail(&refusal));
+            }
+            // Set once: a call is answered once.
+            let _ = self.caller.approval.set(Arc::new(approval));
         }
         // A call only the person's own clients may make fails as its own handler would, in its lane.
         let _place = if queues(rules, self.caller.background) {
@@ -655,6 +692,24 @@ impl Call {
             (Routed::Stream(chunks), None) => self.stream(chunks, waiting?).await,
             (Routed::Refused(why), None) => Some(Ending::Die(json!(why))),
         }
+    }
+
+    /// The approval the call carries, checked; none where it carries none.
+    async fn approval(&self) -> Admitted {
+        let (Some(payload), Some(authority)) = (&self.approving, &self.connection.authority) else {
+            return Ok(None);
+        };
+        let Some(said) = self.caller.headers.get(APPROVAL_HEADER) else {
+            return Ok(None);
+        };
+        let asking = Asking {
+            identity: &self.caller.identity,
+            admin_listener: self.connection.admin_listener,
+            rules: self.caller.rules,
+            said,
+            payload,
+        };
+        authority.admit(asking).await
     }
 
     /// Sends a stream's chunks, each once the one before it is acknowledged, then how it ended.

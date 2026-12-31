@@ -42,6 +42,7 @@ pub fn code_words(code: &Code) -> Option<String> {
                 ForbiddenWhy::Unknown => return None,
             }
         }
+        Code::WorkspaceLacks { .. } => errors.general.codes.workspace_lacks,
         Code::DeviceRefused { why } => {
             let table = &workspace.device_refused;
             match why {

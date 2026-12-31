@@ -346,6 +346,10 @@ const program = Effect.gen(function* () {
             : { load: { app: process.ppid, read: steady(Number(process.env.ALTHAR_FAKE_LOAD)) } }),
           // Althar Cloud, faked by a test where it names one (e2e/fakeCloud.ts); else none is reached.
           ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
+          // The root its phones' attestations end in, in Google's place, where a harness's phone enrolls an approval key (ADR-119).
+          ...(process.env.ALTHAR_FAKE_ATTESTATION_ROOT
+            ? { approvals: { roots: { android: [Buffer.from(process.env.ALTHAR_FAKE_ATTESTATION_ROOT, 'base64')] } } }
+            : {}),
           // Nothing opens in Terminal while the tests drive the app.
           openTerminal: () => Effect.succeed(false),
           // The person's agents' settings are a home of the profile's own, never this computer's.

@@ -332,6 +332,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rcgen",
+ "reqwest",
  "ring",
  "rusqlite",
  "rustls",
