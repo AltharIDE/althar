@@ -35,7 +35,8 @@ const FURTHEST: Duration = Duration::from_millis(34);
 
 /// What a press starts begins as its first frame shows, as a browser has it: that frame can be a page's first, which takes as
 /// long as several, and what moves would otherwise be that much further on in the next, its first steps never seen. So the time
-/// it reads waits for that frame, and for the few right after it that take long too, as a page is filled; and comes back to the display's once nothing moves, or little by little where something
+/// it reads starts as that frame shows, and goes on as time does from there: a motion that waited longer would creep, and then
+/// run. It comes back to the display's once nothing moves, or little by little where something
 /// always does. What stalls on its way isn't waited for: it ends when it would have.
 #[derive(Clone, Copy)]
 struct Held {
@@ -45,8 +46,8 @@ struct Held {
     ended: Option<Instant>,
     /// Whether something was pressed since the last frame.
     pressed: bool,
-    /// How many frames after a press are waited for yet, each while the one before it was.
-    waits: u8,
+    /// Whether the last frame was the first after a press.
+    follows: bool,
     /// Whether the time was read since the last frame, so what is to move goes by it.
     read: bool,
     /// When it last waited.
@@ -56,8 +57,6 @@ struct Held {
 /// Nothing moves where no frame came for so long; and how long after a wait it is made up for, where something does.
 const RESTED: Duration = Duration::from_millis(100);
 const MADE_UP: Duration = Duration::from_secs(1);
-/// How many frames are waited for after a press, at most.
-const WAITS: u8 = 4;
 
 impl Held {
     const NONE: Held = Held {
@@ -65,22 +64,26 @@ impl Held {
         shown: None,
         ended: None,
         pressed: false,
-        waits: 0,
+        follows: false,
         read: false,
         since: None,
     };
 
     /// A frame the display shows at `at`, each of its own for `every`, is begun at `now`.
     fn frame(&mut self, at: Instant, every: Duration, now: Instant) {
-        let mut waited = false;
         if let Some(shown) = self.shown {
             let gap = at.saturating_duration_since(shown);
-            // It was asked for as the last was drawn, and came as soon as that was done with.
-            let next =
-                (self.ended).is_some_and(|ended| now.saturating_duration_since(ended) <= FURTHEST);
-            if self.waits > 0 && next && gap > every * 3 / 2 {
-                waited = true;
-                self.by += gap - every;
+            // The last was asked for this one, which came as soon as it was done with.
+            let next = (self.ended)
+                .filter(|ended| self.follows && now.saturating_duration_since(*ended) <= FURTHEST);
+            // How long after it was drawn for it showed: at the display's first beat once it was handed over.
+            let late = next.map_or(Duration::ZERO, |ended| {
+                ended.saturating_duration_since(shown)
+            });
+            let every_ns = every.as_nanos().max(1);
+            let beats = late.as_nanos().div_ceil(every_ns);
+            if beats > 0 {
+                self.by += every * u32::try_from(beats).unwrap_or(0);
                 self.since = Some(at);
             } else if gap > RESTED && !self.read {
                 self.by = Duration::ZERO;
@@ -92,11 +95,7 @@ impl Held {
         }
         self.shown = Some(at);
         self.ended = None;
-        self.waits = match (std::mem::take(&mut self.pressed), waited) {
-            (true, _) => WAITS,
-            (false, true) => self.waits - 1,
-            (false, false) => 0,
-        };
+        self.follows = std::mem::take(&mut self.pressed);
         self.read = false;
     }
 
@@ -863,15 +862,13 @@ mod test {
             last = drawn;
         }
         assert_eq!(last, 1672 + 599 * 8);
-        // Several in a row, as a page is filled, are each the next of what moves; but not without end.
+        // Those after it that take long too go on as time does: 48 ms seen are 48 ms of the motion.
         pressed();
-        let mut at = last + 8;
+        let at = last + 8;
+        // Seen 32 ms late, at the display's first beat once it is done with.
         let first = draw(at, 40);
-        for frame in 1..=4 {
-            at += 48;
-            assert_eq!(draw(at, 40), first + frame * 8);
-        }
-        assert_eq!(draw(at + 48, 2), first + 4 * 8 + 48);
+        assert_eq!(draw(at + 48, 40), first + 48 - 32);
+        assert_eq!(draw(at + 96, 40), first + 96 - 32);
         executor.advance_clock(ms(400));
         last = at + 800;
         assert_eq!(draw(last, 2), last);

@@ -1093,10 +1093,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     doesn't move; what moves or grows with one in it is still drawn anew.
 253. **What a press starts begins as its first frame shows** (`gpui`). A page's first frame takes as long as several, and what moved
     in it was that much further on in the next: a page came in with its first steps never seen. After a press or a key, the time
-    that what moves reads (`BackgroundExecutor::now`) waits for the next frame where it takes longer than the display shows one,
-    and for up to four in a row, as a browser starts an animation once it can show it. It is the display's again once nothing
-    moves, or is made up for by a twentieth where something always does. What stalls on its way isn't waited for, and neither a
-    scroll nor a timer goes by it.
+    that what moves reads (`BackgroundExecutor::now`) starts as the next frame shows, late as that may be, and goes on as time
+    does from there, as a browser starts an animation once it can show it. It is the display's again once nothing moves, or is
+    made up for by a twentieth where something always does. What stalls on its way isn't waited for, and neither a scroll nor a
+    timer goes by it.
 
 ### What the patches don't do yet
 
