@@ -274,6 +274,7 @@ impl Runtime {
                 release: worker_release(),
                 connects: None,
             },
+            git.clone(),
             scope,
         );
         reading.minding.workers_are(Arc::new(workers.clone()));

@@ -129,6 +129,8 @@ struct Task {
     receiving: Option<Receiving>,
     /// What came of it lands, before its end is recorded.
     landing: Option<(BoxFuture<'static, bool>, wire::AgentRunExit)>,
+    /// What the workspace has of it ended with it.
+    is_finished: bool,
 }
 
 /// Whether the run a stream reconciles is its project's to give the worker still.
@@ -167,9 +169,19 @@ pub(crate) async fn serve(
         is_asked: false,
         receiving: None,
         landing: None,
+        is_finished: false,
     };
     let ended = task.run(frames).await;
-    task.finish(ended).await;
+    task.finish(ended);
+}
+
+/// Let go of as its connection was cut, before it was over: what the workspace has of it ends all the same.
+impl Drop for Task {
+    fn drop(&mut self) {
+        if !self.is_finished {
+            self.finish(Ok(()));
+        }
+    }
 }
 
 impl Task {
@@ -220,7 +232,8 @@ impl Task {
     }
 
     /// Ends the stream, and what of a run it reconciles hadn't all come: it stays on the worker.
-    async fn finish(&mut self, ended: Result<(), Failure>) {
+    fn finish(&mut self, ended: Result<(), Failure>) {
+        self.is_finished = true;
         match (&self.of, ended) {
             (Some((id, _)), Ok(())) => self.pool.end(*id, LOST),
             (Some((id, _)), Err(failure)) => self.pool.fail(*id, &failure),
