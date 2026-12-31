@@ -23,7 +23,7 @@ use crate::{
     Services, accounts, automations, changes, connections, devices, folders, goals, home, keeps,
     launches, live_lane, marks, models, places, plans, presets, previews, projects, repositories,
     rules as project_rules, runs, search, sending, sessions, settings, skills, starting, stuck,
-    task_folders, tasks, terminals, threads, tools, workspace,
+    task_folders, tasks, teams, terminals, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -211,6 +211,10 @@ served! {
     command MarkTaskDone => tasks::mark_task_done;
     command ReopenTask => tasks::reopen_task;
     command ShelveTask => tasks::shelve_task;
+    command ShapeTask => teams::shape_task;
+    command ChangeTeam => teams::change_team;
+    command SkipReview => teams::skip_review;
+    command DeclineReview => teams::decline_review;
     command MoveTask gives(
         "kind", "why", "ask", "seen", "repository", "holdup", "files", "branch", "base", "head"
     ) => tasks::move_task;

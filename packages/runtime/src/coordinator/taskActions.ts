@@ -1390,7 +1390,7 @@ export class TaskActions extends Context.Service<
         Effect.gen(function* () {
           const { was } = yield* plainly(runs.reshape({ taskId: task.id, end, chosen, actorId: actorId }), task.slug)
           const said: Array<string> = was === end ? [] : [endingWords(end)]
-          const open = (yield* changes.ofTask(task.id).pipe(Effect.orElseSucceed(() => []))).filter((one) => one.state === 'open')
+          const open = (yield* changes.readableOf(task.id)).filter((one) => one.state === 'open')
           for (const one of open) {
             const name = `${one.words.short} ${one.words.prefix}${one.number}`
             if (end === 'ready' && one.draft) {
@@ -1433,7 +1433,7 @@ export class TaskActions extends Context.Service<
        */
       const takesPersonsWord = (task: Task, preset: Preset, end: TaskEnding | null) =>
         Effect.gen(function* () {
-          const open = (yield* changes.ofTask(task.id).pipe(Effect.orElseSucceed(() => []))).filter((one) => one.state === 'open')
+          const open = (yield* changes.readableOf(task.id)).filter((one) => one.state === 'open')
           if (end === 'ready' && open.some((one) => one.draft)) return true
           const { plan } = yield* teamOf(task)
           return preset.parts.checked !== 'before' && reviewOffTakesWord(plan, preset.parts.checked === 'none')
@@ -1559,8 +1559,7 @@ export class TaskActions extends Context.Service<
             (count, folder) => count + folder.commits.length,
             0,
           )
-          const open =
-            commits === 0 && (yield* changes.ofTask(task.id).pipe(Effect.orElseSucceed(() => []))).some((one) => one.state === 'open')
+          const open = commits === 0 && (yield* changes.readableOf(task.id)).some((one) => one.state === 'open')
           if (!shipsToOpen({ end, open, commits }))
             return shipsToOpen({ end, open, commits: 1 }) ? ' Commit its work before Ship can open a pull request.' : ''
           const host = yield* changes.hostFor(task.projectId)

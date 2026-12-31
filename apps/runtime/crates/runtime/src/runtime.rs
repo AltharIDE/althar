@@ -617,6 +617,8 @@ impl Runtime {
             runs: runs.clone(),
             checkouts: checkouts.clone(),
             changes: changes.clone(),
+            picks: picks.clone(),
+            says: change_said,
             answering: Arc::default(),
         };
         let settings = Settings::new(settings::Parts {

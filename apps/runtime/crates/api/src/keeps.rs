@@ -11,8 +11,9 @@ use althar_wire::generated::{
     KeepRunnablePayload, KeepRunnableSuccess, OrderRunnablesPayload, SeeCanvasPayload,
     SetArtifactsHomePayload, ShowEarlierPayload, UndoClearViewPayload,
 };
-use althar_wire::server::Answered;
+use althar_wire::server::{Answered, Failure};
 
+use crate::Services;
 use crate::commanded::{Commanded, act};
 use crate::errors::change_failed;
 use crate::sessions::session_failed;
@@ -117,10 +118,15 @@ pub async fn answer_task_ask(asked: Commanded<AnswerTaskAskPayload>) -> Answered
     let (services, tag) = (&asked.services, asked.caller.rules.tag);
     let moves = &services.moves;
     let answering = moves.answer(asked.cause(), &asked.payload.item_id, asked.payload.yes);
-    Box::pin(answering).await.map_err(|error| match error {
+    Box::pin(answering).await.map_err(not_moved(services, tag))
+}
+
+/// Why something wasn't done to a task, as the call that asked it says it.
+pub(crate) fn not_moved(services: &Services, tag: &'static str) -> impl Fn(NotMoved) -> Failure {
+    move |error| match error {
         NotMoved::Failed(error) => change_failed(tag)(error),
         NotMoved::Session(error) => session_failed(services, tag)(error),
-    })
+    }
 }
 
 /// `UndoClearView`.

@@ -202,6 +202,10 @@ impl Snapshot {
         self.state() == ChangeState::Open
     }
 
+    pub fn is_merged(&self) -> bool {
+        self.state() == ChangeState::Merged
+    }
+
     pub fn draft(&self) -> bool {
         self.is("draft")
     }
