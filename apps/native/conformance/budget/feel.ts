@@ -401,13 +401,18 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await flicked('a long thread', width / 2, height / 2, '', -1)
     await open({ project })
     await rest()
-    // Over Needs you, which holds more than shows. So does Up next, but so narrow, a row there is less high as it is pointed
-    // at, in either app: out from under a pointer at its foot, it is pointed at in every other frame, for ever.
+    // Over Up next, long enough for a flick never to come to its end, beside its rows: so narrow, one is less high as it is
+    // pointed at, in either app, and out from under a pointer at its foot it is pointed at in every other frame, for ever.
     const edge = await found(/^Width of the conversation$/)
-    const lane = edge.x + (width - edge.x) * 0.68
-    await flicked('a full board', lane, height / 2)
+    await flicked('a full board', edge.x + (width - edge.x) * 0.38, height / 2)
+    // On its own, a row is as high whether it is pointed at or not, and those that go by under the pointer are lit.
+    await hand.go(`#/projects/${project}?room=board`)
+    await rest()
+    await flicked('a board alone', width * 0.15, height * 0.6)
     // As a hand's pointer does that isn't quite still.
-    await flicked('a full board, the pointer moving', lane, height / 2, ' wandering')
+    await flicked('a board alone, the pointer moving', width * 0.15, height * 0.6, ' wandering')
+    await open({ project })
+    await rest()
     // A dozen times and more: each is few frames, and one slow one among them would be the figure.
     await moved('the finder opening and shutting', Array.from({ length: 4 }, () => ['key ctrl+k', 'key Escape']).flat())
   }
