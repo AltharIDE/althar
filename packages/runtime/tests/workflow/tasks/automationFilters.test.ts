@@ -35,7 +35,7 @@ const onGitHub = (set: (github: ReturnType<typeof makeFakeService>) => void) => 
   })
   /** What a look sights, by its title; or why it couldn't look. */
   const looking = (projectId: ProjectId) => (schedule: EventSchedule) =>
-    Effect.map(sight(projectId, schedule, { since: '2020-01-01T00:00:00Z', last: null, listed: 20 }), (found) =>
+    Effect.map(sight(projectId, schedule, { automationId: 'none', since: '2020-01-01T00:00:00Z', last: null, listed: 20 }), (found) =>
       'sightings' in found ? found.sightings.map((one) => one.title).toSorted() : found.failed,
     )
   return { github, project, looking, layer: runtime(':memory:', {}, { connectors: fakeConnectors({ github }) }) }
@@ -112,7 +112,7 @@ describe('what narrows an automation’s event', () => {
           sight(
             projectId,
             { every: 'checksFailed', only: [filter('check', 'is', 'e2e')] },
-            { since: '2020-01-01T00:00:00Z', last: null, listed: 50, first },
+            { automationId: 'none', since: '2020-01-01T00:00:00Z', last: null, listed: 50, first },
           ),
           (found) => ('sightings' in found ? found.sightings.length : 0),
         )

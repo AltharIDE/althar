@@ -117,9 +117,9 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         })
 }
 
-/// What starts work by itself, but for a run now, which comes with their runs.
+/// What starts work by itself.
 fn automations<A>(planning: &Planning) -> Handlers<A> {
-    let [proposes, changes, pauses, resumes] = std::array::from_fn(|_| planning.clone());
+    let [proposes, changes, pauses, resumes, runs] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("propose_automation", move |call| {
             automations::propose(proposes.clone(), call)
@@ -132,6 +132,9 @@ fn automations<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("resume_automation", move |call| {
             automations::resume(resumes.clone(), call)
+        })
+        .with("run_automation_now", move |call| {
+            automations::run(runs.clone(), call)
         })
 }
 

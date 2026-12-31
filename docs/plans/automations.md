@@ -368,7 +368,14 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   of it or a pattern too, read of each open issue then, as trackers search
   labels only by name. Not narrowed yet: a pull request by its labels, which
   no listing says; the default branch's new commits; a review at a time.
-- **Not its own echo.** Runs act with the person's own token, so "ignore our
+- **Built: never its own echo.** An automation never runs on what its own runs
+  did: a pull request one of them opened merging or closing, the default
+  branch moving as one merges, an issue one filed through Althar with the
+  labels and the assignee it filed it with (`ownOf`). It has seen what it runs
+  on from the moment its task is made, so nothing runs it twice across a
+  restart. What an agent does by itself on the host, past Althar's own tools,
+  can't be told from the person's; another automation's work still runs it.
+- **Not its own echo, the rest.** Runs act with the person's own token, so "ignore our
   bot" can't work. Althar keeps what it did outward, in three places today:
   receipts for opening, marking ready, merging, closing and replying, and
   for moving issues (`mutation_receipts`); the commits it pushed

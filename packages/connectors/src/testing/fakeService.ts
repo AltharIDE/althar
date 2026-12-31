@@ -238,6 +238,8 @@ export interface FakeControls {
     parent: ReadonlyArray<string> | null,
     more?: { readonly addresses?: ReadonlyArray<string>; readonly source?: ReadonlyArray<string> },
   ): void
+  /** Its clock is at this time from now on, a second further at each thing that happens. */
+  clockAt(iso: string): void
   addIssue(issue: {
     readonly ref: string
     readonly key?: string
@@ -1490,6 +1492,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
               ...(more.source === undefined ? {} : { source: { path: [...more.source] } }),
             }
       repositories.set(key, { ...found, parent: said })
+    },
+    clockAt: (iso) => {
+      tick = Math.floor((Date.parse(iso) - START) / 1000)
     },
     addIssue: (input) => {
       const added = now()

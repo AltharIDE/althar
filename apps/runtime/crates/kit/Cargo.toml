@@ -11,6 +11,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+fancy-regex.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 icu_collator.workspace = true
 jiff.workspace = true

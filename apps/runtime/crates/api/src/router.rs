@@ -275,6 +275,7 @@ served! {
     command MakeAutomation gives("automationId") => automations::make_automation;
     command ChangeAutomation => automations::change_automation;
     command TurnOnAutomation => automations::turn_on_automation;
+    command RunAutomationNow => automations::run_automation_now;
     command PauseAutomation => automations::pause_automation;
     command DeleteAutomation => automations::delete_automation;
     command UndoAutomationChange => automations::undo_automation_change;

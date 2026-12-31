@@ -19,7 +19,9 @@ import { labelled, ofChange, passes, passing as passingOf, PatternTooSlow, reads
  * pull request retitled so its filters hold is one it comes to be so of. Nothing here starts anything.
  *
  * What Althar's own tasks opened is theirs to watch: a pull request one of them opened is no one else's to run on
- * while it is open. One it opened that merges or closes is, as anyone's is.
+ * while it is open. One it opened that merges or closes is, as anyone's is, but for one the automation's own runs
+ * opened: it never runs on what it did, its pull requests merging or closing, the default branch moving as one of them
+ * merges, or an issue its agent filed, or it would start itself again without end.
  */
 
 /** Pages of an open listing a look reads at most; a listing of merged or closed ones reads its newest page alone. */
@@ -30,6 +32,9 @@ const READ_CHECKS = 20
 
 /** Pull requests updated since the last look whose comments a look reads, the newest first. */
 const READ_COMMENTS = 10
+
+/** The newest pull requests of an automation's own whose merge may be what moved the default branch. */
+const OWN_MERGES = 5
 
 /** Issues a look reads. */
 const ISSUES = 50
@@ -57,6 +62,8 @@ export interface Sighting {
   readonly said: string
   /** It happened to a pull request, which a review can take. */
   readonly pullRequest: boolean
+  /** The automation's own run did it: seen, and never run on. */
+  readonly own?: boolean
 }
 
 /**
@@ -77,11 +84,51 @@ export type Sighted =
  * `first`, where what it sights is only kept as so already: what it can't read to be sure of is taken as so too.
  */
 export interface LookAt {
+  readonly automationId: string
   readonly since: string
   readonly last: string | null
   readonly listed: number
   readonly first?: boolean
+  /** The keys it has seen: what it wouldn't run on costs no call to learn more of. */
+  readonly seen?: ReadonlySet<string>
 }
+
+/** What an automation's own runs did where its looks read. */
+interface Own {
+  /** The pull requests they opened, the newest first. */
+  readonly changes: ReadonlyArray<{ readonly url: string; readonly number: number | null }>
+  /** The issues they filed, by the key a look gives one, with the labels and the assignees they filed each with. */
+  readonly issues: ReadonlyMap<string, { readonly labels: ReadonlyArray<string>; readonly assigned: boolean }>
+}
+
+const Numbered = Schema.fromJsonString(Schema.Struct({ number: Schema.Number }))
+const Strings = Schema.fromJsonString(Schema.Array(Schema.String))
+const FiledWith = Schema.fromJsonString(
+  Schema.Struct({ assignee: Schema.optional(Schema.NullOr(Schema.Struct({ add: Schema.Array(Schema.Unknown) }))) }),
+)
+
+const ownOf = (automationId: string): Effect.Effect<Own, unknown, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const links = yield* sql<{ url: string; snapshot: string }>`
+      SELECT url, snapshot FROM external_links
+      WHERE kind = 'change' AND task_id IN (SELECT task_id FROM automation_occurrences WHERE automation_id = ${automationId})
+      ORDER BY created_at DESC, rowid DESC`
+    const changes = links.map((one) => ({
+      url: one.url.toLowerCase(),
+      number: Option.getOrNull(Schema.decodeUnknownOption(Numbered)(one.snapshot))?.number ?? null,
+    }))
+    const filed = yield* sql<{ product: string; ref: string; labels: string; fields: string }>`
+      SELECT product, issue_ref AS ref, labels, fields FROM issue_drafts
+      WHERE state = 'filed' AND thread_id IN (
+        SELECT t.id FROM threads t JOIN automation_occurrences o ON o.task_id = t.task_id WHERE o.automation_id = ${automationId})`
+    const issues = filed.map((one) => {
+      const labels = Option.getOrElse(Schema.decodeUnknownOption(Strings)(one.labels), () => [])
+      const fields = Option.getOrUndefined(Schema.decodeUnknownOption(FiledWith)(one.fields))
+      return [`${one.product}:${one.ref}`, { labels, assigned: (fields?.assignee?.add.length ?? 0) > 0 }] as const
+    })
+    return { changes, issues: new Map(issues) }
+  })
 
 type Found = { readonly sightings: ReadonlyArray<Omit<Sighting, 'named'> & { readonly number?: number }>; readonly whole: boolean }
 
@@ -114,6 +161,7 @@ const pullRequestsOf = (
   repository: Repository,
   me: string,
   ours: ReadonlySet<string>,
+  own: Own,
   schedule: EventSchedule,
   at: LookAt,
 ): Effect.Effect<Found, ConnectorFailed | PatternTooSlow> =>
@@ -139,8 +187,9 @@ const pullRequestsOf = (
       said,
       pullRequest: true,
     })
-    // An open one Althar's own task opened is that task's to watch.
-    const others = ended ? list.changes : list.changes.filter((one) => !ours.has(one.url.toLowerCase()))
+    // An open one Althar's own task opened is that task's to watch; one that ended is no news to the automation that opened it.
+    const left = ended ? new Set(own.changes.map((one) => one.url)) : ours
+    const others = list.changes.filter((one) => !left.has(one.url.toLowerCase()))
     const theirs = yield* passingOf(schedule, others, ofChange)
     const quoted = (one: ListedChange) => `${prefix}${one.number} (titled “${one.title}”)`
     switch (every) {
@@ -256,11 +305,26 @@ const pullRequestsOf = (
     }
   })
 
+/** Whether a commit is there as one of the automation's own pull requests merged: as its host says now, before Althar heard it did. */
+const landedAs = (host: CodeHost, repository: Repository, own: Own, sha: string) =>
+  Effect.gen(function* () {
+    const here = `${repository.webUrl.toLowerCase()}/`
+    const newest = own.changes.filter((one) => one.url.startsWith(here)).slice(0, OWN_MERGES)
+    for (const { number } of newest) {
+      if (number === null) continue
+      const change = yield* host.change(repository, number)
+      if (change.state === 'merged' && (change.mergeCommit === sha || change.headSha === sha)) return true
+    }
+    return false
+  })
+
 /** What happened to a repository's default branch: its head, where it moved or its checks failed there. */
 const branchOf = (
   place: { readonly connectionId: string; readonly host: CodeHost; readonly path: ReadonlyArray<string> },
   repository: Repository,
+  own: Own,
   schedule: EventSchedule,
+  at: LookAt,
 ): Effect.Effect<Found, ConnectorFailed | PatternTooSlow> =>
   Effect.gen(function* () {
     const branch = repository.defaultBranch
@@ -275,8 +339,11 @@ const branchOf = (
       said,
       pullRequest: false,
     })
-    if (schedule.every === 'branchPushed')
-      return { sightings: [sighting(`${where} got new commits: its head is ${short(sha)}.`)], whole: true }
+    if (schedule.every === 'branchPushed') {
+      const pushed = sighting(`${where} got new commits: its head is ${short(sha)}.`)
+      if (at.first === true || at.seen?.has(pushed.key) === true) return { sightings: [pushed], whole: true }
+      return { sightings: [{ ...pushed, own: yield* landedAs(place.host, repository, own, sha) }], whole: true }
+    }
     const failed = (yield* place.host.checks(repository, sha)).filter((check) => check.state === 'failed')
     const passed = failed.length > 0 && (yield* passes(schedule, { check: failed.map((check) => check.name) }))
     return {
@@ -296,6 +363,7 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
     const links = yield* sql<{ url: string }>`
       SELECT lower(url) AS url FROM external_links WHERE project_id = ${projectId} AND kind = 'change'`
     const ours = new Set(links.map((link) => link.url))
+    const own = yield* ownOf(at.automationId)
     const found: Array<Found['sightings'][number]> = []
     const failed: Array<string> = []
     let passing = true
@@ -313,8 +381,8 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
         const me = (yield* connections.adapters(place.connectionId)).info.account.login.toLowerCase()
         const repository = yield* place.host.repository(place.path)
         return subjectOf(schedule.every) === 'branch'
-          ? yield* branchOf(place, repository, schedule)
-          : yield* pullRequestsOf(place, repository, me, ours, schedule, at)
+          ? yield* branchOf(place, repository, own, schedule, at)
+          : yield* pullRequestsOf(place, repository, me, ours, own, schedule, at)
       }).pipe(
         Effect.catch((error) => {
           if (!(error instanceof ConnectorFailed) || (error.reason !== 'unreachable' && error.reason !== 'rate_limited')) passing = false
@@ -379,8 +447,16 @@ const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =
         ? yield* Effect.filter(found.issues, (issue) => labelled(schedule, issue.labels))
         : found.issues
     const theirs = yield* passingOf(schedule, wanted, (issue) => ({ title: [issue.title], label: issue.labels }))
+    // One its own agent filed is no news as it opens, or for a label or someone it was filed with.
+    const own = (yield* ownOf(at.automationId)).issues
+    const echoes = (issue: (typeof theirs)[number]) => {
+      const filed = own.get(`${issue.product}:${issue.ref}`)
+      if (filed === undefined || schedule.every === 'issueOpened') return Effect.succeed(filed !== undefined)
+      return schedule.every === 'issueLabeled' ? labelled(schedule, filed.labels) : Effect.succeed(filed.assigned)
+    }
+    const news = yield* Effect.filter(theirs, (issue) => Effect.map(echoes(issue), (one) => !one))
     return {
-      sightings: theirs
+      sightings: news
         // Opened since it was turned on, where the tracker says when it was made; else one it hadn't seen.
         .filter((issue) => schedule.every !== 'issueOpened' || issue.createdAt === undefined || timeOf(issue.createdAt) > timeOf(at.since))
         .map((issue) => ({

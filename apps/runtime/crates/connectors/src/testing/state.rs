@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::options::{CheckRerun, FakeServiceOptions};
 use super::releases::Releases;
 use super::repositories::Repositories;
+use crate::dates::date_parse;
 use crate::errors::{ConnectorFailed, Reason};
 use crate::json::Num;
 use crate::model::{
@@ -235,6 +236,11 @@ impl State {
             created: Vec::new(),
             issue_changes: Vec::new(),
         }
+    }
+
+    pub fn clock_at(&mut self, iso: &str) {
+        let at = date_parse(iso).unwrap_or(START);
+        self.tick = (at - START).div_euclid(1_000);
     }
 
     /// The time now, a second on from the last it was asked.
