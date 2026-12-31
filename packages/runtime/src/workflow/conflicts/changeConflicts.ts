@@ -51,7 +51,7 @@ import {
 import { envelope } from '../../store/records/envelope'
 import { contained } from '../../store/instance/failures'
 import type { FollowUps } from '../../store/records/followUps'
-import { commitOf, gitOutcome } from '../../kit/git/git'
+import { commitOf, gitOutcome, namesOf } from '../../kit/git/git'
 import type { Bases, HowLooked } from './bases'
 import type { UnsentConflicts } from './unsentConflicts'
 import type { InstanceInfo } from '../../store/instance/instance'
@@ -1116,7 +1116,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           return yield* Effect.as(couldnt(couldntRead(read.failure)), false)
         }
         const from = read.success
-        const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, from)
         let merged = yield* merging()
         // Its host says it conflicts, and it doesn't with what was fetched before the host answered: that branch may have moved in
         // between, so it is fetched once more, but where the two are known to differ on this head already.
@@ -1176,10 +1176,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
               target,
               from,
               pushed: now.headSha ?? sent?.head ?? null,
-              files: merged.stdout
-                .split('\n')
-                .slice(1)
-                .filter((line) => line !== ''),
+              files: namesOf(merged.stdout).slice(1),
             },
           ],
           failing,
