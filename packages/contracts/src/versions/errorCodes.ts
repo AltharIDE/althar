@@ -651,6 +651,7 @@ export const ErrorCode = OpenUnion(
         [
           'not_read',
           'not_in_repository',
+          'changed',
           'not_had',
           'unchanged',
           'no_agent',

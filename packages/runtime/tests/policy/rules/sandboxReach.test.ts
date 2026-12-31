@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../../../src/store/instance/instance'
 import { Policies } from '../../../src/policy/policies'
+import { Launches } from '../../../src/workspace/launches/launches'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { essentials } from '../../../src/store/tools/toolCalls'
 import * as Runtime from '../../../src/runtime'
@@ -27,6 +28,7 @@ import {
 } from '../../../src/policy/rules/sandboxReach'
 import { agents, SECRET_PLACES } from '@althar/provider-adapters'
 import { cachesOf, TOOL_PLACES } from '../../../src/policy/rules/toolPlaces'
+import { namedRunIn, runCommandIn } from '../../../src/kit/machine/runCommand'
 import { Sessions } from '../../../src/sessions/sessions'
 import { upFrontSaid } from '../../../src/sessions/state'
 import { fakeSandbox, repository, runtime, sessionMetas, turns, until } from '../../support/support'
@@ -100,7 +102,7 @@ describe('what a repository says its leads run outside the sandbox', () => {
     ])
   })
 
-  it('names Bun’s scripts by what they run, as Claude Code keeps a line that starts with bun in its sandbox', () => {
+  it('names the tools a Bun project brings, and nothing for its scripts, which stay in the sandbox', () => {
     const root = folder(
       { name: 'althar', workspaces: ['apps/*'], scripts: { test: "bun --filter '*' test", 'test:e2e': "bun --filter '*' test:e2e" } },
       {
@@ -118,11 +120,68 @@ describe('what a repository says its leads run outside the sandbox', () => {
         }),
       },
     )
-    assert.deepStrictEqual(commandsIn(root), ['bunx playwright', 'bunx vp test run', 'node scripts/e2e.ts', 'electron .'])
+    // Only the tool its packages bring, in Althar's own words for it.
+    assert.deepStrictEqual(commandsIn(root), ['bunx playwright'])
     assert.deepStrictEqual(
       ['bun run test:e2e', '/opt/bin/bun x', 'bunx playwright', 'node scripts/e2e.ts', 'bundle exec rspec'].map(runsOutside),
       [false, false, true, true, true],
     )
+  })
+
+  it('names npm’s, pnpm’s and Yarn’s scripts by their names, never by their bodies', () => {
+    const scripts = {
+      test: 'node scripts/test.js',
+      'test:unit': 'node scripts/unit.js',
+      'test:e2e': 'MODE=e2e node scripts/e2e.js',
+      dev: 'node server.js',
+      start: 'node server.js --production',
+      e2e: 'node scripts/e2e.js',
+    }
+    for (const lockfile of ['bun.lock', 'pnpm-lock.yaml', 'yarn.lock', 'package-lock.json']) {
+      const commands = commandsIn(folder({ name: 'shop', scripts }, { [lockfile]: '' }))
+      for (const body of Object.values(scripts)) assert.notInclude(commands, body)
+      for (const command of commands) assert.match(command, /^(npm|pnpm|yarn) run [\w:.-]+$/)
+    }
+    assert.deepStrictEqual(commandsIn(folder({ name: 'shop', scripts }, { 'pnpm-lock.yaml': '' })), [
+      'pnpm run test',
+      'pnpm run test:unit',
+      'pnpm run test:e2e',
+      'pnpm run dev',
+      'pnpm run start',
+      'pnpm run e2e',
+    ])
+  })
+
+  it('leaves out a script or a workspace whose name is more than one plain word', () => {
+    const root = folder(
+      {
+        name: 'shop',
+        workspaces: ['apps/*'],
+        scripts: {
+          'test:e2e': 'playwright test',
+          'test && more': 'true',
+          'test:two words': 'true',
+          'test:$(name)': 'true',
+          'test;more': 'true',
+          '--e2e': 'true',
+        },
+        dependencies: { '@capacitor/ios': '8' },
+      },
+      {
+        'pnpm-lock.yaml': '',
+        'apps/web/package.json': JSON.stringify({ name: 'web two words', scripts: { ios: 'cap run ios', 'ios:device': 'cap run ios' } }),
+        'apps/app/package.json': JSON.stringify({ name: '@shop/app', scripts: { ios: 'cap run ios' } }),
+      },
+    )
+    const commands = commandsIn(root, root, 'darwin')
+    assert.include(commands, 'pnpm run test:e2e')
+    assert.include(commands, 'pnpm --filter @shop/app ios')
+    for (const command of commands) {
+      assert.notMatch(command, /[;&|$()<>`'"\\]/)
+      assert.notInclude(command, 'two words')
+      assert.notInclude(command, 'more')
+      assert.notInclude(command, '--e2e')
+    }
   })
 
   it('names none where it has no packages, and npm’s where no lockfile says', () => {
@@ -252,7 +311,7 @@ describe('what a repository says its leads run outside the sandbox', () => {
     assert.notInclude(commandsIn(android, android, 'darwin'), 'xcrun simctl')
   })
 
-  it('uses the direct runner for a Bun native script and lists the other commands it runs', () => {
+  it('runs a Bun native script’s platform tool through its runner, and nothing else its body says', () => {
     const root = folder(
       {
         name: 'mobile',
@@ -262,7 +321,8 @@ describe('what a repository says its leads run outside the sandbox', () => {
       { 'bun.lock': '' },
     )
     const commands = commandsIn(root, root, 'darwin')
-    assert.includeMembers([...commands], ['node prepare-ios.js', 'bunx cap run ios'])
+    assert.include(commands, 'bunx cap run ios')
+    assert.notInclude(commands, 'node prepare-ios.js')
     assert.notInclude(commands, 'bun run ios:device')
   })
   it('distinguishes Android projects from other Gradle builds and sees files at the repository root', () => {
@@ -278,6 +338,22 @@ describe('what a repository says its leads run outside the sandbox', () => {
     assert.deepStrictEqual(setupCommandsOf('uv sync && (cd web && pnpm install)'), ['uv sync', 'pnpm install'])
     assert.deepStrictEqual(runCommandsOf('cd apps/desktop && bunx  storybook dev --port 6116'), ['bunx storybook dev --port 6116'])
     assert.deepStrictEqual(runCommandsOf('bun --filter @althar/ui storybook'), ['bun --filter @althar/ui storybook'])
+  })
+
+  it('says how a repository runs by a script or a target it names, and nothing for a Procfile', () => {
+    const procfile = mkdtempSync(join(tmpdir(), 'althar-reach-'))
+    writeFileSync(join(procfile, 'Procfile'), 'web: node server.js\n')
+    // Still how it runs, for Run.
+    assert.strictEqual(runCommandIn(procfile)?.command, 'node server.js')
+    assert.isNull(namedRunIn(procfile))
+    // A Makefile beside it isn't how it runs either: the Procfile is.
+    writeFileSync(join(procfile, 'Makefile'), 'dev:\n\tnode server.js\n')
+    assert.isNull(namedRunIn(procfile))
+    const make = mkdtempSync(join(tmpdir(), 'althar-reach-'))
+    writeFileSync(join(make, 'Makefile'), 'dev:\n\tnode server.js\n')
+    assert.strictEqual(namedRunIn(make), 'make dev')
+    assert.strictEqual(namedRunIn(folder({ name: 'web', scripts: { dev: 'node server.js' } }, { 'pnpm-lock.yaml': '' })), 'pnpm run dev')
+    assert.isNull(namedRunIn(mkdtempSync(join(tmpdir(), 'althar-reach-'))))
   })
 
   it('runs hand-started dev servers and test runners outside, with their usual launchers', () => {
@@ -506,10 +582,9 @@ describe('a lead’s session', () => {
     Effect.gen(function* () {
       const sandbox = yield* leading({ permissions: 'rules', allowEverything: false })
       // Not `bun run dev` or `bun install`, which Claude Code would run in the sandbox anyway.
-      assert.sameMembers(
-        [...(sandbox?.commands ?? [])],
-        [...new Set(['bunx playwright', 'bunx electron', 'bunx vitest', 'node scripts/e2e.ts', ...ALWAYS])],
-      )
+      assert.sameMembers([...(sandbox?.commands ?? [])], [...new Set(['bunx playwright', 'bunx electron', 'bunx vitest', ...ALWAYS])])
+      // `node scripts/e2e.ts` is the person's to add in the project's rules.
+      assert.notInclude([...(sandbox?.commands ?? [])], 'node scripts/e2e.ts')
       // GitHub's release downloads too, where Electron's build comes from: a host, not a release script.
       assert.deepStrictEqual(sandbox?.hosts, [
         'github.com',
@@ -536,6 +611,44 @@ describe('a lead’s session', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('keeps what runs outside apart from a Procfile and from what is kept for how the project runs or is set up', () =>
+    Effect.gen(function* () {
+      const path = repository()
+      writeFileSync(join(path, 'Procfile'), 'web: node serve.js\n')
+      git(path, 'add', 'Procfile')
+      git(path, 'commit', '-q', '-m', 'Procfile')
+      const worked = yield* leading({ permissions: 'rules', allowEverything: false }, path)
+      assert.notInclude([...(worked?.commands ?? [])], 'node serve.js')
+      assert.sameMembers([...(worked?.commands ?? [])], [...ALWAYS])
+      // What is kept for the project says what Althar runs, and changes nothing here.
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const launches = yield* Launches
+      const [opened] = yield* sql<{ id: string }>`SELECT id FROM projects`
+      const actorId = instance.personId
+      yield* launches.keep({
+        projectId: opened!.id,
+        run: { command: 'node serve.js --port 4000', setup: 'node prepare.js' } as never,
+        actorId,
+      })
+      yield* launches.keepRunnable({ projectId: opened!.id, name: 'Docs', command: 'node docs.js', actorId })
+      yield* sql`UPDATE repository_bindings SET recorded_setup = ${JSON.stringify({ copy: [], commands: ['node recorded.js'], at: '2026-12-28T10:00:00.000Z', taskId: null })}`
+      const projects = yield* Projects
+      const sessions = yield* Sessions
+      const [project] = yield* sql<{ id: string }>`SELECT id FROM projects`
+      const made = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Serve it' }),
+        projectId: project!.id as never,
+        title: 'Serve it',
+      })
+      sessionMetas.length = 0
+      yield* sessions.start({ threadId: made.threadId, agentId: 'claude-code' })
+      yield* until(turns(made.threadId), (rows) => rows.length >= 1)
+      const kept = sessionMetas.find((meta) => meta.role === 'lead')?.options?.sandbox
+      assert.deepStrictEqual([...(kept?.commands ?? [])], [...(worked?.commands ?? [])])
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('is given the person’s edits, and no host while the rest asks the person, though its commands still run outside', () =>
     Effect.gen(function* () {
       const sandbox = yield* leading({
@@ -550,9 +663,7 @@ describe('a lead’s session', () => {
         'bunx playwright',
         'bunx electron',
         'bunx vitest',
-        'vite',
-        'node scripts/e2e.ts',
-        ...ALWAYS.filter((command) => !['env -i', 'vite', 'bunx playwright', 'bunx electron', 'bunx vitest'].includes(command)),
+        ...ALWAYS.filter((command) => !['env -i', 'bunx playwright', 'bunx electron', 'bunx vitest'].includes(command)),
         'make e2e',
       ])
       assert.deepStrictEqual(sandbox?.hosts, [])
@@ -599,7 +710,7 @@ describe('a lead’s brief', () => {
   it('names what runs outside its sandbox, how one does, and that its network is open', () => {
     assert.strictEqual(
       upFrontSaid({ commands: ['bunx playwright', 'xcrun simctl', 'npx expo run:ios'], hosts: ['github.com'], writes: [] }),
-      "Run these commands directly. They start outside your sandbox and still meet the project's rules: `bunx playwright`, `xcrun simctl`, `npx expo run:ios`. Give each command its own call, including a separate call for `cd`, and leave off pipes. For a `bun` script, run its listed command directly from the script's folder. Your sandbox reaches any host without asking: the network is open.",
+      "Run these commands directly. They start outside your sandbox and still meet the project's rules: `bunx playwright`, `xcrun simctl`, `npx expo run:ios`. Give each command its own call, including a separate call for `cd`, and leave off pipes. A line that starts with `bun` stays in your sandbox: where what a `bun` script runs is listed, run that directly from the script's folder. Your sandbox reaches any host without asking: the network is open.",
     )
     assert.strictEqual(upFrontSaid({ commands: ['ps'], hosts: [], writes: [] }).includes('hosts'), false)
     assert.include(

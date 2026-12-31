@@ -23,6 +23,7 @@ import {
   takingBackground,
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
+import { startedIn } from './startedIn'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
@@ -255,6 +256,8 @@ export type McpServer =
       readonly command: string
       readonly args: ReadonlyArray<string>
       readonly env: Readonly<Record<string, string>>
+      /** The folder it starts in; without one, the session's. ACP has no field for it, so its command goes there first (`startedIn.ts`). */
+      readonly cwd?: string
     }
   | { readonly type: 'http'; readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, string>> }
 
@@ -420,20 +423,17 @@ const hasToolName = (meta: unknown): boolean => {
   return typeof claude === 'object' && claude !== null && typeof (claude as Record<string, unknown>)['toolName'] === 'string'
 }
 
-const mcpServer = (server: McpServer): acp.McpServer =>
-  server.type === 'stdio'
-    ? {
-        name: server.name,
-        command: server.command,
-        args: [...server.args],
-        env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
-      }
-    : {
-        type: 'http',
-        name: server.name,
-        url: server.url,
-        headers: Object.entries(server.headers).map(([name, value]) => ({ name, value })),
-      }
+const mcpServer = (server: McpServer): acp.McpServer => {
+  if (server.type === 'http')
+    return {
+      type: 'http',
+      name: server.name,
+      url: server.url,
+      headers: Object.entries(server.headers).map(([name, value]) => ({ name, value })),
+    }
+  const { command, args, env } = startedIn(server)
+  return { name: server.name, command, args: [...args], env: Object.entries(env).map(([name, value]) => ({ name, value })) }
+}
 
 interface Turn {
   readonly queue: Queue.Queue<SessionEvent, Failure | Cause.Done>

@@ -7,8 +7,7 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../../store/instance/instance'
-import { recordedOf } from '../../workspace/launches/recordedSetup'
-import { installIn, managerIn, manifestsIn, runOf, scriptsIn } from '../../kit/machine/runCommand'
+import { installIn, managerIn, manifestsIn, namedRunIn, scriptsIn } from '../../kit/machine/runCommand'
 import { cachesOf, TOOL_PLACES } from './toolPlaces'
 
 /*
@@ -22,13 +21,19 @@ import { cachesOf, TOOL_PLACES } from './toolPlaces'
  * only where the rules would let it through without anyone (Sessions).
  *
  * Both are worked out from the project: the tools its repositories' packages
- * name and their test scripts, what is kept for how it runs and is set up,
+ * name and their test scripts by name, how it runs and installs by the same,
  * the code hosts its repositories are on, the registries its package
  * managers fetch from, and the trackers Althar is connected to. Beside
  * them, the caches the tools it installs with write to, and the hosts they
  * download from, which `toolPlaces.ts` lists. The person
  * adds to them and takes from them in the project's rules, and what they
  * changed holds over what is worked out later.
+ *
+ * A command is always Althar's own words: a tool it knows, by the packages
+ * that bring it, or a script by its name, through its package manager. A
+ * script's body, a Procfile's line and what is kept for how the project runs
+ * or is set up say what Althar runs, and are no command here. A command of the
+ * project's own that should run outside is the person's to add.
  */
 
 /**
@@ -191,12 +196,19 @@ const packagesIn = (folder: string) => new Set(manifestsIn(folder).flatMap((mani
 const tidy = (line: string) => line.trim().replace(/\s+/g, ' ')
 
 /**
+ * A script's or a workspace's name that is one plain word, so a command made of it says no more than the name: no
+ * space, nothing a shell reads, and never a flag.
+ */
+const plain = (name: string) => /^[\w@.:/+-]+$/.test(name) && !name.startsWith('-')
+
+/**
  * The commands the repository in `folder` runs outside a lead's sandbox, as
  * what is in it says: its native tools, the tools its packages bring that
- * start a browser or test runner, and its test and end-to-end scripts, run
- * from where they are. Bun's scripts by what they
- * run, as Claude Code keeps a line that starts with `bun` in its sandbox:
- * `node scripts/e2e.ts`, `bunx vp test run`.
+ * start a browser or test runner, and its test and end-to-end scripts by
+ * their names, through its package manager, which run only themselves.
+ * Never what a script's body says. Bun's scripts add none: Claude Code keeps
+ * a line that starts with `bun` in its sandbox, and the person adds what
+ * such a script runs where it should run outside.
  */
 export const commandsIn = (folder: string, root: string = folder, platform: NodeJS.Platform = process.platform): ReadonlyArray<string> => {
   const manager = managerIn(folder, root) ?? 'npm'
@@ -205,26 +217,21 @@ export const commandsIn = (folder: string, root: string = folder, platform: Node
   const native = platform === 'darwin' ? nativeReachIn(folder, root, packages, runner) : undefined
   const brought = TOOLS.filter((tool) => tool.packages.some((name) => packages.has(name)))
   const tools = [...brought.map((tool) => `${runner} ${tool.bin}`), ...(native?.commands ?? [])]
-  // A package's own command as a lead types it, through the runner; anything else, `node scripts/e2e.ts`, as it is.
-  const ownCommand = (program: string) =>
-    packages.has(program) ||
-    brought.some((tool) => tool.bin === program) ||
-    [folder, root].some((at) => existsSync(join(at, 'node_modules', '.bin', program)))
-  const startsWith = (command: string, start: string) => command === start || command.startsWith(`${start} `)
-  const typed = (part: string) => {
-    const throughRunner = `${runner} ${part}`
-    return ownCommand(part.split(' ')[0] ?? '') || native?.commands.some((command) => startsWith(throughRunner, command))
-      ? throughRunner
-      : part
-  }
-  const scripts = scriptsIn(folder, root).flatMap((script) => {
-    const isNative = nativeScript(script.name, native)
-    if (!isNative && !testing(script.name)) return []
-    if (manager === 'bun') return partsOf(script.body).map(typed)
-    const local = `${manager} run ${script.name}`
-    if (!isNative) return [local]
-    return [local, script.command, ...(manager === 'yarn' || manager === 'pnpm' ? [`${manager} ${script.name}`] : [])]
-  })
+  const scripts =
+    manager === 'bun'
+      ? []
+      : scriptsIn(folder, root).flatMap((script) => {
+          const isNative = nativeScript(script.name, native)
+          if ((!isNative && !testing(script.name)) || !plain(script.name)) return []
+          const local = `${manager} run ${script.name}`
+          if (!isNative) return [local]
+          return [
+            local,
+            // From the repository's root, which names its workspace too.
+            ...(script.command === local || plain(script.package) ? [script.command] : []),
+            ...(manager === 'yarn' || manager === 'pnpm' ? [`${manager} ${script.name}`] : []),
+          ]
+        })
   // Without what a tool already covers: `bunx playwright test` runs outside as `bunx playwright` does.
   const covered = (command: string) => tools.some((tool) => command.startsWith(`${tool} `))
   return [...new Set([...tools, ...scripts])].filter((command) => runsOutside(command) && !covered(command))
@@ -325,8 +332,7 @@ const once = (lists: ReadonlyArray<ReadonlyArray<string>>) => [...new Set(lists.
 /**
  * What a project's leads' sandboxes let through, as Althar works it out on
  * this device: from each repository's folder (a task's worktree, else its
- * checkout here) and what is kept for how it runs and is set up, its
- * remotes, and the trackers Althar is connected to.
+ * checkout here), its remotes, and the trackers Althar is connected to.
  */
 export const workedOutReach = (projectId: string, taskId: string | null) =>
   Effect.gen(function* () {
@@ -336,13 +342,9 @@ export const workedOutReach = (projectId: string, taskId: string | null) =>
       id: string
       within: string | null
       repository: string
-      runCommand: string | null
-      runSetup: string | null
-      recordedSetup: string | null
       remotes: string
     }>`
-      SELECT b.id, b.folder AS within, l.path AS repository, b.run_command, b.run_setup, b.recorded_setup,
-        l.observed_remotes AS remotes
+      SELECT b.id, b.folder AS within, l.path AS repository, l.observed_remotes AS remotes
       FROM repository_bindings b
       JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
       WHERE b.project_id = ${projectId} AND b.detached_at IS NULL
@@ -356,10 +358,6 @@ export const workedOutReach = (projectId: string, taskId: string | null) =>
               (row) => [row.bindingId, row.path],
             ),
           )
-    const kept = yield* sql<{ bindingId: string; command: string }>`
-      SELECT binding_id, command FROM runnables
-      WHERE project_id = ${projectId} AND dropped_at IS NULL AND command IS NOT NULL
-      ORDER BY position, created_at, rowid`
     const trackers = yield* sql<{ product: Product; webUrl: string; apiUrl: string }>`
       SELECT product, web_url, api_url FROM connections WHERE device_id = ${instance.deviceId} AND state = 'ready'
       ORDER BY created_at, rowid`
@@ -378,17 +376,13 @@ export const workedOutReach = (projectId: string, taskId: string | null) =>
     return {
       commands: once([
         ...places.map(({ folder, root }) => commandsIn(folder, root)),
-        ...places.map(({ binding, folder, root }) => {
-          const run = runOf({ command: binding.runCommand, setup: binding.runSetup }, folder, root)
-          const setup = binding.runSetup ?? installIn(folder, root)
-          const recorded = recordedOf(binding.recordedSetup)?.commands ?? []
-          return [
-            ...(run === null ? [] : runCommandsOf(run.command)),
-            ...(setup === null ? [] : setupCommandsOf(setup)),
-            ...recorded.flatMap(setupCommandsOf),
-          ]
+        ...places.map(({ folder, root }) => {
+          // How it runs and installs as what is in it says, where that names a script or a target of its own
+          // (`namedRunIn`). What is kept for how it runs or is set up says what Althar runs, not what a sandbox lets out.
+          const run = namedRunIn(folder, root)
+          const setup = installIn(folder, root)
+          return [...(run === null ? [] : runCommandsOf(run)), ...(setup === null ? [] : setupCommandsOf(setup))]
         }),
-        ...kept.map((runnable) => runCommandsOf(runnable.command)),
         ALWAYS,
       ]).filter(runsOutside),
       hosts: once([

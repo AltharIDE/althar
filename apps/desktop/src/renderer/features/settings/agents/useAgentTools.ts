@@ -28,7 +28,14 @@ export interface AgentToolsModel {
   readonly error: string | null
   /** A call to a command under way that the person waits on: adding or removing a server. */
   readonly busy: boolean
-  readonly setRoles: (kind: 'server' | 'skill', name: string, roles: ReadonlyArray<ToolRole>, repository?: string | null) => void
+  /** `seen`: a repository's own server as its open sheet read it, its set-up and what it runs; else as its row has it. */
+  readonly setRoles: (
+    kind: 'server' | 'skill',
+    name: string,
+    roles: ReadonlyArray<ToolRole>,
+    repository?: string | null,
+    seen?: { readonly setUp: string; readonly runs: string },
+  ) => void
   readonly setInProject: (kind: 'server' | 'skill', name: string, projectId: string, on: boolean) => void
   readonly setSync: (kind: 'server' | 'skill', on: boolean, takeBack: boolean) => void
   readonly keep: (kind: 'server' | 'skill', agent: SyncedAgent, name: string, out: boolean) => void
@@ -130,9 +137,19 @@ export const useAgentTools = (options: { readonly check?: boolean; readonly setu
     reload,
     error,
     busy,
-    setRoles: (kind, name, roles, repository = null) => {
-      shown(kind, name, repository, (row) => ({ ...row, roles: [...roles] }))
-      after(client.setToolRoles({ kind, name, roles, projectId: null, repository }))
+    setRoles: (kind, name, roles, repository = null, seen) => {
+      // A repository's own server is turned on as what the person sees sets it up: another by now is refused, and read again.
+      const setUp =
+        kind === 'server' && repository !== null
+          ? (seen?.setUp ?? query.data?.servers.find((row) => row.name === name && row.repository === repository)?.setUp)
+          : undefined
+      // Its row takes the set-up the roles were chosen for with them, so it never shows them beside another.
+      shown(kind, name, repository, (row) => ({
+        ...row,
+        roles: [...roles],
+        ...(seen === undefined ? {} : { setUp: seen.setUp, about: seen.runs }),
+      }))
+      after(client.setToolRoles({ kind, name, roles, projectId: null, repository, ...(setUp === undefined ? {} : { setUp }) }))
     },
     setInProject: (kind, name, projectId, on) => {
       shown(kind, name, null, (row) => ({ ...row, offIn: on ? row.offIn.filter((id) => id !== projectId) : [...row.offIn, projectId] }))

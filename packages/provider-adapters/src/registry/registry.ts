@@ -327,6 +327,13 @@ export interface AgentDefinition<Id extends string = string> {
   /** False until its launch can suppress an untrusted repository's config, hooks and credentials. */
   readonly untrustedRepositories?: false
   /**
+   * It starts without a repository's own settings and hooks in the repository itself, here and on a worker, which
+   * starts it with none of Althar's environment: through its session's settings (`sessionMeta`,
+   * `SessionOptions.withoutRepositorySettings`), or since it never loads any. Without it, a task's reviewer on it
+   * starts beside the copy it reads, outside any repository, and never on a worker.
+   */
+  readonly withoutRepositoryOnWorker?: true
+  /**
    * Its session settings take what a lead's sandbox lets through from the
    * start (`SessionOptions.sandbox`): commands it runs outside it, and hosts
    * it reaches without asking. Without it, none are worked out for its
@@ -392,11 +399,14 @@ export interface AgentDefinition<Id extends string = string> {
    * How it is held as the lead of a review of someone else's pull request
    * (docs/architecture/06), beyond its reader mode and `sessionMeta`.
    * `env`, what its environment adds over `withoutOwnTools`' (which it is
-   * given) so that nothing of the repository's own config, hooks or plugins
-   * loads. Any agent leads a review (the person's note of 11 Nov): one whose
-   * sandbox runs commands without asking runs them there.
+   * given) to hold back the repository's own hooks, config and plugins. Any agent leads a review (the person's note of 11 Nov): one whose
+   * sandbox runs commands without asking runs them there. `outside`,
+   * that it starts without any of the repository's own config, hooks and
+   * plugins, so it may lead an outside author's pull request; any other leads
+   * one once the person trusts it fully.
    */
   readonly reviewing?: {
+    readonly outside?: true
     readonly env?: (own: Readonly<Record<string, string>>) => Readonly<Record<string, string>>
   }
   /**
@@ -544,6 +554,12 @@ export interface SessionOptions {
   readonly web?: boolean
   readonly offline?: boolean
   readonly untrusted?: boolean
+  /**
+   * A session that starts without its repository's own agent settings, as a task's reviewer does: `folders`, the repository's root and each folder down to where its
+   * session starts, whose instructions it still reads. The person's own settings and hooks load as ever. Read only by an
+   * agent with `withoutRepositoryOnWorker`; another starts outside the repository instead.
+   */
+  readonly withoutRepositorySettings?: { readonly folders: ReadonlyArray<string> }
   /**
    * Where a trusted reader, the coordinator, may reach (ADR-058): where the
    * agent has a sandbox Althar can hold to it, its commands run there without
@@ -986,6 +1002,8 @@ const claudeAsks = (
   skills?: string,
   starts = claudeSandboxStarts(),
   web = false,
+  // It runs someone else's code (Run safely): no settings file or hook loads, the repository's or the person's.
+  untrusted = false,
   writes = writesOf(sandbox.writes ?? []),
 ) => ({
   claudeCode: {
@@ -993,6 +1011,7 @@ const claudeAsks = (
       allowDangerouslySkipPermissions: false,
       strictMcpConfig: true,
       ...(skills === undefined ? {} : { plugins: [{ type: 'local', path: skills }] }),
+      ...(untrusted ? { settingSources: [] } : {}),
       // An object: the adapter reads a string as a path to a settings file.
       settings: {
         permissions: {
@@ -1015,6 +1034,7 @@ const claudeAsks = (
           },
           ...(writes.length === 0 ? {} : { filesystem: { allowWrite: [...writes] } }),
         },
+        ...(untrusted ? { disableAllHooks: true } : {}),
       },
     },
   },
@@ -1210,6 +1230,35 @@ const claudeContains = (
   },
 })
 
+/**
+ * A Claude Code session without its repository's own settings: only the person's settings file loads (`settingSources:
+ * ['user']`, which claude-agent-acp passes over its default of user, project and local), so their hooks run and the
+ * repository's `.claude/settings.json` and `.claude/settings.local.json` don't. Without the project source Claude Code
+ * reads no CLAUDE.md either, so its folders are added to the session again, whose CLAUDE.md and `.claude/rules` it reads
+ * with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`.
+ */
+const claudeWithoutRepository = <Meta extends { readonly claudeCode: { readonly options: object } }>(
+  meta: Meta,
+  without: SessionOptions['withoutRepositorySettings'],
+): Meta =>
+  without === undefined
+    ? meta
+    : {
+        ...meta,
+        claudeCode: {
+          ...meta.claudeCode,
+          options: {
+            ...meta.claudeCode.options,
+            settingSources: ['user'],
+            additionalDirectories: [...without.folders],
+            env: {
+              ...('env' in meta.claudeCode.options ? (meta.claudeCode.options.env as object) : {}),
+              CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
+            },
+          },
+        },
+      }
+
 /** A Claude Code session's settings with the person's skills it isn't given held back (`servers/heldSkills.ts`). */
 const claudeWithout = <
   Meta extends { readonly claudeCode: { readonly options: { readonly settings: Settings } } },
@@ -1335,19 +1384,26 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
               options.skills,
               options.sandboxStarts ?? claudeSandboxStarts(),
               options.web === true && options.offline !== true,
+              options.untrusted === true,
             )
           : options.contained !== undefined && options.untrusted !== true && options.offline !== true
             ? claudeContains(options.contained, options.skills, options.sandbox?.deniedHosts)
-            : claudeReads(
-                process.env.FLATPAK_ID !== undefined,
-                options.offline === true,
-                options.untrusted === true,
-                options.web,
-                options.skills,
+            : claudeWithoutRepository(
+                claudeReads(
+                  process.env.FLATPAK_ID !== undefined,
+                  options.offline === true,
+                  options.untrusted === true,
+                  options.web,
+                  options.skills,
+                ),
+                // Untrusted, it loads no settings file at all already, nor the folder's instructions.
+                options.untrusted === true ? undefined : options.withoutRepositorySettings,
               ),
         options.heldSkills,
       ),
     contains: claudeSandboxStarts,
+    // All through its session's settings (claudeWithoutRepository).
+    withoutRepositoryOnWorker: true,
     // Its sandbox probe, once a launch, which its hold and its settings both read (ADR-071).
     ready: () => (sandboxProbed() ? undefined : probeClaudeSandbox()),
     program: (env) =>
@@ -1367,11 +1423,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     shellFolder: claudeShellFolder,
     // As a review's lead it is held by its session's settings alone (claudeReads, untrusted): no settings file or hook of the
     // repository's or the person's loads, and offline its web tools are denied.
-    reviewing: {},
+    reviewing: { outside: true },
     permissionJudge: { sessionMeta: claudeJudges },
     knownGaps: [
       'Starts in whatever mode the user set in Claude Code, which may be bypassPermissions, so Althar always sets the mode.',
-      "Hooks in the repository's or the user's settings run as code on the computer whenever Claude uses a tool; they cannot approve past the ask rules. A review's lead loads no settings and runs no hooks.",
+      "Hooks in the repository's or the user's settings run as code on the computer whenever Claude uses a tool; they cannot approve past the ask rules. A task's reviewer loads only the user's; the lead of a review not trusted fully loads no settings and runs no hooks.",
       "Its sandbox denies writes to a repository's tracked `.claude/` files, so git can fail to check those out inside it.",
       // Not checked against a real session yet: what its sandbox does when the start folder holds worktrees rather than being one.
       "In a task of several repositories it starts in the folder that holds the worktrees, which isn't one, so its sandbox may not let git write the repositories' `.git`; a commit then runs outside the sandbox and asks, and Althar's rules answer it.",
@@ -1514,7 +1570,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     knownGaps: [
       'Its shell carries the person’s code-host sign-in, so a command Codex reads as safe runs without reaching Althar; a command it does not (a merge, a release, a post) asks Althar first. Commands Althar’s own rules can’t read still run, as ADR-097 allows.',
       "Shell networking is open. The project's web switch controls native search and page opening separately.",
-      "codex-acp marks every session folder trusted, so a repository's own `.codex` config and hooks apply; a review's lead has hooks off.",
+      "codex-acp marks every session folder trusted, so a repository's own `.codex` config and hooks apply; a review's lead has hooks off and leads an outside author's pull request once it is trusted fully, and a task's reviewer starts outside the repository.",
       'The adapter holds usage limits but sends them nowhere over ACP (/status prints text); Althar asks the Codex app-server for them (`usage.ts`).',
       "Beside Althar's skills it loads the person's own from the shared `skills` folder and `~/.agents/skills`, as it always does.",
     ],
@@ -1687,7 +1743,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
         ]),
       ]
     },
-    reviewing: { env: openCodeReviewing },
+    reviewing: { outside: true, env: openCodeReviewing },
     /* Its config's `skills.paths`, each searched for every `SKILL.md` below it (OpenCode 1.19.0), beside its own config; its task tool runs subagents. */
     skills: {
       layout: 'plain',

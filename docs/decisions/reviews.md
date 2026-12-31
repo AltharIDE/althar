@@ -91,7 +91,13 @@ someone else's pull request isn't offered one.
   the worktree as it stood when the round began, at
   `<project>/.review/<task>/<repository>`, with the lead's evidence beside it
   (`.evidence`). Whatever the reviewer does lands in the copy, and the copy
-  doesn't move if the person talks to the lead meanwhile.
+  doesn't move if the person talks to the lead meanwhile. A reviewer
+  starts without the copy's agent settings and hooks: Claude Code starts in it
+  with the person's own settings alone, as Althar's own Copilot agent does with
+  none; every other agent starts beside it, in the folder that holds the copy,
+  which is in no repository, and is told where the copy is and to read its
+  AGENTS.md or CLAUDE.md. On a worker, only an agent that starts in the copy
+  reviews; another reviews on the workspace, and the thread says so.
 - **The reviewer files findings; the lead settles each one,** in
   `finish_step`: fixed, with a line saying what changed and the commit that
   made it, or set aside, with the reason. A set-aside finding with no reason
@@ -242,7 +248,11 @@ its own kind.
   read-only sandbox contains without asking, so as a review's lead it may run
   the pull request's scripts there: offline for an outside author's, writing
   nothing, held by the OS sandbox. That is the sandbox doing its job, not a
-  reason to refuse the agent (the person's note of 11 Nov).
+  reason to refuse the agent (the person's note of 11 Nov). An outside
+  author's pull request starts on an agent with `reviewing.outside` in the
+  registry, which Althar starts without the repository's hooks and settings
+  (Claude Code, OpenCode and Althar's own Copilot agent); any other, Codex
+  included, leads it once the person trusts the pull request fully.
 - **An outside author's pull request stays offline.** An outside author is
   someone on a fork, or someone the host doesn't name a member or
   collaborator. The review's commands reach no network, and none of the
@@ -279,7 +289,8 @@ told to run its tests and its app.
   lockfile with install scripts off, after putting back the base branch's
   registry settings (`.npmrc`, `.yarnrc`, `bunfig.toml`) in place of any the
   pull request changed, copies nothing of the person's setup, and runs its
-  commands in the sandbox, offline, with every lead tool; what didn't
+  commands in the sandbox, offline, with every lead tool and none of the
+  repository's agent settings or hooks; what didn't
   install is said, with Trust fully beside it, and so is each of the
   lockfile's entries from a git host or a tarball off a registry that isn't
   in `node_modules` after it (npm's, bun's, yarn's and pnpm's lockfiles,
@@ -461,6 +472,7 @@ what goes.
 
 ## Changes
 
+- 28 Dec 2026: an outside author's pull request starts on an agent with `reviewing.outside` in the registry, and on any other, Codex included, once it is trusted fully; Run safely loads none of its agent settings or hooks; and a task's reviewer starts without those of the branch it reviews.
 - 6 Dec 2026: every reviewer is given the repository's own review instructions, `REVIEW.md` and `.althar/review.md` from its default branch, and its report or draft names them ([The repository's review instructions](#the-repositorys-review-instructions), DEV-319).
 
 - 20 Nov 2026: GitLab review posting publishes the summary and inline comments together from draft notes. Existing unpublished notes stay private until their author handles them.

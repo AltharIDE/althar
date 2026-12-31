@@ -23,7 +23,7 @@ import {
 import { Cause, Clock, Data, Deferred, Duration, Effect, Exit, Option, Queue, type Schema, Scope, Semaphore, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
-import { heldSkillsFor, serversFor } from '../agents/tools/agentTools'
+import { heldSkillsFor, sayChangedServers, sessionServers } from '../agents/tools/agentTools'
 import { touchCard } from '../store/threads/cards'
 import { type AgentEntry, RuntimeConfig, type RuntimeOptions, SIGNED_OUT_GIT_CONFIG } from '../store/instance/config'
 import { redact } from '../store/artifacts/diagnostics'
@@ -53,6 +53,8 @@ import {
   type ThreadContext,
   agentLost,
   cwdOf,
+  instructionFoldersOf,
+  reviewerPlaced,
   foldersOf,
   heardContext,
   heldFor,
@@ -456,7 +458,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
    * only when `activate` runs, so a failed start leaves the thread as it was.
    */
   const connectOnce = (
-    thread: ThreadContext,
+    given: ThreadContext,
     sessionId: string,
     entry: AgentEntry,
     account: Account,
@@ -475,6 +477,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { definition } = entry
+      // A reviewer starts in the branch it reads or beside it, by its agent (`reviewerPlaced`).
+      const thread = reviewerPlaced(given, definition)
       // A review's lead only reads, as the coordinator and a reviewer do, and loads nothing of the repository's own settings,
       // hooks or plugins (the pull request's to write); offline, for a pull request from outside the project.
       const reads = onlyReads(thread)
@@ -492,7 +496,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ? 'This workspace can’t start a reviewer on a worker.'
             : thread.leads?.length !== 1
               ? 'A task of several repositories is reviewed on the workspace.'
-              : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
+              : definition.withoutRepositoryOnWorker !== true
+                ? // On the workspace it starts outside the repository, which a worker has no place for.
+                  `${definition.name} reviews from outside the repository, which it does on the workspace.`
+                : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
       const selectedWorker =
         thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsWorkspace === undefined)
           ? taskOn
@@ -560,6 +567,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             })
           : {}
       const web = !offline ? ((yield* policies.current(thread.projectId)).rules.leadsReachWeb ?? true) : false
+      // A task's reviewer that starts in the branch it reviews loads none of its agent settings and hooks.
+      const branchHeld: Pick<SessionOptions, 'withoutRepositorySettings'> =
+        thread.role === 'reviewer' && definition.withoutRepositoryOnWorker === true
+          ? { withoutRepositorySettings: { folders: instructionFoldersOf(thread) } }
+          : {}
       const transportOptions: SessionOptions = {
         web,
         ...(definition.native !== undefined
@@ -626,6 +638,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           : {}),
         ...(untrusted ? { untrusted } : {}),
         ...(untrusted && offline ? { offline } : {}),
+        ...branchHeld,
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
       }
@@ -736,6 +749,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             : upFront === undefined
               ? {}
               : { sandbox: upFront }),
+        ...branchHeld,
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
         // On a worker, its sandbox is the worker's to say; one that hasn't found it starts takes no work (below).
@@ -820,6 +834,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               failure: 'invalid_request',
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
+            })
+          // An outside author's pull request starts on an agent with `reviewing.outside`, on any other once the person trusts it fully
+          // (`offline` is false then).
+          if (offline && definition.reviewing?.outside !== true)
+            return yield* new AgentRequestFailed({
+              method: 'session/new',
+              failure: 'invalid_request',
+              message: `${definition.name} reviews an outside author’s pull request once you trust it fully. Choose another agent for this review, or trust the pull request fully.`,
             })
           let agentCwd = cwdOf(thread)
           let workspaceWorktree: string | undefined
@@ -965,7 +987,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           // The person's own servers ticked for this role, whichever of their agents' settings they were found in (ADR-097).
           // A repository's own `.mcp.json` is given only where the repository is the person's: an outside author's never loads its MCP config.
-          const configured = yield* serversFor(
+          const { given: configured, changed: changedServers } = yield* sessionServers(
             toolRoleOf(thread),
             thread.projectId,
             connection.info.mcp.http,
@@ -1006,7 +1028,18 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               : { ...localTools, url: 'http://127.0.0.1:' + activeWorker.toolPort + '/mcp' }
           const effectiveSkills = activeWorker === undefined ? skills?.folder : activeWorker.skillsPath
           const { skills: _homeSkills, ...otherOptions } = sessionOptions
-          const effectiveSessionOptions = { ...otherOptions, ...(effectiveSkills === undefined ? {} : { skills: effectiveSkills }) }
+          // On a worker, the folders whose instructions it still reads are where the worker has them.
+          const workerFolder = (folder: string) =>
+            activeWorker === undefined || localRoot === undefined
+              ? folder
+              : posix.join(activeWorker.path, ...relative(localRoot, folder).split(sep).filter(Boolean))
+          const effectiveSessionOptions = {
+            ...otherOptions,
+            ...(otherOptions.withoutRepositorySettings === undefined
+              ? {}
+              : { withoutRepositorySettings: { folders: otherOptions.withoutRepositorySettings.folders.map(workerFolder) } }),
+            ...(effectiveSkills === undefined ? {} : { skills: effectiveSkills }),
+          }
           const agent = yield* connection.newSession({
             cwd: agentCwd,
             // The coordinator, a reviewer and a review's lead only read: in the agent's read-only mode where that still lets it call
@@ -1032,7 +1065,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             )
           // An effort the model doesn't offer is no reason not to start.
           yield* settleEffort(definition, agent, effort ?? null)
-          return { connection, agent, unavailableMcp }
+          return { connection, agent, unavailableMcp, changedServers }
         }).pipe(
           Scope.provide(scope),
           Effect.timeoutOption(startWithin),
@@ -1155,7 +1188,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ...(model !== undefined && !signInEnded && modelRefused(started.cause, entry.definition) ? { modelRefused: model } : {}),
         })
       }
-      const { connection, agent, unavailableMcp } = started.value
+      const { connection, agent, unavailableMcp, changedServers } = started.value
       yield* Effect.logInfo('Agent started').pipe(
         Effect.annotateLogs({
           agent: definition.id,
@@ -1191,6 +1224,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
         unavailableMcp,
       )
+      // A repository's own server the person turned on, set up another way since or gone from its file: not given, and said, once.
+      yield* sayChangedServers({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, changedServers, definition.name)
       const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
       if (setUp.failed !== undefined || skillsUnable) {
         yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {

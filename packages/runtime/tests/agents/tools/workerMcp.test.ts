@@ -100,6 +100,9 @@ it('gives a command-based MCP server with its arguments and environment, at the 
   expect(workerStdioMcp(home), 'one set up by hand: as it is, its programs its operator’s').toEqual({ server: home })
   const inRepository = { ...home, command: './scripts/mcp.sh' }
   expect(workerStdioMcp(inRepository, [], []), 'the task’s folder there has it as here').toEqual({ server: inRepository })
+  expect(workerStdioMcp({ ...home, cwd: '/home/u/shop' }, [], programs), 'the worker hasn’t the project’s checkout').toEqual({
+    left: { name: 'projectTools', why: 'checkout' },
+  })
 })
 
 it('gives a server its operator registered on the worker by name as they set it up, with none of the home’s', () => {

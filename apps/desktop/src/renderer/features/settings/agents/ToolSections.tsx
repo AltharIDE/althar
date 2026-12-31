@@ -116,9 +116,19 @@ function ServerOpened({
   const { name, repository } = server
   const detail = useQuery(reads(client).serverDetail(name, repository))
   const own = repository === null
+  // A repository's own is shown whole as its file was read here, once it has been: what it runs, its lines, and the
+  // roles, which are its row's only where the row is of the same set-up. Where they differ, both are read again.
+  const read = detail.data?.setUp === undefined ? undefined : { setUp: detail.data.setUp, runs: detail.data.runs }
+  const rowSetUp = model.tools?.servers.find((row) => row.name === name && row.repository === repository)?.setUp
+  const apart = read !== undefined && read.setUp !== rowSetUp
+  const { reload } = model
+  useEffect(() => {
+    if (apart) reload()
+  }, [apart, read?.setUp, rowSetUp, reload])
+  const shown = read === undefined ? server : { ...server, runs: read.runs, roles: apart ? [] : server.roles }
   return (
     <ServerSheet
-      server={server}
+      server={shown}
       agents={people.agents}
       projects={people.projects}
       sync={sync}
@@ -126,7 +136,7 @@ function ServerOpened({
       {...(detail.isError ? { filesError: messageOf(detail.error), onRetryFiles: () => void detail.refetch() } : {})}
       tools={detail.data?.tools ?? null}
       onBack={back}
-      onRoles={(roles: readonly ToolRoleId[]) => model.setRoles('server', name, roles, repository)}
+      onRoles={(roles: readonly ToolRoleId[]) => model.setRoles('server', name, roles, repository, read)}
       onProject={(project, on) => model.setInProject('server', name, project, on)}
       {...(own
         ? {

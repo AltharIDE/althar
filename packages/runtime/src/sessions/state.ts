@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { CANVASES_FOLDER, isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { CommandIdReused, Commands, Database, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
@@ -226,6 +226,32 @@ export const agentLost = (
 
 export const cwdOf = (thread: ThreadContext) => (thread.role === 'coordinator' ? thread.folder.folder : thread.cwd)
 
+/**
+ * The folders whose instructions (CLAUDE.md, AGENTS.md) a reviewer still reads where it loads none of its branch's agent
+ * settings: from its repository's root down to where it starts; with several, where it starts alone.
+ */
+export const instructionFoldersOf = (thread: Extract<ThreadContext, { readonly role: 'reviewer' }>): ReadonlyArray<string> => {
+  const root = thread.repositories
+    .map((repository) => repository.worktree)
+    .find((worktree) => thread.cwd === worktree || thread.cwd.startsWith(worktree + sep))
+  if (root === undefined) return [thread.cwd]
+  const within = relative(root, thread.cwd).split(sep).filter(Boolean)
+  return [root, ...within.map((_, index) => join(root, ...within.slice(0, index + 1)))]
+}
+
+/**
+ * Where a reviewer starts, by its agent: in its copy where the agent starts there without the repository's own settings and
+ * hooks; else in the folder that holds the copy, outside any repository, as among several.
+ */
+export const reviewerPlaced = <T extends ThreadContext>(
+  thread: T,
+  definition: { readonly withoutRepositoryOnWorker?: true | undefined },
+): T => {
+  if (thread.role !== 'reviewer' || definition.withoutRepositoryOnWorker === true) return thread
+  const [first] = thread.repositories
+  return first === undefined ? thread : { ...thread, cwd: dirname(first.worktree) }
+}
+
 /** Every folder a thread's agent works in: a picture an agent points at is read only from inside them. */
 export const foldersOf = (thread: ThreadContext): ReadonlyArray<string> =>
   thread.role === 'coordinator'
@@ -330,13 +356,14 @@ export const toolRoleOf = (thread: ThreadContext) => (thread.role === 'task' ? '
  * What a lead is told of what its sandbox lets through from the start: as
  * Claude Code 2.1 runs it, a line runs outside the sandbox only where every
  * command in it is one of these, never one that changes folder, and never
- * one that starts with `bun`, so a Bun script is listed by what it runs.
+ * one that starts with `bun`: a Bun script runs outside only by what it runs,
+ * where the person listed that (`policy/rules/sandboxReach.ts`).
  */
 export const upFrontSaid = (upFront: Reach): string =>
   [
     upFront.commands.length === 0
       ? ''
-      : `Run these commands directly. They start outside your sandbox and still meet the project's rules: ${upFront.commands.map((command) => `\`${command}\``).join(', ')}. Give each command its own call, including a separate call for \`cd\`, and leave off pipes. For a \`bun\` script, run its listed command directly from the script's folder.`,
+      : `Run these commands directly. They start outside your sandbox and still meet the project's rules: ${upFront.commands.map((command) => `\`${command}\``).join(', ')}. Give each command its own call, including a separate call for \`cd\`, and leave off pipes. A line that starts with \`bun\` stays in your sandbox: where what a \`bun\` script runs is listed, run that directly from the script's folder.`,
     'Your sandbox reaches any host without asking: the network is open.',
     upFront.writes.length === 0
       ? ''

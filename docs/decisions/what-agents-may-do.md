@@ -199,7 +199,11 @@ heredocs and scripts included.
   The commands a project runs anyway (its tests, its build, dev servers) run
   outside from the start (`excludedCommands`), worked out from the project,
   and so do common dev servers and test runners started by hand
-  (`sandboxReach.ts`). They still meet the irreversible list.
+  (`sandboxReach.ts`). They still meet the irreversible list. Each is
+  Althar's own words: a tool it knows, or a script by its name through its
+  package manager. A script's body, a Procfile's line and what is kept for how
+  the project runs or is set up say what Althar runs, and are none of them;
+  the person adds such a command in the project's rules.
 - **Where no sandbox holds:** Windows, a Flatpak, Linux without bubblewrap
   and socat, OpenCode and the other agents. There the rules read each
   request, let what they can't read go ahead, and ask only before the
@@ -489,3 +493,4 @@ give, never read from what kind of workspace it is.
 - 18 Nov 2026: a settings change's line, and the answer to the agent, say what changed in plain words, never a list or object's JSON.
 - 7 Dec 2026: an answer keeps who gave it and from which device, or that it was the command line, and the thread says where when it wasn't this window (DEV-132).
 - 11 Dec 2026: a chat with no project has everything allowed on the person's own computer, and none exists on a shared or cloud workspace ([A chat on the person's own computer](#a-chat-on-the-persons-own-computer)).
+- 28 Dec 2026: the commands that run outside a lead's sandbox from the start are Althar's own words for the project's tools and scripts; the person adds any other in the project's rules.

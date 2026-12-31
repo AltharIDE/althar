@@ -11867,6 +11867,7 @@
                   "enum": [
                     "not_read",
                     "not_in_repository",
+                    "changed",
                     "not_had",
                     "unchanged",
                     "no_agent",
@@ -11891,6 +11892,7 @@
                         "enum": [
                           "not_read",
                           "not_in_repository",
+                          "changed",
                           "not_had",
                           "unchanged",
                           "no_agent",
@@ -25372,6 +25374,16 @@
         "runs": {
           "type": "string"
         },
+        "setUp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tools": {
           "anyOf": [
             {
@@ -31921,6 +31933,16 @@
             "$ref": "#/$defs/ToolRole"
           },
           "type": "array"
+        },
+        "setUp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "signIn": {
           "additionalProperties": true,
@@ -44294,6 +44316,16 @@
               "$ref": "#/$defs/ToolRole"
             },
             "type": "array"
+          },
+          "setUp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "kind", "name", "roles", "projectId"],

@@ -31,14 +31,16 @@ export type LeftOut =
   | { readonly name: string; readonly why: 'checking'; readonly program: string }
   /** An address the workspace couldn't pass on to the worker. */
   | { readonly name: string; readonly why: 'unreachable' }
+  /** A repository's own, started in the project's checkout on the workspace's computer, which the worker hasn't. */
+  | { readonly name: string; readonly why: 'checkout' }
 
 /**
  * A server of the person's that starts as a command, as an agent on a worker is given it: with its arguments and
  * environment, its secrets among them, which reach the worker only on the agent's own input, as on this computer; its
  * program where the worker's check found it. One its operator registered there by the same name runs as they set it up,
- * with none of these. `programs` is what the worker's check said: null where its release doesn't run the person's
- * servers, and undefined where it doesn't look for their programs (set up by hand: its programs are its operator's), which
- * gives each as it is.
+ * with none of these; one that starts in a folder of its own is left out. `programs` is what the worker's check said: null
+ * where its release doesn't run the person's servers, and undefined where it doesn't look for their programs (set up by
+ * hand: its programs are its operator's), which gives each as it is.
  */
 export const workerStdioMcp = (
   server: StdioServer,
@@ -47,6 +49,7 @@ export const workerStdioMcp = (
 ): { readonly server: StdioServer } | { readonly left: LeftOut } => {
   const command = registered.find(({ name }) => name === server.name)
   if (command !== undefined) return { server: { type: 'stdio', name: server.name, command: command.executable, args: [], env: {} } }
+  if (server.cwd !== undefined) return { left: { name: server.name, why: 'checkout' } }
   if (programs === null) return { left: { name: server.name, why: 'update' } }
   const program = programOf(server.command)
   if (program === undefined || programs === undefined) return { server }

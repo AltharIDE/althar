@@ -243,8 +243,14 @@ export const definition = (
   // Given a run's skills as the registry's agents of the same id are, by their own entries: in its session (Claude Code's
   // options, above), as an added directory, in its environment (`launched` below); the rest none.
   skills: registry[id as AgentId]?.skills ?? null,
-  // Each may lead a review of a pull request, as the registry's agents may.
-  reviewing: {},
+  // Each may lead a review of a pull request, as the registry's agent of the same id says it.
+  ...(registry[id as AgentId] === undefined
+    ? { reviewing: { outside: true as const } }
+    : registry[id as AgentId].reviewing === undefined
+      ? {}
+      : { reviewing: registry[id as AgentId].reviewing?.outside === true ? { outside: true as const } : {} }),
+  // Whether it starts in a repository without its own settings, as the registry's agent of the same id says it.
+  ...(registry[id as AgentId]?.withoutRepositoryOnWorker === true ? { withoutRepositoryOnWorker: true as const } : {}),
   knownGaps: [],
   ownHelpers: { off: true, how: 'nothing of its own', kept: 'none' },
   // Where agents differ, as the registry's agent of the same id says it, so the runtime takes each one's ways as it would

@@ -973,13 +973,14 @@ describe('the MCP servers a lead started without on its worker', () => {
           { name: 'playwright', why: 'missing', program: 'docker' },
           { name: 'site-browser', why: 'checking', program: 'uvx' },
           { name: 'linear', why: 'unreachable' },
+          { name: 'docs', why: 'checkout' },
         ]),
       ),
     ).toEqual({
-      title: '3 of its MCP servers aren’t on hermes-box.',
+      title: '4 of its MCP servers aren’t on hermes-box.',
       description:
         'playwright starts docker, which isn’t installed on hermes-box. hermes-box is still getting uvx ready for site-browser. ' +
-        'linear can’t be reached from hermes-box.',
+        'linear can’t be reached from hermes-box. docs runs from the project’s own checkout, which hermes-box doesn’t have.',
     })
     setLocale('pseudo')
     expect(noticeWords(line([{ name: 'playwright', why: 'update' }])).title).toBe('⟦pláywríght ísn’t ón hérmés-bóx.⟧')

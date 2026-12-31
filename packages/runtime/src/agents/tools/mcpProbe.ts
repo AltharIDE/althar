@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 
-import type { ServerSpec } from '@althar/provider-adapters'
+import { NOT_FOUND, startedIn, type ServerSpec } from '@althar/provider-adapters'
 
 import { commandEnv } from './agentTools'
 
@@ -99,8 +99,12 @@ const countTools = async (request: (method: string, params: Record<string, unkno
   return count
 }
 
-/** Stops a child and what it started: asked first, then made to, after two seconds. */
+/**
+ * Stops a child and what it started: asked first, then made to, after two seconds. Its stdin is closed, which ends a
+ * server that a batch file started on Windows, where stopping the one that ran it doesn't reach it.
+ */
 const end = (child: ChildProcess) => {
+  child.stdin?.destroy()
   const signal = (name: NodeJS.Signals) => {
     try {
       if (process.platform !== 'win32' && child.pid !== undefined) process.kill(-child.pid, name)
@@ -117,14 +121,22 @@ const end = (child: ChildProcess) => {
   child.once('exit', () => clearTimeout(kill))
 }
 
-/** A server that runs as a command, spoken to over its stdin and stdout, a JSON-RPC message a line. */
-const probeStdio = (spec: ServerSpec, limits: ProbeLimits, version: string): Promise<Probed> =>
+/**
+ * A server that runs as a command, spoken to over its stdin and stdout, a JSON-RPC message a line. It starts as it does
+ * for a session: on Windows through the launcher (`startedIn`), which can run a batch file. Elsewhere the system starts it
+ * in its folder, as that launcher's shell does.
+ */
+const probeStdio = (spec: ServerSpec, limits: ProbeLimits, version: string, platform: NodeJS.Platform): Promise<Probed> =>
   new Promise((resolve) => {
+    const folder = spec.cwd ?? tmpdir()
+    const absent = `It didn’t start: ${spec.command ?? 'its command'} isn’t on this computer.`
     let child: ChildProcess
     try {
-      child = spawn(spec.command ?? '', [...(spec.args ?? [])], {
-        cwd: tmpdir(),
-        env: { ...commandEnv(homedir(), process.env), ...spec.env },
+      const server = { command: spec.command ?? '', args: spec.args ?? [], env: spec.env ?? {} }
+      const { command, args, env } = platform === 'win32' ? startedIn({ ...server, cwd: folder }, platform) : server
+      child = spawn(command, [...args], {
+        cwd: folder,
+        env: { ...commandEnv(homedir(), process.env), ...env },
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         windowsHide: true,
@@ -200,19 +212,14 @@ const probeStdio = (spec: ServerSpec, limits: ProbeLimits, version: string): Pro
       if (stderr.length < STDERR_KEPT) stderr = (stderr + chunk.toString('utf8')).slice(0, STDERR_KEPT)
     })
     child.stdin?.on('error', () => undefined)
-    child.on('error', (error: NodeJS.ErrnoException) =>
-      fail(
-        error.code === 'ENOENT'
-          ? `It didn’t start: ${spec.command ?? 'its command'} isn’t on this computer.`
-          : `It didn’t start: ${error.message}`,
-      ),
-    )
+    child.on('error', (error: NodeJS.ErrnoException) => fail(error.code === 'ENOENT' ? absent : `It didn’t start: ${error.message}`))
     // Closed once its output is all read, so an answer it gave just before it ended still counts.
     child.on('close', (code, signal) => {
       const first = stderr
         .split('\n')
         .map((line) => line.trim())
         .find((line) => line !== '')
+      if (platform === 'win32' && code === NOT_FOUND && /^spawn .*ENOENT$/.test(first ?? '')) return fail(absent)
       fail(
         `It didn’t start: ${sentence(first ?? (code === null ? `it was stopped by ${signal ?? 'a signal'}` : `it exited with code ${code}`))}`,
       )
@@ -339,7 +346,12 @@ const probeHttp = async (spec: ServerSpec, limits: ProbeLimits, version: string)
 }
 
 /** Starts the server (or calls its address), asks it for its tools and stops it, within the limits; never throws. */
-export const probe = async (spec: ServerSpec, limits: ProbeLimits = PROBE_LIMITS, version = '0'): Promise<Probed> => {
+export const probe = async (
+  spec: ServerSpec,
+  limits: ProbeLimits = PROBE_LIMITS,
+  version = '0',
+  platform: NodeJS.Platform = process.platform,
+): Promise<Probed> => {
   try {
     if (spec.transport === 'sse') return { tools: null, why: SSE }
     if (spec.transport === 'http') {
@@ -347,7 +359,7 @@ export const probe = async (spec: ServerSpec, limits: ProbeLimits = PROBE_LIMITS
       return await probeHttp(spec, limits, version)
     }
     if (spec.command === undefined || spec.command === '') return { tools: null, why: 'It has no command.' }
-    return await probeStdio(spec, limits, version)
+    return await probeStdio(spec, limits, version, platform)
   } catch (error) {
     return { tools: null, why: `It didn’t start: ${error instanceof Error ? error.message : String(error)}` }
   }

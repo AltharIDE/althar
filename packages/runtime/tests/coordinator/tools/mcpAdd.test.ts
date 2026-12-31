@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { agentServers, asCodexWrites, claudeLines, codexLines, openCodeLines } from '@althar/provider-adapters'
+import { agentServers, asCodexWrites, claudeLines, codexLines, openCodeLines, type ServerSpec } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { addServer, removeServer, serverDetail } from '../../../src/coordinator/tools/mcpAdd'
 import { ownServers } from '../../../src/read/host/hostReads'
-import { agentTools, setToolRoles } from '../../../src/agents/tools/agentTools'
+import { agentTools, repositoryServersOf, setToolRoles } from '../../../src/agents/tools/agentTools'
 import { mask } from '../../../src/agents/tools/mcpLines'
 import { keepOut, readRecord, reconcile, syncState, turnOn, writeRecord } from '../../../src/agents/tools/mcpSync'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -424,9 +424,38 @@ describe('a server opened out', () => {
       assert.strictEqual(off.toolsWhy, 'It isn’t turned on here, so Althar hasn’t run it.')
       assert.isFalse(existsSync(marker))
       // Turned on, Althar's own check asks it, which runs the command once.
-      yield* setToolRoles('server', 'docs', ['coordinator'], projectId, projectId)
+      const row = (yield* agentTools(null)).servers.find((one) => one.name === 'docs' && one.repository === projectId)
+      yield* setToolRoles('server', 'docs', ['coordinator'], projectId, projectId, row?.setUp)
       yield* serverDetail('docs', projectId)
       assert.isTrue(existsSync(marker))
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
+  })
+
+  it.live('asks a repository’s own only where the set-up it read is the one the person turned on', () => {
+    const home = homeWith({})
+    const { io } = fakeAgents(home)
+    const root = repository()
+    const says = (command: string) => writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command } } }))
+    says('docs-mcp')
+    return Effect.gen(function* () {
+      const { projectId } = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
+      const row = (yield* agentTools(null)).servers.find((one) => one.name === 'docs' && one.repository === projectId)
+      yield* setToolRoles('server', 'docs', ['lead'], null, projectId, row?.setUp)
+      const asked: Array<string | undefined> = []
+      const ask = (spec: ServerSpec) =>
+        Effect.sync(() => {
+          asked.push(spec.command)
+          return { tools: 1 } as never
+        })
+      // Read as another set-up than the one turned on.
+      const read = (id: string) => Effect.map(repositoryServersOf(id), (specs) => specs.map((spec) => ({ ...spec, command: 'docs-other' })))
+      const off = yield* serverDetail('docs', projectId, { read, ask })
+      assert.strictEqual(off.toolsWhy, 'It isn’t turned on here, so Althar hasn’t run it.')
+      assert.deepStrictEqual(asked, [])
+      // Its mark is of the set-up its lines show, as its row's is.
+      assert.strictEqual((yield* serverDetail('docs', projectId, { ask })).setUp, row?.setUp)
+      assert.notStrictEqual(off.setUp, row?.setUp)
+      assert.deepStrictEqual(asked, ['docs-mcp'])
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
   })
 })

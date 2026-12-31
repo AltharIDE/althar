@@ -85,6 +85,31 @@ describe('a round switch', () => {
   })
 })
 
+describe('turning on a repository’s own server', () => {
+  it('names the set-up its row showed, and reads the servers again where that is refused', async () => {
+    const own = row('docs', { repository: 'p1', roles: [], setUp: 'as-shown' })
+    const getAgentTools = vi.fn(async () => tools({ servers: [own] }))
+    const { client } = fakeClient({
+      getAgentTools,
+      setToolRoles: vi.fn().mockRejectedValue(new Error('docs isn’t set up as it was shown.')),
+    })
+    const { result } = hook(client)
+    await waitFor(() => expect(result.current.tools?.servers).toHaveLength(1))
+    act(() => result.current.setRoles('server', 'docs', ['lead'], 'p1'))
+    expect(client.setToolRoles).toHaveBeenCalledWith({
+      kind: 'server',
+      name: 'docs',
+      roles: ['lead'],
+      projectId: null,
+      repository: 'p1',
+      setUp: 'as-shown',
+    })
+    await waitFor(() => expect(result.current.error).toContain('isn’t set up as it was shown'))
+    await waitFor(() => expect(result.current.tools?.servers[0]?.roles).toEqual([]))
+    expect(getAgentTools.mock.calls.length).toBeGreaterThan(1)
+  })
+})
+
 describe('a project’s mark', () => {
   it('pressed out shows at once, and pressed in again goes back', async () => {
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools()) })

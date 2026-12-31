@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,7 +11,7 @@ import { launch, openFirstProject, still } from './support'
 /*
  * Settings › MCP servers and Settings › Skills, in the real app, with a workspace of the profile's own for the person's
  * agents: with no server, one line, and where they come from under its ⓘ; a server added to the one agent its form
- * presses, in that agent's own file; opened in place of the page, with that file's lines and back to its module; removed
+ * presses, in that agent's own file; a repository's own turned on only as its tile shows it; opened in place of the page, with that file's lines and back to its module; removed
  * after saying so, and the line again. Skills with none says where they come from, and what Althar does and doesn't ship.
  */
 
@@ -114,6 +114,47 @@ test('shows an agent’s own server as a module, its switch giving it to every r
       .getByRole('button', { name: /^MCP servers/ })
       .click()
     await expect(main.getByRole('switch', { name: 'context7' })).not.toBeChecked()
+  } finally {
+    await electronApp.close()
+  }
+})
+
+test('turns on a repository’s own server only as its tile shows it, and shows it anew where its file says another by the press', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const path = repository(home)
+  const says = (...args: ReadonlyArray<string>) =>
+    writeFileSync(join(path, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command: 'node', args } } }))
+  says('docs-server.js')
+  const { electronApp, page } = await launch(home)
+  try {
+    await openFirstProject(electronApp, page, path)
+    await toSettings(page, 'MCP servers')
+    const main = page.getByRole('main')
+    const toggle = main.getByRole('switch', { name: 'docs' })
+    await expect(main.getByText('node docs-server.js', { exact: true })).toBeVisible()
+    await expect(toggle).not.toBeChecked()
+
+    // Its file changes with the tile on show: refused, off, and the tile says what it runs now.
+    says('docs-server.js', '--verbose')
+    await toggle.click()
+    const refused = main.getByText('docs isn’t set up as it was shown.')
+    await expect(refused).toBeVisible()
+    await expect(main.getByText('node docs-server.js --verbose', { exact: true })).toBeVisible()
+    await expect(toggle).not.toBeChecked()
+
+    // Pressed again, it is on as the tile shows it, and still so read again.
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await expect(refused).toHaveCount(0)
+    await page
+      .getByRole('navigation', { name: 'Settings' })
+      .getByRole('button', { name: /^Skills/ })
+      .click()
+    await page
+      .getByRole('navigation', { name: 'Settings' })
+      .getByRole('button', { name: /^MCP servers/ })
+      .click()
+    await expect(toggle).toBeChecked()
   } finally {
     await electronApp.close()
   }
