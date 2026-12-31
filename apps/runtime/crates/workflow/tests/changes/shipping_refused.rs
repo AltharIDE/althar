@@ -102,6 +102,7 @@ impl Ready {
         changes
             .route_ship(person(), TASK.to_owned(), route(far).unwrap())
             .await
+            .map(drop)
     }
 
     fn asked(&self, method: &str) -> usize {

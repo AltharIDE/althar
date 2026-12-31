@@ -18,6 +18,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError, content};
+use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
 use super::record::{Run, Steps};
@@ -133,7 +134,9 @@ impl Runs {
             return Ok(());
         }
         if steps.ships {
-            return Err(ActError::owed("ending a Ship its review sent back"));
+            let shipping: BoxFuture<'_, ()> = Box::pin(inner.changes.carry_ship_on(run));
+            shipping.await;
+            return Ok(());
         }
         // But for the round a quick task was made a change in, which ends as the person asked.
         if run.plan.is_none() && !steps.publishes {

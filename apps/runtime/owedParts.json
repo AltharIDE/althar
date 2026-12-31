@@ -131,12 +131,6 @@
       "what": "Nothing of a call: `finish_step` of a plan with a review, where the step built something, refused with the step as it was."
     },
     {
-      "of": [],
-      "part": "ending a Ship its review sent back",
-      "waits": "A Ship's review",
-      "what": "Nothing of a call: a Ship whose lead settled what its review found."
-    },
-    {
       "of": [
         "StartPlan"
       ],
@@ -247,14 +241,6 @@
       "part": "the review after Merge now",
       "waits": "The review after a merge",
       "what": "Merge now, where a review is owed after."
-    },
-    {
-      "of": [
-        "RouteShip"
-      ],
-      "part": "stopping the review of a Ship",
-      "waits": "A Ship's review",
-      "what": "A review taken out of the route as it reads."
     },
     {
       "of": [

@@ -12,6 +12,7 @@ use althar_wire::generated::{
 use althar_wire::server::Answered;
 
 use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
+use althar_record::fields;
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::ActError;
 use althar_rt_workflow::changes::ship::MergeHow;
@@ -211,8 +212,10 @@ pub async fn ship(asked: Commanded<ShipPayload>) -> Answered<()> {
 /// `RouteShip`.
 pub async fn route_ship(asked: Commanded<RouteShipPayload>) -> Answered<()> {
     let cause = asked.cause();
-    let (changes, given) = (&asked.services.changes, asked.payload);
-    let routed = changes.route_ship(cause, given.task_id, route(&given.route));
+    let payload = fields! { "taskId" => asked.payload.task_id.as_str() };
+    let said = asked.envelope("task.route_ship", payload);
+    let (runs, given) = (&asked.services.runs, asked.payload);
+    let routed = runs.route_ship(cause, given.task_id, (route(&given.route), said));
     routed.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
