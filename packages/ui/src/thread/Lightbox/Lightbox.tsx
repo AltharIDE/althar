@@ -174,13 +174,21 @@ const roomForCaption = (caption: HTMLElement) => {
   }
 }
 
+/* a focused drawing longer than its frame has the keys that scroll it that way; anywhere else they move between the pictures */
+const scrollsBy = ({ key, target }: KeyboardEvent) => {
+  if (!(target instanceof HTMLElement) || target.dataset.drawing === undefined) return false
+  if (key === 'ArrowLeft' || key === 'ArrowRight') return target.scrollWidth > target.clientWidth
+  return (key === 'Home' || key === 'End') && target.scrollHeight > target.clientHeight
+}
+
 /**
  * Images at full size, over everything. A modal dialog: focus stays inside
  * it while it is open, Escape or a click outside closes it, and focus goes
  * back to what opened it. With a set, the arrow keys and the buttons beside
  * the name move between them, and the position is announced. A click or Z
- * shows the picture at its actual size, scrolling where it is larger than the screen. Mount it to
- * open it.
+ * shows the picture at its actual size, scrolling where it is larger than the screen. A drawing
+ * (a view with a `scale`) is as large as the screen has room for, whole, and scrolls in its frame
+ * where it can't be. Mount it to open it.
  */
 export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClose, onOpen, onSave, text }: LightboxProps) {
   const t = { ...lightboxText, ...text }
@@ -213,15 +221,21 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
     setActual(undefined)
     setPlaying(undefined)
   }
-  const zoomed = actual === image && known !== undefined
   /* given both ways up front, the frame takes the picture's shape; otherwise it stays, and the picture is capped at its measured size inside it */
   const upfront = Boolean(image?.width && image?.height)
+  /* a drawing has no size of its own to show it at: the frame fits it to the screen (its CSS), and nothing zooms */
+  const drawing = upfront && image?.src === undefined && image?.view !== undefined ? image.scale : undefined
+  const zoomed = actual === image && known !== undefined && drawing === undefined
   const frame =
     known === undefined
       ? undefined
-      : ({ [upfront || zoomed ? '--w' : '--nw']: known.width, [upfront || zoomed ? '--h' : '--nh']: known.height } as CSSProperties)
+      : ({
+          [upfront || zoomed ? '--w' : '--nw']: known.width,
+          [upfront || zoomed ? '--h' : '--nh']: known.height,
+          ...(drawing && { '--least': drawing.least, '--most': drawing.most, '--scrolling': drawing.scrolling }),
+        } as CSSProperties)
   const zoom = () => {
-    if (known) setActual(zoomed ? undefined : image)
+    if (known && !drawing) setActual(zoomed ? undefined : image)
   }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.defaultPrevented) return
@@ -230,7 +244,7 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
       e.preventDefault()
       return
     }
-    if (!several) return
+    if (!several || scrollsBy(e)) return
     if (e.key === 'ArrowRight') move(1)
     else if (e.key === 'ArrowLeft') move(-1)
     else if (e.key === 'Home') setAt(0)
@@ -267,13 +281,17 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
             <div
               className={s.image}
               style={frame}
-              data-sized={known ? '' : undefined}
+              data-sized={known && !drawing ? '' : undefined}
               data-measured={known && !upfront ? '' : undefined}
               data-actual={zoomed ? '' : undefined}
+              data-drawing={drawing ? '' : undefined}
+              /* one larger than the screen scrolls in its frame, from the keyboard too */
+              tabIndex={drawing ? 0 : undefined}
               onClick={zoom}
             >
               <ImageView
                 key={playing === image ? image.src : (image.thumb ?? image.src)}
+                className={drawing ? s.drawing : undefined}
                 image={image.animated && playing !== image && image.thumb ? { ...image, src: image.thumb } : image}
                 animate={playing === image}
                 text={t.image}

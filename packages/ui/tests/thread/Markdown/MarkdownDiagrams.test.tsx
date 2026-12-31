@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Markdown } from '../../../src/thread/Markdown/Markdown'
@@ -96,12 +96,28 @@ describe('Markdown diagrams', () => {
     expect(screen.getByRole('img', { name: 'Diagram' })).toBeInTheDocument()
   })
 
-  it('opens bigger, over the window', async () => {
+  it('opens bigger, over the window: fitted to the screen from its own size, whole where it can be, larger than it was', async () => {
     render(<Markdown source={FLOW} />)
-    await screen.findByRole('img', { name: 'Diagram' })
-    fireEvent.click(screen.getByRole('button', { name: 'Open bigger' }))
+    const small = (await screen.findByRole('img', { name: 'Diagram' })).querySelector('svg')
+    const bigger = screen.getByRole('button', { name: 'Open bigger' })
+    bigger.focus()
+    fireEvent.click(bigger)
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.querySelector('svg')).not.toBeNull()
+    const drawn = within(dialog).getByRole('img', { name: 'Diagram' })
+    expect(drawn.querySelector('svg')).not.toBeNull()
+    // The frame is told the drawing's own size, as the thread draws it, and scales it from there: never by a fixed size.
+    const frame = drawn.closest<HTMLElement>('[data-drawing]')
+    expect(frame?.style.getPropertyValue('--w')).toBe(small?.getAttribute('width'))
+    expect(frame?.style.getPropertyValue('--h')).toBe(small?.getAttribute('height'))
+    const [least, most, scrolling] = ['--least', '--most', '--scrolling'].map((name) => Number(frame?.style.getPropertyValue(name)))
+    expect(least).toBeGreaterThan(1)
+    expect(scrolling).toBeGreaterThanOrEqual(least!)
+    expect(most).toBeGreaterThan(scrolling!)
+    expect(drawn.style.getPropertyValue('--dw')).toBe('')
+    // Escape closes it, and the button that opened it has its focus back.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(bigger).toHaveFocus()
   })
 
   it('shows a diagram that doesn’t parse as its source, with mermaid’s error under it', async () => {

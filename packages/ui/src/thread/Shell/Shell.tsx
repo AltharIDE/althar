@@ -70,6 +70,12 @@ export interface ImageRef {
   status?: ImageStatus
   /** Something to draw in place of an image, when there is no src. */
   view?: ReactNode
+  /**
+   * For a view that is a drawing, with no pixels of its own (a diagram), whose `width` and `height` are its size where it
+   * was opened from: how many times that the Lightbox draws it. Whole, as large as the screen has room for, from `least`
+   * to `most`; `scrolling` where it can't be whole at its least, and scrolls. It fills the box it is given.
+   */
+  scale?: { readonly least: number; readonly most: number; readonly scrolling: number }
 }
 
 /** How saving a picture went: kept, not wanted after all (the person cancelled), or not kept, with why in a line. */
