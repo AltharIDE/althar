@@ -35,6 +35,8 @@ impl Ready {
         assert_eq!(ran, "info: Running a failed check on PR #2 again.");
         assert!(self.stage.told().is_empty());
         self.stage.later(SHOWS).await;
+        // The host says it runs for one reading, which a turn of listening meanwhile may have had or not.
+        self.stage.look().await;
         self.checks(ChecksOverall::Failed).await;
     }
 }
