@@ -181,7 +181,7 @@ impl Sessions {
     /// Starts an agent on a thread and tells it something, as `telling` does, no turn starting before it is over: its first
     /// would go on its brief alone, without what it is told.
     pub async fn starting_told<F: Future>(&self, thread_id: &str, telling: F) -> F::Output {
-        self.0.batches.hold(thread_id, telling).await
+        self.0.batches.starting(thread_id, telling).await
     }
 
     /// Takes a message back, by its thread's item, while it waits.
