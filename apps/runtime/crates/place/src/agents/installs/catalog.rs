@@ -14,13 +14,14 @@ use althar_domain::AggregateType;
 use althar_kit::background::Work;
 use althar_kit::errors::AgentConnectionRefusedWhy as Why;
 use althar_kit::js::{patterns, trim};
-use althar_record::{Cause, Change, Lane, WriteError, Writing, sql};
+use althar_record::{Cause, Change, Lane, StoreError, WriteError, Writing, sql};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::redact::redact;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::oneshot;
 
 use super::Installs;
 use super::downloads::{Downloads, within};
@@ -701,11 +702,7 @@ impl AgentCatalog {
             _ => (String::new(), "[]".to_owned()),
         };
         let unkept = |error: WriteError| redact(&error.to_string());
-        let id = recorded(base, launched.0, launched.1).await;
-        let recorded = Recorded {
-            base: base.clone(),
-            id: Some(id.map_err(unkept)?),
-        };
+        let recorded = Recorded::of(base, launched).await.map_err(unkept)?;
         let started = recorded.on_start();
         let root = base.roots.probe.clone();
         let root = root.map_or_else(std::env::temp_dir, std::path::PathBuf::from);
@@ -775,6 +772,22 @@ struct Recorded {
 }
 
 impl Recorded {
+    /// Records it, about to be started. As work of its own, handed on whole: a check let go of just as the store takes it
+    /// still has its end recorded, by whoever holds it last.
+    async fn of(base: &Base, (executable, args): (String, String)) -> Result<Self, WriteError> {
+        let (tell, told) = oneshot::channel();
+        let its = base.clone();
+        let recording = async move {
+            let id = recorded(&its, executable, args).await;
+            let _ = tell.send(id.map(|id| Self {
+                base: its,
+                id: Some(id),
+            }));
+        };
+        (base.background).fork("AgentCatalog.checkRecorded", &base.scope, recording);
+        told.await.unwrap_or(Err(StoreError::Closed.into()))
+    }
+
     /// Records that it runs, once it does.
     fn on_start(&self) -> OnProcess {
         let (base, id) = (self.base.clone(), self.id.clone().unwrap_or_default());

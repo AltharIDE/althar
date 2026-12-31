@@ -7,6 +7,7 @@ import type { OtherTool } from '@althar/domain'
 import { cleanUp } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 
+import { checkoutKey } from '../worktrees/local'
 import type { Places, Roots } from './places'
 
 /*
@@ -141,7 +142,12 @@ const orcaDomains = (db: DatabaseSync, domains: ReadonlyArray<string>) => {
 const orca = async (places: Places): Promise<Stores> => {
   const worktrees: Array<Recorded> = []
   const roots: Array<string> = []
+  // Its folder's two names are one folder on a disk that ignores case, as a Mac's: read once.
+  const read = new Set<string>()
   for (const data of places.orca) {
+    const folder = checkoutKey(data)
+    if (read.has(folder)) continue
+    read.add(folder)
     const index = record(await readJson(join(data, 'orca-profile-index.json')))
     const listed = Array.isArray(index?.['profiles']) ? index['profiles'] : []
     const ids = new Set(['local-default', ...listed.flatMap((one) => text(record(one)?.['id']) ?? [])])

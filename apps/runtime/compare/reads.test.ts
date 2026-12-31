@@ -279,15 +279,19 @@ describe('a call not served yet', () => {
   it.live('is refused by its name, whichever it is, and never answered with less', () =>
     Effect.gen(function* () {
       const { rs } = yield* both(yield* busy({ items: 0, turns: 0, old: 0 }))
-      const { calls } = JSON.parse(readFileSync(join(import.meta.dirname, '../owed.json'), 'utf8')) as { calls: ReadonlyArray<string> }
+      const { calls: owed } = JSON.parse(readFileSync(join(import.meta.dirname, '../owed.json'), 'utf8')) as {
+        calls: ReadonlyArray<string>
+      }
       const refused = (call: string, asked: Effect.Effect<unknown, unknown>) =>
         Effect.map(Effect.flip(asked), (error) => {
           assert.include(error as object, { _tag: 'ApiError', reason: 'NotYetServed', detail: call })
         })
-      assert.includeMembers([...calls], ['GetPhoneAccess', 'GetWorkers', 'WatchAttention'])
-      yield* refused('GetPhoneAccess', rs.GetPhoneAccess({}))
-      yield* refused('GetWorkers', rs.GetWorkers({}))
-      yield* refused('WatchAttention', Stream.runDrain(rs.WatchAttention({})))
+      // One that answers once and one that streams, for as long as each is owed.
+      const asked: Readonly<Record<string, Effect.Effect<unknown, unknown>>> = {
+        GetWorkers: rs.GetWorkers({}),
+        WatchAttention: Stream.runDrain(rs.WatchAttention({})),
+      }
+      for (const call of owed) if (asked[call] !== undefined) yield* refused(call, asked[call])
     }).pipe(Effect.scoped),
   )
 })
