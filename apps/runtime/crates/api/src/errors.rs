@@ -157,6 +157,8 @@ fn own_way(what: Gone) -> Option<&'static str> {
         ),
         Gone::Picture => Some("This picture isn’t kept here."),
         Gone::Preview => Some("This worker preview connection is unavailable."),
+        Gone::Worker => Some("This workspace has no such worker."),
+        Gone::ProjectHere => Some("That project isn’t in this workspace."),
         _ => None,
     }
 }

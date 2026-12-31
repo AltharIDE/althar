@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::json::{decoded, parse, text, text_or_none};
 use crate::standing::line::at_work::{Holder, Reason};
+use crate::standing::line::on_workers::{Load, enrolled_name, loads};
 use crate::standing::line::{place_of, places, queue};
 use crate::{Connection, Reading};
 
@@ -43,6 +44,48 @@ struct UpNext {
     who: Vec<String>,
     /// The other automations' runs at work, where it is an automation's.
     automations: Vec<String>,
+    worker: Option<ForWorker>,
+}
+
+/// The worker a task waits for, and how busy it is.
+struct ForWorker {
+    name: String,
+    load: Option<Load>,
+    /// Of an older release, whose folder it holds, by name, where that isn't this task's: none within where it says none.
+    holds: Option<Option<String>>,
+}
+
+impl ForWorker {
+    fn words(&self, place: &str, who: &[String]) -> String {
+        let (name, load) = (&self.name, self.load.as_ref());
+        if load.is_some_and(|load| load.is_updating) {
+            return format!(
+                "{place}, waiting for {name}, which is updating. It starts there once {name} is back."
+            );
+        }
+        let there = load.map_or(0, |load| load.running.len());
+        let is_older = load.is_some_and(|load| !load.is_side_by_side);
+        if let Some(holds) = self.holds.as_ref().filter(|_| is_older && there == 0) {
+            let why = match holds {
+                None => "it says it is busy, though with none of this workspace's tasks".to_owned(),
+                Some(task) => {
+                    format!("it still holds {task}'s folder, until that task's run ends")
+                }
+            };
+            return format!(
+                "{place}, waiting for {name}, an older release that runs one task at a time: {why}. It starts there once {name} lets it go."
+            );
+        }
+        let at_once = load.map_or(1, |load| load.at_once.count);
+        let are = if there == 1 { "is" } else { "are" };
+        let who = match who.is_empty() {
+            true => String::new(),
+            false => format!(": {}", listed(who)),
+        };
+        format!(
+            "{place}, waiting for {name}: {there} of the {at_once} it runs at once {are} at work there{who}. It starts there once {name} has room."
+        )
+    }
 }
 
 /// Who holds the places: each agent at work, then each task that keeps one only by what it left running, with what.
@@ -93,6 +136,9 @@ impl UpNext {
             Some(0) => "It is first in Up next".to_owned(),
             Some(nth) => format!("It is number {} in Up next", nth + 1),
         };
+        if let Some(worker) = &self.worker {
+            return worker.words(&place, &self.who);
+        }
         if self.offline {
             return format!("{place}, waiting for this computer to be back online.");
         }
@@ -153,6 +199,11 @@ pub fn up_next_words(
         |row| row.get(0),
     )?;
     let automated: HashSet<String> = automated.into_iter().collect();
+    let worker = minds.waits_for_worker(task_id);
+    let load = match &worker {
+        Some(worker) => loads(connection, &reading.minding, &places.holders)?.remove(worker),
+        None => None,
+    };
     let holders: Vec<&Holder> = places.holders.iter().collect();
     // An automation's run waits for the others' at work, which take one place at a time.
     let others = |holder: &&Holder| {
@@ -163,8 +214,12 @@ pub fn up_next_words(
         false => Vec::new(),
     };
     let mut named = HashMap::new();
-    for holder in &holders {
-        let id = &holder.agent.task_id;
+    let holds = load.as_ref().and_then(|load| load.holds.clone());
+    let held = holds.iter().flatten();
+    for id in (holders.iter())
+        .map(|holder| &holder.agent.task_id)
+        .chain(held)
+    {
         let slug = "SELECT slug FROM tasks WHERE id = ?1";
         if let Some(slug) = first(connection, slug, [id], |row| row.get(0))? {
             named.insert(id.clone(), slug);
@@ -176,14 +231,24 @@ pub fn up_next_words(
         on.map_or_else(Vec::new, |on| on.left.clone())
     };
     let place = place_of(connection, &places, project_id, task_id)?;
+    let theirs = holders.iter().copied();
+    let theirs: Vec<&Holder> = theirs.filter(|one| one.worker_id == worker).collect();
+    let name = |task: &String| named.get(task).unwrap_or(task).clone();
+    let is_other = |holds: &Option<String>| holds.as_deref() != Some(task_id);
+    let worker = worker.map(|worker| ForWorker {
+        name: enrolled_name(reading.minding.workers(), &worker),
+        holds: (holds.filter(is_other)).map(|holds| holds.as_ref().map(name)),
+        load,
+    });
     let waiting = UpNext {
         nth: place.map(|place| place.place - 1),
         offline: !places.online,
         at_once: places.capacity.count,
         configured: places.configured,
         held: minds.held_back(task_id),
-        who: who_of(&holders, &named, left),
+        who: who_of(&theirs, &named, left),
         automations: who_of(&automations, &named, left),
+        worker,
     };
     Ok(waiting.words())
 }

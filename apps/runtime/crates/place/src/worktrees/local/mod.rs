@@ -25,6 +25,7 @@ use std::sync::Arc;
 use althar_domain::AggregateType;
 use althar_git::{Git, GitFailed};
 use althar_kit::background::KeyedLock;
+use althar_kit::files::TaskRoot;
 use althar_record::json::Json;
 use althar_record::ledger::Set;
 use althar_record::{Fact, Ledger, Writing, fields};
@@ -55,7 +56,7 @@ pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub room: Room,
     pub folders: Arc<Folders>,
     /// What tears a worktree down before it goes.
@@ -68,7 +69,7 @@ pub struct Local {
     ledger: Ledger,
     reads: Reads,
     instance: Instance,
-    worktree_root: PathBuf,
+    worktree_root: TaskRoot,
     room: Room,
     folders: Arc<Folders>,
     setups: Setups,

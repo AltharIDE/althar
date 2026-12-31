@@ -9,8 +9,8 @@ use althar_connectors::errors::ConnectorFailed;
 use althar_connectors::model::{Container, ForkSource, ForkedFrom, Issue, MergeRules, Product};
 use althar_connectors::products::Adapter;
 use althar_connectors::testing::{
-    By, CheckRerun, FakeCheck, FakeComment, FakeFailure, FakeGate, FakeIssue, FakeListing,
-    FakePullRequest, FakeRun, FakeService, FakeServiceOptions, PushUrl, Said,
+    BranchAt, By, CheckRerun, FakeCheck, FakeComment, FakeFailure, FakeGate, FakeIssue,
+    FakeListing, FakePullRequest, FakeRun, FakeService, FakeServiceOptions, PushUrl, Said,
 };
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
@@ -72,6 +72,7 @@ fn options(kept: &Value) -> FakeServiceOptions {
     let (of_changes, of_commits) = (table("checksFor"), table("checksOn"));
     let bypass = kept["canBypassQueue"].as_bool();
     let rules: Option<MergeRules> = may(&kept["rulesOf"]);
+    let branches = table("branchAt");
     let pushes = kept["pushUrl"].as_str().map(str::to_owned);
     let push_header = kept["pushHeader"].as_str();
     FakeServiceOptions {
@@ -79,6 +80,9 @@ fn options(kept: &Value) -> FakeServiceOptions {
         web_url: may(&kept["webUrl"]),
         push_url: pushes.map(|within| -> PushUrl {
             Arc::new(move |path| format!("{within}/{}.git", path.join("/")))
+        }),
+        branch_at: kept["branchAt"].is_object().then(|| -> BranchAt {
+            Arc::new(move |url, branch| may(&branches[format!("{url} {branch}")]))
         }),
         push_header: push_header.map(Secret::new),
         head_of: told(&kept["headOf"], may),

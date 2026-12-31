@@ -4,7 +4,7 @@
 //! canvas at a time and one of a repository at a time, and the canvas says how it went. One that Althar's closing cut short
 //! goes on as it next starts.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
@@ -12,6 +12,7 @@ use althar_connectors::model::{ChangeRequest, NewChange};
 use althar_git::Git;
 use althar_git::remotes::Push;
 use althar_kit::background::{Background, KeyedLock, Scope};
+use althar_kit::files::TaskRoot;
 use althar_record::json::Json;
 use althar_record::rusqlite::{Connection, OptionalExtension as _, Row};
 use althar_record::{Ledger, Writing, fields, sql};
@@ -43,7 +44,7 @@ pub struct Parts {
     pub artifacts: Artifacts,
     pub connections: Connections,
     pub git: Git,
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub host_moved: HostMoved,
     pub background: Background,
     pub scope: Scope,
@@ -723,7 +724,7 @@ impl Shared {
                 empty.map_err(|failed| at("save the files")(failed.into()))?
             }
         };
-        let worktree_root = &self.parts.worktree_root;
+        let worktree_root = self.parts.worktree_root.now();
         let staged = async |worktree: &Path| -> Result<String, Fault> {
             let path = folder_path(&save.path);
             stage(git, worktree, path, wrote.as_ref(), files).await?;
@@ -763,7 +764,7 @@ impl Shared {
             }
             Ok(commit)
         };
-        let commit = in_a_worktree(git, checkout, worktree_root, &from, staged).await;
+        let commit = in_a_worktree(git, checkout, &worktree_root, &from, staged).await;
         let commit = commit.map_err(at("save the files"))?;
         if !in_a_pull || same_open.is_some() {
             return Ok(());

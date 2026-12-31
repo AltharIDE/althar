@@ -26,9 +26,23 @@ const card = (n: number, section: string, before: Input, after: Input, everywher
   const id = `item_${String(n).repeat(32)}`
   const by = { kind: 'coordinator', taskId: null, title: null }
   const content = {
-    ...{ changeId: null, section, title: section, project: null },
-    moves: Object.keys(after).map((key) => ({ key, label: key, before: 'before', after: 'after', changes: [`${key} changed`] })),
-    ...{ by, loosens: true, words: null, why: null, state: 'asked', said: null },
+    changeId: null,
+    section,
+    title: section,
+    project: null,
+    moves: Object.keys(after).map((key) => ({
+      key,
+      label: key,
+      before: 'before',
+      after: 'after',
+      changes: [`${key} changed`],
+    })),
+    by,
+    loosens: true,
+    words: null,
+    why: null,
+    state: 'asked',
+    said: null,
   }
   const [created_at, updated_at] = [at, at]
   const on = { project_id: project, thread_id: coordinator }
@@ -37,8 +51,18 @@ const card = (n: number, section: string, before: Input, after: Input, everywher
     {
       into: 'setting_changes',
       row: {
-        ...{ id: `item_${String(n + 4).repeat(32)}`, ...on, item_id: id, section, change: whole, before, after, by_kind: 'coordinator' },
-        ...{ loosens: 1, state: 'asked', created_at, updated_at },
+        id: `item_${String(n + 4).repeat(32)}`,
+        ...on,
+        item_id: id,
+        section,
+        change: whole,
+        before,
+        after,
+        by_kind: 'coordinator',
+        loosens: 1,
+        state: 'asked',
+        created_at,
+        updated_at,
         ...(everywhere ? { project_id: null } : {}),
       },
     },
