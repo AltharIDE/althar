@@ -14,7 +14,7 @@ import { fetchedInto } from '../../../src/kit/git/git'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { makeBases } from '../../../src/workflow/conflicts/bases'
 import { makeUnsentConflicts } from '../../../src/workflow/conflicts/unsentConflicts'
-import { hosted, repository, until } from '../../support/support'
+import { hosted, repository, settle, until } from '../../support/support'
 import {
   FAILED,
   PASSED,
@@ -88,7 +88,8 @@ describe('a pull request whose folder was switched to another branch', () => {
       git(working, 'add', '.')
       git(working, 'commit', '-q', '-m', 'Another')
       git(working, 'push', '-q', bare, 'main')
-      yield* Effect.sleep('1500 millis')
+      yield* (yield* Changes).resolveNow({ projectId })
+      yield* settle()
       assert.isNull(yield* unsentOf(projectId))
       assert.deepStrictEqual(yield* rounds(taskId), [])
     }).pipe(Effect.provide(runtimeWith({ github: hostOf(bare, () => PASSED) })))
@@ -133,7 +134,7 @@ describe('why a conflict wasn’t asked of its lead', () => {
       yield* says(projectId, `Its folder is on sam/idea now, not ${BRANCH}.`)
       yield* taskSays(taskId, false)
       yield* (yield* Changes).resolveNow({ taskId }, true)
-      yield* Effect.sleep('1 second')
+      yield* settle()
       assert.isNotNull(yield* unsentOf(projectId))
       git(bare, 'update-ref', 'refs/heads/main', was)
       yield* says(projectId, null)
