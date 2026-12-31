@@ -268,7 +268,10 @@ export const insideElectron = async (driver: ElectronDriver) => {
       const began = performance.now()
       for (const [, at, by] of deltas) {
         await until(began + at)
-        mouse('mouseWheel', a, b, rest.includes('across') ? { deltaX: by, deltaY: 0 } : { deltaX: 0, deltaY: by })
+        const turned = at / 90
+        const [x, y] = rest.includes('wandering') ? [a + 12 * Math.sin(turned), b + 12 * (Math.cos(turned) - 1)] : [a, b]
+        if (rest.includes('wandering')) mouse('mouseMoved', x, y)
+        mouse('mouseWheel', x, y, rest.includes('across') ? { deltaX: by, deltaY: 0 } : { deltaX: 0, deltaY: by })
       }
       return { input: undefined }
     }

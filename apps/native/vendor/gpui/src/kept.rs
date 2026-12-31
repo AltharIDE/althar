@@ -330,6 +330,28 @@ struct Content {
     max: Point<Pixels>,
     /// The part the box is in, and so what it holds.
     holder: Weak<Facts>,
+    /// The same as `at` for what says where it stands in it, from draw to draw.
+    gone: Rc<Gone>,
+}
+
+/// How far a box had scrolled in the last frame, and in the one being drawn.
+#[derive(Default)]
+struct Gone {
+    shown: Cell<Point<Pixels>>,
+    next: Cell<Point<Pixels>>,
+}
+
+/// The boxes something was drawn in, and how far each had scrolled then ([`Window::stands_in`]).
+#[derive(Clone, Default)]
+pub struct StandsIn(SmallVec<[(Rc<Gone>, Point<Pixels>); 1]>);
+
+impl StandsIn {
+    /// How far it had gone, in the last frame, from where it was drawn, with what the boxes hold ([`crate::StatefulInteractiveElement::slides`]).
+    pub fn gone(&self) -> Point<Pixels> {
+        (self.0.iter()).fold(Point::default(), |by, (gone, drawn)| {
+            by + (gone.shown.get() - *drawn)
+        })
+    }
 }
 
 /// Its scrollbars, which are drawn anew as it goes.
@@ -634,6 +656,12 @@ pub(crate) struct Keeping {
     adrift: Vec<Weak<Facts>>,
     travelled_at: Option<Instant>,
     resting: Option<Task<()>>,
+    /// When a wheel was last turned.
+    pub(crate) wheeled_at: Option<Instant>,
+    /// Where the pointer was last moved to meanwhile, for what hears that to be told once they rest.
+    pub(crate) moved: Option<crate::MouseMoveEvent>,
+    /// The boxes that are scrolled otherwise in the frame being drawn than in the last.
+    gone: Vec<Rc<Gone>>,
     /// The parts out of sight laid out otherwise than they were drawn, when the last was, and what draws them a few at a
     /// time once that rests.
     behind: Vec<Weak<Facts>>,
@@ -1408,6 +1436,34 @@ impl Window {
         }
     }
 
+    /// The boxes what is prepainted now is in, for what remembers from frame to frame where it stands: what they hold goes as
+    /// they scroll with nothing of it drawn.
+    pub fn stands_in(&self) -> StandsIn {
+        let open = self.keeping.open.borrow();
+        let boxes = open
+            .iter()
+            .filter_map(|part| match &*part.of_a_box.borrow() {
+                Some(OfABox::Content(content)) => Some((content.gone.clone(), content.at)),
+                _ => None,
+            });
+        StandsIn(boxes.collect())
+    }
+
+    /// What says where it stood in the last frame is told of this one from now on, which is drawn.
+    pub(crate) fn boxes_are_shown(&mut self) {
+        for gone in self.keeping.gone.drain(..) {
+            gone.shown.set(gone.next.get());
+        }
+    }
+
+    /// A box is scrolled `at` in the frame being drawn.
+    fn goes(&mut self, gone: &Rc<Gone>, at: Point<Pixels>) {
+        gone.next.set(at);
+        if gone.shown.get() != at {
+            self.keeping.gone.push(gone.clone());
+        }
+    }
+
     /// What is drawn now keeps to a place in the window as what it is in scrolls: that is then drawn anew for each frame.
     pub fn sticks_here(&self) {
         for part in self.keeping.open.borrow().iter() {
@@ -1605,12 +1661,18 @@ impl Window {
             _ => false,
         };
         facts.travels.set(ready);
+        let gone = match &*facts.of_a_box.borrow() {
+            Some(OfABox::Content(content)) => content.gone.clone(),
+            _ => Rc::default(),
+        };
+        self.goes(&gone, at);
         self.begins_in_a_box(facts, bounds, cx);
         *facts.of_a_box.borrow_mut() = Some(OfABox::Content(Content {
             offset: offset.clone(),
             at,
             max,
             holder,
+            gone,
         }));
         let past = (ready && self.cut.is_none() && !self.is_read_whole()).then(|| ContentMask {
             bounds: self.content_mask().bounds.dilate(AHEAD),
@@ -1726,6 +1788,8 @@ impl Window {
         } else if let Some(travel) = self.slide_to(part) {
             if let Some(OfABox::Content(content)) = &mut *part.of_a_box.borrow_mut() {
                 content.at = content.at + travel.by;
+                let (gone, at) = (content.gone.clone(), content.at);
+                self.goes(&gone, at);
             }
             self.slides(part, &mut alone, travel.by, cx);
             self.keeping.adrift.push(Rc::downgrade(part));
@@ -1980,6 +2044,17 @@ impl Window {
         drop(last);
     }
 
+    /// Whether something went where it wasn't drawn as a wheel was turned a moment ago, and hasn't come to rest there. What
+    /// goes as something grows, a thread as it is written, may never rest.
+    pub(crate) fn slides_by_hand(&self, cx: &App) -> bool {
+        let now = cx.background_executor().clock_now();
+        let just =
+            |at: Option<Instant>| at.is_some_and(|at| now.saturating_duration_since(at) < RESTS);
+        !self.keeping.adrift.is_empty()
+            && just(self.keeping.travelled_at)
+            && just(self.keeping.wheeled_at)
+    }
+
     /// Something that travels has: it is drawn where it is once it rests.
     fn has_moved(&mut self, cx: &mut App) {
         self.keeping.travelled_at = Some(cx.background_executor().clock_now());
@@ -1998,6 +2073,8 @@ impl Window {
                         return false;
                     }
                     window.keeping.resting = None;
+                    // What hears that has it all drawn first.
+                    window.hears_held_move(cx);
                     if window.lands() {
                         window.draw_what_changed();
                     }
@@ -4324,6 +4401,8 @@ mod tests {
         pressed: Rc<RefCell<Vec<usize>>>,
         motion: crate::LoopMotion,
         sticks: bool,
+        /// Where the pointer was heard to move to.
+        moved: Rc<RefCell<Vec<Point<Pixels>>>>,
     }
 
     const CARD: f32 = 60.;
@@ -4397,7 +4476,10 @@ mod tests {
             });
             // It scrolls sideways where it is too narrow for its lanes, as a board does: here it isn't.
             let board = div().id("board").size_full().overflow_x_scroll();
-            div().size_full().bg(rgb(0xeeeeee)).child(board.child(lane))
+            let moved = self.moved.clone();
+            (div().size_full().bg(rgb(0xeeeeee)))
+                .on_mouse_move(move |event, _, _| moved.borrow_mut().push(event.position))
+                .child(board.child(lane))
         }
     }
 
@@ -4424,6 +4506,7 @@ mod tests {
             drawn: Rc::default(),
             cards: Rc::default(),
             pressed: Rc::default(),
+            moved: Rc::default(),
             motion: crate::LoopMotion::new(Duration::from_secs(1), since, |at| crate::LoopPose {
                 opacity: at,
                 ..Default::default()
@@ -4490,6 +4573,32 @@ mod tests {
         // And so is one that holds what keeps to its place in the window.
         let (view, cx) = lane(true, true, 2., cx);
         assert_eq!(wheel(&view, -40., cx).0, 1);
+    }
+
+    /// The pointer moves as the wheel turns, as a hand's does: the lane isn't drawn for it, what it is over is lit, and what
+    /// hears it is told once the scroll rests, or before a press is.
+    #[gpui::test]
+    fn a_pointer_that_moves_as_a_box_scrolls_draws_none_of_it(cx: &mut TestAppContext) {
+        let (view, cx) = lane(true, false, 2., cx);
+        let to = |step: usize| point(px(100.), px(150. + step as f32));
+        let moved = |cx: &mut VisualTestContext| view.read_with(cx, |lane, _| lane.moved.take());
+        wheel(&view, -40., cx);
+        moved(cx);
+        for step in 0..20 {
+            cx.simulate_mouse_move(to(step), None, Modifiers::none());
+            let (lane, cards) = wheel(&view, -40., cx);
+            assert!(lane == 0 && cards <= 2, "step {step}: {lane}, {cards}");
+            assert_eq!(moved(cx), []);
+        }
+        cx.executor().advance_clock(RESTS * 2);
+        cx.run_until_parked();
+        assert_eq!(moved(cx), [to(19)]);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        // Pressed, it has come there first.
+        wheel(&view, -40., cx);
+        cx.simulate_mouse_move(to(30), None, Modifiers::none());
+        cx.simulate_mouse_down(to(30), crate::MouseButton::Left, Modifiers::none());
+        assert_eq!(moved(cx), [to(30)]);
     }
 
     #[gpui::test]

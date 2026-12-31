@@ -5731,6 +5731,7 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.boxes_are_shown();
         self.scene_animation_interval.set(
             self.rendered_frame
                 .scene
@@ -9291,6 +9292,45 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        match &event {
+            PlatformInput::MouseMove(moved) if self.holds_moves(moved, cx) => {
+                (self.mouse_position, self.modifiers) = (moved.position, moved.modifiers);
+                self.keeping.moved = Some(moved.clone());
+                return DispatchEventResult {
+                    propagate: true,
+                    default_prevented: false,
+                };
+            }
+            // A newer one is all a move that was held has to say.
+            PlatformInput::MouseMove(moved) if moved.pressed_button.is_none() => {
+                self.keeping.moved = None;
+            }
+            PlatformInput::Scroll(_) => {
+                self.keeping.wheeled_at = Some(cx.background_executor().clock_now());
+            }
+            _ => self.hears_held_move(cx),
+        }
+        self.hears(event, cx)
+    }
+
+    /// Whether a move of the pointer waits, as what a box holds goes by under it: heard, all of that would be drawn anew where
+    /// it is, for each frame of the scroll. What it is over is lit all the same, by each frame, and it is heard once that
+    /// rests, or before anything else is.
+    fn holds_moves(&self, moved: &MouseMoveEvent, cx: &App) -> bool {
+        self.slides_by_hand(cx)
+            && moved.pressed_button.is_none()
+            && !cx.has_active_drag()
+            && self.captured_hitbox.is_none()
+            && self.middle_scroll.is_none()
+    }
+
+    pub(crate) fn hears_held_move(&mut self, cx: &mut App) {
+        if let Some(moved) = self.keeping.moved.take() {
+            self.hears(PlatformInput::MouseMove(moved), cx);
+        }
+    }
+
+    fn hears(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         match event {

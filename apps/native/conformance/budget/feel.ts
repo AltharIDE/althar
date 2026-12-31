@@ -284,7 +284,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
 
   const every = (seen: Seen) => seen.showed?.[0]?.every ?? FRAME
   /** A flick back and forward over (x, y): each frame against where the fingers had it. */
-  const flicked = async (what: string, x: number, y: number, way: '' | ' across' = '', first: 1 | -1 = 1) => {
+  const flicked = async (what: string, x: number, y: number, way: '' | ' across' | ' wandering' = '', first: 1 | -1 = 1) => {
     const seen: Seen[] = []
     const all: Judder[] = []
     begins()
@@ -404,6 +404,8 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     // Over the lane that holds more than shows: the others have nothing to scroll.
     const lane = await found(/^Up next$/)
     await flicked('a full board', lane.x, height / 2)
+    // As a hand's pointer does that isn't quite still.
+    await flicked('a full board, the pointer moving', lane.x, height / 2, ' wandering')
     // A dozen times and more: each is few frames, and one slow one among them would be the figure.
     await moved('the finder opening and shutting', Array.from({ length: 4 }, () => ['key ctrl+k', 'key Escape']).flat())
   }

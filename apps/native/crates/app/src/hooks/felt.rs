@@ -6,8 +6,9 @@
 //! - `felt keys ["cmd-k", …]`: keys, one straight after another, or `felt send …`, left to do what they do; `felt type <every> <letters>`: a letter each so many ms;
 //! - `felt click <x> <y>`, `felt wheel <times> <every> <x> <y> <px>`, `felt drag <x> <y> <to x> <to y> <ms>`, whose Escape
 //!   puts back what it moved, `felt pinch <times> <every> <x> <y> <share>`, `felt size <w> <h> <to w> <to h> <ms>`;
-//! - `felt flick <x> <y> [across] [[felt, heard, by], …]`: a trackpad's wheel events (conformance/budget/judder.ts): when the pad felt
-//!   each and when it is heard, in ms, and how far it goes, in px;
+//! - `felt flick <x> <y> [across] [wandering] [[felt, heard, by], …]`: a trackpad's wheel events (conformance/budget/judder.ts):
+//!   when the pad felt each and when it is heard, in ms, and how far it goes, in px, the pointer moving some px round there
+//!   meanwhile where it is `wandering`;
 //! - `felt wait <ms>`: until nothing is drawn, from then; `felt watch <ms>`: that long.
 //!
 //! The others answer once no frame came for a while after the last of it. Frames are in ms from when it began, the pointer
@@ -282,7 +283,7 @@ pub(super) async fn answer(
         }
         ("flick", &[x, y, ..]) => {
             let (way, deltas) = rest.split_once('[').ok_or("which deltas")?;
-            let across = way.contains("across");
+            let (across, wanders) = (way.contains("across"), way.contains("wandering"));
             let deltas: Vec<[f64; 3]> =
                 serde_json::from_str(&format!("[{deltas}")).map_err(|why| why.to_string())?;
             hand.points("move", (x, y), false)?;
@@ -292,6 +293,15 @@ pub(super) async fn answer(
                 let due = began + Duration::from_secs_f64(heard / 1000.);
                 hand.until(due).await;
                 late.push(due.elapsed().as_secs_f64() * 1000.);
+                let (x, y) = match wanders {
+                    true => {
+                        let turned = (heard / 90.) as f32;
+                        let to = (x + 12. * turned.sin(), y + 12. * (turned.cos() - 1.));
+                        hand.points("move", to, false)?;
+                        to
+                    }
+                    false => (x, y),
+                };
                 let event = PlatformInput::Scroll(ScrollEvent {
                     position: point(px(x), px(y)),
                     delta: ScrollDelta::Pixels(match across {

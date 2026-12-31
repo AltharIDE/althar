@@ -8,17 +8,17 @@ ms. Where it says so (`slides`), what it holds is a stretch of the last frame, p
 px past what shows of it, and its scrollbars alone are drawn anew. It is drawn where it is once it rests, or as anything but the
 wheel is heard, as what travels is. What a loop moves, and what fades as one, can be put elsewhere so too.
 ---
- gpui/src/elements/div.rs        | 143 +++++-
+ gpui/src/elements/div.rs        | 143 ++++-
  gpui/src/elements/mod.rs        |   4 +-
  gpui/src/elements/scrollbars.rs |  10 +
  gpui/src/gpui.rs                |   2 +-
- gpui/src/kept.rs                | 783 +++++++++++++++++++++++++++++++-
+ gpui/src/kept.rs                | 892 +++++++++++++++++++++++++++++++-
  gpui/src/leaving.rs             |   1 +
  gpui/src/looped.rs              |  19 +
- gpui/src/path_winding.rs        |  26 ++
+ gpui/src/path_winding.rs        |  26 +
  gpui/src/scene.rs               |  95 +++-
- gpui/src/window.rs              |   6 +-
- 10 files changed, 1030 insertions(+), 59 deletions(-)
+ gpui/src/window.rs              |  46 +-
+ 10 files changed, 1179 insertions(+), 59 deletions(-)
 
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
 index b4b0b06..dae6434 100644
@@ -351,7 +351,7 @@ index 1b5845e..404cf2b 100644
      pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
          let view = window.current_view();
 diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
-index 4284bca..8ddbbc8 100644
+index 4284bca..b09f77a 100644
 --- a/gpui/src/gpui.rs
 +++ b/gpui/src/gpui.rs
 @@ -142,7 +142,7 @@ pub use gpui_util::arc_cow::ArcCow;
@@ -359,12 +359,12 @@ index 4284bca..8ddbbc8 100644
  pub use inspector::*;
  pub use interactive::*;
 -pub use kept::{HeldStates, Kept, Notes, Surroundings, kept};
-+pub use kept::{HeldStates, Keeps, Kept, Notes, Stuck, Surroundings, kept};
++pub use kept::{HeldStates, Keeps, Kept, Notes, StandsIn, Stuck, Surroundings, kept};
  pub use keymap::*;
  pub use leaving::{Leaves, Leaving, LeftBehind, leaving};
  pub use letters::Letters;
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index 742919c..1b68360 100644
+index 742919c..bba6dfa 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
 @@ -20,6 +20,7 @@ use crate::{
@@ -386,7 +386,7 @@ index 742919c..1b68360 100644
  /// For how long after something travelled a part drawn is taken to be about to, and is drawn past what shows of it.
  const MOVING: Duration = Duration::from_millis(200);
  /// How long what travelled has to rest to be drawn where it is.
-@@ -282,15 +287,64 @@ pub(crate) struct Facts {
+@@ -282,15 +287,86 @@ pub(crate) struct Facts {
      /// Whether it travels ([`Kept::travels`]), and whether something in it stands where it was drawn.
      travels: Cell<bool>,
      stands: Cell<bool>,
@@ -433,6 +433,28 @@ index 742919c..1b68360 100644
 +    max: Point<Pixels>,
 +    /// The part the box is in, and so what it holds.
 +    holder: Weak<Facts>,
++    /// The same as `at` for what says where it stands in it, from draw to draw.
++    gone: Rc<Gone>,
++}
++
++/// How far a box had scrolled in the last frame, and in the one being drawn.
++#[derive(Default)]
++struct Gone {
++    shown: Cell<Point<Pixels>>,
++    next: Cell<Point<Pixels>>,
++}
++
++/// The boxes something was drawn in, and how far each had scrolled then ([`Window::stands_in`]).
++#[derive(Clone, Default)]
++pub struct StandsIn(SmallVec<[(Rc<Gone>, Point<Pixels>); 1]>);
++
++impl StandsIn {
++    /// How far it had gone, in the last frame, from where it was drawn, with what the boxes hold ([`crate::StatefulInteractiveElement::slides`]).
++    pub fn gone(&self) -> Point<Pixels> {
++        (self.0.iter()).fold(Point::default(), |by, (gone, drawn)| {
++            by + (gone.shown.get() - *drawn)
++        })
++    }
 +}
 +
 +/// Its scrollbars, which are drawn anew as it goes.
@@ -451,7 +473,7 @@ index 742919c..1b68360 100644
  /// How a part was last drawn.
  #[derive(Default)]
  struct Last {
-@@ -562,6 +616,8 @@ pub(crate) struct Keeping {
+@@ -562,6 +638,8 @@ pub(crate) struct Keeping {
      counts: (usize, usize),
      /// Which were drawn anew in this frame, and why, where the frame's phases are said ([`Phases`]).
      why: Vec<String>,
@@ -460,7 +482,20 @@ index 742919c..1b68360 100644
      /// The parts being drawn, the innermost last.
      open: RefCell<Vec<Rc<Facts>>>,
      /// Whether those are only some of them: what is drawn is drawn with nothing around it.
-@@ -587,6 +643,8 @@ pub(crate) struct Keeping {
+@@ -578,6 +656,12 @@ pub(crate) struct Keeping {
+     adrift: Vec<Weak<Facts>>,
+     travelled_at: Option<Instant>,
+     resting: Option<Task<()>>,
++    /// When a wheel was last turned.
++    pub(crate) wheeled_at: Option<Instant>,
++    /// Where the pointer was last moved to meanwhile, for what hears that to be told once they rest.
++    pub(crate) moved: Option<crate::MouseMoveEvent>,
++    /// The boxes that are scrolled otherwise in the frame being drawn than in the last.
++    gone: Vec<Rc<Gone>>,
+     /// The parts out of sight laid out otherwise than they were drawn, when the last was, and what draws them a few at a
+     /// time once that rests.
+     behind: Vec<Weak<Facts>>,
+@@ -587,6 +671,8 @@ pub(crate) struct Keeping {
      /// How large the window was in the last frame.
      drawn_in: crate::Size<Pixels>,
      catching_up: Option<Task<()>>,
@@ -469,7 +504,7 @@ index 742919c..1b68360 100644
      /// Whether a button of the pointer is down: what it holds may follow what scrolls under it.
      pub(crate) pressing: bool,
  }
-@@ -596,8 +654,9 @@ struct Alone {
+@@ -596,8 +682,9 @@ struct Alone {
      part: Rc<Facts>,
      /// Where it was, and is.
      place: Place,
@@ -480,7 +515,7 @@ index 742919c..1b68360 100644
      prepainted: bool,
  }
  
-@@ -715,9 +774,11 @@ impl Facts {
+@@ -715,9 +802,11 @@ impl Facts {
              owes: Cell::default(),
              travels: Cell::default(),
              stands: Cell::default(),
@@ -492,7 +527,7 @@ index 742919c..1b68360 100644
              last: RefCell::default(),
          })
      }
-@@ -731,6 +792,7 @@ impl Facts {
+@@ -731,6 +820,7 @@ impl Facts {
      fn begin(&self, window: &Window) {
          self.owes.set(false);
          self.stands.set(false);
@@ -500,7 +535,7 @@ index 742919c..1b68360 100644
          self.hidden.set(false);
          let mut last = self.last.borrow_mut();
          let (painted, restless) = (mem::take(&mut last.painted), last.restless);
-@@ -749,6 +811,20 @@ impl Facts {
+@@ -749,6 +839,20 @@ impl Facts {
          };
      }
  
@@ -521,7 +556,7 @@ index 742919c..1b68360 100644
      /// It has to be drawn anew the next time, whatever it reads.
      fn spoil(&self) {
          self.last.borrow_mut().sound = false;
-@@ -916,7 +992,7 @@ impl Window {
+@@ -916,7 +1020,7 @@ impl Window {
              }
              _ if !last.reads.still.iter().all(|still| still()) => "what it watches",
              _ if last.place.is_some() && !self.has_record(facts.record) => "not in the last frame",
@@ -530,7 +565,7 @@ index 742919c..1b68360 100644
          }
      }
  
-@@ -955,6 +1031,13 @@ impl Window {
+@@ -955,6 +1059,13 @@ impl Window {
          let mut anew = Vec::new();
          for (at, part) in last.inside.iter().enumerate() {
              let apart = at >= last.with;
@@ -544,7 +579,7 @@ index 742919c..1b68360 100644
              match self.change_in(part) {
                  Change::Own if part.can_be_alone() && self.is_shown(part) => {
                      anew.push((part.clone(), apart))
-@@ -972,10 +1055,49 @@ impl Window {
+@@ -972,10 +1083,49 @@ impl Window {
          Change::Inside(anew)
      }
  
@@ -595,7 +630,7 @@ index 742919c..1b68360 100644
          let nodes = facts.nodes(&skip);
          if !(self.layout_engine.as_mut()).is_some_and(|engine| engine.keep(&nodes)) {
              return false;
-@@ -1157,7 +1279,7 @@ impl Window {
+@@ -1157,7 +1307,7 @@ impl Window {
          let moved = facts.moved_from.take();
          let past = self
              .is_moving(facts, moved, cx)
@@ -604,7 +639,7 @@ index 742919c..1b68360 100644
          let around = past.map(|past| self.draw_past_the_cut(past));
          self.prepaint_recorded(facts, cx, |window, cx| {
              window.within_surroundings(facts, cx, |window, cx| {
-@@ -1202,22 +1324,38 @@ impl Window {
+@@ -1202,22 +1352,38 @@ impl Window {
  
      /// Paints a part drawn anew.
      pub(crate) fn paint_part(&mut self, facts: &Rc<Facts>, element: &mut AnyElement, cx: &mut App) {
@@ -650,7 +685,7 @@ index 742919c..1b68360 100644
          }
          let end = self.paint_index();
          if let Some(record) = self.next_frame.records.get_mut(facts.record) {
-@@ -1237,13 +1375,13 @@ impl Window {
+@@ -1237,13 +1403,13 @@ impl Window {
      }
  
      /// Where a part that travels is drawn, of which the content mask shows.
@@ -666,10 +701,38 @@ index 742919c..1b68360 100644
          }
      }
  
-@@ -1270,6 +1408,356 @@ impl Window {
+@@ -1270,6 +1436,392 @@ impl Window {
          }
      }
  
++    /// The boxes what is prepainted now is in, for what remembers from frame to frame where it stands: what they hold goes as
++    /// they scroll with nothing of it drawn.
++    pub fn stands_in(&self) -> StandsIn {
++        let open = self.keeping.open.borrow();
++        let boxes = open
++            .iter()
++            .filter_map(|part| match &*part.of_a_box.borrow() {
++                Some(OfABox::Content(content)) => Some((content.gone.clone(), content.at)),
++                _ => None,
++            });
++        StandsIn(boxes.collect())
++    }
++
++    /// What says where it stood in the last frame is told of this one from now on, which is drawn.
++    pub(crate) fn boxes_are_shown(&mut self) {
++        for gone in self.keeping.gone.drain(..) {
++            gone.shown.set(gone.next.get());
++        }
++    }
++
++    /// A box is scrolled `at` in the frame being drawn.
++    fn goes(&mut self, gone: &Rc<Gone>, at: Point<Pixels>) {
++        gone.next.set(at);
++        if gone.shown.get() != at {
++            self.keeping.gone.push(gone.clone());
++        }
++    }
++
 +    /// What is drawn now keeps to a place in the window as what it is in scrolls: that is then drawn anew for each frame.
 +    pub fn sticks_here(&self) {
 +        for part in self.keeping.open.borrow().iter() {
@@ -867,12 +930,18 @@ index 742919c..1b68360 100644
 +            _ => false,
 +        };
 +        facts.travels.set(ready);
++        let gone = match &*facts.of_a_box.borrow() {
++            Some(OfABox::Content(content)) => content.gone.clone(),
++            _ => Rc::default(),
++        };
++        self.goes(&gone, at);
 +        self.begins_in_a_box(facts, bounds, cx);
 +        *facts.of_a_box.borrow_mut() = Some(OfABox::Content(Content {
 +            offset: offset.clone(),
 +            at,
 +            max,
 +            holder,
++            gone,
 +        }));
 +        let past = (ready && self.cut.is_none() && !self.is_read_whole()).then(|| ContentMask {
 +            bounds: self.content_mask().bounds.dilate(AHEAD),
@@ -988,6 +1057,8 @@ index 742919c..1b68360 100644
 +        } else if let Some(travel) = self.slide_to(part) {
 +            if let Some(OfABox::Content(content)) = &mut *part.of_a_box.borrow_mut() {
 +                content.at = content.at + travel.by;
++                let (gone, at) = (content.gone.clone(), content.at);
++                self.goes(&gone, at);
 +            }
 +            self.slides(part, &mut alone, travel.by, cx);
 +            self.keeping.adrift.push(Rc::downgrade(part));
@@ -1023,7 +1094,7 @@ index 742919c..1b68360 100644
      /// How the part `facts`, drawn from the last frame, goes to `place`; none where it has to be drawn there.
      fn travel_to(&self, facts: &Rc<Facts>, place: &Place) -> Option<Travel> {
          if !facts.travels.get()
-@@ -1467,10 +1955,7 @@ impl Window {
+@@ -1467,10 +2019,7 @@ impl Window {
          };
          let painted = by * place.paint_scale.scale;
          let mut inside = SmallVec::<[RecordId; 8]>::new();
@@ -1035,7 +1106,34 @@ index 742919c..1b68360 100644
              inside.push(part.record);
              let mut last = part.last.borrow_mut();
              if let Some(place) = &mut last.place {
-@@ -1599,6 +2084,19 @@ impl Window {
+@@ -1495,6 +2044,17 @@ impl Window {
+         drop(last);
+     }
+ 
++    /// Whether something went where it wasn't drawn as a wheel was turned a moment ago, and hasn't come to rest there. What
++    /// goes as something grows, a thread as it is written, may never rest.
++    pub(crate) fn slides_by_hand(&self, cx: &App) -> bool {
++        let now = cx.background_executor().clock_now();
++        let just =
++            |at: Option<Instant>| at.is_some_and(|at| now.saturating_duration_since(at) < RESTS);
++        !self.keeping.adrift.is_empty()
++            && just(self.keeping.travelled_at)
++            && just(self.keeping.wheeled_at)
++    }
++
+     /// Something that travels has: it is drawn where it is once it rests.
+     fn has_moved(&mut self, cx: &mut App) {
+         self.keeping.travelled_at = Some(cx.background_executor().clock_now());
+@@ -1513,6 +2073,8 @@ impl Window {
+                         return false;
+                     }
+                     window.keeping.resting = None;
++                    // What hears that has it all drawn first.
++                    window.hears_held_move(cx);
+                     if window.lands() {
+                         window.draw_what_changed();
+                     }
+@@ -1599,6 +2161,19 @@ impl Window {
      /// Draws `part`, in a part copied around it, and asks for its layout where it was: false where it is laid out `apart`,
      /// and what is laid out there with it doesn't stand as it did.
      fn draw_alone(&mut self, part: &Rc<Facts>, apart: bool, cx: &mut App) -> bool {
@@ -1055,7 +1153,7 @@ index 742919c..1b68360 100644
          let (was, place) = {
              let last = part.last.borrow();
              let was = last.layout.expect("it was laid out");
-@@ -1614,6 +2112,10 @@ impl Window {
+@@ -1614,6 +2189,10 @@ impl Window {
              )
          });
          let stood = engine.stood(was);
@@ -1066,7 +1164,7 @@ index 742919c..1b68360 100644
          let (element, layout) =
              self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
          // Notified, it is heard only if the frame read it: no element of what is around it says so.
-@@ -1622,6 +2124,7 @@ impl Window {
+@@ -1622,6 +2201,7 @@ impl Window {
              part: part.clone(),
              place,
              element: Some(element),
@@ -1074,7 +1172,7 @@ index 742919c..1b68360 100644
              prepainted: false,
          });
          if was != layout
-@@ -1807,8 +2310,15 @@ impl Window {
+@@ -1807,8 +2387,15 @@ impl Window {
          let Some(alone) = self.keeping.alone.iter_mut().find(alone) else {
              return;
          };
@@ -1091,7 +1189,7 @@ index 742919c..1b68360 100644
          let Some(mut element) = alone.element.take() else {
              return;
          };
-@@ -1893,9 +2403,11 @@ impl Window {
+@@ -1893,9 +2480,11 @@ impl Window {
              return;
          };
          let part = alone.part.clone();
@@ -1105,7 +1203,7 @@ index 742919c..1b68360 100644
          let (painted, opened) = {
              let last = part.last.borrow();
              (last.painted.clone(), last.opened.1)
-@@ -1910,13 +2422,38 @@ impl Window {
+@@ -1910,13 +2499,38 @@ impl Window {
              let opacity = window.set_opacities(painted.opacity);
              let through = window.next_frame.scene.paint_through(painted.through);
              let rotation = window.set_rotation(painted.rotation);
@@ -1146,7 +1244,7 @@ index 742919c..1b68360 100644
      }
  
      /// Whether the pointer is over `hitbox` was asked, and answered.
-@@ -2057,7 +2594,8 @@ impl Window {
+@@ -2057,7 +2671,8 @@ impl Window {
          };
          let travelled = facts.last.borrow_mut().travelled.take();
          let travel = travelled.map(|travel| Travel {
@@ -1156,7 +1254,7 @@ index 742919c..1b68360 100644
              ..travel
          });
          let around = self.keeping.travel;
-@@ -3777,6 +4315,205 @@ mod tests {
+@@ -3777,6 +4392,237 @@ mod tests {
          }
      }
  
@@ -1169,6 +1267,8 @@ index 742919c..1b68360 100644
 +        pressed: Rc<RefCell<Vec<usize>>>,
 +        motion: crate::LoopMotion,
 +        sticks: bool,
++        /// Where the pointer was heard to move to.
++        moved: Rc<RefCell<Vec<Point<Pixels>>>>,
 +    }
 +
 +    const CARD: f32 = 60.;
@@ -1242,7 +1342,10 @@ index 742919c..1b68360 100644
 +            });
 +            // It scrolls sideways where it is too narrow for its lanes, as a board does: here it isn't.
 +            let board = div().id("board").size_full().overflow_x_scroll();
-+            div().size_full().bg(rgb(0xeeeeee)).child(board.child(lane))
++            let moved = self.moved.clone();
++            (div().size_full().bg(rgb(0xeeeeee)))
++                .on_mouse_move(move |event, _, _| moved.borrow_mut().push(event.position))
++                .child(board.child(lane))
 +        }
 +    }
 +
@@ -1269,6 +1372,7 @@ index 742919c..1b68360 100644
 +            drawn: Rc::default(),
 +            cards: Rc::default(),
 +            pressed: Rc::default(),
++            moved: Rc::default(),
 +            motion: crate::LoopMotion::new(Duration::from_secs(1), since, |at| crate::LoopPose {
 +                opacity: at,
 +                ..Default::default()
@@ -1335,6 +1439,32 @@ index 742919c..1b68360 100644
 +        // And so is one that holds what keeps to its place in the window.
 +        let (view, cx) = lane(true, true, 2., cx);
 +        assert_eq!(wheel(&view, -40., cx).0, 1);
++    }
++
++    /// The pointer moves as the wheel turns, as a hand's does: the lane isn't drawn for it, what it is over is lit, and what
++    /// hears it is told once the scroll rests, or before a press is.
++    #[gpui::test]
++    fn a_pointer_that_moves_as_a_box_scrolls_draws_none_of_it(cx: &mut TestAppContext) {
++        let (view, cx) = lane(true, false, 2., cx);
++        let to = |step: usize| point(px(100.), px(150. + step as f32));
++        let moved = |cx: &mut VisualTestContext| view.read_with(cx, |lane, _| lane.moved.take());
++        wheel(&view, -40., cx);
++        moved(cx);
++        for step in 0..20 {
++            cx.simulate_mouse_move(to(step), None, Modifiers::none());
++            let (lane, cards) = wheel(&view, -40., cx);
++            assert!(lane == 0 && cards <= 2, "step {step}: {lane}, {cards}");
++            assert_eq!(moved(cx), []);
++        }
++        cx.executor().advance_clock(RESTS * 2);
++        cx.run_until_parked();
++        assert_eq!(moved(cx), [to(19)]);
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        // Pressed, it has come there first.
++        wheel(&view, -40., cx);
++        cx.simulate_mouse_move(to(30), None, Modifiers::none());
++        cx.simulate_mouse_down(to(30), crate::MouseButton::Left, Modifiers::none());
++        assert_eq!(moved(cx), [to(30)]);
 +    }
 +
 +    #[gpui::test]
@@ -1608,7 +1738,7 @@ index ab311a8..9628e9e 100644
          bounds.origin += by;
          mask.bounds.origin += by;
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 265f2b3..e5da543 100644
+index 265f2b3..1b7af09 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -4514,7 +4514,11 @@ impl Window {
@@ -1624,3 +1754,57 @@ index 265f2b3..e5da543 100644
          }
      }
  
+@@ -5727,6 +5731,7 @@ impl Window {
+         let previous_focus_path = self.rendered_frame.focus_path();
+         let previous_window_active = self.rendered_frame.window_active;
+         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
++        self.boxes_are_shown();
+         self.scene_animation_interval.set(
+             self.rendered_frame
+                 .scene
+@@ -9287,6 +9292,45 @@ impl Window {
+     /// Dispatch a mouse, keyboard, or touch event on the window.
+     #[profiling::function]
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
++        match &event {
++            PlatformInput::MouseMove(moved) if self.holds_moves(moved, cx) => {
++                (self.mouse_position, self.modifiers) = (moved.position, moved.modifiers);
++                self.keeping.moved = Some(moved.clone());
++                return DispatchEventResult {
++                    propagate: true,
++                    default_prevented: false,
++                };
++            }
++            // A newer one is all a move that was held has to say.
++            PlatformInput::MouseMove(moved) if moved.pressed_button.is_none() => {
++                self.keeping.moved = None;
++            }
++            PlatformInput::Scroll(_) => {
++                self.keeping.wheeled_at = Some(cx.background_executor().clock_now());
++            }
++            _ => self.hears_held_move(cx),
++        }
++        self.hears(event, cx)
++    }
++
++    /// Whether a move of the pointer waits, as what a box holds goes by under it: heard, all of that would be drawn anew where
++    /// it is, for each frame of the scroll. What it is over is lit all the same, by each frame, and it is heard once that
++    /// rests, or before anything else is.
++    fn holds_moves(&self, moved: &MouseMoveEvent, cx: &App) -> bool {
++        self.slides_by_hand(cx)
++            && moved.pressed_button.is_none()
++            && !cx.has_active_drag()
++            && self.captured_hitbox.is_none()
++            && self.middle_scroll.is_none()
++    }
++
++    pub(crate) fn hears_held_move(&mut self, cx: &mut App) {
++        if let Some(moved) = self.keeping.moved.take() {
++            self.hears(PlatformInput::MouseMove(moved), cx);
++        }
++    }
++
++    fn hears(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+         #[cfg(feature = "profiler")]
+         self.window_profiler.begin_input(event.kind_name());
+         match event {

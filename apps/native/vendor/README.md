@@ -1047,7 +1047,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     that: the board's four lanes were asked for, compared and laid out as one lane went by, 3 to 8 ms a frame. With `slides`, what
     it holds is a stretch of the last frame, as a part that travels is (patch 107's kept parts), put where it is scrolled to by
     whole device pixels, and only its scrollbars are drawn. It is drawn 2,000 px past what shows of it, a quarter of a second
-    after it first is, and again where it is once it rests or anything but the wheel is heard. What keeps to a place in the
+    after it first is, and again where it is once it rests or anything but the wheel is heard; a move of the pointer waits until
+    then, what it is over lit meanwhile. What remembers where it stood, as a list whose items slide to a new order, asks how far
+    it has gone since (`stands_in`). What keeps to a place in the
     window as it scrolls, as a sticky head, says where that is (`prepaint_stuck`) and is put there; or says only that it does
     (`sticks_here`), and all of it is then drawn anew for each frame. What loops, a path, a spinner and a group that fades can be
     put elsewhere too. And the wheel over a box at its end, or with nothing to scroll, draws nothing: a board as wide as its
