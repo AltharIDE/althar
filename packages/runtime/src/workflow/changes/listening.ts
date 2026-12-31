@@ -825,7 +825,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * before the one now.
      */
     const leftTo = (link: LinkRow, its: boolean) =>
-      Effect.map(fixingOn(link), (fixing) => fixing?.stopped === true || (its && fixing?.unreached !== true))
+      Effect.map(fixingOn(link), (fixing) => fixing !== null && (fixing.stopped || (its && !fixing.unreached)))
 
     /** Where the checks that failed on one of a task's pull requests stand (`fixesOf`): null where it isn't open, or its task settled. */
     const fixingOn = (link: LinkRow) => Effect.map(fixesOf(link.taskId), (all) => all.find((one) => one.linkId === link.id) ?? null)

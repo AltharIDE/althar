@@ -37,6 +37,10 @@ pub(super) struct How {
     /// Where the look, or the turn or sweep it is part of, began: what was fetched, or couldn't be, since stands for it, and so
     /// does what was fetched lately then, however long it waits for its task.
     pub began: Began,
+    /// When its host answered, where it was asked: what was fetched since is as new as what the host said.
+    pub answered: Option<Began>,
+    /// Whether it conflicts is left to a look after this one, once what it goes into is fetched with the task let go.
+    pub apart: bool,
 }
 
 /// A pull request as its host has it, or last had it.
@@ -358,12 +362,14 @@ impl Listening {
             self.git.outcome(path, args).await
         };
         let mut merged = merging(&tip).await;
-        // Its host says it conflicts, and it doesn't with what was fetched before the host was asked: that branch may have
+        // Its host says it conflicts, and it doesn't with what was fetched before the host answered: that branch may have
         // moved in between, so it is fetched once more, but where the two are known to differ on this head already.
         if merged.is_ok() && says && !self.looked_for().is_clean(&link.id, head) {
+            let began = how.answered.unwrap_or_else(|| self.begins().began);
             let again = How {
                 fresh: true,
-                ..self.begins()
+                began,
+                ..how
             };
             let fetching = self.base_tip(clone, (host, repository), target, again);
             if let Ok(now) = fetching.await
@@ -411,9 +417,10 @@ impl Listening {
         self.say_why(of, asked, on, how.force).await?;
         Ok(false)
     }
-    /// What an open pull request goes into, fetched as a look is about to, before its task is held: a host that hangs keeps no
-    /// push or Ship of its waiting. What couldn't be fetched the look says itself, as it finds that known. Left to the look
-    /// where that branch is another change of the task's, pushed by what its remote was last seen at.
+
+    /// The fetch a look at an open pull request needs before it can say whether it conflicts, made with the task let go: a
+    /// remote that hangs keeps no push or Ship of its waiting. What couldn't be fetched the look says itself, as it finds that
+    /// known. Left to the look where that branch is another change of the task's, pushed by what its remote was last seen at.
     pub(super) async fn fetch_first(&self, link: &Link, how: How) {
         let fetching = Box::pin(async {
             let Some(connection) = &link.connection_id else {
@@ -441,8 +448,12 @@ impl Listening {
             force: how.force,
             targets: None,
         };
+        let says = seen.conflicts() == Some(true);
+        let pressed = self.looked_for().is_pressed(task_id, &link.id);
         match self.askable(task_id, Some(seen.url()), asking).await? {
-            Askable::Off | Askable::Resolving | Askable::Why { off: true, .. } => return Ok(()),
+            Askable::Off | Askable::Resolving => return Ok(()),
+            // Turned off, it is merged here only where the person pressed Resolve now, its host not saying it conflicts.
+            Askable::Why { off: true, .. } if says || !pressed => return Ok(()),
             _ => {}
         }
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
@@ -466,7 +477,7 @@ impl Listening {
             path: &folder.path,
             binding: &folder.binding,
         };
-        let fresh = how.fresh || seen.conflicts() == Some(true);
+        let fresh = how.fresh || says;
         let through = (host.as_ref(), &repository);
         self.base_tip(clone, through, target, How { fresh, ..how })
             .await?;
