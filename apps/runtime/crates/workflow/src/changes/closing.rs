@@ -177,6 +177,12 @@ impl Listening {
             Ok::<_, ActError>(())
         };
         self.ledger.write(None, keeping).await?;
+        if merged && before.state() != ChangeState::Merged {
+            self.base_moved(&on.link.project_id);
+        }
+        if !after.is_open() {
+            self.forget_unsent(&on.link.task_id).await?;
+        }
         if !merged {
             return Ok(());
         }

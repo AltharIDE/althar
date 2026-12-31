@@ -412,7 +412,12 @@ describe('a task with several changes', () => {
       git(task.path, 'switch', '-q', '-c', 'sam/idea', 'main')
       writeFileSync(join(task.path, 'idea.txt'), 'idea\n')
       git(task.path, 'add', 'idea.txt')
-      git(task.path, 'commit', '-q', '-m', 'An idea', '--date', '2026-01-02T03:04:05Z')
+      // Made before any turn, by both of its dates.
+      const at = '2026-01-02T03:04:05Z'
+      execFileSync('git', ['commit', '-q', '-m', 'An idea'], {
+        cwd: task.path,
+        env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+      })
       const mine = git(task.path, 'rev-parse', 'HEAD')
       yield* say(task.threadId, 'How is it going?')
       assert.deepStrictEqual(yield* until(heldOf(task.taskId), (held) => held.length > 0), ['sam/idea'])

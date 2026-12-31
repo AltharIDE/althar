@@ -1,7 +1,6 @@
 //! A task's change on its code host (docs/architecture/06; packages/runtime/src/workflow/changes): the pull request it ends
-//! with, and listening to it. So far it hears how one stands, and what its checks and its people say; what the person
-//! publishes, pushes or merges comes with those commands, as do a merge's issue, the review owed after it, and the conflicts
-//! looked for with what a pull request goes into.
+//! with, and listening to it. So far it hears how one stands, what its checks and its people say, and what it conflicts with;
+//! what the person publishes, pushes or merges comes with those commands, as do a merge's issue and the review owed after it.
 
 mod after_end;
 mod ahead;
@@ -13,6 +12,7 @@ mod branch_moves;
 mod branches;
 pub mod checks;
 mod closing;
+mod conflicts;
 mod cut_short;
 mod describing;
 mod destinations;
@@ -33,6 +33,7 @@ mod leaving_out;
 mod left_by;
 pub mod local_merge;
 mod look;
+mod look_here;
 mod merged;
 pub mod merging;
 mod merging_here;
@@ -87,7 +88,9 @@ use futures_util::future::BoxFuture;
 use self::after_end::Ends;
 pub use self::attach::Attached;
 use self::attach::Attaches;
+use self::conflicts::Looks;
 use self::lead::Lead;
+use self::look_here::sweeps_every;
 use self::merging::After;
 pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
@@ -191,6 +194,7 @@ impl Changes {
             attaching: KeyedLock::default(),
             ends: Ends::default(),
             pace: PaceKept::default(),
+            looks: Looks::default(),
         };
         Self(Arc::new(Inner {
             listening,
@@ -227,6 +231,15 @@ impl Changes {
                 if all {
                     due = inner.listening.now() + every;
                 }
+            }
+        });
+        let inner = self.0.clone();
+        background.run("Changes.conflicts", scope, move |turns| async move {
+            let moved = &inner.listening.looks.moved;
+            turns.claim(moved);
+            let every = sweeps_every(inner.listening.every);
+            while turns.take_within(moved, every).await.is_ok() {
+                turns.round(Box::pin(inner.sweep_conflicts())).await;
             }
         });
     }
@@ -284,6 +297,23 @@ impl Changes {
         let listening = &self.0.listening;
         listening.pace.news(task_id, listening.now() as f64);
         self.0.wake.offer(Some(task_id.to_owned()));
+    }
+
+    /// Looks now for what a task's branches conflict with, as its person's Resolve now, past what kept it from its lead. Its card
+    /// stops saying what did before this answers, so a read after it shows the press, not what it pressed; and says what this look
+    /// found once it ends.
+    pub async fn resolve_now(&self, task_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        listening.looking(&task_id).await;
+        let looking = async move { inner.listening.resolve_now(&task_id).await };
+        (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
+    }
+
+    /// Looks now for what conflicts in each of a project's open tasks.
+    pub fn look_for_conflicts(&self, project_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let looking = async move { inner.listening.conflicts_in(project_id).await };
+        (listening.background).fork("Changes.lookForConflicts", &listening.scope, looking);
     }
 
     /// Listens to a task's change at `url` no more, as the person says.
