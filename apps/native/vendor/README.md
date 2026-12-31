@@ -1074,6 +1074,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     drawn anew there.
 247. **A hitbox for a test that needs one** (`gpui`, `gpui-base`). `Hitbox::placeholder`, for tests alone: a hitbox knows what the
     scene moves it with since patch 241, which nothing outside `gpui` can say, so `gpui-base`'s tests can't write one out.
+248. **What is over the window is painted in the words it is laid out in** (`gpui`). A dialog, a menu and what else is put over the
+    window were painted with no text style set, though laid out with the one around them. A list in one, drawn alone in that style,
+    seemed to be painted otherwise each time it scrolled, and was drawn a second and a third time for the frame.
 
 ### What the patches don't do yet
 

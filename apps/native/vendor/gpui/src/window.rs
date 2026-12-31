@@ -6332,6 +6332,9 @@ impl Window {
             }
             self.element_id_stack
                 .clone_from(&deferred_draw.element_id_stack);
+            // What is drawn in it later, alone, is painted in these: it would seem to be painted otherwise.
+            self.text_style_stack
+                .clone_from(&deferred_draw.text_style_stack);
             self.next_frame
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
@@ -6361,6 +6364,7 @@ impl Window {
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
+        self.text_style_stack.clear();
         self.paint_left_behind(None, cx);
         self.go_on_leaving();
         over

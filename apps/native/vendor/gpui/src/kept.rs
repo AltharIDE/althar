@@ -4524,7 +4524,12 @@ mod tests {
             });
             // It scrolls sideways where it is too narrow for its lanes, as a board does: here it isn't.
             let board = div().id("board").size_full().overflow_x_scroll();
-            let dialog = |lane| div().w(px(200.)).overflow_hidden().rounded(px(24.)).child(lane);
+            // Over the window, as a dialog is, in words that are no longer the window's own.
+            let dialog = |lane| {
+                let dialog = div().w(px(200.)).overflow_hidden().rounded(px(24.));
+                let over = crate::deferred(dialog.child(lane));
+                div().text_color(rgb(0x334455)).child(over)
+            };
             let lane = match round {
                 true => dialog(lane).into_any_element(),
                 false => lane.into_any_element(),
