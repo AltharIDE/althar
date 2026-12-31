@@ -12,6 +12,7 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { install } from '../../../../skills/tests/support'
+import { Accounts } from '../../../src/agents/accounts/accounts'
 import { CloudAccount } from '../../../src/connections/cloudAccount'
 import { CanvasSaves } from '../../../src/coordinator/canvases/canvasSaves'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -384,6 +385,34 @@ describe('settings, for the coordinator and leads', () => {
       // Each change is in the record, as the agents' own.
       const [recorded] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM record_events WHERE aggregate_type = 'setting'`
       assert.isAbove(recorded?.count ?? 0, 0)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('pauses and resumes an account by its agent and name, refusing one it can’t tell', () =>
+    Effect.gen(function* () {
+      const { coordinator, turn } = yield* opened
+      yield* turn(coordinator, 'Pause my work account', true)
+      const accounts = yield* Accounts
+      const another = (name: string) =>
+        accounts.add({ agentId: 'codex', name, folder: mkdtempSync(join(tmpdir(), 'althar-settings-account-')) })
+      const work = yield* another('Work')
+      const change = (pausedAccounts: ReadonlyArray<string>) =>
+        callTool(coordinator, 'change_settings', { section: 'althar/agents', change: { pausedAccounts } })
+      const read = callTool(coordinator, 'read_settings', { section: 'althar/agents' })
+      const isPaused = Effect.map(accounts.get(work.id), (account) => account.paused)
+
+      assert.match(yield* change(['codex/Work']), /Paused .* account Work/)
+      assert.isTrue(yield* isPaused)
+      assert.include(yield* read, '["codex/Work"]')
+      assert.match(yield* change([]), /Resumed .* account Work/)
+      assert.isFalse(yield* isPaused)
+
+      assert.match(yield* change(['codex/Nobody']), /has no account codex\/Nobody/)
+      // Two of the name: neither is paused, as which one was meant can't be told.
+      const twin = yield* another('Work')
+      assert.match(yield* change(['codex/Work']), /2 accounts are called codex\/Work/)
+      assert.isFalse(yield* isPaused)
+      assert.isFalse((yield* accounts.get(twin.id)).paused)
     }).pipe(Effect.provide(withQueries())),
   )
 

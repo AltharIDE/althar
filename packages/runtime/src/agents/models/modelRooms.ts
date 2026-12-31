@@ -31,7 +31,7 @@ export const modelRooms = (projectId?: string) =>
       const agentId = entry.definition.id
       const offered = catalog.find((one) => one.agentId === agentId)
       // Turned off, no picker offers its models, so none has room to show.
-      if (offered === undefined || offered.off) continue
+      if (offered === undefined || offered.off || offered.paused) continue
       if (!isInstalled(installs, entry.definition) || (yield* signIns.of(agentId)) === 'signed_out') continue
       const several = (yield* accounts.of(agentId)).length > 1
       for (const model of offered.models) {

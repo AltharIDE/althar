@@ -1,7 +1,7 @@
 import { Clock, Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import type { Out } from '../agents/accounts/limits'
+import { Limits, type Out, backWords } from '../agents/accounts/limits'
 
 /*
  * A lead Althar handed to another agent, because its own ran out of usage,
@@ -150,3 +150,23 @@ export const isBack = <E, R>(standsIn: StandIn, out: (standsIn: StandIn) => Effe
     const at = yield* whenBack(standsIn, out)
     return Option.isSome(at) && at.value <= (yield* Clock.currentTimeMillis)
   })
+
+/** What the thread says as the lead a session stood in for takes it back from it; nothing where it can't be read. */
+export const backSaid = (
+  standsIn: StandIn,
+  on: {
+    readonly sessionId: string
+    readonly entry: { readonly definition: { readonly id: string } }
+    readonly account: { readonly id: string }
+  },
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const limits = yield* Limits
+    const [session] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${on.sessionId}`
+    return backWords({
+      given: yield* limits.named(standsIn.agentId, standsIn.model, standsIn.accountId),
+      standIn: yield* limits.named(on.entry.definition.id, session?.model ?? null, on.account.id),
+      ...(standsIn.why === undefined ? {} : { why: standsIn.why }),
+    })
+  }).pipe(Effect.orElseSucceed(() => undefined))

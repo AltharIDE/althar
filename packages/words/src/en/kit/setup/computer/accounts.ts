@@ -24,6 +24,13 @@ interface AccountsText {
   /** The same, where no sign-in can start from here. */
   providerOut: (provider: string) => string
   more: (name: string) => string
+  /** The end of a paused account's line. */
+  paused: string
+  pause: string
+  /** What pausing does: where work goes instead. */
+  pauseNote: string
+  resume: string
+  resumeNote: string
   rename: string
   up: string
   down: string
@@ -63,6 +70,11 @@ const accounts: AccountsText = {
   providerSignIn: (provider) => `${provider}: sign in again`,
   providerOut: (provider) => `${provider}: signed out`,
   more: (name) => `More for ${name}`,
+  paused: 'Paused',
+  pause: 'Pause',
+  pauseNote: 'No new work goes to it until you resume it',
+  resume: 'Resume',
+  resumeNote: 'Work can go to it again',
   rename: 'Rename',
   up: 'Move up',
   down: 'Move down',

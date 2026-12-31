@@ -226,11 +226,26 @@ export const useModels = (): ReadonlyArray<AgentModels> | null => {
   return known
 }
 
-/** The agents the person turned off as a whole, by id: none of them is ever asked to be signed in to. */
-export const useAgentsOff = (): ReadonlySet<string> => {
+/** The agents whose model list says what `is` asks, by id. */
+const useAgentsThat = (is: (agent: AgentModels) => boolean): ReadonlySet<string> => {
   const known = useModels()
-  return useMemo(() => new Set((known ?? []).filter((agent) => agent.off === true).map((agent) => agent.agentId)), [known])
+  return useMemo(() => new Set((known ?? []).filter(is).map((agent) => agent.agentId)), [known, is])
 }
+
+const switchedOff = (agent: AgentModels) => agent.off === true
+const takingNoWork = (agent: AgentModels) => agent.off === true || agent.paused === true
+
+/**
+ * The agents that take no new work, by id, turned off as a whole or with every account paused: none of them is ever asked to
+ * be signed in to.
+ */
+export const useAgentsOff = (): ReadonlySet<string> => useAgentsThat(takingNoWork)
+
+/**
+ * The agents the person turned off with their switch, by id: their usage goes from Plan usage. One with every account paused
+ * stays there, as a paused account's usage is still read and shown.
+ */
+export const useAgentsSwitchedOff = (): ReadonlySet<string> => useAgentsThat(switchedOff)
 
 /** Sets the person's default effort for one of an agent's models: every picker shows it at once, and takes it back, telling `failed`, if it isn't set. */
 export const useSetDefaultEffort = () => {

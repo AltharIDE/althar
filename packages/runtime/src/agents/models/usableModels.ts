@@ -76,7 +76,8 @@ export const usableModels = (projectId?: string) =>
     for (const entry of agents.list) {
       const agent = { id: entry.definition.id, name: entry.definition.name }
       // Turned off as a whole, it is no way to any model: not asked whether it is signed in or has room either.
-      if (catalog.find((one) => one.agentId === agent.id)?.off === true) continue
+      if (catalog.find((one) => one.agentId === agent.id)?.off === true || catalog.find((one) => one.agentId === agent.id)?.paused === true)
+        continue
       if (!isInstalled(installs, entry.definition) || (yield* signIns.of(agent.id)) === 'signed_out') continue
       const isOut = limits.out(agent.id, projectId).pipe(
         Effect.map(Option.isSome),
@@ -91,7 +92,7 @@ export const usableModels = (projectId?: string) =>
       if (marked.length > 0) yield* planUsage.refresh(marked).pipe(Effect.ignore)
       if (yield* isOut) continue
       const offered = catalog.find((one) => one.agentId === agent.id)
-      if (offered === undefined || offered.off) continue
+      if (offered === undefined || offered.off || offered.paused) continue
       for (const model of offered.models) {
         if (isAgentDefault(model) || !takesWork(offered, model.id)) continue
         const name = knownModelName(agent, model)

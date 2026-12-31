@@ -124,6 +124,20 @@ export const agentsTurnedOff = (before: unknown, after: unknown, names: Names): 
   ]
 }
 
+/** The accounts paused, as a list of "agent/account name": Paused Codex account Work; Resumed Codex account Work. */
+export const accountsPaused = (before: unknown, after: unknown, names: Names): ReadonlyArray<string> => {
+  const list = (value: unknown) => new Set(Array.isArray(value) ? value.map(String) : [])
+  const [was, now] = [list(before), list(after)]
+  const named = (key: string) => {
+    const at = key.indexOf('/')
+    return at <= 0 ? key : `${names.agent(key.slice(0, at))} account ${key.slice(at + 1)}`
+  }
+  return [
+    ...[...now].filter((key) => !was.has(key)).map((key) => `Paused ${named(key)}`),
+    ...[...was].filter((key) => !now.has(key)).map((key) => `Resumed ${named(key)}`),
+  ]
+}
+
 /** Default efforts, by "agent/model": Default effort for Claude Opus 5.5: high → xhigh. */
 export const defaultEfforts = (before: unknown, after: unknown, names: Names): ReadonlyArray<string> => {
   const was = isMap(before) ? before : {}
