@@ -222,6 +222,15 @@ jobs:
         run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
       - if: success() || failure()
         run: cargo test --locked --no-fail-fast -p althar-runtime --features althar-runtime/testing
+      # And the app starts it, as people will have it: its one pipe, windows, a crash and a clean stop, on each system.
+      - if: success() || failure()
+        run: |
+          cargo build --locked -p althar-runtime --features althar-runtime/testing
+          program="$PWD/target/debug/althar-runtime"
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$program").exe"; fi
+          cd apps/native
+          export ALTHAR_RUNTIME_PROGRAM="$program"
+          python3 ../../.github/scripts/ran.py hosts_the_runtime_in_rust -- cargo test --locked -p althar-shell --test rust_runtime -- --ignored --nocapture
 
   together:
     name: Runtime in Rust, with the TypeScript

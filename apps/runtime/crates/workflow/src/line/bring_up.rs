@@ -4,19 +4,15 @@
 use althar_connectors::model::BranchUpdate;
 use althar_kit::js::patterns;
 use althar_kit::js::trim;
+use althar_record::fields;
 use althar_record::json::Json;
-use althar_record::{Writing, fields};
-use althar_rt_store::ActError;
-use althar_rt_store::reads::rows;
 
 use super::Line;
 use super::entries::Entry;
 use super::look::{CHECKS_APPEAR, Look, or_null};
 use super::words::{unstopped, update_refused};
 use crate::changes::guarded::{is_kept_theirs, is_shared};
-use crate::changes::heard::{Heard, hear};
-use crate::changes::records::Link;
-use crate::errands::seen_in;
+use crate::changes::left_by::keep_update;
 use crate::failed::Failed;
 
 /// How many times an errand brings its branch up to date, someone else writing to the target in between, before it waits for
@@ -113,15 +109,9 @@ impl Line {
                 };
                 // Noted as asked for whether or not that could be read: unread, the next look reads it.
                 let to = head.as_deref().filter(|_| matches!(made, Ok(true)));
-                let update =
-                    fields! { "from" => from, "base" => base, "head" => or_null(head.as_deref()) };
-                self.keep_update(
-                    project_id,
-                    &seen.change.url,
-                    (from, base, head.as_deref()),
-                    update,
-                )
-                .await;
+                let update = (from, Some(base), head.as_deref());
+                let of = (project_id, seen.change.url.as_str());
+                keep_update((&self.ledger, &self.instance.system_id), of, update).await;
                 let said = fields! { "from" => from, "base" => base, "to" => or_null(to) };
                 let id = format!("updated:{from}:{base}");
                 self.note(project_id, entry.step(), "updated", id, said)
@@ -139,41 +129,5 @@ impl Line {
             BranchUpdate::Current | BranchUpdate::Moved { .. } => {}
         }
         Ok(())
-    }
-
-    /// Keeps an update Althar made of a pull request's branch on each task's link to it, so the merge it made counts as Althar's,
-    /// not someone else's push.
-    async fn keep_update(
-        &self,
-        project_id: &str,
-        url: &str,
-        (from, base, head): (&str, &str, Option<&str>),
-        update: Json,
-    ) {
-        let (project, url) = (project_id.to_owned(), url.to_owned());
-        let id = format!("updated:{from}:{base}:{}", head.unwrap_or_default());
-        let system = self.instance.system_id.clone();
-        let keeping = move |writing: &Writing<'_>| {
-            let links = seen_in(writing, |connection| {
-                rows(
-                    connection,
-                    "SELECT * FROM external_links WHERE project_id = ?1 AND url = ?2 AND kind = 'change'",
-                    [&project, &url],
-                    Link::from,
-                )
-            })?;
-            let heard = Heard {
-                kind: "branch_updated",
-                id,
-                payload: update,
-            };
-            for link in links {
-                hear(writing, &system, &link, &heard, None)?;
-            }
-            Ok::<_, ActError>(())
-        };
-        if let Err(error) = self.ledger.write(None, keeping).await {
-            tracing::warn!(%error, "Could not keep that Althar brought a branch up to date");
-        }
     }
 }

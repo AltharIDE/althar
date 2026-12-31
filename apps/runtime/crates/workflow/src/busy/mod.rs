@@ -55,6 +55,13 @@ pub struct Parts {
     pub pressure: Option<ReadsPressure>,
 }
 
+/// How many are at work, by what they are there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtWork {
+    pub leads: usize,
+    pub reviews: usize,
+}
+
 /// How many agents are at work, how many may be, and how many tasks wait for a place.
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
@@ -189,6 +196,18 @@ impl Busy {
             waiting: waiting.len() as i64,
             configured: places.configured,
             capacity: places.capacity,
+        })
+    }
+
+    /// How many leads, their helpers among them, and how many reviewers are at work: in a step or a turn, or starting one. A
+    /// task kept at work only by what its agents left running is none of them.
+    pub fn at_work(&self, connection: &Connection) -> Result<AtWork, ReadError> {
+        let places = self.0.places(connection)?;
+        let holders = places.holders.iter().filter(|holder| !holder.is_kept());
+        let (reviews, leads): (Vec<_>, Vec<_>) = holders.partition(|holder| holder.agent.review);
+        Ok(AtWork {
+            leads: leads.len(),
+            reviews: reviews.len(),
         })
     }
 

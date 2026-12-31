@@ -53,6 +53,7 @@ fn options(folder: &Path) -> RuntimeOptions {
     RuntimeOptions {
         node: None,
         bundle: None,
+        program: None,
         profile: folder.join("profile"),
         worktrees: folder.join("worktrees"),
         chosen_worktrees: None,
@@ -60,6 +61,7 @@ fn options(folder: &Path) -> RuntimeOptions {
         compile_cache: folder.join("compile-cache"),
         app_version: althar_shell::VERSION.to_owned(),
         locale: "en".to_owned(),
+        language: None,
         accounts: false,
         env: vec![("ALTHAR_AGENT_HOME".into(), folder.join("home").into())],
     }

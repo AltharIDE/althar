@@ -401,7 +401,7 @@ pub fn crt_table(descriptors: &[(u8, HANDLE)]) -> Vec<u8> {
 
 /// Starts the runtime as [`Launching`] says: stdin `NUL`, stdout and stderr piped for runtime.log, `control` as fd 3,
 /// and nothing else the app has open.
-pub fn spawn(node: &Path, launching: Launching, control: OwnedHandle) -> io::Result<Spawned> {
+pub fn spawn(launching: Launching, control: OwnedHandle) -> io::Result<Spawned> {
     let attributes = inheritable();
     let null = wide(OsStr::new("NUL"));
     // SAFETY: opens NUL for the runtime's stdin, inheritable.
@@ -619,8 +619,8 @@ socket.on('data', (data) => {
         let (mut end, theirs) = control_pipe().unwrap();
         let env: Vec<_> = std::env::vars_os().collect();
         let mut spawned = spawn(
-            &node,
             Launching {
+                program: node,
                 args: vec![script.into_os_string()],
                 env,
             },

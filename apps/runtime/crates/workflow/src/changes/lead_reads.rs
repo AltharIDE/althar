@@ -3,6 +3,7 @@
 //! logs, and what people said on it. In a review, the pull request it reviews. It only reads, on the host.
 
 use althar_connectors::model::{Activity, ChangeRequest, CodeHost, LeftQueue};
+use althar_kit::background::contained;
 use althar_kit::js::{patterns, slice_to};
 use althar_rt_place::code_hosts::check_logs::{Build, LOGS_TO_LEAD, failed_logs, queue_detail_of};
 use althar_rt_place::code_hosts::checks::checks_of;
@@ -51,7 +52,7 @@ impl From<Unread> for Failed {
 }
 
 /// A pull request by its repository and number, as the lead names one among several: web#3.
-fn short_name_of(seen: &Snapshot) -> String {
+pub(super) fn short_name_of(seen: &Snapshot) -> String {
     let repository = seen.repository();
     let (_, number) = seen.called();
     format!("{}{number}", repository.last().map_or("", String::as_str))
@@ -59,7 +60,7 @@ fn short_name_of(seen: &Snapshot) -> String {
 
 /// Whether the lead names this pull request: by its repository and number, as read_pull_request does (web#3), its whole path,
 /// or its number.
-fn is_named(seen: &Snapshot, asked: &str) -> bool {
+pub(super) fn is_named(seen: &Snapshot, asked: &str) -> bool {
     let (_, number) = seen.called();
     let whole = format!("{}{number}", seen.repository().join("/"));
     asked == short_name_of(seen).to_lowercase()
@@ -318,22 +319,25 @@ impl Listening {
     }
 
     /// Each of the task's pull requests, one after another: one that can't be read says why on its own, in the words the tool
-    /// would have for it, and the rest are read.
+    /// would have for it or, where it has none, in the runtime's, and the rest are read.
     async fn read_all(&self, task_id: &str, seen: &[Snapshot]) -> Result<String, Failed> {
         if seen.len() <= 1 {
             return self.read_one(task_id, None).await;
         }
         let mut all = Vec::new();
         for one in seen {
-            let read = match self.read_one(task_id, Some(one.url())).await {
-                Ok(read) => read,
-                Err(error) => {
-                    let Some(why) = refusal_of(&error) else {
-                        return Err(error);
-                    };
+            let read = match contained(self.read_one(task_id, Some(one.url()))).await {
+                Some(Ok(read)) => read,
+                Some(Err(error)) => {
+                    let why = refusal_of(&error).unwrap_or_else(|| {
+                        let of = one.url();
+                        tracing::warn!(%error, of, "Could not read one of a task’s pull requests");
+                        (self.says)(error)
+                    });
                     let why = why.strip_suffix('.').unwrap_or(&why);
                     format!("Althar couldn’t read it ({why}).")
                 }
+                None => "Althar couldn’t read it (why is in its log).".to_owned(),
             };
             all.push(format!("{}: {read}", short_name_of(one)));
         }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use althar_domain::{AggregateType, NodeAttemptState};
 use althar_kit::clock::iso_of_millis;
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
@@ -22,10 +23,10 @@ use futures_util::future::BoxFuture;
 use super::admission::Attempt;
 use super::after_stop::{RESUME, lead_kept};
 use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
-use super::carrying::not_carried;
 use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
 use super::resuming::{Failing, Resuming};
+use super::reviewing::open_findings;
 use super::service::{Inner, Runs};
 use super::steps::Started;
 use super::stuck_info::{On, StepKind, StuckInfo};
@@ -59,7 +60,10 @@ fn last_session(
 }
 
 /// What a session runs on.
-fn session_on(connection: &Connection, session: &str) -> Result<Option<Planned>, ReadError> {
+pub(super) fn session_on(
+    connection: &Connection,
+    session: &str,
+) -> Result<Option<Planned>, ReadError> {
     first(
         connection,
         "SELECT agent_id, model, effort FROM provider_sessions WHERE id = ?1",
@@ -83,7 +87,7 @@ fn about_of(about: &HandedOn) -> About {
 
 impl Inner {
     /// The model a session is on, where it says.
-    async fn model_of(&self, session_id: &str) -> Result<Option<String>, ActError> {
+    pub async fn model_of(&self, session_id: &str) -> Result<Option<String>, ActError> {
         let session = session_id.to_owned();
         let on = self
             .read(move |connection| session_on(connection, &session))
@@ -428,7 +432,7 @@ impl Inner {
     /// where it is written: stopped since it was listed, it is the person's to resume. Admitted from here on, a restart
     /// carries it on as any step a restart stopped. What stood before it in the queue is placed first: of two for one Local
     /// checkout, that one has it. `turn` is let go of once it is.
-    async fn starts_placed(&self, waiter: &Waiter, turn: Turn) -> Result<(), ActError> {
+    async fn starts_placed(self: &Arc<Self>, waiter: &Waiter, turn: Turn) -> Result<(), ActError> {
         let turn = turn.comes().await;
         let (attempt, task) = (waiter.id.clone(), waiter.agent.task_id.clone());
         let (system, now) = (self.instance.system_id.clone(), self.now_millis());
@@ -481,9 +485,28 @@ impl Inner {
             let carried = self.carries_on_answered(&step.run, &step.attempt.id, waited);
             return carried.await;
         }
-        if step.waiting.how() == RESUME {
-            drop(turn);
-            return self.leads_again_placed(&step).await;
+        let reviews = step.key == StepKind::Review.as_str();
+        match step.waiting.how() {
+            how @ (RESUME | "next") if reviews => {
+                drop(turn);
+                let at = (&step.attempt, step.iteration);
+                let on = step.waiting.place.get("reviewer").cloned();
+                let on = on.or_else(|| Json::parse(&step.config).ok());
+                let on = on.unwrap_or_else(|| fields! {});
+                return self.review_placed(&step.run, at, &on, how == "next").await;
+            }
+            RESUME => {
+                drop(turn);
+                return self.leads_again_placed(&step).await;
+            }
+            "next" => {
+                drop(turn);
+                let its = step.run.clone();
+                let open = self.read(move |connection| open_findings(connection, &its));
+                let at = (step.iteration, &step.attempt);
+                return self.settle_on(&step.run, at, &open.await?).await;
+            }
+            _ => {}
         }
         // Where its worktree is made or set up may take a while, and it is no other's: nobody waits for that.
         let turn = step.run.is_local().then_some(turn);
@@ -498,12 +521,15 @@ impl Inner {
 
 /// Whether a step that starts so is started here yet.
 fn can_start(how: &str) -> bool {
-    matches!(how, "start" | "answered" | "handed" | "reset" | RESUME)
+    matches!(
+        how,
+        "start" | "next" | "answered" | "handed" | "reset" | RESUME
+    )
 }
 
 impl Inner {
     /// Resumes a step that waited for a place after its reset, on who it was held for.
-    async fn resumes_placed(&self, step: &Placed) -> Result<(), ActError> {
+    async fn resumes_placed(self: &Arc<Self>, step: &Placed) -> Result<(), ActError> {
         let place = &step.waiting.place;
         let text = |name: &str| place.text_of(name).map(str::to_owned);
         let held = Resuming {
@@ -521,11 +547,8 @@ impl Inner {
 
 impl Inner {
     /// Carries on a step a stop had cut short, now it has the place it waited for.
-    async fn leads_again_placed(&self, step: &Placed) -> Result<(), ActError> {
+    async fn leads_again_placed(self: &Arc<Self>, step: &Placed) -> Result<(), ActError> {
         let kind = StepKind::of(&step.key).unwrap_or(StepKind::Implement);
-        if let Some(owed) = not_carried(kind, false) {
-            return Err(owed);
-        }
         let lead = match lead_kept(&step.waiting.place) {
             Some(lead) => lead,
             None => self.last_lead(&step.run).await?,
@@ -545,6 +568,7 @@ struct Placed {
     attempt: Attempt,
     key: String,
     iteration: i64,
+    config: String,
     waiting: Waiting,
 }
 
@@ -553,13 +577,20 @@ fn still_waits(
     task: &str,
     attempt: &str,
 ) -> Result<Option<Placed>, ActError> {
-    type Row = (Option<String>, String, String, i64);
-    let still = "SELECT a.output, a.node_id, n.node_key, n.iteration FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+    type Row = (Option<String>, String, String, i64, String);
+    let still = "SELECT a.output, a.node_id, n.node_key, n.iteration, n.config FROM node_attempts a JOIN nodes n ON n.id = a.node_id
         WHERE a.id = ?1 AND a.state = 'held' AND a.hold_reason = 'machine_busy'";
     let still: Option<Row> = first(connection, still, [attempt], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+        ))
     })?;
-    let Some(((output, node, key, iteration), run)) = still.zip(current_run(connection, task)?)
+    let Some(((output, node, key, iteration, config), run)) =
+        still.zip(current_run(connection, task)?)
     else {
         return Ok(None);
     };
@@ -572,15 +603,15 @@ fn still_waits(
         },
         key,
         iteration,
+        config,
         waiting,
     }))
 }
 
 impl Starts for Called {
-    /// A plan's first step, one the person answered for, or one back from a limit: carrying on one a restart left comes with
-    /// recovery, and a review with the reviews.
+    /// A step that waits as it was to start: carrying on one a restart left comes with recovery.
     fn takes(&self, waiter: &Waiter) -> bool {
-        !waiter.agent.review && waiter.how.as_deref().is_some_and(can_start)
+        waiter.how.as_deref().is_some_and(can_start)
     }
 
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {

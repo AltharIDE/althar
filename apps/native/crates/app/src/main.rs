@@ -245,6 +245,7 @@ fn main() {
         RuntimeOptions {
             node: None,
             bundle: None,
+            program: None,
             profile: places.profile,
             worktrees: places.worktrees,
             chosen_worktrees: places.chosen_worktrees,
@@ -253,6 +254,7 @@ fn main() {
             app_version: althar_shell::VERSION.to_owned(),
             // The runtime's words are in the window's language, as it is by then.
             locale: althar_words::locale().tag().to_owned(),
+            language: prefers().into_iter().next(),
             // The person's Althar account, behind its feature flag.
             accounts: accounts.now().accounts,
             env: Vec::new(),

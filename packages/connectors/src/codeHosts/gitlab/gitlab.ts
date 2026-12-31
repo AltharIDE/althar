@@ -180,6 +180,8 @@ const MergeAnswer = Schema.Struct({
   merge_when_pipeline_succeeds: Schema.optional(Schema.NullOr(Schema.Boolean)),
   head_pipeline: Schema.optional(Schema.NullOr(Pipeline)),
   updated_at: Schema.String,
+  merged_at: Schema.optional(Schema.NullOr(Schema.String)),
+  closed_at: Schema.optional(Schema.NullOr(Schema.String)),
   diff_refs: Schema.optional(Schema.NullOr(Schema.Struct({ base_sha: Schema.String, head_sha: Schema.String, start_sha: Schema.String }))),
 })
 type MergeAnswer = typeof MergeAnswer.Type
@@ -365,13 +367,16 @@ const LISTED_STATES = { open: 'opened', closed: 'closed', merged: 'merged', all:
  */
 const listedOf = (request: MergeAnswer): ListedChange => {
   const status = request.detailed_merge_status
+  const change = changeOf(request)
+  const ended = change.state === 'merged' ? request.merged_at : change.state === 'closed' ? request.closed_at : undefined
   return {
-    ...changeOf(request),
+    ...change,
     // Never read from a list: what it says is read with the merge request.
     body: '',
     forkOwner: null,
     reviewDecision: status === 'requested_changes' ? 'changes_requested' : status === 'not_approved' ? 'review_required' : null,
     checks: status === 'ci_still_running' ? 'running' : null,
+    ...(ended == null ? {} : { endedAt: ended }),
   }
 }
 

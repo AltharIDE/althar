@@ -61,6 +61,13 @@ const refusedBy = JSON.parse(process.env.ALTHAR_FAKE_REFUSED ?? '{}') as Readonl
 const untilThere = (gate: string): Effect.Effect<void> =>
   Effect.suspend(() => (existsSync(gate) ? Effect.void : Effect.andThen(Effect.sleep(Duration.millis(20)), untilThere(gate))))
 
+/** What was done on it, read again while it holds the method (`hold`), as a slow host does. */
+const doneOn = (method: string): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    acted?.()
+    return github.isHeld(method) ? Effect.andThen(Effect.sleep(Duration.millis(20)), doneOn(method)) : Effect.void
+  })
+
 /** What other people have done on it since it was last asked, where a test says (ALTHAR_FAKE_HOST_ACTS). */
 const acted = process.env.ALTHAR_FAKE_HOST_ACTS === undefined ? undefined : actsFrom(process.env.ALTHAR_FAKE_HOST_ACTS, () => github)
 
@@ -81,9 +88,8 @@ const github: FakeService = makeFakeService({
     const gate = held[method]
     const refuses = refusedBy[method]
     return Effect.andThen(
-      gate === undefined ? Effect.void : untilThere(gate),
+      Effect.andThen(gate === undefined ? Effect.void : untilThere(gate), doneOn(method)),
       Effect.sync(() => {
-        acted?.()
         if (refuses !== undefined && existsSync(refuses))
           github.failNext(method, 'rejected', undefined, 405, { message: readFileSync(refuses, 'utf8') })
       }),

@@ -9,13 +9,12 @@ use std::time::Duration;
 use althar_domain::AggregateType;
 use althar_kit::js;
 use althar_record::json::Json as Kept;
-use althar_record::rusqlite::Connection;
 use althar_record::{Fact, fields};
 use althar_rt_read::tools::session;
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, ReadError, content};
-use althar_rt_workflow::errands::stable;
+use althar_rt_store::{ActError, content};
+use althar_rt_workflow::errands::word::{Asks, stands};
 use althar_rt_workflow::failed::Failed;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
@@ -89,50 +88,6 @@ fn tool_of(asked: TaskMove) -> &'static str {
     }
 }
 
-/// The person's words in the message named, where they stand for the move now (`stands`, connections/errands/errands.ts): the
-/// turn is live and theirs, the message is one of its own, and no errand of it was paused or called off.
-fn stands(
-    connection: &Connection,
-    access: &Access,
-    (message, asked): (&str, TaskMove),
-    task: (&str, &str),
-) -> Result<Result<String, &'static str>, ReadError> {
-    let turn = session::turn(connection, access)?;
-    if turn.id.is_none() {
-        return Ok(Err("An asked-for tool runs only during a live turn."));
-    }
-    let theirs = turn.by_person && turn.messages.iter().any(|one| one == message);
-    if access.role == Role::Reviewer || !theirs {
-        return Ok(Err(
-            "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
-        ));
-    }
-    let said = "SELECT body FROM user_inputs WHERE id = ?1";
-    let said: Option<String> = first(connection, said, [message], |row| row.get(0))?;
-    let held = "SELECT e.id FROM errands e JOIN errand_steps s ON s.errand_id = e.id
-      WHERE e.project_id = ?1 AND e.thread_id = ?2 AND e.message_id = ?3
-        AND e.state IN ('paused', 'cancelled') AND s.tool = ?4
-        AND ((s.target = ?5 AND s.request = ?6) OR s.task_id = ?7)
-      LIMIT 1";
-    let request = stable(&fields! { "move" => asked.as_str() });
-    let (task_id, slug) = task;
-    let named = [
-        &access.project_id,
-        &access.thread_id,
-        message,
-        tool_of(asked),
-        slug,
-        &request,
-        task_id,
-    ];
-    if first(connection, held, named, |_| Ok(()))?.is_some() {
-        return Ok(Err(
-            "This word’s errand was paused or called off. The person needs to say so again.",
-        ));
-    }
-    Ok(Ok(said.unwrap_or_default()))
-}
-
 /// The word a move is made on, read again as it is asked.
 async fn still(
     moves: &Moves,
@@ -140,14 +95,14 @@ async fn still(
     (message, asked): (String, TaskMove),
     task: Named,
 ) -> Result<String, Failed> {
-    let read = moves.read(move |connection| {
-        stands(
-            connection,
-            &access,
-            (&message, asked),
-            (&task.id, &task.slug),
-        )
-    });
+    let asks = Asks {
+        tool: tool_of(asked),
+        message,
+        target: task.slug,
+        request: fields! { "move" => asked.as_str() },
+        task_id: Some(task.id),
+    };
+    let read = moves.read(move |connection| stands(connection, &access, &asks));
     read.await?.map_err(|why| Failed::Refused(why.into()))
 }
 

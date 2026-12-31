@@ -363,6 +363,8 @@ const ListedAnswer = Schema.Struct({
     }),
   ),
   updatedAt: Schema.String,
+  // As it merged, too.
+  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
 })
 type ListedAnswer = typeof ListedAnswer.Type
 
@@ -376,7 +378,7 @@ const SEARCH = `query($q: String!, $n: Int!) {
     issueCount
     nodes {
       ... on PullRequest {
-        id number title url state isDraft headRefName baseRefName headRefOid updatedAt
+        id number title url state isDraft headRefName baseRefName headRefOid updatedAt closedAt
         isCrossRepository headRepositoryOwner { login }
         author { __typename login ... on User { databaseId name } ... on Bot { databaseId } }
         reviewDecision mergeable
@@ -462,6 +464,7 @@ const listedOf = (pull: ListedAnswer): ListedChange => {
           : rollup === 'PENDING' || rollup === 'EXPECTED'
             ? 'running'
             : null,
+    ...(pull.closedAt == null ? {} : { endedAt: pull.closedAt }),
   }
 }
 

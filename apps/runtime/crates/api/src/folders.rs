@@ -3,7 +3,7 @@
 //! put on a host from one.
 
 use althar_connectors::model::NewHostRepository;
-use althar_rt_place::code_hosts::recorded_remotes::{RemotesOf, refresh_remotes};
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::projects::cloning::{self, clone_repository};
 use althar_rt_place::projects::folder_setup::prepare_folder;
 use althar_rt_place::projects::found::Place;
@@ -220,9 +220,8 @@ pub async fn publish(asked: Commanded<PublishRepositoryPayload>) -> Answered<Pub
     let published = published.map_err(connection_failed(CALL))?;
     // A project's: its host is found by its remote from now on, as any repository's is.
     if let Some(project_id) = project {
-        let device = &services.queries.reading.instance.device_id;
         let of = RemotesOf::Project(project_id.clone());
-        refresh_remotes(git, &services.ledger, device, of).await;
+        services.changes.read_remotes(of).await;
         // On a host now: the coordinator's copy shows its branches from its next turn (DEV-324).
         services.sessions.host_moved(&project_id);
     }
