@@ -2329,6 +2329,35 @@ impl Phases {
     }
 }
 
+/// How long each step of a frame took that isn't its elements', said beside its phases ([`Phases`]): the scene put in its
+/// drawing order, what the elements keep carried over, and all that is let go of or told once it is drawn.
+pub(crate) struct Steps(Option<(Instant, Vec<(&'static str, std::time::Duration)>)>);
+
+impl Steps {
+    pub(crate) fn begin() -> Steps {
+        Steps(Phases::said().then(|| (Instant::now(), Vec::new())))
+    }
+
+    /// What was done since the last step was `what`.
+    pub(crate) fn did(&mut self, what: &'static str) {
+        if let Some((since, steps)) = &mut self.0 {
+            let now = Instant::now();
+            steps.push((what, now - *since));
+            *since = now;
+        }
+    }
+
+    pub(crate) fn say(self, of: &str) {
+        if let Some((_, steps)) = self.0 {
+            let steps: Vec<_> = steps
+                .iter()
+                .map(|(what, took)| format!("{what} {took:?}"))
+                .collect();
+            eprintln!("frame steps, {of}: {}", steps.join(", "));
+        }
+    }
+}
+
 /// What a frame shows and hears, as far as a test can compare it with another's.
 #[cfg(any(test, feature = "test-support"))]
 struct Seen(Vec<(&'static str, Vec<String>)>);

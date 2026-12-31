@@ -2991,10 +2991,16 @@ impl Window {
                                     window.refresh_whole();
                                 }
                                 let timed = cx.background_executor().now();
+                                let mut steps = crate::kept::Steps::begin();
                                 let arena_clear_needed = window.draw(cx);
+                                steps.did("drawn");
                                 window.advance_scene_animations(cx);
+                                steps.did("moved by the scene");
                                 window.present();
+                                steps.did("handed over");
                                 arena_clear_needed.clear(cx);
+                                steps.did("elements let go");
+                                steps.say("showing");
                                 window.frame_took(frame_began);
                                 window.frame_showed(frame_began, timed, true);
                             })
@@ -5468,6 +5474,7 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        let mut steps = crate::kept::Steps::begin();
 
         if self.platform_window.prepare_frame() {
             self.refresh_whole();
@@ -5525,7 +5532,9 @@ impl Window {
             }
             self.next_frame.scene.put_together_once =
                 self.rendered_frame.scene.was_put_together_again();
+            steps.did("made ready");
             self.draw_roots(cx);
+            steps.did("its elements");
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -5570,12 +5579,16 @@ impl Window {
                 });
         }
 
+        steps.did("text input");
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
+        steps.did("layout and text let go");
         self.next_frame.finish(&mut self.rendered_frame);
+        steps.did("the scene in order, and states");
         self.held
             .end_frame(&mut self.next_frame, &mut self.rendered_frame);
         self.keep_tab_place();
+        steps.did("held states");
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -5591,6 +5604,7 @@ impl Window {
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
         );
+        steps.did("the last frame let go");
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -5628,9 +5642,12 @@ impl Window {
                 .retain(|listener| listener(&event, self, cx));
         }
 
+        steps.did("the focus told");
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.record_entities_accessed(cx);
         self.reset_cursor_style(cx);
+        steps.did("what was read");
+        steps.say("drawing");
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active

@@ -402,7 +402,8 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await rest()
     const edge = await found(/^Width of the conversation$/)
     await flicked('a full board', (edge.x + width) / 2, height / 2)
-    await moved('the finder opening and shutting', ['key ctrl+k', 'key Escape'])
+    // A dozen times and more: each is few frames, and one slow one among them would be the figure.
+    await moved('the finder opening and shutting', Array.from({ length: 4 }, () => ['key ctrl+k', 'key Escape']).flat())
   }
 
   if (only.includes('dragging')) {
