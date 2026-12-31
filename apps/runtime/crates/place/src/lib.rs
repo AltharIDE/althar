@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod code_hosts;
 pub mod connections;
+pub mod elsewhere;
 pub mod errands;
 pub mod going;
 pub mod host_places;

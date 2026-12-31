@@ -112,12 +112,30 @@ pub enum ConnectionError {
     /// The computer gave no random bytes, which a browser sign-in is kept safe by.
     #[error("This computer gave no random bytes")]
     NoRandom,
+    /// Refused by a code, with what git or the host said of it, for Details, where it said any.
+    #[error("refused: {code:?}")]
+    Refused {
+        /// Why.
+        code: Box<ErrorCode>,
+        /// What was said, or where the person puts it right.
+        detail: Option<String>,
+    },
     /// The runtime is stopping, and what it began goes no further.
     #[error("Althar is stopping")]
     Stopping,
     /// The store's, or what was named isn't there.
     #[error(transparent)]
     Act(#[from] ActError),
+}
+
+impl ConnectionError {
+    /// Refused by a code, with what was said of it; nothing where that is empty.
+    pub(crate) fn refused(code: ErrorCode, detail: Option<String>) -> Self {
+        Self::Refused {
+            code: Box::new(code),
+            detail: detail.filter(|detail| !detail.is_empty()),
+        }
+    }
 }
 
 impl From<ConnectorFailed> for ConnectionError {

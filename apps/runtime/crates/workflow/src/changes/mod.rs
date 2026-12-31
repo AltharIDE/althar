@@ -57,6 +57,7 @@ mod reaching;
 pub mod records;
 pub(crate) mod redescribing;
 mod reruns;
+mod retargeting;
 pub(crate) mod retitling;
 mod review_record;
 pub mod review_shown;
@@ -106,6 +107,7 @@ pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::{Anew, refusal_of};
+pub(crate) use self::retargeting::{MovesToward, Retargeted};
 use self::ship::Ships;
 use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
@@ -320,6 +322,11 @@ impl Changes {
         let remotes = listening.remotes.clone();
         let reading = async move { remotes.refresh(of, Some(RECENT)).await };
         (listening.background).fork("Changes.remotes", &listening.scope, reading);
+    }
+
+    /// As `look_at_remotes`, waited for, whenever they were last read: one of them was just published.
+    pub async fn read_remotes(&self, of: RemotesOf) {
+        self.0.listening.remotes.refresh(of, None).await;
     }
 
     /// What a lead's turn ending, or its session going, is looked at for, as what follows from them, in the order they came.

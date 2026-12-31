@@ -400,14 +400,15 @@ fn settle_into(from: &Path, path: &Path) -> io::Result<()> {
 /// still free. Nothing owns `path` until that one move: a clone and a new repository of one name at once never meet, nor
 /// two of either, and the one that finds it taken takes away only its own. Where the build fails, or is stopped, its
 /// folder goes.
-pub(super) async fn land_whole<F: Future<Output = Result<(), ActError>>>(
+pub(super) async fn land_whole<E: From<ActError>, F: Future<Output = Result<(), E>>>(
     path: &Path,
     doing: &'static str,
     build: impl FnOnce(PathBuf) -> F,
     taken: impl FnOnce() -> ActError,
-) -> Result<(), ActError> {
+) -> Result<(), E> {
     let mut bytes = [0u8; 6];
-    getrandom::fill(&mut bytes).map_err(|error| ReadError::unreadable("a folder’s name", error))?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| ActError::from(ReadError::unreadable("a folder’s name", error)))?;
     let name = base_name(&path.to_string_lossy());
     let mut hidden = format!(".{name}.{doing}-");
     for byte in bytes {
@@ -420,8 +421,8 @@ pub(super) async fn land_whole<F: Future<Output = Result<(), ActError>>>(
         Ok(()) => {
             let (from, to) = (staging.clone(), path.to_owned());
             match on_disk(move || settle_into(&from, &to)).await {
-                Ok(settled) => settled.map_err(|_| taken()),
-                Err(stopped) => Err(stopped.into()),
+                Ok(settled) => settled.map_err(|_| taken().into()),
+                Err(stopped) => Err(ActError::from(stopped).into()),
             }
         }
         Err(refused) => Err(refused),

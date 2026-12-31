@@ -9,6 +9,7 @@ pub mod choices;
 pub mod conflicts;
 pub mod course;
 pub mod drafts;
+pub mod elsewhere;
 pub mod errands;
 pub mod failed;
 pub mod folders;

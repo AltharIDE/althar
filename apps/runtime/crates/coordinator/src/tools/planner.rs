@@ -31,6 +31,8 @@ use althar_wire::generated::WorksIn;
 use super::Parts;
 use super::goals::GoalsAsked;
 use super::whereabouts::Placing;
+use crate::canvases::look::Draws;
+use crate::canvases::saves::CanvasSaves;
 use crate::drafting::Drafting;
 pub(super) use crate::moving::Named;
 use crate::moving::{Moves, task_of};
@@ -67,6 +69,10 @@ pub struct Planner {
     pub moves: Moves,
     /// The settings, as an agent reads and changes them.
     pub settings: Settings,
+    /// The canvases saved in repositories, told of each version published.
+    pub saves: CanvasSaves,
+    /// The app's window for screenshots.
+    pub draws: Arc<dyn Draws>,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,

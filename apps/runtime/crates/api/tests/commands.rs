@@ -81,6 +81,7 @@ fn request(
         method,
         payload,
         gives: Gives::Fields(&["id"]),
+        approval: None,
         work: Box::new(work),
     }
 }

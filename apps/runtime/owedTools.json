@@ -71,11 +71,6 @@
       ]
     },
     {
-      "area": "Canvases",
-      "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
-      "tools": ["canvas_get", "canvas_publish", "canvas_look", "canvas_open", "canvas_resolve", "canvas_archive"]
-    },
-    {
       "area": "The page beside a conversation",
       "needs": "The desktop app’s end of it, over the host port. What each call asks of the page is read here already.",
       "tools": [

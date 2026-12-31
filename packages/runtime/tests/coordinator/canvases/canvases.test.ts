@@ -767,8 +767,8 @@ describe('a project’s canvases', () => {
           'Marked 1 comment on flow as answered by v1.',
         )
         assert.include(
-          yield* ask(setup, second.access, 'canvas_resolve', { name: 'flow', comments: ['ccm_' + '0'.repeat(32)] }),
-          'isn’t a comment on flow',
+          yield* ask(setup, second.access, 'canvas_resolve', { name: 'flow', comments: [ids[1], 'ccm_' + '0'.repeat(32)] }),
+          'isn’t a comment on flow; nothing was marked',
         )
         const detail = yield* setup.client.GetCanvas({ canvasId })
         assert.deepStrictEqual(

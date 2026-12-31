@@ -5,12 +5,15 @@ use std::sync::Arc;
 use althar_protocol::Caller;
 use althar_record::json::Json;
 use althar_record::{Cause, Envelope, Writing};
+use althar_rt_sessions::sessions::sending::Sender;
+use althar_rt_store::decided_from::Sender as DecisionSender;
 use althar_rt_store::{ActError, Instance};
 use althar_wire::server::{Answered, Failure};
 
 use crate::Services;
 use crate::commands::cause;
 use crate::errors::act_failed;
+use crate::{sending, sessions};
 
 /// A command admitted, for its handler.
 pub struct Commanded<P> {
@@ -30,6 +33,28 @@ impl<P> Commanded<P> {
     /// What its own writes are caused by, where its handler is more than the one write [`act`] makes.
     pub fn cause(&self) -> Cause {
         cause(&self.caller.identity, &self.command_id)
+    }
+
+    /// Whose words it is, as a message keeps it: its connection's, or, for a call a phone approved, that phone's, with its
+    /// approver and its challenge (ADR-119).
+    pub fn sender(&self) -> Sender {
+        let caller = &self.caller;
+        match caller.approval.get() {
+            Some(approval) => Sender::PairedDevice {
+                device_id: caller.identity.device_id.clone(),
+                approver_id: Some(approval.approver_id.clone()),
+                challenge_id: Some(approval.challenge_id.clone()),
+            },
+            None => sending::sender(&caller.identity),
+        }
+    }
+
+    /// Where its answer comes from, as a decision keeps it: its connection, or the phone that approved it.
+    pub fn answers_from(&self) -> DecisionSender {
+        match self.caller.approval.get() {
+            Some(_) => DecisionSender::PairedDevice,
+            None => sessions::sender(&self.caller.identity.role),
+        }
     }
 
     /// How it says it wasn't done.
