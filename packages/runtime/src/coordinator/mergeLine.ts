@@ -1782,30 +1782,36 @@ export class MergeLine extends Context.Service<
             return yield* refused(
               `${name} moved on to ${short(change.headSha)} since ${short(asked.head)}. Read it again before merging what nobody saw.`,
             )
-          // Sent back by the host's queue at this head on an errand of this thread's: the person's fresh word puts that step back
-          // in, as it is, so the errand goes on with the steps after it (a tag once it merges) and nothing else waits beside it.
-          for (const waiting of yield* provide(entriesOf(access.projectId)))
+          const method = asked.method ?? repository.merges[0] ?? 'merge'
+          // An errand of this thread's waits to merge it at this head already. Asked for the same way, that errand is what the
+          // person's fresh word is for: a second would only wait in line behind it. Sent back by the host's queue, their word
+          // puts its step back in, as it is, whichever way it was asked. So it goes on with the steps after it (a tag once it
+          // merges), and nothing else waits beside it. A press's is Althar's to take, never an agent's.
+          for (const waiting of yield* provide(entriesOf(access.projectId))) {
             if (
-              waiting.state === 'open' &&
-              waiting.threadId === access.threadId &&
-              waiting.target.toLowerCase() === change.url.toLowerCase() &&
-              waiting.head === asked.head &&
-              (yield* provide(sentBackAt(waiting, asked.head)))
-            ) {
-              const current = yield* errands.turn(access)
-              if (access.role === 'reviewer' || !current.byPerson || !current.messages.includes(asked.message))
-                return yield* refused(
-                  "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
-                )
+              waiting.state !== 'open' ||
+              waiting.threadId !== access.threadId ||
+              waiting.target.toLowerCase() !== change.url.toLowerCase() ||
+              waiting.head !== asked.head
+            )
+              continue
+            const sentBack = yield* provide(sentBackAt(waiting, asked.head))
+            if (!sentBack && (waiting.pressed || waiting.request.method !== method || waiting.request.now !== (asked.now === true)))
+              continue
+            const current = yield* errands.turn(access)
+            if (access.role === 'reviewer' || !current.byPerson || !current.messages.includes(asked.message))
+              return yield* refused(
+                "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
+              )
+            if (sentBack)
               yield* provide(
                 note(access.projectId, stepOf(waiting), 'queue_readmitted', `readmitted:${asked.message}`, {
                   head: asked.head,
                   message: asked.message,
                 }),
               )
-              return yield* step(access, waiting)
-            }
-          const method = asked.method ?? repository.merges[0] ?? 'merge'
+            return yield* step(access, waiting)
+          }
           const not = notAllowed(repository, method)
           if (not !== undefined) return yield* refused(not)
           const way = yield* waysOf(host, repository, change.target)
