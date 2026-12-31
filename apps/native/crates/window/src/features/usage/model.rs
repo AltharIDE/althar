@@ -48,7 +48,8 @@ impl PlanModel {
             _models: models.watch(move || told.changed()),
             models,
             usage,
-            open: State::new(false, scope),
+            // The bar's end's alone, which the peek hangs from.
+            open: State::new(false, &scope.clone().apart()),
             aside: State::new(BTreeSet::new(), scope),
             presses: Presses::new(),
             ticks,

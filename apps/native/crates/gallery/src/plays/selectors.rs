@@ -411,6 +411,7 @@ mod tests {
             spans: Vec::new(),
             style: Vec::new(),
             computed: Vec::new(),
+            carried: None,
         }
     }
 

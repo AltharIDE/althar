@@ -1,0 +1,275 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Wed, 30 Dec 2026 23:18:49 +0000
+Subject: [PATCH] A frame's phases say which parts were drawn anew, and why
+
+They said how many, which tells that a frame did too much and not what. Each part drawn anew is named by its id and the one it is
+in, with why it wasn't the last frame's: another key, what is around it, what it reads or asks of the window, that it was notified,
+or that it moved. It costs nothing where GPUI_MEASUREMENTS doesn't ask, and what it names is only written there.
+---
+ gpui/src/kept.rs   | 112 +++++++++++++++++++++++++++++++++++++++------
+ gpui/src/window.rs |  17 +++++++
+ 2 files changed, 114 insertions(+), 15 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 0bef89f..6a1dbcb 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -557,6 +557,8 @@ pub(crate) struct Keeping {
+     again: SmallVec<[EntityId; 2]>,
+     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
+     counts: (usize, usize),
++    /// Which were drawn anew in this frame, and why, where the frame's phases are said ([`Phases`]).
++    why: Vec<String>,
+     /// The parts being drawn, the innermost last.
+     open: RefCell<Vec<Rc<Facts>>>,
+     /// Whether those are only some of them: what is drawn is drawn with nothing around it.
+@@ -893,6 +895,39 @@ impl Window {
+         last.sound && last.frame != self.keeping.frame && self.has_record(facts.record)
+     }
+ 
++    /// Why the part has to be drawn anew though nothing it is given is another: for the frame's phases to say.
++    fn why_changed(&self, facts: &Rc<Facts>) -> &'static str {
++        let last = facts.last.borrow();
++        let notified = &self.keeping.notified;
++        match () {
++            _ if !last.sound => "spoilt",
++            _ if last.frame == self.keeping.frame => "thrown away",
++            _ if last.restless > 0 => "restless",
++            _ if notified.contains(&facts.view) => "notified",
++            _ if (last.accessed.iter()).any(|entity| notified.contains(entity)) => "what it reads",
++            _ if !(last.reads.asked.iter())
++                .all(|(asked, answer)| self.answer(*asked) == *answer) =>
++            {
++                "what it asks of the window"
++            }
++            _ if !last.reads.still.iter().all(|still| still()) => "what it watches",
++            _ if last.place.is_some() && !self.has_record(facts.record) => "not in the last frame",
++            _ => "a part in it",
++        }
++    }
++
++    /// Has the frame's phases say that the part at `id` was drawn anew, and why.
++    fn says_why(&mut self, id: &GlobalElementId, why: impl FnOnce(&Self) -> &'static str) {
++        if Phases::said() {
++            let why = why(self);
++            let name = id.iter().rev().take(2).map(|id| id.to_string());
++            let name: Vec<_> = name.collect();
++            self.keeping
++                .why
++                .push(format!("{} ({why})", name.join(" in ")));
++        }
++    }
++
+     fn changed_in(&self, facts: &Rc<Facts>) -> Change {
+         let last = facts.last.borrow();
+         let notified = &self.keeping.notified;
+@@ -2098,6 +2133,7 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+         // What it was last drawn from is of no use once it isn't in the last frame.
+         let laid = window.with_passing_state(id, |held: Option<Held<K>>, window| {
+             let key = self.key.take().expect("a part is laid out once a frame");
++            let was_held = held.is_some();
+             let (facts, same, key) = match held {
+                 // It stays as another key had it, which it is drawn for once it is let go.
+                 Some(held) if self.stays && held.key != key && window.can_stay(&held.facts) => {
+@@ -2113,17 +2149,21 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+             // Notified, it is heard only if the frame read it.
+             cx.entities.extend_accessed([facts.view]);
+             let around = cx.surroundings.clone().map(|around| around.now(cx));
+-            let same = same && !window.draws_whole() && !window.is_inspector_picking(cx) && {
+-                let last = facts.last.borrow();
+-                last.rem_size == window.rem_size()
+-                    && last.text_style == window.text_style()
+-                    && match (&cx.surroundings, &last.around, &around) {
+-                        (Some(kept), Some(was), Some(now)) => {
+-                            kept.same(&**was, &**now) && facts.same_inside(&**kept, &**was, &**now)
++            let stands_around =
++                same && !window.draws_whole() && !window.is_inspector_picking(cx) && {
++                    let last = facts.last.borrow();
++                    last.rem_size == window.rem_size()
++                        && last.text_style == window.text_style()
++                        && match (&cx.surroundings, &last.around, &around) {
++                            (Some(kept), Some(was), Some(now)) => {
++                                kept.same(&**was, &**now)
++                                    && facts.same_inside(&**kept, &**was, &**now)
++                            }
++                            (_, was, now) => was.is_none() && now.is_none(),
+                         }
+-                        (_, was, now) => was.is_none() && now.is_none(),
+-                    }
+-            };
++                };
++            let same_key = same;
++            let same = same && stands_around;
+             facts.last.borrow_mut().around = around;
+             if same && let Some((element, layout)) = window.take_drawn(&facts) {
+                 let laid = Laid {
+@@ -2145,6 +2185,12 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+                 }
+                 window.let_go_around(&facts);
+             }
++            window.says_why(id, |window| match (was_held, same_key, stands_around) {
++                (false, ..) => "new",
++                (_, false, _) => "its key",
++                (_, _, false) => "what is around it",
++                _ => window.why_changed(&facts),
++            });
+             let (element, layout) = window.lay_out_part(&facts, cx);
+             let laid = Laid {
+                 layout,
+@@ -2196,6 +2242,7 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+                 }
+                 // Moved, or cut otherwise: drawn anew, on the layout it has.
+                 facts.moved_from.set(true);
++                window.says_why(id, |_| "it moved");
+                 let engine = window.layout_engine.as_ref();
+                 let input = engine.and_then(|engine| engine.laid_out_with(laid.layout));
+                 let stood = engine.and_then(|engine| engine.stood(laid.layout));
+@@ -2243,12 +2290,17 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+ pub(crate) struct Phases(Option<([Instant; 4], usize, (usize, usize))>);
+ 
+ impl Phases {
+-    pub(crate) fn begin(window: &Window) -> Phases {
++    /// Whether they are asked for.
++    fn said() -> bool {
+         static SAID: OnceLock<bool> = OnceLock::new();
+-        let said = *SAID.get_or_init(|| {
++        *SAID.get_or_init(|| {
+             std::env::var("GPUI_MEASUREMENTS").is_ok_and(|said| said == "1" || said == "true")
+-        });
+-        Phases(said.then(|| ([Instant::now(); 4], 0, window.keeping.counts)))
++        })
++    }
++
++    pub(crate) fn begin(window: &mut Window) -> Phases {
++        window.keeping.why.clear();
++        Phases(Self::said().then(|| ([Instant::now(); 4], 0, window.keeping.counts)))
+     }
+ 
+     pub(crate) fn next(&mut self) {
+@@ -2265,17 +2317,47 @@ impl Phases {
+         };
+         let (now, whole) = (window.keeping.counts, window.refreshing);
+         eprintln!(
+-            "frame phases: asked {:?}, laid out {:?}, painted {:?}; {} parts anew, {} kept{}",
++            "frame phases: asked {:?}, laid out {:?}, painted {:?}; {} parts anew, {} kept{}: {}",
+             at[1] - at[0],
+             at[2] - at[1],
+             at[3] - at[2],
+             now.0 - anew,
+             now.1 - kept,
+             if whole { ", whole" } else { "" },
++            window.keeping.why.join(", "),
+         );
+     }
+ }
+ 
++/// How long each step of a frame took that isn't its elements', said beside its phases ([`Phases`]): the scene put in its
++/// drawing order, what the elements keep carried over, and all that is let go of or told once it is drawn.
++pub(crate) struct Steps(Option<(Instant, Vec<(&'static str, std::time::Duration)>)>);
++
++impl Steps {
++    pub(crate) fn begin() -> Steps {
++        Steps(Phases::said().then(|| (Instant::now(), Vec::new())))
++    }
++
++    /// What was done since the last step was `what`.
++    pub(crate) fn did(&mut self, what: &'static str) {
++        if let Some((since, steps)) = &mut self.0 {
++            let now = Instant::now();
++            steps.push((what, now - *since));
++            *since = now;
++        }
++    }
++
++    pub(crate) fn say(self, of: &str) {
++        if let Some((_, steps)) = self.0 {
++            let steps: Vec<_> = steps
++                .iter()
++                .map(|(what, took)| format!("{what} {took:?}"))
++                .collect();
++            eprintln!("frame steps, {of}: {}", steps.join(", "));
++        }
++    }
++}
++
+ /// What a frame shows and hears, as far as a test can compare it with another's.
+ #[cfg(any(test, feature = "test-support"))]
+ struct Seen(Vec<(&'static str, Vec<String>)>);
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 1dcc336..2e07a83 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -2991,10 +2991,16 @@ impl Window {
+                                     window.refresh_whole();
+                                 }
+                                 let timed = cx.background_executor().now();
++                                let mut steps = crate::kept::Steps::begin();
+                                 let arena_clear_needed = window.draw(cx);
++                                steps.did("drawn");
+                                 window.advance_scene_animations(cx);
++                                steps.did("moved by the scene");
+                                 window.present();
++                                steps.did("handed over");
+                                 arena_clear_needed.clear(cx);
++                                steps.did("elements let go");
++                                steps.say("showing");
+                                 window.frame_took(frame_began);
+                                 window.frame_showed(frame_began, timed, true);
+                             })
+@@ -5468,6 +5474,7 @@ impl Window {
+         // Set up the per-App arena for element allocation during this draw.
+         // This ensures that multiple test Apps have isolated arenas.
+         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
++        let mut steps = crate::kept::Steps::begin();
+ 
+         if self.platform_window.prepare_frame() {
+             self.refresh_whole();
+@@ -5525,7 +5532,9 @@ impl Window {
+             }
+             self.next_frame.scene.put_together_once =
+                 self.rendered_frame.scene.was_put_together_again();
++            steps.did("made ready");
+             self.draw_roots(cx);
++            steps.did("its elements");
+             #[cfg(feature = "profiler")]
+             {
+                 let viewport_size = self.viewport_size;
+@@ -5570,12 +5579,16 @@ impl Window {
+                 });
+         }
+ 
++        steps.did("text input");
+         self.layout_engine.as_mut().unwrap().clear();
+         self.text_system().finish_frame();
++        steps.did("layout and text let go");
+         self.next_frame.finish(&mut self.rendered_frame);
++        steps.did("the scene in order, and states");
+         self.held
+             .end_frame(&mut self.next_frame, &mut self.rendered_frame);
+         self.keep_tab_place();
++        steps.did("held states");
+ 
+         self.invalidator.set_phase(DrawPhase::Focus);
+         let previous_focus_path = self.rendered_frame.focus_path();
+@@ -5591,6 +5604,7 @@ impl Window {
+             self.sprite_atlas.as_ref(),
+             &self.rendered_frame.painted_images,
+         );
++        steps.did("the last frame let go");
+         let current_focus_path = self.rendered_frame.focus_path();
+         let current_window_active = self.rendered_frame.window_active;
+         let mut focus_before_listeners = self.focus;
+@@ -5628,9 +5642,12 @@ impl Window {
+                 .retain(|listener| listener(&event, self, cx));
+         }
+ 
++        steps.did("the focus told");
+         debug_assert!(self.rendered_entity_stack.is_empty());
+         self.record_entities_accessed(cx);
+         self.reset_cursor_style(cx);
++        steps.did("what was read");
++        steps.say("drawing");
+         self.refreshing = false;
+         self.invalidator.set_phase(DrawPhase::None);
+         // Focus listeners may move focus (e.g. a dock forwarding focus to its active

@@ -1162,7 +1162,8 @@ impl ChangeView {
                 .on(div()
                     .id(child("files"))
                     .role(Role::Navigation)
-                    .aria_label(t.list))
+                    .aria_label(t.list)
+                    .slides())
                 .observed()
                 .child(list);
 

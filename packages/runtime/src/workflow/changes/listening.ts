@@ -167,6 +167,13 @@ export interface ChangeListeningDependencies {
   >
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
   readonly fastLane: FastLane['Service']
+  readonly fetchDue: (
+    link: LinkRow,
+    now: { readonly target: string; readonly conflicts?: boolean | null | undefined },
+    repository: Repository,
+    host: CodeHost,
+    how: HowLooked,
+  ) => Effect.Effect<Effect.Effect<unknown, never, Store> | null, never, Store>
   readonly follow: (
     taskId: string,
     event: 'opened' | 'merged',
@@ -178,6 +185,7 @@ export interface ChangeListeningDependencies {
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly instance: InstanceInfo
   readonly linksOf: (taskId: string) => Effect.Effect<readonly LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
+  readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly lookAt: (
     link: LinkRow,
     seen: Snapshot,
@@ -245,6 +253,9 @@ export interface ChangeListeningDependencies {
     Store
   >
 }
+
+/** Whether what a lead is to be told is that checks failed. */
+const ofChecks = (part: string) => part.startsWith('Checks failed')
 
 export const makeChangeListening = (dependencies: ChangeListeningDependencies) =>
   Effect.gen(function* () {
@@ -543,12 +554,13 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         const links = yield* sql<{
           id: string
           snapshot: string
+          createdAt: string
           endedAt: string | null
           pushedAt: string | null
           hasChecks: number
           spokenAt: string | null
         }>`
-            SELECT l.id, l.snapshot,
+            SELECT l.id, l.snapshot, l.created_at,
               (SELECT ended_at FROM runs WHERE task_id = k.id AND (plan_id IS NOT NULL OR created_at <= l.created_at)
                 ORDER BY created_at DESC, rowid DESC LIMIT 1) AS ended_at,
               (SELECT max(p.observed_at) FROM observations p WHERE p.subject_type = 'external_link' AND p.subject_id = l.id
@@ -601,14 +613,26 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                 if (!first.has(one.sha)) first.set(one.sha, one.at)
                 if (one.at >= start) counted.add(one.sha)
               }
+            // When a commit was first seen: pushed by Althar, or its checks were. The one it opened with has no push said of it, so
+            // the first seen counts from when it opened, or the run that opened it ended: a stop before Althar's first look at
+            // its checks is after it too.
+            const sayings = said.filter((one) => one.kind !== 'taken' && one.sha !== null)
+            const openedAt = link.endedAt !== null && link.endedAt > link.createdAt ? link.endedAt : link.createdAt
+            const seenFrom = (sha: string) => {
+              const seen = sayings.find((one) => one.sha === sha)
+              return seen === undefined
+                ? undefined
+                : seen === sayings[0] && seen.kind !== 'pushed' && openedAt < seen.at
+                  ? openedAt
+                  : seen.at
+            }
             const latest = [...counted].reduce<string | null>(
               (last, sha) => (last === null || (first.get(sha) ?? '') > (first.get(last) ?? '') ? sha : last),
               null,
             )
             // Stopped by the person once Althar pushed that commit, or its checks were under way, as while a conflict round's ran: its
             // failure is theirs. From the push: a stop before Althar first looks at the commit's checks is after the commit all the same.
-            const since =
-              latest === null ? null : (said.find((one) => one.kind !== 'taken' && one.sha === latest)?.at ?? first.get(latest) ?? null)
+            const since = latest === null ? null : (seenFrom(latest) ?? first.get(latest) ?? null)
             // Run again by Althar after the checks they waited on passed (`afterOthers`), its head's checks are back in its hands: a
             // hand-off before that, or giving them up as stuck, was of the attempt it ran again.
             const back =
@@ -683,7 +707,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             const handed = handedOf(head)
             // Whether checks that fail on its head now go to its lead once they end: tries left, not brought to the person, nor
             // taken from Althar's hands since that commit was first seen.
-            const headAt = head === null ? undefined : said.find((one) => one.kind !== 'taken' && one.sha === head)?.at
+            const headAt = head === null ? undefined : seenFrom(head)
             const takenOnHead = headAt !== undefined && said.some((one) => takes(one) && one.at >= headAt)
             const goes = head !== null && !given && handed === undefined && !takenOnHead
             // They would be its lead's to see through as they end, that failure counted (a commit that fails is a try spent, once),
@@ -794,6 +818,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           })
         }
       })
+
+    /**
+     * Whether checks just heard failing are no longer its lead's to be told, as it is about to be: the person stopped it since,
+     * which waits for no look; or, where they were its to see through (`its`), it has been told them, or they are a head's
+     * before the one now.
+     */
+    const leftTo = (link: LinkRow, its: boolean) =>
+      Effect.map(fixingOn(link), (fixing) => fixing !== null && (fixing.stopped || (its && !fixing.unreached)))
 
     /** Where the checks that failed on one of a task's pull requests stand (`fixesOf`): null where it isn't open, or its task settled. */
     const fixingOn = (link: LinkRow) => Effect.map(fixesOf(link.taskId), (all) => all.find((one) => one.linkId === link.id) ?? null)
@@ -1205,36 +1237,68 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         )
       })
 
-    /**
-     * One turn of listening to a change: its state, its finished checks, and
-     * what was said since the cursor. Whether anything happened on it, so
-     * a quiet one is asked less often.
-     */
-    const poll = (asked: LinkRow, given?: HowLooked) =>
+    /** What a look heard, and what is left of it once the branch the pull request goes into is fetched: whether it conflicts. */
+    interface Looked {
+      /** Whether anything happened on it, so a quiet one is asked less often. */
+      readonly happened: boolean
+      readonly rest: { readonly fetch: Effect.Effect<unknown, never, Store>; readonly look: Effect.Effect<void, unknown, Store> } | null
+    }
+    const QUIET: Looked = { happened: false, rest: null }
+
+    /** One turn of listening to a change, by whoever has its task to themselves: whether anything happened on it. */
+    const hear = (asked: LinkRow, given: HowLooked | undefined, apart: boolean) =>
       Effect.gen(function* () {
         const how = given ?? { force: false, fresh: false, began: yield* bases.begins }
         // As kept now, not as when it was asked for: a poll that waited on the task's lock behind a merge, or another poll, starts
         // from what they saved, so a host's read that lags behind its merge doesn't open it again.
         const link = (yield* linksOf(asked.taskId)).find((candidate) => candidate.id === asked.id) ?? asked
-        if (link.connectionId === null) return false
+        if (link.connectionId === null) return QUIET
         // Read and acted on whole while its connection is there, or not at all: a removal waits for it, and none reads after one
         // began. Nothing read through a connection being removed is half heard, so a connection made again hears it anew.
-        const polled = yield* connections.whileThere(link.connectionId, pollThrough(link, link.connectionId, how))
-        return Option.getOrElse(polled, () => false)
+        const polled = yield* connections.whileThere(link.connectionId, pollThrough(link, link.connectionId, how, apart))
+        return Option.getOrElse(polled, () => QUIET)
       })
 
-    /** One look at a pull request through its connection, held by `poll` against the connection's removal. */
-    const pollThrough = (link: LinkRow, connectionId: string, how: HowLooked) =>
+    /**
+     * One turn of listening to a change: its state, its finished checks, and
+     * what was said since the cursor. Whether anything happened on it, so
+     * a quiet one is asked less often.
+     */
+    const poll = (asked: LinkRow, how?: HowLooked) => Effect.map(hear(asked, how, false), ({ happened }) => happened)
+
+    /**
+     * The same, taking its task to itself (`locked`) as it asks the host, at once: what is new there shows, and is kept, however
+     * long git takes. Where a conflict is to be looked for on what must be fetched first, that is with the task let go, so a
+     * remote that hangs keeps no push or Ship of its waiting, and then the task is taken again for it.
+     */
+    const listen = (asked: LinkRow, how: HowLooked) =>
+      Effect.gen(function* () {
+        const { happened, rest } = yield* dependencies.locked(asked.taskId)(
+          Effect.gen(function* () {
+            // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
+            const link = (yield* linksOf(asked.taskId)).find((one) => one.id === asked.id)
+            return link?.listening === 1 ? yield* hear(link, how, true) : QUIET
+          }),
+        )
+        if (rest === null) return happened
+        yield* rest.fetch
+        yield* dependencies.locked(asked.taskId)(rest.look)
+        return happened
+      })
+
+    /** One look at a pull request through its connection, held by `hear` against the connection's removal; `apart`, what must be fetched is left to its caller. */
+    const pollThrough = (link: LinkRow, connectionId: string, how: HowLooked, apart: boolean): Effect.Effect<Looked, unknown, Store> =>
       Effect.gen(function* () {
         const adapters = yield* connections.adapters(connectionId)
         const host = adapters.host
-        if (host === undefined) return false
+        if (host === undefined) return QUIET
         const account = adapters.info.account
         const before = yield* decodeSnapshot(link.snapshot)
         const repository: Repository = yield* host.repository(before.repository)
         // Asked about its merge queue too, where its branch has one: whether it is in it, however it got there (the host's site,
         // its command line, another tool), and why the queue took it out.
         const answer = yield* host.change(repository, before.number, { queue: true })
+        const answered = yield* bases.begins
         // Merged, it stays so: for a moment after a merge, a host can still answer it as it was.
         const read: ChangeRequest = before.state === 'merged' ? { ...answer, state: 'merged' } : answer
         const now = { ...read, headSha: yield* caughtUp(link, read, host, repository) }
@@ -1697,39 +1761,76 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         const unknown = now.state === 'open' && now.conflicts === undefined ? (unknownFor.get(link.id) ?? 0) + 1 : 0
         if (unknown === 0) unknownFor.delete(link.id)
         else unknownFor.set(link.id, unknown)
-        // A conflict is looked for before the lead is told the rest: one found now is asked with the checks that failed, at once.
-        const began =
-          now.state === 'open'
-            ? yield* dependencies
-                .lookAt(link, before, now, host, repository, how, theRounds ? null : failedNow)
-                .pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look for a conflict to resolve', cause), false)))
-            : yield* Effect.as(dependencies.forgetUnsent(link.taskId, link.id), false)
-        // While a round is under way on this pull request, the checks that count are those on the merge it pushes: the round sees
-        // them through. Another pull request's round leaves this one's checks to the lead.
-        const rounds = theRounds || began || (yield* roundUnderWay(link.taskId, before.url))
-        // Held for Ship, the checks that failed are the pushed head's, which Ship replaces: they start no fix, and show beside Ship.
-        // Waiting for another change of the task's to merge, its failures are that one's to fix: they start no fix either.
-        const forShip = (yield* worktreeOf(link.taskId, before.url))?.heldAt != null || (yield* waitingOn(link.taskId, before.url)) !== null
-        yield* tellLead(link, forNote, false, 'note')
-        // Merged or closed, what is said on it after starts no turn: its lead reads it with its next one (tellLead).
-        yield* tellLead(
-          link,
-          rounds || forShip ? forLead.filter((part) => !part.startsWith('Checks failed')) : forLead,
-          addressed || (after.state === 'open' && alone && !rounds && !forShip),
-          after.state === 'open' ? 'turn' : 'note',
-        )
-        // Failing checks its lead was to see through but was never told, as when an earlier look heard them and ended before it
-        // told the lead: told now, or handed to the person, never neither.
-        if (now.state === 'open' && !held && failedNow === null && !rerunning && !rounds && !forShip)
-          yield* dependencies.tellUntold(link, name, host, repository, now.target || repository.defaultBranch)
-        if (now.state === 'open' && !held)
-          yield* bringTogether(link, now.headSha, now.url).pipe(
-            Effect.catchCause((cause) => Effect.logWarning('Could not have the lead bring in what was pushed to its pull request', cause)),
+        /** Where a conflict of an open pull request is asked of its lead, with the checks that failed, at once: whether a round began. */
+        const conflicts = (its: LinkRow, failed: FailedChecks | null) =>
+          dependencies
+            .lookAt(its, before, now, host, repository, { ...how, answered }, failed)
+            .pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look for a conflict to resolve', cause), false)))
+        /** Tells the lead what is its to act on, but the checks that failed where they are another's, or the person's since. */
+        const tells = (parts: ReadonlyArray<string>, began: boolean) =>
+          Effect.gen(function* () {
+            // While a round is under way on this pull request, the checks that count are those on the merge it pushes: the round
+            // sees them through. Another pull request's round leaves this one's checks to the lead.
+            const rounds = theRounds || began || (yield* roundUnderWay(link.taskId, before.url))
+            // Held for Ship, the checks that failed are the pushed head's, which Ship replaces: they start no fix, and show beside
+            // Ship. Waiting for another change of the task's to merge, its failures are that one's to fix: they start no fix either.
+            const forShip =
+              (yield* worktreeOf(link.taskId, before.url))?.heldAt != null || (yield* waitingOn(link.taskId, before.url)) !== null
+            // Read again as it is told: its person may have stopped its lead since this heard them, which waits for no look.
+            const theirs = rounds || forShip || (parts.some(ofChecks) && (yield* leftTo(link, failedNow !== null)))
+            // Merged or closed, what is said on it after starts no turn: its lead reads it with its next one (tellLead).
+            yield* tellLead(
+              link,
+              theirs ? parts.filter((part) => !ofChecks(part)) : parts,
+              addressed || (after.state === 'open' && alone && !theirs && parts.some(ofChecks)),
+              after.state === 'open' ? 'turn' : 'note',
+            )
+            // Failing checks its lead was to see through but was never told, as when an earlier look heard them and ended before
+            // it told the lead: told now, or handed to the person, never neither.
+            if (now.state === 'open' && !held && failedNow === null && !rerunning && !rounds && !forShip)
+              yield* dependencies.tellUntold(link, name, host, repository, now.target || repository.defaultBranch)
+          })
+        const together =
+          now.state === 'open' && !held
+            ? bringTogether(link, now.headSha, now.url).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning('Could not have the lead bring in what was pushed to its pull request', cause),
+                ),
+              )
+            : Effect.void
+        const fetch = apart && now.state === 'open' ? yield* dependencies.fetchDue(link, now, repository, host, how) : null
+        if (now.state !== 'open') yield* dependencies.forgetUnsent(link.taskId, link.id)
+        let rest: Looked['rest'] = null
+        if (fetch === null) {
+          // A conflict is looked for before the lead is told the rest: one found now is asked with the checks that failed, at once.
+          const began = now.state === 'open' && (yield* conflicts(link, theRounds ? null : failedNow))
+          yield* tellLead(link, forNote, false, 'note')
+          yield* tells(forLead, began)
+          yield* together
+        } else {
+          // What doesn't wait on whether it conflicts goes to its lead now; the checks that failed, once that is known.
+          yield* tellLead(link, forNote, false, 'note')
+          yield* tellLead(
+            link,
+            forLead.filter((part) => !ofChecks(part)),
+            addressed,
           )
+          yield* together
+          const look = Effect.gen(function* () {
+            const its = (yield* linksOf(link.taskId)).find((one) => one.id === link.id)
+            // Merged, closed or no longer listened to meanwhile, there is nothing more to tell of it.
+            if (its?.listening !== 1 || (yield* decodeSnapshot(its.snapshot)).state !== 'open') return
+            const theirs = failedNow === null || theRounds || (yield* leftTo(link, true))
+            const began = yield* conflicts(its, theirs ? null : failedNow)
+            addressed = false
+            yield* tells(forLead.filter(ofChecks), began)
+          })
+          rest = { fetch, look: Effect.asVoid(connections.whileThere(connectionId, look)) }
+        }
         // Its lead holding back for another agent, it is asked about as one busy is, so the wait's end is heard as it comes.
         if (!happened && after.state === 'open' && checks?.outcome === 'failed' && (yield* fixingOn(link))?.waiting === true)
           happened = true
-        return happened
+        return { happened, rest }
       })
 
     return {
@@ -1741,6 +1842,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       handsOf,
       heard,
       leadRanAgain,
+      listen,
       othersFirst,
       poll,
       publishing,

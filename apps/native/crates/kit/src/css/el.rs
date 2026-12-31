@@ -1313,7 +1313,7 @@ struct Look {
     ran: bool,
     /// Whether one that ran eased its background or its colour.
     inks: bool,
-    /// What the scene moves it by for ever, on top of the rest.
+    /// What the scene moves it by, for ever or once, on top of the rest.
     moved: Option<(LoopMotion, ByScene)>,
 }
 
@@ -1433,7 +1433,9 @@ impl Look {
     /// Whether it is a stacking context for how it is drawn. A transition of its colours alone, running or just
     /// ended, makes none, as it makes none in CSS.
     fn stacks_apart(&self) -> bool {
-        if self.dim > 0. || self.saturation < 1. {
+        // What the scene moves once stands as it ends up, and is on its way there.
+        let on_its_way = (self.moved.as_ref()).is_some_and(|(motion, _)| motion.is_once());
+        if self.dim > 0. || self.saturation < 1. || on_its_way {
             return true;
         }
         let moves = self.moves();
@@ -1616,7 +1618,7 @@ fn sample(
     look
 }
 
-/// An animation that touches only where its element is and how opaque, which the scene then moves it by for ever, painted
+/// An animation that touches only where its element is and how opaque, which the scene then moves it by, painted
 /// once ([`crate::foundations::looped`]).
 struct SceneMotion {
     base: Look,
@@ -1626,11 +1628,37 @@ struct SceneMotion {
     frames: Vec<(f32, Look)>,
     declared: Declared,
     animation: Animation,
+    /// Whether what moves it is scaled with it ([`carries`]).
+    carries: bool,
+}
+
+/// Whether an animation of these `frames` scales by `scale`, which scales what is under it, the element's own `transform`
+/// too: what that moves by is then that much less far.
+fn carries(css: &Css, look: &Look, frames: &[(f32, Css)], declared: &Declared) -> bool {
+    frames.iter().any(|(_, css)| css.scale.is_some())
+        && !declared.moved.contains(&true)
+        && css.extra.translate.is_none()
+        && look.scale != 0.
+}
+
+/// `now` as it is moved with what scales it ([`carries`]) from `look`.
+fn carry(now: &mut Look, look: &Look) {
+    let share = now.scale / look.scale;
+    for way in [&mut now.dx, &mut now.dy, &mut now.sx, &mut now.sy] {
+        *way *= share;
+    }
 }
 
 impl SceneMotion {
-    fn of(base: &Look, frames: &[(f32, Css)], animation: &Animation, em: f32) -> Option<Self> {
+    fn of(
+        css: &Css,
+        base: &Look,
+        frames: &[(f32, Css)],
+        animation: &Animation,
+        em: f32,
+    ) -> Option<Self> {
         let declared = Declared::of(frames);
+        let carries = carries(css, base, frames, &declared);
         let any = |declares: &[bool]| declares.contains(&true);
         let drawn = [
             &declared.background,
@@ -1654,11 +1682,40 @@ impl SceneMotion {
             frames,
             declared,
             animation: animation.clone(),
+            carries,
         })
     }
 
-    /// The element's look at rest, with the scene to move it from `since`, a frame at most each `every`.
-    fn look(self, duration: Duration, since: Instant, every: Duration, by: ByScene) -> Look {
+    /// Whether it says anything else of its element, which is then drawn anew for each frame.
+    fn draws(&self) -> bool {
+        self.declared.slide.contains(&true)
+            || self.declared.clip.contains(&true)
+            // What stands turned or squeezed can't be posed as it is.
+            || self.base.across != 1.
+            || self.base.moved.is_some()
+            || self.animation.alternate
+    }
+
+    /// [`Self::look`], for one run alone, from `since`: `kept`, what moves it already.
+    fn look_once(
+        self,
+        duration: Duration,
+        since: Instant,
+        kept: Option<(LoopMotion, ByScene)>,
+    ) -> Look {
+        let look = self.rests();
+        let moved = kept.unwrap_or_else(|| {
+            let motion = LoopMotion::once(duration, since, move |at| self.pose(at));
+            (motion, ByScene::once())
+        });
+        Look {
+            moved: Some(moved),
+            ..look
+        }
+    }
+
+    /// The element's look at rest.
+    fn rests(&self) -> Look {
         let mut look = self.base.clone();
         look.ran = true;
         if self.fades {
@@ -1668,31 +1725,47 @@ impl SceneMotion {
             (look.scale, look.turns) = (1., 0.);
             (look.dx, look.dy, look.sx, look.sy) = (0., 0., 0., 0.);
         }
-        // There and back is one round.
-        let runs = if self.animation.alternate { 2 } else { 1 };
-        let motion = LoopMotion::new(duration * runs, since, move |at| {
-            let ran = at * runs as f32;
-            let run = (ran.floor() as u32).min(runs - 1);
-            let mut progress = ran - run as f32;
-            if self.animation.reverse != (self.animation.alternate && run == 1) {
-                progress = 1. - progress;
-            }
-            let easing = self.animation.easing;
-            let now = sample(&self.base, &self.frames, &self.declared, progress, |at| {
-                easing.sample(at)
-            });
-            let mut pose = LoopPose::default();
-            if self.fades {
-                pose.opacity = now.opacity;
-            }
-            if self.moves {
-                pose.shift = point(now.dx, now.dy);
-                pose.share = point(now.sx, now.sy);
-                pose.scale = point(now.scale, now.scale);
-                pose.turn = Radians(now.turns * FRAC_PI_2);
-            }
-            pose
+        look
+    }
+
+    /// There and back is one round.
+    fn runs(&self) -> u32 {
+        if self.animation.alternate { 2 } else { 1 }
+    }
+
+    /// How it stands at a share of a round.
+    fn pose(&self, at: f32) -> LoopPose {
+        let runs = self.runs();
+        let ran = at * runs as f32;
+        let run = (ran.floor() as u32).min(runs - 1);
+        let mut progress = ran - run as f32;
+        if self.animation.reverse != (self.animation.alternate && run == 1) {
+            progress = 1. - progress;
+        }
+        let easing = self.animation.easing;
+        let mut now = sample(&self.base, &self.frames, &self.declared, progress, |at| {
+            easing.sample(at)
         });
+        if self.carries {
+            carry(&mut now, &self.base);
+        }
+        let mut pose = LoopPose::default();
+        if self.fades {
+            pose.opacity = now.opacity;
+        }
+        if self.moves {
+            pose.shift = point(now.dx, now.dy);
+            pose.share = point(now.sx, now.sy);
+            pose.scale = point(now.scale, now.scale);
+            pose.turn = Radians(now.turns * FRAC_PI_2);
+        }
+        pose
+    }
+
+    /// The element's look at rest, with the scene to move it from `since`, a frame at most each `every`.
+    fn look(self, duration: Duration, since: Instant, every: Duration, by: ByScene) -> Look {
+        let mut look = self.rests();
+        let motion = LoopMotion::new(duration * self.runs(), since, move |at| self.pose(at));
         look.moved = Some((motion.every(every), by));
         look
     }
@@ -1706,6 +1779,8 @@ struct Running {
     paused: Option<Instant>,
     /// Whether it was finished as it came in ([`El::settled`]).
     ended: bool,
+    /// What the scene moves it by, where it runs once.
+    moved: Option<(LoopMotion, ByScene)>,
 }
 
 /// The pointer over an element whose `:hover` or `:active` a selector asks and its component doesn't say.
@@ -2666,6 +2741,7 @@ impl Build {
                 started: now,
                 paused: paused.then_some(now),
                 ended: self.tree.settled(node),
+                moved: None,
             },
         );
         let Running {
@@ -2673,6 +2749,7 @@ impl Build {
             started,
             paused: since,
             ended,
+            ..
         } = running.read(cx);
         let ended = *ended && *was == animation.name;
         // Started anew where its name changes; held where it is paused, and gone on from there once it runs again.
@@ -2689,6 +2766,7 @@ impl Build {
                     started,
                     paused: since,
                     ended,
+                    moved: None,
                 }
             });
         }
@@ -2725,7 +2803,7 @@ impl Build {
         let unasked = crate::foundations::loops::sampled() || crate::foundations::loops::held();
         if live && !paused && looping && alone && !unasked {
             let kept = SharedString::from(format!("css-animation-{index}"));
-            if let Some(scene) = SceneMotion::of(look, &frames, animation, em)
+            if let Some(scene) = SceneMotion::of(css, look, &frames, animation, em)
                 && let Some(by) = ByScene::of((key.clone(), kept), window, cx)
             {
                 let every = crate::foundations::loops::pace(window);
@@ -2733,6 +2811,21 @@ impl Build {
             }
             crate::foundations::loops::ask(window, cx);
         } else if live && !paused && !looping {
+            // One run is the scene's, from its start: not what waits for that unmoved.
+            let moved = running.read(cx).moved.clone();
+            let takes = |(motion, by): &(LoopMotion, ByScene)| !motion.is_settled() && by.moves();
+            if alone
+                && count == 1.
+                && moved
+                    .as_ref()
+                    .map_or(crate::foundations::looped::moves_what_ends(), takes)
+                && let Some(scene) = SceneMotion::of(css, look, &frames, animation, em)
+                && !scene.draws()
+            {
+                let look = scene.look_once(duration, started + delay, moved);
+                running.update(cx, |running, _| running.moved = look.moved.clone());
+                return Some(look);
+            }
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -2762,16 +2855,8 @@ impl Build {
         now.whole |= animation.forwards && looks.iter().any(scales);
         now.inks =
             look.inks || declared.background.contains(&true) || declared.colour.contains(&true);
-        // `scale` scales what is under it, the element's own `transform` too: one it moves is that much less far.
-        if frames.iter().any(|(_, css)| css.scale.is_some())
-            && !declared.moved.contains(&true)
-            && css.extra.translate.is_none()
-            && look.scale != 0.
-        {
-            let share = now.scale / look.scale;
-            for way in [&mut now.dx, &mut now.dy, &mut now.sx, &mut now.sy] {
-                *way *= share;
-            }
+        if carries(css, look, &frames, &declared) {
+            carry(&mut now, look);
         }
         // Moved by shares of its size alone, which is what the capture reads a loop's own move by.
         if looping
@@ -8792,6 +8877,7 @@ mod tests {
                 modifiers: Modifiers::none(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
                 source: gpui_kit::ScrollSource::Pointer,
+                felt: None,
             });
             frame(cx);
         };
@@ -8828,6 +8914,7 @@ mod tests {
             modifiers: Modifiers::none(),
             touch_phase: gpui_kit::TouchPhase::Moved,
             source: gpui_kit::ScrollSource::Pointer,
+            felt: None,
         });
         frame(cx);
         frame(cx);
@@ -8860,6 +8947,7 @@ mod tests {
                 modifiers: Modifiers::none(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
                 source: gpui_kit::ScrollSource::Pointer,
+                felt: None,
             });
             frame(cx);
             frame(cx);
@@ -8905,6 +8993,7 @@ mod tests {
                 modifiers: Modifiers::none(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
                 source: gpui_kit::ScrollSource::Pointer,
+                felt: None,
             });
             frame(cx);
             frame(cx);

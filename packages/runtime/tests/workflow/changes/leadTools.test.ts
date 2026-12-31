@@ -203,7 +203,9 @@ describe('a lead’s pull request tools, at their edges', () => {
         0,
       )
       // Another reply goes up as ever.
-      assert.strictEqual(yield* callTool(lead, 'reply_on_pull_request', { body: 'In seconds.' }), 'Replied on PR #1.')
+      const signed = 'In seconds.\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+      assert.strictEqual(yield* callTool(lead, 'reply_on_pull_request', { body: signed }), 'Replied on PR #1.')
+      assert.match(github.commentsOn(1).at(-1)?.body ?? '', /^In seconds\.\n\n<sub>From Althar/)
       // With no lead running, it says only that it came from Althar.
       yield* (yield* Sessions).stop(lead.threadId)
       assert.strictEqual(yield* callTool(lead, 'reply_on_pull_request', { body: 'Seconds, everywhere.' }), 'Replied on PR #1.')

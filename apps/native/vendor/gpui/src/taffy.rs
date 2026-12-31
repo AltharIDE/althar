@@ -236,6 +236,13 @@ impl TaffyLayoutEngine {
         self.cache.scale_factor = Some(scale_factor);
     }
 
+    /// Whether a node that was let go of still stands in another.
+    #[cfg(test)]
+    pub(crate) fn has_lost_nodes(&self) -> bool {
+        let mut free = self.cache.free_nodes.iter();
+        free.any(|&id| self.taffy.parent(id).is_some())
+    }
+
     #[cfg(test)]
     pub(crate) fn node_count(&self) -> usize {
         self.taffy.total_node_count()

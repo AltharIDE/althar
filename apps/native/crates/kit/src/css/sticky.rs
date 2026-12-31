@@ -13,8 +13,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    Pixels, Point, Window, point, px,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Keeps,
+    LayoutId, Pixels, Point, Stuck, Window, point, px,
 };
 
 use super::value::{Css, Len};
@@ -230,10 +230,10 @@ impl Sticky {
         }
     }
 
-    /// How far it is drawn from where it is laid out.
-    fn moved(&self, bounds: Bounds<Pixels>, window: &Window) -> Point<Pixels> {
+    /// How far it is drawn from where it is laid out, once what scrolls it has taken it so far from there.
+    fn keeps(&self, bounds: Bounds<Pixels>, window: &Window) -> Keeps {
         let Some(scroller) = &self.scroller else {
-            return Point::default();
+            return Rc::new(|_| Point::default());
         };
         let holder = self.holder.as_ref().unwrap_or(scroller);
         let mut holds = holder.content.get();
@@ -242,40 +242,47 @@ impl Sticky {
         if scrolled {
             holds.origin += window.element_offset() - holder.offset.get();
         }
+        let edges = |bounds: Bounds<Pixels>, along: fn(Point<Pixels>) -> Pixels| {
+            (
+                f32::from(along(bounds.origin)),
+                f32::from(along(bounds.bottom_right())),
+            )
+        };
+        let whole = f32::from(holds.size.width);
         let one = |start: usize, end: usize, along: fn(Point<Pixels>) -> Pixels| {
-            let edges = |bounds: Bounds<Pixels>| {
-                (
-                    f32::from(along(bounds.origin)),
-                    f32::from(along(bounds.bottom_right())),
-                )
-            };
-            let within = edges(scroller.content.get());
+            let within = edges(scroller.content.get(), along);
             let inset = |side: usize| {
                 self.insets[side].and_then(|len| px_of(len, within.1 - within.0, self.em))
             };
             let margin = |side: usize| {
-                let whole = f32::from(holds.size.width);
                 (self.margins[side].and_then(|len| px_of(len, whole, self.em))).unwrap_or(0.)
             };
-            let holds = match edges(holds) {
-                (first, _) if scrolled => (first, f32::INFINITY),
-                holds => holds,
-            };
-            px(moved(
-                edges(bounds),
-                within,
-                (inset(start), inset(end)),
-                (margin(start), margin(end)),
-                holds,
-            ))
+            let insets = (inset(start), inset(end));
+            let margins = (margin(start), margin(end));
+            let (at, holds) = (edges(bounds, along), edges(holds, along));
+            move |by: Pixels| {
+                let by = f32::from(by);
+                let holds = match scrolled {
+                    true => (holds.0 + by, f32::INFINITY),
+                    false => (holds.0 + by, holds.1 + by),
+                };
+                px(moved(
+                    (at.0 + by, at.1 + by),
+                    within,
+                    insets,
+                    margins,
+                    holds,
+                ))
+            }
         };
-        point(one(3, 1, |at| at.x), one(0, 2, |at| at.y))
+        let (across, down) = (one(3, 1, |at| at.x), one(0, 2, |at| at.y));
+        Rc::new(move |by| point(across(by.x), down(by.y)))
     }
 }
 
 impl Element for Sticky {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<Stuck>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -311,18 +318,18 @@ impl Element for Sticky {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
-        if self.scroller.is_some() {
-            window.stands_here();
-        }
-        let by = self.moved(bounds, window);
-        if by == Point::default() {
+    ) -> Option<Stuck> {
+        if self.scroller.is_none() {
             self.child.prepaint(window, cx);
-            return;
+            return None;
         }
+        window.stands_here();
+        let keeps = self.keeps(bounds, window);
+        let child = &mut self.child;
         // Where its insets say, whatever share of a pixel it was laid out at.
-        let offset = window.element_offset() + by;
-        window.with_absolute_element_offset(offset, |window| self.child.prepaint(window, cx));
+        Some(window.prepaint_stuck(bounds, keeps, cx, |window, cx| {
+            child.prepaint(window, cx);
+        }))
     }
 
     fn paint(
@@ -331,11 +338,15 @@ impl Element for Sticky {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        stuck: &mut Option<Stuck>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.paint(window, cx);
+        let child = &mut self.child;
+        match stuck {
+            Some(stuck) => window.paint_stuck(stuck, cx, |window, cx| child.paint(window, cx)),
+            None => child.paint(window, cx),
+        }
     }
 }
 
@@ -447,6 +458,84 @@ mod tests {
                 &[-76., 19.594, 72.],
             ],
         );
+    }
+
+    /// In a box that slides what it holds, what sticks stays where it sticks, with nothing drawn for a frame of a scroll: as
+    /// it would be drawn there, and pressed there.
+    #[test]
+    fn sticks_in_a_box_whose_content_goes_as_it_was_drawn() {
+        use gpui_kit::Styled as _;
+        use std::{cell::Cell, time::Duration};
+        let mut app = app();
+        let (drawn, pressed) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (counts, presses) = (drawn.clone(), pressed.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (counts, presses) = (counts.clone(), presses.clone());
+            kept("page", (), move |_, _| {
+                counts.set(counts.get() + 1);
+                let presses = presses.clone();
+                let within = kept("within", (), move |_, _| {
+                    let presses = presses.clone();
+                    div()
+                        .id("press")
+                        .size_full()
+                        .bg(gpui_kit::blue())
+                        .on_click(move |_, _, _| presses.set(presses.get() + 1))
+                });
+                let section = |role, height| {
+                    El::new()
+                        .child(
+                            stuck(role, "20px")
+                                .style("top", "5px")
+                                .style("background", "#ff0000"),
+                        )
+                        .child(sized("100px", height).style("background", "#00ff00"))
+                };
+                El::new()
+                    .id("box")
+                    .on(div().id("box").overflow_y_scroll().slides())
+                    .style("width", "200px")
+                    .style("height", "100px")
+                    .style("overflow", "auto")
+                    .child(section(Role::Banner, "90px"))
+                    .child(
+                        El::new()
+                            .child(
+                                stuck(Role::Heading, "20px")
+                                    .style("top", "5px")
+                                    .element(within),
+                            )
+                            .child(sized("100px", "900px")),
+                    )
+                    .child(stuck(Role::Footer, "10px").style("bottom", "0"))
+            })
+            .into_any_element()
+        });
+        // Rested, it is drawn ahead of a scroll.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.simulate_mouse_move(at(50., 50.), None, Modifiers::none());
+        frame(cx);
+        drawn.set(0);
+        let mut anew = 0;
+        for step in 0..30 {
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: at(50., 50.),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-14.))),
+                ..Default::default()
+            });
+            anew += drawn.take();
+            if step % 4 == 1 {
+                let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+                assert_eq!(stale, None, "step {step}");
+                drawn.set(0);
+            }
+        }
+        // But as a head comes under the pointer, and goes from under it.
+        assert_eq!(anew, 2);
+        // The head of the second section is at its top by now.
+        cx.simulate_click(at(50., 15.), Modifiers::none());
+        assert_eq!(pressed.get(), 1);
     }
 
     /// Across, as a line's number stays by its start, and what stands at its end by the end.

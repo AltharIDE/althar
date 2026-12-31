@@ -464,6 +464,21 @@ describe('changes to issues', () => {
     }).pipe(Effect.provide(withQueries({ github })))
   })
 
+  it.live('leave a teammate’s own footer where it was as another paragraph is written anew', () => {
+    const github = makeFakeService({ product: 'github' })
+    github.addRepository(['meridian', 'api'])
+    const footer = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+    github.addIssue({ ref: 'meridian/api#12', title: 'Docs are stale', body: `Old steps.\n\n${footer}\n\nSee the wiki.` })
+    const issue = 'https://github.com/meridian/api/issues/12'
+    return Effect.gen(function* () {
+      yield* connect('github')
+      const { access } = yield* project()
+      const description = `New steps.\n\n${footer}\n\nSee the guide.\n\nCo-Authored-By: Claude <noreply@anthropic.com>`
+      yield* callTool(access, 'change_issues', { changes: [{ issue, description }], at_once: true })
+      assert.strictEqual((yield* github.issue('meridian/api#12')).body, `New steps.\n\n${footer}\n\nSee the guide.`)
+    }).pipe(Effect.provide(withQueries({ github })))
+  })
+
   it.live('never post a comment twice whose answer couldn’t be read: the card says to look on the tracker', () => {
     const tracker = linear()
     let calls = 0

@@ -517,7 +517,7 @@ impl RenderOnce for Automations {
             column.child(cards.children(self.ideas(window, cx)))
         };
         el(&STYLES, "view")
-            .on(div().id(self.id.clone()).overflow_y_scroll())
+            .on(div().id(self.id.clone()).overflow_y_scroll().slides())
             .child(column)
     }
 }

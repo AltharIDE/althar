@@ -1008,6 +1008,54 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     on a full board with no graphics card). A part kept from frame to frame (patch 181) that is laid out otherwise than it was
     drawn, and shows neither where it was nor where it goes, stays as it was drawn, moved; it is drawn at its new size as it
     comes into sight, before a press is heard, or six a frame once sizing rests. A page read whole is drawn whole as before.
+236. **A window says what each frame showed, and when** (`gpui`, and each system's `gpui_platform_…`). A count of frames can't
+    say whether what moves is seen to move evenly: that goes by the moment each is seen at, and the moment what is in it was
+    drawn for. `RequestFrameOptions::shows` is when the display shows what is asked for: by the display link's target on a
+    Mac, the compositor's last blank on Windows, the refresh timer on X11. `Window::on_shown` hears of each frame when it was
+    begun, handed over and to be seen, the time its motion was drawn at, and how far what was scrolled had gone;
+    `Window::take_shown` is when a Mac says it was seen indeed. `conformance/budget/judder.ts` reads them.
+237. **What moves is drawn for when the display shows it** (`gpui`). A motion read the clock as it was drawn: later or earlier in
+    the frame by how late its tick came and how much was drawn before it, so each step was longer or shorter than the time it
+    was seen for. While a frame is made, `BackgroundExecutor::now` is, on that thread, the moment the display shows it, as
+    Chromium times all of a frame alike; where a platform only calls for frames, as Wayland's, by the beat its calls come at.
+    Between two frames it is never before the last one's. `clock_now` stays the time itself, for what waits for a rest.
+238. **A trackpad's scroll is moved with the display** (`gpui`, `gpui_platform_macos`, `gpui_platform_linux`). Its deltas were
+    added as they were heard, two in one frame and none in the next. They are held for the frame (`gpui/src/resample.rs`),
+    which goes to where the fingers were at one moment, 8 ms before the display's beat, between what the pad said around it
+    or a little on from the last. It goes as far in all as the pad said, and a press is heard after all of it. Chromium
+    does so for a touchscreen alone (`ScrollPredictor`), so this is more than Electron's. Only what says when it was felt
+    (`ScrollEvent::felt`) is held: a Mac's trackpad and Wayland's, not a wheel's notches nor X11's.
+239. **A display of 120 Hz is asked for all of its frames, and a wait is told by how long it shows one** (`gpui`,
+    `gpui_platform_apple`, `gpui_platform_macos`). The display link says it wants all that a display of more than 60 Hz can
+    show (`preferredFrameRateRange`), which one whose rate varies may otherwise not give to what moves with no hand on it;
+    it still stops where nothing moves. Patch 233's wait of four ms, half a frame at 120 Hz, is a quarter of one at any rate.
+240. **A frame's phases say which parts were drawn anew, and why** (`gpui`). With `GPUI_MEASUREMENTS=1` a frame said how many of its
+    parts were. Each is named by its id and the one it is in, with why it wasn't taken from the last frame: another key, what is
+    around it, what it reads or asks of the window, that it was notified, or that it moved. Beside them, how
+    long each step took that isn't the elements' own: the scene put in order, what is kept carried over, the frame handed over.
+    Written nowhere else.
+241. **What moves once is moved by the scene** (`gpui`). A menu, a popover or a dialog that opens or shuts, and a CSS animation that
+    runs once, asked for a frame each time, and each laid out and painted the part of the window it is on: 6 to 12 ms a frame. Now
+    `LoopMotion::once` and `Window::paint_moving` paint it once as it ends up, and the scene scales, moves and fades it before each
+    frame shows, as patch 43's loops are: as one, whatever in it is over another, for what is under it is kept and laid back by as
+    much as it is to be faded. `Window::prepaint_moving` has what is hit in it hit where it shows; a press in it has it drawn anew
+    from there on (`is_settled`), as what hears a press may ask where things were drawn. Its view is told as it is over, and
+    draws it as it rests. What can't be moved so (a path, a native view) is said, and fades alone until its view draws it anew.
+    `leaving` parts (patch 219) are faded so too with `by_scene`, and go from where the scene showed them (`moved_by`), under what
+    is over them from their first frame on.
+242. **What a box holds goes with it as it scrolls** (`gpui`). A box that scrolls has the part it is in drawn anew for each frame of
+    that: the board's four lanes were asked for, compared and laid out as one lane went by, 3 to 8 ms a frame. With `slides`, what
+    it holds is a stretch of the last frame, as a part that travels is (patch 107's kept parts), put where it is scrolled to by
+    whole device pixels, and only its scrollbars are drawn. It is drawn 2,000 px past what shows of it, a quarter of a second
+    after it first is, and again where it is once it rests or anything but the wheel is heard; a move of the pointer waits until
+    then, what it is over lit meanwhile. What remembers where it stood, as a list whose items slide to a new order, asks how far
+    it has gone since (`stands_in`). What keeps to a place in the
+    window as it scrolls, as a sticky head, says where that is (`prepaint_stuck`) and is put there; or says only that it does
+    (`sticks_here`), and all of it is then drawn anew for each frame. What loops, a path, a spinner and a group that fades can be
+    put elsewhere too. And the wheel over a box at its end, or with nothing to scroll, draws nothing: a board as wide as its
+    lanes was drawn for every turn of it. And a part drawn alone in one that has to be drawn anew after all, for what holds
+    that moved, keeps the layout nodes it is taken with: they were freed with the rest and given to something else in the next frame,
+    which then painted a text never measured and ended the app.
 
 ### What the patches don't do yet
 

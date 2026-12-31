@@ -595,7 +595,7 @@ impl RenderOnce for Select {
                     crate::aria::AriaExt::aria(content, covers).observe()
                 },
             )
-            .scale(pop.scale)
+            .pop(&pop)
             .placed(placed)
             .layer(layer)
             .inert(!shown)

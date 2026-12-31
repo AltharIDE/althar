@@ -600,6 +600,7 @@ impl WindowsWindowInner {
             modifiers,
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
+            felt: None,
         });
         let handled = !func(input).propagate;
         self.state.callbacks.input.set(Some(func));
@@ -639,6 +640,7 @@ impl WindowsWindowInner {
             modifiers: current_modifiers(),
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
+            felt: None,
         });
         let handled = !func(event).propagate;
         self.state.callbacks.input.set(Some(func));
@@ -1416,6 +1418,7 @@ impl WindowsWindowInner {
             force_render,
             signal_at,
             signal_source,
+            shows: crate::vsync::display_time(),
         });
 
         self.state.callbacks.request_frame.set(Some(request_frame));

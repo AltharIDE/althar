@@ -31,6 +31,7 @@ use crate::host::Hosted;
 use crate::model::State;
 use crate::shared::computers::places::PlacesModel;
 use crate::shared::window::preferences::PreferencesModel;
+use crate::views::live::Redraws;
 use crate::views::{Bar, Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
@@ -41,6 +42,8 @@ const CHANGELOG: &str = "https://althar.ai/changelog";
 /// What the quick settings are drawn from.
 pub struct QuickSettings {
     pub open: State<bool>,
+    /// Has what it hangs from drawn again as it opens or shuts.
+    pub redraws: Redraws,
     /// It was left for the Settings tab or a dialog, which has the focus then: the gear doesn't take it back.
     pub left: Rc<Cell<bool>>,
     pub preferences: PreferencesModel,
@@ -105,9 +108,11 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
     let t = &words().app.settings.setting;
     // Leaving for the Settings tab closes the panel.
     let (opened, goes, left) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
+    let redraws = quick.redraws.clone();
     let settings: OnSection<Option<&'static str>> = Rc::new(move |section, cx| {
         left.set(true);
         opened.set(false);
+        redraws(cx);
         goes.tell(Going::OpenSettings(section.map(str::to_owned)), cx);
     });
     let sections = settings.clone();
@@ -160,6 +165,7 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
     let mut start = ControlPart::foot_start();
     if let Some(version) = version {
         let (opened, goes, left) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
+        let redraws = quick.redraws.clone();
         start = start.child(
             AppVersion::new(
                 "version",
@@ -172,20 +178,24 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
             .on_notes(move |_, cx| {
                 left.set(true);
                 opened.set(false);
+                redraws(cx);
                 goes.tell(Going::Bar(Bar::Althar), cx);
             }),
         );
     }
     let (closes, reports, away) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
+    let redraws = quick.redraws.clone();
     start = start.child(
         LinkButton::new("report", t.report).on_click(move |_, _, cx| {
             // The panel closes, and the dialog opens over the window.
             away.set(true);
             closes.set(false);
+            redraws(cx);
             reports.tell(Going::Report(About::Asked), cx);
         }),
     );
     let (opens, left, leaving) = (quick.open.clone(), quick.left.clone(), quick.left.clone());
+    let redraws = quick.redraws.clone();
     ControlCenter::new(
         "quick-settings",
         IconButton::new("gear", IconName::Gear, t.gear)
@@ -195,9 +205,10 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
     .label(t.quick)
     .open(*quick.open.get())
     .return_focus(move |_| !leaving.get())
-    .on_open_change(move |open, _, _| {
+    .on_open_change(move |open, _, cx| {
         left.set(false);
         opens.set(open);
+        redraws(cx);
     })
     .child(sheet)
     .child(

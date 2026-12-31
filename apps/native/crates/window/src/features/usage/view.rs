@@ -12,6 +12,7 @@ use super::model::PlanModel;
 use super::plan::{PlanAccount, PlanAgent, PlanWindow};
 use super::sign_in_ending::{when_of, whose_of};
 use crate::views::brands::model_mark;
+use crate::views::live::Redraws;
 
 /// Signs an agent in again: its page in Settings with its sign-in started, the account's where one is named.
 pub type OnSignIn = Rc<dyn Fn(&str, Option<&str>, &mut Window, &mut App)>;
@@ -62,7 +63,13 @@ fn agent_of(agent: PlanAgent) -> kit::PlanAgent {
 }
 
 /// The gauge after CPU and memory, once any agent's plan has been read.
-pub fn plan_bar(model: &Rc<PlanModel>, now: Timestamp, signs_in: &OnSignIn) -> Option<PlanGauge> {
+pub fn plan_bar(
+    model: &Rc<PlanModel>,
+    now: Timestamp,
+    signs_in: &OnSignIn,
+    redraws: &Redraws,
+) -> Option<PlanGauge> {
+    let (moves, leaves) = (redraws.clone(), redraws.clone());
     let agents = model.agents(now);
     if agents.is_empty() {
         return None;
@@ -75,9 +82,13 @@ pub fn plan_bar(model: &Rc<PlanModel>, now: Timestamp, signs_in: &OnSignIn) -> O
     };
     Some(
         PlanGauge::new("plan", props)
-            .on_open_change(move |open, _, _| opens.set_open(open, althar_words::clock::now()))
+            .on_open_change(move |open, _, cx| {
+                opens.set_open(open, althar_words::clock::now());
+                moves(cx);
+            })
             .on_sign_in(move |agent, account, window, cx| {
                 closes.set_open(false, althar_words::clock::now());
+                leaves(cx);
                 signs_in(agent, account, window, cx);
             }),
     )

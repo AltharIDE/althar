@@ -293,6 +293,7 @@ pub(crate) unsafe fn platform_input_from_native(
                     touch_phase: phase,
                     modifiers: read_modifiers(native_event),
                     source: ScrollSource::Pointer,
+                    felt: gpui_platform_apple::display_link::instant_of(native_event.timestamp()),
                 })
             }),
             NSEventType::LeftMouseDragged

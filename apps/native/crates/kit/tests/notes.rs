@@ -146,6 +146,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "SHARED",
         Stays,
     ),
+    // Which place each window is on: said by the window's own view, whenever that changes.
+    ("window/src/shared/window/evenness.rs", "ON", Stays),
     ("window/src/shared/models/model_names.rs", "MADE", Cache),
     ("window/src/views/chrome.rs", "ASKED", Observed),
     ("window/src/views/chrome.rs", "MAXIMIZED", Observed),
