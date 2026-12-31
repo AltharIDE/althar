@@ -181,7 +181,8 @@ export const makeServiceApi = (product: Product, options: AdapterOptions): Servi
           return { status: response.status, body: envelope.data ?? null, next: null }
         }
         const linked = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1]
-        const next = linked === undefined ? null : new URL(linked, plan.url)
+        // A next page whose address can't be read is none: the page it came with is read all the same.
+        const next = linked === undefined ? null : URL.parse(linked, plan.url)
         const root = rootOf(options.apiUrl, product, request.namespace)
         return {
           status: response.status,
