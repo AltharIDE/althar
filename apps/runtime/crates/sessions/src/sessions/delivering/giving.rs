@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_agents::connection::{CompactionStatus, SessionEvent, ToolCallStatus, Turn};
-use althar_agents::failures::{Classified};
+use althar_agents::failures::Classified;
 use althar_domain::AggregateType;
 use althar_kit::background::{Exit, Latch, Loop, panic_said};
 use althar_record::ledger::Table;
