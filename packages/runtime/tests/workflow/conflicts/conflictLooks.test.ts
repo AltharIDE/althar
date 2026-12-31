@@ -14,7 +14,7 @@ import { fetchedInto } from '../../../src/kit/git/git'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { makeBases } from '../../../src/workflow/conflicts/bases'
 import { makeUnsentConflicts } from '../../../src/workflow/conflicts/unsentConflicts'
-import { hosted, repository, settle, until } from '../../support/support'
+import { hosted, repository, settle, tick, until } from '../../support/support'
 import {
   FAILED,
   PASSED,
@@ -88,8 +88,8 @@ describe('a pull request whose folder was switched to another branch', () => {
       git(working, 'add', '.')
       git(working, 'commit', '-q', '-m', 'Another')
       git(working, 'push', '-q', bare, 'main')
-      yield* (yield* Changes).resolveNow({ projectId })
-      yield* settle()
+      // A whole look since it was pushed.
+      yield* tick('Changes.sweep')
       assert.isNull(yield* unsentOf(projectId))
       assert.deepStrictEqual(yield* rounds(taskId), [])
     }).pipe(Effect.provide(runtimeWith({ github: hostOf(bare, () => PASSED) })))

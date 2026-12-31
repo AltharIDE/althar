@@ -389,8 +389,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         agents: { ...received, given: turns.given, answered: turns.answered },
         tables: { ...readTables(home.profile), ...caughtUp },
         disk: diskOf(home),
-        // The record as one window, where which step wrote what is no part of what either does.
-        settles: scenario.recordInAnyOrder === true ? settles.map((places) => ({ ...places, sequence: Infinity })) : settles,
+        // The record as one window, where which step wrote what is no part of what either does, and the feed the store keeps too
+        // where no step's feed is compared (`Scenario.compared`).
+        settles: settles.map(({ cursor, sequence }) => {
+          const anyStep = scenario.compared !== undefined && !scenario.compared.some((where) => where.startsWith('feed'))
+          return { cursor: anyStep ? Infinity : cursor, sequence: anyStep || scenario.recordInAnyOrder === true ? Infinity : sequence }
+        }),
       }
     }),
   )
