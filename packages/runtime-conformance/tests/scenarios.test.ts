@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { scenarios } from '../scenarios/index'
-import { compare, owed, reference, report, run, servedOnly, underTest, within } from '../src/index'
+import { compare, owed, reference, report, run, servedOnly, underTest, within, withoutLooks } from '../src/index'
 
 /*
  * Every scenario against a pair of runtimes, two at once, and nothing they gave differs. Without a program named
@@ -37,7 +37,8 @@ describe(`${pair[0].name} and ${pair[1].name}`, () => {
     for (let time = 1; time <= times; time++)
       it.live(times === 1 ? scenario.name : `${scenario.name} (${time} of ${times})`, () =>
         Effect.gen(function* () {
-          const [one, other] = yield* Effect.all([run(scenario, pair[0]), run(scenario, pair[1])], { concurrency: 2 })
+          const ran = yield* Effect.all([run(scenario, pair[0]), run(scenario, pair[1])], { concurrency: 2 })
+          const [one, other] = scenario.looksInOwnTime === true ? [withoutLooks(ran[0]), withoutLooks(ran[1])] : ran
           const differences = within(scenario, compare(scenario.name, one, other))
           assert.strictEqual(report(scenario.name, one, other, differences), '')
         }),

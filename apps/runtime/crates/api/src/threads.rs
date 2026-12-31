@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use althar_kit::errors::Gone;
 use althar_record::Writing;
 use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::launches::wire_of;
@@ -12,22 +13,30 @@ use althar_rt_place::worktrees::file_bytes::PieceAsked;
 use althar_rt_read::cards::Cards;
 use althar_rt_read::collections;
 use althar_rt_read::files::{self, Asking};
+use althar_rt_read::handed_back;
 use althar_rt_read::items::item_shown;
 use althar_rt_read::output;
 use althar_rt_read::thread::commands::agent_commands;
 use althar_rt_read::thread::held::HeldHere;
 use althar_rt_read::thread::spending::Paying;
 use althar_rt_read::thread::{Beside, coordinator, gallery, page, thread};
+use althar_rt_sessions::reading;
 use althar_rt_store::ReadError;
+use althar_rt_store::artifacts::picture_type;
 use althar_wire::generated::{
-    AgentCommands, CollectionsRead, CoordinatorSnapshot, FilePiece, GetCollectionsPayload,
-    GetCoordinatorPayload, GetThreadItemPayload, GetThreadItemsPayload, GetThreadPayload,
-    ListAgentCommandsPayload, OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload,
-    ReadOutputPayload, ThreadItem, ThreadSnapshot,
+    AgentCommands, CollectionsRead, CoordinatorSnapshot, CountTableRowsPayload,
+    CountTableRowsSuccess, DocumentText, FilePiece, GetCollectionsPayload, GetCoordinatorPayload,
+    GetThreadItemPayload, GetThreadItemsPayload, GetThreadPayload, ListAgentCommandsPayload,
+    OutputText, PictureBytes, PictureBytesMediaType, ReadCanvasPiecePayload, ReadDocumentPayload,
+    ReadFilePiecePayload, ReadOutputPayload, ReadPicturePayload, ReadTablePayload, TablePage,
+    TablePlace, ThreadItem, ThreadSnapshot,
 };
 use althar_wire::server::Answered;
 
-use crate::errors::{act_failed, read_failed};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
+use crate::errors::{act_failed, is_gone, read_failed};
 use crate::{Asked, Services, lane};
 
 /// What a thread is read with, beside the record.
@@ -174,6 +183,87 @@ pub async fn read_output(
         output::text,
     );
     read.await.map_err(read_failed("ReadOutput"))
+}
+
+/// `ReadDocument`.
+pub async fn read_document(
+    (services, caller, payload): Asked<ReadDocumentPayload>,
+) -> Answered<DocumentText> {
+    let (lane, of) = (lane(&caller), payload.thread_id);
+    let read = handed_back::document(&services.queries, lane, of, &payload.path);
+    let read = read.await.map_err(act_failed("ReadDocument"))?;
+    Ok(DocumentText {
+        path: read.path,
+        body: read.body,
+        bytes: (read.bytes as f64).into(),
+        lines: (read.lines as f64).into(),
+        extra: Default::default(),
+    })
+}
+
+/// `ReadTable`.
+pub async fn read_table(
+    (services, caller, payload): Asked<ReadTablePayload>,
+) -> Answered<TablePage> {
+    let after = payload.after.map(|after| reading::TablePlace {
+        byte: u64::try_from(after.byte).unwrap_or_default(),
+        line: usize::try_from(after.line).unwrap_or_default(),
+    });
+    let (lane, of) = (lane(&caller), payload.thread_id);
+    let read = handed_back::table(&services.queries, lane, of, &payload.path, after);
+    let read = read.await.map_err(act_failed("ReadTable"))?;
+    Ok(TablePage {
+        path: read.path,
+        bytes: (read.bytes as f64).into(),
+        head: read.head,
+        rows: read.rows,
+        next: read.next.map(|next| TablePlace {
+            byte: i64::try_from(next.byte).unwrap_or(i64::MAX),
+            line: i64::try_from(next.line).unwrap_or(i64::MAX),
+            extra: Default::default(),
+        }),
+        extra: Default::default(),
+    })
+}
+
+/// `CountTableRows`.
+pub async fn count_table_rows(
+    (services, caller, payload): Asked<CountTableRowsPayload>,
+) -> Answered<CountTableRowsSuccess> {
+    let (lane, of) = (lane(&caller), payload.thread_id);
+    let rows = handed_back::rows(&services.queries, lane, of, &payload.path);
+    let rows = rows.await.map_err(act_failed("CountTableRows"))?;
+    Ok(CountTableRowsSuccess {
+        rows: (rows as f64).into(),
+        extra: Default::default(),
+    })
+}
+
+/// The largest picture a client is sent (`PICTURE_BYTES`, packages/contracts/src/api/threads.ts).
+const PICTURE_BYTES: usize = 20 * 1024 * 1024;
+
+/// `ReadPicture`: a picture a thread shows, by its digest, for a window on another computer or a phone: only what a window
+/// draws.
+pub async fn read_picture(
+    (services, caller, payload): Asked<ReadPicturePayload>,
+) -> Answered<PictureBytes> {
+    let queries = &services.queries;
+    let config = queries.reading.config.clone();
+    let read = queries.cpu.run(lane(&caller), move || {
+        let bytes = config.artifacts.read(&payload.digest);
+        let drawn = bytes.filter(|bytes| bytes.len() <= PICTURE_BYTES);
+        let drawn = drawn.and_then(|bytes| {
+            let kind = picture_type(&bytes)?;
+            let mut kinds = PictureBytesMediaType::ALL.iter();
+            Some(PictureBytes {
+                media_type: *kinds.find(|one| one.as_str() == kind)?,
+                body_base64: STANDARD.encode(bytes),
+                extra: Default::default(),
+            })
+        });
+        drawn.ok_or_else(|| is_gone(Gone::Picture))
+    });
+    read.await
 }
 
 /// A piece, by where it starts and how long it is: the contract lets none be less than nothing.

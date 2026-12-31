@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
-import type { Home } from '../process/home'
+import { dashed, type Home } from '../process/home'
 
 /*
  * What a run left on the disk beside its profile: each file and folder with its mode and what is in it, and of each
@@ -79,7 +79,7 @@ const hooksOf = (git: string, root: string) => {
 export const diskOf = (home: Home): Readonly<Record<string, unknown>> => {
   const disk: Record<string, unknown> = {}
   const look = (path: string) => {
-    const at = relative(home.root, path)
+    const at = relative(home.root, path).replaceAll(dashed(home.root), '<run->')
     const found = lstatSync(path)
     if (found.isSymbolicLink()) {
       disk[at] = `link ${readlinkSync(path)}`

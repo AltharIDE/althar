@@ -5,3 +5,5 @@
 patches/*.patch -text
 # ICU's lists of words, whose letters are bytes.
 *.trie binary
+# Certificates, as the bytes they are signed over.
+*.der binary

@@ -160,6 +160,11 @@ impl Checkouts {
         Ok(spots.iter().any(unplaced))
     }
 
+    /// Does something to where a task works with no other move of it under way.
+    pub(super) async fn alone<T>(&self, task_id: &str, work: impl Future<Output = T>) -> T {
+        self.0.alone.with_lock(task_id, work).await
+    }
+
     /// The course of the tasks these are looked at for.
     pub fn course(&self) -> &Course {
         &self.0.course

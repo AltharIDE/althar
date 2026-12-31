@@ -254,6 +254,7 @@ impl Listening {
             end: TaskEnd::Draft,
             shipping: None,
             up_to: None,
+            only: None,
         };
         let published = self.publish(of).await?;
         self.say_published(&last, task_id, &published).await

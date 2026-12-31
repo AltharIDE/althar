@@ -476,9 +476,9 @@ pub fn spawn(launching: Launching, control: OwnedHandle) -> io::Result<Spawned> 
     startup.StartupInfo.lpReserved2 = table.as_ptr().cast_mut();
     startup.lpAttributeList = list_at;
 
-    let mut line = command_line(node, &launching.args);
+    let mut line = command_line(&launching.program, &launching.args);
     let block = environment(&launching.env);
-    let application = wide(node.as_os_str());
+    let application = wide(launching.program.as_os_str());
     // SAFETY: zeroed is a valid PROCESS_INFORMATION, filled in by CreateProcessW.
     let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: every pointer is to a buffer alive for the call; the handles in the list are inheritable.
