@@ -935,8 +935,8 @@
     "packages/runtime/tests/sessions/teamLead.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
-      "owed": "A lead changed by its task's plan comes with the plans (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/team.ts"],
+      "owed": "A lead changed by its task's plan is held as it is put on and takes over; a pick acknowledged late, and one kept through Stop, have no scenario with a plan's."
     },
     "packages/runtime/tests/sessions/input/inputVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
@@ -2404,8 +2404,8 @@
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
     },
     "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"],
-      "owed": "A task's lead told things, its failed turn tried again, its context compacted and its title given are held; its lead changed and a review offered come with the runs (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts", "packages/runtime-conformance/scenarios/team.ts"],
+      "owed": "A task's lead told things, its failed turn tried again, its context compacted, its title given and its lead changed are held; a review offered comes with that tool, and a held step handed over with HandOverHeld (R4)."
     },
     "packages/runtime/tests/workflow/runs/shownPictures.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],
@@ -2426,6 +2426,21 @@
       "rust": ["apps/runtime/crates/store/tests/follow_ups.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/outside.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
       "owed": "One kept over a restart comes with recovery, and a session let go at rest for its worker's update with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
+    },
+    "packages/runtime/tests/workflow/plans/teamWords.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/plans/team_words.rs"]
+    },
+    "packages/runtime/tests/coordinator/partsBothWays.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
+      "owed": "A task's parts changed by a preset, by make_it_a_change and by the person, with what a socket may not, are held; change_part and remove_part come with those tools, and a review stopped as it runs with the reviews (R4)."
+    },
+    "packages/runtime/tests/coordinator/shapeEdges.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
+      "owed": "A preset's parts put on a task are held; change_part's and remove_part's edges come with those tools (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/rounds.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
+      "owed": "The team changed before its review begins, as its lead works and once its work is done is held; a review round, one changed or stopped as it runs, and one put on a pull request that is open come with the reviews (R4)."
     }
   }
 }
