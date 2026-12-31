@@ -11,6 +11,7 @@ import {
   isTimed,
   scheduleInLine,
   subjectOf,
+  type TimedSchedule,
   timeWords,
 } from '@althar/contracts'
 import { ConnectorFailed, type ListedChange } from '@althar/connectors'
@@ -39,12 +40,12 @@ import { change, fact, timestamp } from '../../store/records/records'
 import { ReviewRefused, Reviews } from '../reviews/reviews'
 import { Runs } from '../runs/runs'
 import type { PlanStep } from '../../store/plans/parameters'
-import { instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from '../../kit/time/slots'
+import { comesAt, instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from '../../kit/time/slots'
 import { Tasks } from './tasks'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
 import type { Issues } from '../../connections/issues/issues'
-import { approvedOf } from './automationApproval'
+import { approvedOf, pausedSince } from './automationApproval'
 import { type Sighted, type Sighting, sight } from './automationEvents'
 import { ofChange, passing as passingOf, PatternTooSlow } from './automationFilters'
 
@@ -255,9 +256,6 @@ export const widens = (before: AutomationDefinition, after: AutomationDefinition
   return now > was || JSON.stringify(rest) !== JSON.stringify(next)
 }
 
-/** A definition no automation has, by number. */
-const NEVER = 0
-
 /** Whether it runs at another time, or listens for something else, than before: what came before that doesn't run it. */
 const startsAnew = (before: AutomationDefinition | undefined, after: AutomationDefinition) =>
   !isDeepStrictEqual(before?.schedule, after.schedule)
@@ -280,6 +278,9 @@ const differing = (one: HeardAutomationDefinition, other: HeardAutomationDefinit
   (Object.keys(PARTS) as ReadonlyArray<keyof typeof PARTS>)
     .filter((part) => !isDeepStrictEqual(one[part], other[part]))
     .map((part) => PARTS[part])
+
+/** A definition no automation has, by number. */
+const NEVER = 0
 
 /** Where a run's outcome leaves its slot, of the occurrences that slot has: made something where any did, failed only where all did. */
 const slotOutcome = (states: ReadonlyArray<AutomationRun['state']>): 'made' | 'nothing' | 'failed' | null => {
@@ -334,6 +335,8 @@ export class Automations extends Context.Service<
     pause(automationId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /** Runs an automation once now, with every limit a run has, whether it is on or not yet. `seen` as `turnOn`'s. */
     runNow(automationId: string, actorId: ActorId, itemId?: string, seen?: number): Effect.Effect<void, unknown>
+    /** The same where what asks shows only its name, as a question of Althar's: only as the person said yes to it. */
+    runAsApproved(automationId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /** Deletes an automation: nothing of it starts again; the tasks its runs made stay. */
     remove(automationId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /** Whether the person said yes to what an automation is now (`approvedOf`), wherever it stands. */
@@ -431,6 +434,16 @@ export class Automations extends Context.Service<
           return kept === undefined ? undefined : Option.getOrUndefined(definitionOf(kept))
         })
 
+      /** Whether a definition, whichever of the automation's it was, is one the person said yes to. */
+      const saidYesTo = (automationId: string, definition: AutomationDefinition) =>
+        Effect.gen(function* () {
+          for (const number of yield* approvedOf(automationId)) {
+            const approved = yield* definitionAt(automationId, number)
+            if (approved !== undefined && differing(approved, definition).length === 0) return true
+          }
+          return false
+        })
+
       const allPaused = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [row] = yield* sql<{ value: string }>`SELECT value FROM settings WHERE key = ${ALL_PAUSED}`
@@ -442,7 +455,7 @@ export class Automations extends Context.Service<
         if ((row.state !== 'on' && row.state !== 'proposed') || paused || !isTimed(definition.schedule)) return null
         const at = nowOf()
         const stagger = staggered ? staggerOf(row.id) : 0
-        return new Date(instantOf(nextToCome(definition.schedule, at, zoneOf(), stagger), zoneOf()) + stagger).toISOString()
+        return new Date(comesAt(nextToCome(definition.schedule, at, zoneOf(), stagger), zoneOf(), stagger)).toISOString()
       }
 
       /* ---- Cards in the coordinator's thread ---- */
@@ -517,6 +530,18 @@ export class Automations extends Context.Service<
 
       /* ---- Making and changing ---- */
 
+      /**
+       * A run whose time came that hasn't begun, as the computer slept, is said to be missed where its automation goes off or
+       * starts over: nothing else would say what became of it.
+       */
+      const missesWhatCame = (row: Row) =>
+        Effect.gen(function* () {
+          const definition = Option.getOrUndefined(definitionOf(row))
+          if (row.state !== 'on' || definition === undefined || !isTimed(definition.schedule)) return
+          const came = cameOf(row, definition.schedule, nowOf())
+          if (came !== undefined) yield* missed(row, came)
+        })
+
       /** Writes a new definition and makes it the automation's, with how it now stands. */
       const define = (
         row: Row,
@@ -532,6 +557,7 @@ export class Automations extends Context.Service<
           const number = row.definition + 1
           yield* sql.withTransaction(
             Effect.gen(function* () {
+              if ('since' in set) yield* missesWhatCame(row)
               yield* sql`INSERT INTO automation_definitions ${sql.insert({
                 automationId: row.id,
                 projectId: row.projectId,
@@ -624,8 +650,12 @@ export class Automations extends Context.Service<
             Effect.gen(function* () {
               const row = yield* load(automationId)
               if (!when(row)) return false
+              if (set['state'] === 'paused') yield* missesWhatCame(row)
               const revision = yield* change('automations', automationId, { ...set, updatedAt: yield* timestamp })
-              yield* fact({ projectId: row.projectId, aggregateType: 'automation', aggregateId: automationId, revision, type, actorId })
+              // Turned on, it is this definition that is.
+              const payload = set['state'] === 'on' ? { definition: row.definition } : {}
+              const which = { aggregateType: 'automation', aggregateId: automationId } as const
+              yield* fact({ projectId: row.projectId, ...which, revision, type, payload, actorId })
               return true
             }),
           )
@@ -856,7 +886,25 @@ export class Automations extends Context.Service<
           )
         })
 
-      /** Records an occurrence, unless its slot and subject have one already: the store refuses a second. Its id, or null. */
+      /**
+       * Whether an automation still stands as it was read, so a run of it is one the person wants: whatever they changed, paused
+       * or deleted while it waited its turn holds.
+       */
+      const stands = (row: Row, cause: 'schedule' | 'now', starts: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [now] = yield* sql<Pick<Row, 'state' | 'definition' | 'since'>>`
+            SELECT a.state, a.definition, a.since FROM automations a
+            JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL WHERE a.id = ${row.id}`
+          if (now === undefined || now.state === 'deleted' || now.definition !== row.definition) return false
+          if (cause === 'now') return true
+          return now.state === 'on' && now.since === row.since && !(starts && (yield* allPaused))
+        })
+
+      /**
+       * Records an occurrence, unless its slot and subject have one already: the store refuses a second; nor where its
+       * automation isn't what was read any more. Its id, or null.
+       */
       const record = (input: {
         readonly row: Row
         readonly cause: 'schedule' | 'now'
@@ -874,6 +922,7 @@ export class Automations extends Context.Service<
           const ended = input.state !== 'starting'
           return yield* sql.withTransaction(
             Effect.gen(function* () {
+              if (!(yield* stands(input.row, input.cause, !ended))) return null
               const [taken] = yield* sql<{ id: string }>`
                 SELECT id FROM automation_occurrences
                 WHERE automation_id = ${input.row.id} AND slot = ${input.slot} AND subject = ${input.subject?.key ?? ''}`
@@ -910,6 +959,24 @@ export class Automations extends Context.Service<
               return id
             }),
           )
+        })
+
+      /** The run of an automation on a schedule whose time came last, since it stands as it does; none where that was before. */
+      const cameOf = (row: Row, schedule: TimedSchedule, at: number) => {
+        const [zone, stagger] = [zoneOf(), staggered ? staggerOf(row.id) : 0]
+        const slot: Slot = lastCome(schedule, at, zone, stagger)
+        const comes = comesAt(slot, zone, stagger)
+        return row.since === null || comes <= Date.parse(row.since) ? undefined : { slot, time: instantOf(slot, zone), comes }
+      }
+
+      const missed = (row: Row, came: { readonly slot: string; readonly time: number }) =>
+        record({
+          row,
+          cause: 'schedule',
+          slot: came.slot,
+          dueAt: came.time,
+          state: 'missed',
+          reason: `Missed ${clockOf(came.time, zoneOf())}.`,
         })
 
       /** A run's lead and reviewer as its plan names them. */
@@ -1254,6 +1321,8 @@ export class Automations extends Context.Service<
               reason: stopped?.why ?? instead?.line ?? null,
               id,
             })
+            // What they pressed changed or went as it waited its turn: they look again.
+            if (recorded === null && cause === 'now') return yield* new DraftChanged({ draftId: row.id, what: 'automation' })
             if (recorded === null) return
             if (stopped !== null) return yield* askAfterTwoSkips(row, definition, stopped.unable)
             yield* work(row, instead?.instead ?? definition, id, cause, at, due, heard)
@@ -1408,6 +1477,15 @@ export class Automations extends Context.Service<
           yield* fire(row, definition, 'now', null, nowOf())
           yield* answered(itemId)
           yield* refreshCards(automationId)
+        })
+
+      /** The same where what asks shows only its name: only as the person said yes to it. */
+      const runAsApproved = (automationId: string, actorId: ActorId) =>
+        Effect.gen(function* () {
+          const row = yield* load(automationId)
+          if ((yield* approvedOf(row.id)).at(-1) !== row.definition)
+            return yield* refused(`“${row.name}” changed since you last said yes to it. Look at it in Automations before you run it.`)
+          yield* runNow(automationId, actorId, undefined, row.definition)
         })
 
       /* ---- Listening for pull requests ---- */
@@ -1621,23 +1699,16 @@ export class Automations extends Context.Service<
             if (!isTimed(definition.schedule)) return yield* listen(row, definition, at)
             const schedule = definition.schedule
             const stagger = staggered ? staggerOf(row.id) : 0
-            const slot: Slot = lastCome(schedule, at, zone, stagger)
-            const time = instantOf(slot, zone)
-            const coming = instantOf(nextToCome(schedule, at, zone, stagger), zone) + stagger
-            if (time < Date.parse(row.since)) return coming
+            const coming = comesAt(nextToCome(schedule, at, zone, stagger), zone, stagger)
+            const came = cameOf(row, schedule, at)
+            if (came === undefined) return coming
+            const { slot, time } = came
             const [had] = yield* sql<{ one: number }>`
               SELECT 1 AS one FROM automation_occurrences WHERE automation_id = ${row.id} AND slot = ${slot} AND subject = ''`
             if (had !== undefined) return coming
-            const late = at - (time + stagger) > Duration.toMillis(LATE)
+            const late = at - came.comes > Duration.toMillis(LATE)
             if (at > time + windowOf(schedule, slot, zone) || (late && definition.late === 'skip')) {
-              yield* record({
-                row,
-                cause: 'schedule',
-                slot,
-                dueAt: time,
-                state: 'missed',
-                reason: `Missed ${clockOf(time, zone)}.`,
-              })
+              yield* missed(row, came)
               return coming
             }
             // Come while the computer slept: it waits for the computer to settle, then runs once.
@@ -1798,6 +1869,7 @@ export class Automations extends Context.Service<
             // One on an event hadn't kept what its look found as seen: its next look finds it again.
             if (hears(definition))
               return yield* end(one.id, 'skipped', 'Althar stopped before it started; its next look finds the same again.')
+            if (one.cause === 'schedule' && (yield* allPaused)) return yield* end(one.id, 'skipped', 'Every automation was paused.')
             // Where its agent can't take it now, it starts on another plan, or is skipped, as when it fired.
             const found = yield* placed(row.value, definition)
             if (found?.why !== undefined) return yield* end(one.id, 'skipped', found.why)
@@ -1983,6 +2055,7 @@ export class Automations extends Context.Service<
         turnOn: (automationId, actorId, itemId, seen) => provide(turnOn(automationId, actorId, itemId, seen)),
         pause: (automationId, actorId) => provide(Effect.asVoid(pauseBy(automationId, actorId, 'person', null))),
         runNow: (automationId, actorId, itemId, seen) => provide(runNow(automationId, actorId, itemId, seen)),
+        runAsApproved: (automationId, actorId) => provide(runAsApproved(automationId, actorId)),
         remove: (automationId, actorId) =>
           provide(
             Effect.asVoid(
@@ -2000,19 +2073,20 @@ export class Automations extends Context.Service<
               if (card === undefined || card.was === null) return
               const row = yield* load(card.automationId)
               const now = Option.getOrUndefined(definitionOf(row))
-              // From before a card said which definition it made: the one it shows, where that is what it still is.
-              const made = card.revision ?? (isDeepStrictEqual(now, card.definition) ? row.definition : NEVER)
-              if (row.definition !== made) {
-                const since = now === undefined ? [] : differing(card.definition, now)
-                const what = since.length === 0 ? '' : `: ${new Intl.ListFormat('en-GB').format(since)}`
+              // By what it is, not by how often it changed: back as this change left it, nothing is lost.
+              const since = now === undefined ? undefined : differing(card.definition, now)
+              if (since === undefined || since.length > 0) {
+                const what = since === undefined ? '' : `: ${new Intl.ListFormat('en-GB').format(since)}`
                 return yield* refused(
                   `“${row.name}” changed again since this${what}. Undoing it would lose that, so nothing was undone. Change it in Automations.`,
                 )
               }
-              // Back to what it was. Off meanwhile, as it waited, it stands where it stood; on or paused since, it stays so; and
-              // where the person never said yes to what it was, it waits for them, wherever it stands.
-              const theirs = (card.wasState === 'on' || card.wasState === 'paused') && (yield* approvedOf(row.id)).includes(made - 1)
-              const stands = !theirs ? 'proposed' : row.state === 'proposed' ? card.wasState : row.state
+              // Back to what it was. On or paused since, it stays so. Off as this change had it wait, it stands where it stood,
+              // unless it was paused since; and where the person never said yes to what it was, it waits for them.
+              const theirs = yield* saidYesTo(row.id, card.was)
+              const waited = card.wasState !== undefined && card.wasState !== 'proposed' && widens(card.was, card.definition)
+              const back = row.state === 'proposed' && waited && !(yield* pausedSince(row.id, card.revision ?? row.definition))
+              const stands = !theirs ? 'proposed' : back ? card.wasState : row.state
               yield* define(
                 row,
                 card.was,

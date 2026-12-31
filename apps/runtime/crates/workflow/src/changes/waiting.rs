@@ -219,7 +219,16 @@ impl Listening {
         }
         // One that can't be fetched merges what is known of it here.
         self.git
-            .outcome(&path, ["fetch", "--quiet", "origin", into])
+            .outcome(
+                &path,
+                [
+                    "fetch",
+                    "--quiet",
+                    "--recurse-submodules=no",
+                    "origin",
+                    into,
+                ],
+            )
             .await;
         let named = format!("refs/remotes/origin/{into}");
         let tip = self.git.commit_of(&path, &named).await;

@@ -8,6 +8,7 @@ mod aside;
 mod askable;
 mod attach;
 mod attached;
+mod bases;
 mod branch_moves;
 mod branches;
 pub mod checks;

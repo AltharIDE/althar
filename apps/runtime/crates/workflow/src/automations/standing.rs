@@ -4,7 +4,7 @@ use althar_kit::errors::{DraftChangedWhat, ErrorCode};
 use althar_kit::js::trim;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::{Set, Writing, set};
+use althar_record::{Set, Writing, fields, set};
 use althar_rt_place::settings as kept;
 use althar_rt_read::automations::Automation;
 use althar_rt_store::items::At;
@@ -23,8 +23,12 @@ fn stand(
     kind: &'static str,
 ) -> Result<(), ActError> {
     let set = set.and(set!("automations"; "updated_at" => writing.timestamp()?));
-    let fact = (kind, Json::Fields(Vec::new()));
-    becomes(writing, row, &set, fact, actor_id)
+    // Turned on, it is this definition that is.
+    let said = match kind {
+        "automation.turned_on" => fields! { "definition" => row.revision },
+        _ => Json::Fields(Vec::new()),
+    };
+    becomes(writing, row, &set, (kind, said), actor_id)
 }
 
 /// Turns one on, as the person saw it: a change since, the coordinator's, refuses their press. From a card that asks, it is

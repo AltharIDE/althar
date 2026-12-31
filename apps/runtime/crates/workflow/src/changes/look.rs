@@ -97,7 +97,7 @@ impl Queueing {
 impl Listening {
     /// One turn of listening to a change. Whether anything happened on it, so a quiet one is asked less often.
     pub(super) async fn look(&self, asked: &Link) -> Result<bool, Failed> {
-        self.look_so(asked, How::default()).await
+        self.look_so(asked, self.begins()).await
     }
 
     /// The same, a conflict looked for as `how` says.
@@ -429,7 +429,8 @@ impl Look<'_> {
     async fn conflicting(&self, looked: &Looked<'_>, how: How) -> Result<(), Failed> {
         let Looked { now, after, .. } = looked;
         if now.state != ChangeState::Open {
-            return Ok(self.of.forget_unsent(&self.link.task_id).await?);
+            let of = (self.link.task_id.as_str(), self.link.id.as_str());
+            return Ok(self.of.forget_unsent(of).await?);
         }
         let stands = Stands {
             url: after.url(),

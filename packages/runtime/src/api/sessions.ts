@@ -162,7 +162,7 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
                       // A call already closed, here or by a run that started since, starts nothing. The run that "Run it now"
                       // starts is the record of that answer, and takes the call back; "Leave it" answers it.
                       if (on.state !== 'open') return
-                      if (answers.next?.values.includes('run') === true) return yield* automations.runNow(on.automationId, actorId)
+                      if (answers.next?.values.includes('run') === true) return yield* automations.runAsApproved(on.automationId, actorId)
                       yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                       return
                     }

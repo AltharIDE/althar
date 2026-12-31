@@ -166,11 +166,11 @@ fn over(connection: &Connection, task_id: &str, thread_id: &str) -> Result<bool,
 }
 
 /// Stops the agent on a thread, or finds it gone already.
-async fn stop(sessions: &Sessions, thread_id: &str) {
+async fn stop(sessions: &Sessions, thread_id: &str, by: Option<TurnStopper>) {
     if sessions.on(thread_id).is_none() {
         return;
     }
-    if let Err(error) = sessions.stop_agent(thread_id, None).await {
+    if let Err(error) = sessions.stop_agent(thread_id, by).await {
         tracing::debug!(%error, thread = thread_id, "An agent wasn't stopped, as it was gone");
     }
 }
@@ -238,7 +238,7 @@ impl SessionsGo {
             let (task, thread) = (task_id.to_owned(), thread_id.clone());
             let read = move |connection: &Connection| over(connection, &task, &thread);
             match self.0.reads.run(Lane::Background, read).await {
-                Ok(true) => stop(&sessions, &thread_id).await,
+                Ok(true) => stop(&sessions, &thread_id, None).await,
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(%error, "A settled task couldn't be read, so its agent goes on");
@@ -255,7 +255,7 @@ impl Going for SessionsGo {
         Box::pin(async move {
             let Some(sessions) = sessions else { return };
             for thread in &threads {
-                stop(&sessions, thread).await;
+                stop(&sessions, thread, Some(TurnStopper::Person)).await;
             }
         })
     }
@@ -321,7 +321,7 @@ impl Going for SessionsGo {
                 return None;
             }
             for thread_id in on.threads(&sessions, &task_id) {
-                stop(&sessions, &thread_id).await;
+                stop(&sessions, &thread_id, None).await;
             }
             let read = move |connection: &Connection| {
                 first(

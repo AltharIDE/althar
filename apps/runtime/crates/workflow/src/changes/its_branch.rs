@@ -35,6 +35,31 @@ impl Listening {
         Ok((!on.is_empty()).then(|| on.to_owned()))
     }
 
+    /// Why a lead can't resolve a conflict on a change's branch in its folder as it is, in words; none where it can: a folder on
+    /// another branch, or in the middle of something, would have it merged into that. A merge under way on the branch itself is
+    /// one its lead left, and goes on with.
+    pub(super) async fn cant_resolve_in(
+        &self,
+        path: &Path,
+        branch: &str,
+    ) -> Result<Option<String>, Failed> {
+        let step = match self.midway_of(path).await? {
+            Some(Midway::Am) => Some("applying patches"),
+            Some(Midway::CherryPick) => Some("a cherry-pick"),
+            Some(Midway::Rebase) => Some("a rebase"),
+            Some(Midway::Revert) => Some("a revert"),
+            Some(Midway::Merge) | None => None,
+        };
+        if let Some(step) = step {
+            return Ok(Some(format!("Its folder is in the middle of {step}.")));
+        }
+        Ok(match self.branch_in(path).await? {
+            Some(on) if on == branch => None,
+            Some(on) => Some(format!("Its folder is on {on} now, not {branch}.")),
+            None => Some(format!("Its folder isn’t on {branch} now.")),
+        })
+    }
+
     /// Refuses a change whose folder is on another branch than its own, naming both; one that isn't there is left to what reads
     /// it next.
     pub(super) async fn on_its_branch(&self, path: &Path, branch: &str) -> Result<(), Failed> {

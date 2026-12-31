@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use althar_git::sign_in::Target;
+
 use crate::support::{Folder, althar, commit, folder, git, head, text, write};
 
 /// Clones from a folder, as git won't in a submodule unless it is told to.
@@ -119,4 +121,27 @@ async fn commits_no_remote_has_are_counted_in_each_submodule() {
     // Not checked out any more, its commits are kept still.
     git(&mid, &["submodule", "deinit", "-q", "-f", "deep/inner"]);
     assert_eq!(lost().await, 3);
+}
+
+#[tokio::test]
+async fn a_branch_is_fetched_alone_not_the_submodule_that_moved_with_it() {
+    let (root, _) = project();
+    let (top, mid) = (root.join("top"), root.join("mid"));
+    cloning(&root, &["clone", "-q", text(&top), "clone"]);
+    cloning(
+        &root.join("clone"),
+        &["submodule", "update", "-q", "--init"],
+    );
+    commit(&mid, "since.md");
+    cloning(&top.join("mid"), &["pull", "-q", "origin", "main"]);
+    git(&top, &["commit", "-q", "-a", "-m", "Mid moved"]);
+    std::fs::rename(&mid, root.join("gone")).expect("moved");
+    let target = Target {
+        url: text(&top).to_owned(),
+        header: None,
+    };
+    let into = "refs/remotes/origin/main";
+    let (althar, clone) = (althar(), root.join("clone"));
+    let fetched = althar.fetched_into(&clone, &target, "main", into);
+    assert_eq!(fetched.await, Ok(git(&top, &["rev-parse", "main"])));
 }

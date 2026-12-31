@@ -695,6 +695,12 @@ describe('checks that keep failing on the merge', () => {
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:resolve] [lead:fix]')
       // Its checks failed on as many commits as its lead may fix, and once more, as main kept moving: its tries are spent.
       const link = yield* linkOf(taskId)
+      // Its checks are heard to pass as it opened, before these failures: heard after them, that starts the count again.
+      yield* until(
+        sql`SELECT 1 FROM observations WHERE subject_id = ${link?.id ?? ''} AND kind = 'checks'
+          AND json_extract(payload, '$.outcome') = 'passed'`,
+        (passed) => passed.length > 0,
+      )
       for (let n = 0; n <= FIX_ROUNDS; n++) {
         const sha = randomBytes(20).toString('hex')
         yield* sql`INSERT INTO observations ${sql.insert({

@@ -79,7 +79,7 @@ fn round_standing(facts: &Facts<'_>, task_id: &str) -> Result<Option<Conflict>, 
             checks: round.pushed,
         }));
     }
-    if let Some(Unsent { why, checked }) = facts.looked_for.unsent(task_id) {
+    if let Some(Unsent { why, checked, .. }) = facts.looked_for.unsent(task_id) {
         let says = if checked {
             Conflict::Unsent
         } else {

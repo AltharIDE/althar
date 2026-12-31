@@ -6,7 +6,8 @@ import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, 
 import { SqlClient } from 'effect/sql'
 import { Background } from '../../kit/background/background'
 import { Busy } from '../busy/busy'
-import { touchCard } from '../../store/threads/cards'
+import { touchCard, touchTask } from '../../store/threads/cards'
+import { type HowLooked, makeBases } from '../conflicts/bases'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from '../conflicts/changeConflicts'
 import { type ChangeHostDependencies, makeChangeHost } from './changeHost'
 import { makeChangeLeadTools } from './changeLeadTools'
@@ -42,6 +43,8 @@ import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
 import { makeStepPublishing } from './stepPublishing'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
+import { hereOf, makeUnsentConflicts } from '../conflicts/unsentConflicts'
+import { cantResolveIn } from './itsBranch'
 import { Connections, NotConnected } from '../../connections/connections'
 import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, forHost } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
@@ -705,21 +708,17 @@ export class Changes extends Context.Service<
       const newsAt = new Map<string, number>()
       const polledAt = new Map<string, number>()
       const news = (taskId: string) => Effect.map(Clock.currentTimeMillis, (now) => void newsAt.set(taskId, now))
-      /*
-       * Why each task whose branch conflicts wasn't asked of its lead, or couldn't be looked at for one (`checked` false): its card
-       * says so until it is, or conflicts no more.
-       */
-      const unsent = new Map<string, { readonly why: string; readonly checked: boolean }>()
+      /* Why conflicts weren't asked of their leads, or tasks couldn't be looked at for one: their cards say so. */
+      const unsent = makeUnsentConflicts()
       /*
        * Pull requests, by their link, whose branch here merged cleanly with what they go into, last Althar looked: at which head,
        * and whether the host said then that they conflict. Said so, and merging cleanly all the same, nothing goes to the lead
        * while the head is the same, so the task's card isn't on its way back to work (`dueOf`).
        */
       const cleanHere = new Map<string, { readonly head: string | null; readonly hostSaid: boolean }>()
-      /* Where each repository's default branch was when last fetched to look for conflicts, and when, by binding and ref. */
-      const fetchedAt = new Map<string, { readonly at: number; readonly tip: string }>()
       /* How often a default branch is fetched at most to look for conflicts with what goes into it: a few listening turns. */
       const baseEvery = Duration.toMillis(every) * BASE_TURNS
+      const bases = makeBases(baseEvery)
       /* Pull requests whose host hasn't worked out yet whether they conflict, by how many turns running: asked again next turn. */
       const unknownFor = new Map<string, number>()
       /*
@@ -736,15 +735,11 @@ export class Changes extends Context.Service<
       const baseMoved = (projectId: string) =>
         Effect.andThen(
           Effect.sync(() => {
-            fetchedAt.clear()
+            bases.moved()
             Queue.offerUnsafe(sweepWake, true)
           }),
           sessions.hostMoved(projectId),
         )
-      /* The last reason logged for each task's conflict not sent to its lead: each is logged once. */
-      const logged = new Map<string, string>()
-      /* Tasks the person pressed Resolve now on: why it went nowhere stays, though the rules leave it to them, until it is answered. */
-      const pressed = new Set<string>()
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const decodeSnapshot = Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))
 
@@ -1094,6 +1089,10 @@ export class Changes extends Context.Service<
         get holdBeforePush(): ChangeHostDependencies['holdBeforePush'] {
           return holdBeforePush
         },
+        bases,
+        get fetchFirst(): ChangeHostDependencies['fetchFirst'] {
+          return fetchFirst
+        },
         hostOfRemotes,
         instance,
         lineIn,
@@ -1156,6 +1155,7 @@ export class Changes extends Context.Service<
       } = yield* makeChangeListening({
         askedOf,
         baseMoved,
+        bases,
         behindAny,
         get checked(): ChangeListeningDependencies['checked'] {
           return checked
@@ -1273,6 +1273,7 @@ export class Changes extends Context.Service<
         busyUpTo,
         checked,
         failedOn,
+        fetchFirst,
         forgetUnsent,
         look,
         lookAt,
@@ -1288,18 +1289,16 @@ export class Changes extends Context.Service<
         taken,
         unfollowed,
       } = yield* makeChangeConflicts({
-        baseEvery,
+        adapters: (connectionId) => connections.adapters(connectionId),
+        bases,
         busy,
         cleanHere,
         decodeSnapshot,
-        fetchedAt,
         fixingOn,
         followUps,
         heard,
         instance,
         locked,
-        logged,
-        pressed,
         provide,
         push,
         ranAgain,
@@ -1635,7 +1634,7 @@ export class Changes extends Context.Service<
       )
 
       /* Listening: each listened change is asked about when its time comes, sooner when its task asks, later when its service says to wait. */
-      const waitUntil = new Map<string, number>()
+      const waitUntil = new Map<string, { readonly at: number; readonly limited: boolean }>()
       const wake = yield* Queue.sliding<string | null>(16)
       const wakeNow = (taskId: string | null) => void Queue.offerUnsafe(wake, taskId)
 
@@ -1649,9 +1648,10 @@ export class Changes extends Context.Service<
             WHERE kind = 'change' AND listening = 1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
               ${only === null ? sql`` : sql`AND task_id = ${only}`}`
           const now = yield* Clock.currentTimeMillis
+          const began = yield* bases.begins
           for (const link of due) {
             if (only === null) {
-              if ((waitUntil.get(link.id) ?? 0) > now) continue
+              if ((waitUntil.get(link.id)?.at ?? 0) > now) continue
               // A pull request first seen this launch counts as busy until it has been quiet a while.
               if (!newsAt.has(link.taskId)) newsAt.set(link.taskId, now)
               const unknown = unknownFor.get(link.id) ?? 0
@@ -1659,7 +1659,7 @@ export class Changes extends Context.Service<
               if (!due && (unknown === 0 || unknown > UNKNOWN_TURNS)) continue
             }
             polledAt.set(link.id, now)
-            yield* listenTo(link, now)
+            yield* listenTo(link, now, { force: false, fresh: false, began })
           }
           // A change no longer listened to, merged, closed, its task or project gone, is forgotten: these would keep one for each forever.
           if (only === null) {
@@ -1668,34 +1668,42 @@ export class Changes extends Context.Service<
             for (const id of polledAt.keys()) if (!links.has(id)) polledAt.delete(id)
             for (const id of waitUntil.keys()) if (!links.has(id)) waitUntil.delete(id)
             for (const id of sweptConflicts.keys()) if (!links.has(id)) sweptConflicts.delete(id)
+            for (const id of bases.repositories.keys()) if (!links.has(id)) bases.repositories.delete(id)
             for (const id of newsAt.keys()) if (!tasks.has(id)) newsAt.delete(id)
             yield* following.tick.pipe(contained('Changes.follow', () => undefined))
           }
         })
 
-      /** Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. */
-      const listenTo = (link: LinkRow, now: number, how?: { readonly force: boolean; readonly fresh: boolean }) =>
-        locked(link.taskId)(
+      /**
+       * Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while. Told
+       * to wait, it isn't asked before, whoever asks: not as the person looks at its task, nor as what opened it is done.
+       */
+      const listenTo = (link: LinkRow, now: number, how: HowLooked) => {
+        const waits = waitUntil.get(link.id)
+        if (waits?.limited === true && waits.at > now) return Effect.succeed(false)
+        const looking = locked(link.taskId)(
           Effect.gen(function* () {
             // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
             const current = (yield* linksOf(link.taskId)).find((one) => one.id === link.id)
             return current?.listening === 1 ? yield* poll(current, how) : false
           }),
-        ).pipe(
+        )
+        return Effect.andThen(fetchFirst(link, how), looking).pipe(
           Effect.flatMap((happened) => Effect.as(happened ? news(link.taskId) : Effect.void, true)),
           // Whether it was looked at.
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const error = Option.getOrUndefined(Cause.findErrorOption(cause))
-              if (error instanceof ConnectorFailed && error.reason === 'rate_limited' && error.retryAt !== undefined)
-                waitUntil.set(link.id, Date.parse(error.retryAt))
-              else waitUntil.set(link.id, now + Duration.toMillis(every) * 4)
+              const limited = error instanceof ConnectorFailed && error.reason === 'rate_limited'
+              const until = limited && error.retryAt !== undefined ? Date.parse(error.retryAt) : now + Duration.toMillis(every) * 4
+              waitUntil.set(link.id, { at: until, limited })
               if (!(error instanceof ConnectorFailed) || error.reason === 'invalid_response')
                 yield* Effect.logWarning('Could not listen to a pull request', cause)
               return false
             }),
           ),
         )
+      }
 
       /**
        * A task's conflicts here, looked for where its lead is to resolve them
@@ -1711,37 +1719,53 @@ export class Changes extends Context.Service<
             const first = yield* askable(task.taskId, null, { force })
             // Under way; one that waits for its lead's work to come back is looked at again.
             if (first === 'resolving') return yield* lookBackAgain(task.taskId)
-            // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
-            if (first === 'off' || first === 'checking' || (typeof first === 'object' && first.off === true)) return
-            const found: Array<Conflict> = []
-            // Why a branch couldn't be looked at here: no conflict found isn't none there.
-            let couldnt: string | null = null
-            for (const repository of yield* repositoriesHere(task.taskId)) {
-              if (repository.opened !== 0) continue
-              const read = yield* commitOf(repository.worktree, 'HEAD').pipe(Effect.result)
-              if (Result.isFailure(read)) {
-                if (existsSync(repository.worktree))
-                  yield* Effect.logWarning('Could not read the branch a task works on', Cause.fail(read.failure))
-                couldnt ??= existsSync(repository.worktree)
-                  ? couldntRead(read.failure)
-                  : `Its folder isn’t on this computer, so Althar can’t merge ${repository.base} into it here.`
+            const { taskId } = task
+            const listened = (yield* linksOf(taskId)).flatMap((link) => (link.listening === 1 ? [link.id] : []))
+            const here = (yield* repositoriesHere(taskId)).filter((repository) => repository.opened === 0)
+            // What it no longer listens to, or no longer has here, is said no more.
+            if (unsent.only(taskId, [...listened, ...here.map(hereOf)])) yield* touchTask(taskId)
+            if (first === 'checking') return
+            // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever. Pressed, why that went nowhere
+            // stays while it conflicts.
+            const off = first === 'off' || (typeof first === 'object' && first.off === true)
+            const found: Array<Conflict & { readonly about: string; readonly path: string; readonly on: string }> = []
+            for (const repository of here) {
+              const about = hereOf(repository)
+              if (off && !unsent.isPressed(taskId, about)) {
+                yield* forgetUnsent(taskId, about)
                 continue
               }
-              const head = read.success
-              const files = yield* conflictsOf(repository.root, repository.base, head)
-              if (files === null) couldnt ??= `Git couldn’t merge ${repository.base} with the branch here.`
-              else if (files.length > 0) found.push(yield* conflictHere(repository, files))
+              // Why it couldn't be looked at here: no conflict found isn't none there.
+              const couldnt = (why: string) => (off ? Effect.void : notSent(taskId, about, why, { checked: false, pressed: force }))
+              const isThere = existsSync(repository.worktree)
+              // The branch itself, whatever its folder is on.
+              const read = yield* commitOf(repository.worktree, `refs/heads/${repository.branch}`).pipe(Effect.result)
+              if (Result.isFailure(read)) {
+                if (isThere) yield* Effect.logWarning('Could not read the branch a task works on', Cause.fail(read.failure))
+                yield* couldnt(
+                  isThere
+                    ? couldntRead(read.failure)
+                    : `Its folder isn’t on this computer, so Althar can’t merge ${repository.base} into it here.`,
+                )
+                continue
+              }
+              const files = yield* conflictsOf(repository.root, repository.base, read.success)
+              if (files === null) yield* couldnt(`Git couldn’t merge ${repository.base} with the branch here.`)
+              else if (files.length === 0) yield* forgetUnsent(taskId, about)
+              else if (!off)
+                found.push({ ...(yield* conflictHere(repository, files)), about, path: repository.worktree, on: repository.branch })
             }
-            if (found.length === 0) {
-              // A task with a pull request too is said of as that is looked at, unless a branch here couldn't be: that, where it says no conflict.
-              const listened = (yield* linksOf(task.taskId)).some((link) => link.listening === 1)
-              if (couldnt !== null && !(listened && unsent.get(task.taskId)?.checked === true))
-                yield* notSent(task.taskId, couldnt, true, false)
-              else if (couldnt === null && !listened) yield* forgetUnsent(task.taskId)
-              return
+            if (found.length === 0) return
+            const asked = yield* askable(taskId, null, { force, targets: found.map((one) => one.target) })
+            const theLeads: Array<Conflict> = []
+            for (const { about, path, on, ...conflict } of found) {
+              if (!(yield* sayingWhy(taskId, about, asked, force))) continue
+              // Its lead would merge into whatever the folder is on.
+              const cant = yield* cantResolveIn({ path, branch: on })
+              if (cant === null) theLeads.push(conflict)
+              else yield* notSent(taskId, about, cant, { pressed: force })
             }
-            const asked = yield* askable(task.taskId, null, { force, targets: found.map((one) => one.target) })
-            if (yield* sayingWhy(task.taskId, asked)) yield* beginRound(task, null, found)
+            if (theLeads.length > 0) yield* beginRound(task, null, theLeads)
           }),
         )
 
@@ -1755,7 +1779,8 @@ export class Changes extends Context.Service<
         Effect.gen(function* () {
           yield* lookHere(task, force)
           const now = yield* Clock.currentTimeMillis
-          for (const link of yield* linksOf(task.taskId)) if (link.listening === 1) yield* listenTo(link, now, { force, fresh: true })
+          const how = { force, fresh: true, began: yield* bases.begins }
+          for (const link of yield* linksOf(task.taskId)) if (link.listening === 1) yield* listenTo(link, now, how)
         })
 
       /**
@@ -1782,7 +1807,6 @@ export class Changes extends Context.Service<
       /** Each open task, of the project or the one task, looked at now for what already conflicts. */
       const resolveNow = (where: { readonly projectId: string } | { readonly taskId: string }, force = false) =>
         Effect.gen(function* () {
-          if (force && 'taskId' in where) pressed.add(where.taskId)
           for (const task of yield* openHere(where))
             yield* conflictsNow(task, force && 'taskId' in where).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not look for a conflict to resolve', cause)),
@@ -1806,7 +1830,10 @@ export class Changes extends Context.Service<
           WHERE kind = 'change' AND listening = 1 AND state = 'open'
             AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
           ORDER BY created_at`
-        for (const listed of links)
+        const began = yield* bases.begins
+        for (const listed of links) {
+          const [link] = (yield* linksOf(listed.taskId)).filter((one) => one.id === listed.id)
+          if (link?.listening === 1) yield* fetchFirst(link, { force: false, fresh: false, began })
           yield* locked(listed.taskId)(
             Effect.gen(function* () {
               // Read again once it has the task's lock: a look that held it meanwhile may have heard more of it, such as its
@@ -1824,10 +1851,11 @@ export class Changes extends Context.Service<
                 { target: before.target, conflicts: before.conflicts, headSha: before.headSha },
                 adapters.host,
                 repository,
-                { force: false, fresh: false, sweep: true },
+                { force: false, fresh: false, sweep: true, began },
               )
             }),
           ).pipe(contained('Changes.sweep', () => undefined))
+        }
         for (const task of yield* openHere(null)) yield* lookHere(task, false).pipe(contained('Changes.sweep', () => undefined))
       })
 
@@ -2165,7 +2193,7 @@ export class Changes extends Context.Service<
               const { link } = yield* current(taskId, url)
               const now = yield* Clock.currentTimeMillis
               polledAt.set(link.id, now)
-              if (!(yield* listenTo(link, now))) return 'unseen'
+              if (!(yield* listenTo(link, now, { force: false, fresh: false, began: yield* bases.begins }))) return 'unseen'
               const looked = (yield* linksOf(taskId)).find((one) => one.id === link.id)
               return looked === undefined ? 'unseen' : yield* runAgainYet(looked, head, failing)
             }),
