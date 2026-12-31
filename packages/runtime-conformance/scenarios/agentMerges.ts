@@ -35,8 +35,6 @@ export const agentMerges: ReadonlyArray<Scenario> = [
           does('merge_pull_request', { pull_request: '#9', message }, refused),
           does('merge_pull_request', { pull_request: '#1', head: 'f'.repeat(40), message }, refused),
           does('merge_pull_request', { pull_request: '#1', head: 'head-1', message }),
-          does('merge_pull_request', { pull_request: '#1', head: 'head-1', message }),
-          readsErrands,
         ],
         [readsErrands, does('merge_pull_request', step), readsErrands],
         [readsTurn, does('merge_pull_request', { pull_request: '#1', message }), { say: 'It is in already.' }],
@@ -104,20 +102,13 @@ export const agentMerges: ReadonlyArray<Scenario> = [
     seed: 'fresh',
     folders,
     turns: {
-      coordinator: [
-        [
-          readsTurn,
-          does('merge_pull_request', { pull_request: '#1', head: 'head-1', message }),
-          does('merge_pull_request', { pull_request: '#2', head: 'head-2', message }),
-          readsErrands,
-        ],
-      ],
+      coordinator: [[readsTurn, does('merge_pull_request', { pull_request: '#1', head: 'head-1', message })]],
     },
     steps: [
       ...two,
       { host: [{ act: 'queues' }] },
       checks(1, 'passed'),
-      says(thread, 'Queue both.'),
+      says(thread, 'Queue it.'),
       goesBy,
       { host: [{ act: 'merge', number: 1 }] },
       goesBy,
