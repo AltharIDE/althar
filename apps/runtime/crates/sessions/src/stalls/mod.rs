@@ -51,8 +51,9 @@ pub trait StalledSessions: Send + Sync + 'static {
         by: TurnStopper,
     ) -> BoxFuture<'a, Result<(), String>>;
 
-    /// Stops a thread's session.
-    fn stop<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<(), String>>;
+    /// Stops a thread's session, saying who does.
+    fn stop<'a>(&'a self, thread_id: &'a str, by: TurnStopper)
+    -> BoxFuture<'a, Result<(), String>>;
 
     /// Starts a thread's agent afresh in its last one's place, on the model and effort it had, the thread told so in the
     /// words `said`, about a stall.
@@ -312,7 +313,7 @@ impl Stalls {
                     self.say(place, title, starting_again(&place.kind), false)
                         .await?;
                 }
-                let _ = sessions.stop(thread_id).await;
+                let _ = sessions.stop(thread_id, TurnStopper::Stall).await;
                 return Ok(());
             }
             GaveUp::OverBudget | GaveUp::Looping => {}
@@ -325,7 +326,7 @@ impl Stalls {
         }
         let interrupted = sessions.interrupt(thread_id, TurnStopper::Loop);
         if !self.done_within(self.0.cancel_grace, interrupted).await {
-            let _ = sessions.stop(thread_id).await;
+            let _ = sessions.stop(thread_id, TurnStopper::Loop).await;
         }
         Ok(())
     }

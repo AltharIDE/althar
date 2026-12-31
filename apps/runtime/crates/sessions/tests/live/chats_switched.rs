@@ -33,7 +33,10 @@ impl Runtime {
     }
 
     async fn is_stopped(&self) {
-        self.sessions().stop(THREAD).await.unwrap();
+        self.sessions()
+            .stop(THREAD, TurnStopper::Person)
+            .await
+            .unwrap();
         self.settled().await;
     }
 

@@ -5,6 +5,7 @@ use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::{Further, Onward, Route};
 use althar_rt_store::live::LiveEvent;
+use althar_rt_store::live::TurnStopper;
 use std::sync::Arc;
 
 use crate::common::support::home::{SESSION, THREAD};
@@ -78,7 +79,11 @@ async fn a_lead_is_started_recorded_and_stopped() {
     assert_eq!(again.error.to_string(), "refused: SessionRunning");
     assert!(!again.said);
 
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert!(runtime.sessions().on(THREAD).is_none());
     assert!(!runs(pid));
     assert_eq!(
@@ -100,7 +105,11 @@ async fn a_lead_is_started_recorded_and_stopped() {
     );
     // Asked for, it says nothing in the thread.
     assert_eq!(runtime.rows(NOTICES), "[]");
-    let none = runtime.sessions().stop(THREAD).await.unwrap_err();
+    let none = runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap_err();
     assert_eq!(none.to_string(), "refused: NoSession");
 }
 
@@ -178,7 +187,11 @@ async fn a_stop_calls_off_a_start_and_leaves_no_process() {
     let sessions = runtime.sessions().clone();
     let starting = tokio::spawn(async move { sessions.start(asked("codex")).await });
     until("it is started", || is_there("98431")).await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     let failed = starting.await.unwrap().unwrap_err();
     assert!(failed.error.is_stopped());
     assert!(!is_there("98431"));
@@ -298,7 +311,11 @@ async fn a_lead_goes_where_its_model_runs_and_the_thread_says_so() {
         runtime.rows(NOTICES),
         r#"[["Claude Code leads on the same model.",null,"sess#1"]]"#
     );
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     let nowhere = Route::Refused("Turn a model of Codex's on.".to_owned());
     runtime
         .now

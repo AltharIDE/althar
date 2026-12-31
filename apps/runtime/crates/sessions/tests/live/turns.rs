@@ -262,7 +262,11 @@ async fn a_session_says_how_it_stands_in_its_turn_and_after() {
     };
     assert!(left.command.contains("bun dev"), "{left:?}");
     assert!(!working.stopping && !working.handing_over && !working.held_for_recovery);
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert_eq!(runtime.sessions().summary(THREAD), None);
 }
 
@@ -273,7 +277,11 @@ async fn a_session_stopped_in_its_turn_records_it_first() {
     runtime.say("Fix it").await;
     at_work(&runtime, 2).await;
     runtime.say("Then this").await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert_eq!(runtime.turns(2).await, ["completed", "interrupted"]);
     // What waited still does, for whoever takes the thread next.
     assert_eq!(
@@ -337,7 +345,11 @@ async fn a_stop_while_a_call_waits_withdraws_it_and_allows_nothing() {
     runtime.script.then("lead", asks);
     runtime.say("Fetch it").await;
     runtime.waiting().await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert_eq!(runtime.turns(2).await, ["completed", "interrupted"]);
     assert_eq!(
         runtime.rows("SELECT state FROM attention_requests"),

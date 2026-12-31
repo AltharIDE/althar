@@ -38,8 +38,8 @@ use crate::turns::thread_moves::Moves;
 /// Why a session is stopped by whoever asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopReason {
-    /// The person stopped it.
-    Stopped,
+    /// Something stopped it: who, as they say; none, where Althar did for work of its own.
+    Stopped(Option<TurnStopper>),
     /// The runtime closes: the next launch carries on what waits.
     Shutdown,
     /// Its task settled.
@@ -52,7 +52,7 @@ impl StopReason {
     /// Its name, as the record keeps it.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Stopped => "stopped",
+            Self::Stopped(_) => "stopped",
             Self::Shutdown => "shutdown",
             Self::Settled => "settled",
             Self::Idle => "idle",

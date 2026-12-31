@@ -177,6 +177,7 @@ fn session(session_id: &str, state: &str) -> End {
         session_id: session_id.to_owned(),
         state: state.to_owned(),
         reason: None,
+        stopped_by: None,
     })
 }
 
@@ -620,6 +621,17 @@ fn ends() -> Vec<(&'static str, End)> {
                 session_id: "sess_1".to_owned(),
                 state: "completed".to_owned(),
                 reason: text("idle"),
+                stopped_by: None,
+            }),
+        ),
+        (
+            "a session’s end, stopped by Althar as it stalled",
+            End::SessionEnded(SessionEnd {
+                thread_id: "thr_1".to_owned(),
+                session_id: "sess_1".to_owned(),
+                state: "completed".to_owned(),
+                reason: text("stopped"),
+                stopped_by: text("stall"),
             }),
         ),
         ("a call taken back", call(None)),

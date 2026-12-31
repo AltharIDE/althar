@@ -1,6 +1,7 @@
 //! Threads handed from one agent to another, or to a fresh session: as the person switches, picks a lead or turns an agent
 //! off, and as a folder moves or a lead takes its thread back. What was said is given once, and to the one that leads then.
 
+use althar_rt_store::live::TurnStopper;
 use std::sync::Arc;
 
 use althar_kit::background::Latch;
@@ -223,7 +224,11 @@ async fn a_stop_as_another_takes_over_stops_both() {
     let switching = sessions.switch_agent(to("claude-code"));
     let stopping = async {
         runtime.is_handing_over().await;
-        runtime.sessions().stop(THREAD).await.unwrap();
+        runtime
+            .sessions()
+            .stop(THREAD, TurnStopper::Person)
+            .await
+            .unwrap();
         held.open();
     };
     let (switched, ()) = futures_util::join!(switching, stopping);
@@ -513,7 +518,7 @@ async fn a_lead_back_in_usage_leads_again_where_the_one_standing_in_was_stopped(
             runtime.now.agents.says(|says| says.out.clear());
             assert!(sessions.give_back(THREAD, &stand_in).await.unwrap());
         }
-        sessions.stop(THREAD).await.unwrap();
+        sessions.stop(THREAD, TurnStopper::Person).await.unwrap();
         runtime.now.agents.says(|says| says.out.clear());
         assert!(sessions.start_last(THREAD).await.unwrap());
         assert_eq!(
