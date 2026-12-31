@@ -10,11 +10,11 @@ anew from there. A part that leaves a copy of itself has the scene fade that too
 ---
  gpui/src/gpui.rs    |   2 +
  gpui/src/kept.rs    |   7 +
- gpui/src/leaving.rs | 134 +++++++++++--
- gpui/src/looped.rs  | 480 ++++++++++++++++++++++++++++++++++++++++++--
+ gpui/src/leaving.rs | 134 ++++++++++--
+ gpui/src/looped.rs  | 487 ++++++++++++++++++++++++++++++++++++++++++--
  gpui/src/scene.rs   | 111 ++++++++--
  gpui/src/window.rs  | 170 ++++++++++++++--
- 6 files changed, 846 insertions(+), 58 deletions(-)
+ 6 files changed, 853 insertions(+), 58 deletions(-)
 
 diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
 index 8245a79..4284bca 100644
@@ -290,7 +290,7 @@ index 6f399f3..51dca34 100644
      #[gpui::test]
      fn a_frame_it_fades_in_draws_nothing_else_anew(cx: &mut TestAppContext) {
 diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
-index 1180e8d..7d90441 100644
+index 1180e8d..a7870e8 100644
 --- a/gpui/src/looped.rs
 +++ b/gpui/src/looped.rs
 @@ -8,15 +8,24 @@
@@ -505,7 +505,7 @@ index 1180e8d..7d90441 100644
      }
  
      pub(crate) fn turns(&self) -> bool {
-@@ -145,6 +271,77 @@ impl PartialEq for LoopMotion {
+@@ -145,6 +271,84 @@ impl PartialEq for LoopMotion {
      }
  }
  
@@ -578,12 +578,19 @@ index 1180e8d..7d90441 100644
 +    pub fn shows(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 +        self.0.map(bounds)
 +    }
++
++    /// How opaque the window shows it, of what it is painted at.
++    pub fn opacity(&self) -> f32 {
++        std::iter::successors(Some(&*self.0), |one| one.around.as_deref())
++            .map(|one| one.motion.shown().opacity)
++            .product()
++    }
 +}
 +
  /// A loop as it was painted: its box and what clips it, in device pixels.
  #[derive(Clone, Debug)]
  pub(crate) struct PaintedLoop {
-@@ -168,6 +365,8 @@ pub(crate) struct SceneLoop {
+@@ -168,6 +372,8 @@ pub(crate) struct SceneLoop {
      pub(crate) moves: bool,
      /// How many primitives are in it.
      pub(crate) painted: usize,
@@ -592,7 +599,7 @@ index 1180e8d..7d90441 100644
  }
  
  /// What a loop painted, as it rests, and where it is among the scene's own of its kind.
-@@ -201,7 +400,11 @@ pub(crate) struct Placed {
+@@ -201,7 +407,11 @@ pub(crate) struct Placed {
  
  impl SceneLoop {
      pub(crate) fn at(&self, now: Instant) -> Placed {
@@ -605,7 +612,7 @@ index 1180e8d..7d90441 100644
      }
  
      /// Whether the scene can move it.
-@@ -274,7 +477,7 @@ pub(crate) fn covered(
+@@ -274,7 +484,7 @@ pub(crate) fn covered(
          if depth <= down_to || bounds.is_empty() {
              break;
          }
@@ -614,7 +621,7 @@ index 1180e8d..7d90441 100644
              let placed = one.place.placed(pose);
              placed.matrix.transform_bounds(bounds)
          });
-@@ -578,6 +781,255 @@ mod tests {
+@@ -578,6 +788,255 @@ mod tests {
              .unwrap();
      }
  

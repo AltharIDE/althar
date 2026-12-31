@@ -340,6 +340,13 @@ impl Carrying {
     pub fn shows(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
         self.0.map(bounds)
     }
+
+    /// How opaque the window shows it, of what it is painted at.
+    pub fn opacity(&self) -> f32 {
+        std::iter::successors(Some(&*self.0), |one| one.around.as_deref())
+            .map(|one| one.motion.shown().opacity)
+            .product()
+    }
 }
 
 /// A loop as it was painted: its box and what clips it, in device pixels.

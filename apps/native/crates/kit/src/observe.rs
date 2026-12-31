@@ -919,7 +919,7 @@ mod recording {
         pub focused: bool,
         /// The nearest node or named part it was drawn in.
         pub above: Option<Above>,
-        /// What the scene moves it with, once, where it does: [`nodes`] has its box where the window shows it by then.
+        /// What the scene moves it with, once, where it does: [`nodes`] has its box and its opacity as the window shows it by then.
         pub carried: Option<Carrying>,
     }
 
@@ -963,6 +963,9 @@ mod recording {
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
+        /// What the scene moves it with, once, where it does: [`parts`] has its box and its opacity as the window shows it
+        /// by then.
+        pub carried: Option<Carrying>,
     }
 
     /// An element of the kit's CSS engine, as a frame drew it ([`super::dom_element`]).
@@ -1006,6 +1009,10 @@ mod recording {
     /// `bounds` as drawn, where the window shows them now.
     fn shown(bounds: Bounds<Pixels>, carried: Option<&Carrying>) -> Bounds<Pixels> {
         carried.map_or(bounds, |carried| carried.shows(bounds))
+    }
+
+    fn shown_opacity(opacity: f32, carried: Option<&Carrying>) -> f32 {
+        opacity * carried.map_or(1., Carrying::opacity)
     }
 
     /// The elements of the kit's CSS engine the window drew since [`begin_frame`], each after what it stands in.
@@ -1539,6 +1546,7 @@ mod recording {
             .into_iter()
             .map(|node| Node {
                 bounds: shown(node.bounds, node.carried.as_ref()),
+                opacity: shown_opacity(node.opacity, node.carried.as_ref()),
                 ..node
             })
             .collect()
@@ -1553,6 +1561,10 @@ mod recording {
                 .map(|frame| frame.parts.clone())
                 .unwrap_or_default()
         });
+        for part in &mut parts {
+            part.bounds = shown(part.bounds, part.carried.as_ref());
+            part.opacity = shown_opacity(part.opacity, part.carried.as_ref());
+        }
         // What is left of a modal's parts, each another of its name, as the web's copy is.
         let left = window.left_behind().iter();
         let page = Bounds::new(Default::default(), window.viewport_size_unasked());
@@ -1588,6 +1600,7 @@ mod recording {
                 // Read once the frame is drawn: it is cut by the window alone.
                 visible: left.bounds.intersects(&page),
                 layer: 0,
+                carried: None,
             })
         }));
         parts
@@ -1658,6 +1671,7 @@ mod recording {
                 opacity,
                 visible: shows(bounds, window),
                 layer: LAYER.get().0,
+                carried: window.carrying(),
             });
         });
     }
@@ -1940,6 +1954,7 @@ mod recording {
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,
+                        carried: window.carrying(),
                     });
                     Some(Recorded::Part(frame.parts.len() - 1))
                 }),
@@ -1979,6 +1994,7 @@ mod recording {
                                 opacity: 1.,
                                 visible: true,
                                 layer: LAYER.get().0,
+                                carried: window.carrying(),
                             });
                         }
                         frame.nodes.push(Node {
