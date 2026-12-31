@@ -46,6 +46,7 @@ pub fn stopped(n: u32) -> End {
         session_id: session(n),
         state: "completed".to_owned(),
         reason: Some("stopped".to_owned()),
+        stopped_by: Some("person".to_owned()),
     })
 }
 

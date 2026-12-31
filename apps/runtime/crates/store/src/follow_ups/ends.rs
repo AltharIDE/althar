@@ -48,6 +48,9 @@ pub struct SessionEnd {
     /// Why it was stopped, where it was. None in what an older release owed.
     #[serde(default, deserialize_with = "why_stopped")]
     pub reason: Option<String>,
+    /// Who stopped it, where it was `stopped`; none where Althar did for work of its own.
+    #[serde(default, deserialize_with = "who_stopped")]
+    pub stopped_by: Option<String>,
 }
 
 /// How a call for the person closed.
@@ -376,6 +379,7 @@ impl End {
                 "sessionId" => end.session_id.as_str(),
                 "state" => end.state.as_str(),
                 "reason" if end.reason.as_deref(),
+                "stoppedBy" if end.stopped_by.as_deref(),
             },
             Self::AttentionClosed(end) => fields! {
                 "threadId" => end.thread_id.as_str(),
@@ -460,6 +464,14 @@ fn stopper<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Erro
         "agent",
     ];
     one_of(from, known)
+}
+
+/// Who stops a turn or a session.
+fn who_stopped<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    one_of(
+        from,
+        &["person", "task_stop", "stall", "loop", "connection"],
+    )
 }
 
 fn why_stopped<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {

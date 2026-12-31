@@ -70,8 +70,13 @@ impl StalledSessions for Sessions {
         })
     }
 
-    fn stop<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { Sessions::stop_agent(self, thread_id).await.map_err(said) })
+    fn stop<'a>(
+        &'a self,
+        thread_id: &'a str,
+        by: TurnStopper,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        let stopping = Sessions::stop_agent(self, thread_id, Some(by));
+        Box::pin(async move { stopping.await.map_err(said) })
     }
 
     fn start_afresh<'a>(

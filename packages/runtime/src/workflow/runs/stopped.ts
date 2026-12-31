@@ -5,14 +5,17 @@ import type { TurnStopper } from '../../store/instance/live'
 
 /* Whose stop an end was, and how it is said. */
 
+/** Whether who stopped it is the person, or a task's stop, not Althar or the agent. */
+const theirs = (stopper: string | undefined) => stopper === 'person' || stopper === 'task_stop'
+
 /**
  * Whether an end is a stop of its thread's lead: its session's or its turn's, by the person or a task's stop. An older release's
  * session's end didn't say why.
  */
 export const stoppedLead = (event: TurnEnd | SessionEnd) =>
   event._tag === 'SessionEnded'
-    ? event.state === 'completed' && (event.reason === undefined || event.reason === 'stopped')
-    : event.state === 'interrupted' && (event.stoppedBy === 'person' || event.stoppedBy === 'task_stop')
+    ? event.state === 'completed' && (event.reason === undefined || (event.reason === 'stopped' && theirs(event.stoppedBy)))
+    : event.state === 'interrupted' && theirs(event.stoppedBy)
 
 /** Why a review stopped, by who stopped its reviewer's turn, as its card and the task's thread say it. */
 export const STOPPED_REVIEW: Record<TurnStopper | 'unsaid', { readonly title: string; readonly detail: string }> = {

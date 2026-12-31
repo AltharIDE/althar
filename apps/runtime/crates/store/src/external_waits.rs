@@ -165,6 +165,9 @@ pub struct ExternalWait {
     pub failures: i64,
     #[serde(deserialize_with = "Option::deserialize")]
     pub error: Option<String>,
+    /// The first look past its deadline that couldn't tell whether it was met: it is looked at for an hour from there.
+    #[serde(default, deserialize_with = "some_time")]
+    pub unread_since: Option<Timestamp>,
 }
 
 impl ExternalWait {
@@ -182,6 +185,7 @@ impl ExternalWait {
             "lastCheck" => self.last_check.map(|at| at.to_string()),
             "failures" => self.failures,
             "error" => self.error.clone(),
+            "unreadSince" if self.unread_since.map(|at| at.to_string()),
         }
     }
 }
@@ -208,6 +212,10 @@ fn said<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Optio
 fn time<'de, D: Deserializer<'de>>(from: D) -> Result<Timestamp, D::Error> {
     let text = String::deserialize(from)?;
     text.parse().map_err(serde::de::Error::custom)
+}
+
+fn some_time<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Timestamp>, D::Error> {
+    time(from).map(Some)
 }
 
 fn time_or_null<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Timestamp>, D::Error> {
@@ -253,7 +261,7 @@ mod tests {
             r#""connectionId":"c","path":["a","b"]},"seen":"x","met":true},{"target":{"kind":"checks","repository":"api","ref":"main","#,
             r#""until":"checks_passed","connectionId":"c","path":["a","b"]},"seen":null},{"target":{"kind":"time","at":"2026-12-02T09:00:00.000Z"},"#,
             r#""seen":null}],"mode":"all","wordsRead":3,"since":"2026-12-01T09:00:00.000Z","deadline":"2026-12-02T09:00:00.000Z","#,
-            r#""nextCheck":"2026-12-01T09:05:00.000Z","lastCheck":null,"failures":2,"error":"Away."}"#
+            r#""nextCheck":"2026-12-01T09:05:00.000Z","lastCheck":null,"failures":2,"error":"Away.","unreadSince":"2026-12-02T09:00:30.000Z"}"#
         );
         let read = external_wait_of(Some(&format!(r#"{{"externalWait":{kept}}}"#))).unwrap();
         assert_eq!(read.json().text(), kept);

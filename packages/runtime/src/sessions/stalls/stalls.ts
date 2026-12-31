@@ -130,7 +130,7 @@ export const watchStalls = <R>(
               `${place.name} went quiet again after a fresh start. Stopped.`,
               STARTING_AGAIN[place.kind],
             )
-          return yield* Effect.ignore(sessions.stop(action.threadId))
+          return yield* Effect.ignore(sessions.stop(action.threadId, 'stall'))
         }
         // One that loops or ran long is working: only its turn stops, so it keeps what it knows for whatever comes next.
         if (!asked)
@@ -141,7 +141,7 @@ export const watchStalls = <R>(
             'Say what to do instead.',
           )
         const stopped = yield* sessions.interrupt(action.threadId, 'loop').pipe(Effect.timeoutOption(cancelGrace), Effect.option)
-        if (Option.isNone(stopped) || Option.isNone(stopped.value)) yield* Effect.ignore(sessions.stop(action.threadId))
+        if (Option.isNone(stopped) || Option.isNone(stopped.value)) yield* Effect.ignore(sessions.stop(action.threadId, 'loop'))
       })
 
     const act = (action: StallAction) =>

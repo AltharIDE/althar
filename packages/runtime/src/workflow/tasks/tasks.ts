@@ -305,7 +305,10 @@ export class Tasks extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const threads = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId}`
-          yield* Effect.forEach(threads, (thread) => Effect.ignore(sessions.stop(thread.id)), { concurrency: 'unbounded', discard: true })
+          yield* Effect.forEach(threads, (thread) => Effect.ignore(sessions.stop(thread.id, 'task_stop')), {
+            concurrency: 'unbounded',
+            discard: true,
+          })
         })
 
       /**

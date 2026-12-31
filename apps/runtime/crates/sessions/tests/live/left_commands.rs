@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use althar_rt_store::live::LeftShown;
+use althar_rt_store::live::TurnStopper;
 use serde_json::json;
 
 use crate::common::support::home::THREAD;
@@ -76,7 +77,11 @@ async fn a_command_left_running_is_kept_with_where_it_answers_until_it_is_stoppe
     assert_eq!(runtime.left(), []);
     // Gone already, there is nothing more to stop, nor on a thread nobody leads.
     runtime.stops_command(&left).await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     runtime.stops_command(&left).await;
 }
 
@@ -140,7 +145,11 @@ async fn a_silent_server_that_listened_already_when_it_was_reported_is_found_in_
     let server = server_at(left[0].url.as_deref().unwrap());
     assert!(runs(server));
     // Its agent's to stop, and whatever it left goes with its session.
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     assert!(!runs(server));
 }
 

@@ -13,6 +13,7 @@ use althar_rt_place::launches::LaunchesGo;
 use althar_rt_read::Connection;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Lane, ReadError, Reads};
 use futures_util::future::{BoxFuture, join, join_all};
@@ -169,7 +170,7 @@ async fn stop(sessions: &Sessions, thread_id: &str) {
     if sessions.on(thread_id).is_none() {
         return;
     }
-    if let Err(error) = sessions.stop_agent(thread_id).await {
+    if let Err(error) = sessions.stop_agent(thread_id, None).await {
         tracing::debug!(%error, thread = thread_id, "An agent wasn't stopped, as it was gone");
     }
 }
@@ -206,7 +207,7 @@ impl SessionsGo {
         join_all(threads.iter().map(|thread_id| {
             let sessions = &sessions;
             async move {
-                if let Err(error) = sessions.stop(thread_id).await {
+                if let Err(error) = sessions.stop(thread_id, TurnStopper::TaskStop).await {
                     tracing::debug!(%error, thread = thread_id, "No agent was stopped, as none was there");
                 }
             }

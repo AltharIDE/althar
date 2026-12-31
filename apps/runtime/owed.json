@@ -71,7 +71,6 @@
     "RemoveCloudPicture",
     "RemoveWorker",
     "ReportUnreached",
-    "ResumeTask",
     "RevokeApprover",
     "RevokeClientDevice",
     "RevokeConnectionDevice",

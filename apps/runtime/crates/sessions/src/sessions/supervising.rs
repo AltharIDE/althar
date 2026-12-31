@@ -153,7 +153,7 @@ impl Core {
     ) {
         let ends = matches!(
             request,
-            StopRequest::Lost | StopRequest::Completed(StopReason::Stopped)
+            StopRequest::Lost | StopRequest::Completed(StopReason::Stopped(_))
         );
         let said = running.now().said;
         let Some(said) = said.filter(|said| ends && (said.stopping || !cut_short)) else {
@@ -381,6 +381,10 @@ fn end_of(running: &Running, request: &StopRequest) -> End {
         state: request.state().to_owned(),
         reason: match request {
             StopRequest::Completed(reason) => Some(reason.as_str().to_owned()),
+            _ => None,
+        },
+        stopped_by: match request {
+            StopRequest::Completed(StopReason::Stopped(by)) => by.map(|by| by.as_str().to_owned()),
             _ => None,
         },
     })

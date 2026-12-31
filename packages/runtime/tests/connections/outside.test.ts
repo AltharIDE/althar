@@ -332,13 +332,16 @@ describe('a task that ends on its branch', () => {
         copy: { key: 'endsOnBranchHost', with: { host: 'GitHub' } },
       })
       assert.lengthOf(github.changes, 0)
-      assert.instanceOf(yield* Effect.flip(runs.publish(task.taskId)), NotConnected)
+      assert.instanceOf(yield* Effect.flip(runs.publish(task.taskId, 'person')), NotConnected)
 
       yield* connect('github')
       // Two quick clicks are one action: one pull request, one line in the thread, and the second hears it has one.
-      const [first, second] = yield* Effect.all([Effect.exit(runs.publish(task.taskId)), Effect.exit(runs.publish(task.taskId))], {
-        concurrency: 2,
-      })
+      const [first, second] = yield* Effect.all(
+        [Effect.exit(runs.publish(task.taskId, 'person')), Effect.exit(runs.publish(task.taskId, 'person'))],
+        {
+          concurrency: 2,
+        },
+      )
       assert.deepStrictEqual(
         [first, second].map((exit) => (Exit.isSuccess(exit) ? 'done' : (Cause.squash(exit.cause) as NoChangeToOpen).why)).sort(),
         ['done', 'opened'],
@@ -353,7 +356,7 @@ describe('a task that ends on its branch', () => {
       const [card] = yield* until(cards, (all) => all[0]?.change !== null)
       assert.strictEqual(card?.change?.number, 1)
       // Once is enough; and a task whose work isn't done has none to open yet.
-      const again = yield* Effect.flip(runs.publish(task.taskId))
+      const again = yield* Effect.flip(runs.publish(task.taskId, 'person'))
       assert.deepStrictEqual([again instanceof NoChangeToOpen, (again as NoChangeToOpen).why], [true, 'opened'])
       const projects = yield* Projects
       const fresh = yield* projects.createTask({
@@ -361,12 +364,12 @@ describe('a task that ends on its branch', () => {
         projectId,
         title: 'Not started',
       })
-      assert.strictEqual(((yield* Effect.flip(runs.publish(fresh.taskId))) as NoChangeToOpen).why, 'working')
+      assert.strictEqual(((yield* Effect.flip(runs.publish(fresh.taskId, 'person'))) as NoChangeToOpen).why, 'working')
       // A settled task keeps its branch as it is.
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${task.taskId}`
-      assert.strictEqual(((yield* Effect.flip(runs.publish(task.taskId))) as NoChangeToOpen).why, 'settled')
-      assert.instanceOf(yield* Effect.flip(runs.publish('task_none')), NotFound)
+      assert.strictEqual(((yield* Effect.flip(runs.publish(task.taskId, 'person'))) as NoChangeToOpen).why, 'settled')
+      assert.instanceOf(yield* Effect.flip(runs.publish('task_none', 'person')), NotFound)
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }) })))))
   })
 
@@ -382,7 +385,7 @@ describe('a task that ends on its branch', () => {
       // Stopped, as the person stops a task: its run waits to be carried on, and what it committed can go up as a draft meanwhile.
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE runs SET state = 'suspended' WHERE task_id = ${task.taskId}`
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       assert.deepStrictEqual(
         github.changes.map((change) => change.draft),
         [true],
@@ -409,7 +412,7 @@ describe('a task that ends on its branch', () => {
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE runs SET state = 'running' WHERE task_id = ${task.taskId}`
       yield* sql`UPDATE threads SET waits_for_place = '2026-10-29T09:00:00.000Z' WHERE task_id = ${task.taskId}`
-      assert.strictEqual(((yield* Effect.flip(runs.publish(task.taskId))) as NoChangeToOpen).why, 'working')
+      assert.strictEqual(((yield* Effect.flip(runs.publish(task.taskId, 'person'))) as NoChangeToOpen).why, 'working')
       // Nor while anything else of it carries on by itself: its step held for a place, a reset or the connection, an answer kept
       // for a place. Each is undone with the transaction it is asked in, before anything that starts it can see it.
       yield* sql`UPDATE threads SET waits_for_place = NULL WHERE task_id = ${task.taskId}`
@@ -417,7 +420,7 @@ describe('a task that ends on its branch', () => {
         SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
         JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${task.taskId} ORDER BY a.admitted_at DESC LIMIT 1`
       const refusedWhile = (queued: Effect.Effect<unknown, unknown>) =>
-        Effect.flip(sql.withTransaction(Effect.andThen(queued, runs.publish(task.taskId))))
+        Effect.flip(sql.withTransaction(Effect.andThen(queued, runs.publish(task.taskId, 'person'))))
       for (const reason of ['machine_busy', 'usage_limit', 'agent_unavailable']) {
         const held = sql`UPDATE node_attempts SET state = 'held', hold_reason = ${reason} WHERE id = ${step?.id ?? ''}`
         assert.strictEqual(((yield* refusedWhile(held)) as NoChangeToOpen).why, 'working', reason)
@@ -436,7 +439,7 @@ describe('a task that ends on its branch', () => {
       assert.strictEqual(((yield* refusedWhile(kept)) as NoChangeToOpen).why, 'working')
       assert.lengthOf(github.changes, 0)
       // No agent at work on it, nor on its way: what it committed goes up as a draft.
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       assert.deepStrictEqual(
         github.changes.map((change) => change.draft),
         [true],
