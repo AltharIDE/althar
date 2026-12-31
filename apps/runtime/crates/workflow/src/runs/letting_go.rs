@@ -96,10 +96,10 @@ impl Runs {
             .while_lead_rests(&run.task, &StepAnswer::Retry(Picked::default()))
             .await?;
         let (of, attempt) = (run.clone(), attempt.map(str::to_owned));
-        let person = inner.instance.person_id.clone();
+        let system = inner.instance.system_id.clone();
         let ended = inner.write(move |writing| {
             let ends = (NodeAttemptState::Failed, fields! { "again" => true });
-            ends_attempt(writing, (&of, &person), attempt.as_deref(), ends, None)
+            ends_attempt(writing, (&of, &system), attempt.as_deref(), ends, None)
         });
         match ended.await? {
             true => Box::pin(self.conclude(run)).await,

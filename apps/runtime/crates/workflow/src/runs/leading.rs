@@ -561,7 +561,7 @@ impl Inner {
         let about = fields! { "threadId" => &step.run.thread, "placed" => &step.attempt.id };
         let said = self.sends_by(about).await?;
         let on = (kind, step.iteration);
-        self.leads_again(&step.run, &step.attempt, on, (&lead, said))
+        self.leads_again(&step.run, &step.attempt, on, (&lead, said, true))
             .await?;
         self.touched(&step.run).await
     }

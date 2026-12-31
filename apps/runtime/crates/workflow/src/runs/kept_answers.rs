@@ -224,6 +224,7 @@ impl Inner {
         let envelope = self.answered_by(attempt_id, since);
         let carrying = Carrying {
             by,
+            itself: by != Order::Person,
             ..Carrying::of(answer.clone(), envelope, sender)
         };
         let carried = self.carries_on(run, Some(attempt_id), &info, carrying.clone());

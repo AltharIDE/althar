@@ -109,6 +109,8 @@ pub(super) struct Carrying {
     pub said: Option<(String, HandedOn)>,
     /// Whose doing it is, which says where a review stands among what waits for a place.
     pub by: Order,
+    /// Althar's own doing, at no press of the person's: what it ends is ended by Althar.
+    pub itself: bool,
     /// What the record keeps of an agent that ended without its report, with the end of a step it is handed on by.
     pub missed: Option<Json>,
 }
@@ -124,6 +126,7 @@ impl Carrying {
             effort: None,
             said: None,
             by: Order::Underway,
+            itself: false,
             missed: None,
         }
     }
@@ -388,6 +391,7 @@ impl Inner {
         let carrying = Carrying {
             model: Some(lead.model),
             effort: Some(lead.effort),
+            itself: true,
             ..Carrying::of(StepAnswer::Retry(onto), self.sends_by(payload).await?, None)
         };
         self.carries_on(&on.run, Some(&on.attempt.id), asked, carrying)

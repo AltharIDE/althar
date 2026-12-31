@@ -65,7 +65,10 @@ impl Inner {
             }
         };
         let (of, attempt) = (run.clone(), attempt_id.map(str::to_owned));
-        let actor = carrying.envelope.actor_id.clone();
+        let actor = match carrying.itself {
+            true => self.instance.system_id.clone(),
+            false => carrying.envelope.actor_id.clone(),
+        };
         let (system, missed) = (self.instance.system_id.clone(), carrying.missed);
         let ended = self.write(move |writing: &Writing<'_>| {
             let missed = missed.map(|missed| (system.as_str(), missed));
