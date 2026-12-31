@@ -7,6 +7,7 @@ pub mod agents;
 pub mod agents_log;
 pub mod around;
 pub mod connections;
+mod editors;
 pub mod environment;
 pub mod going;
 pub mod ground;
@@ -19,7 +20,8 @@ pub mod parent;
 mod reach;
 pub mod running;
 pub mod runtime;
-pub mod sealing;
+pub mod screenshots;
+mod sealing;
 pub mod sessions;
 #[cfg(feature = "testing")]
 pub mod testing;

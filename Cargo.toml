@@ -94,6 +94,8 @@ zip = { version = "=9.10.1", default-features = false, features = ["deflate-flat
 
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
+# Codex keeps its older conversations compressed with zstd, which the runtime reads as it brings one in.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
 # A pattern the person wrote, matched as JavaScript matches it: one that goes back over itself is given up after so many steps.
 fancy-regex = { version = "=0.22.0", default-features = false, features = ["std", "unicode", "variable-lookbehinds"] }
 # Whether a pattern of the person's reads as JavaScript's, which is how Claude Code reads a hook's matcher.

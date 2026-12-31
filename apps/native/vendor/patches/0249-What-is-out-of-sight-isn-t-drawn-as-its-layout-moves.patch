@@ -1,0 +1,445 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 12:11:47 +0000
+Subject: [PATCH] What is out of sight isn't drawn as its layout moves it
+
+---
+ gpui/src/kept.rs | 261 +++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 242 insertions(+), 19 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 8d52637..b695c7c 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -298,6 +298,8 @@ pub(crate) struct Facts {
+     moved_from: Cell<bool>,
+     /// Whether it is out of sight, and as it was drawn where it was laid out otherwise ([`Window::hides_at`]).
+     hidden: Cell<bool>,
++    /// Whether that would be seen if a scroll brought it into sight.
++    unfit: Cell<bool>,
+     /// Draws it, where it can be drawn with nothing around it drawn.
+     draw: RefCell<Option<Draw>>,
+     /// What of a box that scrolls it is, where it is no part anyone asked for.
+@@ -676,6 +678,8 @@ pub(crate) struct Keeping {
+     /// time once that rests.
+     behind: Vec<Weak<Facts>>,
+     hidden_at: Option<Instant>,
++    /// When one of them was last laid out as large as it wasn't.
++    sized_at: Option<Instant>,
+     /// Whether all of them are being drawn as they are laid out, what is in them too.
+     catches_all: bool,
+     /// How large the window was in the last frame.
+@@ -815,6 +819,7 @@ impl Facts {
+             sticks: Cell::default(),
+             moved_from: Cell::default(),
+             hidden: Cell::default(),
++            unfit: Cell::default(),
+             draw: RefCell::default(),
+             of_a_box: RefCell::default(),
+             last: RefCell::default(),
+@@ -832,6 +837,7 @@ impl Facts {
+         self.stands.set(false);
+         self.sticks.set(false);
+         self.hidden.set(false);
++        self.unfit.set(false);
+         let mut last = self.last.borrow_mut();
+         let (painted, restless) = (mem::take(&mut last.painted), last.restless);
+         let (id, around) = (last.id.take(), last.around.take());
+@@ -1533,6 +1539,9 @@ impl Window {
+             _ if !shown.is_empty() && (drawn_in + by).intersect(&shown) != shown => {
+                 "it scrolled past what was drawn ahead"
+             }
++            _ if self.shows_unfit(facts, by, shown) => {
++                "it scrolled to what isn't drawn as it is laid out yet"
++            }
+             _ if facts.sticks.get() => "it scrolled with what keeps its place",
+             _ if !record.prepaint.start.only_itself_to(&record.prepaint.end) => {
+                 "it scrolled with something open from it"
+@@ -1560,6 +1569,25 @@ impl Window {
+         Err(refused)
+     }
+ 
++    /// Whether something in the part `facts`, `by` from where it is, shows in `shown` that was left as it was drawn out of
++    /// sight, and would be seen to be ([`Self::hides_at`]).
++    fn shows_unfit(&self, facts: &Rc<Facts>, by: Point<Pixels>, shown: Bounds<Pixels>) -> bool {
++        let behind = self.keeping.behind.iter().filter_map(Weak::upgrade);
++        let unfit: SmallVec<[RecordId; 4]> = behind
++            .filter(|part| part.hidden.get() && part.unfit.get())
++            .filter(|part| {
++                (part.last.borrow().place.as_ref())
++                    .is_some_and(|place| (place.bounds + by).dilate(SHADOW).intersects(&shown))
++            })
++            .map(|part| part.record)
++            .collect();
++        let mut within = false;
++        if !unfit.is_empty() {
++            self.each_within(facts, &mut |part| within |= unfit.contains(&part.record));
++        }
++        within
++    }
++
+     /// Prepaints by `prepaint` what is laid out in `bounds` and sticks as `keeps` says, in a box that scrolls. Where that
+     /// slides ([`crate::StatefulInteractiveElement::slides`]), it is put where it comes to be as it does.
+     pub fn prepaint_stuck(
+@@ -1893,19 +1921,22 @@ impl Window {
+     /// as a window or what divides it is sized, a list has each of its rows as wide as it, however few are in sight. It is
+     /// drawn as it is laid out as it comes into sight, or once that rests ([`Self::hides`]).
+     fn hides_at(&self, facts: &Rc<Facts>, place: &Place, cx: &App) -> Option<Travel> {
+-        if self.cut.is_some() || self.keeping.catches_all || self.is_read_whole() {
++        if self.keeping.catches_all || self.is_read_whole() {
+             return None;
+         }
+         let last = facts.last.borrow();
+         let was = last.place.as_ref()?;
+-        // As large, it is moved alone, as what scrolls does, which [`Kept::travels`] is for: but beside what is sized.
++        // What scrolls comes into sight in a moment, and is moved alone, which [`Kept::travels`] is for: but beside what is sized.
+         let beside = || {
+             let now = cx.background_executor().clock_now();
+             self.keeping.drawn_in != self.viewport_size
+-                || (self.keeping.hidden_at)
++                || (self.keeping.sized_at)
+                     .is_some_and(|at| now.saturating_duration_since(at) < RESTS)
+         };
+-        if place.bounds.size == was.bounds.size && (place.offset != was.offset || !beside()) {
++        if facts.travels.get()
++            && place.bounds.size == was.bounds.size
++            && (place.offset != was.offset || !beside())
++        {
+             return None;
+         }
+         let there = Place {
+@@ -1913,12 +1944,33 @@ impl Window {
+             offset: place.offset,
+             content_mask: place.content_mask,
+             rounded_mask: place.rounded_mask,
++            cut: place.cut,
+             ..was.clone()
+         };
+         if there != *place {
+             return None;
+         }
+         let by = place.bounds.origin - was.bounds.origin;
++        // In what is drawn past what shows of it, all that is in reach of a scroll is to have been drawn. One that is as it was
++        // of another size, or as other round corners cut it, isn't to be seen so: what scrolls is drawn as that comes.
++        let mut unfit = false;
++        if place.cut.is_some() || was.cut.is_some() {
++            if facts.travels.get() || place.cut.is_none() || was.cut.is_none() {
++                return None;
++            }
++            let (around, to) = (was.bounds.dilate(SHADOW), place.bounds.dilate(SHADOW));
++            let past = !was.content_mask.bounds.intersects(&around)
++                && !place.content_mask.bounds.intersects(&to);
++            if !past && was.content_mask.bounds.intersect(&around) != around {
++                return None;
++            }
++            unfit = was.bounds.size != place.bounds.size || was.rounded_mask != place.rounded_mask;
++        }
++        // What shows, of what was drawn past that.
++        let (was_in, now_in) = (
++            was.cut.unwrap_or(was.content_mask),
++            place.cut.unwrap_or(place.content_mask),
++        );
+         // What is laid out under a mask of nothing may be painted whole, as what hears no pointer is.
+         let shows = |bounds: Bounds<Pixels>, mask: &ContentMask<Pixels>| {
+             let within = match mask.bounds.is_empty() {
+@@ -1927,9 +1979,9 @@ impl Window {
+             };
+             within.intersects(&bounds.dilate(SHADOW))
+         };
+-        if shows(was.bounds, &was.content_mask)
+-            || shows(was.bounds + by, &place.content_mask)
+-            || shows(place.bounds, &place.content_mask)
++        if shows(was.bounds, &was_in)
++            || shows(was.bounds + by, &now_in)
++            || shows(place.bounds, &now_in)
+         {
+             return None;
+         }
+@@ -1942,9 +1994,10 @@ impl Window {
+             return None;
+         }
+         let scale = self.scale_factor() * place.paint_scale.scale;
++        facts.unfit.set(facts.unfit.get() || unfit);
+         Some(Travel {
+             by,
+-            cut: place.content_mask,
++            cut: now_in,
+             drawn: by.map(|by| ScaledPixels((by.0 * scale).round())),
+             shows: Bounds::default(),
+         })
+@@ -2899,6 +2952,15 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+                 if window.shape_stands(&facts)
+                     && let Some(travel) = window.hides_at(&facts, &place, cx)
+                 {
++                    let was = facts
++                        .last
++                        .borrow()
++                        .place
++                        .as_ref()
++                        .map(|was| was.bounds.size);
++                    if was != Some(place.bounds.size) {
++                        window.keeping.sized_at = Some(cx.background_executor().clock_now());
++                    }
+                     window.prepaint_moved(&facts, place, travel, cx);
+                     window.hides(&facts, cx);
+                     return (None, held);
+@@ -4448,6 +4510,9 @@ mod tests {
+         sticks: bool,
+         /// In a dialog, whose round corners cut each of its own.
+         round: bool,
++        /// How far along what is beside it has moved it, and how much of its room that takes.
++        aside: f32,
++        less: f32,
+         /// Where the pointer was heard to move to.
+         moved: Rc<RefCell<Vec<Point<Pixels>>>>,
+     }
+@@ -4460,8 +4525,8 @@ mod tests {
+             let (drawn, cards, pressed) =
+                 (self.drawn.clone(), self.cards.clone(), self.pressed.clone());
+             let (slides, sticks, motion) = (self.slides, self.sticks, self.motion.clone());
+-            let round = self.round;
+-            let lane = kept("lane", (), move |_, _: &mut App| {
++            let (round, wide) = (self.round, px(200. - self.less));
++            let lane = kept("lane", self.less.to_bits(), move |_, _: &mut App| {
+                 drawn.set(drawn.get() + 1);
+                 let all = (0..CARDS).map(|at| {
+                     let (cards, pressed) = (cards.clone(), pressed.clone());
+@@ -4514,11 +4579,7 @@ mod tests {
+                             ))
+                         })
+                 });
+-                let lane = div()
+-                    .id("scrolls")
+-                    .h(px(300.))
+-                    .w(px(200.))
+-                    .overflow_y_scroll();
++                let lane = div().id("scrolls").h(px(300.)).w(wide).overflow_y_scroll();
+                 let lane = if slides { lane.slides() } else { lane };
+                 lane.flex().flex_col().children(all)
+             });
+@@ -4532,7 +4593,7 @@ mod tests {
+             };
+             let lane = match round {
+                 true => dialog(lane).into_any_element(),
+-                false => lane.into_any_element(),
++                false => div().pl(px(self.aside)).child(lane).into_any_element(),
+             };
+             let moved = self.moved.clone();
+             (div().size_full().bg(rgb(0xeeeeee)))
+@@ -4562,6 +4623,8 @@ mod tests {
+             slides,
+             sticks,
+             round: false,
++            aside: 0.,
++            less: 0.,
+             drawn: Rc::default(),
+             cards: Rc::default(),
+             pressed: Rc::default(),
+@@ -4657,7 +4720,9 @@ mod tests {
+                 let corners = cx.update(|window, _| {
+                     let quads = &window.rendered_frame.scene.quads;
+                     let round = quads.iter().map(|quad| quad.rounding.bounds);
+-                    round.filter(|bounds| !bounds.is_empty()).collect::<Vec<_>>()
++                    round
++                        .filter(|bounds| !bounds.is_empty())
++                        .collect::<Vec<_>>()
+                 });
+                 let dialog = Bounds::new(Point::default(), size(px(200.), px(300.))).scale(scale);
+                 assert!(!corners.is_empty(), "step {step} at {scale}");
+@@ -4672,6 +4737,80 @@ mod tests {
+         }
+     }
+ 
++    /// Moved by its layout as another lane folds, a lane drawn ahead of its scroll draws the cards that show alone; and one
++    /// that a scroll then brings into sight is as it would be drawn there.
++    #[gpui::test]
++    fn what_a_box_holds_out_of_sight_is_not_drawn_as_the_box_is_moved(cx: &mut TestAppContext) {
++        for round in [false, true] {
++            let (view, cx) = lane(true, false, 2., cx);
++            if round {
++                view.update(cx, |lane, cx| {
++                    lane.round = true;
++                    cx.notify();
++                });
++                cx.run_until_parked();
++                cx.executor().advance_clock(READY);
++                cx.run_until_parked();
++            }
++            for aside in [10., 25., 40.] {
++                view.update(cx, |lane, cx| {
++                    lane.cards.borrow_mut().clear();
++                    lane.aside = aside;
++                    cx.notify();
++                });
++                cx.run_until_parked();
++                let cards = view.read_with(cx, |lane, _| lane.cards.take()).len();
++                assert!(cards < 10, "{cards} cards, moved by {aside}");
++            }
++            for step in 0..6 {
++                let (_, cards) = wheel(&view, -130., cx);
++                assert!(cards <= 2, "step {step}: {cards}");
++                let stale = cx.update(|window, cx| window.stale_in_frame(cx));
++                assert_eq!(stale, None, "step {step}");
++                view.read_with(cx, |lane, _| lane.cards.borrow_mut().clear());
++            }
++            cx.executor().advance_clock(Duration::from_secs(2));
++            cx.run_until_parked();
++            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        }
++    }
++
++    /// The same as it is made less wide too: a card that wasn't drawn as wide as it is by then is, before a scroll shows it.
++    #[gpui::test]
++    fn what_a_box_holds_out_of_sight_is_not_drawn_as_the_box_is_sized(cx: &mut TestAppContext) {
++        let (view, cx) = lane(true, false, 2., cx);
++        for less in [10., 25., 40.] {
++            view.update(cx, |lane, cx| {
++                lane.cards.borrow_mut().clear();
++                lane.less = less;
++                cx.notify();
++            });
++            cx.run_until_parked();
++            let cards = view.read_with(cx, |lane, _| lane.cards.take()).len();
++            assert!(cards < 10, "{cards} cards, {less} less wide");
++        }
++        for step in 0..8 {
++            wheel(&view, -130., cx);
++            // Each that shows is as wide as the lane has it.
++            let wide = cx.update(|window, _| {
++                let quads = window.rendered_frame.scene.quads.iter();
++                let shown = quads.filter(|quad| {
++                    !quad.bounds.intersect(&quad.content_mask.bounds).is_empty()
++                        && quad.bounds.size.height.0 < 200.
++                });
++                let wide = shown.map(|quad| quad.bounds.size.width.0);
++                wide.filter(|wide| *wide > 100.).collect::<Vec<_>>()
++            });
++            assert!(
++                wide.len() > 3 && wide.iter().all(|wide| *wide == 254.),
++                "step {step}: {wide:?}"
++            );
++        }
++        cx.executor().advance_clock(Duration::from_secs(3));
++        cx.run_until_parked();
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
+     /// The pointer moves as the wheel turns, as a hand's does: the lane isn't drawn for it, what it is over is lit, and what
+     /// hears it is told once the scroll rests, or before a press is.
+     #[gpui::test]
+@@ -5486,8 +5625,57 @@ lines"
+     }
+ 
+     /// A list as wide as its window, of rows whose words wrap, scrolled by what holds it.
++    /// What a motion of its own draws elsewhere than it is laid out.
++    struct Shifted(Pixels, AnyElement);
++    impl Element for Shifted {
++        type RequestLayoutState = ();
++        type PrepaintState = ();
++        fn id(&self) -> Option<ElementId> {
++            None
++        }
++        fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++            None
++        }
++        fn request_layout(
++            &mut self,
++            _: Option<&GlobalElementId>,
++            _: Option<&InspectorElementId>,
++            window: &mut Window,
++            cx: &mut App,
++        ) -> (LayoutId, ()) {
++            (self.1.request_layout(window, cx), ())
++        }
++        fn prepaint(
++            &mut self,
++            _: Option<&GlobalElementId>,
++            _: Option<&InspectorElementId>,
++            _: Bounds<Pixels>,
++            _: &mut (),
++            window: &mut Window,
++            cx: &mut App,
++        ) {
++            window.with_element_offset(point(self.0, px(0.)), |window| {
++                self.1.prepaint(window, cx);
++            });
++        }
++        fn paint(
++            &mut self,
++            _: Option<&GlobalElementId>,
++            _: Option<&InspectorElementId>,
++            _: Bounds<Pixels>,
++            _: &mut (),
++            _: &mut (),
++            window: &mut Window,
++            cx: &mut App,
++        ) {
++            self.1.paint(window, cx);
++        }
++    }
++
+     struct Wraps {
+         scrolled: Pixels,
++        /// How far along what is beside it has moved it.
++        aside: Pixels,
+         drawn: Rc<RefCell<Vec<usize>>>,
+     }
+ 
+@@ -5510,13 +5698,47 @@ lines"
+                 div()
+                     .absolute()
+                     .top(-self.scrolled)
+-                    .left_0()
++                    .left(self.aside)
+                     .w_full()
+-                    .children(rows),
++                    .child(Shifted(self.aside, div().children(rows).into_any_element())),
+             )
+         }
+     }
+ 
++    /// A list that what is beside it moves, a lane as another folds: each frame of that draws the rows that show alone.
++    #[gpui::test]
++    fn a_row_out_of_sight_is_not_drawn_as_its_list_is_moved(cx: &mut TestAppContext) {
++        let drawn = Rc::<RefCell<Vec<_>>>::default();
++        let into = drawn.clone();
++        let (rows, cx) = cx.add_window_view(|_, _| Wraps {
++            scrolled: px(0.),
++            aside: px(0.),
++            drawn: into,
++        });
++        cx.simulate_resize(size(px(500.), px(300.)));
++        cx.run_until_parked();
++        cx.executor().advance_clock(Duration::from_secs(1));
++        cx.run_until_parked();
++        for aside in [3.3, 11.7, 20.] {
++            drawn.borrow_mut().clear();
++            rows.update(cx, |rows, cx| {
++                rows.aside = px(aside);
++                cx.notify();
++            });
++            cx.run_until_parked();
++            let now = drawn.borrow().clone();
++            assert!(
++                now.contains(&0) && now.len() < 10,
++                "moved by {aside}: {now:?}"
++            );
++        }
++        for _ in 0..30 {
++            cx.executor().advance_clock(RESTS);
++            cx.run_until_parked();
++        }
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
+     #[gpui::test]
+     fn a_row_out_of_sight_is_drawn_as_wide_as_its_list_once_that_rests_or_it_shows(
+         cx: &mut TestAppContext,
+@@ -5525,6 +5747,7 @@ lines"
+         let into = drawn.clone();
+         let (rows, cx) = cx.add_window_view(|_, _| Wraps {
+             scrolled: px(0.),
++            aside: px(0.),
+             drawn: into,
+         });
+         cx.simulate_resize(size(px(500.), px(300.)));

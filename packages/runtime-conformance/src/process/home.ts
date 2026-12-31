@@ -44,7 +44,7 @@ export interface Home {
   readonly remove: () => void
 }
 
-/** What the person does on the disk between a runtime's steps: a file written, its folders with it; a path removed, whatever is there, or moved; git run at one. */
+/** What the person does on the disk between a runtime's steps: a file written, its folders with it, `<run>` as in a folder's files; a path removed, whatever is there, or moved; git run at one. */
 export type ByHand =
   | { readonly write: string; readonly text: string }
   | { readonly erase: string }
@@ -54,8 +54,13 @@ export type ByHand =
 
 /** A folder made for a scenario, a repository or not. */
 export interface Folder {
-  /** What is in it, each file by its path there; one that ends in `/` is a folder, and one of a script (`#!`) can be run. */
+  /**
+   * What is in it, each file by its path there; one that ends in `/` is a folder, and one of a script (`#!`) can be run. In
+   * both, `<run>` is the run's own folder, and `<run->` that folder as Claude Code names a session's after it.
+   */
   readonly files?: Readonly<Record<string, string>>
+  /** Databases in it, as another tool keeps one, each by its path there and the SQL that makes it, `<run>` as in its files. */
+  readonly databases?: Readonly<Record<string, ReadonlyArray<string>>>
   /** Links in it, each to a path beside it or in it. */
   readonly links?: Readonly<Record<string, string>>
   /** A repository on main: with no commit yet, or with what is in it as its first. */
@@ -81,6 +86,9 @@ const written = (path: string, files: Readonly<Record<string, string>> = {}) => 
     }
   }
 }
+
+/** The run's folder as Claude Code names the folder of a session's file after where it ran. */
+export const dashed = (root: string) => root.replaceAll(/[^A-Za-z0-9]/g, '-')
 
 /** Opens every folder in `folder` to its owner: the runtime keeps a skill's read-only, and what is in one can't be removed. */
 const writable = (folder: string) => {
@@ -183,6 +191,7 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     // Where a push to the fake code host goes: a scenario that pushes makes a repository of this name.
     ALTHAR_FAKE_REMOTE: join(inside('folders'), 'kestrel'),
   }
+  const here = (text: string) => text.replaceAll('<run->', dashed(root)).replaceAll('<run>', root)
   let repositories = 0
   return {
     root,
@@ -202,7 +211,13 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
       const path = join(inside(name.startsWith('~') ? 'home' : 'folders'), name.replace(/^~/, ''))
       mkdirSync(path, { recursive: true })
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: path, env })
-      written(path, made.files)
+      written(path, Object.fromEntries(Object.entries(made.files ?? {}).map(([file, text]) => [here(file), here(text)])))
+      for (const [file, statements] of Object.entries(made.databases ?? {})) {
+        mkdirSync(dirname(join(path, file)), { recursive: true })
+        const db = new DatabaseSync(join(path, file))
+        for (const statement of statements) db.exec(here(statement))
+        db.close()
+      }
       for (const [link, to] of Object.entries(made.links ?? {})) symlinkSync(to, join(path, link))
       if (made.git !== undefined) git('init', '-q')
       if (made.git === 'committed') {
@@ -218,7 +233,7 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     },
     onHost: (acts) => appendFileSync(inside('host-acts'), acts.map((act) => `${JSON.stringify(act)}\n`).join('')),
     byHand: (done) => {
-      if ('write' in done) written(dirname(done.write), { [basename(done.write)]: done.text })
+      if ('write' in done) written(dirname(here(done.write)), { [basename(done.write)]: here(done.text) })
       else if ('erase' in done) rmSync(done.erase, { recursive: true })
       else if ('move' in done) renameSync(done.move, done.to)
       else {
