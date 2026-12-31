@@ -13,6 +13,7 @@ use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Ledger};
 use althar_rt_place::agents::Agents;
 use althar_rt_place::code_hosts::credit_branch::Memory;
+use althar_rt_place::code_hosts::recorded_remotes::RecordedRemotes;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
@@ -134,6 +135,8 @@ pub(super) struct Listening {
     /// What waits for a lead to be done after its turn, and what was said of it.
     pub ends: Ends,
     pub pace: PaceKept,
+    /// The remotes kept for the repositories, read again from their clones.
+    pub remotes: Arc<RecordedRemotes>,
     /// What looks for conflicts remember.
     pub looks: Looks,
 }

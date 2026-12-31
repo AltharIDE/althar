@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use althar_record::Writing;
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::launches::wire_of;
 use althar_rt_place::worktrees::file_bytes::PieceAsked;
 use althar_rt_read::cards::Cards;
@@ -92,6 +93,9 @@ pub async fn get_thread(
     let opened = thread(&services.queries, lane, &beside, thread_id.clone(), asking).await;
     let mut opened = opened.map_err(act_failed("GetThread"))?;
     let snapshot = &mut opened.snapshot;
+    // Its host is found by its repositories' remotes: one added since is on the next read.
+    let its = RemotesOf::Task(snapshot.task.id.clone());
+    services.changes.look_at_remotes(its);
     let runs = services.launches.of_project(&snapshot.project.id);
     let its = runs
         .iter()

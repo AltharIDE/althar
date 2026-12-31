@@ -64,6 +64,7 @@ fn options(root: &Path) -> RuntimeOptions {
     RuntimeOptions {
         node: None,
         bundle: Some(root.join("runtime.js")),
+        program: None,
         profile: root.join("profile"),
         worktrees: root.join("worktrees"),
         chosen_worktrees: None,
@@ -71,6 +72,7 @@ fn options(root: &Path) -> RuntimeOptions {
         compile_cache: root.join("compile-cache"),
         app_version: "0.12.0".into(),
         locale: "en".into(),
+        language: None,
         accounts: false,
         env: Vec::new(),
     }

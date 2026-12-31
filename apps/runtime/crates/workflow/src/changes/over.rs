@@ -3,7 +3,7 @@
 //! is on its way.
 
 use althar_git::Git;
-use althar_rt_place::code_hosts::recorded_remotes::refresh_remotes;
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_read::standing::built_nothing;
 use althar_rt_read::standing::line::minding::OpeningNext;
 use althar_rt_read::thread::{end_of, host_of};
@@ -31,8 +31,8 @@ impl Listening {
         afresh: bool,
     ) -> Result<Option<String>, ReadError> {
         if afresh {
-            let device_id = &self.instance.device_id;
-            refresh_remotes(&self.git, &self.ledger, device_id, task_id).await;
+            let of = RemotesOf::Task(task_id.to_owned());
+            self.remotes.refresh(of, None).await;
         }
         let of = (project_id.to_owned(), task_id.to_owned());
         let ending = self

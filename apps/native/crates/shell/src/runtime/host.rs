@@ -22,7 +22,9 @@ use super::fetching::Fetching;
 use super::frames::{
     decode, encode, kind_in, read_channel, read_frame, write_channel, write_frame,
 };
-use super::launch::{self, Pipe, Process, find_bundle, find_node, launching, leaves_no_core};
+use super::launch::{
+    self, Pipe, Process, find_bundle, find_node, find_program, launching, leaves_no_core,
+};
 use super::log::RuntimeLog;
 use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
@@ -706,10 +708,15 @@ fn start(
     #[cfg(not(target_os = "linux"))]
     let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let system = proxy::system(&|name| std::env::var(name).ok());
-    let (ours, mut process) = launch::start(
+    let program = find_program(options.program.as_deref());
+    let (ours, mut process) = launch::start(launching(
+        options,
         &node,
-        launching(options, &node, &bundle, &inherited, system),
-    )?;
+        &bundle,
+        program.as_deref(),
+        &inherited,
+        system,
+    ))?;
     keeps_process(shared, number, &options.profile, process.pid());
     let (stdout, stderr) = process.outputs();
     for (output, tag, name) in [

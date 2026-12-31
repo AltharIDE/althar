@@ -192,6 +192,7 @@ fn options(root: &Path, bin: &Path) -> RuntimeOptions {
     RuntimeOptions {
         node: None,
         bundle: None,
+        program: None,
         profile: root.join("profile"),
         worktrees: root.join("worktrees"),
         chosen_worktrees: None,
@@ -199,6 +200,7 @@ fn options(root: &Path, bin: &Path) -> RuntimeOptions {
         compile_cache: root.join("compile-cache"),
         app_version: "0.12.0".into(),
         locale: "en".into(),
+        language: None,
         accounts: false,
         // The tests' scripted agents and fake code hosts, and secrets kept in memory: nothing of this computer's is read.
         // git as it records what the runtime's grandchildren have.

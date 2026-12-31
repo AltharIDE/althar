@@ -130,6 +130,11 @@ impl Listening {
         let Some(link) = acted_on(links, url) else {
             return Err(ActError::not_found("pull request", task_id).into());
         };
+        self.reach(link).await
+    }
+
+    /// One of a task's pull requests, with its host.
+    pub(super) async fn reach(&self, link: Link) -> Result<Reached, Failed> {
         let not_connected = || {
             let service = product_info(&link.product).map(|info| info.name.to_owned());
             Failed::from(ErrorCode::NotConnected { service })
