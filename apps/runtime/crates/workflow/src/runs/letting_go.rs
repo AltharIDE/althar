@@ -16,6 +16,7 @@ use super::answering::Answering;
 use super::carrying::StepAnswer;
 use super::quiet::{Back, Why, back_where_it_was, round_of};
 use super::record::Run;
+use super::reviewing::NO_REPORT;
 use super::service::{Inner, Runs};
 use super::steps::is_open;
 use super::stuck_info::StepKind;
@@ -38,12 +39,13 @@ pub(super) fn round_start(
 }
 
 /// Ends an attempt as `actor` said; false where it ended meanwhile, or was cut short with its run. A call of no attempt has
-/// none to end.
+/// none to end. A hand-over that ends it records first what its agent `missed`, by Althar, so only one that went through does.
 pub(super) fn ends_attempt(
     writing: &Writing<'_>,
     (run, actor): (&Run, &str),
     attempt: Option<&str>,
     (to, output): (NodeAttemptState, Json),
+    missed: Option<(&str, Json)>,
 ) -> Result<bool, ActError> {
     let Some(attempt) = attempt else {
         return Ok(true);
@@ -75,6 +77,9 @@ pub(super) fn ends_attempt(
         NodeAttemptState::Failed => "node_attempt.failed",
         _ => "node_attempt.cancelled",
     };
+    if let Some((system, missed)) = missed {
+        run.record(writing, system, of, (NO_REPORT, missed))?;
+    }
     run.record(writing, actor, of, (kind, output))?;
     Ok(true)
 }
@@ -104,7 +109,7 @@ impl Runs {
                 true => (NodeAttemptState::Cancelled, fields! { "skipped" => true }),
                 false => (NodeAttemptState::Failed, fields! { "again" => true }),
             };
-            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends)? {
+            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends, None)? {
                 return Ok(false);
             }
             if goes_on {
@@ -183,7 +188,7 @@ impl Inner {
         let (system, actor) = (self.instance.system_id.clone(), actor.to_owned());
         let given_up = self.write(move |writing| {
             let ends = (NodeAttemptState::Cancelled, fields! { "abandoned" => true });
-            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends)? {
+            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends, None)? {
                 return Ok(None);
             }
             let settled = match round {

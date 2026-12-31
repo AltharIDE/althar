@@ -11,7 +11,7 @@ const resumes = (given: With = {}): Step => ({ call: 'ResumeTask', with: { taskI
 const answers = (answer: With): Step =>
   ({ call: 'AnswerStuck', with: { attentionId: '$shown.attention.0.id', answer }, during: true }) as Step
 
-const turned = (off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId: 'codex', off }, during: true })
+const turned = (agentId: 'claude-code' | 'codex', off: boolean): Step => ({ call: 'SetAgentOff', with: { agentId, off }, during: true })
 /** As `under`, nothing handed to another agent or account by itself. */
 const waited: ReadonlyArray<Step> = [
   ...under.slice(0, 2),
@@ -100,7 +100,7 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
     steps: [...under, ...goesOn(20), ...looked, answers({ kind: 'tell', note: 'Report it.' }), ...goesOn(6), ...looked],
   },
   {
-    name: 'a reviewer that is off as its review begins, and handed to another',
+    name: 'a reviewer that is off as its review begins: another agent takes it over',
     seed: 'opened',
     folders: MADE,
     turns: {
@@ -111,10 +111,28 @@ export const reviewsCut: ReadonlyArray<Scenario> = [
       ...under,
       ...goesOn(2),
       ...looked,
-      turned(true),
+      turned('codex', true),
       answers({ kind: 'tell', note: 'Whole cents.' }),
       ...goesOn(6),
       ...looked,
+    ],
+  },
+  {
+    name: 'a review whose agent can’t start: the person’s to answer, and read as they hand it to another',
+    seed: 'opened',
+    folders: MADE,
+    turns: { lead: [works], reviewer: [passes('It holds.')] },
+    steps: [
+      ...under.slice(0, -1),
+      {
+        beside: [
+          { refuses: 'INSERT', of: 'provider_sessions', when: `(SELECT node_key FROM threads WHERE id = NEW.thread_id) = 'review'` },
+        ],
+      },
+      ...under.slice(-1),
+      ...goesOn(6),
+      ...looked,
+      { beside: [{ takes: 'provider_sessions' }] },
       answers({ kind: 'retry', agentId: 'claude-code' }),
       ...goesOn(6),
       ...looked,

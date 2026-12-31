@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use althar_domain::{AggregateType, NodeAttemptState};
+use althar_domain::NodeAttemptState;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, fields};
@@ -66,20 +66,11 @@ impl Inner {
         };
         let (of, attempt) = (run.clone(), attempt_id.map(str::to_owned));
         let actor = carrying.envelope.actor_id.clone();
-        let (system, missed) = (self.instance.system_id.clone(), carrying.missed.clone());
+        let (system, missed) = (self.instance.system_id.clone(), carrying.missed);
         let ended = self.write(move |writing: &Writing<'_>| {
-            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends)? {
+            let missed = missed.map(|missed| (system.as_str(), missed));
+            if !ends_attempt(writing, (&of, &actor), attempt.as_deref(), ends, missed)? {
                 return Ok(false);
-            }
-            // Only a hand-over that ended the attempt records what its agent missed.
-            if let Some((missed, attempt)) = missed.zip(attempt) {
-                let revision = "SELECT revision FROM node_attempts WHERE id = ?1";
-                let revision = writing.read(|connection| {
-                    let found = connection.query_row(revision, [&attempt], |row| row.get(0));
-                    found.map_err(|error| ActError::from(ReadError::from(error)))
-                })?;
-                let of_it = (AggregateType::NodeAttempt, attempt.as_str(), revision);
-                of.record(writing, &system, of_it, (NO_REPORT, missed))?;
             }
             if gives_up {
                 let said = content!(Notice;
