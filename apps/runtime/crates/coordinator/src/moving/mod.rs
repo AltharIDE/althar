@@ -5,6 +5,8 @@
 
 mod accepting;
 mod answering;
+mod parts;
+mod plainly;
 mod shaping;
 mod steering;
 mod words;
@@ -37,6 +39,8 @@ use futures_util::future::BoxFuture;
 use crate::picks::Picks;
 
 pub use accepting::{Here, OpenChange};
+pub(crate) use parts::{Part, Reads};
+pub(crate) use shaping::Shaping;
 pub use words::{cant_merge, push_refused, quoted};
 
 /// What it is done through. Cloning it shares it.
@@ -305,7 +309,7 @@ impl Moves {
     }
 
     /// A command of whoever makes the move, a new one each time.
-    fn said(
+    pub(crate) fn said(
         &self,
         kind: &'static str,
         payload: Json,

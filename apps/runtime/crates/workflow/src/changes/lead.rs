@@ -101,28 +101,6 @@ pub trait Lead: Send + Sync {
     }
 }
 
-/// A runtime that runs no agents has no lead to tell.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NobodyLeads;
-
-impl Lead for NobodyLeads {
-    fn hears(&self) -> bool {
-        false
-    }
-
-    fn running(&self, _: &str) -> bool {
-        false
-    }
-
-    fn tell(&self, _: Told) -> BoxFuture<'_, Result<String, Failed>> {
-        Box::pin(async { Err(ActError::owed("telling a task’s lead").into()) })
-    }
-
-    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
-        Box::pin(async { Ok(false) })
-    }
-}
-
 /// A message that told a task's lead the checks on a pull request failed, and where it is.
 pub(super) struct Sent {
     pub id: String,

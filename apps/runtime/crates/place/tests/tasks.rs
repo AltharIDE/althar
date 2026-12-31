@@ -142,7 +142,7 @@ impl Yard {
         task: &CreatedTask,
         name: &str,
         with: impl FnOnce(&mut NewChange),
-    ) -> Result<StartedChange, ErrorCode> {
+    ) -> Result<StartedChange, Box<ErrorCode>> {
         let mut change = NewChange {
             task_id: task.task_id.clone(),
             name: name.to_owned(),
@@ -153,7 +153,7 @@ impl Yard {
         let started = self.tasks.start_change(change).await;
         self.home.background.settled().await;
         started.map_err(|error| match error {
-            ActError::Refused(code) => *code,
+            ActError::Refused(code) => code,
             other => panic!("{other:?}"),
         })
     }
@@ -230,7 +230,7 @@ async fn another_change_stacks_on_one_waits_for_one_or_goes_toward_a_branch_of_i
     let on = yard.starts(&task, " Docs ", |change| change.on = some("ALTHAR/pay"));
     // Only its name is found however it is written.
     let below = on.await.unwrap_err();
-    let ErrorCode::ChangeRefused { why, name, .. } = below else {
+    let ErrorCode::ChangeRefused { why, name, .. } = *below else {
         panic!("{below:?}");
     };
     assert_eq!(why, ChangeRefusedWhy::NothingBelow);
@@ -270,7 +270,7 @@ async fn another_change_is_refused_before_anything_is_made() {
     let task = yard.make(1, |_| {}).await.unwrap();
     yard.starts(&task, "Docs", |_| {}).await.unwrap();
     let before = yard.branches();
-    let why = async |name: &str, with: fn(&mut NewChange)| match yard
+    let why = async |name: &str, with: fn(&mut NewChange)| match *yard
         .starts(&task, name, with)
         .await
         .unwrap_err()
@@ -297,7 +297,7 @@ async fn another_change_is_refused_before_anything_is_made() {
     let nowhere = |change: &mut NewChange| change.toward = Some("nowhere".into());
     let refused = yard.starts(&task, "Sizes", nowhere).await.unwrap_err();
     assert!(
-        matches!(refused, ErrorCode::BranchNotFound { .. }),
+        matches!(*refused, ErrorCode::BranchNotFound { .. }),
         "{refused:?}"
     );
     assert_eq!(yard.branches(), before);
