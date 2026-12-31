@@ -242,6 +242,13 @@
       "at": "agents › answered.coordinator.*.answer",
       "scenario": "a coordinator that pauses every automation at once, and lets them go on only as the person says",
       "reason": "What lets agents do more waits for the person's yes on a card, whatever they said in the turn: the TypeScript's words are that no message of theirs asked for it."
+    },
+    {
+      "at": "*.detail",
+      "scenario": "a task done by its lead and passed by its reviewer",
+      "one": "\"NotConnected:.\"",
+      "other": "\"Althar isn't connected to GitHub. Connect it, then try again.\"",
+      "reason": "Why a pull request couldn't open where its host isn't connected is said on its card in words: the TypeScript's error has none there, and its name reaches the person."
     }
   ]
 }
