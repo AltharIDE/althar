@@ -638,11 +638,9 @@ export class Permissions extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const requestId = yield* newId(Ids.permissionRequest)
           const { sessionId } = requestContext
-          const madeAgain = contradicted.madeAgain(sessionId, request)
-          if (madeAgain && request.changed !== true) {
-            contradicted.settle(sessionId, request)
-            yield* countContradicted('clean')
-          }
+          // Read as it arrives: one refused while this is decided is no refusal it was made again after.
+          const earlier = contradicted.earlier(sessionId, request)
+          if (request.changed !== true && contradicted.claim(sessionId, earlier)) yield* countContradicted('clean')
           /** Counts a refusal of a call that contradicts itself, once for each call. */
           const refusedAgain = Effect.suspend(() =>
             request.changed === true && contradicted.refuse(sessionId, request) ? countContradicted('refused') : Effect.void,
@@ -742,8 +740,9 @@ export class Permissions extends Context.Service<
               policyId = result.policyId
               verdict = result.verdict
             } else verdict = ruled.verdict
-            // One that contradicts itself is refused once and made again, before the person is asked about it.
-            if (verdict.verdict === 'ask' && request.changed === true && !madeAgain)
+            // One that contradicts itself is refused once and made again, before the person is asked about it: only one that takes
+            // a refusal gets a card, and each refusal is taken once.
+            if (verdict.verdict === 'ask' && request.changed === true && !contradicted.claim(sessionId, earlier))
               verdict = { verdict: 'deny', reason: MAKE_AGAIN, again: true }
             // What the rules refuse outright, such as an agent changing things on the code host, is answered at once with what to do
             // instead; what they let through, by the allow rules where they did, goes through.
@@ -769,10 +768,7 @@ export class Permissions extends Context.Service<
               if (decision.decision === 'reject') yield* refusedAgain
               return decision
             }
-            if (request.changed === true) {
-              contradicted.settle(sessionId, request)
-              yield* countContradicted('card')
-            }
+            if (request.changed === true) yield* countContradicted('card')
             // The rest waits for the person, with what an "always" would keep, where it would hold.
             const always = alwaysOf(request, ruleContext)
 

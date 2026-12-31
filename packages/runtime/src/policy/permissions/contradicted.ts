@@ -101,26 +101,30 @@ interface Refused {
 export const contradictions = () => {
   const sessions = new Map<string, ReadonlyArray<Refused>>()
   const of = (sessionId: string) => sessions.get(sessionId) ?? []
-  const earlierOf = (sessionId: string, request: PermissionRequest) => {
-    const act = actOf(request)
-    return of(sessionId).find((one) => one.call !== request.toolCallId && within(act, one.act))
-  }
   return {
-    /** Whether a call is one made again as a new call, after one that did the same to the same thing was refused. */
-    madeAgain: (sessionId: string, request: PermissionRequest): boolean => earlierOf(sessionId, request) !== undefined,
+    /** The refused calls a call may be made again of, as they are now: each did the same to the same thing. None, and it is a call of its own. */
+    earlier: (sessionId: string, request: PermissionRequest): ReadonlyArray<Refused> => {
+      const act = actOf(request)
+      return of(sessionId).filter((one) => one.call !== request.toolCallId && within(act, one.act))
+    },
+    /**
+     * Ends the wait for one of those to be made again, and says whether one still waited: read and taken at once, so of two
+     * calls made again of one refusal, deciding side by side, only the first has it.
+     */
+    claim: (sessionId: string, earlier: ReadonlyArray<Refused>): boolean => {
+      const one = of(sessionId).find((waits) => earlier.includes(waits))
+      if (one === undefined) return false
+      sessions.set(
+        sessionId,
+        of(sessionId).filter((other) => other !== one),
+      )
+      return true
+    },
     /** Keeps that a call was refused: whether it is the first time for that very call. */
     refuse: (sessionId: string, request: PermissionRequest): boolean => {
       if (of(sessionId).some(({ call }) => call === request.toolCallId)) return false
       sessions.set(sessionId, [...of(sessionId), { call: request.toolCallId, act: actOf(request) }].slice(-KEPT))
       return true
-    },
-    /** Ends the wait for a call to be made again: it was, and went through or to the person. */
-    settle: (sessionId: string, request: PermissionRequest): void => {
-      const earlier = earlierOf(sessionId, request)
-      sessions.set(
-        sessionId,
-        of(sessionId).filter((one) => one !== earlier),
-      )
     },
     end: (sessionId: string): void => void sessions.delete(sessionId),
   }

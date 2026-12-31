@@ -280,6 +280,37 @@ describe('a call whose messages contradict each other', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('is shown to the person once for each refusal, though it is made again twice at once', () =>
+    Effect.gen(function* () {
+      const { ask, open, permissions, sessionId } = yield* setup
+      const said = [list, merge, {}]
+      const both = (cards: number) =>
+        Effect.gen(function* () {
+          const asked = yield* Effect.forEach([1, 2], () => Effect.forkChild(ask('lead', said)))
+          const [refused] = yield* until(
+            Effect.sync(() => asked.flatMap((one) => one.pollUnsafe() ?? [])),
+            (ended) => ended.length === 1,
+          )
+          assert.include(reasonOf(yield* refused!), again)
+          yield* until(open, (rows) => rows.length === cards)
+        })
+      // Two at once before any refusal: neither was made again after one, however the other went.
+      const first = yield* Effect.all([ask('lead', said), ask('lead', said)], { concurrency: 'unbounded' })
+      for (const one of first) assert.include(reasonOf(one), again)
+      // One retry for each of those refusals.
+      for (const cards of [1, 2]) {
+        yield* Effect.forkChild(ask('lead', said))
+        yield* until(open, (rows) => rows.length === cards)
+      }
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 2, clean: 0, card: 2 })
+      // Two at once after one refusal: one has its card, and the other is refused, to be made again itself.
+      assert.include(reasonOf(yield* ask('lead', said)), again)
+      yield* both(3)
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 4, clean: 0, card: 3 })
+      yield* permissions.withdrawAll(sessionId)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('is refused by the project’s rules before anything else, with no word of making it again', () =>
     Effect.gen(function* () {
       const { ask, sql } = yield* setup
