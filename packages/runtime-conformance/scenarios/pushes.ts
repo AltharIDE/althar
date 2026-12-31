@@ -173,7 +173,7 @@ const changeRow = (id: string, name: string): Put => ({
   },
 })
 /** The harness's GitHub has the task's branch on main, and Althar has seen it merge. */
-const merged = (number: number): Scenario['steps'] => [
+export const merged = (number: number): Scenario['steps'] => [
   { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:main'], at: worktree }] },
   { host: [{ act: 'merge', number }] },
   { call: 'RefreshTask', with: task },
