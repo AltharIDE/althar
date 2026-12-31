@@ -7,6 +7,7 @@ pub mod needs;
 pub mod opening;
 pub mod snapshots;
 pub mod tells;
+pub mod waiting;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;

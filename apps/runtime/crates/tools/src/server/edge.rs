@@ -16,7 +16,7 @@ use hyper::{Method, Request, Response, StatusCode, Version};
 
 use super::rpc::{INVALID_REQUEST, Message, PARSE, SERVER, refused};
 use super::stream::Answered;
-use super::{Host, Shared, calls};
+use super::{Host, Shared, calls, mounts};
 
 /// The versions of the protocol spoken, the newest first.
 pub(super) const VERSIONS: [&str; 5] = [
@@ -39,15 +39,12 @@ const NOT_JSON: &str = "Parse error: Invalid JSON";
 /// How long a client is told its idle connection is kept (`HEAD_WITHIN`, a second over it).
 const KEPT: &str = "timeout=600";
 
-/// Where a worker's own servers would be reached, which this server doesn't do yet.
-const WORKERS: &str = "/mounted-mcp";
-
-type Answer = Response<Answered>;
+pub(super) type Answer = Response<Answered>;
 
 /// A request refused, with what of it was never read.
-struct Refused {
-    answer: Box<Answer>,
-    body: Option<Incoming>,
+pub(super) struct Refused {
+    pub answer: Box<Answer>,
+    pub body: Option<Incoming>,
 }
 
 /// Answers a request.
@@ -79,8 +76,10 @@ async fn answered<H: Host>(
 ) -> Result<Answer, Refused> {
     let (head, body) = request.into_parts();
     let headers = &head.headers;
-    let workers = (head.uri.path_and_query()).is_some_and(|path| path.as_str() == WORKERS);
-    let token = token(headers).filter(|_| !workers);
+    if (head.uri.path_and_query()).is_some_and(|path| path.as_str() == mounts::PATH) {
+        return mounts::pass_on(&shared.mounts, &head, body).await;
+    }
+    let token = token(headers);
     let refuse = |answer: Answer, body| Refused {
         answer: Box::new(answer),
         body: Some(body),
@@ -135,7 +134,7 @@ fn is_kept(request: &Request<Incoming>) -> bool {
 }
 
 /// The token of an `Authorization: Bearer …`.
-fn token(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn token(headers: &HeaderMap) -> Option<&str> {
     let said = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let token = said.strip_prefix("Bearer ")?;
     (!token.is_empty() && !token.contains(char::is_whitespace)).then_some(token)
@@ -148,7 +147,7 @@ fn is_here(host: &str) -> bool {
 
 /// Why a request isn't one an agent on this computer makes: a page in a browser, which a name of its own can bring here
 /// (DNS rebinding), says where it is from. The TypeScript asks only for the token.
-fn from_elsewhere(headers: &HeaderMap) -> Option<String> {
+pub(super) fn from_elsewhere(headers: &HeaderMap) -> Option<String> {
     let Some(host) = headers.get(HOST) else {
         return Some("Missing Host header".to_owned());
     };
@@ -172,7 +171,7 @@ fn said(value: &HeaderValue) -> String {
 }
 
 /// A header sent more than once, as Node reads it: one after another.
-fn all(headers: &HeaderMap, name: HeaderName) -> Option<String> {
+pub(super) fn all(headers: &HeaderMap, name: HeaderName) -> Option<String> {
     let each: Vec<String> = headers.get_all(name).iter().map(said).collect();
     (!each.is_empty()).then(|| each.join(", "))
 }
@@ -274,13 +273,13 @@ async fn let_go(mut body: Incoming) {
     }
 }
 
-fn empty(status: StatusCode) -> Answer {
+pub(super) fn empty(status: StatusCode) -> Answer {
     let mut answer = Response::new(Answered::Whole(None));
     *answer.status_mut() = status;
     answer
 }
 
-fn refusal(status: StatusCode, code: i32, why: &str) -> Answer {
+pub(super) fn refusal(status: StatusCode, code: i32, why: &str) -> Answer {
     let mut answer = Response::new(Answered::Whole(Some(Bytes::from(refused(code, why)))));
     *answer.status_mut() = status;
     let json = HeaderValue::from_static("application/json");
