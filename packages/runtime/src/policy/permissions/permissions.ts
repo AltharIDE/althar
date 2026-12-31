@@ -639,7 +639,7 @@ export class Permissions extends Context.Service<
           const requestId = yield* newId(Ids.permissionRequest)
           const { sessionId } = requestContext
           // Read as it arrives: one refused while this is decided is no refusal it was made again after.
-          const earlier = contradicted.earlier(sessionId, request)
+          const earlier = contradicted.arrives(sessionId, request)
           if (request.changed !== true && contradicted.claim(sessionId, earlier)) yield* countContradicted('clean')
           /** Counts a refusal of a call that contradicts itself, once for each call. */
           const refusedAgain = Effect.suspend(() =>

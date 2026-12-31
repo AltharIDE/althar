@@ -311,6 +311,25 @@ describe('a call whose messages contradict each other', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('is no retry of another refused call where it asks again itself, whatever became of its own refusal', () =>
+    Effect.gen(function* () {
+      const { ask, open, permissions, sessionId } = yield* setup
+      const said = [list, merge, {}]
+      // Two at once, so each is refused for itself: neither was made again of the other.
+      const first = yield* Effect.all([ask('lead', said, 'one'), ask('lead', said, 'two')], { concurrency: 'unbounded' })
+      for (const one of first) assert.include(reasonOf(one), again)
+      for (const id of ['one', 'two', 'one']) assert.include(reasonOf(yield* ask('lead', said, id)), again)
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 2, clean: 0, card: 0 })
+      // Both refusals are still there for calls made anew, and one asking again after its own was taken takes no other.
+      yield* Effect.forkChild(ask('lead', said, 'three'))
+      yield* until(open, (rows) => rows.length === 1)
+      for (const id of ['one', 'two']) assert.include(reasonOf(yield* ask('lead', said, id)), again)
+      yield* Effect.forkChild(ask('lead', said, 'four'))
+      yield* until(open, (rows) => rows.length === 2)
+      yield* permissions.withdrawAll(sessionId)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('is refused by the project’s rules before anything else, with no word of making it again', () =>
     Effect.gen(function* () {
       const { ask, sql } = yield* setup

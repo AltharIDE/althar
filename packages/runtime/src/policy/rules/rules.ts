@@ -1,4 +1,4 @@
-import { CHANGED_CALL, inputsOf, LASTING_TWICE, readAsSaid, SAID_TOO_MUCH, saidWhole } from './changedCalls'
+import { CHANGED_CALL, givenIn, inputsOf, LASTING_TWICE, readAsSaid, SAID_TOO_MUCH, saidWhole } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
 import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
@@ -65,7 +65,7 @@ import {
 } from './shellCommands'
 import { COMMAND_KEPT, commandIn, field } from '../../store/tools/toolCalls'
 import { hostOf } from '@althar/contracts'
-import { type McpCall, mcpArgumentsOf, type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
+import { type McpCall, type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
 import { existsSync, statSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -1295,7 +1295,7 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
     if (lasting === undefined) return []
     if (one.mcp !== undefined && mcpKept(one.mcp, one.rawInput).length > 0) {
       // Read with no input where others were given, it is one of those.
-      const given = inputs.findIndex((input) => isDeepStrictEqual(mcpArgumentsOf(input), mcpArgumentsOf(one.rawInput)))
+      const given = inputs.findIndex((input) => isDeepStrictEqual(givenIn(request, input), givenIn(request, one.rawInput)))
       if (given < 0 && inputs.length > 0) return []
       // Said without where its server came from, it is the one said with it, where there is one.
       const { server, tool } = one.mcp

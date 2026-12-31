@@ -93,6 +93,8 @@ export interface PermissionRequest {
   readonly title: string
   readonly kind: ToolKind
   readonly rawInput?: unknown
+  /** Whether that is the MCP call itself, `{ server, tool, arguments }`, as its bridge gives every one (Codex's), and not only shaped as one. */
+  readonly inputIsCall?: true
   /** The files the action touches, as the agent reported them. */
   readonly paths: ReadonlyArray<string>
   readonly options: ReadonlyArray<PermissionOption>
@@ -491,6 +493,7 @@ export const permissionRequest = (
     title: params.toolCall.title ?? '',
     kind: kindOf(params.toolCall.kind),
     ...(rawInput === undefined ? {} : { rawInput }),
+    ...(names === 'input' ? { inputIsCall: true as const } : {}),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(heard.changed === true

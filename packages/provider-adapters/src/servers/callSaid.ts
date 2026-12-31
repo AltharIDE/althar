@@ -432,6 +432,12 @@ const givesNothing = (input: unknown): boolean => {
   return held === undefined || held === null || (isRecord(held) && Object.keys(held).length === 0)
 }
 
+/** Whether an input shaped as a call, with no arguments, is followed by one of another: a gateway's tool passes on a call to that one instead. */
+const turnsElsewhere = (had: unknown, now: unknown): boolean => {
+  const [before, after] = [mcpCallInInput(had), mcpCallInInput(now)]
+  return before !== undefined && (after === undefined || !exactly(before, after))
+}
+
 /**
  * Whether a message gives a server's tool other arguments than it had, asked about or not: what the call was given before may be
  * what it does. An input that goes on from the last as it streams in is the same, as is a part of the one it asked with, sent
@@ -442,7 +448,7 @@ const givenAnew = (known: CallSaid, now: unknown, names: ToolNames | undefined, 
   const { rawInput: had } = known
   if (now === undefined || now === null) return false
   // Asked about with nothing, it was whole as that: an update that gives it something says another thing, as a request does.
-  if (givesNothing(had)) return known.asked === true && had !== undefined && !givesNothing(now)
+  if (givesNothing(had) && !turnsElsewhere(had, now)) return known.asked === true && had !== undefined && !givesNothing(now)
   if (!streams(names)) return !isDeepStrictEqual(had, now)
   return known.asked === true ? replacesArguments(had, now, !asks) : !begins(had, now) && !isDeepStrictEqual(had, now)
 }

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { type McpCall, mcpArgumentsOf, type PermissionRequest } from '@althar/provider-adapters'
+import { type McpCall, mcpArgumentsOf, mcpGiven, type PermissionRequest } from '@althar/provider-adapters'
 
 import { essentials } from '../../store/tools/toolCalls'
 
@@ -24,20 +24,25 @@ const writtenOut = (one: string) => `\\u{${one.codePointAt(0)!.toString(16)}}`
  */
 const plain = (words: string) => words.replace(/\\(?=u\{)|(?<=^| ) | $|(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}“”]/gu, writtenOut)
 
-/** Whether an input that is the call itself, `{ server, tool, arguments }`, says something beside them. */
-const saysBeside = (input: unknown) =>
-  mcpArgumentsOf(input) !== input && Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))
+/** What an input of a request's gives its tool, whole where only a tool's own arguments are shaped as a call. */
+export const givenIn = (request: PermissionRequest, input: unknown): unknown => mcpGiven(input, request.inputIsCall === true)
 
-const saysNothing = (input: unknown) => {
-  const held = mcpArgumentsOf(input)
-  if (saysBeside(input)) return false
+/** Whether an input that is the call itself, `{ server, tool, arguments }`, says something beside them. */
+const saysBeside = (request: PermissionRequest, input: unknown) =>
+  request.inputIsCall === true &&
+  mcpArgumentsOf(input) !== input &&
+  Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))
+
+const saysNothing = (request: PermissionRequest, input: unknown) => {
+  const held = givenIn(request, input)
+  if (saysBeside(request, input)) return false
   return held === null || (typeof held === 'object' && Object.keys(held).length === 0)
 }
 
 /** Every input a call was given that says something, each once, and one that says nothing where it took another's place (`saidEmpty`). */
 export const inputsOf = (request: PermissionRequest): ReadonlyArray<unknown> => {
   const given = [request.rawInput, ...(request.saidInputs ?? [])].filter(
-    (input) => input !== undefined && (request.saidEmpty === true || !saysNothing(input)),
+    (input) => input !== undefined && (request.saidEmpty === true || !saysNothing(request, input)),
   )
   return given.filter((input, at) => given.findIndex((other) => isDeepStrictEqual(other, input)) === at)
 }
@@ -59,9 +64,9 @@ const namesIt = (key: string, value: unknown) =>
  * Whether a card may say all an input holds: only what the store keeps of any call (`essentials`: its command and paths), and
  * what names the thing it acts on. The rest, such as a file's contents or a post's words, may hold a secret.
  */
-const showable = (input: unknown): boolean => {
-  const held = mcpArgumentsOf(input)
-  if (saysBeside(input) || typeof held !== 'object' || held === null || Array.isArray(held)) return false
+const showable = (request: PermissionRequest, input: unknown): boolean => {
+  const held = givenIn(request, input)
+  if (saysBeside(request, input) || typeof held !== 'object' || held === null || Array.isArray(held)) return false
   const kept = essentials(held).input
   return Object.entries(held).every(([key, value]) => namesIt(key, value) || isDeepStrictEqual(kept[key], value))
 }
@@ -101,7 +106,8 @@ export const saidWhole = (request: PermissionRequest): string | undefined => {
     ...(inputs.length === 0 ? [] : [`It was given ${inputs.join(', then ')}.`]),
     ...(paths.length === 0 ? [] : [`It named ${paths.join(', ')}.`]),
   ].join(' ')
-  const may = request.saidMore !== true && said.length <= SHOWN && given.every(showable) && namesShowable(request)
+  const may =
+    request.saidMore !== true && said.length <= SHOWN && given.every((input) => showable(request, input)) && namesShowable(request)
   return may ? said : undefined
 }
 

@@ -100,6 +100,13 @@ export const mcpArgumentsOf = (input: unknown): unknown => {
 }
 
 /**
+ * What an MCP call is given, to tell it from another: `mcpArgumentsOf`, but only where its bridge itself shapes the input as the
+ * call (`shapes`, a request's `inputIsCall`). On any other a `server` and a `tool` are the tool's own arguments, as a gateway's
+ * that passes a call on, and say what it acts on.
+ */
+export const mcpGiven = (input: unknown, shapes: boolean): unknown => (shapes ? mcpArgumentsOf(input) : input)
+
+/**
  * An input as its tool is given it. Antigravity's bridge wraps it, `{ arguments }`, and says its fields again beside that. `also`
  * is the other way to read one that gives a field two values, there or beside the `arguments` of an input shaped as a call: no
  * telling which of them its tool takes, so the call is held to both.

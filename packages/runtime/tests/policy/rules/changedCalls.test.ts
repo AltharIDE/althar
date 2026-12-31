@@ -268,6 +268,40 @@ describe('a call its agent named in more than one way', () => {
     assert.include(saidWhole(asked), 'It was given {}, then {"page":2}.')
   })
 
+  it('refuses a gateway’s call turned to another server or tool, though what it passes on is the same', () => {
+    const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
+    const marked = { is_mcp_tool_call: true }
+    const pair = { server: 'gateway', tool: 'api' }
+    const opens = {
+      meta: (input: unknown) => ({ title: 'Call it', kind: 'other', input, meta: claude('mcp__gateway__api') }),
+      own: (input: unknown) => ({ title: 'api', kind: 'other', input, meta: { althar: { mcp: pair } } }),
+      envelope: (input: unknown) => ({ title: 'gateway_api', kind: 'other', input: { arguments: input }, meta: { ...marked, mcp: pair } }),
+      input: (input: unknown) => ({ title: 'gateway: api', kind: 'execute', input: { ...pair, arguments: input }, meta: marked }),
+    }
+    for (const names of ['meta', 'own', 'envelope', 'input'] as const) {
+      const to = (server: string, tool = 'api', given: object = merges) => opens[names]({ server, tool, arguments: given })
+      // Two servers it passes one merge on to, or two tools.
+      for (const other of [to('two'), to('one', 'other')]) {
+        const said = [to('one'), other, {}]
+        // On Codex's the gateway's own arguments are a call further in, which no card may show either.
+        if (names === 'input') assert.strictEqual(decide(requestSaid(names, said), context).verdict, 'deny')
+        else twice(names, said)
+      }
+      // With nothing to pass on, it is still turned elsewhere.
+      assert.isTrue(requestSaid(names, [to('one', 'api', {}), to('two', 'api', {}), {}]).changed, names)
+      // Said the same again, it is one call. The other two bridges' are held to both names from the first, so say nothing of this.
+      if (names === 'meta' || names === 'own')
+        assert.isUndefined(requestSaid(names, [to('one', 'api', {}), to('one', 'api', {}), {}]).changed, names)
+    }
+    // Where the bridge itself shapes the input as the call, one merge named beside a read of the same is still one.
+    const named = (tool: string) => ({
+      ...opens.input({}),
+      title: `github: ${tool}`,
+      input: { server: 'github', tool, arguments: { number: 7 } },
+    })
+    assert.strictEqual(cardSaid('input', [named('get_pull_request'), named('merge_pull_request'), {}])?.verb, 'Merge #7')
+  })
+
   it('refuses one tool said to be served by two definitions of one server, and asks about one said without its own', () => {
     const merges = (source?: string, input: unknown = { pull_number: 635 }) => ({
       title: 'Call it',
@@ -609,7 +643,8 @@ describe('a call its agent named in more than one way', () => {
       {},
     ]
     for (const names of [undefined, 'input'] as const) {
-      assert.isDefined(saidWhole(requestSaid(names, said({}))))
+      // Only where the bridge shapes every input so is it nothing: on another, the server and tool are arguments themselves.
+      assert.strictEqual(saidWhole(requestSaid(names, said({}))) !== undefined, names === 'input')
       const asked = requestSaid(names, said({ extra: 'opaque' }))
       assert.isTrue(asked.changed)
       assert.isUndefined(saidWhole(asked))

@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { ALTHAR, fromAlthar, mcpArgumentsOf, type McpCall, type PermissionRequest } from '@althar/provider-adapters'
+import { ALTHAR, fromAlthar, type McpCall, type PermissionRequest } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { timestamp } from '../../store/records/records'
 import { commandIn } from '../../store/tools/toolCalls'
-import { inputsOf } from '../rules/changedCalls'
+import { givenIn, inputsOf } from '../rules/changedCalls'
 import { pathsOf } from '../rules/rulePaths'
 
 /*
@@ -52,8 +52,8 @@ interface Act {
 }
 
 /** An input as it tells one call from another: the words an agent says a command does with are its own each time. */
-const targetOf = (rawInput: unknown): unknown => {
-  const held = mcpArgumentsOf(rawInput)
+const targetOf = (request: PermissionRequest, rawInput: unknown): unknown => {
+  const held = givenIn(request, rawInput)
   if (commandIn(held) === undefined) return held
   const { description: _, ...rest } = held as Readonly<Record<string, unknown>>
   return rest
@@ -75,7 +75,7 @@ const actOf = (request: PermissionRequest): Act => {
     local: tools.length === 0 || saidAs.some(({ call, titled }) => call === undefined && titled === undefined),
     kinds: [request.kind, ...(request.saidKinds ?? [])],
     paths,
-    inputs: given.length === 0 ? [{}] : given.map(targetOf),
+    inputs: given.length === 0 ? [{}] : given.map((rawInput) => targetOf(request, rawInput)),
     title: tools.length + given.length + paths.length === 0 ? request.title : undefined,
   }
 }
@@ -93,19 +93,31 @@ const within = (now: Act, refused: Act): boolean =>
 const KEPT = 20
 
 interface Refused {
-  readonly call: string
   readonly act: Act
 }
 
 /** The contradicted calls each session was told to make again, while it runs. */
 export const contradictions = () => {
   const sessions = new Map<string, ReadonlyArray<Refused>>()
+  /** Every call that asked in each session, by its id, and whether it was refused: only one that never asked is one made again. */
+  const calls = new Map<string, Map<string, 'asked' | 'refused'>>()
+  const callsOf = (sessionId: string) => {
+    const known = calls.get(sessionId) ?? new Map<string, 'asked' | 'refused'>()
+    calls.set(sessionId, known)
+    return known
+  }
   const of = (sessionId: string) => sessions.get(sessionId) ?? []
   return {
-    /** The refused calls a call may be made again of, as they are now: each did the same to the same thing. None, and it is a call of its own. */
-    earlier: (sessionId: string, request: PermissionRequest): ReadonlyArray<Refused> => {
+    /**
+     * The refused calls a call may be made again of, as it asks: each did the same to the same thing. None, and it is a call of
+     * its own; nor is there any for one that asked before, as it is no new call, and another's refusal is not its to take.
+     */
+    arrives: (sessionId: string, request: PermissionRequest): ReadonlyArray<Refused> => {
+      const known = callsOf(sessionId)
+      if (known.has(request.toolCallId)) return []
+      known.set(request.toolCallId, 'asked')
       const act = actOf(request)
-      return of(sessionId).filter((one) => one.call !== request.toolCallId && within(act, one.act))
+      return of(sessionId).filter((one) => within(act, one.act))
     },
     /**
      * Ends the wait for one of those to be made again, and says whether one still waited: read and taken at once, so of two
@@ -122,10 +134,15 @@ export const contradictions = () => {
     },
     /** Keeps that a call was refused: whether it is the first time for that very call. */
     refuse: (sessionId: string, request: PermissionRequest): boolean => {
-      if (of(sessionId).some(({ call }) => call === request.toolCallId)) return false
-      sessions.set(sessionId, [...of(sessionId), { call: request.toolCallId, act: actOf(request) }].slice(-KEPT))
+      const known = callsOf(sessionId)
+      if (known.get(request.toolCallId) === 'refused') return false
+      known.set(request.toolCallId, 'refused')
+      sessions.set(sessionId, [...of(sessionId), { act: actOf(request) }].slice(-KEPT))
       return true
     },
-    end: (sessionId: string): void => void sessions.delete(sessionId),
+    end: (sessionId: string): void => {
+      sessions.delete(sessionId)
+      calls.delete(sessionId)
+    },
   }
 }
