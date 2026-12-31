@@ -73,6 +73,8 @@
   overflow-wrap: break-word;
   color: var(--t-3);
   pointer-events: none;
+  /* as tall as the words alone, never the row's height: the field under it is sized by it */
+  align-self: start;
 }
 
 /* a command picked, drawn over the field letter for letter, as the words arriving are: the field's own text goes clear under it */

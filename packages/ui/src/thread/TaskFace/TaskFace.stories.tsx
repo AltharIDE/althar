@@ -367,6 +367,114 @@ export const ScrolledUpWrapped: Story = scrolledUp(
 )
 export const ScrolledUpWrappedDark: Story = { ...ScrolledUpWrapped, globals: { theme: 'dark' } }
 
+const SIX_LINES = Array.from({ length: 6 }, (_, i) => `${i + 1}. Check batch ${i + 1} of the refunds against the ledger.`).join('\n')
+
+/* A long thread, whole or drawn in part, over a composer that keeps what is written in it. */
+function Drafting({ inPart }: { inPart?: boolean }) {
+  const [draft, setDraft] = useState(SIX_LINES)
+  const turn = (i: number) => (
+    <Turn key={i} model={OPUS} at="12:01" copy="Said.">
+      <Prose>{`Checked batch ${i + 1} of the refunds: nothing to change.`}</Prose>
+    </Turn>
+  )
+  return (
+    <div style={{ height: 520, width: 640 }}>
+      <TaskFace composer={<Composer value={draft} onChange={setDraft} onSubmit={() => {}} placeholder="Tell the lead" />}>
+        <Thread label="Task 432">
+          {inPart ? <VirtualBlocks count={80} keyOf={(i) => `block-${i}`} render={turn} /> : Array.from({ length: 40 }, (_, i) => turn(i))}
+        </Thread>
+      </TaskFace>
+    </div>
+  )
+}
+
+const typingInADraft: Story['play'] = async ({ canvasElement }) => {
+  const c = within(canvasElement)
+  // Needs layout, so these stories are in BROWSER_ONLY (tests/stories.ts): jsdom draws no boxes.
+  await waitFor(() => expect(scrollerOf(canvasElement)).toBeTruthy())
+  const scroller = scrollerOf(canvasElement)!
+  const field = c.getByRole<HTMLTextAreaElement>('textbox', { name: 'Tell the lead' })
+  const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  const toEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+  await waitFor(() => expect(toEnd()).toBeLessThan(1))
+  await drawn()
+  // At its bottom, it stays there as the draft is typed in, grows by a line, and shrinks back.
+  for (const keys of ['a', 'b', '{Backspace}', '{Enter}', 'c', '{Backspace}', '{Backspace}']) {
+    await userEvent.type(field, keys)
+    await drawn()
+    await expect(toEnd()).toBeLessThan(1)
+    await expect(c.queryByRole('button', { name: /latest/i })).toBeNull()
+  }
+  // Scrolled up, it stays where the reader left it.
+  scroller.scrollTo({ top: scroller.scrollTop - 400 })
+  await c.findByRole('button', { name: /latest/i })
+  await drawn()
+  const left = scroller.scrollTop
+  for (const keys of ['d', '{Enter}', '{Backspace}', '{Backspace}']) {
+    await userEvent.type(field, keys)
+    await drawn()
+    await expect(Math.abs(scroller.scrollTop - left)).toBeLessThan(1)
+  }
+  await userEvent.click(c.getByRole('button', { name: /latest/i }))
+  await waitFor(() => expect(toEnd()).toBeLessThan(1))
+}
+
+/** A draft of several lines typed in under a long thread: at its bottom the thread stays there, a line more or less included; scrolled up, it stays put. */
+export const TypingALongDraft: Story = { render: () => <Drafting />, play: typingInADraft }
+/** The same under a thread drawn in part. */
+export const TypingALongDraftInPart: Story = { render: () => <Drafting inPart />, play: typingInADraft }
+
+/* Dictating over a thread at its end: six lines still arriving, written into the empty draft in one go as it stops. */
+function Dictating() {
+  const [draft, setDraft] = useState('')
+  const dictation = {
+    elapsed: draft === '' ? '0:09' : null,
+    interim: draft === '' ? SIX_LINES : '',
+    kbd: '⌘⇧D',
+    inputs: [],
+    input: null,
+    onChooseInput: () => {},
+    onStart: () => {},
+    onStop: () => setDraft(SIX_LINES),
+  }
+  return (
+    <div style={{ height: 520, width: 640 }}>
+      <TaskFace
+        composer={<Composer value={draft} onChange={setDraft} onSubmit={() => {}} placeholder="Tell the lead" dictation={dictation} />}
+      >
+        <Thread label="Task 432">
+          <VirtualBlocks
+            count={80}
+            keyOf={(i) => `block-${i}`}
+            render={(i) => (
+              <Turn model={OPUS} at="12:01" copy="Said.">
+                <Prose>{`Checked batch ${i + 1} of the refunds: nothing to change.`}</Prose>
+              </Turn>
+            )}
+          />
+        </Thread>
+      </TaskFace>
+    </div>
+  )
+}
+
+/** Words dictated at the thread's end, written into the draft as it stops: the thread stays at its end. */
+export const DictatingALongDraft: Story = {
+  render: () => <Dictating />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await waitFor(() => expect(scrollerOf(canvasElement)).toBeTruthy())
+    const scroller = scrollerOf(canvasElement)!
+    const toEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+    await waitFor(() => expect(toEnd()).toBeLessThan(1))
+    await userEvent.click(c.getByRole('button', { name: /^Stop dictating/ }))
+    await expect(c.getByRole('textbox', { name: 'Tell the lead' })).toHaveValue(SIX_LINES)
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    await expect(toEnd()).toBeLessThan(1)
+    await expect(c.queryByRole('button', { name: /latest/i })).toBeNull()
+  },
+}
+
 /*
  * A task with what it made open beside it, as a person sees it at work: the
  * page a lead drew, on the canvas; the page a task's run serves, in the

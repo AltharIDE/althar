@@ -24,6 +24,7 @@ import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { cssVars } from '../../lib/dom/cssVars'
+import { fitToWords } from '../../lib/dom/fitToWords'
 import { useDragOver } from '../../lib/dom/dragOver'
 import { useRefocus } from '../../lib/dom/refocus'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -499,8 +500,8 @@ export function Composer({
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+    /* under the words arriving it is as tall as they are, so nothing gets shorter as they go and what was said is written in */
+    fitToWords(el, (words) => Math.min(Math.max(words, overlay.current?.offsetHeight ?? 0), 200))
     /* the words arriving draw over the field in its grid cell: measure again when they come and go, not only when the text changes */
   }, [value, interim, ref])
 

@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
+import { fitToWords } from '../../lib/dom/fitToWords'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { FieldArea, FieldError } from '../../primitives/Field/Field'
@@ -63,8 +64,7 @@ export function Instructions({ value, changed, onChange, onSave, onCancel, limit
   useLayoutEffect(() => {
     const at = field.current
     if (at === null) return
-    at.style.height = 'auto'
-    at.style.height = `${at.scrollHeight + 2}px`
+    fitToWords(at, (words) => words + 2)
   }, [value])
   const area = (
     <FieldArea
