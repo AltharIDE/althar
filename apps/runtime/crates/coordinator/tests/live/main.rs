@@ -118,7 +118,6 @@ async fn answered(runtime: &Runtime) -> (Questions, Box<ToTell>) {
         sender: None,
         attention_id,
         answers: BTreeMap::from([("database".to_owned(), sqlite)]),
-        keep: false,
     };
     let Answered::ToTell(tell) = questions.answer(given).await.unwrap() else {
         panic!("the agent that asked has gone");

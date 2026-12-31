@@ -392,6 +392,36 @@ describe('how far a Ship goes', () => {
     }).pipe(Effect.provide(withHost(github)))
   })
 
+  it.live('its review skipped as the person says to stop at the push, stops there: neither press takes the other’s back', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[review:pass] [review:wait-later]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: true, far: 'merge' })
+      const sql = yield* SqlClient.SqlClient
+      yield* until(
+        sql`SELECT s.id FROM threads t JOIN provider_sessions s ON s.thread_id = t.id
+          WHERE t.task_id = ${task.taskId} AND t.node_key = 'review' AND s.state = 'active'`,
+        (reviewers) => reviewers.length > 0,
+      )
+      // The skip reads what each branch holds as the route is kept.
+      const runs = yield* Runs
+      const envelope = yield* Runtime.envelope('task.skip_review', { taskId: task.taskId })
+      yield* Effect.all([runs.skipReview({ envelope, taskId: task.taskId }), routeShip(task.taskId, { review: true, far: 'push' })], {
+        concurrency: 'unbounded',
+      })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.deepStrictEqual(JSON.parse((yield* shipRuns(task.taskId))[0]?.parameters ?? '{}').ships?.route, {
+        review: false,
+        far: 'push',
+      })
+      assert.lengthOf(github.merged, 0)
+      assert.isTrue(github.changes[0]?.draft)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('with its review off, sends what waits at once, owes no review after, and as far as a push leaves a draft a draft', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

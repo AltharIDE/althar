@@ -31,9 +31,10 @@ use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::standing::built_nothing;
 use althar_rt_store::cards::touch_card;
+use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
 use althar_rt_store::replied::replied_at;
-use althar_rt_store::{ActError, Instance, Lane, ReadError};
+use althar_rt_store::{ActError, Instance, Lane, Live, ReadError};
 
 use crate::tasks::see;
 use letting_go::{LettingGo, Why, release_holds};
@@ -49,6 +50,9 @@ pub struct Parts {
     pub folders: Arc<Folders>,
     pub setups: Setups,
     pub going: Arc<dyn Going>,
+    /// What follows once an aside is made a task: its lead, waiting only for that, carries on.
+    pub follow_ups: FollowUps,
+    pub live: Live,
 }
 
 /// The tasks' courses.
@@ -60,6 +64,8 @@ pub struct Course {
     folders: Arc<Folders>,
     setups: Setups,
     going: Arc<dyn Going>,
+    follow_ups: FollowUps,
+    live: Live,
     /// A task's course changes one at a time, through stopping its agents and starting them.
     turns: KeyedLock,
     /// The tasks being settled now, each as often as it is.
@@ -178,9 +184,16 @@ impl Course {
             folders: parts.folders,
             setups: parts.setups,
             going: parts.going,
+            follow_ups: parts.follow_ups,
+            live: parts.live,
             turns: KeyedLock::new(),
             stopping: Arc::default(),
         }
+    }
+
+    /// Does something of a task's course one at a time with its stopping and its settling.
+    pub async fn in_turn<T>(&self, task_id: &str, work: impl Future<Output = T>) -> T {
+        self.turns.with_lock(task_id, work).await
     }
 
     /// The tasks whose settling is asked for or under way here, and those with something of theirs still at work: what a

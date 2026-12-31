@@ -16,7 +16,7 @@ import type { Changed, Put, Recorded, Refusing } from './tables'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last. */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.asking`, what they were asked last, answered or not, `$last.question`, the item of the question asked last, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last. */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined

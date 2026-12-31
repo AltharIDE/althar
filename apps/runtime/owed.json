@@ -33,7 +33,6 @@
     "GetRelayReach",
     "GetStorageSize",
     "GetWorkers",
-    "HandOverHeld",
     "IssueDevicePairing",
     "LeaveAfterMerge",
     "ListApprovers",

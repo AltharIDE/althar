@@ -259,6 +259,7 @@ pub async fn answer(asked: Commanded<AnswerPayload>) -> Answered<()> {
 
 /// What a question is on: whose thread, the automation it asks for, and whether it still waits.
 struct AskedOn {
+    task_id: Option<String>,
     coordinators: bool,
     automation: Option<String>,
     open: bool,
@@ -267,21 +268,22 @@ struct AskedOn {
 async fn asked_on(services: &Services, attention_id: &str) -> Result<Option<AskedOn>, ReadError> {
     let id = attention_id.to_owned();
     let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId'), q.state = 'open'
+        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId'), q.state = 'open', q.task_id
             FROM attention_requests q LEFT JOIN threads t ON t.id = q.thread_id WHERE q.id = ?1";
         first(connection, on, [&id], |row| {
             Ok(AskedOn {
                 coordinators: row.get::<_, Option<bool>>(0)? == Some(true),
                 automation: row.get(1)?,
                 open: row.get(2)?,
+                task_id: row.get(3)?,
             })
         })
     });
     read.await
 }
 
-/// `AnswerQuestion`: a coordinator's. One whose agent has gone is answered all the same, and the one on its thread next is
-/// told.
+/// `AnswerQuestion`: one whose agent has gone is answered all the same, and the one on its thread next is told. A task's lead
+/// or reviewer carries on with the answer once it has a place among the agents at work here.
 pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
@@ -291,11 +293,6 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
             ReadError::not_found("attention_request", &given.attention_id).into(),
         ));
     };
-    if !on.coordinators {
-        return Err(asked.failed()(ActError::owed(
-            "carrying a task's agent on with its answer",
-        )));
-    }
     // Althar asked, not the coordinator: "run it" runs the automation, which takes the question back; any other answer closes
     // it. A call already closed starts nothing.
     if let Some(automation_id) = &on.automation {
@@ -322,13 +319,26 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
         };
         (name.clone(), answer)
     };
-    let answered = services.questions.answer(QuestionAnswered {
+    let given = QuestionAnswered {
         envelope: asked.envelope("attention.answer_question", payload),
         sender: Some(sender(&asked.caller.identity.role)),
         attention_id: given.attention_id.clone(),
         answers: given.answers.iter().map(field).collect(),
-        keep: false,
-    });
+    };
+    if !on.coordinators {
+        let answering = services.runs.answer_question(given);
+        let answered = match &on.task_id {
+            // In the task's turn: stopping it comes first, and the question is withdrawn, or after, and the agent the answer
+            // started stops.
+            Some(task_id) => {
+                let course = services.checkouts.course();
+                course.in_turn(task_id, answering).await
+            }
+            None => answering.await,
+        };
+        return answered.map_err(session_failed(services, asked.caller.rules.tag));
+    }
+    let answered = services.questions.answer(given);
     let answered = answered.await.map_err(asked.failed())?;
     let Question::ToTell(mut tell) = answered else {
         return Ok(());
@@ -338,7 +348,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     }
     // The coordinator that asked has gone: the answer is told to the one on its thread next.
     let coordinator = &services.coordinator;
-    let (attention_id, thread_id) = (&given.attention_id, tell.thread_id.clone());
+    let (attention_id, thread_id) = (&asked.payload.attention_id, tell.thread_id.clone());
     let body = std::mem::take(&mut tell.body);
     let telling = coordinator.tell_answer(attention_id, &thread_id, &body);
     let told = (services.questions).tells(attention_id, *tell, telling, is_unavailable);
