@@ -11,6 +11,7 @@ import type { ByHand, Folder } from '../process/home'
 import type { Knock } from '../process/devices'
 import type { AppAsk, AppDoes } from '../process/processRuntime'
 import type { Seed } from '../process/seeds'
+import type { WorkerAct } from '../process/workers'
 import type { Changed, Put, Recorded, Refusing } from './tables'
 
 /*
@@ -20,7 +21,7 @@ import type { Changed, Put, Recorded, Refusing } from './tables'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.asking`, what they were asked last, answered or not, `$last.question`, the item of the question asked last, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last; `$command.answer`, the id of the command of that name (`command`). */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.asking`, what they were asked last, answered or not, `$last.question`, the item of the question asked last, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last; `$command.answer`, the id of the command of that name (`command`); `$worker.box`, the public key of the worker of that name (`worker`). */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined
@@ -106,6 +107,8 @@ export type Step =
   | { readonly accounts: boolean }
   /** Althar Cloud, faked (cloud.ts), from here on as this says; or, `heard`, every call made of it since that was last asked: the answer. */
   | { readonly cloud: CloudAct | 'heard' }
+  /** What one of the person's workers does (workers.ts), by its name, its strings references too; then a settle: the answer. */
+  | { readonly worker: string; readonly does: WorkerAct; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string>; readonly during?: true }
   /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle, or, `during`, what it carries on by itself goes on past it. */

@@ -121,6 +121,15 @@ impl Sessions {
         Some(running.is_busy(self.0.now(), &self.0.times))
     }
 
+    /// Lets an idle session go for what waits for its worker, looked at again under its thread's lock: whether it went.
+    pub async fn retire_idle(&self, thread_id: &str, session_id: &str) -> bool {
+        let retired = self.0.retires_idle(thread_id, session_id).await;
+        retired.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not let an idle session go");
+            false
+        })
+    }
+
     /// Waits until the agent on a thread is done, up to `within`: whether it is; none where no session runs on it.
     pub async fn until_idle(&self, thread_id: &str, within: Duration) -> Option<bool> {
         let clock = self.0.background.clock();

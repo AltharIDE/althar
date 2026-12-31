@@ -51,9 +51,9 @@ pub(super) struct Kept {
     pub turns: Vec<(String, Turn)>,
     /// By thread, the places given to turns that waited, each counted among what is on its way.
     pub given: HashMap<String, Given>,
-    /// Tasks with work waiting while another of their agents held a place: once it frees, that work has it before anything
-    /// else that waits, over the number too, as it was the task's.
-    pub owed: HashSet<String>,
+    /// Tasks with work waiting while another of their agents held a place, each with where: once it frees, that work has it before
+    /// anything else that waits, over the number too, as it was the task's.
+    pub owed: HashMap<String, HashSet<Option<String>>>,
     /// Tasks whose place, kept only by what their agents left running, went to work let in while no agent was at work: it is
     /// theirs no more to go on in at once, until their work has a place by its turn, or what they left running keeps none.
     pub lent: HashSet<String>,
@@ -61,6 +61,15 @@ pub(super) struct Kept {
     pub anyway: HashSet<String>,
     /// The tasks held back as the queue was last looked at, each with why.
     pub held_back: HashMap<String, PlacesWhy>,
+    /// The tasks that waited for their worker as the queue was last looked at, each with that worker.
+    pub for_worker: HashMap<String, String>,
+    /// The tasks whose leads' sessions are starting on each worker, from the moment each was let start there until its start ends:
+    /// a worker says it runs a task only once it is asked to ready it, so leads let start at once must not all find room there.
+    pub claims: HashMap<String, HashSet<String>>,
+    /// The finished tasks whose idle leads are being let go, so the older worker they held takes what waits for it.
+    pub releasing: HashSet<String>,
+    /// The threads whose agents at rest are being let go for their worker's update.
+    pub resting: HashSet<String>,
     pub sampled: HashMap<String, Sampled>,
     pub admission: Admission,
 }
@@ -261,6 +270,14 @@ impl Minds for Mind {
 
     fn held_back(&self, task_id: &str) -> Option<PlacesWhy> {
         self.kept().held_back.get(task_id).copied()
+    }
+
+    fn claims(&self) -> HashMap<String, HashSet<String>> {
+        self.kept().claims.clone()
+    }
+
+    fn waits_for_worker(&self, task_id: &str) -> Option<String> {
+        self.kept().for_worker.get(task_id).cloned()
     }
 
     fn is_online(&self) -> bool {

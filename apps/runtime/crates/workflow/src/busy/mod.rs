@@ -4,10 +4,12 @@
 //! thread has queued, and starts from [`look`] once one frees, in the order the read layer ranks it.
 //!
 //! One decision is made at a time (`Mind::deciding`), and what it let start is held ([`Hold`]) until the store or its session
-//! says it is under way, so two never have the same place. No workspace's worker takes agents here yet.
+//! says it is under way, so two never have the same place. What a task's plan placed on one of the workspace's workers takes that
+//! worker's places, by the worker's own number, and none of this computer's.
 
 pub mod agents;
 mod entering;
+mod letting_go;
 mod look;
 mod mind;
 mod moving;
@@ -66,6 +68,8 @@ pub struct AtWork {
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
     pub busy: i64,
+    /// How many are at work on the workspace's workers, which take none of this computer's places.
+    pub on_workers: i64,
     /// The person's number, else what this computer is good for.
     pub configured: i64,
     /// How many may work for now, and why fewer.
@@ -156,6 +160,12 @@ impl Busy {
         self.0.mind.wake();
     }
 
+    /// Looks at the queue again, and has the cards of what waits read again whatever they said: a worker's number changed.
+    pub fn says_again(&self) {
+        self.0.says_again();
+        self.wake();
+    }
+
     /// Gives no place from here on, as Althar quits: what its agents free as they stop is nobody's, and what waits stays as it
     /// stands, for the next launch to start.
     pub fn closes(&self) {
@@ -168,6 +178,7 @@ impl Busy {
         self.0.follows(ends, scope);
         self.0.hears(background, scope, live);
         self.0.samples(background, scope);
+        self.0.lets_go_for_updates(background, scope);
     }
 
     /// Looks at the queue from here on: the launch is up, all that starts work with it, and what a restart stopped waits again.
@@ -192,7 +203,8 @@ impl Busy {
             .map(room::task_of)
             .collect();
         Ok(Now {
-            busy: places.holders.len() as i64,
+            busy: places.here().count() as i64,
+            on_workers: places.holders.len() as i64 - places.here().count() as i64,
             waiting: waiting.len() as i64,
             configured: places.configured,
             capacity: places.capacity,

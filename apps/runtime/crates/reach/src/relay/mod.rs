@@ -12,6 +12,8 @@ pub mod pass;
 pub mod reaches;
 mod session;
 
+pub use self::session::RelayStream;
+
 use std::sync::Arc;
 use std::time::Duration;
 

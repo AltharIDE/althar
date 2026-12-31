@@ -17,7 +17,10 @@
           "method": "GET",
           "token": {
             "kind": "claude",
-            "path": ["claudeAiOauth", "accessToken"]
+            "path": [
+              "claudeAiOauth",
+              "accessToken"
+            ]
           },
           "headers": {
             "anthropic-beta": "oauth-2025-04-20"
@@ -57,7 +60,10 @@
             "kind": "file",
             "location": {
               "file": "auth.json",
-              "path": ["tokens", "access_token"]
+              "path": [
+                "tokens",
+                "access_token"
+              ]
             }
           },
           "headers": {
@@ -67,7 +73,10 @@
           "accountHeaders": [
             {
               "header": "ChatGPT-Account-Id",
-              "path": ["tokens", "account_id"]
+              "path": [
+                "tokens",
+                "account_id"
+              ]
             }
           ],
           "seen": "Orca, rate-limits/codex-backend-usage-client.ts and codex-backend-auth.ts",
@@ -200,7 +209,9 @@
             "kind": "file",
             "location": {
               "file": "credentials/kimi-code.json",
-              "path": ["access_token"]
+              "path": [
+                "access_token"
+              ]
             }
           },
           "seen": "Orca, rate-limits/kimi-fetcher.ts"

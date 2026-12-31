@@ -4,7 +4,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use althar_kit::files::TaskRoot;
 use althar_rt_reach::phones::PhonesGiven;
+use althar_web::Proxies;
 use serde_json::Value;
 
 use crate::agents::AgentsGiven;
@@ -18,8 +20,8 @@ use crate::testing::specs::Specs;
 pub struct Environment {
     /// The profile's folder.
     pub profile: PathBuf,
-    /// Where new tasks' folders go, unless the person chose another place.
-    pub worktrees: PathBuf,
+    /// Where new tasks' folders go: the place the person chose while it can be used, which the app says as they choose another.
+    pub worktrees: TaskRoot,
     /// The Althar the app is.
     pub app_version: String,
     /// The person's language and country ("en-GB"), which says how a time is written; none where the app doesn't say.
@@ -28,6 +30,8 @@ pub struct Environment {
     pub agents: AgentsGiven,
     /// What the person can connect to.
     pub connections: ConnectionsGiven,
+    /// The proxies the runtime's own requests go by, until the app says another (`proxy`).
+    pub proxies: Proxies,
     /// Where phones reach this computer.
     pub phones: PhonesGiven,
     /// Whether the person's Althar account is on.
@@ -51,20 +55,20 @@ impl Environment {
     pub fn read(variable: impl Fn(&str) -> Option<OsString>) -> Result<Self, Missing> {
         let set = |name: &str| variable(name).filter(|value| !value.is_empty());
         let required = |name| set(name).map(PathBuf::from).ok_or(Missing(name));
-        // The place the person chose for new tasks' folders, while it is there to be used; else the default.
         let chosen = set("ALTHAR_CHOSEN_WORKTREES")
             .map(PathBuf::from)
-            .filter(|path| path.is_absolute() && path.is_dir());
+            .filter(|path| path.is_absolute());
         let worktrees = required("ALTHAR_WORKTREES")?;
         Ok(Self {
             profile: required("ALTHAR_PROFILE")?,
-            worktrees: chosen.unwrap_or(worktrees),
+            worktrees: TaskRoot::new(worktrees, chosen),
             app_version: set("ALTHAR_APP_VERSION")
                 .and_then(|version| version.into_string().ok())
                 .unwrap_or_else(|| "0.0.0".to_owned()),
             language: set("ALTHAR_LANGUAGE").and_then(|language| language.into_string().ok()),
             agents: AgentsGiven::read(&variable),
             connections: ConnectionsGiven::read(&variable),
+            proxies: Proxies::of(|name| variable(name)?.into_string().ok()),
             phones: phones_given(&variable),
             accounts: set("ALTHAR_ACCOUNTS").is_some_and(|on| on == "1"),
             cloud_origin: set("ALTHAR_CLOUD_ORIGIN").and_then(|origin| origin.into_string().ok()),
@@ -94,6 +98,14 @@ impl Environment {
     pub fn artifacts(&self) -> PathBuf {
         self.profile.join("artifacts")
     }
+}
+
+/// The worker release built from the same commit as this runtime, which the workspace brings its workers to: the one its app
+/// packages beside it.
+pub fn worker_release() -> Option<String> {
+    let package: Value =
+        serde_json::from_str(include_str!("../../../../host/package.json")).ok()?;
+    Some(package.get("version")?.as_str()?.to_owned())
 }
 
 /// The version of Althar that opened a profile's store last, kept beside it (`lastOpenedBy`); none where none said, or
@@ -179,7 +191,7 @@ mod tests {
             _ => None,
         };
         let read = Environment::read(set).unwrap();
-        assert_eq!(read.worktrees, PathBuf::from("/w"));
+        assert_eq!(read.worktrees.now(), PathBuf::from("/w"));
         assert_eq!(read.app_version, "0.0.0");
         assert_eq!(read.language.as_deref(), Some("en-GB"));
         assert_eq!(read.database(), PathBuf::from("/p/althar.sqlite"));

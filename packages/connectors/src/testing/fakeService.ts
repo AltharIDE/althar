@@ -89,6 +89,12 @@ export interface FakeServiceOptions {
   readonly webUrl?: string
   /** Where a push to a repository goes. Without it, a push target that fails. */
   readonly pushUrl?: (path: ReadonlyArray<string>) => string
+  /**
+   * The commit a branch is at where pushes to its repository go (`pushUrl`), as the host has it once pushed; null where it
+   * can't be read or isn't there. An open change's head follows its branch there, from a name of the fake's own on, until a
+   * test or a call puts it at another. Without it, no push moves one.
+   */
+  readonly branchAt?: (url: string, branch: string) => string | null
   /** The header that signs a push or a fetch there in, as a host's sign-in does; none unless said. */
   readonly pushHeader?: string
   /** The commit a change's branch is at on the host, as the host reads it now; without it, a name of the fake's own. */
@@ -617,8 +623,26 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       const waits = options.waitsFor?.(method)
       return waits === undefined ? failing(method) : Effect.andThen(waits, failing(method))
     })
+  /** The commit each change's branch was last seen pushed at. */
+  const pushedAt = new Map<number, string>()
+  /** Puts each open change where its branch was pushed since the last call. */
+  const seePushes = () => {
+    const { branchAt, pushUrl } = options
+    if (branchAt === undefined || pushUrl === undefined) return
+    for (const [index, change] of changes.entries()) {
+      const { number, headSha } = change
+      const its = headSha === `head-${number}` || headSha === pushedAt.get(number)
+      const path = forks.get(number) ?? [...repositories.values()].find(({ id }) => id === repositoryOf.get(number))?.path.join('/')
+      if (change.state !== 'open' || !its || path === undefined || path === '') continue
+      const head = branchAt(pushUrl(path.split('/')), change.source)
+      if (head === null) continue
+      pushedAt.set(number, head)
+      changes[index] = { ...change, headSha: head }
+    }
+  }
   const failing = (method: string) =>
     Effect.suspend(() => {
+      seePushes()
       const failure = failures.get(method)
       if (failure === undefined) return Effect.void
       if (failure.after > 0) {
@@ -846,9 +870,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         repositoryOf.set(number, repository.id)
         upTo.set(number, historyOf(repository.id, change.target).at(-1) ?? '')
         if (change.from !== undefined) forks.set(number, change.from.path.join('/'))
+        seePushes()
         // Asked again now it is among the changes, by a test that reads a head from its change's branch.
         const head = options.headOf?.(number)
-        return answered('openChange', head == null ? opened : { ...opened, headSha: head })
+        const stands = changeNumbered(number)
+        return answered('openChange', head == null ? stands : { ...stands, headSha: head })
       }),
     change: (_repository, number, ask) =>
       Effect.andThen(called('change'), () => {

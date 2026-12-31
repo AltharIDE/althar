@@ -12,6 +12,7 @@ use althar_record::sql;
 use althar_rt_read::Connection;
 use althar_rt_read::standing::line::at_work::is_chatting;
 use althar_rt_read::standing::line::minding::{Minds, Standings};
+use althar_rt_read::standing::line::on_workers::seats;
 use althar_rt_read::standing::line::queue::{self, Order, Ranked, Waiter, Waits};
 use althar_rt_read::standing::line::{Agent, Places};
 use althar_rt_store::cards::touch_task;
@@ -48,6 +49,8 @@ struct Looked {
     left: Vec<String>,
     /// What their cards say of it.
     shown: String,
+    /// The finished tasks an older worker that something waits for is still held by.
+    lets_go: Vec<String>,
 }
 
 /// An agent as what is shown of it tells it apart: its lead by the task, its reviewer apart, and each of its helpers apart.
@@ -139,6 +142,9 @@ impl Inner {
         for start in looked.starts {
             self.starts_now(start).await?;
         }
+        for task_id in looked.lets_go {
+            self.lets_worker_go(task_id);
+        }
         let waits = !looked.left.is_empty();
         if *self.said() == looked.shown {
             return Ok(waits);
@@ -162,6 +168,7 @@ impl Inner {
         if all.is_empty() {
             let mut kept = self.mind.kept();
             kept.held_back.clear();
+            kept.for_worker.clear();
             kept.anyway.clear();
             return Ok(None);
         }
@@ -185,9 +192,19 @@ impl Inner {
     ) -> Result<Looked, ReadError> {
         let automated = automated(connection)?;
         let most = places.capacity.count;
-        let mut taken = Taken::of(&places.holders);
+        let mut taken = Taken::of(places, self.mind.claims());
+        taken.place(connection, ranked.iter().map(|one| &one.waiter.agent))?;
+        // What the workspace's workers run, read only where something waits for one.
+        let asks = |one: &Ranked| taken.worker_of(&one.waiter.agent).is_some();
+        let seats = match ranked.iter().any(asks) {
+            true => {
+                let asking: Vec<&str> = ranked.iter().map(task_of).collect();
+                seats(connection, &self.minding, &asking)?
+            }
+            false => HashMap::new(),
+        };
         // Which of what waits is planned small, read only where every place of the number may be taken.
-        let small = match (taken.at.len() + ranked.len()) as i64 > most {
+        let small = match (taken.here() + ranked.len()) as i64 > most {
             true => small_of(connection, ranked.iter().map(task_of))?,
             false => HashSet::new(),
         };
@@ -200,6 +217,8 @@ impl Inner {
         let mut went_on: HashSet<&str> = HashSet::new();
         let mut held = HashMap::new();
         let mut held_in_order = Vec::new();
+        let mut for_worker: HashMap<String, String> = HashMap::new();
+        let mut for_worker_in_order = Vec::new();
         for one in ranked {
             let (agent, order) = (&one.waiter.agent, one.order);
             let task_id = agent.task_id.as_str();
@@ -232,24 +251,42 @@ impl Inner {
             }
             let own = match went_on.contains(task_id) {
                 true => None,
-                false => taken.kept_place(task_id).cloned(),
+                false => taken.kept_place(agent).cloned(),
             };
             // Lent while nothing was at work, the place it kept isn't its own to go on in at once.
             let keeps = own.is_some() && !lends;
-            // Owed its task's place, which its agent has freed since: it takes that one, though others hold every one.
-            let back = standings.owed.contains(task_id) && !taken.holds(task_id);
+            // Owed its task's place where it runs, which its agent has freed since: it takes that one, though others hold every one.
+            let worker = taken.worker_of(agent).map(str::to_owned);
+            let owes = (standings.owed.get(task_id)).is_some_and(|owed| owed.contains(&worker));
+            let back = owes && !taken.holds(task_id);
             let room = up_to(most, agent, &small);
-            let (busy, here) = (taken.beside_agents() as i64, taken.at.len() as i64);
+            // On the worker its plan placed it on, it takes none of the places here: only that worker having no room keeps it
+            // waiting, its own number, never this computer's number, memory or CPU.
+            let (busy, here) = match &worker {
+                Some(_) => (0, 0),
+                None => (taken.beside_agents() as i64, taken.here() as i64),
+            };
+            let is_live = one.waiter.session_id.is_some();
+            let is_full = match &worker {
+                Some(worker) => taken.is_worker_taken(worker, agent, &seats, is_live),
+                None => busy >= room,
+            };
             let automations_full = taken.automations_full(order, &automated);
-            // Its task's own place, kept or owed, is no new one: an automation's run takes it beyond how many may be at work.
-            if !has
-                && order != Order::Person
-                && !keeps
-                && !back
-                && (busy >= room || automations_full)
-            {
+            // Its task's own place, kept or owed, is no new one: an automation's run takes it beyond how many may be at work. What
+            // the person did never waits for a place here, but waits for its worker to have room, as anything does.
+            let waits = match order {
+                Order::Person => worker.is_some() && is_full,
+                _ => !keeps && !back && (is_full || automations_full),
+            };
+            if !has && waits {
+                if let Some(worker) = worker {
+                    if is_full {
+                        for_worker_in_order.push(format!("{task_id},{worker}"));
+                        for_worker.insert(task_id.to_owned(), worker);
+                    }
+                }
                 // Kept out only by the number lowered for now: one of the places beyond it, as the person's number has them.
-                if let Some(why) = places.capacity.why
+                else if let Some(why) = places.capacity.why
                     && !automations_full
                     && here + (held.len() as i64) < up_to(places.configured, agent, &small)
                     && !held.contains_key(task_id)
@@ -260,8 +297,9 @@ impl Inner {
                 left.push(task_id.to_owned());
                 continue;
             }
-            // A new place with no agent at work, where what was left running fills every one it may have: those are lent to it.
-            let filled = order != Order::Person && !keeps && !back && busy == 0 && here >= room;
+            // A new place here with no agent at work, where what was left running fills every one it may have: those are lent to it.
+            let is_new = order != Order::Person && !keeps && !back;
+            let filled = worker.is_none() && is_new && busy == 0 && here >= room;
             if let Some(own) = own {
                 taken.at.remove(&own);
                 taken.left.remove(&own);
@@ -291,8 +329,32 @@ impl Inner {
             });
         }
         // What waits while another agent of its task holds a place has that place first once it frees; nothing else is owed.
-        kept.owed = (left.iter().filter(|task| taken.holds(task)).cloned()).collect();
+        // It is owed where its agent held it: here, or on its worker.
+        let its = |task: &String| {
+            let holders = places.holders.iter();
+            let its = holders.filter(|one| one.agent.task_id == *task);
+            its.map(|one| one.worker_id.clone()).collect()
+        };
+        let owed = left.iter().filter(|task| taken.holds(task));
+        kept.owed = owed.map(|task| (task.clone(), its(task))).collect();
         kept.held_back = held;
+        // An older release held only by a finished task's session, nothing of it at work there: that session lets the worker go.
+        // One that runs tasks side by side is never held by a session at rest.
+        let mut lets_go: Vec<String> = Vec::new();
+        for worker in for_worker.values() {
+            let holds = seats.get(worker).and_then(|seat| seat.holds.clone());
+            let Some(task_id) = holds.flatten() else {
+                continue;
+            };
+            let is_idle = !taken
+                .at
+                .iter()
+                .any(|agent| taken.worker_of(agent) == Some(worker));
+            if is_idle && !taken.holds(&task_id) && kept.releasing.insert(task_id.clone()) {
+                lets_go.push(task_id);
+            }
+        }
+        kept.for_worker = for_worker;
         let mut holders: Vec<String> = (places.holders.iter())
             .map(|one| {
                 let thread = one.thread_id.as_deref().unwrap_or_default();
@@ -302,8 +364,9 @@ impl Inner {
         holders.sort();
         let waiting: Vec<String> = ranked.iter().map(|one| key_of(&one.waiter.agent)).collect();
         let shown = format!(
-            "{} {} {most}/{} {} {}",
+            "{} {} {} {most}/{} {} {}",
             held_in_order.join(","),
+            for_worker_in_order.join(","),
             holders.join(","),
             places.configured,
             places.online,
@@ -313,6 +376,7 @@ impl Inner {
             starts,
             left,
             shown,
+            lets_go,
         })
     }
 

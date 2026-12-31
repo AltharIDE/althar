@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
 import { adapterPatchFor, applyAdapterPatch, assertAdapterPatched } from '../../../desktop/scripts/adapterPatch.ts'
 import {
@@ -16,13 +16,16 @@ import {
 import { fetchNode, NODE_IN_APP, nodeProgram } from '../../../desktop/scripts/node.ts'
 import { NOTICES } from '../../../desktop/scripts/notices.ts'
 import { writeNotices } from './notices.ts'
+import { RUNTIME_PROGRAM } from './program.ts'
+import { BUNDLES_OWN, type Carried, carriedIn, reached } from './runtimes.ts'
 
 /*
  * What a packaged native Althar carries beside its program (crates/shell/src/resources.rs finds it): the runtime, dictation's and the
  * computer's processes as apps/desktop builds them for a package, what web content injects, the Node they all run on, and a flat
  * install of the packages they load: the agents' adapters, the terminals' node-pty, sharp, the speech engine and the computer's
  * driver, each pinned at the version the workspace runs, as Electron's package carries them (apps/desktop/scripts/package.ts).
- * CEF isn't among them: it comes the first time a page opens.
+ * CEF isn't among them: it comes the first time a page opens. The runtime in Rust goes beside the bundle, or in its place, where
+ * the build is asked for it (runtimes.ts).
  */
 
 const root = join(import.meta.dirname, '..', '..', '..', '..')
@@ -38,8 +41,15 @@ const own = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as {
 }
 export const { productName, version, description } = own
 
-/** The app's packages, less Electron's own updater: the native app has its own (crates/shell/src/updates). */
-const PACKAGES = [...ADAPTERS, ...NATIVE].filter((name) => name !== 'electron-updater')
+const carried = carriedIn(process.env)
+
+/**
+ * The app's packages, less Electron's own updater, as the native app has its own (crates/shell/src/updates), and less what a
+ * bundle that isn't there would load.
+ */
+const PACKAGES = [...ADAPTERS, ...NATIVE].filter(
+  (name) => name !== 'electron-updater' && (carried !== 'rust' || !BUNDLES_OWN.includes(name)),
+)
 
 /** The packages that name the agents' own programs, by the adapter that brings each, pinned as Electron's package pins them. */
 const PINNED: Record<string, string> = {
@@ -49,6 +59,21 @@ const PINNED: Record<string, string> = {
 
 /** The processes' bundles in `dist`: `assets` holds the chunks they share. */
 const BUNDLES = ['runtime', 'speech', 'computer', 'assets', 'overlay', 'viewer']
+
+/** The TypeScript runtime's entry: what a package with the Rust in its place leaves out, with every chunk only it loads. */
+const BUNDLE = 'runtime/runtime.js'
+/** What the app runs on Node all the same: dictation, the computer, and what a report says of the agents (`runtime/agents.js`). */
+const ENTRIES = ['runtime/agents.js', 'speech/speech.js', 'computer/worker.js']
+
+/** What a package has besides its packages and its Node, by which runtime it carries. */
+const filesOf = (carries: Carried): ReadonlyArray<string> => [
+  ...(carries === 'rust' ? [] : [BUNDLE]),
+  ...(carries === 'node' ? [] : [`runtime/${RUNTIME_PROGRAM}`]),
+  ...ENTRIES,
+  'overlay/overlay.js',
+  'overlay/diagram.js',
+  'viewer/index.html',
+]
 
 const CLAUDE_ADAPTER = join('node_modules', '@agentclientprotocol', 'claude-agent-acp')
 
@@ -88,26 +113,29 @@ export const assertResources = (resources: string, arch: string) => {
     if (!program.startsWith(realpathSync(resources)) || !existsSync(program))
       throw new Error(`The package has no ${binary.name}'s ${binary.file}`)
   }
-  for (const name of [
-    'runtime/runtime.js',
-    'runtime/agents.js',
-    'speech/speech.js',
-    'computer/worker.js',
-    'overlay/overlay.js',
-    'overlay/diagram.js',
-    'viewer/index.html',
-  ])
-    if (!existsSync(join(resources, name))) throw new Error(`The package has no ${name}`)
+  for (const name of filesOf(carried)) if (!existsSync(join(resources, name))) throw new Error(`The package has no ${name}`)
+  if (carried === 'rust' && existsSync(join(resources, BUNDLE))) throw new Error('The package has the runtime it leaves out')
   if (!existsSync(join(resources, NODE_IN_APP, 'bin', nodeProgram(process.platform)))) throw new Error('The package has no Node')
   if (!existsSync(join(resources, NOTICES))) throw new Error('The package has no notices of what it is made with')
   assertNoAgentPrograms(resources)
 }
 
-/** Lays the resources out in `resources` for a processor. */
-export const stageResources = async (resources: string, arch: string) => {
+/** Lays the resources out in `resources` for a processor, with the runtime in Rust built for it where the package carries it. */
+export const stageResources = async (resources: string, arch: string, runtime?: string) => {
   mkdirSync(resources, { recursive: true })
-  for (const name of BUNDLES)
-    cpSync(join(desktop, 'dist', name), join(resources, name), { recursive: true, filter: (path) => !path.endsWith('.map') })
+  const dist = join(desktop, 'dist')
+  // With no bundle, none of what it alone loads: of the shared chunks and the runtime's own folder, what the others reach.
+  const kept = carried === 'rust' ? reached(dist, ENTRIES) : undefined
+  const ships = (path: string) => {
+    if (path.endsWith('.map')) return false
+    const at = relative(dist, path).replaceAll('\\', '/')
+    return kept === undefined || !/^(?:assets|runtime)\//.test(at) || kept.has(at)
+  }
+  for (const name of BUNDLES) cpSync(join(dist, name), join(resources, name), { recursive: true, filter: ships })
+  if (runtime !== undefined) {
+    cpSync(runtime, join(resources, 'runtime', RUNTIME_PROGRAM))
+    chmodSync(join(resources, 'runtime', RUNTIME_PROGRAM), 0o755)
+  }
   const adapterIn = (name: string) => folderOf(join(desktop, 'package.json'), name)
   const pinned: Record<string, string> = {
     ...Object.fromEntries(
@@ -141,7 +169,7 @@ export const stageResources = async (resources: string, arch: string) => {
   )
   // npm skips bun's patches: the Claude adapter's is applied here.
   applyAdapterPatch(join(resources, CLAUDE_ADAPTER), adapterPatchFor(root, own.dependencies['@agentclientprotocol/claude-agent-acp']))
-  prunePrebuilds(resources, process.platform, arch)
+  if (PACKAGES.includes('node-pty')) prunePrebuilds(resources, process.platform, arch)
   pruneAgentPrograms(resources)
   // node-pty's helper that starts a shell comes from the registry without leave to run.
   for (const helper of globSync('node_modules/node-pty/prebuilds/*/spawn-helper', { cwd: resources }))
@@ -158,6 +186,6 @@ export const stageResources = async (resources: string, arch: string) => {
   cpSync(join(node, 'LICENSE'), join(resources, NODE_IN_APP, 'LICENSE'))
   // The licences of all of it, from what is there and what the bundles' maps say they were made of.
   const bundles = BUNDLES.map((name) => join(desktop, 'dist', name))
-  writeNotices(resources, bundles, process.platform, arch)
+  writeNotices(resources, bundles, process.platform, arch, runtime !== undefined)
   assertResources(resources, arch)
 }

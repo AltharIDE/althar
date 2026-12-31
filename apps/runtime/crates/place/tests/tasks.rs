@@ -97,7 +97,7 @@ impl Yard {
             git: althar(),
             ledger: home.ledger.clone(),
             instance,
-            worktree_root: trees.clone(),
+            worktree_root: trees.clone().into(),
             room: Room::default(),
             setups,
         });

@@ -6,10 +6,12 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use althar_connectors::model::CheckState;
+use althar_connectors::model::{CheckState, Product};
+use althar_connectors::testing::FakeServiceOptions;
 use althar_rt_workflow::changes::lead::Leave;
 use serde_json::json;
 
+use crate::pull_tools::hosted;
 use crate::push_left::{by_lead, turn};
 use crate::pushing::{Pushed, head};
 use crate::stage::{WORD, check};
@@ -149,4 +151,36 @@ async fn a_tag_that_isn_t_pushed_says_why() {
     *on.stage.lead.running.lock().unwrap() = false;
     let said = "Only a running lead can push a tag.";
     assert_eq!(calls().await.unwrap_err(), said);
+}
+
+/// Asked for again, a merge that waits goes on; but one asked for beside all of its task's is its own.
+#[tokio::test]
+async fn a_merge_asked_for_again_is_the_one_that_waits_unless_that_one_merges_more() {
+    let stage = hosted(FakeServiceOptions::of(Product::GitHub)).await;
+    stage.host.set_checks(1, &[check(CheckState::Running)]);
+    stage.word();
+    let errands = || stage.one::<i64>("SELECT count(*) FROM errands");
+    let merges = async |message: &str| {
+        let asked = json!({ "pull_request": "#1", "head": "head-1", "message": message });
+        stage.calls("merge_pull_request", asked).await.unwrap()
+    };
+    let waits = merges(WORD).await;
+    assert!(waits.contains("checks are running"), "{waits}");
+    let again = "input_00000000000000000000000000000008";
+    stage.run(&format!(
+        "INSERT INTO user_inputs (id, project_id, thread_id, sequence, command_id, body, author_actor_id, disposition, state, sender_kind, accepted_at)
+           SELECT '{again}', project_id, thread_id, 901, 'cmd_00000000000000000000000000000901', body, author_actor_id, disposition, state,
+             sender_kind, accepted_at FROM user_inputs WHERE id = '{WORD}';
+         INSERT INTO turn_delivery_inputs (delivery_id, user_input_id, project_id, position)
+           SELECT delivery_id, '{again}', project_id, 2 FROM turn_delivery_inputs WHERE user_input_id = '{WORD}';"
+    ));
+    assert_eq!(merges(again).await, waits);
+    assert_eq!(errands(), 1);
+    // That errand merges another after it.
+    stage.run(
+        "INSERT INTO errand_steps (errand_id, project_id, step_key, position, tool, target, request, waits, state)
+           SELECT errand_id, project_id, 'merge-2', 2, tool, target || '2', request, waits, 'waiting' FROM errand_steps",
+    );
+    merges(again).await;
+    assert_eq!(errands(), 2);
 }

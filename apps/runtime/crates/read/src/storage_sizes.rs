@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use althar_kit::files::{Size, is_beneath, measure, real_path};
+use althar_kit::files::{Size, TaskRoot, is_beneath, measure, real_path};
 use althar_rt_place::worktrees::on_disk;
 use althar_wire::generated::{PlaceId, StorageSize, StorageSizeDone};
 use futures_util::FutureExt as _;
@@ -22,7 +22,7 @@ const REFRESH_WITHIN: Duration = Duration::from_secs(180);
 pub struct Places {
     pub profile: PathBuf,
     pub logs: PathBuf,
-    pub worktrees: PathBuf,
+    pub worktrees: TaskRoot,
 }
 
 impl Places {
@@ -33,6 +33,7 @@ impl Places {
             logs,
             worktrees,
         } = self.clone();
+        let worktrees = worktrees.now();
         match place {
             PlaceId::Logs => (logs, [profile, worktrees]),
             PlaceId::Worktrees => (worktrees, [profile, logs]),
@@ -166,7 +167,7 @@ mod tests {
         StorageSizes::new(Places {
             profile: root.join("profile"),
             logs: root.join("profile/logs"),
-            worktrees: root.join("trees"),
+            worktrees: root.join("trees").into(),
         })
     }
 

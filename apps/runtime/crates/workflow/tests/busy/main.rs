@@ -6,5 +6,6 @@ mod support;
 
 mod giving;
 mod moving;
+mod on_workers;
 mod stage;
 mod turns;

@@ -143,6 +143,8 @@ interface Entry {
   readonly waits: string
   /** Kept from the person's press of Merge when checks pass: Althar takes its steps itself, and sends it back where it can't. */
   readonly pressed: boolean
+  /** The errand merges nothing else, as one of a task's several pull requests does. */
+  readonly alone: boolean
 }
 
 /** What a fresh read says of a step: for Errands, and for the line, what comes next and why. */
@@ -378,9 +380,10 @@ const entriesOf = (projectId: string) =>
       request: string
       waits: string
       messageId: string
+      merges: number
     }>`
       SELECT e.id AS errand_id, s.step_key, e.thread_id, e.state, e.created_at, s.task_id, s.target, s.head, s.target_branch AS branch, s.request, s.waits,
-        e.message_id
+        e.message_id, (SELECT count(*) FROM errand_steps m WHERE m.errand_id = e.id AND m.tool = s.tool) AS merges
       FROM errands e JOIN errand_steps s ON s.errand_id = e.id
       WHERE e.project_id = ${projectId} AND e.state IN ('open', 'paused') AND s.tool = ${MERGE_TOOL} AND s.state = 'waiting'
         AND NOT EXISTS (SELECT 1 FROM errand_steps earlier WHERE earlier.errand_id = e.id
@@ -389,7 +392,7 @@ const entriesOf = (projectId: string) =>
     const entries = rows.flatMap((row): Array<Entry> => {
       const request = decodeRequest(row.request)
       if (Option.isNone(request) || row.head === null || row.branch === null) return []
-      const { messageId, ...kept } = row
+      const { messageId, merges, ...kept } = row
       return [
         {
           ...kept,
@@ -398,6 +401,7 @@ const entriesOf = (projectId: string) =>
           request: request.value,
           raw: JSON.parse(row.request) as Record<string, unknown>,
           pressed: messageId.startsWith(PRESSED),
+          alone: merges === 1,
         },
       ]
     })
@@ -1782,30 +1786,40 @@ export class MergeLine extends Context.Service<
             return yield* refused(
               `${name} moved on to ${short(change.headSha)} since ${short(asked.head)}. Read it again before merging what nobody saw.`,
             )
-          // Sent back by the host's queue at this head on an errand of this thread's: the person's fresh word puts that step back
-          // in, as it is, so the errand goes on with the steps after it (a tag once it merges) and nothing else waits beside it.
-          for (const waiting of yield* provide(entriesOf(access.projectId)))
+          const method = asked.method ?? repository.merges[0] ?? 'merge'
+          // An errand of this thread's waits to merge it at this head already. Asked for the same way, that errand is what the
+          // person's fresh word is for: a second would only wait in line behind it. Sent back by the host's queue, their word
+          // puts its step back in, as it is, whichever way it was asked. So it goes on with the steps after it (a tag once it
+          // merges), and nothing else waits beside it. One asked for
+          // alone beside all of its task's stays its own, so either can be called off; a press's is Althar's to take.
+          for (const waiting of yield* provide(entriesOf(access.projectId))) {
             if (
-              waiting.state === 'open' &&
-              waiting.threadId === access.threadId &&
-              waiting.target.toLowerCase() === change.url.toLowerCase() &&
-              waiting.head === asked.head &&
-              (yield* provide(sentBackAt(waiting, asked.head)))
-            ) {
-              const current = yield* errands.turn(access)
-              if (access.role === 'reviewer' || !current.byPerson || !current.messages.includes(asked.message))
-                return yield* refused(
-                  "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
-                )
+              waiting.state !== 'open' ||
+              waiting.threadId !== access.threadId ||
+              waiting.target.toLowerCase() !== change.url.toLowerCase() ||
+              waiting.head !== asked.head
+            )
+              continue
+            const sentBack = yield* provide(sentBackAt(waiting, asked.head))
+            if (
+              !sentBack &&
+              (waiting.pressed || !waiting.alone || waiting.request.method !== method || waiting.request.now !== (asked.now === true))
+            )
+              continue
+            const current = yield* errands.turn(access)
+            if (access.role === 'reviewer' || !current.byPerson || !current.messages.includes(asked.message))
+              return yield* refused(
+                "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
+              )
+            if (sentBack)
               yield* provide(
                 note(access.projectId, stepOf(waiting), 'queue_readmitted', `readmitted:${asked.message}`, {
                   head: asked.head,
                   message: asked.message,
                 }),
               )
-              return yield* step(access, waiting)
-            }
-          const method = asked.method ?? repository.merges[0] ?? 'merge'
+            return yield* step(access, waiting)
+          }
           const not = notAllowed(repository, method)
           if (not !== undefined) return yield* refused(not)
           const way = yield* waysOf(host, repository, change.target)
