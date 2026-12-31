@@ -11,7 +11,7 @@ use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::links::seen;
 use althar_record::states::tasks::new_task;
-use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_record::{Envelope, Fact, WriteError, Writing, fields, set};
 use althar_rt_place::projects::names::{free_slug, slugify};
 use althar_rt_place::settings::switches;
 use althar_rt_store::cards::post_card;
@@ -56,6 +56,7 @@ impl Lead {
 pub struct Made<'a> {
     pub task_id: &'a str,
     pub slug: &'a str,
+    pub thread_id: &'a str,
     /// The pull request's title.
     pub title: &'a str,
 }
@@ -207,21 +208,23 @@ struct Making {
 }
 
 impl Making {
-    fn make(
+    fn make<E: From<ActError>>(
         &self,
         writing: &Writing<'_>,
-        also: impl FnOnce(&Writing<'_>, &Made<'_>) -> Result<(), ActError>,
+        also: impl FnOnce(&Writing<'_>, &Made<'_>) -> Result<(), E>,
         links: impl FnOnce(&Writing<'_>, &str) -> Result<(), ActError>,
-    ) -> Result<Rows, ActError> {
+    ) -> Result<Rows, E> {
         let rows = self.rows(writing)?;
         // Named in the transaction that makes it, before its card is shown.
         links(writing, &rows.task_id)?;
-        post_card(writing, &self.project_id, &rows.task_id)?;
+        let shown = post_card(writing, &self.project_id, &rows.task_id);
+        shown.map_err(ActError::from)?;
         // Found by the pull request it reviews, as by its title.
-        index_task(writing, &rows.task_id)?;
+        index_task(writing, &rows.task_id).map_err(ActError::from)?;
         let made = Made {
             task_id: &rows.task_id,
             slug: &rows.slug,
+            thread_id: &rows.thread_id,
             title: &self.pull.change.title,
         };
         also(writing, &made)?;
@@ -335,12 +338,15 @@ impl Reviews {
     /// read-only copy, opens the task with the person's words, and starts its lead on it. The task reviewing it already, where
     /// there is one. `links` names the task made in what asked for it, and `also` is what else must hold of it, both in the
     /// transaction that makes it.
-    pub async fn start(
+    pub async fn start<E>(
         &self,
         asked: Asked,
         links: impl FnOnce(&Writing<'_>, &str) -> Result<(), ActError> + Send + 'static,
-        also: impl FnOnce(&Writing<'_>, &Made<'_>) -> Result<(), ActError> + Send + 'static,
-    ) -> Result<Started, ActError> {
+        also: impl FnOnce(&Writing<'_>, &Made<'_>) -> Result<(), E> + Send + 'static,
+    ) -> Result<Started, E>
+    where
+        E: From<ActError> + From<WriteError> + Send + 'static,
+    {
         let inner = &self.0;
         let place = inner
             .projects
@@ -348,7 +354,7 @@ impl Reviews {
         let place = place.await.map_err(|error| refused(error.read()))?;
         let host = place.host.clone();
         if !host.capabilities().reviews {
-            return Err(Refusal::of(Why::Unsupported).into());
+            return Err(ActError::from(Refusal::of(Why::Unsupported)).into());
         }
         let repository = host.repository(&place.path).await.map_err(of_host)?;
         let pull = host.change_to_review(&repository, place.number).await;
@@ -360,7 +366,7 @@ impl Reviews {
         if !is_read {
             let state = Some(change.state.as_str().to_owned());
             let closed = Refusal::of(Why::Closed).called(&name);
-            return Err(Refusal { state, ..closed }.into());
+            return Err(ActError::from(Refusal { state, ..closed }).into());
         }
         let outside = from_outside(pull.member, pull.fork.as_deref());
         let author = change.author.as_ref();
@@ -372,7 +378,7 @@ impl Reviews {
             Ok::<_, ReadError>((already, switches(connection)?.post_team_reviews))
         };
         let read = inner.reads.run(Lane::Interactive, read).await;
-        let (already, team) = read?;
+        let (already, team) = read.map_err(ActError::from)?;
         let mut started = Started {
             task_id: String::new(),
             slug: String::new(),
@@ -435,7 +441,7 @@ impl Reviews {
                 fresh = true;
                 making.make(writing, also, links)
             })?;
-            Ok::<_, ActError>((rows, fresh))
+            Ok::<_, E>((rows, fresh))
         });
         let (rows, fresh) = made.await?;
         started.task_id.clone_from(&rows.task_id);

@@ -18,6 +18,7 @@ pub mod planner;
 mod proposing;
 mod pull_requests;
 mod releading;
+mod reviewing;
 mod settings;
 mod starting;
 mod tuning;
@@ -108,6 +109,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
             models::list_models(usable.clone(), call)
         })
         .and(steering(planning))
+        .and(reviews(planning))
         .and(settings(planning))
         .and(automations(planning))
 }
@@ -122,6 +124,14 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         .with("change_settings", move |call| {
             settings::change_settings(changes.clone(), call)
         })
+}
+
+/// The reviews of others' pull requests.
+fn reviews<A>(planning: &Planning) -> Handlers<A> {
+    let starts = planning.clone();
+    Handlers::default().with("review_pull_request", move |call| {
+        reviewing::review_pull_request(starts.clone(), call)
+    })
 }
 
 /// What starts work by itself.

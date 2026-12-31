@@ -21,7 +21,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use althar_tools::access::Access;
 use serde::Deserialize;
 
-use super::review::{Comment, Row, Step, written};
+use super::review::{Comment, Row, Step};
 use super::{Drafts, Inner, record};
 use crate::failed::Failed;
 
@@ -186,13 +186,28 @@ impl Content {
             "suggested" => self.suggested.clone(),
             "verdict" => self.verdict.clone(),
             "summary" => self.summary.clone(),
-            "comments" => written(&self.comments),
+            "comments" => as_given(&self.comments),
             "head_commit" => self.head_commit.clone(),
             "drafter" => self.drafter.clone(),
             "account" => self.account.clone(),
             "instructions" => self.instructions.clone(),
         )
     }
+}
+
+/// Its comments as they are first kept: each as its lead gave it, then its id.
+fn as_given(comments: &[Comment]) -> String {
+    let given = comments.iter().map(|comment| {
+        fields! {
+            "path" => comment.path.as_str(),
+            "line" => i64::from(comment.line),
+            "body" => comment.body.as_str(),
+            "severity" => comment.severity.as_str(),
+            "id" => comment.id.as_str(),
+            "kept" => comment.kept,
+        }
+    });
+    Json::List(given.collect()).text()
 }
 
 /// A draft kept: its id, or why it isn't one now.
@@ -305,7 +320,10 @@ impl Drafts {
         let inner = &self.0;
         // When the call came in: a draft posted since was posted while it was drafted, by another call at once with it or by the
         // person, and isn't drafted over with a review of its own.
-        let began = inner.ledger.write(None, |writing| Ok::<_, ActError>(writing.timestamp()?)).await?;
+        let began = inner
+            .ledger
+            .write(None, |writing| Ok::<_, ActError>(writing.timestamp()?))
+            .await?;
         let task_id = access.task_id.clone().unwrap_or_default();
         let (task, thread) = (task_id.clone(), access.thread_id.clone());
         let device = inner.instance.device_id.clone();
@@ -353,7 +371,10 @@ impl Drafts {
                 let id = writing.id::<kinds::ThreadItem>()?;
                 comment.id = format!("c{}", &id[id.len().saturating_sub(12)..]);
             }
-            let content = Content { comments, ..content };
+            let content = Content {
+                comments,
+                ..content
+            };
             let kept = keep(writing, (&access, &system), &review, &content, &began)?;
             if let (Ok(_), Some(task_id)) = (&kept, &access.task_id) {
                 // A chat on Scratch that drafted a review moves to the board.
@@ -379,7 +400,10 @@ impl Drafts {
             let posted = inner.reads.run(Lane::Interactive, posted).await?;
             Ok(Some(posted == Some(true)))
         };
-        let posted = inner.drafting.with_lock(&task_id, Box::pin(drafted)).await?;
+        let posted = inner
+            .drafting
+            .with_lock(&task_id, Box::pin(drafted))
+            .await?;
         let said = verdict_words(&asked.verdict);
         match posted {
             Some(true) => {

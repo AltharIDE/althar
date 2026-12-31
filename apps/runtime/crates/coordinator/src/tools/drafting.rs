@@ -5,7 +5,7 @@ use althar_kit::errors::ErrorCode;
 use althar_kit::js;
 use althar_record::json::sha256_hex;
 use althar_record::rusqlite::Connection;
-use althar_record::{Envelope, fields};
+use althar_record::{Envelope, Writing, fields};
 use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Shelf};
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::siblings::{Sibling, also_planned, siblings_of};
@@ -33,7 +33,10 @@ pub(super) struct Kind {
 
 /// What the person said in the turn the session is on, by id, in the order the turn read it: what they asked for, not what
 /// they sent since.
-fn said_in(connection: &Connection, session_id: &str) -> Result<Vec<(String, String)>, ReadError> {
+pub(super) fn said_in(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<(String, String)>, ReadError> {
     let said = "SELECT u.id, u.body FROM turn_deliveries d
         JOIN turn_delivery_inputs di ON di.delivery_id = d.id JOIN user_inputs u ON u.id = di.user_input_id
       WHERE d.provider_session_id = ?1
@@ -168,7 +171,8 @@ impl Planner {
             toward: toward.map(|toward| Some(toward.to_owned())),
             ..NewTask::called(envelope, &access.project_id, title)
         };
-        let also = Self::starts(access, trimmed);
+        let adopts = Self::starts(access, trimmed);
+        let also = |writing: &Writing<'_>, child: &CreatedTask| adopts(writing, child.into());
         let created = self.tasks.create_also(None, task, also).await;
         let created = created.map_err(|error| match error {
             NotStarted::Refused(words) => Failure::Refused(words),

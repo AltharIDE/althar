@@ -700,6 +700,7 @@ impl Runtime {
             drafting: drafting.clone(),
             picks,
             runs: runs.clone(),
+            reviews: reviews.clone(),
             goals: Default::default(),
             planning: Arc::default(),
             moves: moves.clone(),

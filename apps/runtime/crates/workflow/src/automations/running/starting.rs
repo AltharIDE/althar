@@ -16,10 +16,10 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use super::super::definition::Step;
 use super::super::events::{Sighting, Unsighted};
 use super::super::{Definition, cards, defined, load, refused};
-use super::{Inner, seen};
 use super::hearing::{Found, hour_of};
 use super::limits::Placed;
 use super::occurrences::{self, Begins, Cause, Kept, Occurrence, Slot, Went, pressed};
+use super::{Inner, seen};
 use crate::plans::{On, Proposal};
 
 const TITLE_LENGTH: usize = 60;

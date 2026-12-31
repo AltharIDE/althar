@@ -255,7 +255,12 @@ impl Inner {
     }
 
     /// A look that couldn't read what it listens to, where that waits on the person: said once an hour, as a run that failed.
-    pub(super) async fn could_not_read(&self, row: &Automation, at: i64, why: &str) -> Result<(), ActError> {
+    pub(super) async fn could_not_read(
+        &self,
+        row: &Automation,
+        at: i64,
+        why: &str,
+    ) -> Result<(), ActError> {
         let slot = local_of(at, &self.zone()).to_string();
         let (row, system) = (row.clone(), self.instance.system_id.clone());
         let keeping = self.ledger.write(None, move |writing| {

@@ -249,6 +249,20 @@
       "one": "\"NotConnected:.\"",
       "other": "\"Althar isn't connected to GitHub. Connect it, then try again.\"",
       "reason": "Why a pull request couldn't open where its host isn't connected is said on its card in words: the TypeScript's error has none there, and its name reaches the person."
+    },
+    {
+      "at": "answers › 33 GetThread.answer.turns.0.place",
+      "scenario": "an automation that reviews what is open, each once, and one again as it is pushed to",
+      "one": "0",
+      "other": "60000",
+      "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
+    },
+    {
+      "at": "database › turn_deliveries › turn#2 › timings.place",
+      "scenario": "an automation that reviews what is open, each once, and one again as it is pushed to",
+      "one": "0",
+      "other": "60000",
+      "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
     }
   ]
 }

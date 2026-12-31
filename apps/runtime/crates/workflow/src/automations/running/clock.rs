@@ -46,7 +46,8 @@ struct Left {
 }
 
 fn left(connection: &Connection) -> Result<Vec<Left>, ReadError> {
-    let sql = "SELECT id, automation_id, cause, due_at, subject <> '', slot FROM automation_occurrences
+    let sql =
+        "SELECT id, automation_id, cause, due_at, subject <> '', slot FROM automation_occurrences
         WHERE state = 'starting' AND task_id IS NULL";
     rows(connection, sql, [], |row| {
         let due: String = row.get(3)?;
@@ -169,8 +170,7 @@ impl Inner {
         let slot = Some(came.slot.as_str());
         let of = (Cause::Schedule, slot);
         let found = Box::pin(self.reads_first(row, &definition, Cause::Schedule)).await?;
-        self.fire(row, &definition, of, came.time, found)
-            .await?;
+        self.fire(row, &definition, of, came.time, found).await?;
         Ok(coming)
     }
 

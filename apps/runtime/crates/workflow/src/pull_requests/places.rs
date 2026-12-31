@@ -154,10 +154,7 @@ impl Projects {
         let (device, project) = (self.instance.device_id.clone(), project_id.to_owned());
         let read = move |connection: &Connection| {
             let (join, archived) = match here {
-                true => (
-                    "JOIN",
-                    "AND p.archived_at IS NULL",
-                ),
+                true => ("JOIN", "AND p.archived_at IS NULL"),
                 false => ("LEFT JOIN", ""),
             };
             let all = format!(

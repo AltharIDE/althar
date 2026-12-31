@@ -223,9 +223,7 @@ impl Inner {
         };
         let started = Box::pin(self.reviews.start(asked, links, |_, _| Ok(())));
         let (went, why) = match started.await {
-            Err(error) if is_refused(&error) => {
-                (Went::Failed, (self.says)(error.into()))
-            }
+            Err(error) if is_refused(&error) => (Went::Failed, (self.says)(error.into())),
             Err(error) => return Err(error),
             Ok(started) if started.already => {
                 (Went::Skipped, "A task reviews it already.".to_owned())

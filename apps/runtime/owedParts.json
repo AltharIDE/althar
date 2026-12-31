@@ -91,14 +91,6 @@
     },
     {
       "of": [
-        "StartPlan"
-      ],
-      "part": "the lead of a review of a pull request",
-      "waits": "The reviews of other people's pull requests",
-      "what": "A plan that reviews someone's pull request."
-    },
-    {
-      "of": [
         "StartTask",
         "CreateTask"
       ],
@@ -275,15 +267,6 @@
       "part": "pushing a task’s work from its worker",
       "waits": "Workers (R5)",
       "what": "For a task on a worker."
-    },
-    {
-      "of": [
-        "RunAutomationNow",
-        "AnswerQuestion"
-      ],
-      "part": "the reviews an automation starts",
-      "waits": "Reviews of other people's pull requests",
-      "what": "One whose work is a review. Its times come, and what it runs on happens, and start nothing, with no run kept."
     }
   ]
 }
