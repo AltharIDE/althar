@@ -34,6 +34,7 @@ import { pushes } from './pushes'
 import { reads } from './reads'
 import { resuming } from './resuming'
 import { reviewing } from './reviewing'
+import { reviewsCut } from './reviewsCut'
 import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
@@ -81,6 +82,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...holds,
   ...finishing,
   ...reviewing,
+  ...reviewsCut,
   ...handing,
   ...outside,
   ...stopping,
