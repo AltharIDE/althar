@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use althar_connectors::model::{ChangeState, CheckState};
+use althar_connectors::model::{ChangeState, Check, CheckState};
 use althar_domain::AggregateType;
 use althar_record::json::sha256_hex;
 use althar_record::rusqlite::{Connection, Row};
@@ -35,6 +35,8 @@ pub struct Told {
     /// What it tells of, and as what its command says it: `heard`, on a pull request, by its link, or on a change of the
     /// task's, by its folder; or a draft of the lead's own.
     pub about: (&'static str, String),
+    /// Which try of a round's it is asked for.
+    pub attempt: Option<i64>,
     pub body: String,
     /// It needs nothing of the lead now: it starts no turn, and is read with its next.
     pub note: bool,
@@ -289,6 +291,7 @@ impl ToLead<'_> {
             actor_id: None,
             thread_id: thread_id.clone(),
             about: ("heard", self.link.id.clone()),
+            attempt: None,
             body,
             note,
         };
@@ -405,10 +408,15 @@ impl Look<'_> {
     }
 
     /// The logs of what failed on a commit, as its lead reads them: none where its host can't say what did.
-    async fn failed_logs(&self, sha: &str) -> Vec<String> {
-        let Ok(checks) = self.host.checks(self.repository, sha, false).await else {
-            return Vec::new();
-        };
+    pub(super) async fn failed_logs(&self, sha: &str) -> Vec<String> {
+        match self.host.checks(self.repository, sha, false).await {
+            Ok(checks) => self.logs_of(&checks).await,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The same, of checks read already.
+    pub(super) async fn logs_of(&self, checks: &[Check]) -> Vec<String> {
         let failed = checks
             .iter()
             .filter(|check| check.state == CheckState::Failed);

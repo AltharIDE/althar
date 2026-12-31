@@ -1,0 +1,387 @@
+//! A round once its lead's turn on it is over, or its lead has gone (`settleRound`, `resumeRound`, `stoppedRounds`,
+//! packages/runtime/src/workflow/conflicts/changeConflicts.ts).
+
+use std::path::PathBuf;
+
+use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
+use althar_record::{Writing, fields};
+use althar_rt_store::ReadError;
+use althar_rt_store::follow_ups::End;
+use althar_rt_store::reads::first;
+
+use super::super::conflicts::said_of;
+use super::super::lead_stopped::Stopped;
+use super::super::turns::Listening;
+use super::Ask;
+use crate::conflicts::keeping::{self, Ended, Notice};
+use crate::conflicts::resolution::unresolved;
+use crate::conflicts::rounds::{Round, asked_on, under_way, unfollowed, worktree_of};
+use crate::conflicts::words::{ATTEMPTS, Again, Conflict, Left, change_of, note_for, where_line};
+use crate::failed::Failed;
+
+/// How a round that ended as Althar stopped failed.
+pub(in crate::changes) const STOPPED_MIDWAY: &str =
+    "Althar stopped while the lead was resolving it.";
+
+/// How a round comes to be looked at.
+#[derive(Clone, Debug, Default)]
+pub(in crate::changes) struct Settling {
+    /// Why it is over whatever the branch holds, where it isn't resolved.
+    why: Option<String>,
+    /// The person stopped its lead: it is theirs, resolved or not.
+    stopped: bool,
+    /// Its agent went on its own.
+    lost: bool,
+}
+
+impl Settling {
+    pub fn because(why: impl Into<String>) -> Self {
+        Self {
+            why: Some(why.into()),
+            ..Self::default()
+        }
+    }
+
+    fn stopped(why: impl Into<String>) -> Self {
+        Self {
+            stopped: true,
+            ..Self::because(why)
+        }
+    }
+}
+
+/// What stands in the way of a round's conflicts being resolved, in each repository where something does.
+struct Standing {
+    failures: Vec<String>,
+    /// Those where all that is left is to commit the merge.
+    uncommitted: Vec<Conflict>,
+    /// One's folder is gone, or git couldn't read it.
+    unread: bool,
+}
+
+/// The round a lead whose turn or session ended was asked for, where that is looked at now: not while more waits for it on the
+/// thread, which comes in its next turn, nor while it asks the person something, nor where another agent took over since.
+fn looked_at(
+    connection: &Connection,
+    end: &End,
+    running: bool,
+) -> Result<Option<Round>, ReadError> {
+    let Some(round) = asked_on(connection, end.thread_id())? else {
+        return Ok(None);
+    };
+    let one = |sql: &str, of: [&str; 2]| {
+        Ok::<_, ReadError>(first::<i64>(connection, sql, of, |row| row.get(0))?.is_some())
+    };
+    if let End::TurnEnded(turn) = end {
+        let queued = "SELECT 1 FROM user_inputs WHERE thread_id = ?1 AND state = ?2 LIMIT 1";
+        let taken_over = "SELECT 1 FROM turn_deliveries WHERE id = ?1 AND provider_session_id <> (SELECT id FROM provider_sessions
+              WHERE thread_id = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1) LIMIT 1";
+        if one(queued, [&round.thread_id, "queued"])?
+            || running && one(taken_over, [&turn.turn_id, &round.thread_id])?
+        {
+            return Ok(None);
+        }
+    }
+    let asking = "SELECT 1 FROM attention_requests WHERE task_id = ?1 AND kind = 'question' AND state = ?2 LIMIT 1";
+    let asks = one(asking, [&round.task_id, "open"])?;
+    Ok((!asks).then_some(round))
+}
+
+impl Listening {
+    /// The round to look at as a lead's turn or session ends, and how: once the lead is done, after a turn. A turn the person
+    /// interrupted is theirs to carry on; one its agent went in the middle of is looked at as its session ends, which says how.
+    pub(in crate::changes) async fn round_ended(
+        &self,
+        end: &End,
+    ) -> Result<Option<(Round, Settling)>, Failed> {
+        let running = self.lead.running(end.thread_id());
+        let how = match end {
+            End::TurnEnded(turn) => {
+                let why = turn.error_class.as_deref();
+                if turn.state == "interrupted"
+                    || matches!(why, Some("usage_limit" | "agent_exited"))
+                {
+                    return Ok(None);
+                }
+                Settling::default()
+            }
+            End::SessionEnded(_) if running => return Ok(None),
+            End::SessionEnded(session) => match session.state.as_str() {
+                "superseded" => return Ok(None),
+                // Stopped by the person, it is theirs: it isn't started again to try once more. Gone on its own, it is asked again.
+                "completed" => Settling::stopped("The lead was stopped before it resolved it."),
+                state => Settling {
+                    lost: state == "lost",
+                    ..Settling::default()
+                },
+            },
+            _ => return Ok(None),
+        };
+        let end = end.clone();
+        let read = self.read(move |connection| looked_at(connection, &end, running));
+        Ok(read.await?.map(|round| (round, how)))
+    }
+
+    /// Where each of these repositories' folders of the task is; none where it is gone.
+    pub(super) async fn folders_of(
+        &self,
+        task_id: &str,
+        slugs: Vec<String>,
+    ) -> Result<Vec<Option<PathBuf>>, Failed> {
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let read = self.read(move |connection| {
+            let each = slugs.iter().map(|slug| {
+                let path = worktree_of(connection, &device, &task, slug)?;
+                Ok(path.map(PathBuf::from))
+            });
+            each.collect::<Result<Vec<_>, ReadError>>()
+        });
+        Ok(read.await?)
+    }
+
+    pub(super) async fn ended_of(
+        &self,
+        task_id: &str,
+        conflicts: &[Conflict],
+    ) -> Result<Ended, Failed> {
+        let slugs = conflicts.iter().map(|one| one.repository.clone()).collect();
+        self.heads_of(task_id, slugs).await
+    }
+
+    async fn round_stands(
+        &self,
+        task_id: &str,
+        conflicts: &[Conflict],
+    ) -> Result<Standing, Failed> {
+        let slugs = conflicts.iter().map(|one| one.repository.clone()).collect();
+        let folders = self.folders_of(task_id, slugs).await?;
+        let mut standing = Standing {
+            failures: Vec::new(),
+            uncommitted: Vec::new(),
+            unread: false,
+        };
+        for (conflict, folder) in conflicts.iter().zip(folders) {
+            let left = match folder.filter(|folder| folder.exists()) {
+                None => {
+                    standing.unread = true;
+                    Some(Left::why("Its worktree is gone."))
+                }
+                // Git failing in one repository is why that one isn't resolved: the round is still settled.
+                Some(folder) => match unresolved(&self.git, &folder, conflict).await {
+                    Ok(left) => left,
+                    Err(failed) => {
+                        tracing::warn!(error = %failed, "Could not read the worktree of a conflict");
+                        standing.unread = true;
+                        let said = said_of(&failed);
+                        Some(Left::why(format!(
+                            "Althar couldn’t read its worktree: {said}"
+                        )))
+                    }
+                },
+            };
+            let Some(Left { why, uncommitted }) = left else {
+                continue;
+            };
+            standing.failures.push(match conflicts.len() {
+                1 => why,
+                _ => format!("{}: {why}", conflict.name),
+            });
+            if uncommitted {
+                standing.uncommitted.push(conflict.clone());
+            }
+        }
+        Ok(standing)
+    }
+
+    /// Looks at a round once the lead's turn on it is over. Resolving the conflict, it is resolved or not; fixing the checks that
+    /// failed on what Althar pushed, a fix is committed on top of it or not. Done, it goes on, unless its lead was stopped, when
+    /// it waits for the person; not, the lead is asked once more with why, unless it was stopped or has been asked enough, and
+    /// then it is the person's. For whoever has its task to itself.
+    pub(in crate::changes) async fn settle_round(
+        &self,
+        id: &str,
+        how: Settling,
+    ) -> Result<(), Failed> {
+        let round = self.round_now(id).await?;
+        let Some(round) = round.filter(Round::is_resolving) else {
+            return Ok(());
+        };
+        let conflicts = round.on()?;
+        let Standing {
+            mut failures,
+            uncommitted,
+            ..
+        } = self.round_stands(&round.task_id, &conflicts).await?;
+        let ended = self.ended_of(&round.task_id, &conflicts).await?;
+        // Asked to fix the checks on what Althar pushed: what it pushed is where a fix goes on top.
+        let fixing = round.pushed_head.as_deref();
+        if fixing.is_some_and(|pushed| ended.iter().all(|(_, head)| head == pushed))
+            && failures.is_empty()
+        {
+            failures.push("Nothing was committed to fix them.".to_owned());
+        }
+        let place = self.place_of(&round.task_id, round.url.as_deref()).await?;
+        let place = place.as_deref();
+        let on = where_line(&conflicts);
+        if failures.is_empty() {
+            // Its lead stopped, what it did is the person's to look at: nothing is pushed for it.
+            if how.stopped && round.url.is_some() {
+                let title = match fixing {
+                    None => format!("The lead resolved the conflict with {on}."),
+                    Some(_) => "The lead fixed the checks on the merge.".to_owned(),
+                };
+                let said =
+                    Notice::info(title).saying(format!("Not pushed to {}.", change_of(place)));
+                return self
+                    .end_round(round, Some(ended), Some(said), fields! {})
+                    .await;
+            }
+            return match fixing {
+                None => self.resolved(&round, &conflicts, ended, place).await,
+                Some(base) => self.fixed(&round, base, ended, place).await,
+            };
+        }
+        let only_commit = uncommitted.len() == failures.len();
+        let asked_before = how.why.is_some();
+        failures.splice(0..0, how.why);
+        let failure = failures.join(" ");
+        let again = |failure: &str| {
+            let left = if only_commit { &uncommitted[..] } else { &[] };
+            let again = Again {
+                failure,
+                uncommitted: left,
+            };
+            note_for(&conflicts, place, Some(again), None)
+        };
+        // Its agent went on its own partway: that try isn't the lead's, and it is asked again, once for each.
+        if how.lost && fixing.is_none() && self.rounds.first_lost(&round) {
+            let said = Notice::info(format!(
+                "The lead stopped before it resolved the conflict with {on}."
+            ));
+            self.say_of(&round, said.saying("The lead is asked again."))
+                .await?;
+            let body = again(&format!(
+                "Your agent stopped before you were done. {failure}"
+            ));
+            let ask = Ask {
+                by: "trying again",
+                attempt: round.attempt,
+                body,
+                why: fields! { "failure" => failure, "lost" => true },
+            };
+            return Box::pin(self.ask_lead(&round.id, ask)).await;
+        }
+        // A fix for the checks is the lead's one more try already: only resolving the conflict is asked again.
+        if fixing.is_none() && !asked_before && round.attempt < ATTEMPTS {
+            let said = Notice::info(format!(
+                "The conflict with {on} isn’t resolved yet: {failure}"
+            ));
+            self.say_of(&round, said.saying("The lead is trying once more."))
+                .await?;
+            // Asked to commit it where that is all that was left, not to resolve it again.
+            let ask = Ask {
+                by: "trying again",
+                attempt: round.attempt + 1,
+                body: again(&failure),
+                why: fields! { "failure" => failure },
+            };
+            return Box::pin(self.ask_lead(&round.id, ask)).await;
+        }
+        let title = match fixing {
+            None => format!("The lead couldn’t resolve the conflict with {on}."),
+            Some(_) => "The lead couldn’t fix the checks on the merge.".to_owned(),
+        };
+        let said = Notice::warning(title).saying(failure.as_str());
+        let system = self.instance.system_id.clone();
+        let failing = move |writing: &Writing<'_>| {
+            keeping::fail(writing, &system, &round, (&failure, &ended), said)
+        };
+        Ok(self.ledger.write(None, failing).await?)
+    }
+
+    async fn say_of(&self, round: &Round, said: Notice) -> Result<(), Failed> {
+        let round = round.clone();
+        let saying = move |writing: &Writing<'_>| keeping::say(writing, round.thread(), said);
+        Ok(self.ledger.write(None, saying).await?)
+    }
+
+    pub(super) async fn end_round(
+        &self,
+        round: Round,
+        ended: Option<Ended>,
+        said: Option<Notice>,
+        payload: Json,
+    ) -> Result<(), Failed> {
+        let system = self.instance.system_id.clone();
+        let ending = move |writing: &Writing<'_>| {
+            keeping::end(writing, &system, &round, ended.as_ref(), (said, payload))
+        };
+        Ok(self.ledger.write(None, ending).await?)
+    }
+
+    /// A round an earlier launch left with its lead at work. Resolved by then, it is settled so; still conflicting, its lead is
+    /// asked again once it has a place, rather than the round handed to the person for Althar's own stop. One fixing the checks on
+    /// what Althar pushed, or whose folder is gone, is settled as it stands. One its lead is at already, started again before this
+    /// looked, is looked at as that ends.
+    pub(super) async fn resume_round(&self, id: &str) -> Result<(), Failed> {
+        let round = self.round_now(id).await?;
+        let Some(round) = round.filter(|round| round.is_resolving() && !round.is_waiting()) else {
+            return Ok(());
+        };
+        if !self.lead.hears() || self.lead.running(&round.thread_id) {
+            return Ok(());
+        }
+        let conflicts = round.on()?;
+        let standing = self.round_stands(&round.task_id, &conflicts).await?;
+        if round.pushed_head.is_some() || standing.unread {
+            let how = Settling::because(STOPPED_MIDWAY);
+            return self.settle_round(id, how).await;
+        }
+        if standing.failures.is_empty() {
+            return self.settle_round(id, Settling::default()).await;
+        }
+        let place = self.place_of(&round.task_id, round.url.as_deref()).await?;
+        let body = note_for(&conflicts, place.as_deref(), None, None);
+        let system = self.instance.system_id.clone();
+        let waiting =
+            move |writing: &Writing<'_>| keeping::waits_again(writing, &system, &round, body);
+        Ok(self.ledger.write(None, waiting).await?)
+    }
+
+    /// A round on a pull request Althar no longer listens to: the person's, since nothing it does there is heard.
+    pub(super) async fn unfollow_round(&self, id: &str) -> Result<(), Failed> {
+        let Some(round) = self.round_now(id).await? else {
+            return Ok(());
+        };
+        let ended = self.ended_of(&round.task_id, &round.on()?).await?;
+        let system = self.instance.system_id.clone();
+        let ending = move |writing: &Writing<'_>| unfollowed(writing, &system, &round, ended);
+        Ok(self.ledger.write(None, ending).await?)
+    }
+
+    /// The person stopped or interrupted a task's lead, which was recorded as they did: what it was resolving waits for them, and
+    /// the checks of a round waiting on them are theirs. For whoever has the task to itself.
+    pub(in crate::changes) async fn stopped_rounds(
+        &self,
+        task_id: &str,
+        how: Stopped,
+    ) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let rounds = self.read(move |connection| under_way(connection, &task, None));
+        let how = how.as_str();
+        for round in rounds.await? {
+            if round.is_resolving() {
+                let stopped = Settling::stopped(format!("You {how} the lead."));
+                self.settle_round(&round.id, stopped).await?;
+                continue;
+            }
+            let place = self.place_of(&round.task_id, round.url.as_deref()).await?;
+            let place = change_of(place.as_deref());
+            let said = format!("You {how} the lead. The checks on {place} are yours.");
+            self.end_round(round, None, Some(Notice::info(said)), fields! {})
+                .await?;
+        }
+        Ok(())
+    }
+}

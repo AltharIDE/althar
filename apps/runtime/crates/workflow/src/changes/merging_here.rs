@@ -24,6 +24,7 @@ use super::local_merge::{
     InTheWay, Move, Moving, Plan, Refused, apply_merges, checked_out, plan_merge, undo_merge,
     unhalve,
 };
+use super::resolving::task_on;
 use super::settling::Here;
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -35,7 +36,7 @@ const MERGING: &str = "refs/althar/merging/";
 pub(super) struct Repository {
     folder_id: String,
     pub slug: String,
-    name: String,
+    pub name: String,
     pub base: String,
     pub root: PathBuf,
     pub worktree: PathBuf,
@@ -461,9 +462,19 @@ impl Listening {
         let detail: Vec<String> = detail.collect();
         let why = match self.askable(task_id, None, Asking::default()).await? {
             Askable::Resolving | Askable::Checking => MergeRefusal::Resolving,
-            // Its lead's round comes with sessions.
+            // One whose lead this runtime reaches no way is the person's, as it stands.
+            Askable::Yes if self.asks_nobody(task_id).await?.is_some() => MergeRefusal::Conflicts,
             Askable::Yes => {
-                return Err(ActError::owed("asking a task’s lead to resolve a conflict").into());
+                let mut found = Vec::new();
+                for (one, files) in conflicting {
+                    found.push(self.conflict_here(one, files.to_vec()).await?);
+                }
+                let task = task_id.to_owned();
+                let task = self.read(move |connection| task_on(connection, &task));
+                if let Some(task) = task.await? {
+                    self.begin_round(task, None, found, None).await?;
+                }
+                MergeRefusal::Resolving
             }
             Askable::Off | Askable::Handed | Askable::Why { .. } => MergeRefusal::Conflicts,
         };
