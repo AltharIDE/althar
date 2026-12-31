@@ -5,17 +5,22 @@
 
 use althar_connectors::model::{ChangeRequest, ChangeState};
 use althar_kit::background::contained;
+use althar_record::fields;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
 
 use super::checks::{ChecksRead, Part};
 use super::conflicts::{How, Stands};
-use super::lead::Telling;
+use super::heard::heard_at;
+use super::lead::{Telling, ToLead};
 use super::look::{Look, Looked};
+use super::pushed::sent_to;
+use super::pushing::is_commit;
 use super::records::Snapshot;
 use super::said::ForLead;
 use super::turns::Listening;
+use crate::conflicts::rounds::is_under_way;
 use crate::conflicts::words::FailedChecks;
 use crate::failed::Failed;
 
@@ -124,6 +129,7 @@ impl Look<'_> {
                 note: false,
             };
             self.tell_lead(&said, telling).await?;
+            self.together(looked).await;
             return Ok(Some(Rest {
                 now: (*now).clone(),
                 held: looked.held,
@@ -136,7 +142,63 @@ impl Look<'_> {
         self.tell_lead(&notes, note).await?;
         self.tells(looked, &checks, parts, (addressed, began))
             .await?;
+        self.together(looked).await;
         Ok(None)
+    }
+
+    /// What can't be brought together now is tried again by the next look.
+    async fn together(&self, looked: &Looked<'_>) {
+        if looked.now.state != ChangeState::Open || looked.held {
+            return;
+        }
+        let bringing = Box::pin(self.bring_together(looked));
+        if let Some(Err(error)) = contained(bringing).await {
+            tracing::warn!(%error, "Could not have the lead bring in what was pushed to its pull request");
+        }
+    }
+
+    /// Someone else pushed to the pull request, such as with the host's "Update branch": its head is neither what Althar last
+    /// pushed nor on the task's branch, so the two have parted and a plain push would be refused. Its lead is told once a head to
+    /// merge it in, started again if it must be, rather than leaving it to the person. Not while a conflict round is under way:
+    /// the round brings the branches together itself.
+    async fn bring_together(&self, looked: &Looked<'_>) -> Result<(), Failed> {
+        let of = self.of;
+        // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge.
+        let head = looked.now.head_sha.as_deref();
+        let Some(head) = head.filter(|head| is_commit(head) && of.lead.hears()) else {
+            return Ok(());
+        };
+        let (link, url) = (self.link.clone(), looked.after.url().to_owned());
+        let (id, at) = (format!("parted:{head}"), head.to_owned());
+        let its = id.clone();
+        let read = self.read(move |connection| {
+            let sent = sent_to(connection, &link.project_id, &url)?;
+            Ok(sent.as_ref() == Some(&at)
+                || heard_at(connection, &link.id, "parted", &its)?.is_some()
+                || is_under_way(connection, &link.task_id, None)?)
+        });
+        if read.await? {
+            return Ok(());
+        }
+        let (task, url) = (&self.link.task_id, looked.after.url());
+        let Some(folder) = of.worktree_of(task, url).await? else {
+            return Ok(());
+        };
+        if of.git.on_head(&folder.path, head).await {
+            return Ok(());
+        }
+        // Fetched first, so the lead has the commits to merge.
+        let note = of.merge_note(task, Some(url)).await?;
+        let telling = Telling {
+            wake: true,
+            note: false,
+        };
+        // Told before it is kept that it was: a look a stop cuts short between them says it once all the same.
+        let link = self.link;
+        ToLead { of, link }.tell_once(&id, note, telling).await?;
+        self.hear("parted", id, fields! { "sha" => head }, None)
+            .await?;
+        Ok(())
     }
 
     /// Tells the lead what is its to act on, but the checks that failed where they are another's, or the person's since.

@@ -8,6 +8,7 @@ mod support;
 mod attached_own;
 mod attaching;
 mod base_only;
+mod bringing;
 mod closing;
 mod conflict_looks;
 mod conflicting;
