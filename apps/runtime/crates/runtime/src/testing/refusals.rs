@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use althar_protocol::frames::{Incoming, Outgoing};
+use althar_wire::wire;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
@@ -47,8 +48,10 @@ fn refused_in(file: &Path) -> Vec<Value> {
 
 /// The id of the call a frame asks, where it is one `file` names.
 fn refused_call(frame: &[u8], file: &Path) -> Option<Value> {
-    let [kind, message] = serde_json::from_slice::<[Value; 2]>(frame).ok()?;
-    let asks = kind == 0 && message["_tag"] == "Request";
+    // In the contract's own encoding, `[0, message]`.
+    let sent = wire::decode_json(frame).ok()?;
+    let message = &sent[1];
+    let asks = sent[0].as_f64() == Some(0.0) && message["_tag"] == "Request";
     (asks && refused_in(file).contains(&message["tag"])).then(|| message["id"].clone())
 }
 
@@ -67,7 +70,7 @@ impl<I: Incoming, O: Outgoing> Incoming for Allowed<I, O> {
             let cause = json!([{ "_tag": "Fail", "error": error }]);
             let exit = json!({ "_tag": "Failure", "cause": cause });
             let answer = json!([1, { "_tag": "Exit", "requestId": id, "exit": exit }]);
-            let answer = answer.to_string().into_bytes();
+            let answer = wire::encode_json(&answer).map_err(io::Error::other)?;
             self.outgoing.lock().await.send(answer).await?;
         }
     }
@@ -100,7 +103,7 @@ mod tests {
 
     impl Outgoing for Heard {
         async fn send(&mut self, body: Vec<u8>) -> io::Result<()> {
-            let said = serde_json::from_slice(&body).unwrap();
+            let said = wire::decode_json(&body).unwrap();
             self.0.lock().unwrap().push(said);
             Ok(())
         }
@@ -114,12 +117,12 @@ mod tests {
         let file = folder.path().join("refused.json");
         let call = |id: &str, tag: &str| {
             let request = json!([0, { "_tag": "Request", "id": id, "tag": tag, "payload": {} }]);
-            request.to_string().into_bytes()
+            wire::encode_json(&request).unwrap()
         };
         let asked = vec![
             call("1", "Send"),
             call("2", "StopTask"),
-            json!([2, 0]).to_string().into_bytes(),
+            wire::encode_json(&json!([1])).unwrap(),
         ];
         let handed_on = |refused: Option<PathBuf>, heard: Heard| {
             let ways = (Said(asked.clone()), heard);

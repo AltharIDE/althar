@@ -34,6 +34,8 @@ fn serves_until_it_is_told_to_stop() {
     let (code, log, errors) = app.ended();
     assert_eq!((code, errors.as_str()), (Some(0), ""));
     let lines: Vec<&str> = log.lines().collect();
+    let size = "level=INFO message=\"Startup profile\" projects=";
+    assert!(lines.iter().any(|line| line.starts_with(size)), "{log}");
     // Between the first and the last, the store's own stages.
     let own = [lines[0], lines[lines.len() - 2], lines[lines.len() - 1]];
     for (line, begins) in own.iter().zip([

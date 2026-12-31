@@ -56,6 +56,7 @@ use althar_rt_reach::phones::{Phones, PhonesTls};
 use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
+use althar_rt_read::host::store_size;
 #[cfg(not(feature = "testing"))]
 use althar_rt_read::load::ThisComputer;
 use althar_rt_read::load::{self, MachineLoad};
@@ -114,7 +115,7 @@ pub enum StartError {
         folder: PathBuf,
         error: std::io::Error,
     },
-    /// Where the feed stands couldn't be read.
+    /// Where the feed stands, or how much the store holds, couldn't be read.
     #[error("The change feed couldn't be read: {0}")]
     Feed(ReadError),
     /// The agents, or those the person connected, couldn't be read.
@@ -911,6 +912,17 @@ impl Runtime {
         if let Some(Err(error)) = kept {
             tracing::warn!(%error, "Which version opened the store could not be kept");
         }
+        let size = reads.run(Lane::Interactive, store_size).await;
+        let size = size.map_err(StartError::Feed)?;
+        let database = environment.database();
+        let bytes = on_disk(move || std::fs::metadata(database)).await;
+        tracing::info!(
+            projects = size.projects,
+            tasks = size.tasks,
+            threads = size.threads,
+            database_bytes = bytes.and_then(Result::ok).map(|file| file.len()),
+            "Startup profile"
+        );
         Ok(Self {
             serving,
             phones,
