@@ -290,6 +290,20 @@ impl FakeService {
         self.lock().makers.insert(sha.to_owned(), author);
     }
 
+    /// Calls to a method, by its name in the TypeScript, are held from now on, until `let_go`: `is_held`, for what waits for
+    /// them (`waits_for`).
+    pub fn hold(&self, method: String) {
+        self.lock().held.insert(method);
+    }
+
+    pub fn let_go(&self) {
+        self.lock().held.clear();
+    }
+
+    pub fn is_held(&self, method: &str) -> bool {
+        self.lock().held.contains(method)
+    }
+
     /// The next call to a method, by its name in the TypeScript, fails with this.
     pub fn fail_next(&self, method: &str, reason: Reason, failure: FakeFailure) {
         let FakeFailure {

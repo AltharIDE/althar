@@ -154,6 +154,8 @@ pub(super) struct State {
     pub writes: u64,
     pub calls: Vec<String>,
     pub failures: HashMap<String, Failure>,
+    /// The methods whose calls wait.
+    pub held: HashSet<String>,
     lost_answers: HashSet<String>,
     pub repositories: Repositories,
     pub releases: Releases,
@@ -206,6 +208,7 @@ impl State {
             writes: 0,
             calls: Vec::new(),
             failures: HashMap::new(),
+            held: HashSet::new(),
             lost_answers: HashSet::new(),
             repositories: Repositories::new(product, account, options.web_url.clone()),
             releases: Releases::default(),

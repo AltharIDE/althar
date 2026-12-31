@@ -343,7 +343,12 @@ fn read_through(
     (at, read): (i64, &mut HashMap<String, i64>),
 ) {
     let is_read = |one: &&ReadThrough| one.found.iter().all(|key| handled.contains(key));
-    read.extend(through.iter().filter(is_read).map(|one| (one.on.clone(), at)));
+    read.extend(
+        through
+            .iter()
+            .filter(is_read)
+            .map(|one| (one.on.clone(), at)),
+    );
 }
 
 /// What a look found that it hasn't seen, the oldest first, and the same thing twice in one look (a pull request in two of its

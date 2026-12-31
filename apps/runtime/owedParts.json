@@ -61,13 +61,6 @@
       "part": "a setup a task’s lead records",
       "waits": "`record_setup`",
       "what": "record_setup keeps shell lines each new worktree runs, and in the TypeScript asks nobody (packages/runtime/src/workspace/launches/setups.ts:868): as it is served here, it waits for the person on the card a change to project/running's setup does."
-    },
-    {
-      "of": [
-        "RunAutomationNow"
-      ],
-      "waits": "The automations' next part",
-      "what": "A run whose lead is done and whose review still goes on past its minutes is left to end, where the TypeScript skips the review."
     }
   ],
   "refused": [

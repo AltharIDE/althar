@@ -407,8 +407,9 @@ impl Inner {
         let row = self.ledger.write(None, reading).await?;
         let definition = defined(&row)?;
         definition.runs_here()?;
+        let due = self.now();
         let found = Box::pin(self.reads_first(&row, &definition)).await?;
-        self.fire(&row, &definition, (Cause::Now, None), self.now(), found)
+        self.fire(&row, &definition, (Cause::Now, None), due, found)
             .await?;
         let (id, item) = (automation_id.to_owned(), item_id.map(str::to_owned));
         let answering = self.ledger.write(None, move |writing| {

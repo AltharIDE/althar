@@ -26,7 +26,8 @@ export const works = [
   { say: 'It is in.' },
 ] as const
 
-export const passes = (words: string) => [{ call: 'report_review', input: { verdict: 'pass', summary: words } }, { say: 'It holds.' }] as const
+export const passes = (words: string) =>
+  [{ call: 'report_review', input: { verdict: 'pass', summary: words } }, { say: 'It holds.' }] as const
 
 /** A finding in the file its lead wrote. */
 export const half = {

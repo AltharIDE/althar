@@ -133,6 +133,10 @@ enum HostAct {
     Requires {
         checks: Vec<String>,
     },
+    Hold {
+        method: String,
+    },
+    LetGo {},
     Fail {
         method: String,
         reason: Reason,
@@ -245,6 +249,8 @@ impl FakeService {
             }
             HostAct::Queues {} => self.merge_queue(),
             HostAct::Requires { checks } => self.requires(checks),
+            HostAct::Hold { method } => self.hold(method),
+            HostAct::LetGo {} => self.let_go(),
             HostAct::Fail {
                 method,
                 reason,

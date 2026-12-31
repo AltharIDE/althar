@@ -368,6 +368,10 @@ export interface FakeControls {
     status?: number,
     said?: { readonly message?: string; readonly after?: number; readonly undone?: boolean },
   ): void
+  /** Calls to `method` are held from now on, until `letGo`: `isHeld`, for what waits for them (`waitsFor`). */
+  hold(method: string): void
+  letGo(): void
+  isHeld(method: string): boolean
   /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: these two so far. */
   loseAnswer(method: 'openChange' | 'merge'): void
   /** Every change opened, with every comment on it, Althar's included. */
@@ -654,6 +658,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     if (change === undefined) throw new Error(`No change ${number}`)
     return change
   }
+  /** The methods whose calls wait. */
+  const held = new Set<string>()
   /** When each that merged or closed did. */
   const ended = new Map<number, string>()
   const update = (number: number, set: Partial<ChangeRequest>) => {
@@ -1631,6 +1637,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     get updated() {
       return [...updates]
     },
+    hold: (method) => void held.add(method),
+    letGo: () => held.clear(),
+    isHeld: (method) => held.has(method),
     failNext: (method, reason, retryAt, status, said) =>
       void failures.set(method, {
         reason,
