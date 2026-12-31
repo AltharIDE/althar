@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 /*
  * Which MCP server a tool call goes to, and which of its tools (ADR-097, "MCP
  * calls and the irreversible list"), read two ways for two uses:
@@ -85,8 +87,29 @@ export const mcpCallInInput = (input: unknown): McpCall | undefined => {
   return NAME.test(server) && TOOL.test(tool) ? { server, tool } : undefined
 }
 
-/** What an MCP call is called with: its input, or, where the input is the call itself, as Codex's bridge gives it, its `arguments`. */
-export const mcpArgumentsOf = (input: unknown): unknown => (mcpCallInInput(input) === undefined ? input : record(input)?.['arguments'])
+/**
+ * What an MCP call is called with: its input, or, where the input is the call itself, as Codex's bridge gives it, its `arguments`.
+ * No bridge says more beside those, so what is there is the tool's own input, only shaped as a call, and is read before them.
+ */
+export const mcpArgumentsOf = (input: unknown): unknown => {
+  if (mcpCallInInput(input) === undefined) return input
+  const { server: _, tool: __, arguments: held, ...beside } = record(input)!
+  if (Object.keys(beside).length === 0) return held
+  return { ...(record(held) ?? (held === undefined ? {} : { arguments: held })), ...beside }
+}
+
+/**
+ * An input as its tool is given it. Antigravity's bridge wraps it, `{ arguments }`, and says its fields again beside that;
+ * `also` is what those say, where they say another value than the wrapped one.
+ */
+export const unwrapped = (input: unknown, names: ToolNames | undefined): { readonly input: unknown; readonly also?: unknown } => {
+  const { arguments: held, ...beside } = record(input) ?? {}
+  const given = record(held)
+  if (names !== 'envelope' || given === undefined || mcpCallInInput(input) !== undefined) return { input }
+  const whole = { ...beside, ...given }
+  const also = { ...given, ...beside }
+  return isDeepStrictEqual(whole, also) ? { input: whole } : { input: whole, also }
+}
 
 /** A server and tool said as such, `{ server, tool }`: the server by any name, as its configuration gives it. */
 export const pairIn = (value: unknown): McpCall | undefined => {

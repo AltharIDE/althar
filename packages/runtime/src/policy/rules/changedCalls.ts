@@ -34,9 +34,11 @@ const saysNothing = (input: unknown) => {
   return held === null || (typeof held === 'object' && Object.keys(held).length === 0)
 }
 
-/** Every input a call was given that says something, each once. */
+/** Every input a call was given that says something, each once, and one that says nothing where it took another's place (`saidEmpty`). */
 export const inputsOf = (request: PermissionRequest): ReadonlyArray<unknown> => {
-  const given = [request.rawInput, ...(request.saidInputs ?? [])].filter((input) => input !== undefined && !saysNothing(input))
+  const given = [request.rawInput, ...(request.saidInputs ?? [])].filter(
+    (input) => input !== undefined && (request.saidEmpty === true || !saysNothing(input)),
+  )
   return given.filter((input, at) => given.findIndex((other) => isDeepStrictEqual(other, input)) === at)
 }
 

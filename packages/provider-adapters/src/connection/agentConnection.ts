@@ -36,7 +36,7 @@ import {
   type SaidAs,
   streams,
 } from '../servers/callSaid'
-import { altharToolOf, askedOfAlthar, type McpCall, ownToolAsked, type ToolNames, UNKNOWN_SERVER } from '../servers/mcpCalls'
+import { altharToolOf, askedOfAlthar, type McpCall, ownToolAsked, type ToolNames, UNKNOWN_SERVER, unwrapped } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -116,6 +116,8 @@ export interface PermissionRequest {
   readonly saidAs?: ReadonlyArray<SaidAs>
   /** Where it changed, every input it was given, before that too: any of them may be the input of any of those. */
   readonly saidInputs?: ReadonlyArray<unknown>
+  /** Where it changed, whether one of those gives its tool nothing in place of another, and so is one of them as any is. */
+  readonly saidEmpty?: true
   /** Where it changed, every kind it was said to be, and every path it was said to touch. */
   readonly saidKinds?: ReadonlyArray<ToolKind>
   readonly saidPaths?: ReadonlyArray<string>
@@ -481,22 +483,25 @@ export const permissionRequest = (
   offered: (tool: string) => boolean,
   heard: CallSaid,
 ): PermissionRequest => {
+  // As its tool is given it, where the bridge wraps it (`unwrapped`).
+  const rawInput: unknown = names === 'envelope' ? heard.rawInput : params.toolCall.rawInput
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
     title: params.toolCall.title ?? '',
     kind: kindOf(params.toolCall.kind),
-    ...(params.toolCall.rawInput === undefined ? {} : { rawInput: params.toolCall.rawInput }),
+    ...(rawInput === undefined ? {} : { rawInput }),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(heard.changed === true
       ? {
           changed: true as const,
-          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs, heard.saidKinds, heard.saidPaths]),
+          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs, heard.saidEmpty, heard.saidKinds, heard.saidPaths]),
           saidAs: heard.saidAs ?? [],
           saidInputs: heard.saidInputs ?? [],
           saidKinds: [...new Set((heard.saidKinds ?? []).map(kindOf))],
           saidPaths: heard.saidPaths ?? [],
+          ...(heard.saidEmpty === true ? { saidEmpty: true as const } : {}),
           ...(heard.saidMore === true ? { saidMore: true as const } : {}),
         }
       : {}),
@@ -643,6 +648,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       calls.set(key, heard)
       const overtaken = overtakes(before, heard)
       const streamed = !asks && streams(names)
+      const { input } = unwrapped(own.input, names)
       const whose = whoseTool(heard, names, offered)
       const served = whose.althar !== undefined || whose.mcp !== undefined
       const replaced = ({ kind, rawInput, paths, althar, unoffered, mcp, claimed, serverFrom }: PermissionRequest) =>
@@ -653,7 +659,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         whose.claimed !== claimed ||
         whose.mcp?.server !== mcp?.server ||
         whose.mcp?.tool !== mcp?.tool ||
-        replacesArguments(rawInput, own.input, streamed) ||
+        replacesArguments(rawInput, input, streamed) ||
         replacesPaths(paths, own.locations, streamed)
       for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
         if (overtaken || ((served || shown.mcp !== undefined) && replaced(shown))) refuse()

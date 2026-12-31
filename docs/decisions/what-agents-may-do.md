@@ -364,7 +364,8 @@ goes to the judge. How the judge works:
   file's contents, a post's words, anything but its command, its paths and the
   name of what it acts on), that had an earlier title in the agent's own words, or
   that may be two things that can't be undone (two commands, two tools, one tool
-  given two inputs or served by two definitions of one server, two places to delete, or a move), is refused rather than
+  given two inputs, nothing in place of something among them, or served by two
+  definitions of one server, two places to delete, or a move), is refused rather than
   shown in part. Filling in
   what was missing of a call here, or saying it more precisely, is no
   contradiction, and such a call is judged by what its request says. How many

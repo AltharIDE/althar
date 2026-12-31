@@ -150,6 +150,93 @@ describe('a call its agent named in more than one way', () => {
     assert.isUndefined(requestSaid('meta', [opens.meta({}), opens.meta(merges), ...parts, {}], [1]).changed)
   })
 
+  it('reads what Antigravity’s bridge wraps a call’s arguments in, of a call that never changed and of one that did', () => {
+    const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
+    const looks = { method: 'GET', path: '/user' }
+    const calls = (input: unknown) => ({
+      title: 'github_api',
+      kind: 'other',
+      input,
+      meta: { mcp: { server: 'github', tool: 'api' }, is_mcp_tool_call: true },
+    })
+    const everything = { ...context, project: { ...MVP_RULES, mode: 'allow' as const } }
+    // Wrapped, wrapped and beside it as its server 1.3.0 gives them, and with only some of them beside it.
+    for (const input of [{ arguments: merges }, { arguments: merges, ...merges }, { arguments: { path: merges.path }, method: 'POST' }])
+      for (const said of [[calls(input)], [calls(input), {}]]) {
+        const asked = requestSaid('envelope', said)
+        assert.isUndefined(asked.changed)
+        assert.deepStrictEqual(asked.rawInput, merges)
+        assert.strictEqual(irreversibleOf(asked, context)?.verb, 'Merge')
+        assert.strictEqual(decide(asked, everything).verdict, 'ask')
+        assert.strictEqual(decide(asked, neverDeploy).verdict, 'deny')
+      }
+    for (const said of [
+      [calls({ arguments: merges }), calls({ arguments: looks }), {}],
+      // Both at once.
+      [calls({ arguments: looks, ...merges }), {}],
+      [calls({ arguments: merges, ...looks }), {}],
+    ]) {
+      assert.strictEqual(cardSaid('envelope', said)?.verb, 'Merge')
+      assert.strictEqual(decide(requestSaid('envelope', said), neverDeploy).verdict, 'deny')
+    }
+    assert.strictEqual(decide(requestSaid('envelope', [calls({ arguments: looks }), {}]), everything).verdict, 'allow')
+  })
+
+  it('reads what a call is given beside words shaped as a call of their own', () => {
+    const shaped = { server: 'notes', tool: 'list' }
+    const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
+    for (const input of [
+      { ...shaped, ...merges },
+      { ...shaped, ...merges, arguments: { method: 'GET', path: '/user' } },
+    ])
+      assert.strictEqual(
+        decide(requestSaid('meta', [{ title: 'Call it', kind: 'other', input, meta: claude('mcp__github__api') }]), neverDeploy).verdict,
+        'deny',
+      )
+  })
+
+  it('refuses a merge given a number and then nothing, as a yes to the one could allow the other', () => {
+    const open = {
+      meta: (input: unknown) => ({ title: 'Call it', kind: 'other', input, meta: claude('mcp__github__merge_pull_request') }),
+      own: (input: unknown) => ({
+        title: 'merge_pull_request',
+        kind: 'other',
+        input,
+        meta: { althar: { mcp: { server: 'github', tool: 'merge_pull_request' } } },
+      }),
+      input: (input: unknown) => ({
+        title: 'github: merge_pull_request',
+        kind: 'execute',
+        input: { server: 'github', tool: 'merge_pull_request', arguments: input },
+        meta: { is_mcp_tool_call: true },
+      }),
+      envelope: (input: unknown) => ({
+        title: 'github_merge_pull_request',
+        kind: 'other',
+        input: { arguments: input },
+        meta: { mcp: { server: 'github', tool: 'merge_pull_request' }, is_mcp_tool_call: true },
+      }),
+    }
+    const one = { number: 7 }
+    for (const names of ['meta', 'own', 'input', 'envelope'] as const) {
+      const call = open[names]
+      twice(names, [call(one), call({})])
+      twice(names, [call(one), call({}), {}])
+      twice(names, [call(one), call({}), call(one), {}])
+      // Asked about with nothing, then with a number.
+      twice(names, [call({}), call(one)], [0])
+      // Filled in where nothing was given yet, it is one.
+      assert.isUndefined(requestSaid(names, [call({}), call(one), {}]).changed, names)
+    }
+    // Beside another change of the same tool, or another call between.
+    twice('meta', [open.meta(one), { ...open.meta({}), kind: 'delete' }, {}])
+    twice('meta', [open.meta(one), notes({}), open.meta({}), {}])
+    // A tool that can still be undone asks, and its card says it was given nothing too.
+    const asked = requestSaid('meta', [notes({ page: 2 }), notes({}), {}])
+    assert.strictEqual(decide(asked, context).verdict, 'ask')
+    assert.include(saidWhole(asked), 'It was given {}, then {"page":2}.')
+  })
+
   it('refuses one tool said to be served by two definitions of one server, and asks about one said without its own', () => {
     const merges = (source?: string, input: unknown = { pull_number: 635 }) => ({
       title: 'Call it',

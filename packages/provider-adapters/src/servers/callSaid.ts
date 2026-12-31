@@ -20,6 +20,7 @@ import {
   serverSaid,
   stated,
   type ToolNames,
+  unwrapped,
 } from './mcpCalls'
 
 /*
@@ -87,6 +88,10 @@ export interface CallSaid {
   readonly saidAs?: ReadonlyArray<SaidAs>
   /** Every input it was given, from its start: once it changed, any may be the input of any name. */
   readonly saidInputs?: ReadonlyArray<unknown>
+  /** Whether one of those, which gives its tool nothing, was given in place of another (`givenNothing`), and not only before it. */
+  readonly saidEmpty?: true
+  /** The servers' tools it was said to be while it was given something, each by its whole name. */
+  readonly givenTo?: ReadonlyArray<string>
   /** The kinds it was said to be, and the paths it was said to touch, in the same way. */
   readonly saidKinds?: ReadonlyArray<string>
   readonly saidPaths?: ReadonlyArray<string>
@@ -410,18 +415,19 @@ const begins = (part: unknown, whole: unknown): boolean =>
 /**
  * Whether the input a call had was only a part of this one. Before it asks, a bridge that streams an input sends it as it is
  * written: one that goes on from the last takes its place. Once anything was asked, though the call was said to be another
- * since, none does: a request may have shown the last, and one shown is whole.
+ * since, none does: a request may have shown the last, and one shown is whole. Nor is nothing a part, given in place of something.
  */
 const wasPart = (known: CallSaid, now: unknown, names: ToolNames | undefined): boolean =>
-  streams(names) && known.askedOnce !== true && begins(known.rawInput, now) && !isDeepStrictEqual(known.rawInput, now)
+  streams(names) &&
+  known.askedOnce !== true &&
+  !(known.saidEmpty === true && givesNothing(known.rawInput)) &&
+  begins(known.rawInput, now) &&
+  !isDeepStrictEqual(known.rawInput, now)
 
 /** Whether an input gives a server's tool nothing: none, or an empty one, by itself or as the arguments of the call it is. */
 const givesNothing = (input: unknown): boolean => {
-  // Antigravity's gives them under `arguments` alone.
-  const wrapped = isRecord(input) && 'arguments' in input && Object.keys(input).length === 1
-  const held = wrapped ? input['arguments'] : mcpArgumentsOf(input)
-  const beside = !wrapped && held !== input && Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))
-  return !beside && (held === undefined || held === null || (isRecord(held) && Object.keys(held).length === 0))
+  const held = mcpArgumentsOf(input)
+  return held === undefined || held === null || (isRecord(held) && Object.keys(held).length === 0)
 }
 
 /**
@@ -432,9 +438,23 @@ const givesNothing = (input: unknown): boolean => {
  */
 const givenAnew = (known: CallSaid, now: unknown, names: ToolNames | undefined, asks: boolean): boolean => {
   const { rawInput: had } = known
-  if (now === undefined || now === null || givesNothing(had)) return false
+  if (now === undefined || now === null) return false
+  // Asked about with nothing, it was whole as that.
+  if (givesNothing(had)) return asks && known.asked === true && had !== undefined && !givesNothing(now)
   if (!streams(names)) return !isDeepStrictEqual(had, now)
   return known.asked === true ? replacesArguments(had, now, !asks) : !begins(had, now) && !isDeepStrictEqual(had, now)
+}
+
+/**
+ * Whether a server's tool that was given something is given nothing by a message, said as such, or was asked about so before it
+ * was given something: a tool may fill in the rest, so that is an input of its own. What another tool was given says nothing of it.
+ */
+const givenNothing = (known: CallSaid, now: unknown, heard: CallSaid, anew: boolean): boolean => {
+  if (now === undefined || now === null) return false
+  if (!givesNothing(now)) return anew && known.rawInput !== undefined && givesNothing(known.rawInput)
+  const { call, tool } = heard
+  const its = call === undefined ? tool === undefined : known.givenTo?.includes(whole(call)) === true
+  return (anew || its) && (known.saidInputs ?? []).some((input) => !givesNothing(input))
 }
 
 /** As `givenAnew`, of the places it was said to touch: one taken back, as a request that names the rest would hide it. */
@@ -521,7 +541,8 @@ const heldAlone = (own: Said, local?: string): boolean => {
  * alone, never by what was said before it. `asks` is whether the message is a request.
  */
 export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined, asks = false): CallSaid => {
-  const [known, own] = asFileRead(was, says, names)
+  const { input: given, also } = unwrapped(says.input, names)
+  const [known, own] = asFileRead(was, { ...says, input: given }, names)
   const disagrees = disagreement(known, own, names)
   const kept: CallSaid = disagrees === 'call' ? (known.title === undefined ? {} : { title: known.title }) : known
   const bridge = stated(own, names)
@@ -563,7 +584,7 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     ...(tool === undefined ? {} : { tool }),
     ...(server === undefined ? {} : { server }),
     names: said,
-    ...(disagrees !== undefined || anew || known.changed === true ? { changed: true } : {}),
+    ...(disagrees !== undefined || anew || also !== undefined || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
     ...(known.wholeName === true || fromTitle(own.title ?? '') !== undefined ? { wholeName: true } : {}),
     ...(asks || known.askedOnce === true ? { askedOnce: true } : {}),
@@ -572,8 +593,10 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
   const saidAs = saidOf(known, own, names, heard)
   // A part of its input sent late, which `heard` didn't take, is no other input, nor is a part it streamed, once the rest came.
   const part = wasPart(known, heard.rawInput, names)
-  const whole = (known.saidInputs ?? []).filter((input) => !part || !isDeepStrictEqual(input, known.rawInput))
-  const saidInputs = withInput(whole, heard.rawInput)
+  const before = (known.saidInputs ?? []).filter((input) => !part || !isDeepStrictEqual(input, known.rawInput))
+  const saidInputs = withInput(withInput(before, also), heard.rawInput)
+  const gives = call !== undefined && !givesNothing(heard.rawInput)
+  const givenTo = withAll(known.givenTo, gives ? [whole(call)] : []).slice(0, SAID_KEPT)
   const saidKinds = withAll(known.saidKinds, heard.kind === undefined ? [] : [heard.kind])
   const saidPaths = withAll(known.saidPaths, pathsIn(heard.locations))
   const more =
@@ -584,7 +607,9 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
     saidInputs: saidInputs.slice(0, SAID_KEPT),
     saidKinds: saidKinds.slice(0, SAID_KEPT),
     saidPaths: saidPaths.slice(0, PATHS_KEPT),
+    givenTo,
     ...(more ? { saidMore: true } : {}),
+    ...(known.saidEmpty === true || (!late && givenNothing(known, own.input, heard, anew)) ? { saidEmpty: true } : {}),
   }
 }
 
@@ -597,7 +622,7 @@ export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
   // What it is now, and everything a request about it is judged by besides.
   const does = (said: CallSaid) => {
     const now = [said.title, said.kind, said.rawInput, said.locations, said.call, said.server, said.names]
-    return JSON.stringify([...now, said.saidAs, said.saidInputs, said.saidKinds, said.saidPaths, said.saidMore])
+    return JSON.stringify([...now, said.saidAs, said.saidInputs, said.saidKinds, said.saidPaths, said.saidMore, said.saidEmpty])
   }
   return before.changed !== true || does(before) !== does(heard)
 }
