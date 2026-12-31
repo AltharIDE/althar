@@ -7,6 +7,7 @@ import { finishing } from './finishing'
 import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
+import { app } from './app'
 import { attaching } from './attaching'
 import { computerChats } from './chats'
 import { commands } from './commands'
@@ -56,6 +57,7 @@ import { waiting } from './waiting'
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
   ...reads,
+  ...app,
   ...settings,
   ...rules,
   ...folders,
