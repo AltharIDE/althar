@@ -2488,6 +2488,13 @@
     "packages/runtime/tests/workflow/runs/roundRestart.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/recovering.ts", "packages/runtime-conformance/scenarios/rounds.ts"],
       "owed": "A turn the person's words began after its plan, over as Althar stopped, has no scenario of its own."
+    },
+    "packages/runtime/tests/workflow/runs/waitingOverRestart.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"]
+    },
+    "packages/runtime/tests/workflow/busy/heldKept.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/holds.ts", "packages/runtime-conformance/scenarios/questions.ts"],
+      "owed": "A review kept with no reviewer named, waiting for a place, has no scenario of its own."
     }
   }
 }
