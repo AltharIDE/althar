@@ -294,6 +294,12 @@
       "at": "database › api_commands › * › result.data.value*",
       "scenario": "a pull request from outside run safely, trusted fully, and stopped, as the person presses",
       "reason": "The order a kept answer's fields are written in; the answers themselves are compared."
+    },
+    {
+      "at": "database › board_card_views › *",
+      "scenario": "a window reads a profile of 1,200 tasks",
+      "one": "(nothing)",
+      "reason": "A settled card a board just showed: the TypeScript works it out for the board and keeps it in memory alone, and the Rust shows it from the record, looks at it after, and keeps it as written."
     }
   ]
 }
