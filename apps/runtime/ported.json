@@ -649,7 +649,7 @@
         "packages/runtime-conformance/scenarios/resuming.ts",
         "packages/runtime-conformance/scenarios/stopping.ts"
       ],
-      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held, and each carried on, on its last lead or another. A review stopped or carried on comes with reviews, and a stop in the middle of a step's end or of publishing, with what a lead reports late, has no scenario."
+      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held, and each carried on, on its last lead or another. A review stopped or carried on comes with reviews, and a stop in the middle of a step's end, or what a lead reports late, has no scenario. A task stopped again as its lead is being started, as its push goes up once more, and as its Ship pushes, is held."
     },
     "packages/runtime/tests/workspace/launches/setups.test.ts": {
       "rust": [

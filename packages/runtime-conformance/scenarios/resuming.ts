@@ -19,6 +19,55 @@ const reads = (words: string): ReadonlyArray<Step> => [...goesOn(1), says(words)
 const working = [{ commit: 'one.ts', message: 'Round the amounts' }, { say: 'Rounding.' }, { steered: 'takes' }] as const
 const ends = [{ commit: 'two.ts', message: 'Round the tax' }, reports(), { say: 'All of it is in.' }] as const
 
+/** The task stopped while what carries it on is under way: it is stopped at once, waiting for none of it, and then that is let go on. */
+export const stoppedAs = (under: Step, over: Step): ReadonlyArray<Step> => [
+  { ...resumes(), unanswered: 'resumed' } as Step,
+  under,
+  { ...stops, unanswered: 'stopped' } as Step,
+  { recorded: { last: 'runs', says: { state: 'suspended' } } },
+  over,
+  { answered: 'stopped' },
+  { answered: 'resumed' },
+]
+/** The host takes a push only once it is let, and says when one has come. */
+const HOLDING = `#!/bin/sh
+: > pushing
+i=0
+while [ ! -e let ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+`
+export const pushing = { there: '$made.kestrel/.git/pushing' } as const
+export const lets = { byHand: [{ write: '$made.kestrel/.git/let', text: '' }] } as const
+const pushed = { byHand: [{ git: ['for-each-ref', '--format=%(refname) %(objectname:short)'], at: '$made.kestrel' }] } as const
+
+/** The host takes pushes again, each once it is let. */
+export const holds = {
+  byHand: [
+    { git: ['config', '--unset-all', 'receive.hideRefs'], at: '$made.kestrel' },
+    { write: '$made.kestrel/.git/hooks/pre-receive', text: HOLDING },
+  ],
+} as const
+
+/**
+ * What a task stopped as its lead starts comes to. Not its processes: the Rust runtime writes a program down as it is started,
+ * the TypeScript once its agent is up, which one called off never is.
+ */
+const CALLED_OFF = [
+  'answers ›',
+  'disk ›',
+  ...[
+    'runs',
+    'run_attempts',
+    'nodes',
+    'node_attempts',
+    'provider_sessions',
+    'turn_deliveries',
+    'user_inputs',
+    'thread_items',
+    'attention_requests',
+    'tasks',
+  ].map((table) => `database › ${table} `),
+]
+
 /** All but the feed: which step hears a turn begin is a matter of how long starting an agent takes. */
 const APART = ['answers ›', 'database ›', 'disk ›']
 
@@ -206,6 +255,57 @@ export const resuming: ReadonlyArray<Scenario> = [
       says('All of it is in.'),
       ...goesOn(4),
       ...looked,
+    ],
+  },
+  {
+    name: 'a task stopped again as its lead is being started to carry it on: that start is called off, and the next one carries on',
+    seed: 'opened',
+    compared: CALLED_OFF,
+    folders: MADE,
+    turns: { lead: [working, ends] },
+    steps: [
+      ...under(['ledger']),
+      ...reads('Rounding.'),
+      stops,
+      { starts: 'held' },
+      ...stoppedAs({ starts: 'reached' }, { starts: 'let' }),
+      ...looked,
+      ...goesOn(2),
+      ...looked,
+      resumes(),
+      ...reads('All of it is in.'),
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task stopped again as its push goes up once more: nothing opens for it, and nothing is asked, until it is carried on',
+    seed: 'fresh',
+    compared: APART,
+    folders: hosted,
+    turns: {
+      lead: [
+        [
+          { commit: 'one.txt', message: 'Round the amounts' },
+          reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }),
+          { say: 'It is on its way.' },
+        ],
+      ],
+    },
+    steps: [
+      ...onHost(false),
+      ...goesOn(2),
+      stops,
+      holds,
+      ...goesOn(4),
+      ...stoppedAs(pushing, lets),
+      ...looked,
+      ...goesOn(1),
+      ...looked,
+      resumes(),
+      ...goesOn(1),
+      ...looked,
+      pushed,
     ],
   },
 ]
