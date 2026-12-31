@@ -426,10 +426,16 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.message, "Head branch was modified");
         let read = async || github.change(&api, opened.number, false).await.unwrap();
+        // Told of one before it is pushed, it keeps what its checks are said to be then.
+        github.push_to(1, Some("c0ffee3"));
+        std::fs::write(heads.join("retry"), "c0ffee3\n").unwrap();
+        github.set_checks(1, &[FakeCheck::new("verify", CheckState::Passed)]);
+        github.push_to(1, Some("c0ffee3"));
+        assert_eq!(checks("c0ffee3").await, 1);
         let now = read().await;
         github.merge(&api, &now, MergeHow::default()).await.unwrap();
-        std::fs::write(heads.join("retry"), "c0ffee3\n").unwrap();
-        assert_eq!(read().await.head_sha.as_deref(), Some("c0ffee2"));
+        std::fs::write(heads.join("retry"), "c0ffee4\n").unwrap();
+        assert_eq!(read().await.head_sha.as_deref(), Some("c0ffee3"));
     }
 
     #[tokio::test]

@@ -1602,6 +1602,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     setChecks: (number, list) => {
       seePushes()
       update(number, { headSha: `head-${number}` })
+      // At what is pushed already, which is no push after these.
+      seePushes()
       checks.set(
         number,
         list.map((check, index) => {

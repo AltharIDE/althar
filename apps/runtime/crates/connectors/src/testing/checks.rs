@@ -146,6 +146,8 @@ impl FakeService {
         state.update(number, |change| {
             change.head_sha = Some(format!("head-{number}"));
         });
+        // At what is pushed already, which is no push after these.
+        self.see_pushes(state);
         let checks = checks.iter().enumerate();
         let checks: Vec<Check> = checks
             .map(|(index, check)| keep(state, format!("check-{number}-{index}"), check))
