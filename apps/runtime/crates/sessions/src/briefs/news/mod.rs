@@ -15,10 +15,11 @@ mod plans;
 mod pulls;
 
 use althar_record::rusqlite::{Connection, params};
+use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::models::names::{Named, known_model_name};
 use althar_rt_store::plan_parameters::{PlanParameters, PlanStep, StepKey, TaskEnd};
 use althar_rt_store::reads::first;
-use althar_rt_store::{Instance, ReadError};
+use althar_rt_store::{ActError, Instance, ReadError};
 use serde_json::Value;
 
 use super::compact::COMPACT;
@@ -37,6 +38,22 @@ pub struct AgentModels {
 }
 
 impl ModelNames {
+    /// The agents by name, each with the models it offers.
+    pub async fn read(limits: &Limits) -> Result<Self, ActError> {
+        let mut offered = limits.catalog().await?;
+        let named = limits.base().agents.all().into_iter().map(|agent| {
+            let its = offered.iter_mut().find(|one| one.agent_id == agent.id);
+            let models = its.map(|its| std::mem::take(&mut its.models));
+            let models = models.unwrap_or_default().into_iter();
+            AgentModels {
+                id: agent.id.clone(),
+                name: agent.name.clone(),
+                models: models.map(|model| (model.id, model.name)).collect(),
+            }
+        });
+        Ok(Self(named.collect()))
+    }
+
     /// A model as people know it, from what its agent offers; its id where the agent doesn't say.
     pub fn of(&self, agent_id: &str, model: Option<&str>) -> String {
         let agent = self.0.iter().find(|agent| agent.id == agent_id);

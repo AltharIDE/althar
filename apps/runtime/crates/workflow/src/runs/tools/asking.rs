@@ -3,7 +3,6 @@
 //! review runs and the task isn't ready.
 
 use althar_domain::AggregateType;
-use althar_kit::js::{is_space, trim};
 use althar_record::json::Json;
 use althar_record::{Fact, Writing, fields};
 use althar_rt_place::scratch::{BuildsAs, builds_as};
@@ -11,7 +10,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance};
 use althar_tools::access::Access;
 
-use super::{Tools, refuses};
+use super::{Tools, in_a_line, refuses};
 use crate::runs::record::{Run, current_run};
 use crate::runs::steps::Now;
 use crate::runs::stuck_info::{On, StepKind, StuckInfo};
@@ -57,12 +56,6 @@ fn waits_to_be_task(
     Ok(())
 }
 
-/// A line of words, each run of space in it one.
-fn in_a_line(words: &str) -> String {
-    let words = words.split(is_space).filter(|word| !word.is_empty());
-    words.collect::<Vec<_>>().join(" ")
-}
-
 /// The step a lead's wait would hold.
 enum At {
     Step(Box<(Run, Now, Option<String>)>),
@@ -77,7 +70,7 @@ impl Tools {
         access: Access,
         given: Json,
     ) -> Result<String, ActError> {
-        let asked = in_a_line(trim(given.text_of("question").unwrap_or_default()));
+        let asked = in_a_line(given.text_of("question").unwrap_or_default());
         if asked.is_empty() {
             return Err(refuses(
                 "Ask the person a question in a line, so they know what you need before you end your turn.",

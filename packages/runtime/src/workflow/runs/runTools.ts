@@ -90,9 +90,7 @@ interface RunToolsDependencies {
     state: 'succeeded' | 'failed',
     output: unknown,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
-  readonly externalInstructions: (
-    threadId: string,
-  ) => Effect.Effect<{ total: number; queued: number }, SqlError.SqlError, SqlClient.SqlClient>
+  readonly toldByPerson: (threadId: string) => Effect.Effect<{ total: number; queued: number }, SqlError.SqlError, SqlClient.SqlClient>
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
   readonly instance: InstanceInfo
@@ -206,7 +204,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
       digestAll,
       dropped,
       ended,
-      externalInstructions,
+      toldByPerson,
       going,
       holdsChanged,
       instance,
@@ -390,8 +388,8 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         if (held !== undefined) return 'The wait is already recorded. End your turn; Althar will start you again when it changes.'
         const attempt = yield* running(current, ['implement', 'settle'])
         if (attempt === undefined) return yield* new ToolRefused({ message: 'No lead step is waiting for you.' })
-        const instructions = yield* externalInstructions(current.threadId)
-        if (instructions.queued > 0)
+        const words = yield* toldByPerson(current.threadId)
+        if (words.queued > 0)
           return yield* new ToolRefused({ message: 'A new instruction is waiting. Read it before deciding what to wait for.' })
         const wait = yield* prepareExternalWait(access.projectId, asked)
         // Establish the baseline for change watches. Terminal conditions are checked again after the hold commits.
@@ -405,13 +403,13 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
             const [still] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attempt.id}`
             if (still?.state !== 'running' || !(yield* going(current)))
               return yield* new ToolRefused({ message: 'The step changed while the wait was prepared. Read the task again.' })
-            if ((yield* externalInstructions(current.threadId)).total !== instructions.total)
+            if ((yield* toldByPerson(current.threadId)).total !== words.total)
               return yield* new ToolRefused({ message: 'The instruction changed while the wait was prepared. Read it before waiting.' })
             const revision = yield* moveAttempt(attempt.id, {
               to: 'held',
               set: {
                 holdReason: 'external',
-                output: JSON.stringify({ externalWait: { ...wait, conditions, instructionCount: instructions.total } }),
+                output: JSON.stringify({ externalWait: { ...wait, conditions, wordsRead: words.total } }),
               },
               by: 'runTools.waitForExternal',
             })

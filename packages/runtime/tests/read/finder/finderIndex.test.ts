@@ -6,6 +6,7 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 
 import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { findDocuments, updateFinder } from '../../../src/read/finder/finderIndex'
+import { searchDocuments } from '../../../src/read/finder/searchDocuments'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
@@ -28,6 +29,31 @@ const openProject = Effect.gen(function* () {
 })
 
 describe('the search index', () => {
+  it.effect('goes on past a report whose findings hold something that isn’t one, and finds the rest of it', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* openProject
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId,
+        title: 'Payment',
+        description: '',
+      })
+      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${task.taskId}`
+      const address = { projectId: projectId as ProjectId, threadId: thread!.id }
+      const odd = yield* addItem(address, 'agent_message', { text: 'before', pictures: [], files: [] })
+      const content = JSON.stringify({ summary: 'lighthouse', findings: ['text', 7, { title: 'Harbour', claim: 'drifts' }] })
+      yield* sql`UPDATE thread_items SET kind = 'step_result', content = ${content} WHERE id = ${odd}`
+      yield* addItem(address, 'agent_message', { text: 'afterwards', pictures: [], files: [] })
+      yield* drain
+      const find = (text: string) => findDocuments({ text, projectId }, new Set())
+      for (const word of ['lighthouse', 'harbour', 'afterwards']) assert.lengthOf((yield* find(word)).documents, 1, word)
+      const read = yield* searchDocuments()
+      assert.isTrue(read.documents.some(({ title }) => title.includes('Harbour drifts')))
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.effect('finds bounded, project-scoped public text and follows edits, undo, and archive', () =>
     Effect.gen(function* () {
       const projects = yield* Projects

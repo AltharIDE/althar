@@ -25,7 +25,7 @@ import {
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { setActive } from '@althar/skills'
+import { setEachActive } from '@althar/skills'
 import { Context, Effect, Layer, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
@@ -38,12 +38,13 @@ import type { Changes } from '../../workflow/changes/changes'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { CloudAccount } from '../../connections/cloudAccount'
 import { Connections } from '../../connections/connections'
-import { BranchNotFound } from '../../kit/errors/errors'
+import { BranchNotFound, RulesChanged } from '../../kit/errors/errors'
 import { coAuthorOn, setCoAuthor } from '../../connections/codeHosts/credit'
 import { FolderCleanup } from '../../workflow/tasks/folderCleanup'
 import { workspaceWorkers } from '../../workspace/workers/workspaceWorkers'
 import { Instance } from '../../store/instance/instance'
 import { Models } from '../../agents/models/models'
+import { Accounts } from '../../agents/accounts/accounts'
 import type { PlanUsage } from '../../agents/accounts/planUsage'
 import type { Sessions } from '../../sessions/sessions'
 import { turnAgentOff } from '../../sessions/turningOff'
@@ -68,7 +69,7 @@ import {
   afterMergeReviewOf,
   worksInOf,
 } from '../../policy/policies'
-import { Projects } from '../../workspace/projects/projects'
+import { Projects, towardIn, towardThere } from '../../workspace/projects/projects'
 import { projectTracker } from '../../connections/issues/projectTracker'
 import type { PullRequestScreenshots } from '../../workflow/pullRequests/pullRequestScreenshots'
 import { reviewSeal, setReviewSeal, setReviewSealStyle } from '../../workflow/changes/pullRequestReview'
@@ -83,7 +84,19 @@ import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { agentTools } from '../../agents/tools/agentTools'
-import { agentsTurnedOff, changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
+import {
+  agentsTurnedOff,
+  changesOf,
+  defaultEfforts,
+  inWords,
+  letsInEveryAccount,
+  modelsTurnedOff,
+  onlyAccounts,
+  plainNames,
+  said,
+  seen,
+  type Names,
+} from './settingWords'
 
 /*
  * Settings, as the person changes them on the Settings screens, for the
@@ -110,7 +123,7 @@ interface Field {
   readonly takes: string
   readonly schema: Schema.Codec<unknown, unknown>
   /** Whether going from one value to the other loosens what asks; plain where left out. */
-  readonly loosens?: (before: unknown, after: unknown) => boolean
+  readonly loosens?: (before: unknown, after: unknown, names: Names) => boolean
   /** When it loosens, in words, for read_settings. */
   readonly loosening?: string
   /** What a change to it says, a line for each thing that moved, where the generic diff of its value doesn't say it well. */
@@ -120,6 +133,26 @@ interface Field {
   /** A key of its map a change adds was absent before, and Undo takes it away by writing none for it. */
   readonly forgets?: boolean
 }
+
+/** What of a change loosens what asks, in words, and the settings it may be of. */
+interface Loosened {
+  readonly words: string
+  readonly keys: ReadonlyArray<string>
+}
+
+/** What was looked at as a change goes back: the revision of the project's rules, which their write is refused past. */
+interface Stood {
+  readonly revision: number
+}
+
+/** The settings moved since what a change left: it isn't put back over that. */
+class SettingMoved extends Schema.TaggedError<SettingMoved>()('SettingMoved', {}) {}
+
+/** The sections whose write is a few rows of Althar's own: looked at and put back in one transaction. */
+const ROWS_ALONE: ReadonlySet<string> = new Set(['project/general', 'althar/this-mac', 'althar/tasks', 'althar/pull-requests'])
+
+/** The sections kept as a revision of the project's rules. */
+const RULES: ReadonlySet<string> = new Set(['project/tasks', 'project/rules'])
 
 /** A section of the Settings screens, by its address, with what it holds and how a change to it is made. */
 interface Section {
@@ -131,9 +164,11 @@ interface Section {
   readonly fields: Readonly<Record<string, Field>>
   readonly read: (projectId: string) => Effect.Effect<Values, unknown, Needs>
   /** Makes a change: only the fields given, each read already. */
-  readonly write?: (projectId: string, change: Values, actorId: ActorId) => Effect.Effect<void, unknown, Needs>
+  readonly write?: (projectId: string, change: Values, actorId: ActorId, stood?: Stood) => Effect.Effect<void, unknown, Needs>
+  /** Refuses a change that can't be made as it stands, before the person is asked for it. */
+  readonly looks?: (projectId: string, change: Values) => Effect.Effect<void, unknown, Needs>
   /** What of a change loosens what asks, read across its fields together, where a field alone can't say (a rule moved between lists). */
-  readonly loosens?: (before: Values, after: Values) => ReadonlyArray<string>
+  readonly loosens?: (before: Values, after: Values) => ReadonlyArray<Loosened>
 }
 
 type Needs =
@@ -153,6 +188,7 @@ type Needs =
   | Models
   | Connections
   | Agents
+  | Accounts
   | RuntimeConfig
   | CanvasSaves
   | Sessions
@@ -224,7 +260,7 @@ const strictness = (never: ReadonlyArray<string>, ask: ReadonlyArray<string>, al
   never.includes(one) ? 3 : ask.includes(one) ? 2 : allow.includes(one) ? 0 : 1
 
 /** The kinds and commands a change to the rules holds less strictly than before, by their names. */
-const rulesLoosened = (before: Values, after: Values): ReadonlyArray<string> => {
+const rulesLoosened = (before: Values, after: Values): ReadonlyArray<Loosened> => {
   const list = (values: Values, key: string) => (values[key] as ReadonlyArray<string> | undefined) ?? []
   const kinds = new Set([
     ...list(before, 'never'),
@@ -249,7 +285,10 @@ const rulesLoosened = (before: Values, after: Values): ReadonlyArray<string> => 
   const looserCommands = [...patterns].filter(
     (pattern) => strictness(now.never, now.ask, now.allow, pattern) < strictness(was.never, was.ask, was.allow, pattern),
   )
-  return [...looser.map((kind) => `the rule ${kind}`), ...looserCommands.map((pattern) => `the command ${pattern.replace(/^=/, '')}`)]
+  return [
+    ...looser.map((kind) => ({ words: `the rule ${kind}`, keys: ['never', 'alwaysAsk', 'alwaysAllow'] })),
+    ...looserCommands.map((pattern) => ({ words: `the command ${pattern.replace(/^=/, '')}`, keys: ['commands'] })),
+  ]
 }
 
 /* ---- Reading the input ---- */
@@ -282,14 +321,18 @@ const field = (
 
 const SWITCH = 'true or false'
 
+/** How far Ship goes, from the least. */
+const SHIPS: ReadonlyArray<ShipRoute['far']> = ['push', 'ready', 'merge']
+
 /**
- * Whether a default route for Ship asks less of the person than the one before: merging where it didn't, or no review
- * where there was one. None (each task's own) reviews first and goes no further than ready.
+ * Whether a default route for Ship asks less of the person than the one before: it goes further, or has no review where
+ * there was one. None is each task's own: reviewed first, then only pushed, unless the task ends ready. So a route is
+ * further than none where it does more than push, and none may be further than one that only pushes.
  */
 const shipGoesFurther = (before: unknown, after: unknown) => {
-  const was = (before ?? { review: true, far: 'ready' }) as ShipRoute
+  const was = (before ?? { review: true, far: 'push' }) as ShipRoute
   const now = (after ?? { review: true, far: 'ready' }) as ShipRoute
-  return (now.far === 'merge' && was.far !== 'merge') || (was.review && !now.review)
+  return SHIPS.indexOf(now.far) > SHIPS.indexOf(was.far) || (was.review && !now.review)
 }
 const kinds = `a list of the rules' kinds: ${RuleKind.literals.join(', ')}`
 
@@ -402,21 +445,26 @@ export class SettingsTools extends Context.Service<
         'titlePattern',
       ])
       /** A change to the rules' fields, the sandbox's lists as the edits the screen sends. */
-      const writeRules = (projectId: string, change: Values, actorId: ActorId) =>
+      const writeRules = (projectId: string, change: Values, actorId: ActorId, stood?: Stood) =>
         Effect.gen(function* () {
-          const { reach } = yield* rulesOf(projectId)
-          const edit = (worked: ReadonlyArray<string>, wanted: ReadonlyArray<string>) => ({
+          const { reach, rules } = yield* rulesOf(projectId)
+          // What was taken out before stays out, though Althar doesn't work it out just now, unless it is wanted again.
+          const edit = (worked: ReadonlyArray<string>, wanted: ReadonlyArray<string>, removed: ReadonlyArray<string> = []) => ({
             added: wanted.filter((one) => !worked.includes(one)),
-            removed: worked.filter((one) => !wanted.includes(one)),
+            removed: [...new Set([...worked, ...removed])].filter((one) => !wanted.includes(one)),
           })
           const sandbox = {
             ...(change['sandboxCommands'] === undefined
               ? {}
-              : { commands: edit(reach.commands, change['sandboxCommands'] as ReadonlyArray<string>) }),
-            ...(change['sandboxHosts'] === undefined ? {} : { hosts: edit(reach.hosts, change['sandboxHosts'] as ReadonlyArray<string>) }),
+              : {
+                  commands: edit(reach.commands, change['sandboxCommands'] as ReadonlyArray<string>, rules.sandbox?.commands?.removed),
+                }),
+            ...(change['sandboxHosts'] === undefined
+              ? {}
+              : { hosts: edit(reach.hosts, change['sandboxHosts'] as ReadonlyArray<string>, rules.sandbox?.hosts?.removed) }),
           }
           const sent = Object.fromEntries(Object.entries(change).filter(([key]) => RULE_KEYS.has(key))) as RulesSent
-          yield* applyRules(projectId, { ...sent, ...(Object.keys(sandbox).length === 0 ? {} : { sandbox }) }, actorId)
+          yield* applyRules(projectId, { ...sent, ...(Object.keys(sandbox).length === 0 ? {} : { sandbox }) }, actorId, stood?.revision)
         })
       const pick = (values: Values, keys: ReadonlyArray<string>) => Object.fromEntries(keys.map((key) => [key, values[key]]))
 
@@ -440,6 +488,14 @@ export class SettingsTools extends Context.Service<
               : Effect.succeed({ repository: found, value })
           })
         })
+
+      /** As the screen says it: a branch new tasks work toward is one the repository has. */
+      const aBranchOf = <E, R>(name: string, branch: unknown, looked: Effect.Effect<void, E, R>) =>
+        Effect.catchIf(
+          looked,
+          (error) => error instanceof BranchNotFound,
+          () => Effect.fail(new ToolRefused({ message: `${name} has no branch ${String(branch)}: new tasks work toward one it has.` })),
+        )
 
       const SECTIONS: ReadonlyArray<Section> = [
         /* ---- A project's ---- */
@@ -569,6 +625,8 @@ export class SettingsTools extends Context.Service<
               'Work toward',
               'by repository name, the branch new tasks work toward there, or null for its default branch: { "app": "release/0.8.0" }',
               Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+              // It says where work goes, so any of them moved is asked.
+              { loosens: () => true, loosening: 'new tasks work toward another branch' },
             ),
             usageLimit: field('At an agent’s usage limit', 'move (to another), wait, or ask', UsageLimit),
             rotateAccounts: field('Move to an agent’s next account', SWITCH, Schema.Boolean),
@@ -577,7 +635,12 @@ export class SettingsTools extends Context.Service<
               'Accounts its work runs on',
               'by agent id, the account ids it may use, or null for every account',
               Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-              { whole: true },
+              {
+                whole: true,
+                loosens: letsInEveryAccount,
+                loosening: 'an agent is left with no account that is there, which lets in every one',
+                say: onlyAccounts('Accounts its work runs on'),
+              },
             ),
             branchPattern: field('Branch names', 'a pattern, or null for what each repository says', Schema.NullOr(Schema.String)),
             titlePattern: field('Pull request titles', 'a pattern, or null for what each repository says', Schema.NullOr(Schema.String)),
@@ -635,22 +698,28 @@ export class SettingsTools extends Context.Service<
                 workToward: Object.fromEntries(repositories.map((one) => [one.name, one.workToward])),
               }
             }),
-          write: (projectId, change, actorId) =>
+          looks: (projectId, change) =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient
+              for (const { repository, value } of yield* byName(projectId, (change['workToward'] ?? {}) as Values)) {
+                if (typeof value !== 'string') continue
+                const [bound] = yield* sql<{ base: string | null; changeTarget: string | null }>`
+                  SELECT default_base_ref AS base, change_target FROM repository_bindings WHERE id = ${repository.id}`
+                const binding = { name: repository.name, path: repository.path, base: null, changeTarget: null, ...bound }
+                // Its default is none of its own to look for.
+                const toward = yield* towardIn({ ...binding, repository: repository.path ?? '', workToward: null }, value)
+                if (toward !== null) yield* aBranchOf(repository.name, value, towardThere(binding, toward))
+              }
+            }),
+          write: (projectId, change, actorId, stood) =>
             Effect.gen(function* () {
               const projects = yield* Projects
               if (change['workToward'] !== undefined)
                 for (const { repository, value } of yield* byName(projectId, change['workToward'] as Values))
-                  yield* projects.setRepository({ projectId, repositoryId: repository.id, workToward: value as string | null }).pipe(
-                    // As the screen says it: a branch new tasks work toward is one the repository has.
-                    Effect.catchIf(
-                      (error) => error instanceof BranchNotFound,
-                      () =>
-                        Effect.fail(
-                          new ToolRefused({
-                            message: `${repository.name} has no branch ${String(value)}: new tasks work toward one it has.`,
-                          }),
-                        ),
-                    ),
+                  yield* aBranchOf(
+                    repository.name,
+                    value,
+                    projects.setRepository({ projectId, repositoryId: repository.id, workToward: value as string | null }),
                   )
               const rules = pick(change, [
                 'worksIn',
@@ -670,7 +739,7 @@ export class SettingsTools extends Context.Service<
                 'repositoryFiles',
               ])
               const given = Object.fromEntries(Object.entries(rules).filter(([, value]) => value !== undefined))
-              if (Object.keys(given).length > 0) yield* writeRules(projectId, given, actorId)
+              if (Object.keys(given).length > 0) yield* writeRules(projectId, given, actorId, stood)
             }),
         },
         {
@@ -873,20 +942,31 @@ export class SettingsTools extends Context.Service<
               const store = (yield* RuntimeConfig).skills
               if (store === undefined) return yield* new ToolRefused({ message: 'Skills are off in this Althar.' })
               const sql = yield* SqlClient.SqlClient
-              for (const [id, active] of Object.entries((change['skills'] as Record<string, boolean> | undefined) ?? {})) {
-                const install = yield* setActive(store.root, id, active)
-                // Recorded as the person's own acts on skills are, under the agent's name.
-                const [last] = yield* sql<{ revision: number | null }>`
-                  SELECT max(aggregate_revision) AS revision FROM record_events WHERE aggregate_type = 'skill' AND aggregate_id = ${id}`
-                yield* fact({
-                  aggregateType: 'skill',
-                  aggregateId: id,
-                  revision: (last?.revision ?? 0) + 1,
-                  type: active ? 'skill.turned_on' : 'skill.turned_off',
-                  payload: { id, treeHash: install.treeHash },
-                  actorId,
-                })
-              }
+              const { skills } = yield* listSkills(store)
+              const isSo = (id: string, active: boolean) => skills.some((one) => one.id === id && (one.active === true) === active)
+              // One asked beside one that moves, and so already, is turned by nobody.
+              const turns = Object.entries((change['skills'] as Record<string, boolean> | undefined) ?? {}).filter(
+                ([id, active]) => !isSo(id, active),
+              )
+              // All of them or none, with the record of each.
+              const installs = yield* setEachActive(store.root, Object.fromEntries(turns))
+              // Recorded as the person's own acts on skills are, under the agent's name.
+              const recorded = Effect.forEach(installs, ({ id, treeHash, active }) =>
+                Effect.gen(function* () {
+                  const [last] = yield* sql<{ revision: number | null }>`
+                    SELECT max(aggregate_revision) AS revision FROM record_events WHERE aggregate_type = 'skill' AND aggregate_id = ${id}`
+                  yield* fact({
+                    aggregateType: 'skill',
+                    aggregateId: id,
+                    revision: (last?.revision ?? 0) + 1,
+                    type: active ? 'skill.turned_on' : 'skill.turned_off',
+                    payload: { id, treeHash },
+                    actorId,
+                  })
+                }),
+              )
+              const back = Object.fromEntries(turns.map(([id, active]) => [id, !active]))
+              yield* sql.withTransaction(recorded).pipe(Effect.tapCause(() => Effect.ignore(setEachActive(store.root, back))))
             }),
         },
         {
@@ -1063,7 +1143,7 @@ export class SettingsTools extends Context.Service<
               'Ship’s default route',
               '{ review: true or false, far: push, ready or merge }, or null for each task’s own (its review, then as far as its ending)',
               Schema.NullOr(ShipRoute),
-              { loosens: shipGoesFurther, loosening: 'merging, or no review first' },
+              { loosens: shipGoesFurther, loosening: 'it goes further (push, then ready, then merge), or with no review first' },
             ),
           },
           read: () =>
@@ -1176,7 +1256,7 @@ export class SettingsTools extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<{ name: string }>`SELECT name FROM projects WHERE id = ${projectId}`
-          return row?.name ?? null
+          return row === undefined ? null : seen(row.name)
         })
 
       /** The person's own message in this turn that a loosening acts on: the one named, or their latest. Undefined where there is none. */
@@ -1192,11 +1272,21 @@ export class SettingsTools extends Context.Service<
           return message?.body
         })
 
-      /** What agents and their models are called on screen, for the lines of a change to them. */
-      const namesOf = Effect.gen(function* () {
-        const catalog = yield* (yield* Models).catalog
+      /** What agents and their models are called on screen, and the accounts there are of those a change names, for its lines. */
+      const namesOf = Effect.fn(function* (before: Values, after: Values) {
+        const named = new Set([before, after].flatMap((side) => Object.keys((side['onlyAccounts'] as Values | null | undefined) ?? {})))
+        const accounts = yield* Accounts
+        const there = new Map<string, ReadonlyArray<string>>()
         const agents = yield* Agents
+        for (const { definition } of agents.list)
+          if (named.has(definition.id))
+            there.set(
+              definition.id,
+              (yield* accounts.of(definition.id)).map((account) => account.id),
+            )
+        const catalog = yield* (yield* Models).catalog
         return {
+          accounts: (agentId: string) => there.get(agentId) ?? [],
           agent: (agentId: string) => agents.list.find((entry) => entry.definition.id === agentId)?.definition.name ?? agentId,
           model: (agentId: string, model: string) =>
             catalog.find((one) => one.agentId === agentId)?.models.find((offered) => offered.id === model)?.name ?? model,
@@ -1204,9 +1294,11 @@ export class SettingsTools extends Context.Service<
       })
 
       /** What a change moved, in plain words: a line for each thing that changed, never a value's whole list or object. */
+      const namesIn = (section: Section, before: Values, after: Values) =>
+        Object.keys(after).some((key) => section.fields[key]?.say !== undefined) ? namesOf(before, after) : Effect.succeed(plainNames)
       const movesOf = (section: Section, before: Values, after: Values) =>
         Effect.gen(function* () {
-          const names = Object.keys(after).some((key) => section.fields[key]?.say !== undefined) ? yield* namesOf : plainNames
+          const names = yield* namesIn(section, before, after)
           return Object.keys(after).map((key) => {
             const one = section.fields[key]
             const label = one?.label ?? key
@@ -1222,19 +1314,55 @@ export class SettingsTools extends Context.Service<
           })
         })
 
-      /** What of a change loosens what asks, in words; empty where nothing does. */
-      const looseningOf = (section: Section, before: Values, after: Values, current: Values) => {
-        const fields = Object.entries(after).flatMap(([key, value]) => {
-          const loosens = section.fields[key]?.loosens
-          return loosens !== undefined && loosens(before[key], value) ? [section.fields[key]!.label] : []
+      /** What of a change loosens what asks; empty where nothing does. */
+      const looseningOf = (section: Section, before: Values, after: Values, current: Values) =>
+        Effect.gen(function* () {
+          const names = yield* namesIn(section, before, after)
+          const fields = Object.entries(after).flatMap(([key, value]): ReadonlyArray<Loosened> => {
+            const one = section.fields[key]
+            return one?.loosens?.(before[key], value, names) === true ? [{ words: one.label, keys: [key] }] : []
+          })
+          return [...fields, ...(section.loosens?.({ ...current, ...before }, { ...current, ...after }) ?? [])]
         })
-        return [...fields, ...(section.loosens?.({ ...current, ...before }, { ...current, ...after }) ?? [])]
+
+      /** A card's moves: first those the person is asked for, which it never folds away, with nothing in any line unseen. */
+      const askedMoves = (section: Section, before: Values, after: Values, loosened: ReadonlyArray<Loosened>) =>
+        Effect.map(movesOf(section, before, after), (moves) => {
+          const asked = new Set(loosened.flatMap((one) => one.keys))
+          const shown = moves.map((move) => ({
+            ...move,
+            before: seen(move.before),
+            after: seen(move.after),
+            changes: move.changes.map(seen),
+            ...(asked.has(move.key) ? { widens: true } : {}),
+          }))
+          return [...shown.filter((move) => asked.has(move.key)), ...shown.filter((move) => !asked.has(move.key))]
+        })
+
+      /**
+       * Puts back what a change was, only where its settings are still as it left them, looked at as it is written: in the
+       * write's own transaction where that is rows alone, by the revision looked at for the rules, and right before it where
+       * git, the agents or the skills' store are asked too. `SettingMoved` where they moved.
+       */
+      const putBack = (section: Section, projectId: string, left: Values, change: Values, actorId: ActorId) => {
+        const goes = Effect.gen(function* () {
+          const stood = RULES.has(section.id)
+            ? { revision: (yield* (yield* Policies).current(projectId as ProjectId)).revision }
+            : undefined
+          const current = yield* section.read(projectId)
+          if (!Object.entries(left).every(([key, value]) => holds(section.fields[key], current[key], value)))
+            return yield* new SettingMoved()
+          yield* section.write!(projectId, change, actorId, stood)
+        }).pipe(Effect.catch((error) => Effect.fail(error instanceof RulesChanged ? new SettingMoved() : error)))
+        return ROWS_ALONE.has(section.id) ? Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(goes)) : goes
       }
 
       /** Makes a change, keeps it, and says it in the agent's thread with Undo. Its row's id. */
       const make = (input: {
         readonly access: ToolAccess
         readonly section: Section
+        /** Undone, what the change left, which must hold still. */
+        readonly left?: Values | undefined
         readonly change: Values
         readonly before: Values
         readonly after: Values
@@ -1246,7 +1374,8 @@ export class SettingsTools extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const { access, section } = input
-          yield* section.write!(access.projectId, input.change, input.actorId)
+          if (input.left === undefined) yield* section.write!(access.projectId, input.change, input.actorId)
+          else yield* putBack(section, access.projectId, input.left, input.change, input.actorId)
           const id = yield* newId(Ids.threadItem)
           const at = yield* timestamp
           const card: SettingChangeCard = {
@@ -1322,6 +1451,18 @@ export class SettingsTools extends Context.Service<
           })
         })
 
+      /** Refuses an agent's undo where the settings aren't as its change left them, saying what changed. */
+      const stillAs = (section: Section, left: Values, current: Values) =>
+        Effect.gen(function* () {
+          const moved = Object.entries(left).filter(([key, value]) => !holds(section.fields[key], current[key], value))
+          if (moved.length === 0) return
+          const now = moved.map(([key, value]) => [key, named(section.fields[key], current[key], value)])
+          const since = said((yield* movesOf(section, Object.fromEntries(moved), Object.fromEntries(now))).flatMap((move) => move.changes))
+          return yield* new ToolRefused({
+            message: `${section.title} changed again since (${since}), so that change isn't undone: read_settings shows how it is now.`,
+          })
+        })
+
       const change = (access: ToolAccess, asked: typeof Changing.Type) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1362,6 +1503,9 @@ export class SettingsTools extends Context.Service<
             change[key] = yield* read(one.schema, value, `${key}`)
           }
           const current = yield* section.read(access.projectId)
+          // Undone, a change takes back nothing changed after it, by the person or another.
+          const left = undoing === undefined ? undefined : (JSON.parse(undoing.after) as Values)
+          if (left !== undefined) yield* stillAs(section, left, current)
           const before = pick(current, Object.keys(change))
           const after = Object.fromEntries(Object.entries(change).filter(([key, value]) => !holds(section.fields[key], before[key], value)))
           if (Object.keys(after).length === 0) return `Nothing changed: ${section.title} is so already.`
@@ -1370,9 +1514,10 @@ export class SettingsTools extends Context.Service<
             Object.entries(pick(before, Object.keys(after))).map(([key, value]) => [key, named(section.fields[key], value, after[key])]),
           )
           const by = yield* changerOf(access)
-          const loosened = looseningOf(section, moved, after, current)
+          const loosened = yield* looseningOf(section, moved, after, current)
           const words = loosened.length === 0 ? undefined : yield* wordsOf(access, asked.message_id)
           if (loosened.length > 0 && words === undefined) {
+            yield* section.looks?.(access.projectId, after) ?? Effect.void
             // A card the person presses: Althar keeps what it would change, and makes it as they press.
             const id = yield* newId(Ids.threadItem)
             const at = yield* timestamp
@@ -1381,11 +1526,11 @@ export class SettingsTools extends Context.Service<
               section: section.id,
               title: section.title,
               project: section.scope === 'project' ? yield* projectNameOf(access.projectId) : null,
-              moves: yield* movesOf(section, moved, after),
+              moves: yield* askedMoves(section, moved, after, loosened),
               by,
               loosens: true,
               words: null,
-              why: asked.why?.trim() || null,
+              why: seen(asked.why?.trim() ?? '') || null,
               state: 'asked',
               said: null,
             }
@@ -1407,7 +1552,7 @@ export class SettingsTools extends Context.Service<
               createdAt: at,
               updatedAt: at,
             })}`
-            return `That loosens what asks (${loosened.join(', ')}), and no message of the person's in this turn asked for it, so it waits for them on a card in your thread: it is made once they press it. Say so in a sentence.`
+            return `That loosens what asks (${loosened.map((one) => one.words).join(', ')}), and no message of the person's in this turn asked for it, so it waits for them on a card in your thread: it is made once they press it. Say so in a sentence.`
           }
           const id = yield* make({
             access,
@@ -1419,7 +1564,19 @@ export class SettingsTools extends Context.Service<
             loosens: loosened.length > 0,
             words: words ?? null,
             actorId: actorOf(by),
-          })
+            left,
+          }).pipe(
+            Effect.catch((error) =>
+              error instanceof SettingMoved && left !== undefined
+                ? Effect.gen(function* () {
+                    yield* stillAs(section, left, yield* section.read(access.projectId))
+                    return yield* new ToolRefused({
+                      message: `${section.title} changed just now, so that change isn't undone: undo it again.`,
+                    })
+                  })
+                : Effect.fail(error),
+            ),
+          )
           if (undoing !== undefined) yield* settle(undoing, 'undone', null)
           const told = said((yield* movesOf(section, moved, after)).flatMap((move) => move.changes))
           return `${undoing === undefined ? 'Changed' : 'Undid'} ${section.title}: ${told}. A line in your thread says so, with Undo; Settings shows it at once. To put it back yourself, change_settings with undo: ${id}.`
@@ -1465,13 +1622,29 @@ export class SettingsTools extends Context.Service<
           return { kind: 'lead' as const, taskId: row.byTaskId, title: task?.title ?? null }
         })
 
+      /**
+       * Whether the accounts work would run on are said now as the card said them: a list whose accounts are gone since lets in
+       * every one, though it is the same list.
+       */
+      const accountsAsSaid = (row: ChangeRow, section: Section) =>
+        Effect.gen(function* () {
+          const after = JSON.parse(row.after) as Values
+          if (!('onlyAccounts' in after)) return true
+          const sql = yield* SqlClient.SqlClient
+          const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${row.itemId}`
+          if (item === undefined) return false
+          const said = (JSON.parse(item.content) as SettingChangeCard).moves.find((move) => move.key === 'onlyAccounts')
+          const now = yield* askedMoves(section, JSON.parse(row.before) as Values, after, [])
+          return stable(now.find((move) => move.key === 'onlyAccounts')?.changes) === stable(said?.changes)
+        })
+
       const answer = (itemId: string, yes: boolean) =>
         Effect.gen(function* () {
           const row = yield* rowOfItem(itemId)
           if (row === undefined || row.state !== 'asked') return
           if (!yes) return yield* settle(row, 'declined', null)
           const { section, projectId, matches } = yield* still(row, 'before')
-          if (section === undefined || projectId === undefined || !matches)
+          if (section === undefined || projectId === undefined || !matches || !(yield* accountsAsSaid(row, section)))
             return yield* settle(row, 'moot', 'It changed since it was asked, so nothing was done.')
           const sql = yield* SqlClient.SqlClient
           const after = JSON.parse(row.after) as Values
@@ -1504,11 +1677,14 @@ export class SettingsTools extends Context.Service<
           const row = yield* rowOfItem(itemId)
           if (row === undefined || row.state !== 'done') return
           const { section, projectId, matches } = yield* still(row, 'after')
-          if (section === undefined || projectId === undefined || !matches)
-            return yield* settle(row, 'moot', 'It changed again since, so Undo left it as it is.')
+          const moot = settle(row, 'moot', 'It changed again since, so Undo left it as it is.')
+          if (section === undefined || projectId === undefined || !matches) return yield* moot
           // The person's press: what was there goes back at once, whatever it loosens.
-          yield* section.write!(projectId, JSON.parse(row.before) as Values, instance.personId)
-          yield* settle(row, 'undone', null)
+          const back = putBack(section, projectId, JSON.parse(row.after) as Values, JSON.parse(row.before) as Values, instance.personId)
+          yield* back.pipe(
+            Effect.andThen(settle(row, 'undone', null)),
+            Effect.catch((error) => (error instanceof SettingMoved ? moot : Effect.fail(error))),
+          )
         })
 
       const changed = (projectId: string | null) =>

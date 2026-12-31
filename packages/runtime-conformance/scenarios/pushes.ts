@@ -13,11 +13,18 @@ const worktree = '$worktrees/api/retry-checkout/api'
 
 /** The person's own git reaches it too. */
 export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
-/** A commit made in the task's worktree, of a file that says `text`. */
-export const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
+/**
+ * A commit made in the task's worktree, of a file that says `text`: of a date of its own, written and committed, where that is
+ * said, or in place of the last one.
+ */
+export const commits = (
+  file: string,
+  text: string,
+  { dated, amend }: { readonly dated?: string; readonly amend?: true } = {},
+): ReadonlyArray<ByHand> => [
   { write: `${worktree}/${file}`, text: `${text}\n` },
   { git: ['add', '-A'], at: worktree },
-  { git: ['commit', '-q', ...how, '-m', text], at: worktree },
+  { git: ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], at: worktree, ...(dated === undefined ? {} : { dated }) },
 ]
 
 /** A project with a task at work in a worktree of its own. */
@@ -142,6 +149,29 @@ export const started: ReadonlyArray<ByHand> = [
   { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: '$made.kestrel' },
   { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
 ]
+/** A worktree beside the task's first, on a branch of its own from main, and its row, as its lead's tool starts a change. */
+const beside = (folder: string) => `$worktrees/api/retry-checkout/${folder}`
+const change = (folder: string): ReadonlyArray<ByHand> => [
+  { git: ['worktree', 'add', '-q', '-b', `althar/${folder}`, beside(folder), 'main'], at: '$made.api' },
+]
+const changeRow = (id: string, name: string): Put => ({
+  into: 'folders',
+  row: {
+    id: `ws_${id.repeat(32)}`,
+    project_id: '$project.id',
+    task_id: '$task.id',
+    binding_id: { lastOf: 'repository_bindings' },
+    device_id: { lastOf: 'devices' },
+    access: 'write',
+    path: beside(name.toLowerCase()),
+    base_ref: 'main',
+    branch: `althar/${name.toLowerCase()}`,
+    state: 'ready',
+    created_at: at,
+    branched_at: at,
+    name,
+  },
+})
 /** The harness's GitHub has the task's branch on main, and Althar has seen it merge. */
 const merged = (number: number): Scenario['steps'] => [
   { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:main'], at: worktree }] },
@@ -162,11 +192,11 @@ export const pushes: ReadonlyArray<Scenario> = [
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] } },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'web', head: '$one' }] }, refused: true },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
-      { byHand: commits('b.txt', 'two, again', '--amend') },
+      { byHand: commits('b.txt', 'two, again', { amend: true }) },
       { commitAt: worktree, keep: 'two' },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
-      { byHand: commits('c.txt', 'three', '--amend') },
+      { byHand: commits('c.txt', 'three', { amend: true }) },
       { commitAt: worktree, keep: 'three' },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$three' }] }, refused: true },
     ],
@@ -224,6 +254,32 @@ export const pushes: ReadonlyArray<Scenario> = [
       { byHand: commits('d.txt', 'four') },
       { call: 'LeaveOutCommits', with: { taskId: 'task_missing' }, refused: true },
       { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a change of a task’s kept together with its first, and another dropped, what it hadn’t committed committed first',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...commits('a.txt', 'one'), ...change('docs'), ...change('sizes')] },
+      { beside: [changeRow('2', 'Docs'), changeRow('3', 'Sizes')] },
+      { call: 'JoinChanges', with: { ...task, change: 'Nowhere' }, refused: true },
+      { call: 'JoinChanges', with: { ...task, change: 'Docs', into: 'Nowhere' }, refused: true },
+      { byHand: [{ write: `${beside('docs')}/docs.md`, text: 'how\n' }] },
+      { call: 'JoinChanges', with: { ...task, change: 'Docs' }, refused: true },
+      {
+        byHand: [
+          { git: ['add', '-A'], at: beside('docs') },
+          { git: ['commit', '-q', '-m', 'docs'], at: beside('docs') },
+        ],
+      },
+      { call: 'JoinChanges', with: { ...task, change: 'docs' } },
+      { byHand: [{ write: `${beside('sizes')}/sizes.txt`, text: 'tall\n' }] },
+      { call: 'DropChange', with: { ...task, change: 'Nowhere' }, refused: true },
+      { call: 'DropChange', with: { ...task, change: 'althar/sizes' } },
+      { call: 'DropChange', with: { ...task, change: 'althar/retry-checkout' }, refused: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
   {
@@ -365,7 +421,7 @@ export const pushes: ReadonlyArray<Scenario> = [
       { beside: ran },
       { call: 'OpenChange', with: task },
       { commitAt: worktree, keep: 'one' },
-      { byHand: commits('a.txt', 'one, again', '--amend') },
+      { byHand: commits('a.txt', 'one, again', { amend: true }) },
       { commitAt: worktree, keep: 'again' },
       { call: 'Push', with: { taskId: '$task.id', head: '$again' }, refused: true },
       { call: 'ReplacePullRequest', with: { taskId: '$task.id', head: '$again', replaces: '$again' }, refused: true },

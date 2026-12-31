@@ -1,4 +1,5 @@
 import type { Put, Scenario } from '../src/index'
+import { holds, lets, pushing, stoppedAs } from './resuming'
 import { at, atWork, commits, folders, models, ran, reached, started } from './pushes'
 
 const worktree = '$worktrees/api/retry-checkout/api'
@@ -146,6 +147,30 @@ export const shipping: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a Ship as far as merged, stopped as its push is refused, and stopped again as it pushes once more: nothing merges until it is carried on',
+    seed: 'fresh',
+    folders,
+    compared,
+    steps: [
+      ...opened,
+      { host: [{ act: 'requires', checks: ['build'] }] },
+      ...waits('b.txt', 'two', 1),
+      checks(1, 'passed', 'two'),
+      sweep,
+      { byHand: [{ git: ['config', 'receive.hideRefs', 'refs/heads'], at: '$made.kestrel' }] },
+      { call: 'Ship', with: goes('merge') },
+      soon,
+      { call: 'StopTask', with: task },
+      holds,
+      ...stoppedAs(pushing, lets),
+      soon,
+      sweep,
+      { call: 'ResumeTask', with: task },
+      sweep,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
     name: 'a Ship its host refused, pressed afresh, tried again, and gone on without',
     seed: 'fresh',
     folders,
@@ -199,7 +224,7 @@ export const shipping: ReadonlyArray<Scenario> = [
       { byHand: [...commits('c.txt', 'three'), { git: ['push', '-q', '$made.kestrel', 'HEAD:althar/retry-checkout'], at: worktree }] },
       { byHand: commits('d.txt', 'four') },
       ...pushesAgain,
-      { byHand: commits('e.txt', 'five', '--date', '2026-12-01T12:00:00Z') },
+      { byHand: commits('e.txt', 'five', { dated: '2026-12-01T12:00:00Z' }) },
       ...pushesAgain,
       { call: 'Merge', with: { ...task, head: '$two' }, refused: true },
     ],
@@ -235,7 +260,7 @@ export const shipping: ReadonlyArray<Scenario> = [
     steps: [
       ...opened,
       { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex' } },
-      { byHand: commits('c.txt', 'mine', '--date', '2026-12-01T12:00:00Z') },
+      { byHand: commits('c.txt', 'mine', { dated: '2026-12-01T12:00:00Z' }) },
       tells('Retry twice.'),
       minute,
       { call: 'GetThread', with: { threadId: '$task.threadId' } },

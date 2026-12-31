@@ -319,7 +319,7 @@ async fn a_goal_the_person_stopped_is_not_carried_on_by_the_next_launch() {
         stays_open(&runtime);
         runtime.sets(None).await;
         at_work(&runtime, 2).await;
-        let stop = runtime.sessions().stop(THREAD);
+        let stop = runtime.sessions().stop(THREAD, TurnStopper::Person);
         runtime.as_time_goes(stop).await.unwrap();
         assert_eq!(runtime.rows(GOAL), r#"[["paused",1,null]]"#);
         let runtime = match crashes {
@@ -358,7 +358,7 @@ async fn a_goals_turn_the_person_interrupts_is_its_last_until_they_resume_it() {
     stays_open(&runtime);
     runtime.does("resume").await;
     at_work(&runtime, 4).await;
-    let stop = runtime.sessions().stop_agent(THREAD);
+    let stop = runtime.sessions().stop_agent(THREAD, None);
     runtime.as_time_goes(stop).await.unwrap();
     assert_eq!(runtime.rows(GOAL), r#"[["active",2,null]]"#);
 }
@@ -374,7 +374,11 @@ async fn a_goal_stopped_as_its_lead_starts_is_paused_and_no_failure() {
         runtime.rows(SESSIONS).contains("starting")
     })
     .await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     held.open();
     runtime.settled().await;
     assert_eq!(runtime.rows(GOAL), r#"[["paused",0,null]]"#);

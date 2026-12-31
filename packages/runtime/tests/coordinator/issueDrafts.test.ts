@@ -355,6 +355,36 @@ describe('issue drafts', () => {
     }).pipe(Effect.provide(withQueries({ linear })))
   })
 
+  it.live('go without an agent’s credit lines or what looks like a credential, but for the words the person typed', () => {
+    const linear = linearWith(MERIDIAN)
+    const signed = 'Fails on CI.\n\nAuthorization: Basic made-up-for-a-test\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { projectId, access } = yield* project()
+      const drafts = yield* IssueDrafts
+      const instance = yield* Instance
+      const filed = (title: string, change?: { readonly title: string; readonly body: string }) =>
+        Effect.gen(function* () {
+          yield* callTool(access, 'draft_issue', { title, description: signed })
+          const id = (yield* cardsOf(projectId)).find((card) => card.title === title)?.draftId ?? ''
+          if (change !== undefined) {
+            yield* drafts.change(id, { ...change, labels: [] }, instance.personId)
+            // Changed again, in its labels alone, it is as much theirs as it was.
+            yield* drafts.change(id, { ...change, labels: ['ci'] }, instance.personId)
+          }
+          yield* drafts.file(id, instance.personId)
+          return linear.created.at(-1)?.body
+        })
+      assert.strictEqual(yield* filed('Flaky checkout'), 'Fails on CI.\n\nAuthorization: Basic [REDACTED]')
+      // Only its title theirs, its description is cleaned all the same.
+      assert.strictEqual(
+        yield* filed('Flaky login', { title: 'Flaky sign-in', body: signed }),
+        'Fails on CI.\n\nAuthorization: Basic [REDACTED]',
+      )
+      assert.strictEqual(yield* filed('Flaky search', { title: 'Flaky search', body: `${signed}\n\nMine.` }), `${signed}\n\nMine.`)
+    }).pipe(Effect.provide(withQueries({ linear })))
+  })
+
   it.live('say why one wasn’t filed, and file it when tried again', () => {
     const linear = linearWith(MERIDIAN)
     return Effect.gen(function* () {

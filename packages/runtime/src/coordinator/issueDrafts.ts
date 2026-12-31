@@ -28,8 +28,11 @@ import { IssuePacing, makeIssuePace } from '../connections/issues/pace'
 import { anything, readFields, type Wanted } from '../connections/issues/fields'
 import { projectRepository } from '../connections/issues/issues'
 import { projectTracker } from '../connections/issues/projectTracker'
+import { forHost } from '../connections/codeHosts/credit'
+import { Agents } from '../store/instance/config'
 import { newIssueDraft, moveIssueDraftFrom } from '../store/records/issueDraftStates'
 import { change, fact, timestamp } from '../store/records/records'
+import { type Said, typedNow, typedParts } from '../store/records/typedWords'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -347,11 +350,12 @@ export class IssueDrafts extends Context.Service<
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/IssueDrafts') {
-  static readonly layer: Layer.Layer<IssueDrafts, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<IssueDrafts, never, Agents | Store> = Layer.effect(
     IssueDrafts,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
+      const agentNames = (yield* Agents).list.map((entry) => entry.definition.name)
       const connections = yield* Connections
       const sessions = yield* Sessions
       // One filing at a time on a tracker's account, as long as Althar runs.
@@ -392,7 +396,7 @@ export class IssueDrafts extends Context.Service<
         set: (row: Row, at: string) => Readonly<Record<string, unknown>> & { readonly state?: IssueDraftState },
         type: string | ((row: Row) => string),
         actorId: ActorId,
-        payload?: (row: Row) => unknown,
+        payload?: (row: Row, was: Row) => Said,
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -414,13 +418,14 @@ export class IssueDrafts extends Context.Service<
                     })
               if (revision === undefined) return { changed: false as const, row }
               const after = yield* load(draftId)
+              const said = payload?.(after, row)
               yield* fact({
                 projectId: row.projectId,
                 aggregateType: 'issue_draft',
                 aggregateId: draftId,
                 revision,
                 type: named,
-                ...(payload === undefined ? {} : { payload: payload(after) }),
+                ...(payload === undefined ? {} : { payload: Effect.isEffect(said) ? yield* said : said }),
                 actorId,
               })
               yield* showCard(draftId)
@@ -770,7 +775,14 @@ export class IssueDrafts extends Context.Service<
               }),
               'issue_draft.changed',
               actorId,
-              (row) => ({ title: row.title }),
+              (row, was) =>
+                Effect.map(typedParts('issue_draft', draftId), (typed) => ({
+                  title: row.title,
+                  ...typedNow(typed, [
+                    ['title', was.title, row.title],
+                    ['body', was.body, row.body],
+                  ]),
+                })),
             )
             if (!result.changed) return yield* closed(result.row)
           }),
@@ -857,16 +869,19 @@ export class IssueDrafts extends Context.Service<
        * then the rest set by `update` right after, as a Jira status by its
        * workflow. Once the tracker has taken it, it is filed: what it then
        * left off, a field it refused or a label it hasn't, is said, never a
-       * reason to file it again.
+       * reason to file it again. Its words are cleaned here, as they go out,
+       * but for those the person typed themselves.
        */
       const fileOn = (tracker: Tracker, row: Row) =>
         Effect.gen(function* () {
           const fields = JSON.parse(row.fields) as IssueChange
           const { onCreate, after } = splitForCreate(tracker.capabilities, fields)
           const labels = Schema.decodeUnknownSync(Labels)(row.labels)
+          const typed = yield* typedParts('issue_draft', row.id)
+          const cleaned = (part: string, words: string) => (typed.has(part) ? words : forHost(words, agentNames))
           const filed = yield* tracker.create(row.container, {
-            title: row.title,
-            body: row.body,
+            title: cleaned('title', row.title),
+            body: cleaned('body', row.body),
             labels,
             ...(row.priority === null ? {} : { priority: row.priority }),
             ...(anything(onCreate) ? { fields: onCreate } : {}),

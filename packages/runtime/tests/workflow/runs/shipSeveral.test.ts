@@ -20,7 +20,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, fakeConnectors, HOST, hosted, notices, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, notices, runtime, settle, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -190,7 +190,10 @@ const goes = (taskId: string) => Effect.flatMap(Changes, (changes) => changes.pu
 const byHand = (path: string, message: string, minutes = 10) => {
   commitIn(path, 'by-hand.txt', message)
   const at = new Date(Date.now() + minutes * 60_000).toISOString()
-  git(path, ...AS, 'commit', '-q', '--amend', '--no-edit', '--date', at)
+  execFileSync('git', [...AS, 'commit', '-q', '--amend', '--no-edit', '--date', at], {
+    cwd: path,
+    env: { ...process.env, GIT_COMMITTER_DATE: at },
+  })
   return git(path, 'rev-parse', 'HEAD')
 }
 
@@ -276,6 +279,8 @@ describe('what a lead left, sent by itself', () => {
     )
     return Effect.gen(function* () {
       const task = yield* opened(working)
+      // So it is this push the host holds, not a look of Althar's own after the lead's turn.
+      yield* settle()
       commitIn(task.path, 'retry.txt', 'Retry twice')
       gate.holds = true
       const going = yield* Effect.forkChild(goes(task.taskId))
@@ -470,6 +475,7 @@ describe('a Ship of several changes', () => {
       yield* ship(task.taskId, { review: false, far: 'push' })
       yield* shipped(task.taskId, 1)
       // Pushed as Althar isn't looking, and heard before its merge stop reads it.
+      yield* settle()
       const clone = mkdtempSync(join(tmpdir(), 'althar-other-'))
       execFileSync('git', ['clone', '-q', '-b', BRANCH, bare, clone])
       commitIn(clone, 'theirs.txt', 'From elsewhere')

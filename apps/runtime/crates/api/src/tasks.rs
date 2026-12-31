@@ -9,14 +9,17 @@ use althar_rt_place::projects::waits;
 use althar_rt_place::worktrees::local::{MoveConsent, Moved, To};
 use althar_rt_read::tasks as listed;
 use althar_rt_store::{ActError, Lane};
+use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rt_workflow::course::Done;
 use althar_rt_workflow::runs::checkouts;
+use althar_rt_workflow::runs::record::Planned;
 use althar_rt_workflow::tasks;
 use althar_wire::generated::{
     AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
     MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
-    MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, SeeTaskPayload,
-    SettledWithOnePressPayload, ShelveTaskPayload, StopWaitingPayload, TaskSummary, WorksIn,
+    MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, ResumeTaskPayload,
+    SeeTaskPayload, SettledWithOnePressPayload, ShelveTaskPayload, StopTaskPayload,
+    StopWaitingPayload, TaskSummary, WorksIn,
 };
 use althar_wire::server::Answered;
 
@@ -80,6 +83,35 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
             listed::task(connection, reading, &made.task_id)
         });
     read.await.map_err(read_failed("CreateTask"))
+}
+
+/// `StopTask`.
+pub async fn stop_task(asked: Commanded<StopTaskPayload>) -> Answered<()> {
+    let task_id = asked.payload.task_id.as_str();
+    let said = asked.envelope("task.stop", fields! { "taskId" => task_id });
+    let stopped = (asked.services.checkouts.course()).stop(said, task_id);
+    stopped.await.map_err(act_failed("StopTask"))?;
+    let changes = &asked.services.changes;
+    (changes.lead_stopped(StoppedOf::Task(task_id), Stopped::Stopped)).await;
+    Ok(())
+}
+
+/// `ResumeTask`, with the agent the person picked, else its last lead.
+pub async fn resume_task(asked: Commanded<ResumeTaskPayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let agent_id = given.agent_id.as_deref();
+    let payload = fields! {
+        "taskId" => given.task_id.as_str(),
+        "agentId" if agent_id,
+    };
+    let said = asked.envelope("task.resume", payload);
+    let lead = agent_id.map(|agent_id| Planned {
+        agent_id: agent_id.to_owned(),
+        model: given.model.clone().flatten(),
+        effort: given.effort.clone().flatten(),
+    });
+    let resumed = Box::pin((asked.services.runs).resume(said, given.task_id.as_str(), lead));
+    resumed.await.map_err(act_failed("ResumeTask"))
 }
 
 /// `AbandonTask`.

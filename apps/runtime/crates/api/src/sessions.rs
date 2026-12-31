@@ -19,6 +19,7 @@ use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rules::always::AlwaysScope;
 use althar_wire::generated::{
     AlwaysScope as WireScope, AnswerPayload, AnswerPayloadDecision, AnswerQuestionPayload,
@@ -146,6 +147,9 @@ pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
     {
         return Ok(());
     }
+    // Its change is theirs first, so the turn's end asks its lead nothing again.
+    let changes = &asked.services.changes;
+    (changes.lead_stopped(StoppedOf::Thread(thread_id), Stopped::Interrupted)).await;
     let by = Some(TurnStopper::Person);
     let interrupted = asked.services.sessions.interrupt(thread_id, by, true);
     interrupted.await.map_err(asked.failed())
@@ -155,8 +159,11 @@ pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
 pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
     (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
-    let stopped = asked.services.sessions.stop(thread_id);
-    stopped.await.map_err(asked.failed())
+    let stopped = asked.services.sessions.stop(thread_id, TurnStopper::Person);
+    stopped.await.map_err(asked.failed())?;
+    let changes = &asked.services.changes;
+    (changes.lead_stopped(StoppedOf::Thread(thread_id), Stopped::Stopped)).await;
+    Ok(())
 }
 
 /// `UndoTurn`: a turn of a task's, and the conversation after it. It starts nothing, so it is served wherever its lead runs.
@@ -253,14 +260,14 @@ pub async fn answer(asked: Commanded<AnswerPayload>) -> Answered<()> {
 /// What a question is on: whose thread, the automation it asks for, and whether it still waits.
 struct AskedOn {
     coordinators: bool,
-    automation: bool,
+    automation: Option<String>,
     open: bool,
 }
 
 async fn asked_on(services: &Services, attention_id: &str) -> Result<Option<AskedOn>, ReadError> {
     let id = attention_id.to_owned();
     let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId') IS NOT NULL, q.state = 'open'
+        let on = "SELECT t.kind = 'coordinator', json_extract(q.payload, '$.automationId'), q.state = 'open'
             FROM attention_requests q LEFT JOIN threads t ON t.id = q.thread_id WHERE q.id = ?1";
         first(connection, on, [&id], |row| {
             Ok(AskedOn {
@@ -291,7 +298,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     }
     // Althar asked, not the coordinator: "run it" runs the automation, which takes the question back; any other answer closes
     // it. A call already closed starts nothing.
-    if on.automation {
+    if let Some(automation_id) = &on.automation {
         if !on.open {
             return Ok(());
         }
@@ -299,7 +306,8 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
             next.values.iter().any(|value| value == "run")
         };
         if given.answers.get("next").is_some_and(runs) {
-            return Err(asked.failed()(ActError::owed("running an automation")));
+            let running = Box::pin(services.automations.run_as_approved(automation_id));
+            return running.await.map_err(asked.failed());
         }
     }
     let answers = serde_json::to_string(&given.answers).unwrap_or_default();
@@ -325,7 +333,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     let Question::ToTell(mut tell) = answered else {
         return Ok(());
     };
-    if on.automation {
+    if on.automation.is_some() {
         return Ok(());
     }
     // The coordinator that asked has gone: the answer is told to the one on its thread next.

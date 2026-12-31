@@ -99,6 +99,7 @@ async fn a_review_let_go_of_takes_its_drafts_back_and_only_one_is_staged_at_once
         body: "Read".to_owned(),
         commit: None,
         comments: Vec::new(),
+        typed: false,
     };
     let post = || {
         let at = Review {

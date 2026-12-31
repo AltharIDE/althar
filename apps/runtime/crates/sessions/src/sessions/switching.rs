@@ -188,7 +188,8 @@ impl Core {
             .stopped_since(&starts.asked.thread_id, starts.since)
         {
             // Stopped as it switched, its stop having answered: the lead it would have handed back to stops instead.
-            self.stop_running(&on, StopRequest::Completed(StopReason::Stopped))
+            let by = self.calls.stopper(&starts.asked.thread_id);
+            self.stop_running(&on, StopRequest::Completed(StopReason::Stopped(by)))
                 .await;
             return;
         }

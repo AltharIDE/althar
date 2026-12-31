@@ -8,6 +8,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope, Lane};
 use althar_rt_store::ActError;
 use althar_rt_store::chat_view::{self, Forgetting};
+use althar_rt_store::live::TurnStopper;
 
 use super::Core;
 use super::running::{StopReason, StopRequest};
@@ -52,8 +53,11 @@ impl Core {
         if let Some(running) = &running {
             // What is said from here is said after it, though the session has yet to hear of it.
             running.now().leaving = true;
-            self.stop_running(running, StopRequest::Completed(StopReason::Stopped))
-                .await;
+            self.stop_running(
+                running,
+                StopRequest::Completed(StopReason::Stopped(Some(TurnStopper::Person))),
+            )
+            .await;
         }
         let (thread, ended) = (
             thread_id.to_owned(),

@@ -17,6 +17,7 @@ use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
+use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::plans::Plans;
@@ -35,6 +36,7 @@ pub(super) use crate::moving::Named;
 use crate::moving::{Moves, task_of};
 use crate::picks::Picks;
 use crate::saying::Coordinator;
+use crate::settings::Settings;
 
 /// How many tasks a lead may start: in one turn, and from its task in all.
 const IN_A_TURN: i64 = 3;
@@ -48,6 +50,8 @@ pub struct Planner {
     pub tasks: Arc<Tasks>,
     pub local: Arc<Local>,
     pub plans: Plans,
+    /// What starts work by itself, told of each change.
+    pub automations: Automations,
     pub busy: Busy,
     pub sessions: Sessions,
     pub coordinator: Coordinator,
@@ -61,6 +65,8 @@ pub struct Planner {
     pub planning: Arc<KeyedLock>,
     /// What is done to a task as a whole, and the runtime's words for what of a change didn't go.
     pub moves: Moves,
+    /// The settings, as an agent reads and changes them.
+    pub settings: Settings,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,

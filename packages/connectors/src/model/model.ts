@@ -416,6 +416,8 @@ export interface NewReview {
   readonly commit: string | null
   /** Comments on lines of the change as it now reads (its new side), by path and line. */
   readonly comments: ReadonlyArray<{ readonly path: string; readonly line: number; readonly body: string }>
+  /** A person had it before them and may have written of it, so it goes as it is; else nothing in it that looks like a credential does. */
+  readonly typed?: boolean
 }
 
 /** A review the host took: its id, and its link where the host gives one. */

@@ -40,6 +40,12 @@ export interface Changed {
   readonly set: Readonly<Record<string, unknown>>
 }
 
+/** The last row of a table, by what some of its columns say. */
+export interface Recorded {
+  readonly last: string
+  readonly says: Readonly<Record<string, string | number | null>>
+}
+
 /**
  * The store turns down every such write of a table, or only those `when` says of, as where Althar stopped just before it, until
  * it takes them again.
@@ -125,6 +131,13 @@ export const placesIn = (profile: string): Places =>
     return { cursor: Number(row?.cursor ?? 0), sequence: Number(row?.sequence ?? 0) }
   }) ?? { cursor: 0, sequence: 0 }
 
+/** Whether the last row of a table says all of this. */
+export const recorded = (profile: string, { last, says }: Recorded): boolean =>
+  opened(profile, (db) => {
+    const row = db.prepare(`SELECT * FROM "${last}" ORDER BY rowid DESC LIMIT 1`).get()
+    return row !== undefined && Object.entries(says).every(([column, value]) => row[column] === value)
+  }) ?? false
+
 /** Every id in a profile's store; none where it has no store yet. */
 export const idsIn = (profile: string): ReadonlySet<string> => new Set(JSON.stringify(readTables(profile)).match(ID) ?? [])
 
@@ -141,7 +154,7 @@ export const bindingsIn = (profile: string): Readonly<Record<string, string>> =>
 
 /**
  * What a step answers, takes back or speaks to, by its id: the message the person said last, the first thing still asked of
- * them, and the last plan, task and task's thread made. A window has them from the thread it shows, which a runtime may not serve whole yet.
+ * them, an agent's change to a setting made or asked for last, its last card of an automation, and the last plan, task and task's thread made. A window has them from the thread it shows, which a runtime may not serve whole yet.
  */
 export const lastIn = (profile: string): Readonly<Record<string, string>> =>
   opened(profile, (db) => {
@@ -149,6 +162,8 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
     const last = {
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
+      setting: one("SELECT id FROM thread_items WHERE kind = 'setting' ORDER BY rowid DESC LIMIT 1"),
+      automation: one("SELECT id FROM thread_items WHERE kind = 'automation' ORDER BY rowid DESC LIMIT 1"),
       plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),
       task: one('SELECT id FROM tasks ORDER BY rowid DESC LIMIT 1'),
       thread: one("SELECT id FROM threads WHERE kind = 'task' ORDER BY rowid DESC LIMIT 1"),

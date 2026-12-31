@@ -202,7 +202,7 @@ describe('a task after its plan', () => {
       const tasks = yield* Tasks
       const { task: created } = yield* task('Given up')
       yield* tasks.abandon({ envelope: yield* Runtime.envelope('task.abandon', {}), taskId: created.taskId })
-      assert.deepInclude(yield* Effect.flip(runs.publish(created.taskId)), { _tag: 'NoChangeToOpen', why: 'settled' })
+      assert.deepInclude(yield* Effect.flip(runs.publish(created.taskId, 'person')), { _tag: 'NoChangeToOpen', why: 'settled' })
     }).pipe(Effect.provide(runtime())),
   )
 })

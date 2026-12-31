@@ -164,6 +164,7 @@ pub struct FixingOn {
 struct Link {
     id: String,
     snapshot: Value,
+    created_at: String,
     ended_at: Option<String>,
     pushed_at: Option<String>,
     has_checks: bool,
@@ -227,7 +228,7 @@ pub fn fixing_each(facts: &Facts<'_>, task_id: &str) -> Result<Vec<FixingOn>, Re
     let links = rows(
         facts.connection,
         &format!(
-            "SELECT l.id, l.snapshot,
+            "SELECT l.id, l.snapshot, l.created_at,
               (SELECT ended_at FROM runs WHERE task_id = k.id AND (plan_id IS NOT NULL OR created_at <= l.created_at)
                 ORDER BY created_at DESC, rowid DESC LIMIT 1) AS ended_at,
               (SELECT max(p.observed_at) FROM observations p WHERE p.subject_type = 'external_link' AND p.subject_id = l.id
@@ -243,10 +244,11 @@ pub fn fixing_each(facts: &Facts<'_>, task_id: &str) -> Result<Vec<FixingOn>, Re
             Ok(Link {
                 id: row.get(0)?,
                 snapshot: parse(&row.get::<_, String>(1)?),
-                ended_at: row.get(2)?,
-                pushed_at: row.get(3)?,
-                spoken_at: row.get(4)?,
-                has_checks: row.get(5)?,
+                created_at: row.get(2)?,
+                ended_at: row.get(3)?,
+                pushed_at: row.get(4)?,
+                spoken_at: row.get(5)?,
+                has_checks: row.get(6)?,
             })
         },
     )?;
@@ -315,13 +317,23 @@ fn fixing_on(facts: &Facts<'_>, link: &Link) -> Result<FixingOn, ReadError> {
             last
         }
     });
+    // When a commit was first seen: pushed by Althar, or its checks were. The one it opened with has no push said of it, so the
+    // first seen counts from when it opened, or the run that opened it ended: a stop before Althar's first look at its checks is
+    // after it too.
+    let sayings = || {
+        said.iter()
+            .filter(|one| !one.is("taken") && one.sha.is_some())
+    };
+    let created_at = link.created_at.as_str();
+    let opened_at = (link.ended_at.as_deref()).map_or(created_at, |ended| ended.max(created_at));
+    let seen_from = |sha: &str| {
+        let seen = sayings().find(|one| one.of(Some(sha)))?;
+        let is_first = sayings().next().is_some_and(|one| std::ptr::eq(one, seen));
+        let opens = is_first && !seen.is("pushed") && opened_at < seen.at.as_str();
+        Some(if opens { opened_at } else { seen.at.as_str() })
+    };
     // Stopped by the person once Althar pushed that commit, or its checks were under way: its failure is theirs.
-    let since = latest.map(|latest| {
-        let seen = said
-            .iter()
-            .find(|one| !one.is("taken") && one.of(Some(latest)));
-        seen.map_or_else(|| first_of(latest), |one| one.at.as_str())
-    });
+    let since = latest.map(|latest| seen_from(latest).unwrap_or_else(|| first_of(latest)));
     // Run again by Althar after the checks they waited on passed, its head's checks are back in its hands: a hand-off before
     // that, or giving them up as stuck, was of the attempt it ran again.
     let back = head.and_then(|head| {
@@ -417,9 +429,9 @@ fn fixing_on(facts: &Facts<'_>, link: &Link) -> Result<FixingOn, ReadError> {
     // Whether checks that fail on its head now go to its lead once they end: tries left, not brought to the person, nor taken
     // from Althar's hands since that commit was first seen.
     let handed = handed_of(head);
-    let head_at = head.and_then(|_| said.iter().find(|one| !one.is("taken") && one.of(head)));
+    let head_at = head.and_then(seen_from);
     let taken_on_head =
-        head_at.is_some_and(|seen| said.iter().any(|one| takes(one) && one.at >= seen.at));
+        head_at.is_some_and(|seen| said.iter().any(|one| takes(one) && one.at.as_str() >= seen));
     let failing_words = || {
         let names = checks.get("failing").and_then(Value::as_array);
         let names: Vec<&str> = names

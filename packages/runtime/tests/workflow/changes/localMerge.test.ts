@@ -238,7 +238,12 @@ describe('merging a task here', () => {
       const { task, worktrees } = yield* taskIn([root], root)
       const worktree = worktrees[0]?.path ?? ''
       const agents = commit(worktree, 'retry.ts', 'retry\n')
-      git(worktree, 'commit', '-q', '--allow-empty', '--date', '2026-01-02T03:04:05Z', '-m', 'By hand')
+      // Made before any turn, by both of its dates.
+      const at = '2026-01-02T03:04:05Z'
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '--allow-empty', '-m', 'By hand'], {
+        cwd: worktree,
+        env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+      })
       const hand = git(worktree, 'rev-parse', 'HEAD')
       yield* mergeHere(task.taskId, [{ repository: worktrees[0]?.slug ?? '', head: hand }])
       // The agent's under it stays with it, as crediting that would make the person's again.

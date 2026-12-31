@@ -5,7 +5,9 @@
 mod accepting;
 mod acting;
 mod artifacts;
+mod automations;
 mod buttons;
+mod changing;
 mod drafting;
 mod goals;
 mod leads;
@@ -13,6 +15,7 @@ mod models;
 mod notes;
 pub mod planner;
 mod proposing;
+mod settings;
 mod starting;
 mod tuning;
 mod whereabouts;
@@ -53,7 +56,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
     let [drafts, proposes, starts, draws, renames, sets] =
         std::array::from_fn(|_| planning.clone());
-    let [passes, retries, compacts, tunes] = std::array::from_fn(|_| planning.clone());
+    let [changes, passes, retries, compacts, tunes] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("draft_task", move |call| {
             drafting::draft_task(drafts.clone(), call)
@@ -69,6 +72,9 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .with("rename_task", move |call| {
             leads::rename_task(renames.clone(), call)
+        })
+        .with("make_it_a_change", move |call| {
+            changing::make_it_a_change(changes.clone(), call)
         })
         .with("set_goal", move |call| goals::set_goal(sets.clone(), call))
         .with("message_lead", move |call| {
@@ -95,6 +101,41 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
             models::list_models(usable.clone(), call)
         })
         .and(steering(planning))
+        .and(settings(planning))
+        .and(automations(planning))
+}
+
+/// What the Settings screens show, read and changed.
+fn settings<A>(planning: &Planning) -> Handlers<A> {
+    let [reads, changes] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("read_settings", move |call| {
+            settings::read_settings(reads.clone(), call)
+        })
+        .with("change_settings", move |call| {
+            settings::change_settings(changes.clone(), call)
+        })
+}
+
+/// What starts work by itself.
+fn automations<A>(planning: &Planning) -> Handlers<A> {
+    let [proposes, changes, pauses, resumes, runs] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("propose_automation", move |call| {
+            automations::propose(proposes.clone(), call)
+        })
+        .with("change_automation", move |call| {
+            automations::change(changes.clone(), call)
+        })
+        .with("pause_automation", move |call| {
+            automations::pause(pauses.clone(), call)
+        })
+        .with("resume_automation", move |call| {
+            automations::resume(resumes.clone(), call)
+        })
+        .with("run_automation_now", move |call| {
+            automations::run(runs.clone(), call)
+        })
 }
 
 /// What is done to a task as a whole, and the window's other buttons on it.

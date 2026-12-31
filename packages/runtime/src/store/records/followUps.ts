@@ -123,8 +123,15 @@ const TurnKept = Schema.Struct({
   errorClass: Schema.optionalKey(Schema.String),
   failure: Schema.optionalKey(Schema.String),
   stopReason: Schema.optionalKey(Schema.String),
+  stoppedBy: Schema.optionalKey(Schema.Literals(['person', 'task_stop', 'stall', 'loop', 'connection', 'agent'])),
 })
-const SessionKept = Schema.Struct({ threadId: Schema.String, sessionId: Schema.String, state: Schema.String })
+const SessionKept = Schema.Struct({
+  threadId: Schema.String,
+  sessionId: Schema.String,
+  state: Schema.String,
+  reason: Schema.optionalKey(Schema.Literals(['stopped', 'shutdown', 'settled', 'idle'])),
+  stoppedBy: Schema.optionalKey(Schema.Literals(['person', 'task_stop', 'stall', 'loop', 'connection'])),
+})
 const CallKept = Schema.Struct({
   threadId: Schema.String,
   attentionId: Schema.String,

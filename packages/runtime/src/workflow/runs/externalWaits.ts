@@ -32,13 +32,19 @@ export const ExternalWait = Schema.Struct({
   reason: Schema.String,
   conditions: Schema.Array(Condition).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
   mode: Schema.Literals(['any', 'all']),
-  instructionCount: Schema.optional(Schema.Int),
+  /**
+   * How much the person had told the lead as it began to wait, by the count that also releases it (`toldByPerson`). Released
+   * versions kept another count as `instructionCount`, of a socket's messages too, which is left unread.
+   */
+  wordsRead: Schema.optional(Schema.Int),
   since: Timestamp,
   deadline: Timestamp,
   nextCheck: Timestamp,
   lastCheck: Schema.NullOr(Timestamp),
   failures: Schema.Int,
   error: Schema.NullOr(Schema.String),
+  /** The first look past its deadline that couldn't tell whether it was met: it is looked at for an hour from there (`undecided`). */
+  unreadSince: Schema.optional(Timestamp),
 })
 export type ExternalWait = typeof ExternalWait.Type
 type Target = typeof Target.Type
@@ -75,6 +81,13 @@ export const waitOutcome = (mode: 'any' | 'all', observations: ReadonlyArray<Obs
     ? 'ready'
     : 'waiting'
 }
+
+/**
+ * Whether what couldn't be read leaves it open whether a wait that isn't met is: one of any conditions may be met unseen, and
+ * one of all of them only while no other was seen not to be.
+ */
+export const undecided = (mode: 'any' | 'all', observations: ReadonlyArray<Observation>) =>
+  observations.some((one) => one.error !== undefined) && (mode === 'any' || observations.every((one) => one.met || one.error !== undefined))
 
 /** What wait_for says of an input it can't read. */
 export const WAIT_FOR_UNREAD = 'Give a reason and conditions: a pull_request, checks on a ref, or a time in UTC.'

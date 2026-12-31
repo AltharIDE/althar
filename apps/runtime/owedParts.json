@@ -6,8 +6,8 @@
         "StartTask",
         "StartPlan"
       ],
-      "waits": "`wait_for`, reviews, and a task's question answered (the runs)",
-      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review. It can't wait for something outside (`wait_for`), and a task it asked to make of an aside isn't made as its turn ends."
+      "waits": "Reviews, and a task's question answered (the runs)",
+      "what": "Its lead ends its step with `finish_step`, and the run ends as its plan says, but for a plan with a review. A task it asked to make of an aside isn't made as its turn ends."
     },
     {
       "of": [
@@ -18,11 +18,20 @@
     },
     {
       "of": [
-        "Interrupt",
-        "StopSession"
+        "LookForConflicts",
+        "ResolveConflictsNow"
       ],
       "waits": "The round that resolves conflicts",
-      "what": "A conflict its lead was resolving isn't handed over to the person."
+      "what": "What conflicts and is its lead's to resolve is found, and its lead isn't asked; the log says so."
+    },
+    {
+      "of": [
+        "Interrupt",
+        "StopSession",
+        "StopTask"
+      ],
+      "waits": "The round that resolves conflicts",
+      "what": "A conflict its lead was resolving isn't settled for the person, though its checks are theirs from then."
     },
     {
       "of": [
@@ -44,6 +53,21 @@
       ],
       "waits": "The look out of a Flatpak's sandbox",
       "what": "An agent installed outside a Flatpak's sandbox reads as not here."
+    },
+    {
+      "of": [
+        "StartTask"
+      ],
+      "part": "a setup a task’s lead records",
+      "waits": "`record_setup`",
+      "what": "record_setup keeps shell lines each new worktree runs, and in the TypeScript asks nobody (packages/runtime/src/workspace/launches/setups.ts:868): as it is served here, it waits for the person on the card a change to project/running's setup does."
+    },
+    {
+      "of": [
+        "RunAutomationNow"
+      ],
+      "waits": "`SkipReview`, with reviews",
+      "what": "A run whose lead is done and whose review still goes on past its minutes is left to end, where the TypeScript skips the review."
     }
   ],
   "refused": [
@@ -90,27 +114,23 @@
     },
     {
       "of": [
-        "AnswerQuestion"
-      ],
-      "part": "running an automation",
-      "waits": "Automations",
-      "what": "\"Run it\" of an automation's question."
-    },
-    {
-      "of": [
-        "AnswerStuck"
+        "AnswerStuck",
+        "AnswerTaskAsk",
+        "ResumeTask"
       ],
       "part": "carrying a review on",
       "waits": "Reviews",
-      "what": "A review's call."
+      "what": "A review's call; and a stopped task whose review was cut short, resumed or restarted."
     },
     {
       "of": [
-        "AnswerStuck"
+        "AnswerStuck",
+        "AnswerTaskAsk",
+        "ResumeTask"
       ],
       "part": "settling what a review found",
       "waits": "Reviews",
-      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step."
+      "what": "A call of a lead settling a review, but for giving it up; and `finish_step` of such a step; and a task stopped in such a step, resumed or restarted."
     },
     {
       "of": [],
@@ -148,20 +168,10 @@
       "what": "draft_task with a pull request: refused before anything is drafted."
     },
     {
-      "of": [
-        "AnswerTaskAsk"
-      ],
-      "part": "stopping a task at work",
-      "waits": "StopTask",
-      "what": "The person's yes, and stop_task without turn, on a task with work under way: refused before anything stops."
-    },
-    {
-      "of": [
-        "AnswerTaskAsk"
-      ],
-      "part": "carrying a stopped task on",
-      "waits": "ResumeTask",
-      "what": "The person's yes, and restart_task, on a stopped task or one discarded with a run cut short, which isn't opened again either."
+      "of": [],
+      "part": "a planned task given its review and its ending where it stands",
+      "waits": "ChangeTeam and ShapeTask",
+      "what": "make_it_a_change of a task that isn't a quick one any more: refused before anything changes."
     },
     {
       "of": [
@@ -308,14 +318,6 @@
     },
     {
       "of": [
-        "GetSettingChanges"
-      ],
-      "part": "the settings an agent changed",
-      "waits": "The settings tools",
-      "what": "Where an agent changed a setting."
-    },
-    {
-      "of": [
         "MoveTask"
       ],
       "part": "moving a task that works on a worker",
@@ -369,6 +371,15 @@
       "part": "pushing a task’s work from its worker",
       "waits": "Workers (R5)",
       "what": "For a task on a worker."
+    },
+    {
+      "of": [
+        "RunAutomationNow",
+        "AnswerQuestion"
+      ],
+      "part": "the reviews an automation starts",
+      "waits": "Reviews of other people's pull requests",
+      "what": "One whose work is a review. Its times come, and what it runs on happens, and start nothing, with no run kept."
     }
   ]
 }

@@ -27,7 +27,7 @@ use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_place::worktrees::coordinator_folder::coordinator_folder_at;
 use althar_rt_place::worktrees::copies::{Copies, NotSigned, SignIns};
 use althar_rt_read::Connection;
-use althar_rt_sessions::briefs::news::{AgentModels, ModelNames};
+use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_sessions::briefs::{BriefNeeds, SessionBriefs};
 use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::beside::Later;
@@ -101,22 +101,6 @@ impl SignIns for Signed {
     }
 }
 
-/// The agents by name, each with the models it offers.
-pub async fn named_models(agents: &AgentServices) -> Result<ModelNames, ActError> {
-    let mut offered = agents.models.catalog().await?;
-    let named = agents.base.agents.all().into_iter().map(|agent| {
-        let its = offered.iter_mut().find(|one| one.agent_id == agent.id);
-        let models = its.map(|its| std::mem::take(&mut its.models));
-        let models = models.unwrap_or_default().into_iter();
-        AgentModels {
-            id: agent.id.clone(),
-            name: agent.name.clone(),
-            models: models.map(|model| (model.id, model.name)).collect(),
-        }
-    });
-    Ok(ModelNames(named.collect()))
-}
-
 /// What a brief needs beside the record.
 struct Needs {
     later: Later,
@@ -131,7 +115,7 @@ impl BriefNeeds for Needs {
 
     fn models(&self) -> BoxFuture<'_, Result<ModelNames, String>> {
         Box::pin(async move {
-            let named = named_models(&self.agents).await;
+            let named = ModelNames::read(&self.agents.limits).await;
             named.map_err(|error| error.to_string())
         })
     }

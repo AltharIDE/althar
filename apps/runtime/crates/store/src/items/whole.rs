@@ -270,7 +270,9 @@ pub(super) const AUTOMATION: &[Field] = &[
     must("automationId", Shape::Text),
     must("definition", Shape::Only(AUTOMATION_DEFINITION)),
     must("was", Shape::AnyOf(&[Shape::Only(AUTOMATION_DEFINITION), Shape::Null])),
+    maybe("approved", Shape::Only(AUTOMATION_DEFINITION)),
     must("ask", Shape::AnyOf(&[Shape::Only(AUTOMATION_ASK_0), Shape::Null])),
+    maybe("changed", Shape::Flag),
     must("state", Shape::Words(&["proposed", "on", "paused", "deleted"])),
     must("nextAt", Shape::AnyOf(&[Shape::Text, Shape::Null])),
     maybe("revision", Shape::Number),
@@ -295,6 +297,7 @@ const SETTING_MOVES: &[Field] = &[
     must("before", Shape::Text),
     must("after", Shape::Text),
     maybe("changes", Shape::List(&Shape::Text)),
+    maybe("widens", Shape::Flag),
 ];
 
 const SETTING_BY: &[Field] = &[

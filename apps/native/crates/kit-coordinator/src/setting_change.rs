@@ -1,7 +1,7 @@
 //! `coordinator/SettingChange`: an agent's change to a setting, in its conversation (ADR-097). Made, it is a line of
 //! what changed, in plain words and real names, with Undo. Several changes fold to a count, with each one a press away.
 //! One that loosens what asks, and that no message of the person's asked for, is a card they press first: Change makes
-//! it, Not now leaves it. Once undone, declined or overtaken, a line saying so.
+//! it, Not now leaves it; such a card never folds away what loosens. Once undone, declined or overtaken, a line saying so.
 
 use std::rc::Rc;
 
@@ -37,6 +37,9 @@ pub struct SettingChangeMove {
     /// What moved, a line for each thing, in plain words.
     #[serde(default)]
     pub changes: Option<Vec<SharedString>>,
+    /// On a card, that it is what the person is asked for, as it lets agents do more: always shown.
+    #[serde(default)]
+    pub widens: Option<bool>,
 }
 
 /// Where the change stands.
@@ -67,7 +70,7 @@ pub struct SettingChangeProps {
     /// The person's words it acted on, where it did.
     #[serde(default)]
     pub words: Option<SharedString>,
-    /// Why the agent asks, on a card.
+    /// Why the agent asks, on a card, in its own words.
     #[serde(default)]
     pub why: Option<SharedString>,
     /// Why there was nothing to do, where it was overtaken.
@@ -149,6 +152,16 @@ fn lines_of(step: &SettingChangeMove) -> Vec<SharedString> {
     ]
 }
 
+/// How many of a card's lines, from the first, it always shows: all that let agents do more, whatever else is asked with
+/// them, and up to a few where those are fewer. Every one where none is said to, as on a card kept from before it was
+/// said.
+fn always_shown(moves: &[SettingChangeMove]) -> usize {
+    let last = moves.iter().rposition(|step| step.widens == Some(true));
+    let shown = &moves[..last.map_or(moves.len(), |last| last + 1)];
+    let count = shown.iter().map(|step| lines_of(step).len()).sum::<usize>();
+    count.max(CARD_FEW)
+}
+
 /// Lines, one under another.
 fn lines_list(id: &ElementId, lines: &[SharedString]) -> El {
     el(&STYLES, "lines")
@@ -194,12 +207,13 @@ impl RenderOnce for SettingChange {
             })
         };
         if props.state == SettingChangeState::Asked {
+            let few = always_shown(&props.moves);
             let shown = if open {
                 &lines[..]
             } else {
-                &lines[..count.min(CARD_FEW)]
+                &lines[..count.min(few)]
             };
-            let more = toggle(CARD_FEW).map(|toggle| el(&STYLES, "more").tag("p").inline(toggle));
+            let more = toggle(few).map(|toggle| el(&STYLES, "more").tag("p").inline(toggle));
             let foot = self.on_answer.map(|on| {
                 let (no, yes) = (on.clone(), on);
                 let (first, second) = (answered.clone(), answered.clone());
@@ -231,7 +245,7 @@ impl RenderOnce for SettingChange {
                         .child(lines_list(&id, shown))
                         .when_some(more, |card, more| card.child(more))
                         .when_some(props.why, |card, why| {
-                            card.child(el(&STYLES, "why").tag("p").text(why))
+                            card.child(el(&STYLES, "why").tag("p").text(text.agent_says(&why)))
                         })
                         .when_some(foot, |card, foot| card.child(foot)),
                 )
@@ -283,5 +297,33 @@ impl RenderOnce for SettingChange {
             .attr("data-rhythm", Rhythm::Fold.name())
             .element(answered_line)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(lines: usize, widens: Option<bool>) -> SettingChangeMove {
+        SettingChangeMove {
+            label: "Never".into(),
+            before: "a".into(),
+            after: "b".into(),
+            changes: Some(vec!["Added a to Never".into(); lines]),
+            widens,
+        }
+    }
+
+    #[test]
+    fn a_card_never_folds_away_what_lets_agents_do_more() {
+        assert_eq!(always_shown(&[step(1, Some(true)), step(9, None)]), 5);
+        assert_eq!(
+            always_shown(&[step(4, Some(true)), step(4, Some(true)), step(9, None)]),
+            8
+        );
+        // One said after another is no less shown.
+        assert_eq!(always_shown(&[step(7, None), step(1, Some(true))]), 8);
+        // Kept before it was said: every line.
+        assert_eq!(always_shown(&[step(7, None), step(2, None)]), 9);
     }
 }

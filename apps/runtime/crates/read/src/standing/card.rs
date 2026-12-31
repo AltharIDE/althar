@@ -627,6 +627,9 @@ pub fn card_with(
     if let Some(Conflict::Unsent(why)) = &stands.conflict {
         put(&mut card, "conflictUnsent", why.as_str());
     }
+    if let Some(Conflict::Unchecked(why)) = &stands.conflict {
+        put(&mut card, "conflictUnchecked", why.as_str());
+    }
     put_some(&mut card, "keptAt", task.kept_at.as_deref());
     put_true(&mut card, "discarded", task.is("abandoned"));
     // Drafted, and its plan didn't come: the person's, to plan or discard, not to resume.

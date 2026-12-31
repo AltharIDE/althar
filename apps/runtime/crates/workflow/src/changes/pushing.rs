@@ -24,6 +24,7 @@ use super::heard::{Heard, hear, line, show};
 use super::holding::{is_held, kept_open};
 use super::keeping::{keep_seen, nothing_else};
 use super::kept::{asked_of, settle_one};
+use super::plan_ending::step_owes;
 use super::reaching::{Pushing, own_sign_in};
 use super::turns::Listening;
 use crate::conflicts::rounds::taken;
@@ -244,13 +245,20 @@ impl Listening {
     }
 
     /// Pushes a commit its lead left on the task's branch to one of its open pull requests, as Althar's own: whether it went, as
-    /// what the person's turns committed waits for Ship.
+    /// what the person's turns committed waits for Ship, and what came past the step of a run yet to publish waits for the person.
     pub(super) async fn push_own(
         &self,
         task_id: &str,
         head: &str,
         url: &str,
     ) -> Result<bool, Failed> {
+        let task = task_id.to_owned();
+        if self
+            .read(move |connection| step_owes(connection, &task))
+            .await?
+        {
+            return Ok(false);
+        }
         let mut unheld = self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
         unheld.of(&of.folder.id)?;

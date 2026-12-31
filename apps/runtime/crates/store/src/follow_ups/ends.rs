@@ -27,10 +27,10 @@ pub struct TurnEnd {
     /// Why the agent stopped, as it said.
     #[serde(default, deserialize_with = "said")]
     pub stop_reason: Option<String>,
-    /// Who stopped it, where it was interrupted. It is kept and never read again, as the TypeScript reads none.
-    #[serde(skip)]
+    /// Who stopped it, where it was interrupted and something said.
+    #[serde(default, deserialize_with = "stopper")]
     pub stopped_by: Option<String>,
-    /// The refusal that ended it, where one did; kept as `stopped_by` is.
+    /// The refusal that ended it, where one did. It is kept and never read again, as the TypeScript reads none.
     #[serde(skip)]
     pub refused: Option<String>,
 }
@@ -45,6 +45,12 @@ pub struct SessionEnd {
     pub session_id: String,
     /// The state it ended in.
     pub state: String,
+    /// Why it was stopped, where it was. None in what an older release owed.
+    #[serde(default, deserialize_with = "why_stopped")]
+    pub reason: Option<String>,
+    /// Who stopped it, where it was `stopped`; none where Althar did for work of its own.
+    #[serde(default, deserialize_with = "who_stopped")]
+    pub stopped_by: Option<String>,
 }
 
 /// How a call for the person closed.
@@ -372,6 +378,8 @@ impl End {
                 "threadId" => end.thread_id.as_str(),
                 "sessionId" => end.session_id.as_str(),
                 "state" => end.state.as_str(),
+                "reason" if end.reason.as_deref(),
+                "stoppedBy" if end.stopped_by.as_deref(),
             },
             Self::AttentionClosed(end) => fields! {
                 "threadId" => end.thread_id.as_str(),
@@ -432,6 +440,42 @@ impl End {
 /// A fact that may be left out, and is never null where it is there.
 fn said<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
     T::deserialize(from).map(Some)
+}
+
+/// A word that may be left out, and is one of `known` where it is there.
+fn one_of<'de, D: Deserializer<'de>>(
+    from: D,
+    known: &'static [&'static str],
+) -> Result<Option<String>, D::Error> {
+    let word = String::deserialize(from)?;
+    if known.contains(&word.as_str()) {
+        return Ok(Some(word));
+    }
+    Err(serde::de::Error::unknown_variant(&word, known))
+}
+
+fn stopper<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let known = &[
+        "person",
+        "task_stop",
+        "stall",
+        "loop",
+        "connection",
+        "agent",
+    ];
+    one_of(from, known)
+}
+
+/// Who stops a turn or a session.
+fn who_stopped<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    one_of(
+        from,
+        &["person", "task_stop", "stall", "loop", "connection"],
+    )
+}
+
+fn why_stopped<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    one_of(from, &["stopped", "shutdown", "settled", "idle"])
 }
 
 /// A flag said only where it is so.

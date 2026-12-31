@@ -69,6 +69,8 @@ pub struct Cards<'a> {
     reading: &'a Reading,
     /// Each task that moved since the cards were written, with the last change that moved it.
     moved: HashMap<String, i64>,
+    /// How far the feed is.
+    at: i64,
     now: i64,
     nothing: Asked,
     /// Who holds the places agents work in, read once a card waits for one.
@@ -98,9 +100,10 @@ impl Out {
 impl<'a> Cards<'a> {
     pub fn new(connection: &'a Connection, reading: &'a Reading) -> Result<Self, ReadError> {
         let mut moved: HashMap<String, i64> = HashMap::new();
+        let at = feed::cursor(connection)?;
         // No runtime said how far it had read: they stand.
         if let Some(as_of) = cards_as_of(connection)? {
-            let changes = moving(connection, as_of, feed::cursor(connection)?)?;
+            let changes = moving(connection, as_of, at)?;
             let tasks = tasks_moved(connection, &changes)?;
             moved.extend(tasks.into_iter().map(|(id, (_, cursor))| (id, cursor)));
             for (id, cursor) in others_moved(connection, &changes)? {
@@ -112,6 +115,7 @@ impl<'a> Cards<'a> {
             connection,
             reading,
             moved,
+            at,
             now: reading.clock.now_millis(),
             nothing: Asked::nothing(),
             places: OnceCell::new(),
@@ -125,8 +129,7 @@ impl<'a> Cards<'a> {
         } else {
             &self.nothing
         };
-        let instance = &self.reading.instance;
-        let facts = Facts::new(self.connection, instance, self.now, asked, details);
+        let facts = Facts::new(self.connection, self.reading, self.now, asked, details);
         let places = match self.places.get() {
             Some(places) => places,
             None => {
@@ -179,7 +182,7 @@ impl<'a> Cards<'a> {
     ) -> Result<(Option<BoardTask>, Option<i64>), ReadError> {
         let looked = &self.reading.looked;
         if let (Some(cards), Some(view)) = (self.written(row), &row.view) {
-            looked.shown(&row.id, view, self.now);
+            self.reading.shows(&row.id, view, self.at);
             return Ok((cards.into_iter().next(), looked.turns_at(&row.id, view)));
         }
         let moved = self.moved.get(&row.id);
@@ -187,9 +190,7 @@ impl<'a> Cards<'a> {
         let out = self.work_out(row, details)?;
         let turns_at = (out.as_ref()).filter(|_| details).and_then(Out::turns_at);
         let view = Value::Array(out.into_iter().map(|out| out.card).collect());
-        if !details {
-            looked.shown(&row.id, &view.to_string(), self.now);
-        }
+        (self.reading).shows(&row.id, &view.to_string(), self.at);
         let cards: Vec<BoardTask> = with_nulls(&view)
             .map_err(|error| ReadError::unreadable(format!("the card of {}", row.id), error))?;
         Ok((cards.into_iter().next(), turns_at))

@@ -33,7 +33,7 @@ import type { FollowUps, Owed, SessionEnd } from '../store/records/followUps'
 import type { InstanceInfo } from '../store/instance/instance'
 import { type LeftRunning, stillBusy } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
-import type { Live } from '../store/instance/live'
+import type { Live, SessionStop, TurnStopper } from '../store/instance/live'
 import { composeEnvOf, WORK, workOf } from '../kit/machine/machine'
 import { type Permissions, type RequestContext, moveSession } from '../policy/permissions/permissions'
 import type { Policies } from '../policy/policies'
@@ -146,6 +146,8 @@ export interface SessionConnectionsDependencies {
   /** Starts an agent again on what the person said as the last one stopped, where they haven't stopped the thread `since`. */
   readonly startOnWhatWasSaid: (threadId: string, since: number) => Effect.Effect<void>
   readonly stopGrace: Duration.Duration
+  /** Who stopped a thread last (`Sessions.stop`), for a start its stop called off. */
+  readonly stopperOf: (threadId: string) => TurnStopper | undefined
   readonly stopTree: (running: Running, tree: ReadonlyArray<Seen>) => Effect.Effect<boolean>
   readonly threads: Map<string, Running>
   readonly toolServer: ToolServer['Service']
@@ -210,6 +212,9 @@ const PROGRAM_WAIT = { every: Duration.seconds(3), within: Duration.minutes(1) }
 /** How much of what an exited agent wrote goes with why it didn't start. */
 const STDERR_KEPT = 2_000
 
+/** How long the turn of an agent that went by itself has to read what it said last. */
+const LAST_WORDS_WITHIN = Duration.seconds(3)
+
 /** The agent's whole answer to the request that failed its start, with any credential in it taken out, for the log and the record. */
 const answerOf = (cause: Cause.Cause<unknown>): string | undefined => {
   const found = Cause.findErrorOption(cause)
@@ -255,6 +260,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     signInFault,
     skillsConfig,
     stopGrace,
+    stopperOf,
     stopTree,
     threads,
     toolServer,
@@ -298,6 +304,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     let owed: Owed | undefined
     let recorded = false
     let closing = false
+    let why: Extract<StopRequest, { readonly state: 'completed' }> | undefined
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const outcome = yield* Effect.raceFirst(
@@ -305,13 +312,17 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Deferred.await(running.stopRequest),
       )
       ended = outcome === undefined ? 'lost' : outcome.state
-      closing = outcome?.state === 'completed' && outcome.reason === 'shutdown'
+      why = outcome?.state === 'completed' ? outcome : undefined
+      closing = why?.reason === 'shutdown'
       running.stopping = true
       if (threads.get(running.thread.threadId) === running) threads.delete(running.thread.threadId)
       yield* running.revokeTools
       yield* permissions.withdrawAll(running.sessionId)
       // What it asked the person stays for them: the answer goes to the agent on the thread next.
       yield* questions.release(running.sessionId)
+      // Gone by itself, what it said last is still being read: its turn reads to its end first, for as long as that takes one
+      // whose output something it started holds open.
+      if (outcome === undefined) yield* running.delivering.withPermits(1)(Effect.void).pipe(Effect.timeoutOption(LAST_WORDS_WITHIN))
       yield* Scope.close(running.scope, Exit.void)
       const stop: StopReport | undefined = running.connection.process === undefined ? undefined : yield* running.connection.process.stopped
       const exit = yield* running.connection.closed.pipe(Effect.timeoutOption(Duration.seconds(3)))
@@ -380,7 +391,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           if (state === 'lost' && running.thread.role === 'task' && running.thread.helper === undefined)
             yield* blockGoalAfterDisconnect(running.thread.threadId, running.sessionId)
-          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
+          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state, why))
         }),
       )
       recorded = true
@@ -426,7 +437,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? followUps.release(owing)
               : Effect.andThen(
                   owing === undefined ? Effect.void : followUps.drop(owing),
-                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended)),
+                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended, why)),
                 )
           return Effect.andThen(
             Effect.andThen(
@@ -435,7 +446,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 ? given
                 : Effect.andThen(
                     // Given as Live says it, in one step: nothing interrupts what ensures it.
-                    Effect.andThen(given, live.publish(endOf(running, ended))),
+                    Effect.andThen(given, live.publish(endOf(running, ended, why))),
                     // Its task is between agents a moment (`betweenAgents`), under way: once that is over, its card is read again.
                     running.thread.role === 'coordinator'
                       ? Effect.void
@@ -450,11 +461,17 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   }
 
   /** A session's end, as Live says it and what follows from it is given it. */
-  const endOf = (running: Running, state: string): SessionEnd => ({
+  const endOf = (
+    running: Running,
+    state: string,
+    why: { readonly reason: SessionStop; readonly stoppedBy?: TurnStopper | undefined } | undefined,
+  ): SessionEnd => ({
     _tag: 'SessionEnded',
     threadId: running.thread.threadId,
     sessionId: running.sessionId,
     state,
+    ...(why === undefined ? {} : { reason: why.reason }),
+    ...(why?.stoppedBy === undefined ? {} : { stoppedBy: why.stoppedBy }),
   })
 
   /**
@@ -1696,7 +1713,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         ...(model === null ? {} : { model }),
       })
       if (calledOff()) {
-        yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+        yield* stopRunning(running, { state: 'completed', reason: 'stopped', stoppedBy: stopperOf(thread.threadId) })
         return yield* stoppedFirst
       }
       call?.done()

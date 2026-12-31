@@ -20,8 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
-    live_lane, marks, models, places, plans, presets, previews, projects, repositories,
+    Services, accounts, automations, changes, connections, devices, folders, goals, home, keeps,
+    launches, live_lane, marks, models, places, plans, presets, previews, projects, repositories,
     rules as project_rules, runs, search, sending, sessions, settings, skills, starting, stuck,
     task_folders, tasks, terminals, threads, tools, workspace,
 };
@@ -43,7 +43,9 @@ where
     C: Call<Payload: DeserializeOwned + Validate + Send + 'static, Success: Serialize>,
     F: Future<Output = Answered<C::Success>> + Send + 'static,
 {
-    let read = match decode::<C::Payload>(payload.clone()) {
+    let read = decode::<C::Payload>(payload.clone())
+        .and_then(|read| automations::admits(C::RULES.tag, &payload).map(|()| read));
+    let read = match read {
         Ok(read) => read,
         Err(why) => return Routed::Refused(why),
     };
@@ -203,6 +205,8 @@ served! {
     command CreateTask gives(
         "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
     ) => tasks::create_task;
+    command StopTask => tasks::stop_task;
+    command ResumeTask => tasks::resume_task;
     command AbandonTask => tasks::abandon_task;
     command MarkTaskDone => tasks::mark_task_done;
     command ReopenTask => tasks::reopen_task;
@@ -234,6 +238,8 @@ served! {
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
     command AnswerTaskAsk => keeps::answer_task_ask;
+    command AnswerSettingChange => settings::answer_setting_change;
+    command UndoSettingChange => settings::undo_setting_change;
     command ForgetConversation => keeps::forget_conversation;
     command EditPreset => presets::edit_preset;
     command SavePreset gives("name") => presets::save_preset;
@@ -266,6 +272,15 @@ served! {
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
+    command MakeAutomation gives("automationId") => automations::make_automation;
+    command ChangeAutomation => automations::change_automation;
+    command TurnOnAutomation => automations::turn_on_automation;
+    command RunAutomationNow => automations::run_automation_now;
+    command PauseAutomation => automations::pause_automation;
+    command DeleteAutomation => automations::delete_automation;
+    command UndoAutomationChange => automations::undo_automation_change;
+    command SetAutomationPostsReviews => automations::set_automation_posts_reviews;
+    command SetAutomationsPaused => automations::set_automations_paused;
     command RefreshTask => changes::refresh_task;
     command OpenChange => changes::open_change;
     command MarkReady => changes::mark_ready;
@@ -285,7 +300,11 @@ served! {
     command AttachPullRequest gives("kind", "name", "source", "started", "kept", "own") => changes::attach_pull_request;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
+    command ResolveConflictsNow => changes::resolve_conflicts_now;
+    command LookForConflicts => changes::look_for_conflicts;
     command LeaveOutCommits => changes::leave_out_commits;
+    command JoinChanges => changes::join_changes;
+    command DropChange => changes::drop_change;
     command LineOldestFirst => places::line_oldest_first;
     command MoveInLine => places::move_in_line;
     command StartAnyway => places::start_anyway;

@@ -2,7 +2,7 @@ import { GitFailed } from '../../../src/kit/errors/errors'
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from 'vitest'
 
-import { ALTHAR, creditedMessage, withoutAgentCredit } from '../../../src/connections/codeHosts/credit'
+import { ALTHAR, creditedMessage, forHostAnew, setAnew, withoutAgentCredit } from '../../../src/connections/codeHosts/credit'
 import { pushDetailOf, pushFailureOf } from '../../../src/store/words/pushFailure'
 
 /*
@@ -122,6 +122,38 @@ const ENDED = [
   { timedOut: true, timeout: 60_000 },
   {},
 ]
+
+const MADE = `Sent as \`Bearer ${'words-4-'.repeat(3)}\`.`
+const ANEW = [
+  { read: '', body: MADE },
+  { read: `It opens.\n\n${MADE}`, body: `It opens.\n\n${MADE}` },
+  // Theirs before and after what is set, as it was read, its line ends one way.
+  { read: `${MADE}\r\n\r\nOld.\r\n\r\nThanks. ${MADE}\r\n`, body: `${MADE}\n\nNew. ${MADE}\n\nMore. ${MADE}\n\nThanks. ${MADE}` },
+  { read: `Theirs. ${MADE}`, body: `Theirs. ${MADE}\n\nIssue: [MER-1](https://x.test/i?token=${'words-4-'.repeat(3)})` },
+  { read: `Theirs.\n\n\n\n${MADE}`, body: `Set.\n\n${MADE}` },
+  // One said twice, now once; and one of theirs an edit takes away.
+  { read: `${MADE}\n\n${MADE}`, body: MADE },
+  { read: `Theirs.\n\n${MADE}`, body: 'Theirs.' },
+]
+
+const FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+const SIGNED_ANEW = [
+  { read: '', body: `New.\n\n${CLAUDE}` },
+  { read: `Old.\n\n${FOOTER}\n\nMore.`, body: `New.\n\n${FOOTER}\n\nMore still.\n\n${CLAUDE}` },
+  { read: `Old.\r\n\r\n${FOOTER}  `, body: `New.\n\n${FOOTER}` },
+  { read: `Old.\n\n${CLAUDE}`, body: `New.\n\n${FOOTER}\n\n${CLAUDE}` },
+  { read: 'Old.', body: CLAUDE },
+]
+
+describe('a description set anew', () => {
+  it('goes without what looks like a credential in what is set, and with what stood around it as it was', () => {
+    says('setAnew', ANEW, ({ read, body }) => setAnew(read, body))
+  })
+
+  it('goes without the credit of the agent that sets it, and with what was read of another’s', () => {
+    says('forHostAnew', [...ANEW, ...SIGNED_ANEW], ({ read, body }) => forHostAnew(read, body, AGENTS))
+  })
+})
 
 describe('a push that failed', () => {
   it('says why, and all that was said', () => {

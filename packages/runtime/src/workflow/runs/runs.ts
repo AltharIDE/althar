@@ -34,7 +34,7 @@ import { Issues } from '../../connections/issues/issues'
 import { RESTATE_START, type RoundItem, restateWords, toRestate } from '../../store/threads/lastMessage'
 import { LeftBehind } from '../tasks/leftBehind'
 import { Limits, type ModelChoice, noReportWords } from '../../agents/accounts/limits'
-import type { LiveEvent, TurnStopper } from '../../store/instance/live'
+import type { LiveEvent } from '../../store/instance/live'
 import { type MoveConsent, type Moved, dropMove } from '../../workspace/worktrees/local'
 import { lastDone } from '../../store/threads/lastDone'
 import { carryOnLost } from './lostLead'
@@ -93,6 +93,7 @@ import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
 import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
+import { STOPPED_REVIEW, decodeEnded, stoppedLead } from './stopped'
 import { stepOwes } from '../changes/stepPublishing'
 import { Sessions } from '../../sessions/sessions'
 import { type GiveUp, watchStalls } from '../../sessions/stalls/stalls'
@@ -103,25 +104,6 @@ import { addItem } from '../../store/threads/threads'
 import { ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { stuckWhyOf, summarize } from '../../store/words/words'
-
-/** How a session's end says why it ended, where something said: the reason in its fact (`cutShort`). */
-/** Why a review stopped, by who stopped its reviewer's turn, as its card and the task's thread say it. */
-const STOPPED_REVIEW: Record<TurnStopper | 'unsaid', { readonly title: string; readonly detail: string }> = {
-  person: { title: 'you interrupted it', detail: 'You interrupted it.' },
-  task_stop: { title: 'its turn was stopped with stop_task', detail: 'Its turn was stopped with stop_task, by the coordinator or a lead.' },
-  stall: {
-    title: 'Althar stopped its turn to tell it something',
-    detail: 'Althar stopped its turn to tell it something, before it reported.',
-  },
-  loop: { title: 'it kept repeating a command', detail: 'It kept repeating a command, so Althar stopped its turn.' },
-  connection: {
-    title: "its agent couldn't reach its service",
-    detail: "Althar stopped its turn while its agent couldn't reach its service, before it reported.",
-  },
-  unsaid: { title: 'its turn was stopped before it reported', detail: 'Its turn was stopped before it reported.' },
-}
-
-const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })))
 
 export class Runs extends Context.Service<
   Runs,
@@ -138,9 +120,10 @@ export class Runs extends Context.Service<
      * Opens the pull request of a task whose work ended on its branch, a
      * draft, as the person said: pushes the branch and opens it, as the
      * task's own ending would have. A Change ending in a pull request with a reviewer follows Ship first, so this older
-     * opener cannot bypass its review; the answer then means the Ship was admitted.
+     * opener cannot bypass its review; the answer then means the Ship was admitted. One whose work was cut short opens on the
+     * person's own press only, not where Althar or an agent opens it by `itself`.
      */
-    publish(taskId: string): Effect.Effect<void, unknown>
+    publish(taskId: string, asks: 'person' | 'itself'): Effect.Effect<void, unknown>
     /**
      * Hands a step held for a usage limit to another agent, as the person
      * picked, rather than waiting for the reset. NotHeld where it isn't held
@@ -167,7 +150,11 @@ export class Runs extends Context.Service<
      * with its last lead, or the one given. Nothing happens to a run that
      * isn't suspended.
      */
-    resume(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }): Effect.Effect<void, unknown>
+    resume(input: {
+      readonly envelope: CommandEnvelope
+      readonly taskId: string
+      readonly lead?: Lead
+    }): Effect.Effect<Effect.Effect<void, unknown> | undefined, unknown>
     /** Tells the person's answer to a question whose agent has gone since it asked: to the agent on its thread next, started for it. */
     answered(input: {
       readonly envelope: CommandEnvelope
@@ -731,9 +718,10 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           yield* holdPastStep(run)
-          yield* sql.withTransaction(ends(run, state))
+          const over = yield* sql.withTransaction(ends(run, state))
           yield* rest(run.taskId)
           yield* touchCard(run.taskId)
+          return over
         })
 
       /** Where Althar keeps, by worktree, the commit it was on when the task's last run ended: what a round its lead's report opens starts from. */
@@ -751,10 +739,13 @@ export class Runs extends Context.Service<
             yield* Effect.ignore(git(worktree.path, 'update-ref', `${RESTED}${worktree.id}`, 'HEAD'))
         }).pipe(Effect.ignore)
 
-      /** The run ends, inside the caller's transaction: unless its task's stop suspended it meanwhile, when it waits to be resumed. */
+      /**
+       * The run ends, inside the caller's transaction: unless its task's stop suspended it meanwhile, when it waits to be resumed.
+       * Whether it did.
+       */
       const ends = (run: RunRow, state: 'succeeded' | 'failed' | 'cancelled') =>
         Effect.gen(function* () {
-          if (!(yield* going(run))) return
+          if (!(yield* going(run))) return false
           const at = yield* timestamp
           yield* change('run_attempts', run.runAttemptId, { state, endedAt: at })
           yield* change('workflow_executions', run.executionId, { state, endedAt: at })
@@ -767,6 +758,7 @@ export class Runs extends Context.Service<
             type: `run.${state}`,
             actorId: instance.systemId,
           })
+          return true
         })
 
       /** What a step that Althar does itself reported, in a line. */
@@ -856,7 +848,7 @@ export class Runs extends Context.Service<
           return live.some((session) => Option.exists(session, (one) => one.turnRunning))
         })
 
-      const publish = (taskId: string) =>
+      const publish = (taskId: string, asks: 'person' | 'itself') =>
         changes.exclusive(
           taskId,
           Effect.gen(function* () {
@@ -885,9 +877,11 @@ export class Runs extends Context.Service<
             WHERE r.task_id = ${taskId} ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`
             // Work under way opens its pull request as it ends; work that stopped short, stopped or failed, opens it now, as a draft:
             // so does a run whose lead's turn was cut short, as the person interrupting it leaves it, with no agent at work on it.
+            // All of it on the person's own press: a round, or a tool nobody asked, opens it by itself only as its work ended, and
+            // nothing began since.
             if (
               last === undefined ||
-              !['succeeded', 'suspended', 'failed', 'cancelled', 'running'].includes(last.state) ||
+              !(asks === 'person' ? ['succeeded', 'suspended', 'failed', 'cancelled', 'running'] : ['succeeded']).includes(last.state) ||
               (last.state === 'running' && (yield* atWork(taskId)))
             )
               return yield* new NoChangeToOpen({ taskId, why: 'working' })
@@ -994,7 +988,7 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           // A quick task whose lead changed nothing in the repository has no branch, and nothing to send anywhere: it is done.
-          if (yield* unbranched(run.taskId)) return yield* finish(run, 'succeeded')
+          if (yield* unbranched(run.taskId)) return yield* Effect.asVoid(finish(run, 'succeeded'))
           const ending = yield* stepsOf(run)
           // A Ship ends by sending up what waited, past the hold, as the plan ends, or as the project's, where it says none. Work
           // kept on this Mac goes up as a draft once the person ships it.
@@ -1041,12 +1035,14 @@ export class Runs extends Context.Service<
             }
             // Under way from before the round ends until it opens or can't, so its card never reads Ready in between (DEV-173).
             yield* changes.opensNext(run.taskId, true)
-            yield* finish(run, 'succeeded').pipe(Effect.onError(() => changes.opensNext(run.taskId, false)))
+            const over = yield* finish(run, 'succeeded').pipe(Effect.onError(() => changes.opensNext(run.taskId, false)))
+            // Stopped as it ended, nothing goes up: resumed, it ends again, and opens it then.
+            if (!over) return yield* Effect.andThen(changes.opensNext(run.taskId, false), Effect.ignore(touchCard(run.taskId)))
             yield* Effect.ignore(changes.settleIfMerged(run.taskId))
             // Apart: publishing takes the task's lock, which what ends the round may hold. Where it can't, the card offers it.
             return yield* Effect.forkIn(
               provide(
-                publish(run.taskId).pipe(
+                publish(run.taskId, 'itself').pipe(
                   Effect.catchCause((cause) =>
                     Cause.hasInterruptsOnly(cause)
                       ? Effect.interrupt
@@ -1067,7 +1063,7 @@ export class Runs extends Context.Service<
           const end = ruled === 'here' ? null : ruled
           if (end === null) {
             if (!kept) yield* onBranch(run)
-            return yield* finish(run, 'succeeded')
+            return yield* Effect.asVoid(finish(run, 'succeeded'))
           }
           // Admitted and under way in one transaction, which a stop can't come between: once it is running, publishing has begun.
           const admitted = yield* unlessStopped(
@@ -1150,6 +1146,8 @@ export class Runs extends Context.Service<
           )
           yield* rest(run.taskId)
           yield* touchCard(run.taskId)
+          // What it opened is asked about at once, but after the run says it did.
+          if (openedOf(published.value).change !== undefined) yield* changes.refresh(run.taskId)
         })
 
       /** How an attempt stands. */
@@ -1953,14 +1951,19 @@ export class Runs extends Context.Service<
             )
         })
 
-      /** A monotonic count fences a host read against a newer instruction, even before its event is handled. */
-      const externalInstructions = (threadId: string) =>
+      /**
+       * What the person told a thread, from a window or a paired device, and how much of it its lead hasn't read. It only grows,
+       * so it fences a host read against their newer words, even before those are handled. What releases a wait (`heardPerson`)
+       * and what fences it count the same words: a wait fenced by words that never release it would never be looked at again.
+       * A socket's message, though by the person's actor, is not their word: it waits for the lead's next turn.
+       */
+      const toldByPerson = (threadId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [inputs] = yield* sql<{ total: number; queued: number }>`
             SELECT count(*) AS total, coalesce(sum(CASE WHEN u.state = 'queued' THEN 1 ELSE 0 END), 0) AS queued
             FROM user_inputs u JOIN actors a ON a.id = u.author_actor_id
-            WHERE u.thread_id = ${threadId} AND a.kind = 'person'`
+            WHERE u.thread_id = ${threadId} AND a.kind = 'person' AND u.sender_kind IN ('window', 'paired_device')`
           return inputs ?? { total: 0, queued: 0 }
         })
 
@@ -1977,8 +1980,8 @@ export class Runs extends Context.Service<
             WHERE t.id = ${threadId}`
               for (const one of waiting) {
                 // A delayed turn-start event must not cancel a wait the lead set after reading that instruction.
-                const count = externalWaitOf(one.output)?.instructionCount
-                if (why === 'person' && count !== undefined && count >= (yield* externalInstructions(threadId)).total) continue
+                const read = externalWaitOf(one.output)?.wordsRead
+                if (why === 'person' && read !== undefined && read >= (yield* toldByPerson(threadId)).total) continue
                 const revision = yield* moveAttempt(one.id, {
                   to: 'running',
                   set: { holdReason: null, output: null },
@@ -2074,18 +2077,15 @@ export class Runs extends Context.Service<
               return
             }
           }
-          // A declared external wait is a valid end of turn, not a missing report or a blank answer.
+          // A declared external wait is a valid end of turn, not a missing report or a blank answer. Only a stop takes it back: a
+          // lead at rest let go, for its worker to update, say, still waits, as one does whose turn Althar stopped or whose agent went.
           const [watching] = yield* sql<{ id: string }>`
             SELECT a.id FROM threads t JOIN runs r ON r.task_id = t.task_id AND r.state = 'running'
             JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
             JOIN node_attempts a ON a.node_id = n.id AND a.state = 'held' AND a.hold_reason = 'external'
             WHERE t.id = ${event.threadId} LIMIT 1`
           if (watching !== undefined) {
-            if (
-              (event._tag === 'SessionEnded' && event.state === 'completed') ||
-              (event._tag === 'TurnEnded' && event.state === 'interrupted')
-            )
-              yield* releaseExternalOn(event.threadId, 'lead_stopped')
+            if (stoppedLead(event)) yield* releaseExternalOn(event.threadId, 'lead_stopped')
             else return
           }
           if (event._tag === 'TurnEnded' && event.state === 'completed' && event.errorClass === undefined) {
@@ -2399,7 +2399,7 @@ export class Runs extends Context.Service<
               severity: 'info',
               title: 'The review didn’t run: the branch has nothing built yet.',
             })
-            return yield* finish(run, 'succeeded')
+            return yield* Effect.asVoid(finish(run, 'succeeded'))
           }
           const begun = yield* Effect.exit(reviewRound(run, round, settled, step, attemptId, accountId))
           if (begun._tag === 'Failure')
@@ -3203,7 +3203,7 @@ export class Runs extends Context.Service<
         digestAll,
         dropped,
         ended,
-        externalInstructions,
+        toldByPerson,
         going,
         holdsChanged,
         instance,
@@ -3256,7 +3256,7 @@ export class Runs extends Context.Service<
         connectivity,
         currentRun,
         externalEvery,
-        externalInstructions,
+        toldByPerson,
         finish,
         holdPastStep,
         going,
@@ -3802,10 +3802,10 @@ export class Runs extends Context.Service<
           ),
         routeShip: (input) => provide(routeShip(input)),
         workflowVersion: provide(workflowVersion),
-        publish: (taskId) => provide(publishAsked(taskId)),
+        publish: (taskId, asks) => provide(publishAsked(taskId, asks)),
         answerStuck: (input) => provide(answerStuck(input)),
         handOverHeld: (input) => provide(handOverHeld(input)),
-        resume: (input) => provide(resume(input)),
+        resume: (input) => provide(Effect.map(resume(input), (goesOn) => (goesOn === undefined ? undefined : provide(goesOn)))),
         answered: (input) => provide(answered(input)),
         readOwed: (threadId) => provide(readAnswer(threadId, true)),
         planWaits,

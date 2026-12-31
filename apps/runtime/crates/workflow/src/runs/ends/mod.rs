@@ -30,6 +30,11 @@ fn went_through(turn: &TurnEnd) -> bool {
     turn.state == "completed" && turn.error_class.is_none()
 }
 
+/// Whether who stopped a turn or a session is the person, or a task's stop, not Althar or the agent.
+fn is_theirs(stopper: Option<&str>) -> bool {
+    matches!(stopper, Some("person" | "task_stop"))
+}
+
 impl Runs {
     /// What follows an end. After a restart, which carries a step on itself, only a quick task's first write is looked for
     /// again, which is safe twice: it branches only a worktree with no branch yet.
@@ -103,9 +108,10 @@ impl Runs {
             inner.changes.settled(project_id, id).await;
             return Ok(());
         }
-        // A declared external wait is a valid end of turn, not a missing report or a blank answer.
+        // A declared external wait is a valid end of turn, not a missing report or a blank answer. One whose turn Althar
+        // stopped, or its agent itself, still waits: only the person's stop, or a task's, takes a wait back.
         if self.waits_outside(thread_id).await? {
-            if turn.state != "interrupted" {
+            if turn.state != "interrupted" || !is_theirs(turn.stopped_by.as_deref()) {
                 return Ok(());
             }
             inner.release_external(thread_id, "lead_stopped").await?;

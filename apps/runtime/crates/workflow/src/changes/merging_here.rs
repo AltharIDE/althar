@@ -32,21 +32,21 @@ use crate::failed::Failed;
 const MERGING: &str = "refs/althar/merging/";
 
 /// A repository of the task's here, with its worktree and the default branch it merges into.
-struct Repository {
+pub(super) struct Repository {
     folder_id: String,
-    slug: String,
+    pub slug: String,
     name: String,
-    base: String,
-    root: PathBuf,
-    worktree: PathBuf,
-    branch: String,
+    pub base: String,
+    pub root: PathBuf,
+    pub worktree: PathBuf,
+    pub branch: String,
     /// It has had a pull request, which it merges through.
-    opened: bool,
+    pub opened: bool,
 }
 
 /// The task's repositories here, in the order the project has them: those on a branch, as a plain task's with none yet has
 /// nothing to merge or conflict (DEV-96).
-fn repositories_here(
+pub(super) fn repositories_here(
     connection: &Connection,
     device_id: &str,
     task_id: &str,

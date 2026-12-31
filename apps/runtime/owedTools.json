@@ -42,7 +42,7 @@
     },
     {
       "area": "Pushes, releases and the merge queue",
-      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store.",
+      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store. A lead’s push asks the person while its run has yet to publish (`step_owes`, changes/plan_ending.rs), as changeLeadTools.ts does.",
       "tools": [
         "push_to_pull_request",
         "push_tag (lead)",
@@ -127,13 +127,6 @@
       ]
     },
     {
-      "area": "A step’s own tools",
-      "needs": "The runs of a task’s steps and their reports (workflow/runs/runTools.ts), and the artifacts’ writes.",
-      "tools": [
-        "wait_for"
-      ]
-    },
-    {
       "area": "Helpers",
       "needs": "The agents a lead starts beside it, and their threads.",
       "tools": [
@@ -144,10 +137,9 @@
     },
     {
       "area": "Plans, tasks and what they do next",
-      "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project.",
+      "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project. A Ship its lead asks for once its turn ends (`ship_task`) is let go as its task is stopped (`dropKept`).",
       "tools": [
         "change_lead",
-        "make_it_a_change",
         "push_task",
         "ship_task",
         "start_change",
@@ -160,25 +152,6 @@
         "open_task_pull_request",
         "push_task_branch",
         "resolve_conflicts"
-      ]
-    },
-    {
-      "area": "Automations",
-      "needs": "The store’s writes of automations, and their runs.",
-      "tools": [
-        "propose_automation",
-        "change_automation",
-        "pause_automation",
-        "resume_automation",
-        "run_automation_now"
-      ]
-    },
-    {
-      "area": "Settings",
-      "needs": "Every setting an agent may read, in words, and its write (coordinator/tools/settingsTools.ts).",
-      "tools": [
-        "read_settings",
-        "change_settings"
       ]
     },
     {

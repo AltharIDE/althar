@@ -123,20 +123,25 @@ export const backoff = (first: Duration.Input = Duration.seconds(10), most: Dura
   return {
     /** When the item may be tried again, in milliseconds since the epoch: 0 for one that hasn't failed. */
     until: (key: string) => failed.get(key)?.until ?? 0,
+    /** It didn't fail, but can't go on before `until`: said by what is tried, it outlasts that try going through. */
+    rest: (key: string, until: number) => void failed.set(key, { times: 0, until }),
     /** Runs `effect` for the item, kept to it as `contained` keeps it: where it fails, the item waits before it is tried again. */
     attempt: <A, E, R>(key: string, where: string, effect: Effect.Effect<A, E, R>, agent?: string): Effect.Effect<void, never, R> =>
-      effect.pipe(
-        Effect.as(true),
-        contained(where, () => false, agent),
-        Effect.flatMap((passed) =>
-          Effect.map(Clock.currentTimeMillis, (now) => {
-            for (const [known, { until }] of failed) if (now - until > Duration.toMillis(most)) failed.delete(known)
-            if (passed) return void failed.delete(key)
-            const times = (failed.get(key)?.times ?? 0) + 1
-            const wait = Math.min(Duration.toMillis(first) * 2 ** (times - 1), Duration.toMillis(most))
-            failed.set(key, { times, until: now + wait })
-          }),
-        ),
-      ),
+      Effect.suspend(() => {
+        const before = failed.get(key)
+        return effect.pipe(
+          Effect.as(true),
+          contained(where, () => false, agent),
+          Effect.flatMap((passed) =>
+            Effect.map(Clock.currentTimeMillis, (now) => {
+              for (const [known, { until }] of failed) if (now - until > Duration.toMillis(most)) failed.delete(known)
+              if (passed) return void (failed.get(key) === before && failed.delete(key))
+              const times = (failed.get(key)?.times ?? 0) + 1
+              const wait = Math.min(Duration.toMillis(first) * 2 ** (times - 1), Duration.toMillis(most))
+              failed.set(key, { times, until: now + wait })
+            }),
+          ),
+        )
+      }),
   }
 }

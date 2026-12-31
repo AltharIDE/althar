@@ -140,6 +140,49 @@ describe('a review, at its edges', () => {
     }).pipe(Effect.provide(withQueries(github)))
   })
 
+  it.live('posts its lead’s words cleaned, though they waited since before drafts were, and the person’s as they typed them', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github)
+    const signed = 'Fine: Authorization: Basic made-up-for-a-test\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+    const [theirs, its] = ['c00000000001', 'c00000000002']
+    const comment = (id: string) => ({ id, path: 'send.ts', line: 1, body: signed, severity: 'minor', kept: true })
+    return Effect.gen(function* () {
+      const { projectId, personId } = yield* opened(at.working)
+      const reviews = yield* Reviews
+      const started = yield* reviews.start({
+        envelope: yield* Runtime.envelope('review.start', {}),
+        projectId,
+        pullRequest: '#1',
+        lead: { agentId: 'claude-code', model: null },
+      })
+      const lead: ToolAccess = { role: 'lead', projectId, threadId: started.threadId, sessionId: 'none', taskId: started.taskId }
+      yield* (yield* Sessions).stop(started.threadId)
+      const sql = yield* SqlClient.SqlClient
+      const drafted = Effect.gen(function* () {
+        yield* callTool(lead, 'draft_review', { verdict: 'comment', summary: 'Fine.' })
+        const [draft] = yield* sql<{ id: string }>`SELECT id FROM review_drafts WHERE task_id = ${started.taskId} ORDER BY rowid DESC`
+        const id = draft?.id ?? ''
+        yield* sql`UPDATE review_drafts SET summary = ${signed}, comments = ${JSON.stringify([comment(theirs), comment(its)])} WHERE id = ${id}`
+        return id
+      })
+      const draftId = yield* drafted
+      yield* reviews.change(draftId, { verdict: 'comment', comments: [{ id: theirs, body: `Mine. ${signed}` }] }, personId)
+      yield* reviews.change(draftId, { comments: [{ id: its, kept: true }] }, personId)
+      yield* reviews.post(draftId, personId)
+      const [posted] = github.reviewsPosted
+      assert.match(posted?.review.body ?? '', /^Fine: Authorization: Basic \[REDACTED\]\n\n<sub>/)
+      assert.deepStrictEqual(
+        posted?.review.comments.map((one) => one.body),
+        [`Mine. ${signed}`, 'Fine: Authorization: Basic [REDACTED]'],
+      )
+      // Kept as it went.
+      const [kept] = yield* sql<{ summary: string }>`SELECT summary FROM review_drafts WHERE id = ${draftId}`
+      assert.strictEqual(kept?.summary, 'Fine: Authorization: Basic [REDACTED]')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('isn’t posted once the connection it goes through is gone, and says so', () => {
     const at = hosted()
     const github = makeFakeService({ pushUrl: () => at.bare })

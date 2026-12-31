@@ -538,7 +538,7 @@ describe('a Ship publishes its accepted boundary', () => {
         commitIn(path, 'requires-review.txt', 'This committed work still needs its reviewer')
         const accepted = git(path, 'rev-parse', 'HEAD^{tree}')
         reads = false
-        yield* (yield* Runs).publish(task.taskId)
+        yield* (yield* Runs).publish(task.taskId, 'person')
         yield* until(shipping(task.taskId), (rows) => rows.at(-1)?.step === 'review' && rows.at(-1)?.state === 'running')
         assert.lengthOf(github.changes, mode === 'first' || mode === 'branch-only' ? 0 : 1)
         assert.strictEqual(git(bare, 'rev-parse', BRANCH), previouslyUp)

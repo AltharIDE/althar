@@ -46,7 +46,7 @@ pub mod thread;
 pub mod tools;
 pub mod worktrees;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use althar_git::Git;
 use althar_kit::clock::SharedClock;
@@ -57,6 +57,7 @@ use crate::looked::Looked;
 use crate::standing::asked::Asked;
 use crate::standing::keeping::Keeping;
 use crate::standing::line::minding::Minding;
+use crate::standing::looked_for::LookedFor;
 
 /// How many times a read's cards may ask git more: what a stack of changes carries is asked a change at a time.
 const ASKS: usize = 12;
@@ -73,10 +74,14 @@ pub struct Reading {
     pub clock: SharedClock,
     /// Who is at work here, as only memory knows it: what waits for a place says so.
     pub minding: Minding,
+    /// What looking for tasks' conflicts found that the record doesn't say.
+    pub looked_for: Arc<LookedFor>,
     /// How far each card was worked out here.
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
     pub asked: Arc<Asked>,
+    /// The cards a read showed, kept until it is over where it may be read again.
+    showing: Option<Arc<Mutex<Vec<Showing>>>>,
     /// What git said of tasks' worktrees, kept between reads.
     pub keeping: Arc<Keeping>,
 }
@@ -88,12 +93,29 @@ impl Reading {
             config: Arc::new(config),
             clock,
             minding: Minding::default(),
+            looked_for: Arc::default(),
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
+            showing: None,
             keeping: Arc::default(),
         }
     }
+
+    /// A read shows a task's card so, the feed read to `at` (`Looked::shown`): said once the read is over, as one read again
+    /// with what git answered showed it to nobody.
+    pub(crate) fn shows(&self, task_id: &str, view: &str, at: i64) {
+        match &self.showing {
+            None => (self.looked).shown(task_id, view, (at, self.clock.now_millis())),
+            Some(showing) => {
+                let mut showing = showing.lock().unwrap_or_else(PoisonError::into_inner);
+                showing.push((task_id.to_owned(), view.to_owned(), at));
+            }
+        }
+    }
 }
+
+/// A card a read showed: its task, its view, and how far the feed was.
+type Showing = (String, String, i64);
 
 /// Every screen's reads (`Queries`, packages/runtime/src/read/queries/queries.ts).
 #[derive(Clone)]
@@ -183,8 +205,10 @@ impl Queries {
         let read = Arc::new(read);
         let mut left = ASKS;
         loop {
+            let showing = Arc::new(Mutex::default());
             let reading = Reading {
                 asked: asked.clone(),
+                showing: Some(showing.clone()),
                 ..self.reading.clone()
             };
             let read = read.clone();
@@ -194,6 +218,10 @@ impl Queries {
             .await?;
             let wanted = asked.wanted();
             if wanted.is_empty() || left == 0 {
+                let mut showing = showing.lock().unwrap_or_else(PoisonError::into_inner);
+                for (task_id, view, at) in std::mem::take(&mut *showing) {
+                    self.reading.shows(&task_id, &view, at);
+                }
                 return Ok(shown);
             }
             left -= 1;

@@ -3253,6 +3253,7 @@ export class Coordinator extends Context.Service<
                 access.projectId,
                 asked,
                 Option.isNone(running) ? null : nameOf(running.value.agentId),
+                agents.list.map((entry) => entry.definition.name),
                 wordOf(access),
               )
             }),

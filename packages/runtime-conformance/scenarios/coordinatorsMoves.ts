@@ -300,6 +300,41 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
     recordInAnyOrder: true,
   },
   {
+    name: 'a coordinator that stops a task at work, whole, has nothing more to stop, and carries it on',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ say: 'I am here.' }],
+        [task('stop_task', 'round-the-amounts', { why: 'the person asked' }), { say: 'It is stopped.' }],
+        [task('stop_task', 'round-the-amounts'), { say: 'It was already.' }],
+        [task('restart_task', 'round-the-amounts', { why: 'the person asked' }), { say: 'It goes on.' }],
+      ],
+      lead: [
+        [{ say: 'Rounding.' }, { steered: 'takes' }],
+        [{ say: 'Rounding on.' }, { steered: 'takes' }],
+      ],
+    },
+    steps: [
+      ...opened,
+      said('Are you there?'),
+      goesBy,
+      started('Round the amounts'),
+      works,
+      during(said('Stop it.')),
+      works,
+      goesBy,
+      { call: 'GetBoard', with: { projectId: project } },
+      said('Stop it, please.'),
+      goesBy,
+      said('Carry it on.'),
+      works,
+      soon,
+    ],
+    leftAtWork: true,
+    compared: done,
+    recordInAnyOrder: true,
+  },
+  {
     name: 'a lead that stops, holds and restarts nothing of its own, holds another’s plan, and discards its own as its turn ends',
     seed: 'opened',
     turns: {

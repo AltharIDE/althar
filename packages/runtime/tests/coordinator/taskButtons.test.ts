@@ -20,6 +20,7 @@ import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { callTool, HOST, hosted, notices, repository, runtime, until } from '../support/support'
 
 import { ask, cards, connect, git, pushByHand, runtimeWith, tipOf } from '../support/changesSupport'
+import { turn } from '../support/coordinatorTurns'
 import { identify, isoAfter } from '@althar/testing'
 
 /*
@@ -104,6 +105,30 @@ describe('a task’s buttons, as tools', () => {
       )
       assert.include(yield* titles(task.threadId), `The coordinator stopped following ${url}`)
       assert.include(yield* titles(coordinator.threadId), `“Add a retry” no longer follows ${url}`)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('open the pull request of a task stopped before its work was over only in a turn the person asks it in', () => {
+    const { github, ready } = opened()
+    return Effect.gen(function* () {
+      const { task, coordinator: asked } = yield* ready
+      const sql = yield* SqlClient.SqlClient
+      const [session] = yield* sql<{ id: string }>`
+        SELECT id FROM provider_sessions WHERE thread_id = ${asked.threadId} ORDER BY started_at DESC LIMIT 1`
+      const coordinator = { ...asked, sessionId: session?.id ?? '' }
+      yield* sql`UPDATE runs SET state = 'suspended' WHERE task_id = ${task.id}`
+      const refused = /^add-a-retry’s work was cut short: .* only as the person asks/
+      assert.match(yield* callTool(coordinator, 'open_task_pull_request', { task: task.slug }), refused)
+      yield* turn(coordinator, ['The checks of main went green.', 'news'])
+      assert.match(yield* callTool(coordinator, 'open_task_pull_request', { task: task.slug }), refused)
+      yield* turn(coordinator, ['Open its pull request.', 'socket'])
+      assert.match(yield* callTool(coordinator, 'open_task_pull_request', { task: task.slug }), refused)
+      // Asked by the person, it is their press, which looks further: its pull request is open already.
+      yield* turn(coordinator, ['Open its pull request as it is.', 'window'])
+      assert.strictEqual(
+        yield* callTool(coordinator, 'open_task_pull_request', { task: task.slug }),
+        'Nothing changed for add-a-retry: The task already has its pull request.',
+      )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

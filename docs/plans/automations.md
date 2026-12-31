@@ -266,12 +266,14 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
 - **Staggered:** each automation starts a fixed few minutes after its time,
   from a hash of its id, so nine automations at 9:00 don't start at once and
   nothing hammers the hour (GitHub, Claude's desktop tasks, gh-aw do the
-  same).
+  same). One turned on, or given another time, runs from the first whose
+  start, those minutes with it, is still to come, as its page says.
 - **Missed:** once, if still within a window (half the time to its next
   slot, at most 12 hours, from when it was due rather than from its
   staggered start: a nightly 2:00 still runs at 8:52, a weekday 9:00 review
   still runs at 14:00, even on a Friday, and an hourly one only within half
-  an hour), otherwise "missed", said in its history. Never every slot it
+  an hour), otherwise "missed", said in its history, as one that hadn't
+  started yet when it was paused or given another time is. Never every slot it
   missed: launchd and systemd coalesce to one, Claude's desktop tasks run
   "exactly one catch-up run for the most recently missed time", and Codex's
   replayed eight runs in 21 minutes.
@@ -366,7 +368,14 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   of it or a pattern too, read of each open issue then, as trackers search
   labels only by name. Not narrowed yet: a pull request by its labels, which
   no listing says; the default branch's new commits; a review at a time.
-- **Not its own echo.** Runs act with the person's own token, so "ignore our
+- **Built: never its own echo.** An automation never runs on what its own runs
+  did: a pull request one of them opened merging or closing, the default
+  branch moving as one merges, an issue one filed through Althar with the
+  labels and the assignee it filed it with (`ownOf`). It has seen what it runs
+  on from the moment its task is made, so nothing runs it twice across a
+  restart. What an agent does by itself on the host, past Althar's own tools,
+  can't be told from the person's; another automation's work still runs it.
+- **Not its own echo, the rest.** Runs act with the person's own token, so "ignore our
   bot" can't work. Althar keeps what it did outward, in three places today:
   receipts for opening, marking ready, merging, closing and replying, and
   for moving issues (`mutation_receipts`); the commits it pushed
@@ -603,7 +612,9 @@ Turn on), `change_automation` (a card with what changed; widening needs Turn
 on again), `list_automations`, `read_automation`, `pause_automation`,
 `resume_automation`, `run_automation_now`. Pausing needs no card, since it
 only stops. Resuming and Run now go on a small card (call 9): both spend,
-and the coordinator reads what leads report and what pull requests say. Run
+and the coordinator reads what leads report and what pull requests say. The
+small card says only a name and when it runs, so it asks only of what the
+person approved as it is now; anything else waits on its own card. Run
 now keeps every limit a fire has. Leads have the same tools, and the same cards.
 
 ## The cloud

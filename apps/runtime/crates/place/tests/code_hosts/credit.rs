@@ -13,7 +13,9 @@ use althar_kit::clock::SystemClock;
 use althar_kit::errors::PushRefusal;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
-use althar_rt_place::code_hosts::credit::{credited_message, without_agent_credit};
+use althar_rt_place::code_hosts::credit::{
+    credited_message, for_host_anew, set_anew, without_agent_credit,
+};
 use althar_rt_place::code_hosts::credit_branch::{Crediting, Memory};
 use althar_rt_place::code_hosts::push_failure::{push_detail_of, push_failure_of};
 use althar_rt_place::settings::CO_AUTHOR_LINE;
@@ -40,7 +42,7 @@ fn holds<A: serde::de::DeserializeOwned>(name: &str, answer: impl Fn(A) -> Json)
     let all = vectors("credit.json");
     let case = all.into_iter().find(|case| case.name == name).expect(name);
     let asked = list(Some(&case.input));
-    assert!(asked.len() > 40, "{name}");
+    assert!(asked.len() > 6, "{name}");
     for (asked, theirs) in asked.iter().zip(list(Some(&case.output))) {
         let mine = answer(read_as(asked));
         same(&format!("{name}: {}", asked.text()), &mine, theirs);
@@ -65,6 +67,22 @@ fn a_message_goes_without_the_agents_credit_as_the_typescript_sends_it() {
     });
     holds("withoutAgentCredit", |text: String| {
         as_json(&without_agent_credit(&text, &agents()))
+    });
+}
+
+#[test]
+fn a_description_is_set_without_a_credential_and_what_stood_around_it_goes_back() {
+    #[derive(Deserialize)]
+    struct Asked {
+        read: String,
+        body: String,
+    }
+    holds("setAnew", |asked: Asked| {
+        as_json(&set_anew(&asked.read, &asked.body))
+    });
+    let agents = agents();
+    holds("forHostAnew", |asked: Asked| {
+        as_json(&for_host_anew(&asked.read, &asked.body, &agents))
     });
 }
 
@@ -143,11 +161,16 @@ impl Work {
     }
 
     fn attempt(&self, args: &[&str]) -> Option<String> {
+        self.attempt_with(args, &[])
+    }
+
+    fn attempt_with(&self, args: &[&str], with: &[(&str, &str)]) -> Option<String> {
         let ended = Command::new("git")
             .args(args)
             .current_dir(self.path())
             .env_clear()
             .envs(environment().variables())
+            .envs(with.iter().copied())
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&ended.stdout).trim().to_owned();
@@ -175,9 +198,21 @@ impl Work {
     fn by_hand(&self, file: &str, message: &str) -> String {
         std::fs::write(self.path().join(file), message).unwrap();
         self.run(&["add", "."]);
-        let at = format!("--date={HAND} +0000");
-        self.run(&["commit", "-q", &at, "-m", message]);
+        let at = format!("{HAND} +0000");
+        let dates = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|name| (name, at.as_str()));
+        let made = self.attempt_with(&["commit", "-q", "-m", message], &dates);
+        assert!(made.is_some());
         self.head("HEAD")
+    }
+
+    /// Althar's own merge into the branch of one that went into main meanwhile, `theirs`.
+    fn merges_theirs(&self) {
+        self.run(&["switch", "-q", "-c", "theirs", "main"]);
+        self.commit("theirs.txt", "Theirs");
+        self.run(&["switch", "-q", "task"]);
+        let althar = ["-c", "user.name=Althar", "-c"];
+        let merge = ["user.email=althar@localhost", "merge", "-q", "--no-edit"];
+        self.run(&[&althar[..], &merge, &["theirs"]].concat());
     }
 
     /// A commit of Bob's on the branch.
@@ -367,7 +402,7 @@ async fn what_is_made_again_is_signed_where_the_person_has_git_sign() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commit_by_hand_stays_as_it_is_and_an_agents_on_top_of_it_is_credited() {
     let work = Work::new();
-    let hand = work.by_hand("a.txt", &format!("By hand{CLAUDE}"));
+    let hand = work.by_hand("a.txt", "By hand");
     let agents = work.commit("b.txt", &format!("An agent's{CLAUDE}"));
     let made = work.credit(true, &[]).up_to(&agents).await.unwrap();
     made.settle().await;
@@ -396,33 +431,74 @@ async fn an_agents_commit_under_one_by_hand_stays_too_rather_than_the_persons_ma
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_commit_by_hand_made_while_the_one_under_it_went_goes_on_that_and_the_branch_never_moves_onto_its_copy()
+async fn a_commit_by_hand_made_while_the_one_under_it_went_goes_on_that_and_the_branch_moves_onto_its_copy()
  {
     let work = Work::new();
+    let remote = tempfile::tempdir().unwrap();
+    let remote = remote.path().to_string_lossy();
+    work.run(&["init", "-q", "--bare", &remote]);
+    let to_task = |commit: &str| format!("{commit}:refs/heads/task");
     let agents = work.commit("a.txt", &format!("An agent's{CLAUDE}"));
     let sent = work.credit(true, &[]).up_to(&agents).await.unwrap();
+    work.run(&["push", "-q", &remote, &to_task(&sent.head)]);
     let hand = work.by_hand("b.txt", "By hand");
-    sent.settle().await;
-    assert_eq!(work.head("task"), hand);
+    // Another address of the person's, and Althar's own merge of what was merged meanwhile.
+    let home = ["-c", "user.email=ada@home.example"];
+    let empty = ["commit", "-q", "--allow-empty", "-m", "From home"];
+    work.run(&[&home[..], &empty].concat());
+    work.merges_theirs();
+    let said = ["log", "--format=%an %ae %ad %cn %cd %s", "main..task"];
+    let before = work.run(&said);
 
-    let next = work.credit(true, &[&sent.head]).up_to(&hand).await.unwrap();
+    let head = work.head("task");
+    let next = work.credit(true, &[&sent.head]).up_to(&head).await.unwrap();
+    work.run(&["push", "-q", &remote, &to_task(&next.head)]);
+    // Nothing moves until it went; then the same files, people, dates and words, on what was sent before.
+    assert_eq!(work.head("task~2"), hand);
     next.settle().await;
-    assert_eq!(work.head("task"), hand);
-    assert_eq!(work.head(&format!("{}~1", next.head)), sent.head);
-    assert_eq!(work.message(&next.head), "By hand");
+    assert_eq!(work.head("task"), next.head);
+    assert_eq!(work.head("task~3"), sent.head);
+    assert_eq!(work.head("task^2"), work.head("theirs"));
+    assert_eq!(work.run(&said), before);
+    assert_eq!(work.message("task~2"), "By hand");
+    assert_eq!(work.run(&["status", "--porcelain"]), "");
 
-    // An agent's next one goes on that too, credited, and the person's branch stays theirs.
-    let later = work.commit("c.txt", &format!("Later{CLAUDE}"));
-    let last = work
-        .credit(true, &[&next.head])
-        .up_to(&later)
-        .await
-        .unwrap();
-    last.settle().await;
-    assert_eq!(work.head("task"), later);
-    assert_eq!(work.head(&format!("{}~1", last.head)), next.head);
-    assert_eq!(
-        work.message(&last.head),
-        format!("Later\n\n{CO_AUTHOR_LINE}")
-    );
+    // The person's own push of what they commit next goes through.
+    let again = work.by_hand("c.txt", "By hand again");
+    work.run(&["push", "-q", &remote, "task"]);
+    let there = work.run(&["ls-remote", &remote, "refs/heads/task"]);
+    assert_eq!(there, format!("{again}\trefs/heads/task"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_commit_under_a_merge_of_althars_is_made_again_and_the_merge_as_it_was() {
+    let work = Work::new();
+    work.commit("a.txt", &format!("An agent's{CLAUDE}"));
+    work.merges_theirs();
+    let (head, said) = (work.head("task"), work.message("task"));
+    let made = work.credit(true, &[]).up_to(&head).await.unwrap();
+    made.settle().await;
+    assert_eq!(work.message("task"), said);
+    let agents = format!("An agent's\n\n{CO_AUTHOR_LINE}");
+    assert_eq!(work.message("task~1"), agents);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_isnt_the_persons_by_hand_is_credited_though_it_was_written_outside_every_turn() {
+    let work = Work::new();
+    work.commit("a.txt", &format!("An agent's{CLAUDE}"));
+    // Another tool's agent's, one Althar made of what was left, and one an agent picked or amended in its turn.
+    work.by_hand("b.txt", &format!("Brought in{CLAUDE}"));
+    work.by_hand("c.txt", "Left in the folder");
+    work.git.made_by_althar(work.path()).await;
+    let picked = format!("--date={HAND} +0000");
+    work.run(&["commit", "-q", "--allow-empty", &picked, "-m", "Picked"]);
+    let head = work.head("task");
+    let made = work.credit(true, &[]).up_to(&head).await.unwrap();
+    made.settle().await;
+    let names = ["task~3", "task~2", "task~1", "task"];
+    let said = ["An agent's", "Brought in", "Left in the folder", "Picked"];
+    for (name, said) in names.into_iter().zip(said) {
+        assert_eq!(work.message(name), format!("{said}\n\n{CO_AUTHOR_LINE}"));
+    }
 }

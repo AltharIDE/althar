@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_words;
+mod automations;
 mod change_words;
 mod changes;
 mod commanded;
@@ -57,6 +58,7 @@ use althar_record::Ledger;
 use althar_rt_coordinator::drafting::Drafting;
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
+use althar_rt_coordinator::settings::Settings;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::connections::fetches::Fetches;
@@ -77,6 +79,7 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
+use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
@@ -145,10 +148,14 @@ pub struct Services {
     pub busy: Busy,
     /// The tasks' plans, until each begins.
     pub plans: Plans,
+    /// The automations, as they start work by themselves.
+    pub automations: Automations,
     /// The runs of plans, as they go on.
     pub runs: Runs,
     /// What is done to a task as a whole, from the coordinator's card.
     pub moves: Moves,
+    /// The settings, as an agent changes them and the person answers.
+    pub settings: Settings,
     /// Where the tasks work, as it changes, and with it their course as the person steers it.
     pub checkouts: Checkouts,
     /// The tasks' folders, as they come back to be opened.

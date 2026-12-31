@@ -2,6 +2,8 @@
 //! task's ending, if its plan has one, then the run is over and the task ready. Pushing and opening its pull request is
 //! Althar's own step; if it can't, the person decides.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use althar_connectors::errors::Reason;
@@ -127,7 +129,8 @@ impl Runs {
         // A quick task whose lead changed nothing in the repository has no branch, and nothing to send anywhere: it is done.
         let plain = inner.read(move |connection| unbranched(connection, &device, &task));
         if plain.await? {
-            return inner.finish(run).await;
+            inner.finish(run).await?;
+            return Ok(());
         }
         if steps.ships {
             return Err(ActError::owed("ending a Ship its review sent back"));
@@ -150,7 +153,8 @@ impl Runs {
             if !kept {
                 inner.on_branch(run).await?;
             }
-            return inner.finish(run).await;
+            inner.finish(run).await?;
+            return Ok(());
         };
         inner.publishes(run, end).await
     }
@@ -192,7 +196,12 @@ impl Runs {
         }
         // Under way from before the round ends until it opens or can't, so its card never reads Ready in between (DEV-173).
         let opening = inner.changes.opening_next(&run.task);
-        inner.finish(run).await?;
+        if !inner.finish(run).await? {
+            // Stopped as it ended, nothing goes up: resumed, it ends again, and opens it then.
+            drop(opening);
+            inner.touch(&run.task).await;
+            return Ok(());
+        }
         inner.changes.settles_if_merged(&run.task).await;
         // Apart: publishing takes the task's lock, which what ends the round may hold. Where it can't, the card offers it.
         let (runs, its) = (self.clone(), run.clone());
@@ -231,14 +240,15 @@ impl Inner {
         })
     }
 
-    /// A run is over, its work done.
-    pub(super) async fn finish(&self, run: &Run) -> Result<(), ActError> {
+    /// A run is over, its work done: unless its task's stop suspended it meanwhile. Whether it is.
+    pub(super) async fn finish(&self, run: &Run) -> Result<bool, ActError> {
         self.holds_past_step(run).await?;
         let (its, system) = (run.clone(), self.instance.system_id.clone());
         let ending = move |writing: &Writing<'_>| its.ends(writing, &system, RunState::Succeeded);
-        self.write(ending).await?;
+        let over = self.write(ending).await?;
         self.changes.rests(&run.task).await;
-        self.touched(run).await
+        self.touched(run).await?;
+        Ok(over)
     }
 
     /// A task that ends on its branch says why, and how its pull request can still open.
@@ -273,7 +283,8 @@ impl Inner {
         let Some(attempt) = self.publish_begins(run, end.clone()).await? else {
             return Ok(());
         };
-        let first = self.published(run, &attempt, &end).await;
+        let opened = Arc::new(AtomicBool::new(false));
+        let first = self.published(run, &attempt, (&end, &opened)).await;
         // A failure that may pass is tried again once by itself, after a pause, unless it was stopped meanwhile: only a second
         // asks the person (DEV-173). Publishing again adopts what the first did on the host.
         let published = match first {
@@ -284,7 +295,7 @@ impl Inner {
                     .write(move |writing| still_publishes(writing, &its, &id))
                     .await?
                 {
-                    true => self.published(run, &attempt, &end).await,
+                    true => self.published(run, &attempt, (&end, &opened)).await,
                     false => Err(failed),
                 }
             }
@@ -296,7 +307,12 @@ impl Inner {
             Err(_) if self.scope.is_closed() => Ok(()),
             Err(failed) => {
                 tracing::warn!(error = %failed, "What a run committed didn’t go up");
-                self.unpublished(run, Some(&attempt.id), failed).await
+                self.unpublished(run, Some(&attempt.id), failed).await?;
+                // One of several that opened before the rest failed is asked about at once, but after its run says they did.
+                if opened.load(Ordering::Relaxed) {
+                    self.changes.refresh(&run.task);
+                }
+                Ok(())
             }
         }
     }
@@ -348,11 +364,17 @@ impl Inner {
         self.write(beginning).await
     }
 
-    async fn published(&self, run: &Run, attempt: &Attempt, end: &str) -> Result<Ended, Failed> {
+    async fn published(
+        &self,
+        run: &Run,
+        attempt: &Attempt,
+        (end, opened): (&str, &Arc<AtomicBool>),
+    ) -> Result<Ended, Failed> {
         let ending = Ending {
             run_id: run.id.clone(),
             attempt_id: attempt.id.clone(),
             end: end_of(end).unwrap_or(TaskEnd::None),
+            opened: opened.clone(),
         };
         Box::pin(self.changes.publish_ending(run.task.clone(), ending)).await
     }
@@ -366,7 +388,7 @@ impl Inner {
         ended: Ended,
     ) -> Result<(), ActError> {
         let (its, attempt) = (run.clone(), attempt.clone());
-        let system = self.instance.system_id.clone();
+        let (system, opened) = (self.instance.system_id.clone(), ended.change.is_some());
         let over = move |writing: &Writing<'_>| {
             let said = content!(StepResult;
                 "step" => "publish",
@@ -381,11 +403,17 @@ impl Inner {
             its.ended(writing, &system, &attempt, done)?;
             its.unstuck(writing, &system)?;
             its.say(writing, &said)?;
-            its.ends(writing, &system, RunState::Succeeded)
+            its.ends(writing, &system, RunState::Succeeded)?;
+            Ok(())
         };
         self.write(over).await?;
         self.changes.rests(&run.task).await;
-        self.touched(run).await
+        self.touched(run).await?;
+        // What it opened is asked about at once, but after the run says it did.
+        if opened {
+            self.changes.refresh(&run.task);
+        }
+        Ok(())
     }
 }
 

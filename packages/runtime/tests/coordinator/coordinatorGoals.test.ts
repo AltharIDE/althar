@@ -14,6 +14,7 @@ import { Sessions } from '../../src/sessions/sessions'
 import { readGoal } from '../../src/sessions/threadGoals'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { callTool, callToolAtOnce, repository, runtime, until } from '../support/support'
+import { turn } from '../support/coordinatorTurns'
 
 /** The coordinator's session, as a turn runs in it. */
 const coordinatorOf = (projectId: string) =>
@@ -23,36 +24,6 @@ const coordinatorOf = (projectId: string) =>
     const sessionId = yield* newId(Ids.providerSession)
     yield* sql`INSERT INTO provider_sessions ${sql.insert({ id: sessionId, projectId, threadId, agentId: 'codex', state: 'active', startedAt: yield* timestamp })}`
     return { role: 'coordinator', projectId, threadId, taskId: null, sessionId } satisfies ToolAccess
-  })
-
-type From = 'window' | 'socket' | 'news'
-
-/**
- * A turn of the coordinator's, with what it carries in order: the person's messages from the window, a socket's, which
- * give none of their word, or Althar's news, with the origin the runtime gives the turn. The ids of its messages.
- */
-const turn = (access: ToolAccess, ...said: ReadonlyArray<readonly [body: string, from: From]>) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${yield* timestamp} WHERE thread_id = ${access.threadId} AND state = 'delivered'`
-    const ids: Array<string> = []
-    for (const [body, from] of said) {
-      const accepted = yield* (yield* Sessions).send({
-        envelope: yield* Runtime.envelope('thread.send', {}),
-        threadId: access.threadId,
-        body,
-        sender: from === 'news' ? { kind: 'internal' } : { kind: from },
-        origin: from === 'news' ? 'news' : 'system',
-      })
-      ids.push(accepted.inputId)
-    }
-    const turnId = yield* newId(Ids.turnDelivery)
-    const froms = said.map(([, from]) => from)
-    const origin = froms.includes('window') ? 'person' : froms.includes('news') ? 'news' : 'system'
-    yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turnId, projectId: access.projectId, threadId: access.threadId, providerSessionId: access.sessionId, controllerGeneration: 1, state: 'delivered', origin, requestedAt: yield* timestamp, deliveredAt: yield* timestamp })}`
-    for (const [index, userInputId] of ids.entries())
-      yield* sql`INSERT INTO turn_delivery_inputs ${sql.insert({ projectId: access.projectId, deliveryId: turnId, userInputId, position: index + 1 })}`
-    return ids
   })
 
 /** The thread of the project's task by its slug. */

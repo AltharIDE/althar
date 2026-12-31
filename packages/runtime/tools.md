@@ -4197,7 +4197,7 @@ Opens a pull request from one of the repository's branches into another, on the 
 
 ### open_task_pull_request
 
-Opens the pull request of a task whose work ended on its branch, or a new one for its commits after its last pull request merged, as its Change card’s button does: Althar opens it as it opens every task’s, by the project’s naming, as a draft unless its plan said ready. Not for a branch of the repository’s own: open_pull_request does that, on the person’s word. It acts at once, with a line in your thread and the task’s.
+Opens the pull request of a task whose work ended on its branch, or a new one for its commits after its last pull request merged, as its Change card’s button does: Althar opens it as it opens every task’s, by the project’s naming, as a draft unless its plan said ready. One stopped or failed before its work was over opens only in a turn the person’s message started: ask them otherwise. Not for a branch of the repository’s own: open_pull_request does that, on the person’s word. It acts at once, with a line in your thread and the task’s.
 
 ```json
 {
@@ -6370,7 +6370,7 @@ Restarts a task, as its Start now, Resume and Reopen do: a held one starts, a st
 
 ### resume_automation
 
-Turns a paused automation on again, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.
+Asks the person to turn a paused automation on again, by its id or its name, when they want it back: a small card they press, whatever they said, since only they turn one on. One they haven’t approved as it is now waits on its own card.
 
 ```json
 {
@@ -6483,7 +6483,7 @@ Plans a review of a pull request, when the person asks for one or pastes a pull 
 
 ### run_automation_now
 
-Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.
+Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, where it is on, else a small card they press, since a run spends their plan. One they haven’t approved as it is now waits on its own card.
 
 ```json
 {

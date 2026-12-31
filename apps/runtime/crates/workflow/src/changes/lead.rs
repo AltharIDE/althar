@@ -29,8 +29,10 @@ pub struct Told {
     /// The command it is told by, made of the look it was heard in and its words: a look taken up again after a stop tells it
     /// by the same one.
     pub command_id: String,
+    /// Whose press it follows; none where Althar tells of its own accord.
+    pub actor_id: Option<String>,
     pub thread_id: String,
-    /// The pull request it was heard on, by its link.
+    /// What it was heard on: a pull request, by its link, or a change of the task's, by its folder.
     pub link_id: String,
     pub body: String,
     /// It needs nothing of the lead now: it starts no turn, and is read with its next.
@@ -283,6 +285,7 @@ impl ToLead<'_> {
         let body = texts.join("\n\n");
         let told = Told {
             command_id: self.told_by(&body, note),
+            actor_id: None,
             thread_id: thread_id.clone(),
             link_id: self.link.id.clone(),
             body,
@@ -379,6 +382,10 @@ impl Look<'_> {
             );
         }
         let logs = self.failed_logs(sha).await;
+        // Stopped by the person as its logs were read, they are theirs: neither told, nor handed over.
+        if self.fixing().await?.is_some_and(|fixing| fixing.stopped) {
+            return Ok(true);
+        }
         let (link, of) = (self.link.id.clone(), sha.to_owned());
         let reran = self
             .read(move |connection| ran_again(connection, &link, &of))

@@ -40,6 +40,7 @@ on:
       - 'packages/runtime/src/connections/**'
       - 'packages/runtime/src/coordinator/checkoutWaits.ts'
       - 'packages/runtime/src/coordinator/coordinator.ts'
+      - 'packages/runtime/src/coordinator/tools/settingWords.ts'
       - 'packages/runtime/src/coordinator/upNextWords.ts'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
@@ -60,6 +61,7 @@ on:
       - 'packages/runtime/src/workspace/tasks/search.ts'
       - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/coordinator/*Vectors.test.ts'
+      - 'packages/runtime/tests/coordinator/tools/*Vectors.test.ts'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
       - 'packages/runtime/tests/sessions/**/*Vectors.test.ts'
@@ -74,6 +76,8 @@ on:
       - 'packages/runtime/tests/support/sessionSeeds.ts'
       - 'packages/runtime/tests/support/storeVectors.ts'
       - 'packages/runtime/tests/support/tool*.ts'
+      - 'packages/runtime/tests/workflow/tasks/automationVectors.test.ts'
+      - 'packages/runtime/tests/workflow/tasks/patternVectors.test.ts'
       - 'packages/runtime/tests/workspace/launches/launchVectors.test.ts'
       - 'packages/runtime/tests/workspace/launches/setupVectors.test.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
@@ -136,10 +140,12 @@ jobs:
           tests/store/threads/threadStoreVectors.test.ts tests/store/threads/threadWordVectors.test.ts
           tests/store/tools/toolWordVectors.test.ts tests/store/artifacts/evidenceVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
-      # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
+      # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts); and
+      # what an automation is.
       - run: >-
           bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
-          tests/workspace/tasks/automationWords.test.ts --maxWorkers=1
+          tests/workspace/tasks/automationWords.test.ts tests/workflow/tasks/automationVectors.test.ts
+          tests/workflow/tasks/patternVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # A project's rules, its conventions, and each request and question from asked to answered, over a store the test makes.
       - run: >-
@@ -162,6 +168,7 @@ jobs:
           tests/sessions/startVectors.test.ts
           tests/sessions/stalls/stallVectors.test.ts
           tests/connections/errands/errandVectors.test.ts tests/coordinator/askedReviewVectors.test.ts
+          tests/coordinator/tools/settingWordsVectors.test.ts
           tests/kit/files/fileVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # The agents' accounts, models, installs, servers and skills, and the connections to code hosts and trackers, over homes

@@ -124,7 +124,11 @@ const onWorker = (working: string) => Effect.map(onWorkerWith(working), ({ proje
 const byHand = (path: string, file: string) => {
   writeFileSync(join(path, file), 'by hand\n')
   git(path, 'add', file)
-  git(path, 'commit', '-q', '-m', 'By hand', '--date', '2020-01-01T00:00:00Z')
+  const at = '2020-01-01T00:00:00Z'
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'By hand'], {
+    cwd: path,
+    env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+  })
   return git(path, 'rev-parse', 'HEAD')
 }
 
@@ -281,7 +285,7 @@ describe('a task’s work pushed from its worker', () => {
         commitThere(there, 'load.txt', 'its load\nread honestly\n', 'A worker’s load reads honestly')
         assert.isNull(yield* fromWorker(taskId))
         yield* until(cards(projectId), (all) => all[0]?.unshipped != null)
-        yield* (yield* Runs).publish(taskId)
+        yield* (yield* Runs).publish(taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 2,

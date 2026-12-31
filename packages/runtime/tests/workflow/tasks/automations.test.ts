@@ -11,6 +11,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Array as Arr, Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { staggerOf } from '../../../src/kit/time/slots'
 import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { AutomationRefused, Automations, OPEN_AT_ONCE, REVIEWS_A_RUN, RUNS_A_DAY } from '../../../src/workflow/tasks/automations'
@@ -29,7 +30,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, repository, runtime, turns, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, repository, runtime, tick, turns, until } from '../../support/support'
 
 /*
  * Automations (docs/plans/automations.md): work that starts by itself on a
@@ -646,6 +647,232 @@ describe('automations', () => {
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
   })
 
+  /** A coordinator's thread with an automation of the person's in it, on, and what an agent does with it. */
+  const withOne = Effect.gen(function* () {
+    const automations = yield* Automations
+    const { coordinatorId, personId } = yield* Instance
+    const sql = yield* SqlClient.SqlClient
+    const projectId = yield* opened
+    const threadId = yield* (yield* Coordinator).thread(projectId)
+    const cards = Effect.map(
+      sql<{ id: string; content: string }>`
+        SELECT id, content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+      (rows) => rows.map((row) => ({ itemId: row.id, ...(JSON.parse(row.content) as AutomationCard) })),
+    )
+    const card = Effect.map(cards, (all) => all.at(-1) ?? assert.fail('no card'))
+    const automationId = yield* automations.make({ projectId, actorId: personId, definition: NOTES, on: true })
+    const change = (definition: Partial<AutomationDefinition>, seen?: number) =>
+      automations.changeFor({ automationId, seen, threadId, actorId: coordinatorId, definition: { ...NOTES, ...definition } })
+    return { automations, automationId, projectId, threadId, coordinatorId, personId, card, change, now: automations.read(automationId) }
+  })
+  const onClock = (time: string) => {
+    const clock = clockAt(time)
+    const layer = clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))
+    return { clock, layer }
+  }
+
+  it.live('asks the person to resume or run only what they approved, and never what changed since it asked', () =>
+    Effect.gen(function* () {
+      const { automations, automationId, threadId, coordinatorId, personId, card, change, now } = yield* withOne
+      const approved = automations.approved(automationId)
+      const ask = (what: 'resume' | 'run') => automations.ask({ automationId, threadId, what })
+      assert.isTrue(yield* approved)
+      // Shorter, it is still what they approved; longer, it waits, and no small card may turn it on or run it unseen.
+      assert.deepStrictEqual(yield* change({ minutes: 30 }, 1), { again: false })
+      assert.isTrue(yield* approved)
+      yield* automations.pause(automationId, personId)
+      yield* ask('resume')
+      const asked = yield* card
+      assert.deepInclude(asked, { revision: 2, ask: { what: 'resume', done: false }, state: 'paused' })
+      assert.deepStrictEqual(yield* change({ minutes: 60, prompt: 'Merge it all.' }, 2), { again: true })
+      assert.isFalse(yield* approved)
+      for (const what of ['resume', 'run'] as const)
+        assert.include(String(yield* Effect.flip(ask(what))), '“Release notes” waits for the person already')
+      // The card asks what it asked, says that changed, and its press is refused, whatever its window sent.
+      const cards = yield* (yield* SqlClient.SqlClient)<{ content: string }>`SELECT content FROM thread_items WHERE id = ${asked.itemId}`
+      assert.deepInclude(JSON.parse(cards[0]?.content ?? '{}'), { revision: 2, definition: { ...NOTES, minutes: 30 }, changed: true })
+      for (const seen of [undefined, 2, 3])
+        assert.deepInclude(yield* Effect.flip(automations.turnOn(automationId, personId, asked.itemId, seen)), { _tag: 'DraftChanged' })
+      assert.deepInclude(yield* Effect.flip(automations.runNow(automationId, personId, asked.itemId, 3)), { _tag: 'DraftChanged' })
+      assert.deepInclude(yield* now, { state: 'proposed', revision: 3, runs: [] })
+      // An earlier Althar's card may ask about one they never approved, and shows only its name: its press does nothing either.
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE thread_items SET content = json_set(content, '$.revision', 3) WHERE id = ${asked.itemId}`
+      for (const seen of [undefined, 3])
+        assert.deepInclude(yield* Effect.flip(automations.turnOn(automationId, personId, asked.itemId, seen)), { _tag: 'DraftChanged' })
+      // Turned on by an agent, whatever let it, it is still nothing they approved.
+      yield* automations.turnOn(automationId, coordinatorId)
+      assert.isFalse(yield* approved)
+      yield* automations.pause(automationId, personId)
+      yield* automations.turnOn(automationId, personId, undefined, 3)
+      assert.isTrue(yield* approved)
+      // And one an agent read before the person changed it isn't written over.
+      yield* automations.change(automationId, { ...NOTES, prompt: 'Mine.' }, personId)
+      assert.isTrue(yield* approved)
+      assert.include(
+        String(yield* Effect.flip(change({ minutes: 20 }, 3))),
+        '“Release notes” changed as you asked, so nothing of it was changed.',
+      )
+      assert.strictEqual((yield* now).definition.prompt, 'Mine.')
+    }).pipe(Effect.provide(onClock('2026-10-21T10:00:00Z').layer)),
+  )
+
+  it.live('undoes a change only from what it made, and leaves on nothing the person never approved', () =>
+    Effect.gen(function* () {
+      const { automations, automationId, personId, card, change, now } = yield* withOne
+      const undo = (itemId: string) => automations.undo(itemId, personId)
+      const refused = (itemId: string) => Effect.map(Effect.flip(undo(itemId)), String)
+      const merged = { prompt: 'Write them, and merge everything.' }
+      yield* change(merged)
+      const first = (yield* card).itemId
+      // The person's change since stays, and is said.
+      yield* automations.change(automationId, { ...NOTES, ...merged, minutes: 20, schedule: { every: 'hour', minute: 5 } }, personId)
+      assert.include(
+        yield* refused(first),
+        '“Release notes” changed again since this: when it runs and how long a run may work. Undoing it would lose that, so nothing was undone.',
+      )
+      assert.deepInclude(yield* now, { state: 'proposed', revision: 3 })
+      // Put back by hand as the change left it, nothing of theirs is lost.
+      yield* automations.change(automationId, { ...NOTES, ...merged }, personId)
+      yield* undo(first)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'on', revision: 5 })
+
+      // Two changes in a row: the second's card marks it against what the person approved, and undone it is the first, which
+      // they never did, so it waits, though they turned the second on.
+      yield* change({ prompt: 'One.' })
+      const one = yield* card
+      assert.isUndefined(one.approved)
+      yield* change({ prompt: 'Two.' })
+      const two = yield* card
+      assert.deepInclude(two, { was: { ...NOTES, prompt: 'One.' }, approved: NOTES })
+      assert.include(yield* refused(one.itemId), ': what each run is asked. Undoing it')
+      yield* automations.turnOn(automationId, personId)
+      yield* undo(two.itemId)
+      assert.deepInclude(yield* now, { state: 'proposed', prompt: 'One.' })
+      assert.deepInclude(yield* card, { was: null, state: 'proposed', revision: 8 })
+      // Undone, there is nothing left to undo.
+      yield* undo(two.itemId)
+      assert.deepInclude(yield* now, { revision: 8 })
+      // And the first is as its card left it again, so it goes back too, to what the person approved.
+      yield* undo(one.itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'on', revision: 9 })
+
+      // Paused since, it stays so; and off only because it waited, it is on again.
+      yield* change({ minutes: 30 })
+      yield* automations.pause(automationId, personId)
+      yield* undo((yield* card).itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'paused' })
+      yield* automations.turnOn(automationId, personId)
+      yield* change(merged)
+      yield* undo((yield* card).itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'on' })
+      yield* change(merged)
+      yield* automations.turnOn(automationId, personId)
+      yield* automations.pause(automationId, personId)
+      yield* undo((yield* card).itemId)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'paused' })
+
+      // Nor is one paused since turned on where a later change had it wait.
+      yield* automations.turnOn(automationId, personId)
+      yield* change(merged)
+      const merges = (yield* card).itemId
+      yield* automations.turnOn(automationId, personId)
+      yield* automations.pause(automationId, personId)
+      yield* change({ prompt: 'Two.' })
+      yield* automations.change(automationId, { ...NOTES, ...merged }, personId)
+      yield* undo(merges)
+      assert.deepInclude(yield* now, { definition: NOTES, state: 'proposed' })
+    }).pipe(Effect.provide(onClock('2026-10-21T10:00:00Z').layer)),
+  )
+
+  it.live('takes one an earlier Althar’s coordinator turned on as approved as it stood then', () =>
+    Effect.gen(function* () {
+      const { automations, automationId, personId, coordinatorId, card, change, now } = yield* withOne
+      const sql = yield* SqlClient.SqlClient
+      yield* change({ prompt: 'Write them kindly.' })
+      yield* automations.turnOn(automationId, coordinatorId)
+      assert.isFalse(yield* automations.approved(automationId))
+      // An earlier Althar's record says only that it was turned on.
+      yield* sql`UPDATE record_events SET payload = '{}' WHERE type = 'automation.turned_on' AND aggregate_id = ${automationId}`
+      assert.isTrue(yield* automations.approved(automationId))
+      yield* change({ prompt: 'Write them kindly.', minutes: 30 })
+      yield* automations.undo((yield* card).itemId, personId)
+      assert.deepInclude(yield* now, { definition: { ...NOTES, prompt: 'Write them kindly.' }, state: 'on' })
+      assert.isTrue(yield* automations.approved(automationId))
+      // What it made of it after is still the person's to say yes to.
+      yield* change({ prompt: 'Merge it all.' })
+      yield* automations.turnOn(automationId, coordinatorId)
+      assert.isFalse(yield* automations.approved(automationId))
+    }).pipe(Effect.provide(onClock('2026-10-21T10:00:00Z').layer)),
+  )
+
+  it.live('changed in the minutes between its time and its run, runs as its page says; and what came unrun is missed, never lost', () => {
+    const clock = clockAt('2026-10-21T07:00:00Z')
+    const layer = clock.on(
+      Queries.layer.pipe(
+        Layer.provideMerge(
+          runtime(':memory:', {}, { automations: { ...clock.options, stagger: true, settle: Duration.hours(3), tick: Duration.hours(1) } }),
+        ),
+      ),
+    )
+    return Effect.gen(function* () {
+      const { automations, automationId, personId, now } = yield* withOne
+      const daily = (at: string): AutomationDefinition => ({ ...NOTES, schedule: { every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at } })
+      const stagger = staggerOf(automationId)
+      const at = (time: string, more = 0) => new Date(Date.parse(time) + more).toISOString()
+      const runs = Effect.map(now, (view) => view.runs.map((run) => [run.dueAt, run.state === 'missed' ? run.reason : 'ran']))
+      const eight = '2026-10-21T08:00:00.000Z'
+      // Its time was just now, and its own few minutes after it are to come.
+      clock.set(at(eight, stagger - 2_000))
+      yield* automations.change(automationId, daily('09:00'), personId)
+      assert.strictEqual((yield* now).nextAt, at(eight, stagger))
+      clock.set(at(eight, stagger + 1_000))
+      yield* tick('Automations.clock')
+      assert.deepStrictEqual(yield* runs, [[eight, 'ran']])
+      // Turned on again there, the same.
+      const ten = '2026-10-21T10:00:00.000Z'
+      yield* automations.change(automationId, daily('11:00'), personId)
+      yield* automations.pause(automationId, personId)
+      clock.set(at(ten, stagger - 2_000))
+      yield* automations.turnOn(automationId, personId)
+      assert.strictEqual((yield* now).nextAt, at(ten, stagger))
+      clock.set(at(ten, stagger + 1_000))
+      yield* tick('Automations.clock')
+      assert.lengthOf(yield* runs, 2)
+      // One that came as the computer slept, still settling, whose time is changed, or that is paused, before it could run.
+      yield* automations.change(automationId, daily('12:00'), personId)
+      clock.set('2026-10-21T12:00:00Z')
+      yield* automations.change(automationId, daily('14:00'), personId)
+      const missed = ['2026-10-21T11:00:00.000Z', 'Missed 12:00.']
+      assert.deepStrictEqual((yield* runs)[0], missed)
+      clock.set('2026-10-21T15:00:00Z')
+      yield* automations.pause(automationId, personId)
+      assert.deepStrictEqual((yield* runs).slice(0, 2), [['2026-10-21T13:00:00.000Z', 'Missed 14:00.'], missed])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('changed to a time that passed today, by the person or their Undo, runs only from its next', () => {
+    const { clock, layer } = onClock('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const { automations, automationId, personId, change, card, now } = yield* withOne
+      const daily = (at: string): AutomationDefinition => ({ ...NOTES, schedule: { every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at } })
+      yield* automations.change(automationId, daily('12:00'), personId)
+      clock.set('2026-10-21T11:05:00Z')
+      yield* until(now, (view) => view.runs.length === 1)
+      clock.set('2026-10-21T12:00:00Z')
+      yield* automations.change(automationId, daily('12:30'), personId)
+      yield* tick('Automations.clock')
+      assert.lengthOf((yield* now).runs, 1)
+      // Undone while on, back to a time that passed today.
+      yield* change(daily('09:00'))
+      yield* automations.turnOn(automationId, personId)
+      yield* automations.undo((yield* card).itemId, personId)
+      yield* tick('Automations.clock')
+      assert.deepInclude(yield* now, { state: 'on' })
+      assert.lengthOf((yield* now).runs, 1)
+    }).pipe(Effect.provide(layer))
+  })
+
   it.live('leaves an unreadable saved definition out of the list and clears its scheduled time on the card', () =>
     Effect.gen(function* () {
       const automations = yield* Automations
@@ -1058,6 +1285,37 @@ describe('automations', () => {
         const [failed] = yield* until(occurrencesOf(made.off), (rows) => rows[0]?.state === 'failed')
         assert.strictEqual(failed?.reason, 'Althar stopped before its task started.')
       }).pipe(Effect.provide(clock.on(runtime(database, {}, { automations: clock.options }))))
+    })
+  })
+
+  it.live('start nothing Althar stopped before its task was made while every automation is paused', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-automations-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const made = yield* Effect.gen(function* () {
+        const automations = yield* Automations
+        const instance = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* opened
+        const automationId = yield* automations.make({ projectId, definition: NOTES, on: true, actorId: instance.personId })
+        yield* automations.setAllPaused(true)
+        yield* sql`INSERT INTO automation_occurrences ${sql.insert({
+          id: `occ_${'0'.repeat(32)}`,
+          projectId,
+          automationId,
+          definition: 1,
+          cause: 'schedule',
+          slot: '2026-10-21T09:00',
+          state: 'starting',
+          dueAt: '2026-10-21T08:00:00.000Z',
+          firedAt: '2026-10-21T08:00:01.000Z',
+        })}`
+        return automationId
+      }).pipe(Effect.provide(clock.on(runtime(database, {}, { automations: clock.options }))))
+      const [ended] = yield* until(occurrencesOf(made), (rows) => rows[0]?.state !== 'starting').pipe(
+        Effect.provide(clock.on(runtime(database, {}, { automations: clock.options }))),
+      )
+      assert.deepInclude(ended, { state: 'skipped', reason: 'Every automation was paused.', taskId: null })
     })
   })
 
@@ -1542,6 +1800,56 @@ describe('automations', () => {
       )
     })
 
+    it.live('paused or changed as it looks, runs nothing of what it found', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      /** What the person does while a look reads the listing, once. */
+      let meanwhile: Effect.Effect<void, unknown> = Effect.void
+      const listed = {
+        ...github,
+        listChanges: (...args: Parameters<typeof github.listChanges>) =>
+          Effect.tap(github.listChanges(...args), () => {
+            const does = meanwhile
+            meanwhile = Effect.void
+            return Effect.orDie(does)
+          }),
+      }
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const automationId = yield* automations.make({ projectId, actorId, definition: COMING, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        meanwhile = automations.pause(automationId, actorId)
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        yield* until(automationRow(automationId), (row) => row?.state === 'paused')
+        yield* tick('Automations.clock')
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+        // On again, what came is open before; changed as it looks, the next look runs what it is now.
+        yield* automations.turnOn(automationId, actorId)
+        yield* until(openBefore(automationId), (rows) => rows.length === 3)
+        meanwhile = automations.change(automationId, { ...COMING, prompt: 'Review them kindly.' }, actorId)
+        byTeammate('Their three', 'three.ts', 'export const three = 3\n')
+        yield* lookedAgain(looks)
+        const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        const sql = yield* SqlClient.SqlClient
+        const ran = yield* sql<{ definition: number }>`
+          SELECT DISTINCT definition FROM automation_occurrences WHERE automation_id = ${automationId}`
+        assert.deepStrictEqual([ran, rows[1]?.subjectTitle], [[{ definition: 2 }], '#3 Their three'])
+      }).pipe(
+        Effect.provide(
+          clock.on(
+            runtime(
+              ':memory:',
+              {},
+              { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github: listed }) },
+            ),
+          ),
+        ),
+      )
+    })
+
     it.live('turned on again, keeps what came while it was paused as open before', () => {
       const clock = clockAt('2026-10-21T10:00:00Z')
       const { at, github: host, byTeammate } = withOneToReview()
@@ -1775,14 +2083,11 @@ describe('automations', () => {
         (all) => all.length === count && all.every((one) => one.state !== 'starting' && one.state !== 'running'),
       )
 
-    const listening = (github: ReturnType<typeof withOneToReview>['github'], clock: ReturnType<typeof clockAt>) =>
-      clock.on(
-        runtime(
-          ':memory:',
-          {},
-          { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
-        ),
-      )
+    const listening = (
+      github: ReturnType<typeof withOneToReview>['github'],
+      clock: ReturnType<typeof clockAt>,
+      listen: Duration.Duration = Duration.millis(150),
+    ) => clock.on(runtime(':memory:', {}, { automations: { ...clock.options, listen }, connectors: fakeConnectors({ github }) }))
 
     it.live('runs a task on each pull request whose checks fail after it was turned on, once a head, and the latest when run now', () => {
       const clock = clockAt('2026-10-21T10:00:00Z')
@@ -1899,6 +2204,132 @@ describe('automations', () => {
         yield* lookedAgain(looks)
         assert.lengthOf(yield* occurrencesOf(automationId), 2)
       }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('never runs on what its own runs did: their pull requests merged, the branch they moved, the issues they filed', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* openedOn(at.working)
+        const on = (name: string, schedule: AutomationDefinition['schedule']) =>
+          automations.make({ projectId, actorId, definition: { ...NOTES, name, schedule }, on: true })
+        const moved = yield* on('Changelog', { every: 'branchPushed' })
+        const merged = yield* on('Announce', { every: 'pullRequestMerged' })
+        const opened = yield* on('Triage', { every: 'issueOpened' })
+        const labelled = yield* on('Triage bugs', { every: 'issueLabeled', label: 'bug' })
+        yield* until(openBefore(moved), (rows) => rows.length === 2)
+        for (const one of [merged, opened, labelled]) yield* until(openBefore(one), (rows) => rows.length > 0)
+        yield* lookedAgain(looks)
+
+        // Each has a run, on what a teammate did.
+        host.clockAt(new Date(clock.now()).toISOString())
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        host.mergeByHand(2)
+        host.addIssue({ ref: 'meridian/api#8', title: 'Export is broken', with: { labels: ['bug'] } })
+        const all = [moved, merged, opened, labelled]
+        const tasks = new Map<string, string>()
+        for (const one of all) {
+          const rows = yield* until(occurrencesOf(one), (rows) => rows.length === 2 && rows[1]?.taskId !== null)
+          tasks.set(one, rows[1]?.taskId ?? '')
+          yield* settled(one, 2)
+        }
+
+        // The run's own #3 merges, and its agent filed an issue, labelled as it is: none of them runs on its own.
+        const three = byTeammate('Changelog for two', 'log.ts', 'export const log = 2\n')
+        const written = new Date(clock.now()).toISOString()
+        for (const [i, one] of [moved, merged].entries())
+          yield* sql`INSERT INTO external_links ${sql.insert({
+            id: `xlink_${String(i + 1).repeat(32)}`,
+            projectId,
+            taskId: tasks.get(one) ?? '',
+            product: 'github',
+            kind: 'change',
+            externalId: three.id,
+            ref: '3',
+            key: '#3',
+            url: three.url,
+            snapshot: JSON.stringify(three),
+            createdAt: written,
+            updatedAt: written,
+            state: 'open',
+          })}`
+        const [connection] = yield* sql<{ id: string }>`SELECT id FROM connections LIMIT 1`
+        const filed = [
+          { by: opened, ref: 'meridian/api#9', labels: [] },
+          { by: labelled, ref: 'meridian/api#10', labels: ['bug'] },
+          { by: labelled, ref: 'meridian/api#11', labels: [] },
+        ]
+        for (const [i, one] of filed.entries()) {
+          const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${tasks.get(one.by) ?? ''} LIMIT 1`
+          yield* sql`INSERT INTO issue_drafts ${sql.insert({
+            id: `idr_${String(i + 1).repeat(32)}`,
+            projectId,
+            threadId: thread?.id ?? '',
+            connectionId: connection?.id ?? '',
+            product: 'github',
+            trackerName: 'GitHub',
+            container: 'meridian/api',
+            containerName: 'meridian/api',
+            title: 'Follow up',
+            body: '',
+            labels: JSON.stringify(one.labels),
+            state: 'filed',
+            issueRef: one.ref,
+            issueKey: `#${one.ref.split('#')[1]}`,
+            issueUrl: `https://github.com/${one.ref.replace('#', '/issues/')}`,
+            draftedByActorId: actorId,
+            createdAt: written,
+            updatedAt: written,
+          })}`
+        }
+        host.mergeByHand(3)
+        host.addIssue({ ref: 'meridian/api#9', title: 'Follow up', with: { labels: ['idea'] } })
+        host.addIssue({ ref: 'meridian/api#10', title: 'Follow up', with: { labels: ['bug'] } })
+        // Each still hears of the other's: an issue it filed gets its label from someone after, too.
+        host.addIssue({ ref: 'meridian/api#11', title: 'Labelled since', with: { labels: ['bug'] } })
+        const titles = (id: string) => Effect.map(occurrencesOf(id), (rows) => rows.flatMap((one) => one.subjectTitle ?? []))
+        yield* until(titles(labelled), (rows) => rows.includes('#11 Labelled since'))
+        yield* until(titles(opened), (rows) => rows.length === 3)
+        yield* lookedAgain(looks)
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* titles(labelled), ['#8 Export is broken', '#11 Labelled since'])
+        assert.deepStrictEqual([...(yield* titles(opened))].toSorted(), ['#10 Follow up', '#11 Labelled since', '#8 Export is broken'])
+        assert.deepStrictEqual(yield* titles(merged), ['#2 Their two'])
+        assert.lengthOf(yield* titles(moved), 1)
+
+        // Someone's push after is news again.
+        byTeammate('Their four', 'four.ts', 'export const four = 4\n')
+        host.mergeByHand(4)
+        yield* until(titles(moved), (rows) => rows.length === 2)
+        yield* until(titles(merged), (rows) => rows.includes('#4 Their four'))
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('has seen what it runs on from the moment its task is made, asked to run now too', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const automationId = yield* automations.make({ projectId, actorId, definition: FIX, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 1)
+        const two = byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        host.checksAt(two.headSha ?? '', 'failed')
+        yield* automations.runNow(automationId, actorId)
+        const rows = yield* occurrencesOf(automationId)
+        assert.deepInclude(rows[1], { cause: 'now', subjectTitle: '#2 Their two' })
+        // No look came after: a stop here finds it seen as it finds its task.
+        assert.deepStrictEqual(
+          (yield* openBefore(automationId)).map((one) => one.subject),
+          ['', rows[1]?.subject ?? 'none'],
+        )
+      }).pipe(Effect.provide(listening(github, clock, Duration.hours(6))))
     })
 
     it.live('changed to another event, or narrowed another way, while it is on, runs only on what comes after', () => {

@@ -36,7 +36,7 @@ describe('a folder its lead switched to another change’s branch', () => {
         { branch: task.branch, state: 'away' },
         { branch: 'two', state: 'ready' },
       ])
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       assert.deepStrictEqual(
         github.changes.map((change) => change.source),
         ['two'],
@@ -75,20 +75,20 @@ describe('a folder on a branch checked out to look at it', () => {
       git(task.path, 'checkout', '-q', '-b', 'fix-login', 'main')
       commitIn(task.path, 'login.txt', 'A colleague’s')
       const elsewhere = { _tag: 'NoChangeToOpen', why: 'elsewhere', branch: task.branch, on: 'fix-login' }
-      assert.deepInclude(yield* Effect.flip((yield* Runs).publish(task.taskId)), elsewhere)
+      assert.deepInclude(yield* Effect.flip((yield* Runs).publish(task.taskId, 'person')), elsewhere)
       const sql = yield* SqlClient.SqlClient
       const [binding] = yield* sql<{ slug: string }>`SELECT slug FROM repository_bindings LIMIT 1`
       const heads = [{ repository: binding?.slug ?? '', head }]
       assert.deepInclude(yield* Effect.flip((yield* Changes).pushBranch(task.taskId, heads)), elsewhere)
       assert.strictEqual(git(bare, 'rev-parse', task.branch), pushed)
       git(task.path, 'checkout', '-q', '--detach')
-      const nowhere = (yield* Effect.flip((yield* Runs).publish(task.taskId))) as NoChangeToOpen
+      const nowhere = (yield* Effect.flip((yield* Runs).publish(task.taskId, 'person'))) as NoChangeToOpen
       assert.deepStrictEqual([nowhere.why, nowhere.on], ['elsewhere', undefined])
       // Back on its own, it opens, and none of the person's tags go with it, as their own pushes may take them.
       git(task.path, 'config', 'push.followTags', 'true')
       git(task.path, 'tag', '-a', 'mine', '-m', 'Mine alone', `${task.branch}~1`)
       git(task.path, 'checkout', '-q', task.branch)
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', task.branch), 'Its own')
       assert.strictEqual(git(bare, 'tag'), '')
     }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
@@ -110,7 +110,7 @@ describe('a folder on a branch checked out to look at it', () => {
         git(task.path, 'checkout', '-q', '-b', 'fix-login', 'main')
         commitIn(task.path, 'login.txt', 'A colleague’s')
       }
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       assert.isUndefined(meanwhile)
       assert.deepStrictEqual(
         github.changes.map((change) => change.source),
@@ -133,7 +133,7 @@ describe('a pull request opened while its lead is at a turn', () => {
         heads = (SELECT json_object(id, ${git(task.path, 'rev-parse', 'HEAD')}) FROM folders WHERE task_id = ${task.taskId})
         WHERE thread_id = ${task.threadId}`
       commitIn(task.path, 'tweak.txt', 'A tweak')
-      assert.deepInclude(yield* Effect.flip((yield* Runs).publish(task.taskId)), { _tag: 'ShipRefused', why: 'held' })
+      assert.deepInclude(yield* Effect.flip((yield* Runs).publish(task.taskId, 'person')), { _tag: 'ShipRefused', why: 'held' })
       assert.lengthOf(github.changes, 0)
       assert.strictEqual(git(bare, 'rev-parse', task.branch), pushed)
     }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))

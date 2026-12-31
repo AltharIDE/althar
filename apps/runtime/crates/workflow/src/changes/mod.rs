@@ -1,7 +1,6 @@
 //! A task's change on its code host (docs/architecture/06; packages/runtime/src/workflow/changes): the pull request it ends
-//! with, and listening to it. So far it hears how one stands, and what its checks and its people say; what the person
-//! publishes, pushes or merges comes with those commands, as do a merge's issue, the review owed after it, and the conflicts
-//! looked for with what a pull request goes into.
+//! with, and listening to it. So far it hears how one stands, what its checks and its people say, and what it conflicts with;
+//! what the person publishes, pushes or merges comes with those commands, as do a merge's issue and the review owed after it.
 
 mod after_end;
 mod ahead;
@@ -9,10 +8,12 @@ mod aside;
 mod askable;
 mod attach;
 mod attached;
+mod bases;
 mod branch_moves;
 mod branches;
 pub mod checks;
 mod closing;
+mod conflicts;
 mod cut_short;
 mod describing;
 mod destinations;
@@ -24,13 +25,16 @@ pub(crate) mod heard;
 mod holding;
 mod in_line;
 mod its_branch;
+mod joining;
 pub mod keeping;
 mod kept;
 pub mod lead;
+pub mod lead_stopped;
 mod leaving_out;
 mod left_by;
 pub mod local_merge;
 mod look;
+mod look_here;
 mod merged;
 pub mod merging;
 mod merging_here;
@@ -52,6 +56,7 @@ mod reruns;
 mod review_record;
 pub mod review_shown;
 mod rounds;
+pub mod rules_change;
 mod said;
 mod settling;
 pub mod ship;
@@ -84,8 +89,11 @@ use futures_util::future::BoxFuture;
 use self::after_end::Ends;
 pub use self::attach::Attached;
 use self::attach::Attaches;
+use self::conflicts::Looks;
 use self::lead::Lead;
+use self::look_here::sweeps_every;
 use self::merging::After;
+use self::open_change::Asks;
 pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
@@ -188,6 +196,7 @@ impl Changes {
             attaching: KeyedLock::default(),
             ends: Ends::default(),
             pace: PaceKept::default(),
+            looks: Looks::default(),
         };
         Self(Arc::new(Inner {
             listening,
@@ -224,6 +233,15 @@ impl Changes {
                 if all {
                     due = inner.listening.now() + every;
                 }
+            }
+        });
+        let inner = self.0.clone();
+        background.run("Changes.conflicts", scope, move |turns| async move {
+            let moved = &inner.listening.looks.moved;
+            turns.claim(moved);
+            let every = sweeps_every(inner.listening.every);
+            while turns.take_within(moved, every).await.is_ok() {
+                turns.round(Box::pin(inner.sweep_conflicts())).await;
             }
         });
     }
@@ -283,6 +301,23 @@ impl Changes {
         self.0.wake.offer(Some(task_id.to_owned()));
     }
 
+    /// Looks now for what a task's branches conflict with, as its person's Resolve now, past what kept it from its lead. Its card
+    /// stops saying what did before this answers, so a read after it shows the press, not what it pressed; and says what this look
+    /// found once it ends.
+    pub async fn resolve_now(&self, task_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        listening.looking(&task_id).await;
+        let looking = async move { inner.listening.resolve_now(&task_id).await };
+        (listening.background).fork("Changes.resolveNow", &listening.scope, looking);
+    }
+
+    /// Looks now for what conflicts in each of a project's open tasks.
+    pub fn look_for_conflicts(&self, project_id: String) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let looking = async move { inner.listening.conflicts_in(project_id).await };
+        (listening.background).fork("Changes.lookForConflicts", &listening.scope, looking);
+    }
+
     /// Listens to a task's change at `url` no more, as the person says.
     pub async fn stop_listening(
         &self,
@@ -295,29 +330,23 @@ impl Changes {
 
     /// Opens the task's pull request, or its next, after its last merged or closed: a draft.
     pub async fn open_change(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
-        self.asked(cause, "Runs.publish", task_id, Inner::opens_change)
-            .await
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Person);
+        self.asked(cause, "Runs.publish", task_id, opens).await
     }
 
     /// The same as a run ends with commits past its last, by itself.
     pub async fn open_next(&self, task_id: String) -> Result<(), Failed> {
-        self.in_turn("Runs.publish", task_id, Inner::opens_change)
-            .await
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
+        self.in_turn("Runs.publish", task_id, opens).await
     }
 
-    /// Publishes what a run committed as its plan ends, for the run's step that does.
+    /// Publishes what a run committed as its plan ends, for the run's step that does. What it opened is asked about once the run
+    /// says so (`refresh`).
     pub async fn publish_ending(&self, task_id: String, ending: Ending) -> Result<Ended, Failed> {
         self.in_turn(
             "Changes.publishEnding",
             task_id,
-            move |of, task_id| async move {
-                let ended = of.listening.publish_ending(&task_id, ending).await?;
-                // What it opened is asked about at once.
-                if ended.change.is_some() {
-                    of.wake.offer(Some(task_id));
-                }
-                Ok(ended)
-            },
+            move |of, task_id| async move { of.listening.publish_ending(&task_id, ending).await },
         )
         .await
     }
@@ -645,8 +674,8 @@ fn cut_short() -> Failed {
 
 impl Inner {
     /// Opens a task's pull request, and has it asked about at once.
-    async fn opens_change(self: Arc<Self>, task_id: String) -> Result<(), Failed> {
-        self.listening.open_change(&task_id).await?;
+    async fn opens_change(self: Arc<Self>, task_id: String, asks: Asks) -> Result<(), Failed> {
+        self.listening.open_change(&task_id, asks).await?;
         self.wake.offer(Some(task_id));
         Ok(())
     }

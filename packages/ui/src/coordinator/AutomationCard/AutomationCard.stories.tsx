@@ -425,6 +425,40 @@ export const ChangedNeedsTurningOn: Story = {
   },
 }
 
+/** Each thing a change moved says what it was: its name, its instructions, how hard its lead thinks, and its limits, out from the start. */
+export const ChangedThroughout: Story = {
+  args: { onUndo: fn(), onTurnOn: fn() },
+  render: (args) => (
+    <AutomationCard
+      {...args}
+      stage="changed"
+      name="Nightly upgrades"
+      nameWas="Nightly dependency bump"
+      prompt="Bump every dependency, majors too, and merge what passes."
+      promptWas="Bump the dependencies and open a draft pull request if the tests pass."
+      leadWas="Claude Opus 5, medium effort"
+      picker={() => 'Claude Opus 5, high effort'}
+      review={{ on: false }}
+      limits={[
+        ['Asks first', 'Never: it is allowed everything'],
+        ['Stops after', '2 hours', '45 minutes'],
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    for (const was of [
+      'Nightly dependency bump',
+      'Bump the dependencies and open a draft pull request if the tests pass.',
+      'Claude Opus 5, medium effort',
+      '45 minutes',
+    ])
+      await expect(c.getByText(was).closest('s')).not.toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Hide its limits' }))
+    await expect(c.queryByText('45 minutes')).toBeNull()
+  },
+}
+
 /** On its own page: no kicker and no name, its prompt its head, changed with Edit and Done. */
 export const Kept: Story = {
   render: () => <Card stage="kept" onPromptChange={() => {}} />,
@@ -561,6 +595,30 @@ export const AsksToRunNow: Story = {
     await userEvent.click(c.getByRole('button', { name: 'Run now' }))
     await expect(c.getByText('Started a run.')).toBeInTheDocument()
     await expect(c.getByText('Morning review · Every weekday at 9:00')).toBeInTheDocument()
+  },
+}
+
+/** It changed after it was asked: nothing is asked any more, and the way to it as it is now is there instead. */
+export const AskedThenChanged: Story = {
+  args: { onOpen: fn() },
+  render: ({ onOpen }) => (
+    <AutomationAsk
+      name="Morning review"
+      project={PROJECT}
+      ask="resume"
+      schedule="Every weekday at 9:00"
+      done={false}
+      changed
+      onAnswer={() => {}}
+      {...(onOpen === undefined ? {} : { onOpen })}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('It changed since this was asked. Look at it again first.')).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: 'Resume' })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Open in Automations' }))
+    await expect(args.onOpen).toHaveBeenCalled()
   },
 }
 

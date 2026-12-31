@@ -7,6 +7,7 @@ use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::here::Here;
 use althar_rt_sessions::sessions::ports::{AgentsHere, Further, Gone, Onward};
 use althar_rt_sessions::stand_in::{StandIn, StandsInWhy};
+use althar_rt_store::live::TurnStopper;
 use serde_json::json;
 
 use crate::common::support::home::THREAD;
@@ -45,7 +46,10 @@ impl Runtime {
     }
 
     async fn stops(&self) {
-        self.sessions().stop(THREAD).await.unwrap();
+        self.sessions()
+            .stop(THREAD, TurnStopper::Person)
+            .await
+            .unwrap();
         self.settled().await;
     }
 }

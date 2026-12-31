@@ -381,6 +381,7 @@ async fn ends(on: &Ready, end: TaskEnd) -> Result<Ended, Failed> {
         run_id: on.stage.one("SELECT id FROM runs ORDER BY rowid"),
         attempt_id: on.stage.one("SELECT id FROM node_attempts ORDER BY rowid"),
         end,
+        opened: Arc::default(),
     };
     let changes = &on.stage.changes;
     let ended = changes.publish_ending(TASK.to_owned(), ending).await;

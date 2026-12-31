@@ -21,6 +21,7 @@ use althar_rt_store::{ActError, ReadError, content};
 use althar_wire::generated::UsageLimit;
 
 use super::admission::Attempt;
+use super::leading::DEFAULT_LEAD;
 use super::record::{Planned, Run, Steps};
 use super::service::Inner;
 use super::stuck::session_on_step;
@@ -152,6 +153,20 @@ pub(super) struct Stops<'a> {
 }
 
 impl Inner {
+    /// Who led a run's task last, and on what; else its plan's lead.
+    pub async fn last_lead(&self, run: &Run) -> Result<Planned, ActError> {
+        let thread = run.thread.clone();
+        let last = self.read(move |connection| last_on(connection, &thread));
+        if let Some(last) = last.await? {
+            return Ok(last);
+        }
+        Ok(run.steps()?.implement.unwrap_or_else(|| Planned {
+            agent_id: DEFAULT_LEAD.to_owned(),
+            model: None,
+            effort: None,
+        }))
+    }
+
     /// Says something in a task's thread.
     pub async fn say(&self, run: &Run, said: Content) -> Result<(), ActError> {
         let at = At::of(&run.project, &run.thread);

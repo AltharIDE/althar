@@ -1043,7 +1043,7 @@ describe('a Ship', () => {
         (card) => card?.phase === 'kept' && card.held === undefined,
       )
       // The person opens its pull request on purpose, from its Change card: a draft.
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       assert.deepStrictEqual([github.changes[0]?.source, github.changes[0]?.draft], [BRANCH, true])
       const [card] = yield* until(cards(task.projectId), (all) => all[0]?.change?.number === 1)
       assert.isUndefined(card?.held)
@@ -1156,6 +1156,43 @@ describe('a Ship', () => {
       )
       assert.deepStrictEqual([github.changes[1]?.source, github.changes[1]?.draft], [`${BRANCH}-2`, true])
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', `${BRANCH}-2`), 'Retry twice')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('stopped as such a round ends, opens nothing by itself, while the person’s own press still does', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const runs = yield* Runs
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      squashMerge(bare, BRANCH)
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'settled')
+      const lead = yield* leadOf(task)
+      assert.isTrue(yield* runs.madeRound(task.taskId, lead.sessionId))
+      yield* sql`UPDATE runs SET parameters = json_remove(parameters, '$.publishes') WHERE task_id = ${task.taskId} AND plan_id IS NULL`
+      writeFileSync(join(task.path, 'retry.md'), 'Twice.\n')
+      git(task.path, 'add', 'retry.md')
+      git(task.path, 'commit', '-q', '-m', 'Retry twice')
+      // The stop comes once the step is over and before the run is, as git or the host is asked in between.
+      yield* sql`CREATE TRIGGER stopped_as_it_ends AFTER UPDATE OF state ON node_attempts WHEN new.state = 'succeeded' BEGIN
+        UPDATE runs SET state = 'suspended' WHERE plan_id IS NULL AND state = 'running'; END`
+      yield* callTool(lead, 'finish_step', {
+        summary: 'Retries twice now.',
+        built: 'Checkout retries twice.',
+        descriptions: [{ text: 'Retries twice.' }],
+      })
+      const [round] = yield* sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL`
+      assert.strictEqual(round?.state, 'suspended')
+      assert.lengthOf(github.changes, 1)
+      // Theirs to open all the same: had the round opened one, this would be refused.
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      yield* runs.publish(task.taskId, 'person')
+      assert.deepStrictEqual(
+        github.changes.map((change) => change.source),
+        [BRANCH, `${BRANCH}-2`],
+      )
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

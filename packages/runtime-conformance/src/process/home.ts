@@ -49,7 +49,8 @@ export type ByHand =
   | { readonly write: string; readonly text: string }
   | { readonly erase: string }
   | { readonly move: string; readonly to: string }
-  | { readonly git: ReadonlyArray<string>; readonly at: string }
+  /** `dated` is when what it commits was written and committed, else as the scenario starts. */
+  | { readonly git: ReadonlyArray<string>; readonly at: string; readonly dated?: string }
 
 /** A folder made for a scenario, a repository or not. */
 export interface Folder {
@@ -220,7 +221,10 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
       if ('write' in done) written(dirname(done.write), { [basename(done.write)]: done.text })
       else if ('erase' in done) rmSync(done.erase, { recursive: true })
       else if ('move' in done) renameSync(done.move, done.to)
-      else execFileSync('git', done.git, { cwd: done.at, env, stdio: 'ignore' })
+      else {
+        const dates = done.dated === undefined ? {} : { GIT_AUTHOR_DATE: done.dated, GIT_COMMITTER_DATE: done.dated }
+        execFileSync('git', done.git, { cwd: done.at, env: { ...env, ...dates }, stdio: 'ignore' })
+      }
     },
     commitAt: (folder) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder, env, encoding: 'utf8' }).trim(),
     remove: () => {

@@ -17,6 +17,7 @@ use althar_rt_store::redact::redact_in_prose;
 
 use super::looks::Look;
 use super::{Connections, Shared};
+use crate::code_hosts::credit::set_anew;
 
 /// Watches the calls of a connection's adapters.
 #[derive(Clone)]
@@ -142,8 +143,9 @@ impl CodeHost for Guarded<dyn CodeHost> {
         self.inner.allowance()
     }
 
-    // Every title and description Althar sets goes to a host through these two, whatever it is made of, a finding's words, a
-    // commit's or a person's: none goes with what looks like a credential.
+    // What Althar and its agents say on a pull request goes to its host through these, whatever it is made of, a finding's
+    // words, a commit's or a task's title: none of it with what looks like a credential. What a person wrote goes as they wrote
+    // it: a description around what an edit sets, and a review they had before them (`typed`).
 
     fn open_change<'a>(
         &'a self,
@@ -169,11 +171,65 @@ impl CodeHost for Guarded<dyn CodeHost> {
     ) -> Asked<'a, ChangeRequest> {
         let sent = ChangeEdit {
             title: edit.title.as_deref().map(redact_in_prose),
-            body: edit.body.as_deref().map(redact_in_prose),
+            body: (edit.body.as_deref()).map(|body| set_anew(&change.body, body)),
             ..edit.clone()
         };
         Box::pin(async move {
             let ask = || self.inner.edit_change(repository, change, &sent);
+            self.watch.over(ask(), || Some(ask())).await
+        })
+    }
+
+    fn reply<'a>(
+        &'a self,
+        repository: &'a Repository,
+        number: Num,
+        reply: &'a Reply,
+    ) -> Asked<'a, Comment> {
+        let sent = Reply {
+            body: redact_in_prose(&reply.body),
+            ..reply.clone()
+        };
+        Box::pin(async move {
+            let ask = || self.inner.reply(repository, number, &sent);
+            self.watch.over(ask(), || Some(ask())).await
+        })
+    }
+
+    fn edit_comment<'a>(
+        &'a self,
+        repository: &'a Repository,
+        number: Num,
+        comment_id: &'a str,
+        body: &'a str,
+    ) -> Option<Asked<'a, Comment>> {
+        // Whether the host has it is said before anything is asked.
+        drop((self.inner).edit_comment(repository, number, comment_id, body)?);
+        let sent = redact_in_prose(body);
+        Some(Box::pin(async move {
+            let ask = || (self.inner).edit_comment(repository, number, comment_id, &sent);
+            match ask() {
+                Some(first) => self.watch.over(first, ask).await,
+                None => Err(no_pictures(self.inner.product())),
+            }
+        }))
+    }
+
+    fn post_review<'a>(
+        &'a self,
+        repository: &'a Repository,
+        number: Num,
+        review: &'a NewReview,
+    ) -> Asked<'a, PostedReview> {
+        let mut sent = review.clone();
+        if !std::mem::take(&mut sent.typed) {
+            sent.body = redact_in_prose(&review.body);
+            for comment in &mut sent.comments {
+                comment.body = redact_in_prose(&comment.body);
+            }
+        }
+        Box::pin(async move {
+            let ask = || self.inner.post_review(repository, number, &sent);
             self.watch.over(ask(), || Some(ask())).await
         })
     }
@@ -201,13 +257,11 @@ impl CodeHost for Guarded<dyn CodeHost> {
         check_log(repository: &'a Repository, check: &'a Check, whole: bool) -> Option<String>;
         rerun(repository: &'a Repository, check: &'a Check) -> bool;
         activity(repository: &'a Repository, number: Num, cursor: Option<&'a str>) -> Activity;
-        reply(repository: &'a Repository, number: Num, reply: &'a Reply) -> Comment;
         push_target(repository: &'a Repository) -> PushTarget;
         repositories() -> Vec<ListedRepository>;
         owners() -> Vec<RepositoryOwner>;
         create_repository(repository: &'a NewHostRepository) -> Repository;
         change_to_review(repository: &'a Repository, number: Num) -> ChangeToReview;
-        post_review(repository: &'a Repository, number: Num, review: &'a NewReview) -> PostedReview;
     }
 
     watched! { maybe
@@ -224,7 +278,6 @@ impl CodeHost for Guarded<dyn CodeHost> {
         check_report(repository: &'a Repository, check: &'a Check) -> Option<String>;
         reach() -> RepositoryReach;
         upload_picture(repository: &'a Repository, picture: &'a PictureUpload) -> String;
-        edit_comment(repository: &'a Repository, number: Num, comment_id: &'a str, body: &'a str) -> Comment;
     }
 }
 

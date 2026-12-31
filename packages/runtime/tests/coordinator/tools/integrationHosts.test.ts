@@ -268,6 +268,24 @@ describe('posting a review', () => {
     }).pipe(Effect.provide(h.layer))
   })
 
+  it.live('posts what the agent wrote without its credit lines or what looks like a credential', () => {
+    const h = on('github')
+    const signed = 'Authorization: Basic made-up-for-a-test\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+    return Effect.gen(function* () {
+      const { access, turn } = yield* h.session
+      yield* callTool(access, 'post_review', {
+        pull_request: h.pull.url,
+        ...asked(h.pull.headSha ?? ''),
+        body: `Reviewed: ${signed}`,
+        comments: [{ path: 'a.ts', line: 1, body: `Here: ${signed}` }],
+        message: yield* turn('Review it'),
+      })
+      const posted = h.host.reviewsPosted[0]?.review
+      assert.match(posted?.body ?? '', /^Reviewed: Authorization: Basic \[REDACTED\]\n\n<sub>From Althar/)
+      assert.deepStrictEqual(posted?.comments, [{ path: 'a.ts', line: 1, body: 'Here: Authorization: Basic [REDACTED]' }])
+    }).pipe(Effect.provide(h.layer))
+  })
+
   it.live('refuses on a host whose adapter posts none', () => {
     const h = on('github', undefined, { reviews: false })
     return Effect.gen(function* () {

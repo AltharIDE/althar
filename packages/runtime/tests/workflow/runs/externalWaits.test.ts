@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import type { Check } from '@althar/connectors'
 
-import { checksReady, externalWaitOf, waitOutcome } from '../../../src/workflow/runs/externalWaits'
+import { checksReady, externalWaitOf, undecided, waitOutcome } from '../../../src/workflow/runs/externalWaits'
 
 const check = (state: Check['state']): Check => ({ id: 'test', name: 'test', state, url: null, summary: null })
 
@@ -21,6 +21,15 @@ describe('external wait conditions', () => {
     assert.strictEqual(waitOutcome('all', [{ met: true }, { met: true }]), 'ready')
     assert.strictEqual(waitOutcome('any', [{ met: false }, { met: false }]), 'waiting')
     assert.strictEqual(waitOutcome('all', [{ met: true }, { met: false, blocked: 'Closed without merging' }]), 'blocked')
+  })
+
+  it('can’t tell what it waits for where one unread could still end it', () => {
+    const [met, unmet, unread] = [{ met: true }, { met: false }, { met: false, error: 'Unreachable' }]
+    assert.isTrue(undecided('any', [unmet, unread]))
+    assert.isTrue(undecided('all', [met, unread]))
+    // Seen not to be, one of all of them says enough.
+    assert.isFalse(undecided('all', [unmet, unread]))
+    assert.isFalse(undecided('any', [unmet, unmet]))
   })
 
   it('validates persisted waits rather than trusting arbitrary output', () => {

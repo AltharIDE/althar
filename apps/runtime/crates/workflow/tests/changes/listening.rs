@@ -3,6 +3,7 @@
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, Verdict};
 use althar_connectors::testing::{By, FakeCheck, FakeComment, FakeFailure};
+use althar_kit::clock::{Clock, iso_of_millis};
 
 use crate::stage::{LINK, Stage, TASK, check};
 
@@ -271,6 +272,43 @@ async fn a_lead_told_as_althar_stopped_is_told_no_second_time_by_the_look_that_t
     assert_eq!(told.len(), 1, "{told:#?}");
     let sent = "SELECT count(*) FROM observations WHERE kind = 'checks_sent'";
     assert_eq!(stage.one::<i64>(sent), 1);
+}
+
+/// The person stops the lead at `at`, an SQL value, as its Stop keeps it.
+fn taken(at: &str) -> String {
+    format!(
+        "INSERT INTO observations (id, project_id, subject_type, subject_id, kind, payload, source, observed_at)
+           SELECT 'obs_' || lower(hex(randomblob(16))), project_id, 'external_link', id, 'taken',
+             json_object('id', 'taken:' || {at}, 'how', 'stopped'), 'althar', {at} FROM external_links;"
+    )
+}
+
+#[tokio::test]
+async fn a_lead_stopped_as_a_look_is_about_to_tell_it_that_checks_failed_is_not_told() {
+    let stage = Stage::new().await;
+    failing(&stage).await;
+    let stops = taken("NEW.observed_at");
+    stage.run(&format!(
+        "CREATE TRIGGER stops AFTER INSERT ON observations WHEN NEW.kind = 'checks_told' BEGIN {stops} END;"
+    ));
+    stage.looks(3).await;
+    let stopped = "SELECT count(*) FROM observations WHERE kind = 'taken'";
+    assert_eq!(stage.one::<i64>(stopped), 1);
+    assert!(stage.told().is_empty());
+}
+
+#[tokio::test]
+async fn a_stop_before_the_first_look_at_what_it_opened_with_leaves_its_failure_to_the_person() {
+    let stage = Stage::new().await;
+    let second = std::time::Duration::from_secs(1);
+    stage.home.clock.advance(second).await;
+    let now = iso_of_millis(stage.home.clock.now_millis());
+    stage.run(&taken(&format!("'{now}'")));
+    stage.home.clock.advance(second).await;
+    stage.host.set_checks(1, &[check(CheckState::Failed)]);
+    stage.looks(3).await;
+    assert!(stage.host.reruns().is_empty());
+    assert!(stage.told().is_empty());
 }
 
 /// As it stood had Althar stopped as its host was asked to run the check again, `left` as its receipt was.

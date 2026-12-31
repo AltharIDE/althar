@@ -10,7 +10,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { Agents } from '../../store/instance/config'
 import { envelope } from '../../store/records/envelope'
-import { type GitFailed, NotFound, ShipRefused, TaskRefused } from '../../kit/errors/errors'
+import { type GitFailed, NoChangeToOpen, NotFound, ShipRefused, TaskRefused } from '../../kit/errors/errors'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
 import { moveAttempt } from '../../store/records/nodeAttempts'
@@ -57,6 +57,7 @@ interface RunPlanChangesDependencies {
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly publish: (
     taskId: string,
+    asks: 'person' | 'itself',
   ) => Effect.Effect<undefined, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
@@ -99,15 +100,17 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       const sql = yield* SqlClient.SqlClient
       const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))
       // Its review in place of any it had, its ending, and nothing more of staying here; `publishes`, for a round under way.
+      // All else it holds stays, whether or not a plan's schema names it: the worker it runs on, above all.
       const reshaped = (parameters: string, publishes: boolean) =>
-        Effect.map(decode(parameters), ({ here: _here, publishes: _publishes, ...before }) =>
-          JSON.stringify({
+        Effect.map(decode(parameters), ({ steps }) => {
+          const { here: _here, publishes: _publishes, ...before } = JSON.parse(parameters) as Record<string, unknown>
+          return JSON.stringify({
             ...before,
-            steps: [...before.steps.filter((step) => step.key !== 'review'), ...(review === null ? [] : [review])],
+            steps: [...steps.filter((step) => step.key !== 'review'), ...(review === null ? [] : [review])],
             end,
             ...(publishes ? { publishes: true } : {}),
-          }),
-        )
+          })
+        })
       const [plan] = yield* sql<{ id: string; projectId: ProjectId; parameters: string }>`
             SELECT id, project_id, parameters FROM task_plans WHERE task_id = ${taskId} AND state IN ('proposed', 'accepted')
             ORDER BY proposed_at DESC LIMIT 1`
@@ -775,9 +778,14 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
     })
 
   /** Older Open-pull-request callers cannot bypass a newly configured review on a Change. */
-  const publishAsked = (taskId: string) =>
+  const publishAsked = (taskId: string, asks: 'person' | 'itself') =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      // Work cut short goes nowhere by itself, to a review neither (`publish`).
+      const [last] = yield* sql<{ state: string }>`
+          SELECT state FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      if (asks === 'itself' && last !== undefined && last.state !== 'succeeded')
+        return yield* new NoChangeToOpen({ taskId, why: 'working' })
       const [plan] = yield* sql<{ parameters: string }>`
           SELECT parameters FROM task_plans WHERE task_id = ${taskId} AND state IN ('proposed', 'accepted')
           ORDER BY proposed_at DESC, rowid DESC LIMIT 1`
@@ -791,7 +799,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
             return yield* shipPressed(taskId, instance.personId, { openDraft: true, route: { review: true, far: 'push' } })
         }
       }
-      return yield* publish(taskId)
+      return yield* publish(taskId, asks)
     })
 
   /**

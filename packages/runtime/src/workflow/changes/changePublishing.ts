@@ -76,6 +76,7 @@ import {
   LEFT_OUT,
   inBranchOrItsRemote,
   isUnder,
+  madeByAlthar,
   namedRemotes,
   onHead,
   patchIdsOf,
@@ -240,6 +241,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     sessions,
     signInLostAt,
   } = dependencies
+
+  /** Has a pull request it opened asked about at once; a run's own, once the run says it opened. */
+  const asksAbout = (input: PublishInput) => (input.upTo === undefined ? dependencies.wakeNow(input.taskId) : input.upTo.opened())
 
   /** A crash can leave the live worktree on a branch made before its database transaction committed. */
   const recoverShipBranches = (input: PublishInput) =>
@@ -994,7 +998,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (issueLinks.length > 0) yield* follow(input.taskId, 'opened', snapshot)
       yield* touchCard(input.taskId)
       yield* news(input.taskId)
-      dependencies.wakeNow(input.taskId)
+      asksAbout(input)
       // This pull request's own link: the task's first is an earlier one's, merged or closed, where this is a next.
       const row = (yield* linksOf(input.taskId)).find((one) => one.id === linkId)
       return {
@@ -1168,7 +1172,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             WHERE id = ${attached.record}`
       yield* saveSnapshot(link, seen, 'changePublishing.publishAttached', { listening: read.state === 'open' ? 1 : 0 })
       yield* news(input.taskId)
-      dependencies.wakeNow(input.taskId)
+      asksAbout(input)
       const change = { ...seen, linkId: link.id, product: link.product, listening: read.state === 'open' }
       return { kind: 'opened', change, attached: true, left } as const
     })
@@ -1807,7 +1811,11 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     readonly name: string | null
     readonly path: string
     readonly branch: string
+    /** 0 where it has no branch yet: its folder is a copy, detached where its work starts. */
+    readonly branched: number
     readonly baseCommit: string | null
+    /** The branch it works toward. */
+    readonly base: string | null
     readonly toward: string | null
     readonly state: string
     readonly kind: string | null
@@ -1820,7 +1828,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const sql = yield* SqlClient.SqlClient
       return yield* sql<ChangeRow>`
             SELECT w.id, w.project_id, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id,
-              w.binding_id, w.name, w.path, w.branch, w.base_commit, w.toward, w.state, w.kind, w.made_by
+              w.binding_id, w.name, w.path, w.branch, w.branched_at IS NOT NULL AS branched, w.base_commit, w.toward, w.state, w.kind,
+              w.made_by, coalesce(w.toward, (SELECT b.default_base_ref FROM repository_bindings b WHERE b.id = w.binding_id), w.base_ref) AS base
             FROM folders w WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
               AND w.reviewing IS NULL AND w.state IN ('ready', 'away')
             ORDER BY w.created_at, w.rowid`
@@ -1854,11 +1863,18 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
 
   /**
    * Refuses where a change's folder isn't on its branch: what is committed there isn't on the branch that stays, and would go
-   * with the folder.
+   * with the folder. A copy with no branch yet may go only with nothing in it, as no branch would keep that.
    */
-  const onItsOwn = (row: Pick<ChangeRow, 'path' | 'name' | 'branch'>) =>
+  const onItsOwn = (row: Pick<ChangeRow, 'path' | 'name' | 'branch' | 'branched' | 'baseCommit'>) =>
     Effect.gen(function* () {
       const on = yield* currentBranch(row.path)
+      if (row.branched === 0) {
+        const isEmpty = (yield* uncommittedFiles(row.path)).length === 0 && (yield* commitOf(row.path, 'HEAD')) === row.baseCommit
+        if (on === undefined && isEmpty) return
+        return yield* new ToolRefused({
+          message: `${changeWords(row)} has work of its own and no branch for it yet: it takes one as its lead’s turn ends, and then it goes.`,
+        })
+      }
       if (on !== row.branch)
         return yield* new ToolRefused({
           message: `${changeWords(row)}'s folder is on ${on ?? 'no branch'}, not on its branch, ${row.branch}: put it back there first.`,
@@ -1870,6 +1886,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if ((yield* uncommittedFiles(row.path)).length === 0) return false
       yield* git(row.path, 'add', '-A')
       yield* gitWith(yield* committerIn(row.path, row), row.path, 'commit', '-q', '-m', message)
+      yield* madeByAlthar(row.path)
       return true
     })
 
@@ -1923,7 +1940,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   /**
    * Keep them together: one change's commits carried onto another of the task's, before either ships, cherry-picked onto
    * its branch in its folder; then the joined one's folder goes, and its branch stays. Refused where either has a pull
-   * request, where either folder has what it hasn't committed, or where the commits conflict, saying which files.
+   * request, where either folder has what it hasn't committed, where a merge in the one joined was settled by hand, which its
+   * commits alone don't have, or where the commits conflict, saying which files.
    */
   const joinChanges = (taskId: string, asked: string, intoAsked: string | null, actorId: ActorId) =>
     Effect.gen(function* () {
@@ -1952,7 +1970,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             message: `${changeWords(one)} has a pull request already: changes go together only before either ships.`,
           })
       for (const one of [from, into]) {
-        yield* onItsOwn(one)
+        // One that stays, with no branch yet, takes one for what it is given as its lead's turn ends.
+        if (one === from || one.branched !== 0) yield* onItsOwn(one)
         const left = yield* leftIn(one.id, one.path)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${changeWords(one)} first (${filesWord(left)}).` })
@@ -1960,10 +1979,17 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* submodulesDone(from)
       const head = yield* commitOf(from.path, 'HEAD')
       const start = from.baseCommit ?? (yield* git(from.path, 'merge-base', 'HEAD', into.branch))
-      const own = (yield* git(from.path, 'rev-list', '--reverse', '--no-merges', `${start}..${head}`))
-        .split('\n')
-        .filter((line) => line !== '')
       const before = yield* commitOf(into.path, 'HEAD')
+      // Not what the other has, nor the commits of the branch it works toward, merged in since it started: they aren't its own.
+      const toward = [`refs/heads/${from.base}`, `refs/remotes/${from.base}`, `refs/remotes/*/${from.base}`]
+      const theirs = from.base === null ? '' : yield* git(from.path, 'for-each-ref', '--format=^%(objectname)', ...toward)
+      const range = [`${start}..${head}`, `^${before}`, ...theirs.split('\n').filter((line) => line !== '')]
+      const settled = yield* settledByHand(from.path, range)
+      if (settled !== null)
+        return yield* new ToolRefused({
+          message: `A merge in ${changeWords(from)} was settled by hand${settled.length === 0 ? '' : ` in ${filesWord(settled)}`}, which its commits alone don't have: both stay as they were.`,
+        })
+      const own = (yield* git(from.path, 'rev-list', '--reverse', '--no-merges', ...range)).split('\n').filter((line) => line !== '')
       const back = git(into.path, 'reset', '-q', '--keep', before)
       const conflicted = yield* pickOnto(into.path, own, yield* committerIn(into.path, into)).pipe(
         Effect.onError(() => Effect.ignore(back)),
@@ -2073,7 +2099,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       for (const pulled of yield* pulledOf(row.id))
         if (pulled.state === 'open') yield* stopListening(taskId, pulled.url).pipe(Effect.ignore)
       const named = row.name ?? row.branch
-      yield* lineIn(row, `Dropped ${named}: its folder went, ${row.branch} stays.`, {
+      const stays = row.branched !== 0
+      yield* lineIn(row, `Dropped ${named}: its folder went${stays ? `, ${row.branch} stays` : ''}.`, {
         kind: 'dropped',
         name: named,
         branch: row.branch,
@@ -2081,7 +2108,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       })
       yield* leadHears(
         row,
-        `${changeWords(row)} was dropped: its folder went${committed ? ', what it hadn’t committed committed first' : ''}, and its branch, ${row.branch}, stays. Its work isn't the task's any more; start it again with start_change if it is needed.`,
+        `${changeWords(row)} was dropped: its folder went${committed ? ', what it hadn’t committed committed first' : ''}${stays ? `, and its branch, ${row.branch}, stays` : ''}. Its work isn't the task's any more; start it again with start_change if it is needed.`,
       )
       yield* touchCard(taskId)
     })
@@ -2099,6 +2126,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (all.length > 1) return yield* new ToolRefused({ message: 'The task has several changes: name the one to drop.' })
       if (row.kind === 'checkout') return yield* new ToolRefused({ message: 'The task works Local: move it to a worktree first.' })
       if (row.madeBy !== null) return yield* madeElsewhere(row)
+      if (row.branched === 0) return yield* new ToolRefused({ message: 'The task has no worktree here to remove.' })
+      yield* onItsOwn(row)
       const committed = yield* commitLeftIn(row, 'Work in progress, as the task’s worktree was removed')
       const base = row.baseCommit ?? (yield* commitOf(row.path, 'HEAD'))
       yield* git(row.path, 'switch', '--quiet', '--detach', base)
@@ -2345,6 +2374,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             '-m',
             `Work in progress, as the task moved to work toward ${base}`,
           )
+          yield* madeByAlthar(row.path)
         }
         const { baseRef, baseCommit } = yield* startCommitOf(row.repository, base, remote, !request.fetched)
         const head = yield* commitOf(row.path, 'HEAD')

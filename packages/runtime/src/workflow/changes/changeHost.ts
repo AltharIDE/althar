@@ -46,9 +46,10 @@ import { destinationOf, strays } from './destinations'
 import { onItsBranch } from './itsBranch'
 import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
+import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
-import { type Memory, forHost } from '../../connections/codeHosts/credit'
+import { type Memory, forHost, forHostAnew } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import {
   CantMerge,
@@ -104,6 +105,7 @@ import {
   sameDescription,
   signed,
   titleWords,
+  framedOf,
   withDescribed,
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
@@ -186,6 +188,7 @@ export interface ChangeHostDependencies {
   ) => Effect.Effect<void>
   readonly forgetUnsent: (
     taskId: string,
+    about: string,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly heard: (
     link: LinkRow,
@@ -202,6 +205,8 @@ export interface ChangeHostDependencies {
     above: { readonly id: string; readonly path: string },
     depth?: number,
   ) => Effect.Effect<string | null, unknown, Store>
+  readonly bases: Bases
+  readonly listen: (asked: LinkRow, how: HowLooked) => Effect.Effect<boolean, unknown, Store>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly releaseHolds: (taskId: string, why: 'left', only: ReadonlyArray<string>) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
@@ -217,7 +222,7 @@ export interface ChangeHostDependencies {
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly memory: Memory
   readonly news: (taskId: string) => Effect.Effect<undefined>
-  readonly poll: (asked: LinkRow, how?: { readonly force: boolean; readonly fresh: boolean }) => Effect.Effect<boolean, unknown, Store>
+  readonly poll: (asked: LinkRow, how?: HowLooked) => Effect.Effect<boolean, unknown, Store>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
   readonly pushLeft: (taskId: string, late?: boolean) => Effect.Effect<void, unknown, Store>
   readonly remotesOf: (repository: { readonly remotes: string }) => readonly string[] | never[]
@@ -1084,13 +1089,14 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    */
   const landing = (taskId: string, linkId: string) =>
     Effect.gen(function* () {
+      const began = yield* dependencies.bases.begins
       for (let turn = 0; turn < LANDING_TURNS; turn++) {
         yield* Effect.sleep(LANDING_EVERY)
         const [now] = (yield* linksOf(taskId)).filter((candidate) => candidate.id === linkId)
         if (now === undefined || (yield* decodeSnapshot(now.snapshot)).state !== 'open') return
-        yield* locked(taskId)(dependencies.poll(now)).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)),
-        )
+        yield* dependencies
+          .listen(now, { force: false, fresh: false, began })
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)))
       }
     }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)))
 
@@ -1167,7 +1173,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             // Its folder may be another change's by now, or on a branch the person switched it to: it is merged into its own alone.
             const on = yield* gitOutcome(one.path, 'symbolic-ref', '--quiet', 'HEAD')
             if (one.state !== 'ready' || on.stdout !== `refs/heads/${one.branch}`) return 'none' as const
-            yield* git(one.path, 'fetch', '--quiet', 'origin', into).pipe(Effect.ignore)
+            yield* git(one.path, 'fetch', '--quiet', '--recurse-submodules=no', 'origin', into).pipe(Effect.ignore)
             const tip = (yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${into}`)).stdout
             if (tip === '') return 'none' as const
             // A merge its lead is in the middle of is its own: aborting over it would lose what they resolved.
@@ -1333,7 +1339,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         )
       }
       if (merged) yield* mergeFollows(link, after)
-      if (settled) yield* dependencies.forgetUnsent(link.taskId)
+      if (settled) yield* dependencies.forgetUnsent(link.taskId, link.id)
       return after
     })
 
@@ -1412,7 +1418,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const conflictHere = (repository: HereRow, files: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const target = yield* commitOf(repository.root, `refs/heads/${repository.base}`)
-      const from = yield* commitOf(repository.worktree, 'HEAD')
+      const from = yield* commitOf(repository.worktree, `refs/heads/${repository.branch}`)
       return {
         repository: repository.slug,
         name: repository.name,
@@ -2058,7 +2064,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         request: { number: snapshot.number, threadId: input.threadId },
         retryable: false,
         // Posted as the person's account, so it says who wrote it.
-        perform: host.reply(repository, snapshot.number, { body: signed(input.body, input.by), threadId: input.threadId }),
+        perform: host.reply(repository, snapshot.number, {
+          body: signed(forHost(input.body, agentNames), input.by),
+          threadId: input.threadId,
+        }),
         encode: (answer) => answer,
         decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(Comment)(kept)),
       })
@@ -2208,7 +2217,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (asked.body !== undefined) {
         const where = yield* worktreeOf(taskId, snapshot.url)
         const template = where === undefined ? null : ((yield* conventionsAt(where.path, 'HEAD')).template?.text ?? null)
-        const described = describedAs(forHost(asked.body, agentNames), template)
+        const described = describedAs(forHostAnew(framedOf(now.body).described, asked.body, agentNames), template)
         if (described === '') return yield* new ToolRefused({ message: 'Say what the description should say.' })
         body = withDescribed(now.body, described)
       }

@@ -122,11 +122,17 @@ export const staggerOf = (id: string): number => {
   return (hash % (Duration.toSeconds(MOST_STAGGER) + 1)) * 1000
 }
 
+/**
+ * When a slot's run comes: its time, and the stagger after it. Whatever says or asks when one runs reckons it so, so a page
+ * never promises one the clock lets go.
+ */
+export const comesAt = (slot: Slot, zone: string, stagger = 0): number => instantOf(slot, zone) + stagger
+
 /** The last slot whose time, and the stagger after it, has come by now. */
 export const lastCome = (schedule: TimedSchedule, now: number, zone: string, stagger = 0): Slot => {
   let slot = slotAtOrBefore(schedule, localOf(now - stagger, zone))
   // A slot a daylight-saving change moved later may not have come yet.
-  while (instantOf(slot, zone) + stagger > now) slot = slotAtOrBefore(schedule, moved(slot, 0, -1))
+  while (comesAt(slot, zone, stagger) > now) slot = slotAtOrBefore(schedule, moved(slot, 0, -1))
   return slot
 }
 
@@ -134,7 +140,7 @@ export const lastCome = (schedule: TimedSchedule, now: number, zone: string, sta
 export const nextToCome = (schedule: TimedSchedule, now: number, zone: string, stagger = 0): Slot => {
   let slot = slotAfter(schedule, localOf(now - stagger, zone))
   // A local time the zone repeats came the first time already.
-  while (instantOf(slot, zone) + stagger <= now) slot = slotAfter(schedule, slot)
+  while (comesAt(slot, zone, stagger) <= now) slot = slotAfter(schedule, slot)
   return slot
 }
 

@@ -2,6 +2,7 @@
 //! coordinator's conversation"): its session ends, what was said and what waits goes, and the next session starts without it.
 
 use althar_record::Envelope;
+use althar_rt_store::live::TurnStopper;
 use futures_util::poll;
 use serde_json::json;
 
@@ -49,7 +50,11 @@ async fn its_session_ends_and_nothing_said_or_waiting_reaches_the_next() {
     assert_eq!(runtime.rows(ITEMS), "[]");
     told(&runtime, "The word is Zebra", "Kept.", 1).await;
     // Said with no agent there, it waits.
-    runtime.sessions().stop(COORDINATOR).await.unwrap();
+    runtime
+        .sessions()
+        .stop(COORDINATOR, TurnStopper::Person)
+        .await
+        .unwrap();
     let waits = runtime.sessions().send(hello("Stale words")).await;
     waits.unwrap();
     let command = "cmd_00000000000000000000000000000f02";

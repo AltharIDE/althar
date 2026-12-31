@@ -8,9 +8,14 @@ import { holds } from './holds'
 import { asked } from './asked'
 import { attaching } from './attaching'
 import { commands } from './commands'
+import { conflicts } from './conflicts'
 import { connections } from './connections'
 import { coordinatorsLeads } from './coordinatorsLeads'
 import { coordinatorsMoves } from './coordinatorsMoves'
+import { automationEvents } from './automationEvents'
+import { automationRuns } from './automationRuns'
+import { automations } from './automations'
+import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { keeps } from './keeps'
@@ -18,6 +23,7 @@ import { leads } from './leads'
 import { made } from './made'
 import { marks } from './marks'
 import { openings } from './openings'
+import { outside } from './outside'
 import { mergeLine } from './mergeLine'
 import { models } from './models'
 import { plans } from './plans'
@@ -26,6 +32,8 @@ import { projects } from './projects'
 import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
 import { reads } from './reads'
+import { resuming } from './resuming'
+import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
 import { setups } from './setups'
@@ -33,6 +41,7 @@ import { settings } from './settings'
 import { shipping } from './shipping'
 import { stacks } from './stacks'
 import { steps } from './steps'
+import { stopping } from './stopping'
 import { tasks } from './tasks'
 import { terminals } from './terminals'
 import { tools } from './tools'
@@ -50,6 +59,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...projects,
   ...pullRequests,
   ...pushes,
+  ...conflicts,
   ...attaching,
   ...shipping,
   ...stacks,
@@ -70,6 +80,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...holds,
   ...finishing,
   ...handing,
+  ...outside,
+  ...stopping,
+  ...resuming,
+  ...rounds,
   ...turns,
   ...leads,
   ...runs,
@@ -80,4 +94,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...coordinatorsTools,
   ...coordinatorsLeads,
   ...coordinatorsMoves,
+  ...coordinatorsSettings,
+  ...automations,
+  ...automationEvents,
+  ...automationRuns,
 ]

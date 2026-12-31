@@ -41,7 +41,7 @@ pub async fn stopping_at_work(runtime: Runtime, meanwhile: impl AsyncFnOnce(&Run
     let running = runtime.sessions().on(THREAD).unwrap();
     let pid = running.process.as_ref().unwrap().pid;
     signal(pid, "-STOP");
-    let mut stop = Box::pin(runtime.sessions().stop(THREAD));
+    let mut stop = Box::pin(runtime.sessions().stop(THREAD, TurnStopper::Person));
     assert!(poll!(&mut stop).is_pending());
     meanwhile(&runtime).await;
     assert!(runtime.sessions().on(THREAD).is_some(), "it still stops");
@@ -82,7 +82,7 @@ async fn a_stop_after_what_is_said_as_an_agent_stops_starts_none() {
             .send(message(THREAD, "Go on"))
             .await
             .unwrap();
-        let mut again = Box::pin(runtime.sessions().stop(THREAD));
+        let mut again = Box::pin(runtime.sessions().stop(THREAD, TurnStopper::Person));
         let _ = poll!(&mut again);
     })
     .await;
@@ -106,7 +106,7 @@ async fn a_stop_asked_twice_is_done_for_both_whichever_comes_first() {
     let runtime = stopping_as(async move |runtime| {
         for _ in 0..4 {
             let sessions = runtime.sessions().clone();
-            let mut stop = async move { sessions.stop(THREAD).await }.boxed();
+            let mut stop = async move { sessions.stop(THREAD, TurnStopper::Person).await }.boxed();
             assert!(poll!(&mut stop).is_pending());
             kept.lock().unwrap().push(stop);
         }
@@ -164,7 +164,11 @@ async fn a_stop_as_another_starts_on_what_was_said_holds_for_the_next_launch() {
     .await;
     // It has no session yet.
     runtime.as_time_goes(place.asked.wait()).await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     place.holds.store(false, Ordering::SeqCst);
     place.go.open();
     runtime.settled().await;
@@ -223,7 +227,11 @@ async fn an_answer_told_as_an_agent_stops_starts_another_on_it() {
     let turns = runtime.turns(3).await;
     assert_eq!(turns, ["completed", "interrupted", "completed"]);
     // And where Althar crashed before one had started.
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     runtime.sends(answer("They said no.")).await;
     runtime.settled().await;
     let runtime = runtime.crash().await;
@@ -294,7 +302,11 @@ async fn what_waits_as_an_agent_goes_in_its_turn_waits_for_the_persons_way_on() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_was_said_after_a_stop_is_carried_on_though_althar_crashed_before_its_agent_started() {
     let runtime = led(&Arc::default()).await;
-    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime
+        .sessions()
+        .stop(THREAD, TurnStopper::Person)
+        .await
+        .unwrap();
     // Kept, and the runtime goes before the start it was said for has written anything.
     runtime.sends(message(THREAD, "Go on")).await;
     runtime.settled().await;
@@ -316,7 +328,7 @@ async fn what_was_said_before_a_stop_is_not_carried_on() {
     let (runtime, around) = beginning("Fix it").await;
     runtime.sends(message(THREAD, "And this")).await;
     let running = runtime.sessions().on(THREAD).unwrap();
-    let mut stop = Box::pin(runtime.sessions().stop(THREAD));
+    let mut stop = Box::pin(runtime.sessions().stop(THREAD, TurnStopper::Person));
     assert!(poll!(&mut stop).is_pending());
     until("its agent stops", || running.now().stopping).await;
     around.go.open();
@@ -544,7 +556,7 @@ async fn a_turn_they_interrupted_that_its_agent_never_answered_is_stopped_by_the
         }
     };
     tokio::select! {
-        stopped = sessions.stop(THREAD) => stopped.unwrap(),
+        stopped = sessions.stop(THREAD, TurnStopper::Person) => stopped.unwrap(),
         () = hurries => unreachable!("time never ends"),
     }
     let turns = "SELECT state, error_class FROM turn_deliveries ORDER BY rowid";

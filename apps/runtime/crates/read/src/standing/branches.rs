@@ -303,20 +303,28 @@ pub fn pushing(facts: &Facts<'_>, task_id: &str) -> Result<Vec<(String, Pushing)
     if !unless_off(&facts.rules(&project)?, "pushCommits") {
         return Ok(shown);
     }
-    // No lead is at work here, whose commits would go up as its turn ends.
-    let ended: Option<Option<String>> = first(
+    let lead: Option<(String, Option<String>)> = first(
         connection,
-        "SELECT max(d.ended_at) AS ended FROM turn_deliveries d
-            WHERE d.thread_id = (SELECT id FROM threads WHERE task_id = ?1 AND kind = 'task')",
+        "SELECT h.id, (SELECT max(d.ended_at) FROM turn_deliveries d WHERE d.thread_id = h.id)
+            FROM threads h WHERE h.task_id = ?1 AND h.kind = 'task'",
         [task_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let going = facts.is_within(ended.flatten().as_deref(), BETWEEN_AGENTS);
+    let at_work = lead.as_ref().is_some_and(|(thread_id, _)| {
+        let mut sessions = facts.minding.now().sessions().into_iter();
+        sessions.any(|on| on.in_turn && on.thread_id == *thread_id)
+    });
+    let ended = lead.and_then(|(_, ended)| ended);
+    let going = at_work || facts.is_within(ended.as_deref(), BETWEEN_AGENTS);
     for link in &links {
         if shown.iter().any(|(url, _)| url == link.url()) {
             continue;
         }
-        let held: Option<Option<String>> = first(
+        // As its lead works, what it commits goes up with its turn's end, whatever held the last.
+        let held: Option<Option<String>> = if at_work {
+            None
+        } else {
+            first(
             connection,
             "SELECT json_extract(h.payload, '$.why') AS why FROM observations h
                   WHERE h.subject_type = 'external_link' AND h.subject_id = ?1 AND h.kind = 'push_held'
@@ -325,7 +333,8 @@ pub fn pushing(facts: &Facts<'_>, task_id: &str) -> Result<Vec<(String, Pushing)
                   ORDER BY h.observed_at DESC, h.rowid DESC LIMIT 1",
             [&link.id],
             |row| row.get(0),
-        )?;
+        )?
+        };
         if held.is_some() || going {
             let held = held.flatten();
             shown.push((link.url().to_owned(), Pushing { held, ship: false }));

@@ -26,6 +26,7 @@ import {
   refusalOf,
 } from './changeRecords'
 import { toldOf } from './listening'
+import { stepOwes } from './stepPublishing'
 import { LOGS_TO_LEAD, logForLead, logPage, readLog } from '../../connections/codeHosts/checkLogs'
 import type { Agents } from '../../store/instance/config'
 import type { Connections } from '../../connections/connections'
@@ -757,6 +758,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   access.projectId,
                   { ...replied, pull_request: replied.pull_request },
                   by,
+                  agents.list.map((entry) => entry.definition.name),
                   personsWordOf(errands, access),
                 )
               if (seen.length > 1 && (named === undefined || matching.length > 1))
@@ -903,7 +905,13 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                 // unless something holds them for the person: then they are asked, with why.
                 // What holds them is the last word: the fix for failing checks below doesn't go up past it.
                 const pushes = yield* pushesFor(taskId)
-                let held = pushes ? yield* heldOf(taskId, link, snapshot, path, branch, ahead) : null
+                // Nor while its run has yet to publish: what was committed past its step goes up on the person's word alone.
+                const owes = yield* stepOwes(taskId)
+                let held = owes
+                  ? "The task's own publishing isn't done yet"
+                  : pushes
+                    ? yield* heldOf(taskId, link, snapshot, path, branch, ahead)
+                    : null
                 if (pushes && held === null) {
                   const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'althar'))
                   if (pushed._tag === 'Success')
@@ -914,12 +922,13 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   yield* Effect.logWarning('Could not push the lead’s commits by itself: the person is asked instead', pushed.cause)
                   held = pushFailed(pushed.cause)
                 }
-                if (held !== null) yield* holdPush(link, ahead.head, held)
+                if (pushes && held !== null) yield* holdPush(link, ahead.head, held)
                 // Where every push is the person's, checks that failed are still the lead's to see through, whether or not the person
                 // has looked: its fix goes up at once (ADR-040, ADR-070), unless the person said something on the task since those
                 // checks came, when what it committed may be for that, or the branch had commits not pushed yet when the lead was told,
                 // which the fix would take up with it. Anything else waits for the person, as ever.
-                const fixing = pushes || snapshot.maintainerEdit === true || snapshot.guarded === true ? null : yield* fixingOn(link)
+                const fixing =
+                  owes || pushes || snapshot.maintainerEdit === true || snapshot.guarded === true ? null : yield* fixingOn(link)
                 const earlier =
                   fixing !== null && fixing.open && fixing.failing && !fixing.spoken
                     ? yield* pendingAtFailure(link, snapshot.headSha, path, ahead.from)

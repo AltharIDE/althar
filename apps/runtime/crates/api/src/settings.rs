@@ -9,17 +9,17 @@ use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::folders::wait_kept;
 use althar_rt_workflow::places;
 use althar_wire::generated::{
-    AgentsAtOnce, AgentsAtOnceMachine, AppSettings, GetSettingChangesPayload, SetCoAuthorPayload,
-    SetInstructionsPayload, SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload,
-    SetPostTeamReviewsPayload, SetReviewSealPayload, SetReviewSealStylePayload,
-    SetRunOutsidePayload, SetSendMidTurnPayload, SetShipRoutePayload, SetToolInProjectPayload,
-    SettingChanged,
+    AgentsAtOnce, AgentsAtOnceMachine, AnswerSettingChangePayload, AppSettings,
+    GetSettingChangesPayload, SetCoAuthorPayload, SetInstructionsPayload,
+    SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload, SetPostTeamReviewsPayload,
+    SetReviewSealPayload, SetReviewSealStylePayload, SetRunOutsidePayload, SetSendMidTurnPayload,
+    SetShipRoutePayload, SetToolInProjectPayload, SettingChanged, UndoSettingChangePayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
 
 use crate::commanded::{Commanded, act};
-use crate::errors::read_failed;
+use crate::errors::{act_failed, read_failed};
 use crate::{Asked, lane};
 
 /// A switch's command: what it takes, and how it is written.
@@ -126,17 +126,30 @@ pub async fn get_settings((services, caller, _): Asked<NoPayload>) -> Answered<A
     read.await.map_err(read_failed("GetSettings"))
 }
 
-/// `GetSettingChanges`: what agents changed that still stands so. No agent changes a setting here yet, so there is none
-/// unless one did under the TypeScript, whose change is read against the setting it was to: the settings tools' own.
+/// `GetSettingChanges`: what agents changed that still stands so, each by who changed it last.
 pub async fn get_setting_changes(
-    (services, caller, given): Asked<GetSettingChangesPayload>,
+    (services, _, given): Asked<GetSettingChangesPayload>,
 ) -> Answered<Vec<SettingChanged>> {
-    let read = services.queries.read(lane(&caller), move |connection, _| {
-        let sql = "SELECT 1 FROM setting_changes WHERE state = 'done' AND project_id IS ?1 LIMIT 1";
-        match first(connection, sql, [&given.project_id], |_| Ok(()))? {
-            Some(()) => Err(ReadError::Owed("the settings an agent changed")),
-            None => Ok(Vec::new()),
-        }
-    });
-    read.await.map_err(read_failed("GetSettingChanges"))
+    let changed = Box::pin(services.settings.changed(given.project_id)).await;
+    changed.map_err(act_failed("GetSettingChanges"))
+}
+
+/// `AnswerSettingChange`: the person's answer to an agent's card asking to change a setting.
+pub async fn answer_setting_change(asked: Commanded<AnswerSettingChangePayload>) -> Answered<()> {
+    let settings = &asked.services.settings;
+    let answering = settings.answer(asked.cause(), &asked.payload.item_id, asked.payload.yes);
+    Box::pin(answering)
+        .await
+        .map_err(act_failed(asked.caller.rules.tag))
+}
+
+/// `UndoSettingChange`: the person's Undo on an agent's line.
+pub async fn undo_setting_change(asked: Commanded<UndoSettingChangePayload>) -> Answered<()> {
+    let undoing = asked
+        .services
+        .settings
+        .undo(asked.cause(), &asked.payload.item_id);
+    Box::pin(undoing)
+        .await
+        .map_err(act_failed(asked.caller.rules.tag))
 }

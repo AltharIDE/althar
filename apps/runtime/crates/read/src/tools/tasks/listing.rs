@@ -219,7 +219,7 @@ pub async fn list_tasks(
     let read = reading_cards(&queries, move |connection, reading| {
         let tasks = newest(connection, &access.project_id)?;
         let now = reading.clock.now_millis();
-        let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+        let facts = Facts::new(connection, reading, now, &reading.asked, true);
         let lines = tasks.iter().map(|task| {
             let line = listed_words(&facts, &*named, task);
             (task.id.clone(), line)

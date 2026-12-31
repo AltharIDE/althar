@@ -335,7 +335,7 @@ impl ProjectRules {
 }
 
 /// A kind's word, as a revision keeps it.
-pub(crate) fn kind_word(kind: RuleId) -> String {
+pub fn kind_word(kind: RuleId) -> String {
     match serde_json::to_value(kind) {
         Ok(serde_json::Value::String(word)) => word,
         _ => String::new(),

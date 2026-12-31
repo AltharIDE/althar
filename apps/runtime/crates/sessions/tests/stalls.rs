@@ -88,8 +88,8 @@ impl StalledSessions for Sessions {
         done(true)
     }
 
-    fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), String>> {
-        self.of().asked.push("stop".to_owned());
+    fn stop<'a>(&'a self, _: &'a str, by: TurnStopper) -> BoxFuture<'a, Result<(), String>> {
+        self.of().asked.push(format!("stop {}", by.as_str()));
         done(true)
     }
 
@@ -305,7 +305,7 @@ async fn a_quiet_turn_is_told_to_carry_on_then_started_afresh_as_it_was_then_sto
     assert_eq!(case.sessions.asked(), [afresh]);
     case.turn("u3").await;
     case.passes(10).await;
-    assert_eq!(case.sessions.asked(), ["stop"]);
+    assert_eq!(case.sessions.asked(), ["stop stall"]);
     assert_eq!(
         case.notices(),
         [
@@ -367,7 +367,7 @@ async fn a_coordinator_that_cant_be_started_afresh_is_stopped() {
     case.turn("u2").await;
     case.passes(10).await;
     let asked = case.sessions.asked();
-    assert_eq!(asked.last().unwrap(), "stop");
+    assert_eq!(asked.last().unwrap(), "stop stall");
     assert_eq!(
         case.notices()[1],
         "Fake codex went quiet again after a fresh start. Stopped. | Say something to start it again."
@@ -383,7 +383,7 @@ async fn a_step_needs_the_person_with_only_carrying_on_tried_where_its_lead_cant
     case.passes(10).await;
     case.turn("u2").await;
     case.passes(10).await;
-    assert_eq!(case.sessions.asked().last().unwrap(), "stop");
+    assert_eq!(case.sessions.asked().last().unwrap(), "stop stall");
     let given_up = case.runs.given_up.lock().unwrap().clone();
     assert_eq!(
         given_up,
@@ -462,7 +462,7 @@ async fn a_step_past_its_budget_whose_turn_wont_stop_is_stopped() {
     case.asked_of(1).await;
     case.home.clock.advance(GRACE).await;
     case.settled().await;
-    assert_eq!(case.sessions.asked(), ["interrupt: loop", "stop"]);
+    assert_eq!(case.sessions.asked(), ["interrupt: loop", "stop loop"]);
     let given_up = case.runs.given_up.lock().unwrap().clone();
     assert_eq!(
         (given_up[0].why, given_up[0].detail.as_deref()),

@@ -7,7 +7,7 @@ import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
 import type { Seed } from '../process/seeds'
-import type { Changed, Put, Refusing } from './tables'
+import type { Changed, Put, Recorded, Refusing } from './tables'
 
 /*
  * A scenario is data: the profile a runtime starts on, what its agents do, and the steps a client and the harness take,
@@ -16,7 +16,7 @@ import type { Changed, Put, Refusing } from './tables'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last. */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person, `$last.setting`, the line or card of an agent's change to a setting made last, `$last.automation`, its last card of an automation, `$last.plan`, `$last.task` and `$last.thread`, a task's, those made last. */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined
@@ -42,8 +42,10 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly keep?: string
   /** An agent's turn goes on past it, waiting for words in it (`steered`). */
   readonly during?: true
-  /** Asked again until its answer says this, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. Of a stream, it is listened to until it says this, and what it said up to there is compared, or, of one that says events, the event that does; one that isn't to say anything, to its end. */
+  /** Asked again until its answer says this, and still does once what brought it is over, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. Of a stream, it is listened to until it says this, and what it said up to there is compared, or, of one that says events, the event that does; one that isn't to say anything, to its end. */
   readonly until?: string
+  /** Asked, and not waited for: the steps after are taken while it is still to be answered, until one waits for it by this name (`answered`); nothing settles meanwhile. */
+  readonly unanswered?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
 }
@@ -54,6 +56,17 @@ export type Step =
   | (TestAsk & { readonly keep?: string; readonly during?: true })
   /** What the person does on the disk themselves, in order; then a settle. */
   | { readonly byHand: ReadonlyArray<ByHand> }
+  /** The answer of a call asked before and not waited for (`unanswered`); then a settle. */
+  | { readonly answered: string; readonly during?: true }
+  /**
+   * Its agents' sessions held as they start, from here on; then one waited for that has come to start, with nothing settled,
+   * as what starts it is still under way; then let go, those after too.
+   */
+  | { readonly starts: 'held' | 'reached' | 'let' }
+  /** Waited for until the store says so: how far a call that is still to be answered has got. */
+  | { readonly recorded: Recorded }
+  /** Waited for until there is such a path, as a hook of a repository's says that git has come to it. */
+  | { readonly there: string }
   /** The commit a repository's folder is on, for the steps after to name. */
   | { readonly commitAt: string; readonly keep: string }
   /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */

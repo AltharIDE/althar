@@ -176,6 +176,8 @@ fn session(session_id: &str, state: &str) -> End {
         thread_id: "thr_1".to_owned(),
         session_id: session_id.to_owned(),
         state: state.to_owned(),
+        reason: None,
+        stopped_by: None,
     })
 }
 
@@ -612,6 +614,26 @@ fn ends() -> Vec<(&'static str, End)> {
         ("a turn’s end", turn("turn_1")),
         ("a turn’s end, with all it says", End::TurnEnded(whole)),
         ("a session’s end", session("sess_1", "superseded")),
+        (
+            "a session’s end, let go at rest",
+            End::SessionEnded(SessionEnd {
+                thread_id: "thr_1".to_owned(),
+                session_id: "sess_1".to_owned(),
+                state: "completed".to_owned(),
+                reason: text("idle"),
+                stopped_by: None,
+            }),
+        ),
+        (
+            "a session’s end, stopped by Althar as it stalled",
+            End::SessionEnded(SessionEnd {
+                thread_id: "thr_1".to_owned(),
+                session_id: "sess_1".to_owned(),
+                state: "completed".to_owned(),
+                reason: text("stopped"),
+                stopped_by: text("stall"),
+            }),
+        ),
         ("a call taken back", call(None)),
         ("a call set aside, allowed", call(Some(Decision::Allow))),
         ("a call set aside, declined", call(Some(Decision::Reject))),

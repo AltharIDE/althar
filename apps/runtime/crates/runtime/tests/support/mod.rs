@@ -244,6 +244,25 @@ impl Window {
         self.app.post(0, message);
     }
 
+    /// Asks the runtime what a harness does (`ALTHAR_TEST_CONTROL`), and waits until it is done.
+    pub fn control(&mut self, mut ask: Value) {
+        self.asked += 1;
+        let id = self.asked.to_string();
+        ask["type"] = "test".into();
+        ask["requestId"] = id.as_str().into();
+        self.app.post(0, ask);
+        loop {
+            let (on, said) = self.app.next();
+            if on == 0 && said["type"] == "tested" && said["requestId"] == id.as_str() {
+                assert!(said.get("error").is_none(), "{said}");
+                return;
+            }
+            if on == 0 {
+                self.told.push(said);
+            }
+        }
+    }
+
     /// Tells the runtime to stop, and waits until it has.
     pub fn stop(mut self) {
         self.app.post(0, json!({ "type": "shutdown" }));

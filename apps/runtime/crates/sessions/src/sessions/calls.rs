@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::background::Latch;
+use althar_rt_store::live::TurnStopper;
 
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
 use super::running::StopReason;
@@ -30,6 +31,8 @@ impl Off {
 #[derive(Default)]
 struct OnThread {
     stops: u64,
+    /// Who stopped it last, for what that stop called off, which stops itself.
+    stopper: Option<TurnStopper>,
     under_way: Vec<Arc<Off>>,
     /// How many of them hold the thread's lock, past finding nothing running there.
     holding: usize,
@@ -84,11 +87,17 @@ impl Calls {
         self.lock().closed
     }
 
-    /// Counts a stop, and calls off every start under way on the thread.
-    pub fn stop(&self, thread_id: &str) -> Stopped {
+    /// Who stopped the thread last.
+    pub fn stopper(&self, thread_id: &str) -> Option<TurnStopper> {
+        self.lock().threads.get(thread_id).and_then(|on| on.stopper)
+    }
+
+    /// Counts a stop by `by`, and calls off every start under way on the thread.
+    pub fn stop(&self, thread_id: &str, by: Option<TurnStopper>) -> Stopped {
         let mut all = self.lock();
         let on = all.threads.entry(thread_id.to_owned()).or_default();
         on.stops += 1;
+        on.stopper = by;
         for call in &on.under_way {
             call.stopped();
         }
@@ -201,7 +210,10 @@ impl StartCall {
         match (self.is_off(), self.is_quit()) {
             (false, _) => None,
             (true, true) => Some(StopReason::Shutdown),
-            (true, false) => Some(StopReason::Stopped),
+            (true, false) => {
+                let on = all.threads.get(&self.thread_id);
+                Some(StopReason::Stopped(on.and_then(|on| on.stopper)))
+            }
         }
     }
 
@@ -225,7 +237,7 @@ impl Drop for StartCall {
 
 #[cfg(test)]
 mod tests {
-    use super::{Calls, StopReason, Stopped};
+    use super::{Calls, StopReason, Stopped, TurnStopper};
 
     const NOTHING: Stopped = Stopped {
         called_off: false,
@@ -239,17 +251,17 @@ mod tests {
         let first = calls.start("thr_a", since);
         let beside = calls.start("thr_b", 0);
         assert!(!first.is_off());
-        let stopped = calls.stop("thr_a");
+        let stopped = calls.stop("thr_a", Some(TurnStopper::Person));
         assert!(stopped.called_off && stopped.holds);
         assert!(first.is_off() && waiting.is_off() && !beside.is_off());
         drop(first);
         // One asked for that hasn't the thread yet is called off too, and the stop needn't wait for it.
-        let stopped = calls.stop("thr_a");
+        let stopped = calls.stop("thr_a", Some(TurnStopper::Person));
         assert!(stopped.called_off && !stopped.holds);
         drop(waiting);
         // One asked for before the stop, that only starts now.
         assert!(calls.start("thr_a", since).is_off());
-        assert_eq!(calls.stop("thr_a"), NOTHING);
+        assert_eq!(calls.stop("thr_a", Some(TurnStopper::Person)), NOTHING);
         let again = calls.start("thr_a", calls.stops("thr_a"));
         assert!(!again.is_off());
         assert!(calls.stopped_since("thr_a", since));
@@ -259,12 +271,13 @@ mod tests {
     fn a_stop_is_the_starts_or_its_sessions_and_never_lost_between() {
         let calls = Calls::default();
         let call = calls.start("thr_a", 0);
-        assert!(calls.stop("thr_a").holds);
-        assert_eq!(call.over(), Some(StopReason::Stopped));
+        assert!(calls.stop("thr_a", Some(TurnStopper::Person)).holds);
+        let person = StopReason::Stopped(Some(TurnStopper::Person));
+        assert_eq!(call.over(), Some(person));
         // Over, a stop is the session's: it says it called nothing off, so whoever stops looks for the session.
         let call = calls.start("thr_a", 1);
         assert_eq!(call.over(), None);
-        assert_eq!(calls.stop("thr_a"), NOTHING);
+        assert_eq!(calls.stop("thr_a", Some(TurnStopper::Person)), NOTHING);
     }
 
     #[test]
@@ -277,8 +290,8 @@ mod tests {
         assert!(first.is_quit() && calls.start("thr_c", 0).is_quit());
         assert_eq!(first.over(), Some(StopReason::Shutdown));
         // The person's own word is a stop, as Althar quits too.
-        calls.stop("thr_b");
+        calls.stop("thr_b", None);
         assert!(second.is_off() && !second.is_quit());
-        assert_eq!(second.over(), Some(StopReason::Stopped));
+        assert_eq!(second.over(), Some(StopReason::Stopped(None)));
     }
 }

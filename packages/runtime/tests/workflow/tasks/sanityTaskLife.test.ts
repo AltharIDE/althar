@@ -238,7 +238,7 @@ describe('a pull request after the last merged', () => {
       // Then the person commits something new by hand, and opens its pull request from the task.
       commitIn(task.path, 'slider.txt', 'Add the slider')
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready')
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       const second = github.changes[1] ?? assert.fail('no second pull request')
       // It follows #1, and says nothing of the tweak, which merged in #1: neither in its title nor in its description.
       assert.deepStrictEqual(

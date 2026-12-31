@@ -40,7 +40,7 @@ use futures_util::FutureExt as _;
 use futures_util::future::{BoxFuture, Shared};
 use rusqlite::Connection;
 
-pub use self::acts::SkillActError;
+pub use self::acts::{SkillActError, turned_skill};
 use self::command::Commands;
 pub use self::command::{Runs, Said, command_env};
 pub use self::found::SkillFound;

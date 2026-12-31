@@ -27,6 +27,7 @@ import {
   couldntRead,
   gitSaidOf,
 } from '../changes/changeRecords'
+import { cantResolveIn } from '../changes/itsBranch'
 import { LOGS_TO_LEAD, logForLead, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
 import {
@@ -50,8 +51,9 @@ import {
 import { envelope } from '../../store/records/envelope'
 import { contained } from '../../store/instance/failures'
 import type { FollowUps } from '../../store/records/followUps'
-import { forkOf } from '../../kit/git/forks'
-import { commitOf, fetchedInto, gitOutcome, namedRemotes } from '../../kit/git/git'
+import { commitOf, gitOutcome } from '../../kit/git/git'
+import type { Bases, HowLooked } from './bases'
+import type { UnsentConflicts } from './unsentConflicts'
 import type { InstanceInfo } from '../../store/instance/instance'
 import { REPORT_FOR } from '../../workspace/launches/leftRunning'
 import type { LiveEvent } from '../../store/instance/live'
@@ -67,11 +69,11 @@ import { fromWorker } from '../../workspace/workers/workerPush'
 import { summarize, words } from '../../store/words/words'
 
 export interface ChangeConflictsDependencies {
-  readonly baseEvery: number
+  readonly adapters: (connectionId: string) => Effect.Effect<{ readonly host?: CodeHost }, unknown>
+  readonly bases: Bases
   readonly busy: Busy['Service']
   readonly cleanHere: Map<string, { readonly head: string | null; readonly hostSaid: boolean }>
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
-  readonly fetchedAt: Map<string, { readonly at: number; readonly tip: string }>
   /** What a round's look after its lead's turn waits out counts toward what follows from that turn's end. */
   readonly followUps: FollowUps['Service']
   readonly fixingOn: (link: LinkRow) => Effect.Effect<
@@ -104,8 +106,6 @@ export interface ChangeConflictsDependencies {
   >
   readonly instance: InstanceInfo
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
-  readonly logged: Map<string, string>
-  readonly pressed: Set<string>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
   readonly push: (taskId: string, seen: string, url?: string, by?: PushedBy) => Effect.Effect<{ change: ChangeSummary }, unknown, Store>
   readonly ranAgain: (
@@ -121,7 +121,7 @@ export interface ChangeConflictsDependencies {
   readonly sessions: Sessions['Service']
   readonly stuckAfter: Duration.Duration
   readonly sweptConflicts: Map<string, string>
-  readonly unsent: Map<string, { readonly why: string; readonly checked: boolean }>
+  readonly unsent: UnsentConflicts
   readonly urlsOf: (taskId: string) => Effect.Effect<Snapshot[], SqlError.SqlError, SqlClient.SqlClient>
   readonly wakeNow: (taskId: string | null) => void
   readonly worktreeOf: (
@@ -138,18 +138,15 @@ export interface ChangeConflictsDependencies {
 export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =>
   Effect.gen(function* () {
     const {
-      baseEvery,
+      bases,
       busy,
       cleanHere,
       decodeSnapshot,
-      fetchedAt,
       fixingOn,
       followUps,
       heard,
       instance,
       locked,
-      logged,
-      pressed,
       provide,
       push,
       ranAgain,
@@ -332,45 +329,44 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       })
 
     /**
-     * A task that conflicts wasn't asked of its lead, or one Althar couldn't
-     * look at for a conflict (`checked` false), whatever its host says: why,
-     * logged, and on its card where the person is to see it.
+     * A conflict wasn't asked of its lead, or a branch couldn't be looked at
+     * for one (`checked` false), whatever its host says: why, logged, and on
+     * its task's card where the person is to see it. `about` is what it is
+     * of: a pull request's link, or a branch merging here (`hereOf`).
      */
-    const notSent = (taskId: string, why: string, shown = true, checked = true) =>
+    const notSent = (
+      taskId: string,
+      about: string,
+      why: string,
+      how: { readonly shown?: boolean; readonly checked?: boolean; readonly pressed?: boolean } = {},
+    ) =>
       Effect.gen(function* () {
-        if (logged.get(taskId) !== why) {
-          logged.set(taskId, why)
+        const { shown = true, checked = true, pressed = false } = how
+        const said = unsent.say(taskId, about, { why, checked, shown, pressed })
+        if (said.isNew)
           yield* Effect.logInfo(
             checked ? `A conflict wasn’t sent to its lead: ${why}` : `A task couldn’t be looked at for a conflict: ${why}`,
           ).pipe(Effect.annotateLogs({ taskId }))
-        }
-        const was = unsent.get(taskId)
-        if (shown ? was?.why === why && was.checked === checked : was === undefined) return
-        if (shown) unsent.set(taskId, { why, checked })
-        else unsent.delete(taskId)
         // Its board card and its task say it too, not only its card in the conversation.
-        yield* touchTask(taskId)
+        if (said.shows) yield* touchTask(taskId)
       })
 
-    /** Nothing to say of a task's conflict any more: asked of its lead, or it conflicts no more. */
-    const forgetUnsent = (taskId: string) =>
-      Effect.gen(function* () {
-        logged.delete(taskId)
-        pressed.delete(taskId)
-        if (unsent.delete(taskId)) yield* touchTask(taskId)
-      })
+    /** Nothing to say of it any more: it conflicts no more, or is handed back. */
+    const forgetUnsent = (taskId: string, about: string) =>
+      Effect.suspend(() => (unsent.forget(taskId, about) ? touchTask(taskId) : Effect.void))
 
-    /** What `askable` said, done: the lead asked, or why not kept; whether to ask it. */
-    const sayingWhy = (taskId: string, asked: Askable) =>
+    /** The same, unless they pressed Resolve now: why that went nowhere stays. */
+    const forgetUnlessPressed = (taskId: string, about: string) =>
+      unsent.isPressed(taskId, about) ? Effect.void : forgetUnsent(taskId, about)
+
+    /** What `askable` said of it, done: the lead asked, or why not kept; whether to ask it. */
+    const sayingWhy = (taskId: string, about: string, asked: Askable, force: boolean) =>
       Effect.gen(function* () {
         if (asked === 'yes') return true
-        // Nothing to say, the task not open, unless they pressed Resolve now: why that went nowhere stays.
-        if (asked === 'off') {
-          if (!pressed.has(taskId)) yield* forgetUnsent(taskId)
-          return false
-        }
-        if (asked === 'handed') yield* forgetUnsent(taskId)
-        else if (asked !== 'resolving' && asked !== 'checking') yield* notSent(taskId, asked.why, asked.shown)
+        if (asked === 'off') yield* forgetUnlessPressed(taskId, about)
+        else if (asked === 'handed') yield* forgetUnsent(taskId, about)
+        else if (asked !== 'resolving' && asked !== 'checking')
+          yield* notSent(taskId, about, asked.why, { shown: asked.shown, pressed: force })
         return false
       })
 
@@ -397,7 +393,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           if (home?.roundId === round.id) return { state: 'unchecked', why: home.why }
           return { state: 'resolving', checks: round.pushedHead !== null }
         }
-        const said = unsent.get(taskId)
+        const said = unsent.of(taskId)
         if (said !== undefined) return { state: said.checked ? 'unsent' : 'unchecked', why: said.why }
         // Waiting on the checks of the merge it pushed: under way, as checks Althar sees through are.
         if (round?.state === 'checking') return { state: 'checking' }
@@ -578,8 +574,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     ) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        unsent.delete(task.taskId)
-        pressed.delete(task.taskId)
+        unsent.forgetAll(task.taskId)
         const id = yield* newId(Ids.conflictResolution)
         const place = yield* placeOf(task.taskId, url)
         // Its checks failed too: the lead is asked for both at once.
@@ -969,37 +964,63 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         yield* pushRound(round, round.url, branch.head, ended, said, 'the fix', place)
       })
 
-    /**
-     * Where a pull request's target branch is, fetched into the task's
-     * folder at most every few turns, unless `fresh`: the worktrees of a
-     * repository share what one fetched. Where it couldn't be fetched, git's
-     * failure, which its caller puts in words.
-     */
-    /** Where the branch a fork's pull request goes into is fetched, where none of its clone's remotes has its parent. */
-    const PARENT_FETCHED = 'refs/althar/parent/'
+    /** The folder a pull request's branch is merged in, and that branch: of the one it is from, else of the task's first. */
+    const folderFor = (taskId: string, url: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const [folder] = yield* sql<{ path: string; branch: string; binding: string; slug: string; name: string; threadId: string }>`
+            SELECT w.path, w.branch, b.id AS binding, b.slug, b.display_name AS name, t.id AS thread_id FROM folders w
+            JOIN repository_bindings b ON b.id = w.binding_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
+            WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state <> 'cleaned'
+            ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1) DESC,
+              b.created_at, b.rowid
+            LIMIT 1`
+        return folder
+      })
 
-    const baseOf = (
-      folder: { readonly path: string; readonly binding: string },
-      host: CodeHost,
+    /**
+     * The fetch a look at an open pull request needs before it can say
+     * whether it conflicts, for its caller to make with the task let go: a
+     * remote that hangs keeps no push or Ship of its waiting. None where
+     * nothing is looked for, or what it goes into was fetched lately. What
+     * couldn't be fetched the look says itself, as it finds that known.
+     * None either where that branch is another change of the task's, pushed
+     * by what its remote was last seen at: the look fetches it, holding it.
+     */
+    const fetchDue = (
+      link: LinkRow,
+      now: { readonly target: string; readonly conflicts?: boolean | null | undefined },
       repository: Repository,
-      branch: string,
-      ref: string,
-      fresh: boolean,
+      host: CodeHost,
+      how: HowLooked,
     ) =>
       Effect.gen(function* () {
-        const key = `${folder.binding}:${ref}`
-        const at = yield* Clock.currentTimeMillis
-        const known = fetchedAt.get(key)
-        if (!fresh && known !== undefined && at - known.at < baseEvery) return known.tip
-        const tip = yield* fetchedInto(
-          folder.path,
-          yield* host.pushTarget(repository),
-          branch,
-          ref.startsWith('refs/') ? ref : `refs/remotes/${ref}`,
-        )
-        fetchedAt.set(key, { at, tip })
-        return tip
-      })
+        const seen = yield* decodeSnapshot(link.snapshot)
+        const target = now.target
+        if ((yield* worktreeOf(link.taskId, seen.url))?.heldAt != null) return null
+        const says = now.conflicts === true
+        const first = yield* askable(link.taskId, seen.url, { force: how.force })
+        if (first === 'off' || first === 'resolving') return null
+        if (typeof first === 'object' && first.off === true && (says || !unsent.isPressed(link.taskId, link.id))) return null
+        const sql = yield* SqlClient.SqlClient
+        const own = yield* sql`SELECT 1 FROM folders WHERE task_id = ${link.taskId} AND branch = ${target} LIMIT 1`
+        const folder = yield* folderFor(link.taskId, seen.url)
+        if (own.length > 0 || folder === undefined) return null
+        const ref = yield* bases.refOf(folder.path, repository, target)
+        const asks = { fresh: how.fresh || says, began: how.began }
+        if (bases.known(folder, ref, asks) !== null) return null
+        return Effect.ignore(bases.tipOf(folder, host, repository, { branch: target, ref }, asks))
+      }).pipe(Effect.catch(() => Effect.succeed(null)))
+
+    /** That fetch, for a sweep, which doesn't ask the host: by what the pull request was last seen as. */
+    const fetchFirst = (link: LinkRow, how: HowLooked) =>
+      Effect.gen(function* () {
+        const seen = yield* decodeSnapshot(link.snapshot)
+        const { host } = yield* dependencies.adapters(link.connectionId ?? '')
+        if (seen.state !== 'open' || seen.target === undefined || host === undefined) return
+        const repository = bases.repositories.get(link.id) ?? (yield* host.repository(seen.repository))
+        yield* (yield* fetchDue(link, { target: seen.target, conflicts: seen.conflicts }, repository, host, how)) ?? Effect.void
+      }).pipe(Effect.catch(() => Effect.void))
 
     /**
      * Whether an open pull request conflicts with the branch it goes into,
@@ -1024,53 +1045,40 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       now: { readonly target: string; readonly conflicts?: boolean | null | undefined; readonly headSha: string | null },
       host: CodeHost,
       repository: Repository,
-      how: { readonly force: boolean; readonly fresh: boolean; readonly sweep?: boolean },
+      how: HowLooked,
       failed: FailedChecks | null = null,
     ): Effect.Effect<boolean, unknown, Store> =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         // Held for Ship, a conflict waits for it: what the person tried goes up first, and the look after brings the target in.
         if ((yield* worktreeOf(link.taskId, seen.url))?.heldAt != null) return false
+        const about = link.id
         const first = yield* askable(link.taskId, seen.url, { force: how.force })
-        if (first === 'off') return pressed.has(link.taskId) ? false : yield* Effect.as(forgetUnsent(link.taskId), false)
+        if (first === 'off') return yield* Effect.as(forgetUnlessPressed(link.taskId, about), false)
         // Under way; one that waits for its lead's work to come back is looked at again.
         if (first === 'resolving') return yield* Effect.as(lookBackAgain(link.taskId), false)
-        // Turned off, nothing is merged here for it: where its host says it conflicts, its card says why it waits for the person.
-        if (typeof first === 'object' && first.off === true)
-          return now.conflicts === true
-            ? yield* Effect.as(notSent(link.taskId, first.why), false)
-            : pressed.has(link.taskId)
-              ? false
-              : yield* Effect.as(forgetUnsent(link.taskId), false)
         const says = now.conflicts === true
+        // Turned off, nothing is merged here for it: where its host says it conflicts, its card says why it waits for the person.
+        // Pressed, why that went nowhere stays while it conflicts: it is merged here all the same, and forgotten once it is clean.
+        const off = typeof first === 'object' && first.off === true
+        if (off) {
+          if (says) return yield* Effect.as(notSent(link.taskId, about, first.why), false)
+          if (!unsent.isPressed(link.taskId, about)) return yield* Effect.as(forgetUnsent(link.taskId, about), false)
+        }
         // Where it can't be looked at here, that is said whatever its host says: a host saying it merges cleanly may be out of date.
         // A round waiting on the checks of its merge is under way all the same: it goes on, not the person's. Looked at, what it
         // merged having moved on and conflicting again overtakes it, its host silent or not.
-        const couldnt = (why: string) => (first === 'checking' ? Effect.void : notSent(link.taskId, why, true, says))
-        const [folder] = yield* sql<{ path: string; binding: string; slug: string; name: string; threadId: string }>`
-            SELECT w.path, b.id AS binding, b.slug, b.display_name AS name, t.id AS thread_id FROM folders w
-            JOIN repository_bindings b ON b.id = w.binding_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
-            WHERE w.task_id = ${link.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state <> 'cleaned'
-            ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${seen.url} LIMIT 1) DESC,
-              b.created_at, b.rowid
-            LIMIT 1`
+        const couldnt = (why: string) =>
+          first === 'checking' || off ? Effect.void : notSent(link.taskId, about, why, { checked: says, pressed: how.force })
+        bases.repositories.set(link.id, repository)
+        const folder = yield* folderFor(link.taskId, seen.url)
         // Without its folder here, nothing can be merged: the card says why nothing happens.
         if (folder === undefined)
           return yield* Effect.as(couldnt(`Its folder isn’t on this computer, so Althar can’t merge ${now.target} into it here.`), false)
-        // Into the repository a fork came from, its branch is that remote's, by whatever name the clone has it; otherwise origin's,
-        // as `git fetch` names them. A parent among none of the clone's remotes has its branch fetched beside them, never into
-        // origin's, which is the fork's.
-        const fork = yield* namedRemotes(folder.path).pipe(
-          Effect.map((remotes) => forkOf(remotes)),
-          Effect.orElseSucceed(() => null),
-        )
-        const remote =
-          fork !== null && repository.path.join('/').toLowerCase() === fork.upstream.path.join('/').toLowerCase()
-            ? fork.upstream.remote
-            : 'origin'
-        const ref = remote === null ? `${PARENT_FETCHED}${now.target}` : `${remote}/${now.target}`
+        const ref = yield* bases.refOf(folder.path, repository, now.target)
         // Where either can't be had, the card says what git said, and the log keeps all of it.
-        const fetched = yield* baseOf(folder, host, repository, now.target, ref, how.fresh || says).pipe(
+        const into = { branch: now.target, ref }
+        const fetched = yield* bases.tipOf(folder, host, repository, into, { fresh: how.fresh || says, began: how.began }).pipe(
           Effect.map((tip) => ({ tip })),
           Effect.catchTag('GitFailed', (failed) => Effect.succeed({ failed })),
         )
@@ -1078,23 +1086,38 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           yield* Effect.logWarning('Could not fetch the branch a pull request goes into', Cause.fail(fetched.failed))
           return yield* Effect.as(couldnt(couldntFetch(now.target, fetched.failed)), false)
         }
-        const target = fetched.tip
-        const read = yield* commitOf(folder.path, 'HEAD').pipe(Effect.result)
+        let target = fetched.tip
+        // The branch itself, whatever its folder is on: it may be on another change's by now, or in the middle of a rebase.
+        const read = yield* commitOf(folder.path, `refs/heads/${folder.branch}`).pipe(Effect.result)
         if (Result.isFailure(read)) {
           yield* Effect.logWarning('Could not read the branch a pull request comes from', Cause.fail(read.failure))
           return yield* Effect.as(couldnt(couldntRead(read.failure)), false)
         }
         const from = read.success
-        const merged = yield* gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        let merged = yield* merging()
+        // Its host says it conflicts, and it doesn't with what was fetched before the host answered: that branch may have moved in
+        // between, so it is fetched once more, but where the two are known to differ on this head already.
+        const known = cleanHere.get(link.id)
+        if (merged.code === 0 && says && !(known?.hostSaid === true && known.head === now.headSha)) {
+          const again = yield* bases
+            .tipOf(folder, host, repository, into, { fresh: true, began: how.answered ?? (yield* bases.begins) })
+            .pipe(Effect.option)
+          if (Option.isSome(again) && again.value !== target) {
+            target = again.value
+            merged = yield* merging()
+          }
+        }
         if (merged.code === 0) {
           const was = cleanHere.get(link.id)
           cleanHere.set(link.id, { head: now.headSha, hostSaid: says })
           if (was?.head !== now.headSha || was.hostSaid !== says) yield* touchTask(link.taskId)
-          return yield* Effect.as(forgetUnsent(link.taskId), false)
+          return yield* Effect.as(forgetUnsent(link.taskId, about), false)
         }
         cleanHere.delete(link.id)
         // 1 is git's word for a merge that conflicts; anything else, one it couldn't work out.
         if (merged.code !== 1) return yield* Effect.as(couldnt(`Git couldn’t merge ${now.target} with the branch here.`), false)
+        if (off) return false
         // Found by the sweep, which doesn't ask the host, it goes to a poll of the pull request first: that hears its checks too,
         // so checks that failed meanwhile are asked of the lead with it, once, not after it as the round's. Not taken up there by
         // the next sweep, the poll couldn't ask, and it is asked from here; it is forgotten once a round begins.
@@ -1104,7 +1127,15 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           dependencies.wakeNow(link.taskId)
           return false
         }
-        if (!(yield* sayingWhy(link.taskId, yield* askable(link.taskId, seen.url, { force: how.force, targets: [target] })))) return false
+        const asked = yield* askable(link.taskId, seen.url, { force: how.force, targets: [target] })
+        if (!(yield* sayingWhy(link.taskId, about, asked, how.force))) return false
+        // Its lead would merge into whatever the folder is on.
+        const cant = yield* cantResolveIn(folder)
+        if (cant !== null) return yield* Effect.as(notSent(link.taskId, about, cant, { pressed: how.force }), false)
+        // Their logs are read from its host, which takes a while: the person may have stopped its lead meanwhile.
+        const failing = failed ?? (yield* failedOn(link, host, repository))
+        const still = yield* askable(link.taskId, seen.url, { force: how.force, targets: [target] })
+        if (!(yield* sayingWhy(link.taskId, about, still, how.force))) return false
         // The round that waited on the checks of its merge is overtaken: what it merged moved on, and its checks are no longer
         // what counts.
         if (first === 'checking') yield* overtaken(link.taskId, seen.url)
@@ -1129,7 +1160,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
                 .filter((line) => line !== ''),
             },
           ],
-          failed ?? (yield* failedOn(link, host, repository)),
+          failing,
         )
         return true
       })
@@ -1554,6 +1585,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       busyUpTo,
       checked,
       failedOn,
+      fetchDue,
+      fetchFirst,
       forgetUnsent,
       look,
       lookAt,

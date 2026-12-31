@@ -9,8 +9,9 @@ use althar_record::states::node_attempts::move_attempt;
 use althar_record::states::plans::{PlanFact, move_plan_from};
 use althar_record::states::runs::move_run;
 use althar_record::states::{Move, MoveFrom};
-use althar_record::{Envelope, Fact, Writing, fields, set, sql};
+use althar_record::{Envelope, Fact, Writing, fields, set};
 use althar_rt_place::policy::questions::touch_question;
+use althar_rt_sessions::goals::rounds::pause_task_goal;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, ReadError};
@@ -75,7 +76,18 @@ impl LettingGo<'_> {
         for call in self.ids(open, self.task_id)? {
             self.withdraw(&call, "Tasks.letGo")?;
         }
-        pause_goal(self.writing, self.task_id)?;
+        pause_task_goal(self.writing, self.task_id)?;
+        self.suspend(&at)
+    }
+
+    /// Its run alone, as the person stops it: what its steps wait for them with, and what its agents asked, are withdrawn, as
+    /// nothing runs to be answered. An agent asking outside a run too.
+    pub fn stop(&self) -> Result<(), ActError> {
+        let at = self.writing.timestamp()?;
+        let waiting = "SELECT id FROM attention_requests WHERE task_id = ?1 AND kind IN ('stuck', 'question') AND state = 'open'";
+        for call in self.ids(waiting, self.task_id)? {
+            self.withdraw(&call, "Tasks.suspend")?;
+        }
         self.suspend(&at)
     }
 
@@ -192,20 +204,6 @@ fn stopped_output(output: Option<&str>) -> Result<String, ActError> {
     }
     kept.set_before("stopped", true, &[]);
     Ok(kept.text())
-}
-
-/// Pauses a task's goal, where it works toward one (`pauseTaskGoal`, sessions/threadGoals.ts): work of it that waits, and
-/// the running turn's leave to report a result, are no longer its.
-fn pause_goal(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> {
-    let changed = writing.run(
-        sql!("UPDATE thread_goals SET status = 'paused', generation = generation + 1, detail = NULL
-            WHERE status = 'active' AND thread_id = (SELECT id FROM threads WHERE task_id = ?1 AND kind = 'task')"),
-        [task_id],
-    )?;
-    if changed > 0 {
-        althar_rt_store::cards::touch_task(writing, task_id)?;
-    }
-    Ok(())
 }
 
 /// Lets go of the task's holds for Ship, left on its branches as it settled, or of `only` one folder's (`releaseHolds`,

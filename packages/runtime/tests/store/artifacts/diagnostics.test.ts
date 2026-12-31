@@ -126,10 +126,20 @@ describe('words people read as they were written', () => {
     const plain =
       'auth: adds basic tests/e2e/login.spec.ts checks, bearer src/auth/BearerToken2.test.tsx and `Authorization: Bearer token`.'
     assert.strictEqual(redactInProse(plain), plain)
+    // A short word after a header's name too, whatever it begins with; and a file by its ending alone.
+    const words =
+      'Authorization: basic RBAC checks. next-auth: Basic Authentication provider. Adds basic form_fields_2.test.tsx. And bearer app-2/words-of-it.'
+    assert.strictEqual(redactInProse(words), words)
     const long = 'words-4-'.repeat(3)
     for (const [text, said] of [
       [`Authorization: Bearer ${long}`, 'Authorization: Bearer [REDACTED]'],
       ['proxy-authorization=basic MADEup', 'proxy-authorization=basic [REDACTED]'],
+      ['Authorization: Basic bWFkZTp1cA==', 'Authorization: Basic [REDACTED]'],
+      ['next-auth: Basic madeUp', 'next-auth: Basic [REDACTED]'],
+      // Joined by dashes, underscores or dots alone, as what is made at random is too.
+      ['a bearer made_upwordsupforatest4', 'a bearer [REDACTED]'],
+      ['by basic made-up-for-a-test-2', 'by basic [REDACTED]'],
+      ['a bearer made.upforatest.words2', 'a bearer [REDACTED]'],
       [`{"authorization": "Basic ${long}"}`, '{"authorization": "Basic [REDACTED]"}'],
       [`-H 'bearer ${long}'`, "-H 'bearer [REDACTED]'"],
       ['by basic V29yZHM6bWFkZS11cC1mb3ItYS10ZXN0', 'by basic [REDACTED]'],
