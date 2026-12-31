@@ -67,6 +67,29 @@ describe('Bitbucket Cloud answers that leave things out', () => {
     }),
   )
 
+  it.effect('says a time that is none is an answer it can’t read, whichever answer it is in', () =>
+    Effect.gen(function* () {
+      const said = (at: string) => ({ date: at, user: { uuid: '{1}' } })
+      const comment = { id: 1, content: { raw: 'Hello' }, updated_on: 'soon' }
+      const activities = (values: ReadonlyArray<unknown>) =>
+        cloud([
+          ['GET', `${PR}/comments?pagelen=100`, { json: { values: [] } }],
+          ['GET', `${PR}/activity?pagelen=50`, { json: { values } }],
+        ]).host.activity(ace, 552, '2025-08-22T07:42:42.339Z')
+      const failed = [
+        yield* Effect.flip(cloud([['GET', PR, { json: pull({ updated_on: '2025-13-01' }) }]]).host.change(ace, 552)),
+        yield* Effect.flip(cloud([['GET', `${PR}/comments?pagelen=100`, { json: { values: [comment] } }]]).host.activity(ace, 552, null)),
+        yield* Effect.flip(activities([{ approval: said('') }])),
+        yield* Effect.flip(activities([{ update: { date: 'x' } }])),
+        yield* Effect.flip(activities([{ comment: { created_on: 'x' } }])),
+      ]
+      assert.deepStrictEqual(
+        failed.map((error) => [error.reason, error.message.split('\n')[0]]),
+        failed.map(() => ['invalid_response', 'Invalid time value']),
+      )
+    }),
+  )
+
   it.effect('lists authors known only by their id, or not at all, and an approval said only as a state', () =>
     Effect.gen(function* () {
       const { host } = cloud([
