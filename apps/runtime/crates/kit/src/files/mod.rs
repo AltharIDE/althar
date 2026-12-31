@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 pub use beneath::{Anchor, FolderMark, file_id, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
 pub use owned::owned_bytes;
-pub use private::{PrivateFileError, read_private, write_private};
+pub use private::{
+    PrivateFileError, create_private, is_alone, private_directory, read_private, write_private,
+};
 pub use usage::{Measured, Size, is_beneath, measure};
 
 /// Where a path really is, its links followed (`realpath`), as this system writes it: without the mark Windows puts

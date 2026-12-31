@@ -1,0 +1,31 @@
+# The workspace's side of its workers (packages/runtime/src/api/workerWorkspace, packages/worker-protocol; docs/plans/native/
+# runtime.md, R5): its own authority for them, the one-time codes one joins by, and the ledger of what each was given. The
+# worker's side is apps/worker, on the same protocol.
+[package]
+name = "althar-rt-workers"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-rt-reach = { path = "../reach" }
+althar-rt-store = { path = "../store" }
+getrandom.workspace = true
+if-addrs.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rcgen.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+x509-parser.workspace = true

@@ -60,6 +60,8 @@ rustls = { version = "=0.23.46", default-features = false }
 rustls-native-certs = "=0.8.5"
 # The certificates a workspace makes itself for the devices that reach it, and reading them: `rcgen` as the relay's tests
 # have it, `x509-parser` as `rcgen` does, and `time` as both say when one ends.
+# This computer's addresses on its networks, which a worker is told to reach it at.
+if-addrs = "=0.16.0"
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
 time = { version = "=0.3.55", default-features = false }
 x509-parser = { version = "=0.18.1", features = ["verify"] }

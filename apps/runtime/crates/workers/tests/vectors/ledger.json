@@ -1,0 +1,21 @@
+[
+{"name":"agent_worker_folder","input":null,"output":"CREATE TABLE agent_worker_folder ( run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id), record TEXT NOT NULL CHECK(length(record) <= 65536), lost INTEGER NOT NULL DEFAULT 0 CHECK(lost IN (0, 1)) ) STRICT"},
+{"name":"agent_worker_journal","input":null,"output":"CREATE TABLE agent_worker_journal ( worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id), journal_id TEXT NOT NULL UNIQUE ) STRICT"},
+{"name":"agent_worker_previous","input":null,"output":"CREATE INDEX agent_worker_previous ON agent_worker_run(worker_id, workspace_id) WHERE state IN ('exited', 'stopped')"},
+{"name":"agent_worker_project","input":null,"output":"CREATE TABLE agent_worker_project ( worker_id TEXT NOT NULL REFERENCES worker_enrollment(id), project_id TEXT NOT NULL, PRIMARY KEY (worker_id, project_id) ) STRICT"},
+{"name":"agent_worker_run","input":null,"output":"CREATE TABLE agent_worker_run ( id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES agent_worker_journal(worker_id), project_id TEXT NOT NULL, workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active', 'exited', 'stopped', 'start_failed')), exit_code INTEGER CHECK(exit_code IS NULL OR exit_code BETWEEN 0 AND 255) ) STRICT"},
+{"name":"agent_worker_running","input":null,"output":"CREATE INDEX agent_worker_running ON agent_worker_run(worker_id) WHERE state = 'active'"},
+{"name":"agent_worker_withdrawn","input":null,"output":"CREATE TABLE agent_worker_withdrawn ( run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id) ) STRICT"},
+{"name":"agent_workspace_active","input":null,"output":"CREATE UNIQUE INDEX agent_workspace_active ON agent_worker_run(workspace_id) WHERE state = 'active'"},
+{"name":"diagnostic","input":null,"output":"CREATE TABLE diagnostic ( id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES worker_enrollment(id), fence TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('queued', 'offered', 'claimed', 'succeeded', 'failed', 'unknown')), lease_until INTEGER, output BLOB CHECK(output IS NULL OR length(output) <= 1024) ) STRICT"},
+{"name":"diagnostic_active","input":null,"output":"CREATE UNIQUE INDEX diagnostic_active ON diagnostic(worker_id) WHERE state IN ('queued', 'offered', 'claimed')"},
+{"name":"diagnostic_log","input":null,"output":"CREATE TABLE diagnostic_log ( attempt_id TEXT PRIMARY KEY REFERENCES diagnostic(id), output BLOB NOT NULL CHECK(length(output) <= 1024) ) STRICT"},
+{"name":"project_active","input":null,"output":"CREATE UNIQUE INDEX project_active ON project_attempt(worker_id) WHERE state IN ('queued', 'offered', 'claimed')"},
+{"name":"project_attempt","input":null,"output":"CREATE TABLE project_attempt ( id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES worker_enrollment(id), fence TEXT NOT NULL, project_id TEXT NOT NULL, command_name TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('queued', 'offered', 'claimed', 'succeeded', 'failed', 'unknown', 'cancelled')), lease_until INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0, 1)), output BLOB CHECK(output IS NULL OR length(output) <= 1024) ) STRICT"},
+{"name":"project_log","input":null,"output":"CREATE TABLE project_log ( attempt_id TEXT PRIMARY KEY REFERENCES project_attempt(id), output BLOB NOT NULL CHECK(length(output) <= 65536) ) STRICT"},
+{"name":"worker_enrollment","input":null,"output":"CREATE TABLE worker_enrollment ( id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0, 1)) ) STRICT"},
+{"name":"worker_home","input":null,"output":"CREATE TABLE worker_home (key INTEGER PRIMARY KEY CHECK(key = 1), home_id TEXT NOT NULL) STRICT"},
+{"name":"worker_profile","input":null,"output":"CREATE TABLE worker_profile ( worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id), name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80), ssh TEXT CHECK(ssh IS NULL OR length(ssh) BETWEEN 1 AND 255), enrolled_at INTEGER NOT NULL ) STRICT"},
+{"name":"worker_seen","input":null,"output":"CREATE TABLE worker_seen ( worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id), connected_at INTEGER NOT NULL, left_at INTEGER ) STRICT"},
+{"name":"worker_seen_since","input":null,"output":"CREATE TABLE worker_seen_since (key INTEGER PRIMARY KEY CHECK(key = 1), at INTEGER NOT NULL) STRICT"}
+]

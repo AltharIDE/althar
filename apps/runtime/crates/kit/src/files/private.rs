@@ -49,12 +49,7 @@ pub fn read_private(path: &Path, most: usize) -> Result<Option<Vec<u8>>, Private
 
 /// Writes a private file in the place of what is there, whole and on the disk before it is seen there.
 pub fn write_private(path: &Path, holds: &[u8]) -> io::Result<()> {
-    let mut random = [0_u8; 12];
-    getrandom::fill(&mut random).map_err(io::Error::other)?;
-    let ending: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let mut aside = path.as_os_str().to_owned();
-    aside.push(format!(".{ending}.tmp"));
-    let aside = PathBuf::from(aside);
+    let aside = aside(path)?;
     let written = put(&aside, holds).and_then(|()| std::fs::rename(&aside, path));
     if written.is_err() {
         // Gone already where it was never made.
@@ -62,6 +57,62 @@ pub fn write_private(path: &Path, holds: &[u8]) -> io::Result<()> {
     }
     written?;
     path.parent().map_or(Ok(()), system::kept)
+}
+
+/// Writes a private file where there is none, whole and on the disk before it is seen there: whether it did. One there already is
+/// left as it is, however close two writes come.
+pub fn create_private(path: &Path, holds: &[u8]) -> io::Result<bool> {
+    let aside = aside(path)?;
+    let written = put(&aside, holds).and_then(|()| match std::fs::hard_link(&aside, path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    });
+    // Gone already where it was never made.
+    let _ = std::fs::remove_file(&aside);
+    let created = written?;
+    path.parent().map_or(Ok(()), system::kept)?;
+    Ok(created)
+}
+
+/// A folder that is this person's alone, made so where it isn't there: where it really is. Only the last folder is tightened,
+/// never one above it.
+pub fn private_directory(path: &Path) -> Result<PathBuf, PrivateFileError> {
+    // A person running as root must never tighten a root they named.
+    if std::path::absolute(path)?.parent().is_none() {
+        return Err(PrivateFileError::Unsafe);
+    }
+    let mut made = std::fs::DirBuilder::new();
+    made.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+    made.create(path)?;
+    let found = std::fs::symlink_metadata(path)?;
+    if !found.is_dir() || !system::is_own(&found) {
+        return Err(PrivateFileError::Unsafe);
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(std::fs::canonicalize(path)?)
+}
+
+/// Whether what is at a path is a file of this person's alone, by that one name; none where there is nothing.
+pub fn is_alone(path: &Path) -> io::Result<Option<bool>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) => system::is_alone(&found, path).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Where a file is written before it is seen in its place.
+fn aside(path: &Path) -> io::Result<PathBuf> {
+    let mut random = [0_u8; 12];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    let ending: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".{ending}.tmp"));
+    Ok(PathBuf::from(aside))
 }
 
 fn put(path: &Path, holds: &[u8]) -> io::Result<()> {
@@ -96,6 +147,14 @@ mod system {
         let found = file.metadata()?;
         let own = found.uid() == rustix::process::getuid().as_raw();
         Ok(found.is_file() && own && found.mode() & 0o077 == 0)
+    }
+
+    pub fn is_own(found: &std::fs::Metadata) -> bool {
+        found.uid() == rustix::process::getuid().as_raw()
+    }
+
+    pub fn is_alone(found: &std::fs::Metadata, _: &Path) -> io::Result<bool> {
+        Ok(found.is_file() && found.nlink() == 1 && found.mode() & 0o077 == 0 && is_own(found))
     }
 
     /// The folder's own record of what is in it, on the disk.
@@ -133,6 +192,14 @@ mod system {
         Ok(named.is_file() && there.is_some() && there == beneath::which(file))
     }
 
+    pub fn is_own(_: &std::fs::Metadata) -> bool {
+        true
+    }
+
+    pub fn is_alone(found: &std::fs::Metadata, path: &Path) -> io::Result<bool> {
+        Ok(found.is_file() && beneath::links_of(path)?.1 == 1)
+    }
+
     pub fn kept(_: &Path) -> io::Result<()> {
         Ok(())
     }
@@ -157,6 +224,47 @@ mod tests {
             Err(PrivateFileError::TooLong)
         ));
         assert!(write_private(&folder.path().join("none/kept.json"), b"x").is_err());
+    }
+
+    #[test]
+    fn one_made_where_there_was_none_is_never_put_in_anothers_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let own = private_directory(&folder.path().join("a/own")).unwrap();
+        let path = own.join("kept.json");
+        assert!(is_alone(&path).unwrap().is_none());
+        assert!(create_private(&path, b"one").unwrap());
+        assert!(!create_private(&path, b"two").unwrap());
+        assert_eq!(
+            read_private(&path, 16).unwrap().as_deref(),
+            Some(b"one".as_slice())
+        );
+        assert_eq!(is_alone(&path).unwrap(), Some(true));
+        // By another name too, it isn't this one's alone.
+        std::fs::hard_link(&path, own.join("other.json")).unwrap();
+        assert_eq!(is_alone(&path).unwrap(), Some(false));
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_tightened_and_never_a_link_or_the_root() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let folder = tempfile::tempdir().unwrap();
+        let own = folder.path().join("own");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_directory(&own).unwrap();
+        let mode = std::fs::metadata(&own).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let link = folder.path().join("link");
+        symlink(&own, &link).unwrap();
+        for not in [link.as_path(), Path::new("/")] {
+            assert!(matches!(
+                private_directory(not),
+                Err(PrivateFileError::Unsafe)
+            ));
+        }
     }
 
     #[cfg(unix)]
