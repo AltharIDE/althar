@@ -658,17 +658,6 @@ impl Runtime {
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
         runs.begin();
-        pull_tools.stand_on(pull_requests::tools::Parts {
-            changes: changes.clone(),
-            drafts: drafts.clone(),
-            ledger: ledger.clone(),
-            reads: reads.clone(),
-            instance: launch.instance.clone(),
-            connections: connections.clone(),
-            git: queries.git.clone(),
-            clock: background.clock().clone(),
-            says: tools::change_worded,
-        });
         issue_tools.stand_on(drafts.clone(), tools::change_worded);
         integration_tools.stand_on(integrations::Parts {
             ledger: ledger.clone(),
@@ -825,7 +814,7 @@ impl Runtime {
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            errands,
+            errands: errands.clone(),
             connections: connections.clone(),
             git: queries.git.clone(),
             clock: background.clock().clone(),
@@ -840,6 +829,20 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+        });
+        pull_tools.stand_on(pull_requests::tools::Parts {
+            changes: changes.clone(),
+            drafts: drafts.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            line: merge_line.clone(),
+            errands,
+            worktree_root: environment.worktrees.clone(),
+            says: tools::change_worded,
         });
         merge_line.begin();
         // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.

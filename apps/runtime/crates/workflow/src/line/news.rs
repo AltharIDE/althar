@@ -104,6 +104,9 @@ impl Line {
                     (true, true) if queue => {
                         ", and find out why the queue’s build failed (read_checks); it goes back in only on their fresh word, with merge_pull_request on their message"
                     }
+                    (true, true) if !seen.missing.is_empty() => {
+                        ", and find out why they don’t run (read_checks)"
+                    }
                     (true, true) => ", and fix it on your branch (read_checks shows what failed)",
                     (true, false) => ", and to its task’s lead (message_lead)",
                 };

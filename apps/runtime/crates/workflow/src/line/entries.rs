@@ -42,6 +42,8 @@ pub struct Entry {
     pub head: String,
     pub branch: String,
     pub request: Request,
+    /// What it asks, exactly as it is kept.
+    pub raw: String,
     pub waits: Vec<Value>,
     /// Kept from the person's press of Merge when checks pass: Althar takes its steps itself, and sends it back where it can't.
     pub pressed: bool,
@@ -72,7 +74,8 @@ pub fn entries_of(connection: &Connection, project_id: &str) -> Result<Vec<Entry
           ORDER BY e.created_at, e.rowid",
         [project_id, MERGE],
         |row| {
-            let request = serde_json::from_str(&row.get::<_, String>(9)?).ok();
+            let raw: String = row.get(9)?;
+            let request = serde_json::from_str(&raw).ok();
             let (Some(request), Some(head), Some(branch)) = (request, row.get(7)?, row.get(8)?)
             else {
                 return Ok(None);
@@ -88,6 +91,7 @@ pub fn entries_of(connection: &Connection, project_id: &str) -> Result<Vec<Entry
                 head,
                 branch,
                 request,
+                raw,
                 waits: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
                 pressed: row.get::<_, String>(11)?.starts_with(PRESSED),
             }))

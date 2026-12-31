@@ -7,7 +7,6 @@
 use std::time::Duration;
 
 use althar_connectors::errors::ConnectorFailed;
-use althar_domain::kinds;
 use althar_kit::js::date_parse;
 use althar_record::json::{Json, sha256_hex};
 use althar_record::rusqlite::Connection;
@@ -23,6 +22,7 @@ use althar_tools::access::Access;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
+use super::heard::{WAKES_EVERY, once_in};
 use super::kept::{Row, State, Step, errand_of, stable, steps_of};
 use super::word::{Asks, NO_TURN, owned, stands};
 use super::{Errands, content_of, move_to, say, seen_in, step_done};
@@ -456,11 +456,21 @@ impl Errands {
     /// Does what an agent's tool was asked, once, on the person's word: what came of it, in words for the agent.
     pub async fn execute(&self, access: &Access, todo: ToDo) -> Result<String, Failed> {
         let ToDo { asked, mut by } = todo;
+        self.execute_by(access, asked, by.as_mut()).await
+    }
+
+    /// The same, by what its caller keeps, to read what came of it there.
+    pub(crate) async fn execute_by(
+        &self,
+        access: &Access,
+        asked: Asked,
+        by: &mut dyn Takes,
+    ) -> Result<String, Failed> {
         let bound = (asked.head.as_deref(), asked.branch.as_deref());
         let of = (asked.tool, asked.target.as_str());
         let base = key_of(&access.project_id, of, bound, &asked.request);
         let on = On::Agent(Box::new((access.clone(), asked)));
-        let taken = self.locks.with_lock(&base, self.take_now(on, by.as_mut()));
+        let taken = self.locks.with_lock(&base, self.take_now(on, by));
         match taken.await? {
             Ok(answer) => Ok(answer),
             Err(NotTaken::Lost(words)) => Err(refused(format!(
@@ -834,25 +844,11 @@ pub(super) fn due_now(
         return Ok(None);
     }
     let subject = format!("{}/{}", row.id, step.key);
-    let hour = (writing.millis() / 3_600_000).to_string();
-    let woken: Option<i64> = seen_in(writing, |connection| {
-        let woken = "SELECT 1 FROM observations WHERE subject_type = 'errand_wake' AND subject_id = ?1 AND kind = ?2 LIMIT 1";
-        first(connection, woken, [&subject, &hour], |row| row.get(0))
-    })?;
-    if woken.is_some() {
+    let of = (row.project_id.as_str(), "errand_wake", subject.as_str());
+    if !once_in(writing, of, WAKES_EVERY)? {
         return Ok(None);
     }
     let at = writing.timestamp()?;
-    writing.insert(&set!("observations";
-        "id" => writing.id::<kinds::Observation>()?,
-        "project_id" => row.project_id.clone(),
-        "subject_type" => "errand_wake".to_owned(),
-        "subject_id" => subject,
-        "kind" => hour,
-        "payload" => "{}".to_owned(),
-        "source" => "althar".to_owned(),
-        "observed_at" => at.clone(),
-    ))?;
     writing.change(&row.id, &set!("errands"; "news_at" => at))?;
     let mut asked = Json::parse(&step.request).unwrap_or(Json::Null);
     asked.set_before("errand", row.id.as_str(), &[]);

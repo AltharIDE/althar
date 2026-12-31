@@ -9,13 +9,13 @@ use serde_json::json;
 use crate::stage::{LINK, Stage, check};
 use crate::support::home::PROJECT;
 
-fn asked(stage: &Stage, method: &str) -> usize {
+pub fn asked(stage: &Stage, method: &str) -> usize {
     let calls = stage.host.calls();
     calls.iter().filter(|call| *call == method).count()
 }
 
 /// Its project's one repository is the host's, as the coordinator's tools find it.
-async fn hosted(options: FakeServiceOptions) -> Stage {
+pub async fn hosted(options: FakeServiceOptions) -> Stage {
     let stage = Stage::on(options).await;
     stage.run(&format!(
         r#"INSERT INTO repository_bindings (id, project_id, slug, role, display_name, remote_fingerprints, created_at)
@@ -27,7 +27,7 @@ async fn hosted(options: FakeServiceOptions) -> Stage {
 }
 
 /// The host does what it is asked next and its answer is lost.
-fn loses(stage: &Stage, method: &str) {
+pub fn loses(stage: &Stage, method: &str) {
     let failure = FakeFailure {
         message: Some("The answer didn't come back".to_owned()),
         ..FakeFailure::default()
