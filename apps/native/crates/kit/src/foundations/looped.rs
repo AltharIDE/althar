@@ -17,7 +17,7 @@ use gpui_kit::{
 use super::picture::Picture;
 
 /// Whether the scene moves it: until it says it can't.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ByScene(Rc<Cell<bool>>);
 
 impl PartialEq for ByScene {
@@ -39,6 +39,27 @@ impl ByScene {
         let kept = kept.read(cx).clone();
         kept.0.get().then_some(kept)
     }
+
+    /// What moves once and ends, which with less motion only fades: moved by the scene but where the gallery draws each
+    /// frame itself.
+    pub(crate) fn once() -> Self {
+        ByScene(Rc::new(Cell::new(true)))
+    }
+
+    pub(crate) fn moves(&self) -> bool {
+        self.0.get() && moves_what_ends()
+    }
+
+    /// The scene said it can't move it: it is drawn anew for each frame from the next on.
+    pub(crate) fn cant(&self, window: &mut Window) {
+        self.0.set(false);
+        window.request_animation_frame();
+    }
+}
+
+/// Whether the scene moves what moves once: not where the gallery holds motion, or draws each frame of it itself.
+pub(crate) fn moves_what_ends() -> bool {
+    !super::loops::held() && !super::loops::sampled() && !super::loops::each_is_drawn()
 }
 
 /// How the scene moves a loop. Clones are the same.
@@ -256,6 +277,14 @@ impl MovedByScene {
         self.origin = origin;
         self
     }
+
+    fn origin_in(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        bounds.origin
+            + point(
+                bounds.size.width * self.origin.x,
+                bounds.size.height * self.origin.y,
+            )
+    }
 }
 
 impl Element for MovedByScene {
@@ -284,12 +313,20 @@ impl Element for MovedByScene {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.prepaint(window, cx);
+        let origin = self.origin_in(bounds);
+        let child = &mut self.child;
+        if self.motion.is_once() {
+            window.prepaint_moving(&self.motion, bounds, origin, |window| {
+                child.prepaint(window, cx);
+            });
+        } else {
+            child.prepaint(window, cx);
+        }
     }
 
     fn paint(
@@ -302,12 +339,15 @@ impl Element for MovedByScene {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let origin = bounds.origin
-            + point(
-                bounds.size.width * self.origin.x,
-                bounds.size.height * self.origin.y,
-            );
+        let origin = self.origin_in(bounds);
         let child = &mut self.child;
+        if self.motion.is_once() {
+            let paint = |window: &mut Window| child.paint(window, cx);
+            if !window.paint_moving(&self.motion, bounds, origin, paint) {
+                self.by.cant(window);
+            }
+            return;
+        }
         let (motion, by) = (self.motion.clone(), self.by.clone());
         Moving { motion, by }.paint(bounds, origin, window, |window| child.paint(window, cx));
     }

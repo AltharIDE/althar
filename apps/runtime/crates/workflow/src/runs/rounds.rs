@@ -15,6 +15,7 @@ use althar_rt_store::{ActError, ReadError};
 
 use super::Runs;
 use super::admission::Attempt;
+use super::following::{Follows, planned};
 use super::making::{NewRun, graph_of};
 use super::quiet::round_of;
 use super::record::{Run, current_run, implement_of, steps_of};
@@ -231,8 +232,9 @@ impl Runs {
         self.0.start_of_work(task_id).await
     }
 
-    /// A quick task's branch, made now whether or not its lead changed anything, so all it did is on one.
-    pub async fn branches_change(&self, task_id: &str) -> Result<(), ActError> {
+    /// A task's branch, made now where its worktree has none, whether or not its lead changed anything, so all it did is on one:
+    /// those made.
+    pub async fn branches_change(&self, task_id: &str) -> Result<Vec<String>, ActError> {
         self.0.changes.branches_change(task_id).await
     }
 
@@ -254,8 +256,7 @@ impl Runs {
 
 /// A plan's or a run's parameters as its task's is made a change: its review in place of any it had, its ending, and nothing
 /// more of staying here; `publishes`, for a round under way.
-fn reshaped(parameters: &str, made: &MadeChange, publishes: bool) -> Result<Json, ActError> {
-    let mut plan = read_plan(parameters)?;
+fn reshaped(mut plan: Json, made: &MadeChange, publishes: bool) -> Json {
     let mut steps = steps_of(&plan);
     steps.retain(|step| step.text_of("key") != Some("review"));
     steps.extend(made.review.clone());
@@ -266,73 +267,10 @@ fn reshaped(parameters: &str, made: &MadeChange, publishes: bool) -> Result<Json
     if publishes {
         plan.set_before("publishes", true, &[]);
     }
-    Ok(plan)
-}
-
-/// One of a task's runs its plan's change is in.
-struct Follows {
-    id: String,
-    project: String,
-    plan: Option<String>,
-    parameters: String,
-    state: String,
-    execution: String,
+    plan
 }
 
 impl Follows {
-    /// Its plan's, which the rounds after it copy, and the latest, a round of it or the same.
-    fn of(
-        connection: &Connection,
-        task_id: &str,
-        plan_id: Option<&str>,
-    ) -> Result<Vec<Self>, ReadError> {
-        rows(
-            connection,
-            "SELECT r.id, r.project_id, r.plan_id, r.parameters, r.state, e.id AS execution_id
-            FROM runs r JOIN workflow_executions e ON e.run_id = r.id
-            WHERE r.task_id = ?1 AND (r.plan_id = ?2
-              OR r.id = (SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1))",
-            (task_id, plan_id.unwrap_or_default()),
-            |row| {
-                Ok(Self {
-                    id: row.get(0)?,
-                    project: row.get(1)?,
-                    plan: row.get(2)?,
-                    parameters: row.get(3)?,
-                    state: row.get(4)?,
-                    execution: row.get(5)?,
-                })
-            },
-        )
-    }
-
-    /// Its graph has the steps it has now, as a patch to it.
-    fn patches(
-        &self,
-        writing: &Writing<'_>,
-        parameters: &Json,
-        round: bool,
-    ) -> Result<(), ActError> {
-        let revision: Option<i64> = writing.read(|connection| {
-            let graph = "SELECT graph_revision FROM workflow_executions WHERE id = ?1";
-            first(connection, graph, [&self.execution], |row| row.get(0)).map_err(ActError::from)
-        })?;
-        let next = revision.unwrap_or(1) + 1;
-        writing.insert(&set!("execution_graph_revisions";
-            "project_id" => self.project.clone(),
-            "execution_id" => self.execution.clone(),
-            "revision" => next,
-            "graph" => graph_of(writing, &steps_of(parameters), round)?.text(),
-            "cause" => "patch".to_owned(),
-            "created_at" => writing.timestamp()?,
-        ))?;
-        writing.change(
-            &self.execution,
-            &set!("workflow_executions"; "graph_revision" => next),
-        )?;
-        Ok(())
-    }
-
     /// A round's work is counted from where the task started: what its lead did before the person asked is the change's too.
     fn counts_from(&self, writing: &Writing<'_>, start: &Json) -> Result<(), ActError> {
         let attempts: Vec<(String, String)> = writing.read(|connection| {
@@ -360,47 +298,25 @@ impl Follows {
 pub fn make_change(writing: &Writing<'_>, made: &MadeChange) -> Result<bool, ActError> {
     let task = made.task_id.as_str();
     let said = || fields! { "review" => made.review.clone(), "end" => made.end.clone() };
-    let fact = |project: &str, of: (AggregateType, &str, i64), kind| {
-        let (aggregate_type, aggregate_id, revision) = of;
-        writing.record(&Fact {
-            project_id: Some(project),
-            aggregate_type,
-            aggregate_id,
-            revision,
-            kind,
-            payload: said(),
-            actor_id: &made.actor_id,
-            command_id: None,
-        })
-    };
-    let plan: Option<(String, String, String)> = writing.read(|connection| {
-        let plan = "SELECT id, project_id, parameters FROM task_plans WHERE task_id = ?1 AND state IN ('proposed', 'accepted')
-              ORDER BY proposed_at DESC LIMIT 1";
-        let read = |row: &althar_record::rusqlite::Row<'_>| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        };
-        first(connection, plan, [task], read).map_err(ActError::from)
-    })?;
-    if let Some((id, project, parameters)) = &plan {
-        let parameters = reshaped(parameters, made, false)?.text();
-        let revision = writing.change(id, &set!("task_plans"; "parameters" => parameters))?;
-        let of = (AggregateType::TaskPlan, id.as_str(), revision);
-        fact(project, of, "task_plan.made_change")?;
+    let actor = made.actor_id.as_str();
+    let plan = writing.read(|connection| planned(connection, task).map_err(ActError::from))?;
+    if let Some(plan) = &plan {
+        let parameters = reshaped(plan.parameters()?, made, false);
+        let fact = (actor, "task_plan.made_change", said());
+        plan.keeps_as(writing, &parameters, fact)?;
     }
-    let plan_id = plan.as_ref().map(|(id, _, _)| id.as_str());
+    let plan_id = plan.as_ref().map(|plan| plan.id.as_str());
     let follow = writing
         .read(|connection| Follows::of(connection, task, plan_id).map_err(ActError::from))?;
     let mut under_way = false;
     for run in follow {
-        let going = matches!(run.state.as_str(), "running" | "suspended");
-        let round = run.plan.is_none() && going;
-        under_way |= going;
-        let parameters = reshaped(&run.parameters, made, round)?;
-        let revision = writing.change(&run.id, &set!("runs"; "parameters" => parameters.text()))?;
-        let of = (AggregateType::Run, run.id.as_str(), revision);
-        fact(&run.project, of, "run.made_change")?;
-        if going {
-            run.patches(writing, &parameters, round)?;
+        let round = run.is_round && run.is_going;
+        under_way |= run.is_going;
+        let parameters = reshaped(run.kept.parameters()?, made, round);
+        let fact = (actor, "run.made_change", said());
+        run.kept.keeps_as(writing, &parameters, fact)?;
+        if run.is_going {
+            run.patches(writing, &parameters)?;
         }
         if round {
             run.counts_from(writing, &made.start)?;

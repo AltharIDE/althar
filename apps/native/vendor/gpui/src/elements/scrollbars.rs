@@ -859,6 +859,16 @@ impl DrawnScrollbars {
         heard
     }
 
+    /// [`Self::paint`], of a box whose content is `offset` from its place.
+    pub(crate) fn paint_scrolling(
+        self,
+        offset: Rc<RefCell<Point<Pixels>>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.paint(Rc::new(super::div::ScrolledBox(offset)), window, cx);
+    }
+
     /// Paints them over the content, and hears the pointer on them.
     pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
         let view = window.current_view();

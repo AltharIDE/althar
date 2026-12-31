@@ -1,12 +1,14 @@
 //! A project's automations: making, changing, turning on, pausing and deleting them, undoing what an agent changed of one, and the
 //! switches for all of them (packages/runtime/src/api/automations.ts). Reading them is with the project's other reads.
 
+use althar_record::Writing;
 use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::automations::{self, By, Definition};
 use althar_wire::generated::{
     AutomationDefinition, ChangeAutomationPayload, DeleteAutomationPayload, MakeAutomationPayload,
-    MakeAutomationSuccess, PauseAutomationPayload, SetAutomationPostsReviewsPayload,
-    SetAutomationsPausedPayload, TurnOnAutomationPayload, UndoAutomationChangePayload,
+    MakeAutomationSuccess, PauseAutomationPayload, RunAutomationNowPayload,
+    SetAutomationPostsReviewsPayload, SetAutomationsPausedPayload, TurnOnAutomationPayload,
+    UndoAutomationChangePayload,
 };
 use althar_wire::server::Answered;
 use serde_json::Value;
@@ -31,11 +33,22 @@ fn definition(given: &AutomationDefinition) -> Result<Definition, ActError> {
     Ok(Definition::of(&given).ok_or_else(|| unread("it breaks its schema's rules"))?)
 }
 
+/// `act`, then the clock is told: when each runs next may have changed.
+async fn moves<P: Send + 'static, T: Send + 'static>(
+    asked: Commanded<P>,
+    write: impl FnOnce(&Writing<'_>, &Commanded<P>) -> Result<T, ActError> + Send + 'static,
+) -> Answered<T> {
+    let automations = asked.services.automations.clone();
+    let done = act(asked, write).await?;
+    automations.changed();
+    Ok(done)
+}
+
 /// `MakeAutomation`: on at once where the person says so.
 pub async fn make_automation(
     asked: Commanded<MakeAutomationPayload>,
 ) -> Answered<MakeAutomationSuccess> {
-    let made = act(asked, |writing, asked| {
+    let made = moves(asked, |writing, asked| {
         let given = &asked.payload;
         let by = By {
             actor_id: &asked.caller.identity.actor_id,
@@ -53,7 +66,7 @@ pub async fn make_automation(
 
 /// `ChangeAutomation`: the person's change, which leaves it standing as it did.
 pub async fn change_automation(asked: Commanded<ChangeAutomationPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    moves(asked, |writing, asked| {
         let given = &asked.payload;
         let actor = &asked.caller.identity.actor_id;
         let definition = definition(&given.definition)?;
@@ -64,7 +77,7 @@ pub async fn change_automation(asked: Commanded<ChangeAutomationPayload>) -> Ans
 
 /// `TurnOnAutomation`: from its page, or from its card, as it was there.
 pub async fn turn_on_automation(asked: Commanded<TurnOnAutomationPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    moves(asked, |writing, asked| {
         let given = &asked.payload;
         let actor = &asked.caller.identity.actor_id;
         let (item, seen) = (given.item_id.as_deref(), given.revision);
@@ -75,7 +88,7 @@ pub async fn turn_on_automation(asked: Commanded<TurnOnAutomationPayload>) -> An
 
 /// `PauseAutomation`.
 pub async fn pause_automation(asked: Commanded<PauseAutomationPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    moves(asked, |writing, asked| {
         let actor = &asked.caller.identity.actor_id;
         automations::pause(writing, actor, &asked.payload.automation_id)
     })
@@ -84,7 +97,7 @@ pub async fn pause_automation(asked: Commanded<PauseAutomationPayload>) -> Answe
 
 /// `DeleteAutomation`.
 pub async fn delete_automation(asked: Commanded<DeleteAutomationPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    moves(asked, |writing, asked| {
         let actor = &asked.caller.identity.actor_id;
         automations::remove(writing, actor, &asked.payload.automation_id)
     })
@@ -93,7 +106,7 @@ pub async fn delete_automation(asked: Commanded<DeleteAutomationPayload>) -> Ans
 
 /// `UndoAutomationChange`: the person's Undo on an agent's card.
 pub async fn undo_automation_change(asked: Commanded<UndoAutomationChangePayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    moves(asked, |writing, asked| {
         let actor = &asked.caller.identity.actor_id;
         automations::undo(writing, actor, &asked.payload.item_id)
     })
@@ -114,10 +127,19 @@ pub async fn set_automation_posts_reviews(
 
 /// `SetAutomationsPaused`: every one of them, whatever its project.
 pub async fn set_automations_paused(asked: Commanded<SetAutomationsPausedPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
+    moves(asked, |writing, asked| {
         automations::set_all_paused(writing, asked.payload.paused)
     })
     .await
+}
+
+/// `RunAutomationNow`: once, with every limit a run has, whether it is on or not yet, as the person saw it.
+pub async fn run_automation_now(asked: Commanded<RunAutomationNowPayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let (item, seen) = (given.item_id.as_deref(), given.revision);
+    let automations = &asked.services.automations;
+    let running = Box::pin(automations.run_now(&given.automation_id, item, seen));
+    running.await.map_err(asked.failed())
 }
 
 #[cfg(test)]

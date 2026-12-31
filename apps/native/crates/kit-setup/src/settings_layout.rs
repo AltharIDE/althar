@@ -122,7 +122,8 @@ impl RenderOnce for SettingsLayout {
             .on(div()
                 .id(id.clone())
                 .overflow_y_scroll()
-                .track_scroll(&scroll))
+                .track_scroll(&scroll)
+                .slides())
             .refine(&self.style)
             .when_some(self.banner, |page, banner| page.element(banner))
             .child(

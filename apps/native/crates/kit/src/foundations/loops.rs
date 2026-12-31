@@ -18,6 +18,7 @@ use gpui_kit::{App, ElementId, EntityId, Window};
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAMPLED: AtomicBool = AtomicBool::new(false);
 static UNSEEN: AtomicBool = AtomicBool::new(false);
+static EACH: AtomicBool = AtomicBool::new(false);
 
 /// Holds every loop at its start from now on, or lets them go again.
 pub fn hold(held: bool) {
@@ -33,6 +34,17 @@ pub fn sample(sampled: bool) {
 /// Whether loops run without asking for frames, while the gallery samples motion ([`sample`]).
 pub fn sampled() -> bool {
     SAMPLED.load(Ordering::Relaxed)
+}
+
+/// Says that each frame is drawn anew and read as it is drawn, as the gallery's captures are, and never shown: the scene
+/// moves nothing on from there.
+pub fn draws_each() {
+    EACH.store(true, Ordering::Relaxed);
+}
+
+/// Whether each frame is drawn anew and read so ([`draws_each`]).
+pub fn each_is_drawn() -> bool {
+    EACH.load(Ordering::Relaxed)
 }
 
 /// Says that nothing drawn so far is seen, or that it is from now on: the gallery draws a story more than once before

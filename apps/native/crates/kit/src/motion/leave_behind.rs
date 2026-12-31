@@ -21,7 +21,7 @@ use std::{
 };
 
 use althar_tokens as tokens;
-use gpui_kit::{App, ElementId, IntoElement, Window};
+use gpui_kit::{App, ElementId, IntoElement, LoopMotion, Window};
 
 use super::{EXIT, LINEAR, Timing, Transform};
 
@@ -172,6 +172,8 @@ pub fn modal_part(
         eases: |passed| EXIT.easing.sample(passed),
         part: goes.part,
         shows: (goes.opacity, goes.scale),
+        moved_by: goes.moved_by.clone(),
+        by_scene: crate::foundations::looped::moves_what_ends(),
         shrinks_to,
         priority: tokens::Z_DIALOG as usize,
         about: Rc::new(goes),
@@ -180,13 +182,15 @@ pub fn modal_part(
 }
 
 /// What a modal's part shows as it is drawn, and whether it goes back to the size it grew from (not with less motion).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Goes {
     /// Its name for the motion capture: its class on the web.
     pub part: &'static str,
     pub opacity: f32,
     pub scale: f32,
     pub shrinks: bool,
+    /// What the scene moves it with as it comes, to what it shows ([`super::Pop::moved`]).
+    pub moved_by: Option<LoopMotion>,
     /// How far its style puts it across, as a share of its width, for the capture.
     pub across: f32,
 }
@@ -199,6 +203,7 @@ impl Goes {
             opacity: 1.,
             scale: 1.,
             shrinks: false,
+            moved_by: None,
             across: 0.,
         }
     }

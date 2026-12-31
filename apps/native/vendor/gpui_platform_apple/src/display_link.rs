@@ -1,4 +1,5 @@
 use crate::dispatcher::{MainQueue, main_queue};
+use gpui::DisplayTime;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained,
@@ -7,10 +8,50 @@ use objc2::{
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
 pub use objc2_quartz_core::CADisplayLink;
-use std::cell::{Cell, RefCell};
+use objc2_quartz_core::{CACurrentMediaTime, CAFrameRateRange};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// An instant of Core Animation's clock on Rust's own: both count the machine's uptime, from another start.
+pub fn instant_of(media_time: f64) -> Option<Instant> {
+    let (now, media_now) = (Instant::now(), CACurrentMediaTime());
+    let ahead = media_time - media_now;
+    let far = Duration::try_from_secs_f64(ahead.abs()).ok()?;
+    match ahead >= 0. {
+        true => now.checked_add(far),
+        false => now.checked_sub(far),
+    }
+}
+
+/// What a window asks of a display that shows up to `most` frames a second, and may show fewer: all of them, while it asks
+/// for any, and no fewer than two in three. Left to itself such a display goes by what it takes the content to need, which
+/// falls while something moves that no hand does. One of 60 or fewer has no other rate to go by.
+fn rates_of(most: f32) -> Option<(f32, f32, f32)> {
+    (most.is_finite() && most > 60.).then(|| ((most * 2. / 3.).floor(), most, most))
+}
+
+/// When what is drawn at this tick shows, as the link says it.
+fn display_time_of(link: &CADisplayLink) -> Option<DisplayTime> {
+    let (last, target) = (link.timestamp(), link.targetTimestamp());
+    // A display whose rate varies says how long it shows this frame by the two; one that says nothing of it, its own.
+    let every = if target > last {
+        target - last
+    } else {
+        link.duration()
+    };
+    Some(DisplayTime {
+        at: instant_of(target)?,
+        every: Duration::try_from_secs_f64(every)
+            .ok()
+            .filter(|every| !every.is_zero())?,
+    })
+}
 
 struct DisplayLinkTargetIvars {
-    callback: Box<dyn Fn()>,
+    callback: Box<dyn Fn(&CADisplayLink)>,
 }
 
 define_class!(
@@ -24,17 +65,20 @@ define_class!(
 
     impl DisplayLinkTarget {
         #[unsafe(method(displayLinkFired:))]
-        fn display_link_fired(&self, _link: &CADisplayLink) {
+        fn display_link_fired(&self, link: &CADisplayLink) {
             // The callback may drop its `DisplayLink`, which calls `invalidate`
             // and releases the link's strong reference to `self`.
             let target = self.retain();
-            (target.ivars().callback)();
+            (target.ivars().callback)(link);
         }
     }
 );
 
 impl DisplayLinkTarget {
-    fn new(main_thread: MainThreadMarker, callback: impl Fn() + 'static) -> Retained<Self> {
+    fn new(
+        main_thread: MainThreadMarker,
+        callback: impl Fn(&CADisplayLink) + 'static,
+    ) -> Retained<Self> {
         let this = Self::alloc(main_thread).set_ivars(DisplayLinkTargetIvars {
             callback: Box::new(callback),
         });
@@ -53,6 +97,8 @@ pub struct DisplayLink {
     link: Retained<CADisplayLink>,
     target: Retained<DisplayLinkTarget>,
     invalidated: Cell<bool>,
+    /// The most frames a second its display shows, as last said; nothing where it wasn't.
+    most: Cell<Option<f32>>,
     _main_thread: MainThreadMarker,
 }
 
@@ -62,7 +108,7 @@ impl DisplayLink {
     pub fn new(
         main_thread: MainThreadMarker,
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
-        callback: impl Fn() + 'static,
+        callback: impl Fn(&CADisplayLink) + 'static,
     ) -> Self {
         Self::build(main_thread, false, create, callback)
     }
@@ -72,7 +118,7 @@ impl DisplayLink {
     pub fn new_paused(
         main_thread: MainThreadMarker,
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
-        callback: impl Fn() + 'static,
+        callback: impl Fn(&CADisplayLink) + 'static,
     ) -> Self {
         Self::build(main_thread, true, create, callback)
     }
@@ -81,7 +127,7 @@ impl DisplayLink {
         main_thread: MainThreadMarker,
         paused: bool,
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
-        callback: impl Fn() + 'static,
+        callback: impl Fn(&CADisplayLink) + 'static,
     ) -> Self {
         let target = DisplayLinkTarget::new(main_thread, callback);
         let link = Self::attach(&target, paused, create);
@@ -89,6 +135,7 @@ impl DisplayLink {
             link,
             target,
             invalidated: Cell::new(false),
+            most: Cell::new(None),
             _main_thread: main_thread,
         }
     }
@@ -115,11 +162,28 @@ impl DisplayLink {
         let paused = self.is_paused();
         self.link.invalidate();
         self.link = Self::attach(&self.target, paused, create);
+        if let Some(most) = self.most.take() {
+            self.shows_up_to(most);
+        }
+    }
+
+    /// Its display shows up to `most` frames a second: it ticks at that rate while it isn't paused.
+    pub fn shows_up_to(&self, most: f32) {
+        if self.is_invalidated() || self.most.replace(Some(most)) == Some(most) {
+            return;
+        }
+        // Nothing is asked of one that has but its own, as of a link just made.
+        let (least, most, wanted) = rates_of(most).unwrap_or_default();
+        self.link
+            .setPreferredFrameRateRange(CAFrameRateRange::new(least, most, wanted));
     }
 
     /// Starts delivering vsync ticks for the main display on iOS/iPadOS.
     #[cfg(target_os = "ios")]
-    pub fn for_main_display(main_thread: MainThreadMarker, callback: impl Fn() + 'static) -> Self {
+    pub fn for_main_display(
+        main_thread: MainThreadMarker,
+        callback: impl Fn(&CADisplayLink) + 'static,
+    ) -> Self {
         Self::new(
             main_thread,
             |target, selector| {
@@ -241,6 +305,8 @@ pub struct DisplayLinkFrames {
     link: RefCell<DisplayLink>,
     demand: FrameDemand,
     turns: FrameTurns,
+    /// When the display shows what was asked for by the last tick.
+    shows: Rc<Cell<Option<DisplayTime>>>,
 }
 
 impl DisplayLinkFrames {
@@ -249,11 +315,23 @@ impl DisplayLinkFrames {
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
         callback: impl Fn() + 'static,
     ) -> Self {
+        let shows = Rc::new(Cell::new(None));
+        let ticked = shows.clone();
+        let tick = move |link: &CADisplayLink| {
+            ticked.set(display_time_of(link));
+            callback();
+        };
         Self {
-            link: RefCell::new(DisplayLink::new_paused(main_thread, create, callback)),
+            link: RefCell::new(DisplayLink::new_paused(main_thread, create, tick)),
             demand: FrameDemand::default(),
             turns: FrameTurns::default(),
+            shows,
         }
+    }
+
+    /// When the display shows its frames, by its last tick.
+    pub fn shows(&self) -> Option<DisplayTime> {
+        self.shows.get()
     }
 
     /// Whether this tick's frame is to be drawn at the end of the main queue, since what waits there had no turn since
@@ -265,6 +343,11 @@ impl DisplayLinkFrames {
     /// Whether the frame put at the end of the main queue is still to be drawn there.
     pub fn take_handed(&self) -> bool {
         self.turns.take_handed() && self.demand.active.get()
+    }
+
+    /// Its display shows up to `most` frames a second ([`DisplayLink::shows_up_to`]).
+    pub fn shows_up_to(&self, most: f32) {
+        self.link.borrow().shows_up_to(most);
     }
 
     pub fn resume(&self) {
@@ -339,6 +422,15 @@ impl DisplayLinkFrames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_display_of_more_than_60_is_asked_for_all_it_can_show() {
+        assert_eq!(rates_of(120.), Some((80., 120., 120.)));
+        assert_eq!(rates_of(144.), Some((96., 144., 144.)));
+        for most in [60., 50., 0., f32::NAN] {
+            assert_eq!(rates_of(most), None, "it has but its own");
+        }
+    }
 
     #[test]
     fn frames_pause_only_when_gpui_neither_presents_nor_asks_again() {

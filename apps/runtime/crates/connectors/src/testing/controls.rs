@@ -100,6 +100,11 @@ impl FakeService {
         comment
     }
 
+    /// Its clock is at this time from now on, a second further at each thing that happens.
+    pub fn clock_at(&self, iso: &str) {
+        self.lock().clock_at(iso);
+    }
+
     /// Someone reviews a change.
     pub fn review_as(
         &self,

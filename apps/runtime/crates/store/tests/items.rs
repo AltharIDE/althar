@@ -60,7 +60,7 @@ fn each_kind_reads_as_it_is_kept() {
                     let mut content = sample.clone();
                     match value {
                         Some(value) => content.set_before(field, value, &[]),
-                        None => content.remove(field),
+                        None => drop(content.remove(field)),
                     }
                     let read = read(kind_of(&name), &content.text());
                     assert_eq!(

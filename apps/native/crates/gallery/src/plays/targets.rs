@@ -1269,6 +1269,7 @@ pub(super) mod tests {
             style: Vec::new(),
             computed: Vec::new(),
             over: false,
+            carried: None,
         }
     }
 

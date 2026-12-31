@@ -34,6 +34,16 @@ export type HostAct =
   | ({ readonly act: 'push'; readonly head?: string } & On)
   | ({ readonly act: 'merge' | 'close' | 'reopen' | 'ready' | 'draft' | 'enqueue' } & On)
   | ({ readonly act: 'dequeue'; readonly why: NonNullable<ChangeRequest['leftQueue']> } & On)
+  /** Its clock is at this time from now on: it goes by itself, not by the scenario's, a second at each thing that happens. */
+  | { readonly act: 'clock'; readonly at: string }
+  /** An issue opened in a repository, by its ref, `owner/repo#1`: the account's where `assigned`. */
+  | {
+      readonly act: 'issue'
+      readonly ref: string
+      readonly title: string
+      readonly labels?: ReadonlyArray<string>
+      readonly assigned?: boolean
+    }
   /** Its target branches merge through a queue from now on. */
   | { readonly act: 'queues' }
   /** They require these checks from now on. */
@@ -80,6 +90,10 @@ const done = (host: FakeControls, one: HostAct): void => {
       return host.enqueueByHand(one.number)
     case 'dequeue':
       return host.dequeue(one.number, one.why)
+    case 'clock':
+      return host.clockAt(one.at)
+    case 'issue':
+      return void host.addIssue({ ref: one.ref, title: one.title, assigned: one.assigned ?? false, with: { labels: one.labels ?? [] } })
     case 'queues':
       return host.mergeQueue()
     case 'requires':

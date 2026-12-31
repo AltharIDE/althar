@@ -88,6 +88,8 @@ zip = { version = "=9.10.1", default-features = false, features = ["deflate-flat
 
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
+# A pattern the person wrote, matched as JavaScript matches it: one that goes back over itself is given up after so many steps.
+fancy-regex = { version = "=0.22.0", default-features = false, features = ["std", "unicode", "variable-lookbehinds"] }
 # Whether a pattern of the person's reads as JavaScript's, which is how Claude Code reads a hook's matcher.
 regress = { version = "=0.12.0", default-features = false, features = ["backend-pikevm", "std"] }
 # YAML's events, to read the front matter of a skill as `js-yaml` does.

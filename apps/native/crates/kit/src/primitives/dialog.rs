@@ -31,7 +31,6 @@ use crate::{
         Pop,
         leave_behind::{Goes, modal_part},
         page_turn::PageTurn,
-        scaled,
     },
     observe::Observe,
     observe::ObservePart as _,
@@ -656,9 +655,11 @@ impl RenderOnce for Dialog {
             ..Default::default()
         };
         let dialog = crate::aria::AriaExt::aria(dialog, covers).observe();
+        let (grows_by, fades_by) = pop.moved_by();
         let goes = Goes {
             scale,
             opacity,
+            moved_by: grows_by,
             shrinks: !crate::motion::reduced_motion(cx),
             across: -0.5,
             ..Goes::fading("dialog")
@@ -678,21 +679,24 @@ impl RenderOnce for Dialog {
             .w(viewport.width)
             .h(viewport.height)
             // `.overlay`, the scrim, as the web's motion capture names it.
-            .child(modal_part(
-                id.clone(),
-                Goes {
-                    opacity,
-                    ..Goes::fading("overlay")
-                },
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(colour(theme.scrim))
-                    .opacity(opacity)
-                    .part("overlay"),
-            ))
+            .child(
+                pop.fade(modal_part(
+                    id.clone(),
+                    Goes {
+                        opacity,
+                        moved_by: fades_by,
+                        ..Goes::fading("overlay")
+                    },
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(colour(theme.scrim))
+                        .opacity(opacity)
+                        .part("overlay"),
+                )),
+            )
             .child(
                 div()
                     .absolute()
@@ -701,16 +705,13 @@ impl RenderOnce for Dialog {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(
-                        scaled(
-                            Measure {
-                                child: dialog,
-                                layer: bounds_of,
-                            },
-                            scale,
-                        )
-                        .origin(point(0.5, 0.5)),
-                    ),
+                    .child(pop.draw(
+                        Measure {
+                            child: dialog,
+                            layer: bounds_of,
+                        },
+                        point(0.5, 0.5),
+                    )),
             )
             // The page under it takes no pointer while it is open.
             .occlude();
@@ -1279,8 +1280,7 @@ mod tests {
         }
     }
 
-    /// Closed as it still comes in, it goes from what it last showed: not from what was drawn at that very instant and never
-    /// shown.
+    /// Closed as it still comes in, it goes from what it last showed.
     #[test]
     fn closed_as_it_comes_in_it_goes_from_what_it_showed() {
         let mut app = app();
@@ -1288,22 +1288,19 @@ mod tests {
         *asked.borrow_mut() = vec!["one"];
         change(cx);
         after(Duration::from_millis(30), cx);
-        let showed = modals(cx);
-        assert!(
-            showed
-                .iter()
-                .all(|(_, opacity, _)| *opacity > 0. && *opacity < 1.)
-        );
-        after(Duration::from_millis(20), cx);
-        let never_shown = modals(cx);
+        // The scene fades it in: as much of what is under it still shows.
+        let showed = 1. - cx.update(|window, _| window.laid_back())[0];
+        assert!(showed > 0. && showed < 1.);
         asked.borrow_mut().clear();
         change(cx);
         let goes = modals(cx);
         assert_eq!(goes.len(), 2);
         // The box came in as opaque as the scrim.
         for (part, opacity, _) in goes {
-            assert_eq!(opacity, showed[0].1, "{part}");
-            assert!(never_shown[0].1 > opacity, "{part}");
+            assert!(
+                (opacity - showed).abs() < 1e-3,
+                "{part}: {opacity} {showed}"
+            );
         }
     }
 

@@ -1629,6 +1629,15 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     }
 
     /// Track the scroll state of this element with the given handle.
+    /// What it holds goes with it as it scrolls, as it was drawn, by whole device pixels: in a kept part ([`crate::kept`]), where
+    /// a scroll then draws nothing but its scrollbars. What it holds is drawn 2,000 px past what shows of it for that, and
+    /// where it is once it rests, or as anything but the wheel is heard. Not for one that says anything else by how far it
+    /// is scrolled, whether in it or beside it.
+    fn slides(mut self) -> Self {
+        self.interactivity().slides = true;
+        self
+    }
+
     fn track_scroll(mut self, scroll_handle: &ScrollHandle) -> Self {
         self.interactivity().tracked_scroll_handle = Some(scroll_handle.clone());
         self
@@ -2133,7 +2142,8 @@ impl Element for Div {
                 }
                 window.stack_content();
 
-                window.with_image_cache(image_cache, |window| {
+                let content = window.keeping.content.take();
+                let mut children = |window: &mut Window, cx: &mut App| {
                     window.with_element_offset(scroll_offset, |window| {
                         if let Some(order_fn) = &self.prepaint_order_fn {
                             let order = order_fn(window, cx);
@@ -2148,6 +2158,14 @@ impl Element for Div {
                             }
                         }
                     });
+                };
+                window.with_image_cache(image_cache, |window| {
+                    match content {
+                        Some((content, (by, max))) => {
+                            window.prepaint_content(&content, bounds, (&by, max), cx, children)
+                        }
+                        None => children(window, cx),
+                    }
 
                     if let Some(listener) = self.prepaint_listener.as_ref() {
                         listener(children_bounds, window, cx);
@@ -2175,6 +2193,7 @@ impl Element for Div {
             .as_mut()
             .map(|provider| provider.provide(window, cx));
 
+        let slid = self.interactivity.slid.clone();
         window.with_image_cache(image_cache, |window| {
             self.interactivity.paint(
                 global_id,
@@ -2189,8 +2208,14 @@ impl Element for Div {
                         return;
                     }
 
-                    for child in &mut self.children {
-                        child.paint(window, cx);
+                    let mut children = |window: &mut Window, cx: &mut App| {
+                        for child in &mut self.children {
+                            child.paint(window, cx);
+                        }
+                    };
+                    match &slid {
+                        Some([content, _]) => window.paint_in_a_box(content, cx, children),
+                        None => children(window, cx),
                     }
                 },
             )
@@ -2226,7 +2251,7 @@ pub(crate) struct AriaProperties {
 }
 
 /// What a box's own scrollbars move.
-struct ScrolledBox(Rc<RefCell<Point<Pixels>>>);
+pub(crate) struct ScrolledBox(pub(crate) Rc<RefCell<Point<Pixels>>>);
 
 impl scrollbars::Scrolls for ScrolledBox {
     fn offset(&self) -> Point<Pixels> {
@@ -2248,6 +2273,10 @@ pub struct Interactivity {
     /// What its content shows in, where scrollbars take room beside it.
     pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
     pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
+    /// Whether what it holds goes with it as it scrolls, as it was drawn ([`StatefulInteractiveElement::slides`]).
+    pub(crate) slides: bool,
+    /// Its content and its scrollbars as parts of their own, where it does.
+    pub(crate) slid: Option<[Rc<crate::kept::Facts>; 2]>,
     /// The element ID of the element. In id is required to support a stateful subset of the interactivity such as on_click.
     pub element_id: Option<ElementId>,
     /// Whether the element was clicked. This will only be present after layout.
@@ -2261,6 +2290,8 @@ pub struct Interactivity {
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
+    /// The furthest it scrolls each way, as this frame has it.
+    pub(crate) scroll_max: Point<Pixels>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
@@ -2592,6 +2623,17 @@ impl Interactivity {
 
                                 let mut scrolling = (self.scroll_offset.is_some())
                                     .then(|| self.scrolling(bounds, &style, window, cx));
+                                self.slid = (self.slides && window.open_part().is_some())
+                                    .then(|| element_state.as_mut())
+                                    .flatten()
+                                    .map(|state| {
+                                        state
+                                            .slid
+                                            .get_or_insert_with(|| {
+                                                [(); 2].map(|_| window.part_of_a_box(cx))
+                                            })
+                                            .clone()
+                                    });
                                 let scroll_offset = self.clamp_scroll_position(
                                     bounds,
                                     &style,
@@ -2599,8 +2641,20 @@ impl Interactivity {
                                     window,
                                     cx,
                                 );
+                                let scroll_offset = match self.slid {
+                                    Some(_) => window.whole_offset(scroll_offset),
+                                    None => scroll_offset,
+                                };
+                                self.scroll_max = scrolling
+                                    .as_ref()
+                                    .map_or(Point::default(), |scrolling| scrolling.max);
                                 self.beside_scrollbars =
                                     scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
+                                window.keeping.content = (self.slid.as_ref())
+                                    .zip(self.scroll_offset.clone())
+                                    .map(|([content, _], by)| {
+                                        (content.clone(), (by, self.scroll_max))
+                                    });
                                 let own = hitbox.clone();
                                 let result =
                                     window.with_content_mask(self.beside_scrollbars, |window| {
@@ -2610,6 +2664,31 @@ impl Interactivity {
                                             })
                                         })
                                     });
+                                let bars = (self.slid.clone()).zip(self.scroll_offset.clone());
+                                if let Some((scrolling, ([_, bars], offset))) =
+                                    scrolling.as_ref().zip(bars)
+                                {
+                                    let kept = (element_state.as_mut())
+                                        .map(|state| state.scrollbars.get_or_insert_default());
+                                    let kept = kept.cloned();
+                                    let (style, at) = (style.clone(), offset.clone());
+                                    let (inside, room) = (scrolling.inside, scrolling.room);
+                                    let max = scrolling.max;
+                                    let draw = Rc::new(move |window: &mut Window, cx: &mut App| {
+                                        let offset = *at.borrow();
+                                        let scrolling = Scrolling {
+                                            inside,
+                                            room,
+                                            offset,
+                                            max,
+                                        };
+                                        let keep = || kept.clone();
+                                        scrollbars::prepaint(&style, &scrolling, keep, window, cx)
+                                    });
+                                    self.scrollbars =
+                                        window.prepaint_bars(&bars, bounds, &offset, draw, cx);
+                                    return (result, element_state);
+                                }
                                 self.scrollbars = scrolling.and_then(|scrolling| {
                                     scrollbars::prepaint(
                                         &style,
@@ -2747,7 +2826,8 @@ impl Interactivity {
 
             // Whoever holds its handle can scroll it, or ask it to, without a word.
             let (now, handle) = (*scroll_offset, self.tracked_scroll_handle.clone());
-            let held = self.scroll_offset.clone();
+            // What slides is put where it is scrolled with nothing around it drawn.
+            let held = (self.scroll_offset.clone()).filter(|_| self.slid.is_none());
             window.drawn_by(move || {
                 held.as_ref().is_none_or(|held| *held.borrow() == now)
                     && (handle.as_ref()).is_none_or(|handle| !handle.asks_to_scroll())
@@ -2883,8 +2963,8 @@ impl Interactivity {
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
                                             let scrolls = Rc::new(ScrolledBox(offset));
-                                            let clear = (style.scroll_padding)
-                                                .to_pixels(window.rem_size());
+                                            let clear =
+                                                (style.scroll_padding).to_pixels(window.rem_size());
                                             let area = drawn
                                                 .hear_keys(scrolls, hitbox, window)
                                                 .area(bounds, clear);
@@ -2903,7 +2983,21 @@ impl Interactivity {
                                         if let Some(drawn) = self.scrollbars.take()
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
-                                            drawn.paint(Rc::new(ScrolledBox(offset)), window, cx);
+                                            match &self.slid {
+                                                Some([_, bars]) => {
+                                                    window.paint_in_a_box(bars, cx, |window, cx| {
+                                                        drawn.paint_scrolling(offset, window, cx)
+                                                    })
+                                                }
+                                                None => drawn.paint(
+                                                    Rc::new(ScrolledBox(offset)),
+                                                    window,
+                                                    cx,
+                                                ),
+                                            }
+                                        } else if let Some([_, bars]) = &self.slid {
+                                            // None show yet: they are drawn there as they do.
+                                            window.paint_in_a_box(bars, cx, |_, _| {});
                                         }
 
                                         if let Some(_hitbox) = hitbox {
@@ -3457,8 +3551,7 @@ impl Interactivity {
                 };
 
                 if has_mouse_down.borrow().is_none() {
-                    let is_hovered =
-                        !cx.has_active_drag() && hitbox.is_hovered(window);
+                    let is_hovered = !cx.has_active_drag() && hitbox.is_hovered(window);
                     if is_hovered != *was_hovered.borrow() {
                         let update_hover = update_hover.clone();
                         window.defer(cx, move |window, cx| {
@@ -3644,6 +3737,7 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            let (slides, max) = (self.slid.is_some(), self.scroll_max);
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3686,8 +3780,14 @@ impl Interactivity {
                     }
                     scroll_offset.y += delta_y;
                     scroll_offset.x += delta_x;
+                    // At its end, or with nothing to scroll, it doesn't move, and nothing is drawn for that.
+                    scroll_offset.x = scroll_offset.x.clamp(-max.x, px(0.));
+                    scroll_offset.y = scroll_offset.y.clamp(-max.y, px(0.));
                     if *scroll_offset != old_scroll_offset {
-                        cx.notify(current_view);
+                        match slides {
+                            true => window.draw_what_changed(),
+                            false => cx.notify(current_view),
+                        }
                     }
                 }
             });
@@ -3950,6 +4050,7 @@ pub struct InteractiveElementState {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     scrollbars: Option<scrollbars::KeptScrollbars>,
+    slid: Option<[Rc<crate::kept::Facts>; 2]>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     /// The bounds of the element's hitbox in the latest prepaint, used to check whether a pending
     /// or visible tooltip is still hovered after the element has moved.
@@ -6339,16 +6440,28 @@ mod tests {
 
         // From a quarter of a pixel down, half a pixel more of what it holds ends a whole pixel further, and a quarter
         // more on the same one.
-        for (from, past, most) in [(0., 30.5, 31.), (0., 30.25, 30.), (0.25, 30.25, 31.), (0., 0.25, 0.)] {
+        for (from, past, most) in [
+            (0., 30.5, 31.),
+            (0., 30.25, 30.),
+            (0.25, 30.25, 31.),
+            (0., 0.25, 0.),
+        ] {
             let handle = ScrollHandle::new();
             let given = handle.clone();
             let window: AnyWindowHandle = cx.add_window(|_, _| Page(given, px(0.), px(0.))).into();
-            let scale = cx.update_window(window, |_, window, _| window.scale_factor()).unwrap();
+            let scale = cx
+                .update_window(window, |_, window, _| window.scale_factor())
+                .unwrap();
             let window: AnyWindowHandle = cx
                 .add_window(|_, _| Page(handle.clone(), px(from / scale), px(past / scale)))
                 .into();
-            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-            assert_eq!(handle.max_offset().y, px(most / scale), "{past} past, from {from}");
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            assert_eq!(
+                handle.max_offset().y,
+                px(most / scale),
+                "{past} past, from {from}"
+            );
         }
     }
 

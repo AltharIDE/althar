@@ -10,11 +10,13 @@ mod buttons;
 mod changing;
 mod drafting;
 mod goals;
+mod in_place;
 mod leads;
 mod models;
 mod notes;
 pub mod planner;
 mod proposing;
+mod releading;
 mod settings;
 mod starting;
 mod tuning;
@@ -56,7 +58,8 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
     let [drafts, proposes, starts, draws, renames, sets] =
         std::array::from_fn(|_| planning.clone());
-    let [changes, passes, retries, compacts, tunes] = std::array::from_fn(|_| planning.clone());
+    let [changes, passes, retries, compacts, tunes, releads] =
+        std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("draft_task", move |call| {
             drafting::draft_task(drafts.clone(), call)
@@ -85,6 +88,9 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         })
         .with("compact_lead", move |call| {
             leads::compact_lead(compacts.clone(), call)
+        })
+        .with("change_lead", move |call| {
+            releading::change_lead(releads.clone(), call)
         })
         .with("tune_preset", move |call| {
             tuning::tune_preset(tunes.clone(), call)
@@ -117,9 +123,9 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         })
 }
 
-/// What starts work by itself, but for a run now, which comes with their runs.
+/// What starts work by itself.
 fn automations<A>(planning: &Planning) -> Handlers<A> {
-    let [proposes, changes, pauses, resumes] = std::array::from_fn(|_| planning.clone());
+    let [proposes, changes, pauses, resumes, runs] = std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("propose_automation", move |call| {
             automations::propose(proposes.clone(), call)
@@ -132,6 +138,9 @@ fn automations<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("resume_automation", move |call| {
             automations::resume(resumes.clone(), call)
+        })
+        .with("run_automation_now", move |call| {
+            automations::run(runs.clone(), call)
         })
 }
 

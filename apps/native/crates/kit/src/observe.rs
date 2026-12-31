@@ -886,8 +886,8 @@ mod recording {
     };
 
     use gpui_kit::{
-        App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
-        PaintedText, Pixels, Window, accesskit, px,
+        App, Bounds, Carrying, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
+        LayoutId, PaintedText, Pixels, Window, accesskit, px,
     };
 
     /// A part's accessibility node, as GPUI builds it for a screen reader, and where it was painted.
@@ -919,6 +919,8 @@ mod recording {
         pub focused: bool,
         /// The nearest node or named part it was drawn in.
         pub above: Option<Above>,
+        /// What the scene moves it with, once, where it does: [`nodes`] has its box and its opacity as the window shows it by then.
+        pub carried: Option<Carrying>,
     }
 
     /// A node or a named part, by its index in [`nodes`] or [`parts`]: what something was drawn in.
@@ -961,6 +963,9 @@ mod recording {
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
+        /// What the scene moves it with, once, where it does: [`parts`] has its box and its opacity as the window shows it
+        /// by then.
+        pub carried: Option<Carrying>,
     }
 
     /// An element of the kit's CSS engine, as a frame drew it ([`super::dom_element`]).
@@ -997,17 +1002,35 @@ mod recording {
         pub style: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
         /// What of its computed style is kept ([`super::DomSaid::computed`]).
         pub computed: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+        /// What the scene moves it with, once, where it does: [`dom`] has its box where the window shows it by then.
+        pub carried: Option<Carrying>,
+    }
+
+    /// `bounds` as drawn, where the window shows them now.
+    fn shown(bounds: Bounds<Pixels>, carried: Option<&Carrying>) -> Bounds<Pixels> {
+        carried.map_or(bounds, |carried| carried.shows(bounds))
+    }
+
+    fn shown_opacity(opacity: f32, carried: Option<&Carrying>) -> f32 {
+        opacity * carried.map_or(1., Carrying::opacity)
     }
 
     /// The elements of the kit's CSS engine the window drew since [`begin_frame`], each after what it stands in.
     pub fn dom(window: &Window) -> Vec<Dom> {
-        FRAMES.with(|frames| {
-            frames
-                .borrow()
-                .get(&key(window))
-                .map(|frame| frame.dom.clone())
-                .unwrap_or_default()
-        })
+        FRAMES
+            .with(|frames| {
+                frames
+                    .borrow()
+                    .get(&key(window))
+                    .map(|frame| frame.dom.clone())
+                    .unwrap_or_default()
+            })
+            .into_iter()
+            .map(|one| Dom {
+                bounds: shown(one.bounds, one.carried.as_ref()),
+                ..one
+            })
+            .collect()
     }
 
     /// The lines painted at each place of a tree a foreign element was drawn at ([`super::Says::Slot`]).
@@ -1512,13 +1535,21 @@ mod recording {
     /// The nodes the window painted since [`begin_frame`], in the order they were painted: the tree's order, parents
     /// first.
     pub fn nodes(window: &Window) -> Vec<Node> {
-        FRAMES.with(|frames| {
-            frames
-                .borrow()
-                .get(&key(window))
-                .map(|frame| frame.nodes.clone())
-                .unwrap_or_default()
-        })
+        FRAMES
+            .with(|frames| {
+                frames
+                    .borrow()
+                    .get(&key(window))
+                    .map(|frame| frame.nodes.clone())
+                    .unwrap_or_default()
+            })
+            .into_iter()
+            .map(|node| Node {
+                bounds: shown(node.bounds, node.carried.as_ref()),
+                opacity: shown_opacity(node.opacity, node.carried.as_ref()),
+                ..node
+            })
+            .collect()
     }
 
     /// The named parts the window painted since [`begin_frame`], in the order they were painted.
@@ -1530,6 +1561,10 @@ mod recording {
                 .map(|frame| frame.parts.clone())
                 .unwrap_or_default()
         });
+        for part in &mut parts {
+            part.bounds = shown(part.bounds, part.carried.as_ref());
+            part.opacity = shown_opacity(part.opacity, part.carried.as_ref());
+        }
         // What is left of a modal's parts, each another of its name, as the web's copy is.
         let left = window.left_behind().iter();
         let page = Bounds::new(Default::default(), window.viewport_size_unasked());
@@ -1565,6 +1600,7 @@ mod recording {
                 // Read once the frame is drawn: it is cut by the window alone.
                 visible: left.bounds.intersects(&page),
                 layer: 0,
+                carried: None,
             })
         }));
         parts
@@ -1635,6 +1671,7 @@ mod recording {
                 opacity,
                 visible: shows(bounds, window),
                 layer: LAYER.get().0,
+                carried: window.carrying(),
             });
         });
     }
@@ -1783,6 +1820,7 @@ mod recording {
                         spans: said.spans.clone(),
                         style: said.style.clone(),
                         computed: said.computed.clone(),
+                        carried: window.carrying(),
                     });
                     (frame.dom.len() - 1, frame.nodes.len())
                 });
@@ -1916,6 +1954,7 @@ mod recording {
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,
+                        carried: window.carrying(),
                     });
                     Some(Recorded::Part(frame.parts.len() - 1))
                 }),
@@ -1955,6 +1994,7 @@ mod recording {
                                 opacity: 1.,
                                 visible: true,
                                 layer: LAYER.get().0,
+                                carried: window.carrying(),
                             });
                         }
                         frame.nodes.push(Node {
@@ -1975,6 +2015,7 @@ mod recording {
                                 .and_then(|said| said.focus.as_ref())
                                 .is_some_and(|focus| focus.is_focused(window)),
                             above: ABOVE.with(|stack| stack.borrow().last().copied()),
+                            carried: window.carrying(),
                         });
                         Some(Recorded::Node(frame.nodes.len() - 1))
                     })

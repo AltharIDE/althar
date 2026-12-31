@@ -30,7 +30,7 @@ const REFUSED_AGAIN: Duration = Duration::from_secs(1);
 
 /// What recording a turn's end gave.
 pub(super) struct Recorded {
-    owed: Owed,
+    owed: Option<Owed>,
     /// What it was given that waits for the person's own word, by id.
     held_theirs: Vec<String>,
 }
@@ -207,7 +207,7 @@ impl Core {
     ) {
         let follows = Follows {
             core: self.clone(),
-            owed: Some(recorded.owed),
+            owed: recorded.owed,
             end: ending.end.clone(),
         };
         let (turn_id, outcome) = (ending.turn_id.as_str(), &ending.outcome);
@@ -343,9 +343,14 @@ impl Core {
             actor_id: &self.instance.system_id,
             command_id: None,
         })?;
-        // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
-        let end = End::TurnEnded(ending.end.clone());
-        let owed = self.follow_ups.owe(writing, running.project_id(), end)?;
+        // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next. Where
+        // its agent went, that follows from its session's end, which comes next and says how: asked of both, it is done twice.
+        let owed = if outcome.error_class == Some("agent_exited") {
+            None
+        } else {
+            let end = End::TurnEnded(ending.end.clone());
+            Some((self.follow_ups).owe(writing, running.project_id(), end)?)
+        };
         if let Some((goal, round)) = ending.goal.filter(|_| !went.prevented) {
             let why = self.goal_stopped(writing, running, outcome, round)?;
             end_goal_round(writing, running.thread_id(), goal, why)?;

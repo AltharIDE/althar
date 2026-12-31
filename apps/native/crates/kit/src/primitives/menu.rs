@@ -617,7 +617,7 @@ impl RenderOnce for Menu {
                 });
                 Provide::new(menu.clone(), content_div.observe())
             })
-            .scale(pop.scale)
+            .pop(&pop)
             .placed(placed)
             .layer(layer)
             .inert(!shown)

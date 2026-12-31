@@ -16,6 +16,7 @@ mod errors;
 pub mod fetches;
 mod guarded;
 mod guide;
+mod issue_search;
 mod issues;
 mod kept;
 mod looks;
@@ -48,6 +49,7 @@ use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 pub use checking::{Check, PushCause};
 pub use errors::{ConnectionError, OtherAccount, WouldLoseReach, service_failed};
 pub use guide::{CliSignIn, CommitsAs, Found, Guide, TokenPage};
+pub use issue_search::{FoundIssues, Next};
 pub use offered::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, ClisHere, Connectors, Makes, Offered,
 };

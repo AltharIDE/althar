@@ -13,6 +13,8 @@ import { conflicts } from './conflicts'
 import { connections } from './connections'
 import { coordinatorsLeads } from './coordinatorsLeads'
 import { coordinatorsMoves } from './coordinatorsMoves'
+import { automationEvents } from './automationEvents'
+import { automationRuns } from './automationRuns'
 import { automations } from './automations'
 import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
@@ -42,6 +44,7 @@ import { stacks } from './stacks'
 import { steps } from './steps'
 import { stopping } from './stopping'
 import { tasks } from './tasks'
+import { teams } from './team'
 import { terminals } from './terminals'
 import { tools } from './tools'
 import { turns } from './turns'
@@ -84,6 +87,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...stopping,
   ...resuming,
   ...rounds,
+  ...teams,
   ...turns,
   ...leads,
   ...runs,
@@ -96,4 +100,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...coordinatorsMoves,
   ...coordinatorsSettings,
   ...automations,
+  ...automationEvents,
+  ...automationRuns,
 ]

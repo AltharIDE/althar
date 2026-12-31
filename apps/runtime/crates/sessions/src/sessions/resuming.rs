@@ -92,10 +92,7 @@ impl Core {
         goes_on: bool,
         since: u64,
     ) -> Result<bool, SessionError> {
-        let held = self.on(thread_id).map(|running| HeldLead {
-            session_id: running.session_id.clone(),
-            next_lead: running.now().moves.next_lead.clone(),
-        });
+        let held = self.held_lead(thread_id);
         let thread = thread_id.to_owned();
         let read = self.reads.run(Lane::Interactive, move |connection| {
             let Some(last) = last_of(connection, &thread)? else {

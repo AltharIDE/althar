@@ -57,6 +57,7 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
@@ -470,7 +471,7 @@ impl Runtime {
             local: local.clone(),
             setups: setups.clone(),
             going: going.clone(),
-            course,
+            course: course.clone(),
         });
         checkouts.begin(background, scope);
         let cleanup = Cleanup::new(folders::Parts {
@@ -588,6 +589,18 @@ impl Runtime {
         });
         plans.settle_left().await;
         plans.begin(background, scope);
+        let automations = Automations::new(running::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            tasks: tasks.clone(),
+            plans: plans.clone(),
+            course,
+            changes: changes.clone(),
+            connections: connections.clone(),
+            limits: agents.services.limits.clone(),
+            live: live.clone(),
+            background: background.clone(),
+        });
         let picks = Picks {
             limits: agents.services.limits.clone(),
             plan_usage: agents.services.plan_usage.clone(),
@@ -615,6 +628,8 @@ impl Runtime {
             runs: runs.clone(),
             checkouts: checkouts.clone(),
             changes: changes.clone(),
+            picks: picks.clone(),
+            says: change_said,
             answering: Arc::default(),
         };
         let settings = Settings::new(settings::Parts {
@@ -630,6 +645,7 @@ impl Runtime {
             sessions: sessions.clone(),
             busy: busy.clone(),
             cleanup: cleanup.clone(),
+            automations: automations.clone(),
         });
         planner.is(Planner {
             parts: doing,
@@ -637,6 +653,7 @@ impl Runtime {
             tasks: tasks.clone(),
             local,
             plans: plans.clone(),
+            automations: automations.clone(),
             busy: busy.clone(),
             sessions: sessions.clone(),
             coordinator: coordinator.clone(),
@@ -674,6 +691,7 @@ impl Runtime {
         follow_ups.resume().await;
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
+        automations.begin(scope);
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let services = Services {
@@ -682,6 +700,7 @@ impl Runtime {
             tasks,
             busy,
             plans,
+            automations,
             runs,
             moves,
             settings,

@@ -42,7 +42,7 @@ use objc2_metal::{
     target_os = "macos"
 ))]
 use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable, CAMetalLayer};
 use parking_lot::Mutex;
 
 #[cfg(feature = "bench-support")]
@@ -128,12 +128,49 @@ impl InstanceBufferPool {
     }
 }
 
+/// What came of a frame, on Core Animation's clock.
+#[derive(Clone, Copy, Default)]
+pub struct FrameShown {
+    /// When the graphics card was done with it.
+    pub done: Option<f64>,
+    /// When the display showed it, which some never say: a virtual machine's card says nothing of it.
+    pub shown: Option<f64>,
+}
+
+/// What came of each frame drawn, those not taken yet.
+#[derive(Default)]
+struct Shown {
+    /// How many were taken before the first of `frames`.
+    taken: usize,
+    frames: Vec<FrameShown>,
+}
+
+impl Shown {
+    /// Another frame is drawn: which it is.
+    fn drawn(&mut self) -> usize {
+        self.frames.push(FrameShown::default());
+        self.taken + self.frames.len() - 1
+    }
+
+    /// What is known of one, where it wasn't taken yet.
+    fn known(&mut self, index: usize) -> Option<&mut FrameShown> {
+        self.frames.get_mut(index.checked_sub(self.taken)?)
+    }
+
+    fn take(&mut self) -> Vec<FrameShown> {
+        self.taken += self.frames.len();
+        std::mem::take(&mut self.frames)
+    }
+}
+
 pub struct MetalRenderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     layer: Option<Retained<CAMetalLayer>>,
     is_apple_gpu: bool,
     is_unified_memory: bool,
     presents_with_transaction: bool,
+    /// When the display showed each frame drawn, where something asks ([`Self::watch_shown`]).
+    shown: Option<Arc<Mutex<Shown>>>,
     /// For headless rendering, tracks whether output should be opaque
     opaque: bool,
     /// Whether the last scene drawn to the layer let native views show through it.
@@ -405,6 +442,7 @@ impl MetalRenderer {
             device,
             layer,
             presents_with_transaction: false,
+            shown: None,
             is_apple_gpu,
             is_unified_memory,
             opaque,
@@ -475,7 +513,24 @@ impl MetalRenderer {
         // nothing to do
     }
 
+    /// Keeps when the display showed each frame drawn from now on, or no longer does.
+    pub fn watch_shown(&mut self, watched: bool) {
+        self.shown = watched.then(Default::default);
+    }
+
+    /// What came of the frames drawn since this was last asked, in the order they were drawn.
+    pub fn take_shown(&self) -> Vec<FrameShown> {
+        self.shown
+            .as_ref()
+            .map_or_else(Vec::new, |shown| shown.lock().take())
+    }
+
     pub fn draw(&mut self, scene: &Scene) {
+        // Said for every frame asked for, so the ones told of are found by their count.
+        let shown = self.shown.clone().map(|shown| {
+            let index = shown.lock().drawn();
+            (shown, index)
+        });
         let layer = match &self.layer {
             Some(l) => l.clone(),
             None => {
@@ -522,6 +577,30 @@ impl MetalRenderer {
             }
         };
 
+        if let Some((shown, index)) = shown {
+            let done = shown.clone();
+            let completed = RcBlock::new(
+                move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                    if let Some(frame) = done.lock().known(index) {
+                        frame.done = Some(CACurrentMediaTime());
+                    }
+                },
+            );
+            let presented = RcBlock::new(
+                move |drawable: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                    // SAFETY: Metal gives the drawable that was shown, for as long as this runs.
+                    let at = unsafe { drawable.as_ref() }.presentedTime();
+                    if let Some(frame) = shown.lock().known(index) {
+                        frame.shown = (at > 0.).then_some(at);
+                    }
+                },
+            );
+            // SAFETY: Metal copies each block, and they own what they read.
+            unsafe {
+                command_buffer.addCompletedHandler(RcBlock::as_ptr(&completed));
+                drawable.addPresentedHandler(RcBlock::as_ptr(&presented));
+            }
+        }
         if self.presents_with_transaction {
             command_buffer.commit();
             command_buffer.waitUntilScheduled();

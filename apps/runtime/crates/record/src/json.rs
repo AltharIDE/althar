@@ -96,11 +96,13 @@ impl Json {
         }
     }
 
-    /// Takes a field out of an object.
-    pub fn remove(&mut self, name: &str) {
-        if let Json::Fields(fields) = self {
-            fields.retain(|(field, _)| field != name);
-        }
+    /// Takes a field out of an object: what it was.
+    pub fn remove(&mut self, name: &str) -> Option<Json> {
+        let Json::Fields(fields) = self else {
+            return None;
+        };
+        let at = fields.iter().position(|(field, _)| field == name)?;
+        Some(fields.remove(at).1)
     }
 
     /// `JSON.stringify` of it.

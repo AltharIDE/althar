@@ -78,6 +78,7 @@ pub fn frame(cx: &mut VisualTestContext) {
         crate::observe::begin_frame(window);
         window.refresh();
         window.draw(cx).clear(cx);
+        window.advance_scene(cx);
     });
 }
 

@@ -43,6 +43,7 @@ mod starting;
 mod stuck;
 mod task_folders;
 mod tasks;
+mod teams;
 mod terminals;
 mod threads;
 mod tool_words;
@@ -80,6 +81,7 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
+use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::drafts::Drafts;
@@ -149,6 +151,8 @@ pub struct Services {
     pub busy: Busy,
     /// The tasks' plans, until each begins.
     pub plans: Plans,
+    /// The automations, as they start work by themselves.
+    pub automations: Automations,
     /// The runs of plans, as they go on.
     pub runs: Runs,
     /// What is done to a task as a whole, from the coordinator's card.

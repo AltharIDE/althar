@@ -139,7 +139,6 @@
       "area": "Plans, tasks and what they do next",
       "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project. A Ship its lead asks for once its turn ends (`ship_task`) is let go as its task is stopped (`dropKept`).",
       "tools": [
-        "change_lead",
         "push_task",
         "ship_task",
         "start_change",
@@ -153,11 +152,6 @@
         "push_task_branch",
         "resolve_conflicts"
       ]
-    },
-    {
-      "area": "Automations",
-      "needs": "Automations’ runs.",
-      "tools": ["run_automation_now"]
     },
     {
       "area": "Canvases",

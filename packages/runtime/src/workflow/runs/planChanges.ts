@@ -373,7 +373,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       if (task.state === 'abandoned') return yield* new TaskRefused({ taskId: input.taskId, why: 'abandoned' })
       // Merged, its change is in: the one it shows is the open one, else its latest. Its reviewer then reads what ships next.
       // One that can't be read yet counts as none: a change of its team never fails for it.
-      const pulls = yield* changes.ofTask(input.taskId).pipe(Effect.orElseSucceed(() => []))
+      const pulls = yield* changes.readableOf(input.taskId)
       const shown = pulls.find((one) => one.state === 'open') ?? pulls.at(-1)
       const merged = task.state === 'done' || shown?.state === 'merged'
       const [plan] = yield* sql<{ id: string; projectId: ProjectId; state: string; parameters: string; proposedAt: string }>`

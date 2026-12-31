@@ -22,7 +22,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { moveAttention, openAttention } from '../../store/records/attentionRequests'
-import { definitionOf, partsOf } from '../../workspace/tasks/automated'
+import { definitionOf, hears, partsOf } from '../../workspace/tasks/automated'
 import { Background, type Loop } from '../../kit/background/background'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Connections } from '../../connections/connections'
@@ -402,10 +402,6 @@ export class Automations extends Context.Service<
       /** A review takes a pull request: one at a time finds them, and an event can only give it one where it happens to one. */
       const fits = (definition: AutomationDefinition) =>
         definition.work.kind !== 'review' || isTimed(definition.schedule) || subjectOf(definition.schedule.every) === 'pullRequest'
-
-      /** It runs on an event through the sightings, rather than listing pull requests to review as they open. */
-      const hears = (definition: AutomationDefinition): definition is AutomationDefinition & { readonly schedule: EventSchedule } =>
-        !isTimed(definition.schedule) && (definition.schedule.every !== 'pullRequestOpened' || definition.work.kind !== 'review')
 
       const load = (automationId: string) =>
         Effect.gen(function* () {
@@ -1596,10 +1592,12 @@ export class Automations extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const seen = yield* openBefore(row)
           const sighted = yield* sight(row.projectId, definition.schedule, {
+            automationId: row.id,
             since,
             last: last === null ? null : new Date(last).toISOString(),
             listed: listedAtOnce,
             first: seen === null,
+            ...(seen === null ? {} : { seen }),
           })
           const failed = 'sightings' in sighted ? sighted.failed.join(' ') : sighted.failed
           if (!sighted.passing && failed !== '') yield* couldNotList(row, at, failed)
@@ -1616,8 +1614,19 @@ export class Automations extends Context.Service<
           const now = new Set(sighted.sightings.map((one) => one.key))
           const gone = sighted.whole ? [...seen].filter((key) => !now.has(key)) : []
           for (const key of gone) yield* sql`DELETE FROM automation_seen WHERE automation_id = ${row.id} AND subject = ${key}`
+          const listedAt = yield* timestamp
+          const keep = (subject: string) =>
+            sql`INSERT OR IGNORE INTO automation_seen ${sql.insert({
+              automationId: row.id,
+              projectId: row.projectId,
+              subject,
+              since,
+              listedAt,
+            })}`
+          // What its own run did is seen, and never run on.
+          for (const one of sighted.sightings) if (one.own === true && !seen.has(one.key)) yield* keep(one.key)
           const fresh = sighted.sightings
-            .filter((one) => !seen.has(one.key))
+            .filter((one) => !seen.has(one.key) && one.own !== true)
             .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
             // The same thing twice in one look (a pull request in two of its repositories' listings) runs once.
             .filter((one, i, all) => all.findIndex((other) => other.key === one.key) === i)
@@ -1625,18 +1634,10 @@ export class Automations extends Context.Service<
           if (fresh.length === 0 || (yield* goingOf(row.id))) return
           const slot = lookOf(at, zoneOf())
           yield* fire(row, definition, 'schedule', slot, at, listedOf(sighted, fresh))
-          // What its run has is seen: the next look doesn't run on it again.
+          // What its run has is seen, one whose task couldn't start too: the next look doesn't run on it again.
           const had = yield* sql<{ subject: string }>`
             SELECT subject FROM automation_occurrences WHERE automation_id = ${row.id} AND slot = ${slot} AND subject <> ''`
-          const listedAt = yield* timestamp
-          for (const one of had)
-            yield* sql`INSERT OR IGNORE INTO automation_seen ${sql.insert({
-              automationId: row.id,
-              projectId: row.projectId,
-              subject: one.subject,
-              since,
-              listedAt,
-            })}`
+          for (const one of had) yield* keep(one.subject)
         })
 
       /** What an event's automation runs on when asked to run now: the latest thing it is so of that it hasn't run on. */
@@ -1644,6 +1645,7 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const sighted = yield* sight(row.projectId, schedule, {
+            automationId: row.id,
             since: row.since ?? new Date(0).toISOString(),
             last: null,
             listed: listedAtOnce,
@@ -1655,7 +1657,9 @@ export class Automations extends Context.Service<
               (one) => one.subject,
             ),
           )
-          const fresh = sighted.sightings.filter((one) => !had.has(one.key)).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
+          const fresh = sighted.sightings
+            .filter((one) => !had.has(one.key) && one.own !== true)
+            .toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
           return { ...listedOf(sighted, fresh.slice(0, 1)), left: 0 }
         })
 

@@ -16,6 +16,7 @@ use crate::shared::computers::workers::{LoadWorker, WorkerState};
 use crate::shared::window::preferences::PreferencesModel;
 use crate::shared::words::name_of;
 use crate::views::brands::model_mark;
+use crate::views::live::Redraws;
 use crate::views::{Goes, Going};
 use althar_client::Workspace;
 
@@ -106,10 +107,13 @@ pub fn load_meter(
     workspace: &Workspace,
     goes: &Goes,
     now: Timestamp,
+    redraws: &Redraws,
 ) -> Option<LoadMeter> {
     let glance = drawn_glance(model.glance()?);
     let (peeks, opens, closes) = (model.clone(), model.clone(), model.clone());
     let hides = preferences.clone();
+    let (moves, goes_from) = (redraws.clone(), redraws.clone());
+    let leaves = redraws.clone();
     let (goes, shows, on) = (goes.clone(), goes.clone(), workspace.id.clone());
     let workers = model.workers(now);
     Some(
@@ -119,16 +123,19 @@ pub fn load_meter(
             .slots(SLOTS)
             .machine(name_of(workspace).title)
             .open(*model.open.get())
-            .on_open_change(move |open, _, _| {
+            .on_open_change(move |open, _, cx| {
                 peeks.open.update(|was| *was = open);
+                moves(cx);
             })
             .on_worker(move |id, _, cx| {
                 closes.open.update_if(std::mem::take);
+                leaves(cx);
                 shows.tell(Going::OpenComputer(Some(id.to_string())), cx);
             })
             .on_open(move |id, _, cx| {
                 if let Some(place) = opens.opens(id) {
                     opens.open.update_if(std::mem::take);
+                    goes_from(cx);
                     goes.go(place.in_workspace(on.clone()), cx);
                 }
             })

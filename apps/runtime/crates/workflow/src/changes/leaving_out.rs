@@ -75,13 +75,17 @@ fn gone(task_id: &str) -> ReadError {
 
 impl Changes {
     /// The person abandons a merged task, and so leaves out the commits after its last pull requests that are in none yet.
+    /// `cause` is the command it is recorded with; all else it writes is caused by what is being answered, which may be another,
+    /// as a card of the coordinator's.
     pub async fn leave_out(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
-        let said = cause.clone();
+        const NAME: &str = "Changes.leaveOut";
         let leaving = move |of: Arc<Inner>, task_id: String| async move {
-            of.listening.leave_out(&task_id, &said).await
+            of.listening.leave_out(&task_id, &cause).await
         };
-        self.asked(cause, "Changes.leaveOut", task_id, leaving)
-            .await
+        match Cause::answered() {
+            Some(answered) => self.asked(answered, NAME, task_id, leaving).await,
+            None => self.in_turn(NAME, task_id, leaving).await,
+        }
     }
 }
 
