@@ -45,6 +45,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 
 import { contained } from '../store/instance/failures'
 import { type CliTool, Connectors } from '../store/instance/config'
+import { codeOf, saidOf } from '../kit/errors/errorCodes'
 import { NotFound } from '../kit/errors/errors'
 import { forkOf } from '../kit/git/forks'
 import { git, namedRemotes } from '../kit/git/git'
@@ -78,7 +79,12 @@ export class NotConnected extends Schema.TaggedError<NotConnected>()('NotConnect
   product: Schema.String,
   /** What it was for: a repository's remote, a link. */
   what: Schema.String,
-}) {}
+}) {
+  /** Its code's words, naming the product, so a pretty-printed cause, as a log's, says which after `NotConnected:`. */
+  override get message() {
+    return saidOf(codeOf(this) ?? { _tag: 'NotConnected' })
+  }
+}
 
 /** The product has no browser sign-in here: Althar's app isn't registered with it, so it takes a pasted token. */
 export class SignInUnavailable extends Schema.TaggedError<SignInUnavailable>()('SignInUnavailable', {
