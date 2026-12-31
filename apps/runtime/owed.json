@@ -26,7 +26,6 @@
     "GetCloudPlaces",
     "GetCloudSignIn",
     "GetCloudSignInWays",
-    "GetMachine",
     "GetOwnApprover",
     "GetOwnApproverEnrollment",
     "GetPairingStatus",

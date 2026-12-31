@@ -138,8 +138,6 @@ stopped before carrying on. Each is held by a scenario that crashes there (`rela
 
 Owed before R6, beside what the parts below say:
 
-- **A new person's first start.** The Rust runtime opens only a profile a released Althar opened first and refuses an empty one, so nothing
-  that starts on one is held here: the served scenarios leave those out.
 - The tests of `crates/place` need a run as an ordinary user as well as root's, since root is refused no folder. CI does that; a run here as root
   passes over them.
 

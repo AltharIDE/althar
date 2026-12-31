@@ -229,7 +229,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
     let (background, ledger) = (&home.background, &home.ledger);
     let scope = Arc::new(home.scope.child());
     let scope = &scope;
-    let launch = Launch::begin(ledger, "0.0.0-test").await.unwrap();
+    let launch = Launch::begin(ledger, "0.0.0-test", "Host").await.unwrap();
     let instance = launch.instance.clone();
     let device_id = instance.device_id.clone();
     let reads = Reads::new(ledger.store().clone());

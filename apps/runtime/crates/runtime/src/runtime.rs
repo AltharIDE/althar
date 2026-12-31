@@ -11,6 +11,7 @@ use althar_domain::MovePolicy;
 use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
 use althar_kit::background::{AfterOpen, Background, Queue, Scope};
+use althar_kit::machine::name::name;
 use althar_kit::machine::spawner::Lanes;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
@@ -60,6 +61,7 @@ use althar_rt_store::{
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
+use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
@@ -89,12 +91,12 @@ pub enum StartError {
     /// The store didn't open.
     #[error(transparent)]
     Store(#[from] OpenError),
-    /// No runtime that makes a profile ever opened this one, and this one makes none.
-    #[error("Nothing of Althar's is kept in {}: open the profile with a released Althar first", .0.display())]
-    NoProfile(PathBuf),
-    /// Who the workspace is couldn't be read.
-    #[error("The profile's workspace couldn't be read: {0}")]
-    Instance(ReadError),
+    /// The profile's folder couldn't be made.
+    #[error("The profile's folder, {}, couldn't be made: {error}", .folder.display())]
+    Folder {
+        folder: PathBuf,
+        error: std::io::Error,
+    },
     /// Where the feed stands couldn't be read.
     #[error("The change feed couldn't be read: {0}")]
     Feed(ReadError),
@@ -140,25 +142,20 @@ impl Runtime {
         background: &Background,
         scope: &Scope,
     ) -> Result<Self, StartError> {
-        let database = environment.database();
-        if !database.exists() {
-            return Err(StartError::NoProfile(environment.profile.clone()));
-        }
-        let options = Options::file(&database).backups(environment.backups());
-        // It takes the lock, copies and migrates, all of which block. Not background work: the start waits for it.
-        let opened = tokio::task::spawn_blocking(move || Store::open(options)).await;
-        let store = match opened {
+        let folder = environment.profile.clone();
+        let options = Options::file(environment.database()).backups(environment.backups());
+        // It makes the folder of a new person's profile, takes the lock, copies and migrates, all of which block. Not
+        // background work: the start waits for it.
+        let opened = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| StartError::Folder { folder, error })?;
+            Store::open(options).map_err(StartError::from)
+        });
+        let store = match opened.await {
             Ok(opened) => opened?,
             Err(failed) => std::panic::resume_unwind(failed.into_panic()),
         };
         let reads = Reads::new(store.clone());
-        reads
-            .run(Lane::Interactive, Instance::read)
-            .await
-            .map_err(|error| match error {
-                ReadError::NotFound { .. } => StartError::NoProfile(environment.profile.clone()),
-                error => StartError::Instance(error),
-            })?;
         let Ground {
             clock,
             random,
@@ -189,7 +186,7 @@ impl Runtime {
             plans_wake.grew();
             drafts_wake.grew();
         });
-        let launch = Launch::begin(&ledger, &environment.app_version).await?;
+        let launch = Launch::begin(&ledger, &environment.app_version, &name()).await?;
         let config = Config {
             worktree_root: environment.worktrees.clone(),
             artifacts: Artifacts::new(environment.artifacts()),
@@ -236,18 +233,6 @@ impl Runtime {
         });
         let mends = repair.begin(background, scope, after_open.clone());
         let queries = Queries::new(reading, reads.clone(), git.clone());
-        let stands = queries
-            .read(Lane::Interactive, |connection, _| feed::cursor(connection))
-            .await
-            .map_err(StartError::Feed)?;
-        watch_cards(
-            background,
-            scope,
-            queries.clone(),
-            ledger.clone(),
-            cards,
-            stands,
-        );
         let follow_ups = FollowUps::new(
             ledger.clone(),
             background.clone(),
@@ -488,6 +473,31 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        let chats = Chats::begin(chats::Parts {
+            ledger: ledger.clone(),
+            queries: queries.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            projects: projects.clone(),
+            course: course.clone(),
+            profile: environment.profile.clone(),
+            computer: Some(agents.computer_name),
+        })
+        .await;
+        chats.put_away_quiet(background, scope);
+        // From where the feed stands once the place is made, as nobody has read a card before.
+        let stands = queries
+            .read(Lane::Interactive, |connection, _| feed::cursor(connection))
+            .await
+            .map_err(StartError::Feed)?;
+        watch_cards(
+            background,
+            scope,
+            queries.clone(),
+            ledger.clone(),
+            cards,
+            stands,
+        );
         busy.begin(background, scope, &live, &follow_ups);
         let models = agents.services.models.clone();
         let catalog = move || -> BoxFuture<'static, _> {
@@ -708,6 +718,7 @@ impl Runtime {
             task_folders,
             setups,
             cleanup,
+            chats,
             changes,
             drafts,
             merge_line,

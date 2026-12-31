@@ -8,6 +8,7 @@ import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
 import { attaching } from './attaching'
+import { computerChats } from './chats'
 import { commands } from './commands'
 import { conflicts } from './conflicts'
 import { connections } from './connections'
@@ -81,6 +82,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...answers,
   ...ends,
   ...holds,
+  ...computerChats,
   ...finishing,
   ...handing,
   ...outside,

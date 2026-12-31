@@ -7,6 +7,7 @@
 
 mod done;
 pub(crate) mod letting_go;
+mod putting_away;
 mod reopening;
 pub(crate) mod shelves;
 mod stopping;
@@ -36,6 +37,7 @@ use althar_rt_store::{ActError, Instance, Lane, ReadError};
 
 use crate::tasks::see;
 use letting_go::{LettingGo, Why, release_holds};
+pub(crate) use putting_away::quiet_chat;
 pub use shelves::shelve;
 
 /// What a task's course is steered with.
