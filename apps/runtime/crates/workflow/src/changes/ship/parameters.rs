@@ -88,7 +88,7 @@ pub(super) fn plan_of(text: &str) -> Result<Json, ReadError> {
     Ok(plan)
 }
 
-pub(super) fn is(kept: &Json, name: &str) -> bool {
+pub(crate) fn is(kept: &Json, name: &str) -> bool {
     kept.get(name) == Some(&Json::Bool(true))
 }
 

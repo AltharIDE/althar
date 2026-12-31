@@ -236,14 +236,7 @@ impl Inner {
     /// What was committed since the run's publishing stopped waits for Ship, as the run ends without it.
     pub(super) async fn holds_past_step(&self, run: &Run) -> Result<(), ActError> {
         let holding = self.changes.hold_past_step(&run.task, run.id.clone());
-        Box::pin(holding).await.map_err(|failed| match failed {
-            Failed::Act(error) => error,
-            Failed::Git(error) => ActError::Read(ReadError::Git(error)),
-            other => ActError::Read(ReadError::Refused {
-                by: "ToolRefused",
-                words: other.says(),
-            }),
-        })
+        Box::pin(holding).await.map_err(Failed::into_act)
     }
 
     /// A run is over, its work done: unless its task's stop suspended it meanwhile. Whether it is.

@@ -225,12 +225,12 @@ async fn a_turn_its_agent_dies_in_is_never_sent_again_by_itself() {
     })
     .await;
     assert_eq!(turns, ["completed", "failed:agent_exited"]);
-    // The turn reads to its end and ends itself, then its session does: one end owed for each, beside its first turn's.
+    // The turn reads to its end and ends itself, then its session does: what follows is owed once, by the session's.
     let owed = "SELECT kind, count(*) FROM work_items WHERE kind IN ('turn_ended', 'session_ended') GROUP BY kind ORDER BY kind";
     let ends = runtime.rows(owed);
     runtime.script.then("lead", json!([{ "say": "Back." }]));
     let runtime = runtime.restart().await;
-    assert_eq!(ends, r#"[["session_ended",1],["turn_ended",2]]"#);
+    assert_eq!(ends, r#"[["session_ended",1],["turn_ended",1]]"#);
     runtime.sessions().recover_queued();
     runtime.settled().await;
     assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);

@@ -117,6 +117,18 @@ pub fn refusal(words: impl Into<String>) -> ActError {
 }
 
 impl Failed {
+    /// As a transaction, or what waits on one, refuses it.
+    pub(crate) fn into_act(self) -> ActError {
+        match self {
+            Self::Act(error) => error,
+            Self::Git(error) => ActError::Read(ReadError::Git(error)),
+            other => ActError::Read(ReadError::Refused {
+                by: "ToolRefused",
+                words: other.says(),
+            }),
+        }
+    }
+
     /// Why, in words for the person: its own where it has them, or what its code host said.
     pub fn says(&self) -> String {
         match self {

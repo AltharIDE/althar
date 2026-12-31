@@ -156,7 +156,7 @@ pub fn plan_from_preset(
     let was = before.get("end").map(|_| before.text_of("end"));
     let ending = own.map(Some).or(project_end).or(was);
     match ending {
-        None => plan.remove("end"),
+        None => drop(plan.remove("end")),
         Some(ending) => set(&mut plan, "end", ending.filter(|ending| *ending != "here")),
     }
     // Only a preset's own ending is chosen; one taken from the project follows it again when saved.

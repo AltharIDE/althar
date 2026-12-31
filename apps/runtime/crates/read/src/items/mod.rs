@@ -148,7 +148,16 @@ fn card(row: &ItemRow, mut kept: Value) -> Option<ThreadItem> {
             content.remove(key);
         }
     }
-    decoded(Some(&said_as(row, kept)))
+    let said = said_as(row, kept);
+    let mut item: ThreadItem = decoded(Some(&said))?;
+    let content = &said["content"];
+    match &mut item {
+        ThreadItem::ReviewDraftItem(item) => item.content.say_nulls(content),
+        ThreadItem::IssueDraftItem(item) => item.content.say_nulls(content),
+        ThreadItem::IssueChangesItem(item) => item.content.say_nulls(content),
+        _ => {}
+    }
+    Some(item)
 }
 
 fn said_as(row: &ItemRow, content: Value) -> Value {

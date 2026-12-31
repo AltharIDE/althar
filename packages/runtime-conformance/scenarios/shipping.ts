@@ -152,8 +152,9 @@ export const shipping: ReadonlyArray<Scenario> = [
     folders,
     compared,
     steps: [
-      ...opened,
+      // Before it is connected: the TypeScript has a host as it was then, and wouldn't see it say so later.
       { host: [{ act: 'requires', checks: ['build'] }] },
+      ...opened,
       ...waits('b.txt', 'two', 1),
       checks(1, 'passed', 'two'),
       sweep,
@@ -164,7 +165,9 @@ export const shipping: ReadonlyArray<Scenario> = [
       holds,
       ...stoppedAs(pushing, lets),
       soon,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
       sweep,
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
       { call: 'ResumeTask', with: task },
       sweep,
       { call: 'GetThread', with: { threadId: '$task.threadId' } },

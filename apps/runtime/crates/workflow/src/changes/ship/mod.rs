@@ -7,13 +7,14 @@
 mod again;
 mod ending;
 mod marks;
-mod parameters;
+pub(crate) mod parameters;
 pub mod pressing;
 mod queue;
 mod records;
 pub mod recovery;
 mod rerouting;
 pub(crate) mod reviewing;
+pub(crate) mod skipping;
 mod standing;
 mod stops;
 mod unread;
@@ -23,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::background::Queue;
 use althar_kit::errors::{ErrorCode, ShipRefusal};
-use althar_record::ledger::Cause;
+use althar_record::ledger::{Cause, pressed};
 use althar_rt_read::thread::ship::Route;
 use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
@@ -235,6 +236,7 @@ impl Inner {
             }
         };
         let listening = &self.listening;
+        let shipping = pressed::carried(shipping);
         (listening.background).finish("Ship.ship", &listening.scope, shipping);
         told.await.unwrap_or_else(|_| Err(cut_short()))
     }

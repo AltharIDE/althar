@@ -453,12 +453,11 @@ impl State {
     fn place(
         &mut self,
         key: &SharedString,
-        laid: Bounds<Pixels>,
+        (laid, within): (Bounds<Pixels>, StandsIn),
         (enter, coming): (Transform, Option<Coming>),
         seen: bool,
         copy: Option<Copy>,
         (viewport, now): (Size<Pixels>, Instant),
-        within: StandsIn,
     ) -> Option<Journey> {
         if let Some(copy) = copy {
             self.copies.insert(key.clone(), copy);
@@ -881,12 +880,11 @@ impl Element for ItemElement {
             }
             state.place(
                 &key,
-                bounds,
+                (bounds, within),
                 (self.enter, self.coming),
                 seen,
                 copy,
                 (viewport, now),
-                within,
             )
         });
         // Where it stands is where it sets off from.

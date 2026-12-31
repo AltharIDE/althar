@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use althar_protocol::Caller;
+use althar_record::ledger::pressed;
 use althar_wire::generated::ApiError;
 use althar_wire::generated::areas;
 use althar_wire::generated::calls::{self, CALLS};
@@ -20,10 +21,10 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, automations, changes, connections, devices, folders, goals, home, keeps,
-    launches, live_lane, marks, models, places, plans, presets, previews, projects, repositories,
-    rules as project_rules, runs, search, sending, sessions, settings, skills, starting, stuck,
-    task_folders, tasks, terminals, threads, tools, workspace,
+    Services, accounts, automations, changes, connections, devices, drafts, folders, goals, home,
+    keeps, launches, live_lane, marks, models, places, plans, presets, previews, projects,
+    repositories, rules as project_rules, runs, search, sending, sessions, settings, skills,
+    starting, stuck, task_folders, tasks, teams, terminals, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -69,7 +70,8 @@ where
                     return Box::pin(async move { Err(Failure::Fail(refused)) });
                 }
                 let cause = cause(&asked.caller.identity, &asked.command_id);
-                let answering = cause.over(handle(asked));
+                let device = asked.caller.identity.device_id.clone();
+                let answering = pressed::over(device, cause.over(handle(asked)));
                 Box::pin(async move { encode(&answering.await?) })
             }),
         };
@@ -211,6 +213,10 @@ served! {
     command MarkTaskDone => tasks::mark_task_done;
     command ReopenTask => tasks::reopen_task;
     command ShelveTask => tasks::shelve_task;
+    command ShapeTask => teams::shape_task;
+    command ChangeTeam => teams::change_team;
+    command SkipReview => teams::skip_review;
+    command DeclineReview => teams::decline_review;
     command MoveTask gives(
         "kind", "why", "ask", "seen", "repository", "holdup", "files", "branch", "base", "head"
     ) => tasks::move_task;
@@ -269,9 +275,16 @@ served! {
         "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
     ) => starting::start_task;
     command HoldDraft => plans::hold_draft;
-    command DiscardReviewDraft => plans::discard_review_draft;
-    command DiscardIssueDraft => plans::discard_issue_draft;
-    command DiscardIssueChanges => plans::discard_issue_changes;
+    command ChangeReviewDraft => drafts::change_review_draft;
+    command PostReviewDraft => drafts::post_review_draft;
+    command DiscardReviewDraft => drafts::discard_review_draft;
+    command ChangeIssueDraft => drafts::change_issue_draft;
+    command FileIssueDraft => drafts::file_issue_draft;
+    command DiscardIssueDraft => drafts::discard_issue_draft;
+    command ApplyIssueChanges => drafts::apply_issue_changes;
+    command DiscardIssueChanges => drafts::discard_issue_changes;
+    command SetTaskIssuePart => drafts::set_task_issue_part;
+    command PreferIssueCards => drafts::prefer_issue_cards;
     command MakeAutomation gives("automationId") => automations::make_automation;
     command ChangeAutomation => automations::change_automation;
     command TurnOnAutomation => automations::turn_on_automation;
