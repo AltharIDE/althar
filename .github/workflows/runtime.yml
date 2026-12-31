@@ -227,7 +227,9 @@ jobs:
         run: |
           cargo build --locked -p althar-runtime --features althar-runtime/testing
           program="$PWD/target/debug/althar-runtime"
-          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$program").exe"; fi
+          # Named whole: cygpath adds a program's `.exe` by itself where it finds one, so adding it after named it twice.
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$program.exe")"; fi
+          ls -l "$program"
           cd apps/native
           export ALTHAR_RUNTIME_PROGRAM="$program"
           python3 ../../.github/scripts/ran.py hosts_the_runtime_in_rust -- cargo test --locked -p althar-shell --test rust_runtime -- --ignored --nocapture
