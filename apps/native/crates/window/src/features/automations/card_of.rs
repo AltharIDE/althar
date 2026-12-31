@@ -17,8 +17,8 @@ use althar_kit::css::El;
 use althar_kit::primitives::SelectOption;
 use althar_kit_coordinator::{
     AutomationCard, AutomationCardProps, AutomationChoice, AutomationChoiceAsks, AutomationFilter,
-    AutomationLabel, AutomationMatch, AutomationOnly, AutomationReview, AutomationRole,
-    AutomationStage, AutomationStart, AutomationTime,
+    AutomationLabel, AutomationLimit, AutomationMatch, AutomationOnly, AutomationReview,
+    AutomationRole, AutomationStage, AutomationStart, AutomationTime,
 };
 use althar_words::words;
 use gpui_kit::{AnyElement, IntoElement as _, SharedString};
@@ -29,8 +29,8 @@ use super::schedule::{
     match_name, reads_as_pattern, when_starts,
 };
 use super::words::{
-    ends_for, ends_value_of, ends_words, first_work, limit_words, next_said, next_words, same_step,
-    task, work_of, work_on,
+    changed_limit_words, ends_for, ends_value_of, ends_words, first_work, next_said, next_words,
+    same_step, task, work_of, work_on,
 };
 use crate::shared::models::Choice;
 use crate::shared::models::browser::Browsing;
@@ -70,7 +70,8 @@ pub struct Offers<'a> {
 pub struct CardOf<'a> {
     pub id: SharedString,
     pub definition: &'a HeardAutomationDefinition,
-    /// What the coordinator changed it from.
+    /// What each change is marked against, struck through: what the person last approved, or what the coordinator changed it
+    /// from.
     pub was: Option<&'a HeardAutomationDefinition>,
     pub project: &'a str,
     /// When it runs next, as the runtime says.
@@ -188,14 +189,14 @@ impl Picker {
         &self,
         part: &str,
         owner: &str,
-        step: &AutomationStep,
+        (step, hard): (&AutomationStep, bool),
         put: fn(&mut AutomationDefinition, AutomationStep),
     ) -> AnyElement {
         let Some(edit) = self.edit.clone() else {
             let names = ModelNames::new(Some(&self.known), Some(&self.agents));
             return El::new()
                 .tag("span")
-                .text(name_of(&names, step))
+                .text(said_of(&names, step, hard))
                 .into_any_element();
         };
         let value = choice_of(step);
@@ -230,6 +231,12 @@ impl CardOf<'_> {
                 change,
             });
         let was = self.was;
+        let reviewer_now = reviewer_of(work);
+        let reviewer_was = was.and_then(|was| reviewer_of(&was.work));
+        // How hard each thinks is said where a change moved it.
+        let lead_hard = was.is_some_and(|was| effort_moved(&definition.lead, Some(&was.lead)));
+        let review_hard =
+            was.is_some() && reviewer_now.is_some_and(|now| effort_moved(now, reviewer_was));
         let next = match self.next_at {
             Some(at) => Some(next_said(at, &now)),
             None if self.from_schedule => when.next(&now).map(|at| next_words(&at, &now)),
@@ -240,20 +247,23 @@ impl CardOf<'_> {
             AutomationWork::Task(on) => Some(AutomationReview {
                 on: on.review.is_some(),
                 was: was
-                    .filter(|was| {
-                        matches!(was.work, AutomationWork::Task(_))
-                            && !same_step(reviewer_of(&was.work), on.review.as_ref())
-                    })
-                    .map(|was| match reviewer_of(&was.work) {
+                    .filter(|_| !same_step(reviewer_was, reviewer_now))
+                    .map(|_| match reviewer_was {
                         None => words().app.projects.automation_card.no_reviewer.into(),
-                        Some(step) => name_of(&names, step),
+                        Some(step) => said_of(&names, step, review_hard),
                     }),
             }),
         };
         let props = AutomationCardProps {
             name: definition.name.clone().into(),
+            name_was: was
+                .filter(|was| was.name != definition.name)
+                .map(|was| was.name.clone().into()),
             project: self.project.to_owned().into(),
             prompt: definition.prompt.clone().into(),
+            prompt_was: was
+                .filter(|was| was.prompt != definition.prompt)
+                .map(|was| was.prompt.clone().into()),
             stage: self.stage,
             holds: self.holds,
             writing: self.writing,
@@ -303,7 +313,7 @@ impl CardOf<'_> {
                 .map(|_| only_of(&when)),
             lead_was: was
                 .filter(|was| !same_step(Some(&was.lead), Some(&definition.lead)))
-                .map(|was| name_of(&names, &was.lead)),
+                .map(|was| said_of(&names, &was.lead, lead_hard)),
             review,
             ends: ends_for(&when)
                 .into_iter()
@@ -330,18 +340,25 @@ impl CardOf<'_> {
         let (lead, reviewer) = (definition.lead.clone(), reviewer_of(work).cloned());
         let mut card = AutomationCard::new(self.id.clone(), props, move |pick, _, _| {
             match (pick.role, &reviewer) {
-                (AutomationRole::Review, Some(step)) => {
-                    picker.draw("reviewer", &pick.owner, step, |next, step| {
-                        with_reviewer(next, Some(step))
-                    })
-                }
-                _ => picker.draw("lead", &pick.owner, &lead, |next, step| next.lead = step),
+                (AutomationRole::Review, Some(step)) => picker.draw(
+                    "reviewer",
+                    &pick.owner,
+                    (step, review_hard),
+                    |next, step| with_reviewer(next, Some(step)),
+                ),
+                _ => picker.draw("lead", &pick.owner, (&lead, lead_hard), |next, step| {
+                    next.lead = step;
+                }),
             }
         })
         .limits(
-            limit_words(definition)
+            changed_limit_words(definition, was.unwrap_or(definition))
                 .into_iter()
-                .map(|(name, said)| (name.into(), El::new().text(said).into_any_element())),
+                .map(|(name, said, was)| AutomationLimit {
+                    name: name.into(),
+                    said: said.into(),
+                    was: was.map(Into::into),
+                }),
         );
         if let Some(tell) = self.on_unfinished {
             card = card.on_unfinished(move |now, _, _| tell(now));
@@ -392,6 +409,26 @@ fn name_of(names: &ModelNames, step: &AutomationStep) -> SharedString {
         .model(Some(&step.agent_id), step.model.as_deref(), None)
         .name
         .into()
+}
+
+/// Whether how hard one thinks isn't what it was.
+fn effort_moved(now: &AutomationStep, was: Option<&AutomationStep>) -> bool {
+    let effort = |step: &AutomationStep| step.effort.clone().flatten();
+    effort(now) != was.and_then(effort)
+}
+
+/// Who does a run's work, and how hard it thinks where a change moved that (`hard`).
+fn said_of(names: &ModelNames, step: &AutomationStep, hard: bool) -> SharedString {
+    let name = name_of(names, step);
+    if !hard {
+        return name;
+    }
+    let t = &words().app.projects.automation_card;
+    let Some(effort) = step.effort.clone().flatten() else {
+        return t.own_effort(&name).into();
+    };
+    let named = names.effort(Some(&step.agent_id), step.model.as_deref(), Some(&effort));
+    t.at_effort(&name, &named.unwrap_or(effort)).into()
 }
 
 fn match_of(compare: &'static str) -> AutomationMatch {

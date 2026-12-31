@@ -379,6 +379,10 @@ fn end_of(running: &Running, request: &StopRequest) -> End {
         thread_id: running.thread_id().to_owned(),
         session_id: running.session_id.clone(),
         state: request.state().to_owned(),
+        reason: match request {
+            StopRequest::Completed(reason) => Some(reason.as_str().to_owned()),
+            _ => None,
+        },
     })
 }
 

@@ -177,15 +177,23 @@ export type AutomationSnapshot = typeof AutomationSnapshot.Type
  * An automation's card in the coordinator's thread: as it proposed it, as it
  * changed it (with what it was), or asking the person to resume it or run it
  * now. Althar posts it and keeps it current: `state` and `nextAt` are the
- * automation's now, `definition` what the card shows.
+ * automation's now, `definition` what the card shows: what a change made of
+ * it, or what it asks about, and otherwise as it is now.
  */
 export const AutomationCard = Schema.Struct({
   automationId: Schema.String,
   definition: AutomationDefinition,
   /** What the coordinator changed it from, where it changed it. */
   was: Schema.NullOr(AutomationDefinition),
+  /**
+   * The definition the person last said yes to, where the coordinator changed it again since, so it isn't `was`: what the
+   * card marks each change against, whatever Undo puts back.
+   */
+  approved: Schema.optional(AutomationDefinition),
   /** What the coordinator asks of the person, where it asks: to resume it, or to run it now; `done` once they did. */
   ask: Schema.NullOr(Schema.Struct({ what: Schema.Literals(['resume', 'run']), done: Schema.Boolean })),
+  /** It changed since the card asked, so the card asks nothing more, and its press is refused. */
+  changed: Schema.optional(Schema.Boolean),
   state: AutomationState,
   nextAt: Schema.NullOr(Schema.String),
   /** Which of its definitions the card shows, by number, which Turn on and Run now send; absent on a card from before it was said. */
@@ -198,6 +206,7 @@ export const HeardAutomationCard = Schema.Struct({
   ...AutomationCard.fields,
   definition: HeardAutomationDefinition,
   was: Schema.NullOr(HeardAutomationDefinition),
+  approved: Schema.optional(HeardAutomationDefinition),
 })
 export type HeardAutomationCard = typeof HeardAutomationCard.Type
 

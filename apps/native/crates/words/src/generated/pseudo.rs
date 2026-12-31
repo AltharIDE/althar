@@ -251,7 +251,7 @@ marked!(KitCoordinatorAsideCardState: running ready paused stopped failed yours 
 marked!(KitCoordinatorAsideCardNoResult: running ready paused stopped failed yours kept waiting);
 marked!(AutomationCardText: prompt_label prompt_placeholder prompt_missing edit done when lead review ends start_menu when_menu ends_menu another days day_short day_names at time set cancel no_days unset label no_label only anything add_filter and field filter_text no_filter was none add_reviewer skip lead_owner review_owner proposed again limits hide_limits try_once turn_on update undo open);
 marked!(AutomationNoteText: open turn_off turn_on);
-marked!(AutomationAskText: resume_button run_button resumed started);
+marked!(AutomationAskText: resume_button run_button resumed started changed open);
 marked!(IssueText: unread);
 marked!(IssuePartText: closes part);
 marked!(IssueChangesText: closed_to applying failed applied_one discard apply apply_again always_at_once always_ask changed commented linked discarded new_tab);

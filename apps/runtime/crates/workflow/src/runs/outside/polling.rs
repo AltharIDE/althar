@@ -16,7 +16,7 @@ use althar_rt_store::external_waits::{ExternalWait, Mode, Target, external_wait_
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
-use super::{Observation, Outcome, Unseen, instructions, outcome, time};
+use super::{Observation, Outcome, Unseen, outcome, time, told_by_person};
 use crate::busy::Entering;
 use crate::runs::carrying::{Carrying, StepAnswer};
 use crate::runs::record::Run;
@@ -24,7 +24,7 @@ use crate::runs::service::Inner;
 use crate::runs::stuck_info::{On, StepKind, StuckInfo};
 
 /// How often what it waits on is asked about, and at most how long between two looks where it can't be read, in milliseconds.
-const EVERY: i64 = 30_000;
+pub(in crate::runs) const EVERY: i64 = 30_000;
 const AT_MOST: i64 = 15 * 60_000;
 
 /// A step that waits on something outside.
@@ -67,27 +67,30 @@ impl Outside {
         let Some(wait) = &self.wait else {
             return 0;
         };
-        let at = |time: &str| date_parse(time).unwrap_or(0);
-        at(wait.next_check.as_str()).min(at(wait.deadline.as_str()))
+        date_parse(wait.next_check.as_str()).unwrap_or(0)
     }
 
     /// Whether it still waits as it was read: nothing the person said since, or did, took the wait back.
     fn still_waits(&self, connection: &Connection, run: &Run) -> Result<bool, ReadError> {
-        let read = self.wait.as_ref().and_then(|wait| wait.instruction_count);
+        let read = self.wait.as_ref().and_then(|wait| wait.words_read);
         if let Some(read) = read
-            && instructions(connection, &run.thread)?.total != read
+            && told_by_person(connection, &run.thread)?.total != read
         {
             return Ok(false);
         }
+        Ok(self.is_as_read(connection)? && run.is_going(connection)?)
+    }
+
+    /// Whether its step still keeps the very wait that was read.
+    pub fn is_as_read(&self, connection: &Connection) -> Result<bool, ReadError> {
         let still = "SELECT state, output FROM node_attempts WHERE id = ?1";
         let still: Option<(String, Option<String>)> =
             first(connection, still, [&self.attempt_id], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
-        let waits = still.is_some_and(|(state, output)| {
+        Ok(still.is_some_and(|(state, output)| {
             state == "held" && output.as_deref().unwrap_or_default() == self.output
-        });
-        Ok(waits && run.is_going(connection)?)
+        }))
     }
 
     fn still(&self, writing: &Writing<'_>, run: &Run) -> Result<bool, ActError> {
@@ -184,15 +187,6 @@ impl Inner {
             };
             return Ok(self.keeps_wait(&run, held, after).await?);
         }
-        if date_parse(wait.deadline.as_str()).is_some_and(|deadline| now >= deadline) {
-            let last = (wait.error.as_ref()).map(|error| format!(" Last check: {error}"));
-            let expired = format!(
-                "Wait expired: {}. Check what is blocking it, then tell the lead whether to keep waiting or change the task.{}",
-                wait.reason,
-                last.unwrap_or_default(),
-            );
-            return Ok(self.asks_of_wait(&run, held, asks(&expired)).await?);
-        }
         let seen = self.sees_all(wait, now).await;
         match outcome(wait.mode, &seen) {
             Outcome::Blocked => {
@@ -202,6 +196,17 @@ impl Inner {
             }
             Outcome::Waiting => {
                 let after = seen_so(wait, &seen, now)?;
+                // Expired only as what it waits for was just seen not to be so: the computer may have slept, or Althar been
+                // closed, as it came to be, and a time within the wait was reached.
+                if date_parse(wait.deadline.as_str()).is_some_and(|deadline| now >= deadline) {
+                    let last = (after.error.as_ref()).map(|error| format!(" Last check: {error}"));
+                    let expired = format!(
+                        "Wait expired: {}. Check what is blocking it, then tell the lead whether to keep waiting or change the task.{}",
+                        wait.reason,
+                        last.unwrap_or_default(),
+                    );
+                    return Ok(self.asks_of_wait(&run, held, asks(&expired)).await?);
+                }
                 Ok(self.keeps_wait(&run, held, after).await?)
             }
             Outcome::Ready => {

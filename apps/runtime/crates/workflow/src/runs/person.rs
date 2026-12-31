@@ -18,7 +18,7 @@ use althar_rt_store::follow_ups::End;
 use althar_rt_store::reads::{ReadError, first, rows};
 
 use super::admission::Admitting;
-use super::outside::instructions;
+use super::outside::told_by_person;
 use super::record::{Run, current_run};
 use super::service::Inner;
 
@@ -264,11 +264,11 @@ fn release_external(
                 })
             },
         )?;
-        let said = instructions(connection, thread_id)?;
+        let said = told_by_person(connection, thread_id)?;
         Ok::<_, ActError>((waiting, said.total))
     })?;
     for one in waiting {
-        let read = external_wait_of(one.output.as_deref()).and_then(|wait| wait.instruction_count);
+        let read = external_wait_of(one.output.as_deref()).and_then(|wait| wait.words_read);
         if why == "person" && read.is_some_and(|read| read >= said) {
             continue;
         }

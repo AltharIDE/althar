@@ -33,7 +33,7 @@ import type { FollowUps, Owed, SessionEnd } from '../store/records/followUps'
 import type { InstanceInfo } from '../store/instance/instance'
 import { type LeftRunning, stillBusy } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
-import type { Live } from '../store/instance/live'
+import type { Live, SessionStop } from '../store/instance/live'
 import { composeEnvOf, WORK, workOf } from '../kit/machine/machine'
 import { type Permissions, type RequestContext, moveSession } from '../policy/permissions/permissions'
 import type { Policies } from '../policy/policies'
@@ -298,6 +298,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     let owed: Owed | undefined
     let recorded = false
     let closing = false
+    let why: SessionStop | undefined
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const outcome = yield* Effect.raceFirst(
@@ -305,7 +306,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Deferred.await(running.stopRequest),
       )
       ended = outcome === undefined ? 'lost' : outcome.state
-      closing = outcome?.state === 'completed' && outcome.reason === 'shutdown'
+      why = outcome?.state === 'completed' ? outcome.reason : undefined
+      closing = why === 'shutdown'
       running.stopping = true
       if (threads.get(running.thread.threadId) === running) threads.delete(running.thread.threadId)
       yield* running.revokeTools
@@ -380,7 +382,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           if (state === 'lost' && running.thread.role === 'task' && running.thread.helper === undefined)
             yield* blockGoalAfterDisconnect(running.thread.threadId, running.sessionId)
-          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
+          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state, why))
         }),
       )
       recorded = true
@@ -426,7 +428,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? followUps.release(owing)
               : Effect.andThen(
                   owing === undefined ? Effect.void : followUps.drop(owing),
-                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended)),
+                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended, why)),
                 )
           return Effect.andThen(
             Effect.andThen(
@@ -435,7 +437,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 ? given
                 : Effect.andThen(
                     // Given as Live says it, in one step: nothing interrupts what ensures it.
-                    Effect.andThen(given, live.publish(endOf(running, ended))),
+                    Effect.andThen(given, live.publish(endOf(running, ended, why))),
                     // Its task is between agents a moment (`betweenAgents`), under way: once that is over, its card is read again.
                     running.thread.role === 'coordinator'
                       ? Effect.void
@@ -450,11 +452,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   }
 
   /** A session's end, as Live says it and what follows from it is given it. */
-  const endOf = (running: Running, state: string): SessionEnd => ({
+  const endOf = (running: Running, state: string, reason: SessionStop | undefined): SessionEnd => ({
     _tag: 'SessionEnded',
     threadId: running.thread.threadId,
     sessionId: running.sessionId,
     state,
+    ...(reason === undefined ? {} : { reason }),
   })
 
   /**

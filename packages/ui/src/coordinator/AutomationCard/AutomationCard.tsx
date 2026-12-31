@@ -76,9 +76,12 @@ export type AutomationCardProps = RootProps<
   'div',
   {
     name: string
+    /** What it was called, where the coordinator changed it. */
+    nameWas?: string
     project: string
     /** What each run is asked, as the person would say it to the coordinator. */
     prompt: string
+    promptWas?: string
     /**
      * proposed: in the conversation, nothing runs until it is turned on.
      * changed: the coordinator changed it, each old value struck through.
@@ -129,8 +132,8 @@ export type AutomationCardProps = RootProps<
     endsValue: string
     onEndsChange?: (value: string) => void
     endsWas?: string
-    /** Its limits, folded out from the foot: each named, then said. */
-    limits?: readonly (readonly [string, ReactNode])[]
+    /** Its limits, folded out from the foot: each named, then said, and what it was where that changed, which has them out from the start. */
+    limits?: readonly (readonly [string, ReactNode, string?])[]
     onTryOnce?: () => void
     onTurnOn?: () => void
     onUndo?: () => void
@@ -267,8 +270,10 @@ function Prompt({
 
 export function AutomationCard({
   name,
+  nameWas,
   project,
   prompt,
+  promptWas,
   stage,
   holds = false,
   memory,
@@ -309,7 +314,7 @@ export function AutomationCard({
   ...rest
 }: AutomationCardProps) {
   const t = { ...automationCardText, ...text }
-  const [limitsShown, setLimitsShown] = useState(false)
+  const [limitsShown, setLimitsShown] = useState(() => limits?.some(([, , was]) => was !== undefined) === true)
   // When it runs is half written: turned on or tried from here, it says what it lacks first.
   const [unfinished, setUnfinished] = useState(false)
   const [asked, setAsked] = useState(false)
@@ -332,7 +337,15 @@ export function AutomationCard({
               <Icon name="automation" size={13} className={s.glyph} />
               {t.kicker(project, stage === 'changed')}
             </span>
-            <p className={l.title}>{name}</p>
+            <p className={l.title}>
+              {name}
+              {nameWas !== undefined && (
+                <>
+                  {' '}
+                  <Was value={nameWas} t={t} />
+                </>
+              )}
+            </p>
           </>
         )}
         <Prompt
@@ -344,6 +357,11 @@ export function AutomationCard({
           t={t}
           {...(onPromptChange === undefined ? {} : { onPromptChange })}
         />
+        {promptWas !== undefined && (
+          <p className={s.prompt}>
+            <Was value={promptWas} t={t} />
+          </p>
+        )}
       </div>
       <ol className={s.rows}>
         <AutomationWhen
@@ -399,7 +417,19 @@ export function AutomationCard({
       </ol>
       {limitsShown && limits !== undefined && (
         <div className={s.limits}>
-          <KeyValues keyWidth={170} items={limits} />
+          <KeyValues
+            keyWidth={170}
+            items={limits.map(([label, said, was]) => [
+              label,
+              was === undefined ? (
+                said
+              ) : (
+                <>
+                  {said} <Was value={was} t={t} />
+                </>
+              ),
+            ])}
+          />
         </div>
       )}
       {!kept && (
@@ -499,6 +529,10 @@ export type AutomationAskProps = RootProps<
     schedule: string
     /** The person said yes: it folds to a line. */
     done: boolean
+    /** It changed since it was asked, so nothing is: the way to it is offered instead. */
+    changed?: boolean
+    /** Opens it in the project's Automations. */
+    onOpen?: () => void
     onAnswer?: () => void
     /** The answer is on its way. */
     busy?: boolean
@@ -513,6 +547,8 @@ export function AutomationAsk({
   ask,
   schedule,
   done,
+  changed = false,
+  onOpen,
   onAnswer,
   busy = false,
   text,
@@ -542,12 +578,20 @@ export function AutomationAsk({
       icon="automation"
       kicker={t.kicker(project)}
       what={inOrder(ask === 'resume' ? t.resume(named) : t.run(named))}
+      quiet={changed}
       className={className}
       data-rhythm={Rhythm.Card}
       {...rest}
     >
-      <p className={s.askWhen}>{schedule}</p>
-      {onAnswer !== undefined && (
+      <p className={s.askWhen}>{changed ? t.changed : schedule}</p>
+      {changed && onOpen !== undefined && (
+        <AskFoot>
+          <Button variant="quiet" onClick={onOpen}>
+            {t.open}
+          </Button>
+        </AskFoot>
+      )}
+      {!changed && onAnswer !== undefined && (
         <AskFoot>
           <Button
             variant="signal"

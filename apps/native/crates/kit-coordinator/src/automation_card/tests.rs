@@ -6,8 +6,8 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use althar_kit::{ActiveTheme as _, Appearance, Theme, observe::Node, text::Typed as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, ParentElement as _, Render, Role, SharedString, Styled as _, TestAppContext,
-    TestDispatcher, VisualTestContext, Window, div, px,
+    Modifiers, ParentElement as _, Render, Role, Styled as _, TestAppContext, TestDispatcher,
+    VisualTestContext, Window, div, px,
 };
 
 use althar_kit::primitives::SelectOption;
@@ -179,10 +179,11 @@ fn card(props: Rc<RefCell<AutomationCardProps>>, log: Log) -> AnyElement {
     let mut card = AutomationCard::new("card", data.clone(), |pick, _, _| {
         div().child(pick.owner).into_any_element()
     })
-    .limits([(
-        SharedString::from("Stops after"),
-        "45 minutes".into_any_element(),
-    )]);
+    .limits([AutomationLimit {
+        name: "Stops after".into(),
+        said: "45 minutes".into(),
+        was: None,
+    }]);
     macro_rules! change {
         ($name:ident, |$value:ident, $data:ident| $body:block) => {{
             let props = props.clone();
@@ -718,6 +719,7 @@ fn asked_it_folds_to_a_line_once_said() {
                     ask,
                     schedule: "Every weekday at 9:00".into(),
                     done: answered.get(),
+                    changed: false,
                     busy: false,
                 },
             )
@@ -732,6 +734,66 @@ fn asked_it_folds_to_a_line_once_said() {
         assert!(shows(said, cx));
         assert!(shows("Morning review · Every weekday at 9:00", cx));
     }
+}
+
+/// `AskedThenChanged`.
+#[test]
+fn asked_of_one_changed_since_it_asks_nothing_and_offers_the_way_to_it() {
+    let mut app = app();
+    let opened = Rc::new(std::cell::Cell::new(false));
+    let heard = opened.clone();
+    let cx = open(&mut app, move |_, _| {
+        let heard = heard.clone();
+        AutomationAsk::new(
+            "ask",
+            AutomationAskProps {
+                name: "Morning review".into(),
+                project: "Kestrel".into(),
+                ask: AutomationAskKind::Resume,
+                schedule: "Every weekday at 9:00".into(),
+                changed: true,
+                ..Default::default()
+            },
+        )
+        .on_answer(|_, _| {})
+        .on_open(move |_, _| heard.set(true))
+        .into_any_element()
+    });
+    assert!(shows(
+        "It changed since this was asked. Look at it again first.",
+        cx
+    ));
+    assert!(find(Role::Button, "Resume", cx).is_none());
+    button("Open in Automations", cx);
+    assert!(opened.get());
+}
+
+/// `ChangedThroughout`.
+#[test]
+fn changed_throughout_it_says_what_each_was_its_limits_out_from_the_start() {
+    let mut app = app();
+    let cx = open(&mut app, |_, _| {
+        let data = AutomationCardProps {
+            name: "Nightly upgrades".into(),
+            name_was: Some("Nightly dependency bump".into()),
+            prompt: "Bump every dependency.".into(),
+            prompt_was: Some("Bump the patches.".into()),
+            stage: AutomationStage::Changed,
+            ..Default::default()
+        };
+        AutomationCard::new("card", data, |_, _, _| div().into_any_element())
+            .limits([AutomationLimit {
+                name: "Stops after".into(),
+                said: "2 hours".into(),
+                was: Some("45 minutes".into()),
+            }])
+            .into_any_element()
+    });
+    for was in ["Nightly dependency bump", "Bump the patches.", "45 minutes"] {
+        assert!(shows(was, cx), "{was}");
+    }
+    button("Hide its limits", cx);
+    assert!(!shows("45 minutes", cx));
 }
 
 /// Edited and not done, it is there again as the card is: scrolled far from, the card isn't drawn.

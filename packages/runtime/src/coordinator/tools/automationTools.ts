@@ -32,7 +32,7 @@ import { personsWords, quoted } from '../taskActions'
 
 /*
  * A project's automations, as its agents read, propose, change, pause and ask for them (docs/plans/automations.md). None
- * turns itself on: that is the person's, from its card or by their word in the turn.
+ * turns itself on, and no agent turns one on: that is the person's, from its card.
  */
 
 /** A refusal of the automations' own, said to the coordinator as any tool's is. */
@@ -208,7 +208,13 @@ const changeAutomation = (access: ToolAccess, asked: typeof ChangedAutomation.Ty
       minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
     }
     const { again } = yield* toldOf(
-      automations.changeFor({ automationId: now.id, threadId: access.threadId, definition, actorId: instance.coordinatorId }),
+      automations.changeFor({
+        automationId: now.id,
+        seen: now.revision,
+        threadId: access.threadId,
+        definition,
+        actorId: instance.coordinatorId,
+      }),
     )
     return again
       ? `Changed “${definition.name}”. It reaches further than before, so it waits for the person to turn it on again from its card, which shows what changed, with Undo.`
@@ -225,34 +231,46 @@ const pauseAutomation = (access: ToolAccess, asked: typeof NamedAutomation.Type)
     return `Paused “${now.name}”: nothing of it starts until the person turns it on again. A run under way finishes.`
   })
 
+/** Said of one the person hasn't approved as it is: a small card would say only its name and when it runs. */
+const waits = (name: string, press: string) =>
+  `“${name}” waits for the person already: they haven't approved it as it is now, and nobody but them ${press}, from its own card, which shows it whole, or in Automations. Point them to it in a sentence.`
+
 /*
- * Resuming an automation or running it now spends the person's plan: on their word in this turn it happens at once, with a
- * line saying so (ADR-086); otherwise a card asks them.
+ * Resuming an automation has it start by itself again, so a card asks the person, whatever they said: only they turn one on,
+ * and only as they approved it.
  */
-const askOf = (what: 'resume' | 'run') => (asked: typeof NamedAutomation.Type, access: ToolAccess) =>
+const resumeAutomation = (access: ToolAccess, asked: typeof NamedAutomation.Type) =>
+  Effect.gen(function* () {
+    const automations = yield* Automations
+    const now = yield* toldOf(automations.find(access.projectId, asked.automation))
+    if (now.state === 'on') return `“${now.name}” is on already.`
+    if (now.state !== 'paused' || !(yield* automations.approved(now.id))) return waits(now.name, 'turns it on')
+    yield* toldOf(automations.ask({ automationId: now.id, threadId: access.threadId, what: 'resume' }))
+    return `Asked the person to resume “${now.name}” on a card: it runs again once they do. Say so in a sentence.`
+  })
+
+/*
+ * Running an automation now spends the person's plan: on their word in this turn it happens at once, with a line saying so
+ * (ADR-086), where it is on; otherwise a card asks them. One they haven't approved as it is waits for them on its own card.
+ */
+const runAutomation = (access: ToolAccess, asked: typeof NamedAutomation.Type) =>
   Effect.gen(function* () {
     const automations = yield* Automations
     const instance = yield* Instance
     const now = yield* toldOf(automations.find(access.projectId, asked.automation))
-    if (what === 'resume' && now.state === 'on') return `“${now.name}” is on already.`
+    if (!(yield* automations.approved(now.id))) return waits(now.name, 'runs it')
     const words = yield* personsWords(access)
-    if (words !== undefined) {
-      yield* toldOf(
-        what === 'resume' ? automations.turnOn(now.id, instance.coordinatorId) : automations.runNow(now.id, instance.coordinatorId),
-      )
-      yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: `${what === 'resume' ? 'Resumed' : 'Started a run of'} “${now.name}”, as you asked: ${quoted(words)}`,
-      })
-      return what === 'resume'
-        ? `Resumed “${now.name}”: it runs on its schedule again. A line in your thread says so; say it in a sentence.`
-        : `Started a run of “${now.name}” now. A line in your thread says so; say it in a sentence.`
+    if (words === undefined || now.state !== 'on') {
+      yield* toldOf(automations.ask({ automationId: now.id, threadId: access.threadId, what: 'run' }))
+      return `Asked the person to run “${now.name}” now on a card: it starts once they do. Say so in a sentence.`
     }
-    yield* automations.ask({ automationId: now.id, threadId: access.threadId, what })
-    return what === 'resume'
-      ? `Asked the person to resume “${now.name}” on a card: it runs again once they do. Say so in a sentence.`
-      : `Asked the person to run “${now.name}” now on a card: it starts once they do. Say so in a sentence.`
+    yield* toldOf(automations.runNow(now.id, instance.coordinatorId, undefined, now.revision))
+    yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'notice', {
+      source: 'runtime',
+      severity: 'info',
+      title: `Started a run of “${now.name}”, as you asked: ${quoted(words)}`,
+    })
+    return `Started a run of “${now.name}” now. A line in your thread says so; say it in a sentence.`
   })
 
 /** The automations' tools, in the order an agent is shown them. */
@@ -360,18 +378,18 @@ export const automationTools = [
     name: 'resume_automation',
     roles: POOL,
     description:
-      'Turns a paused automation on again, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.',
+      'Asks the person to turn a paused automation on again, by its id or its name, when they want it back: a small card they press, whatever they said, since only they turn one on. One they haven’t approved as it is now waits on its own card.',
     input: { type: 'object', properties: { automation: { type: 'string' } }, required: ['automation'] },
     decode: NamedAutomation,
-    call: askOf('resume'),
+    call: (asked, access) => resumeAutomation(access, asked),
   }),
   defineTool({
     name: 'run_automation_now',
     roles: POOL,
     description:
-      'Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, else a small card they press, since a run spends their plan.',
+      'Runs one of the project’s automations once now, by its id or its name, when the person asks: at once in a turn their message started, where it is on, else a small card they press, since a run spends their plan. One they haven’t approved as it is now waits on its own card.',
     input: { type: 'object', properties: { automation: { type: 'string' } }, required: ['automation'] },
     decode: NamedAutomation,
-    call: askOf('run'),
+    call: (asked, access) => runAutomation(access, asked),
   }),
 ]

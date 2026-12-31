@@ -103,9 +103,11 @@ impl Runs {
             inner.changes.settled(project_id, id).await;
             return Ok(());
         }
-        // A declared external wait is a valid end of turn, not a missing report or a blank answer.
+        // A declared external wait is a valid end of turn, not a missing report or a blank answer. One whose turn Althar
+        // stopped, or its agent itself, still waits: only the person's stop, or a task's, takes a wait back.
         if self.waits_outside(thread_id).await? {
-            if turn.state != "interrupted" {
+            let stopped = matches!(turn.stopped_by.as_deref(), Some("person" | "task_stop"));
+            if turn.state != "interrupted" || !stopped {
                 return Ok(());
             }
             inner.release_external(thread_id, "lead_stopped").await?;

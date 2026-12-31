@@ -13,7 +13,7 @@ use althar_rt_store::{ActError, ReadError, content};
 use althar_tools::access::Access;
 
 use super::{Tools, refuses};
-use crate::runs::outside::instructions;
+use crate::runs::outside::told_by_person;
 use crate::runs::record::{Run, current_run};
 
 /// Whether a run waits on something outside already.
@@ -36,7 +36,7 @@ impl Tools {
             };
             let already = waits_already(connection, &run)?;
             let now = run.running(connection, &["implement", "settle"])?;
-            let told = instructions(connection, &run.thread)?;
+            let told = told_by_person(connection, &run.thread)?;
             Ok(Some((run, already, now, told)))
         });
         let Some((run, already, now, told)) = at.await? else {
@@ -63,15 +63,16 @@ impl Tools {
                     "The step changed while the wait was prepared. Read the task again.",
                 ));
             }
-            let since = writing
-                .read(|connection| instructions(connection, &run.thread).map_err(ActError::from))?;
+            let since = writing.read(|connection| {
+                told_by_person(connection, &run.thread).map_err(ActError::from)
+            })?;
             if since.total != told.total {
                 return Err(refuses(
                     "The instruction changed while the wait was prepared. Read it before waiting.",
                 ));
             }
             let mut kept = wait.json();
-            kept.set_before("instructionCount", told.total, &[]);
+            kept.set_before("wordsRead", told.total, &[]);
             let holds = Move {
                 to: NodeAttemptState::Held,
                 set: set!("node_attempts";

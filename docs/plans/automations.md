@@ -603,7 +603,9 @@ Turn on), `change_automation` (a card with what changed; widening needs Turn
 on again), `list_automations`, `read_automation`, `pause_automation`,
 `resume_automation`, `run_automation_now`. Pausing needs no card, since it
 only stops. Resuming and Run now go on a small card (call 9): both spend,
-and the coordinator reads what leads report and what pull requests say. Run
+and the coordinator reads what leads report and what pull requests say. The
+small card says only a name and when it runs, so it asks only of what the
+person approved as it is now; anything else waits on its own card. Run
 now keeps every limit a fire has. Leads have the same tools, and the same cards.
 
 ## The cloud

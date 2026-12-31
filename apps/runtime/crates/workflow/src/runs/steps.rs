@@ -231,15 +231,15 @@ impl Run {
     }
 
     /// It is over: its task is ready for the person, or stopped. Not where its task's stop suspended it meanwhile, when it waits
-    /// to be resumed.
+    /// to be resumed. Whether it is.
     pub(crate) fn ends(
         &self,
         writing: &Writing<'_>,
         actor: &str,
         to: RunState,
-    ) -> Result<(), ActError> {
+    ) -> Result<bool, ActError> {
         if !self.reads_going(writing)? {
-            return Ok(());
+            return Ok(false);
         }
         let at = writing.timestamp()?;
         let state = to.as_str().to_owned();
@@ -259,7 +259,8 @@ impl Run {
             _ => "run.succeeded",
         };
         let of = (AggregateType::Run, self.id.as_str(), revision);
-        self.record(writing, actor, of, (kind, fields! {}))
+        self.record(writing, actor, of, (kind, fields! {}))?;
+        Ok(true)
     }
 
     /// A step that went on after all needs the person no longer: its call is withdrawn.
