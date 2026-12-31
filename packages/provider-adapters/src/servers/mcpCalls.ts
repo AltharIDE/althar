@@ -89,7 +89,8 @@ export const mcpCallInInput = (input: unknown): McpCall | undefined => {
 
 /**
  * What an MCP call is called with: its input, or, where the input is the call itself, as Codex's bridge gives it, its `arguments`.
- * No bridge says more beside those, so what is there is the tool's own input, only shaped as a call, and is read before them.
+ * What is beside those is read too, and before them: Codex's says nothing there, so on another's it is the tool's own input, only
+ * shaped as a call. Where the two give a field two values, `unwrapped` says the other reading.
  */
 export const mcpArgumentsOf = (input: unknown): unknown => {
   if (mcpCallInInput(input) === undefined) return input
@@ -99,16 +100,20 @@ export const mcpArgumentsOf = (input: unknown): unknown => {
 }
 
 /**
- * An input as its tool is given it. Antigravity's bridge wraps it, `{ arguments }`, and says its fields again beside that;
- * `also` is what those say, where they say another value than the wrapped one.
+ * An input as its tool is given it. Antigravity's bridge wraps it, `{ arguments }`, and says its fields again beside that. `also`
+ * is the other way to read one that gives a field two values, there or beside the `arguments` of an input shaped as a call: no
+ * telling which of them its tool takes, so the call is held to both.
  */
 export const unwrapped = (input: unknown, names: ToolNames | undefined): { readonly input: unknown; readonly also?: unknown } => {
   const { arguments: held, ...beside } = record(input) ?? {}
   const given = record(held)
-  if (names !== 'envelope' || given === undefined || mcpCallInInput(input) !== undefined) return { input }
+  const shaped = mcpCallInInput(input) !== undefined
+  if (given === undefined || (names !== 'envelope' && !shaped)) return { input }
   const whole = { ...beside, ...given }
-  const also = { ...given, ...beside }
-  return isDeepStrictEqual(whole, also) ? { input: whole } : { input: whole, also }
+  const two = Object.entries(given).some(([key, value]) => Object.hasOwn(beside, key) && !isDeepStrictEqual(beside[key], value))
+  // One shaped as a call stays as it is, read by `mcpArgumentsOf` with what is beside its arguments first.
+  if (shaped) return two ? { input, also: whole } : { input }
+  return two ? { input: whole, also: { ...given, ...beside } } : { input: whole }
 }
 
 /** A server and tool said as such, `{ server, tool }`: the server by any name, as its configuration gives it. */

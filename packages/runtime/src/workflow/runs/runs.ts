@@ -44,6 +44,7 @@ import { admitAttempt, moveAttempt, reopenAttempt } from '../../store/records/no
 import { roundsNow } from '../../policy/plansAndReviews'
 import { Policies, usageLimitOf } from '../../policy/policies'
 import { filesLine } from '../../connections/codeHosts/pullRequestWords'
+import { leadReviews } from '../../connections/codeHosts/reviewing'
 import { type Answered, answerTold, Questions } from '../../policy/permissions/questions'
 import { change, fact, letRefusalThrough, timestamp } from '../../store/records/records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from '../../workspace/worktrees/reviewCopy'
@@ -1747,7 +1748,8 @@ export class Runs extends Context.Service<
             projectId: on.run.projectId,
             from: own ? planned : failed,
             ...(planned === undefined ? {} : { planned }),
-            ...(other === undefined ? {} : { other, ...(on.step === 'review' ? { reviewing: true } : {}) }),
+            ...(other === undefined ? {} : { other }),
+            reviewing: on.step === 'review' || (yield* leadReviews(on.taskId, instance.deviceId)),
           })
         })
 

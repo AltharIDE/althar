@@ -649,6 +649,7 @@ export class Automations extends Context.Service<
             model: step.model,
             projectId,
             ...(other === undefined ? {} : { other }),
+            ...(word === 'review' ? { reviewing: true } : {}),
           })
           if (stands.kind !== 'instead') return stands
           const to = yield* limits.named(stands.agentId, stands.model)

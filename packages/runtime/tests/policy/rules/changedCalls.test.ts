@@ -188,11 +188,24 @@ describe('a call its agent named in more than one way', () => {
     for (const input of [
       { ...shaped, ...merges },
       { ...shaped, ...merges, arguments: { method: 'GET', path: '/user' } },
+      // The other way about: whichever of the two its tool takes, both are judged, and neither is let through as the other.
+      { ...shaped, method: 'GET', path: '/user', arguments: merges },
+      { ...shaped, method: 'GET', arguments: merges },
     ])
-      assert.strictEqual(
-        decide(requestSaid('meta', [{ title: 'Call it', kind: 'other', input, meta: claude('mcp__github__api') }]), neverDeploy).verdict,
-        'deny',
-      )
+      for (const said of [
+        ['meta', [{ title: 'Call it', kind: 'other', input, meta: claude('mcp__github__api') }]],
+        ['own', [{ title: 'api', kind: 'other', input, meta: { althar: { mcp: { server: 'github', tool: 'api' } } } }]],
+      ] as const) {
+        const asked = requestSaid(said[0], said[1])
+        assert.strictEqual(decide(asked, neverDeploy).verdict, 'deny', JSON.stringify(said))
+        const everything = { ...context, project: { ...MVP_RULES, mode: 'allow' as const } }
+        assert.notStrictEqual(decide(asked, everything).verdict, 'allow', JSON.stringify(said))
+      }
+    // Said twice alike, it is one call.
+    const alike = { ...shaped, method: 'GET', arguments: { method: 'GET', path: '/user' } }
+    assert.isUndefined(
+      requestSaid('meta', [{ title: 'Call it', kind: 'other', input: alike, meta: claude('mcp__github__api') }, {}]).changed,
+    )
   })
 
   it('refuses a merge given a number and then nothing, as a yes to the one could allow the other', () => {
@@ -225,6 +238,9 @@ describe('a call its agent named in more than one way', () => {
       twice(names, [call(one), call({}), call(one), {}])
       // Asked about with nothing, then with a number.
       twice(names, [call({}), call(one)], [0])
+      // By an update in between, and by its id alone after.
+      twice(names, [call({}), {}, call(one), {}], [1])
+      twice(names, [call({}), { input: call(one).input }, {}], [0])
       // Filled in where nothing was given yet, it is one.
       assert.isUndefined(requestSaid(names, [call({}), call(one), {}]).changed, names)
     }
@@ -472,6 +488,10 @@ describe('a call its agent named in more than one way', () => {
     unshown([posts(first), posts({ input: { body: 'Inert', subjectId: 'one' } }), notes({}), {}])
     // Written as it streams, before anything is asked, it is one.
     assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
+    // But not where the longer one comes with another tool: what the first was given may be all it was.
+    const elsewhere = { ...tool('delete_branch', { branch: 'old', repo: 'other' }), meta: claude('mcp__gitlab__remove_branch') }
+    twice('meta', [deletes[0]!, elsewhere, {}])
+    twice('meta', [deletes[0]!, notes({ branch: 'old', repo: 'other' }), {}])
     // Another thing to delete, in a message that names no tool, may be the deletion's, by whatever name it is given.
     const slug = (name: string) => tool('delete_branch', { slug: name })
     const lately = decide(requestSaid('meta', [slug('one'), notes({}), { input: { slug: 'two' } }, {}]), context)

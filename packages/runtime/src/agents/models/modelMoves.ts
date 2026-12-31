@@ -79,6 +79,8 @@ export class AutoModels extends Context.Service<
       readonly agentId: string
       /** The model the step planned, as the agent's id for it; null for the agent's own. */
       readonly model: string | null
+      /** Its agent only reads, as a review's: another it could go to is one that can review. */
+      readonly reviewing?: boolean
     }): Effect.Effect<{ readonly agentId: string; readonly model: string; readonly accountId?: string } | undefined, unknown>
   }
 >()('@althar/runtime/AutoModels') {
@@ -99,6 +101,8 @@ export class AutoModels extends Context.Service<
         readonly threadId: string
         readonly agentId: string
         readonly model: string | null
+        /** Its agent only reads, as a review's: another it could go to is one that can review. */
+        readonly reviewing?: boolean
       }) =>
         Effect.gen(function* () {
           // The model the person kept for this task is the one it stays on.
@@ -146,6 +150,7 @@ export class AutoModels extends Context.Service<
               projectId: input.projectId,
               withRoom: true,
               planned: { agentId: input.agentId, model: input.model },
+              ...(input.reviewing === true ? { reviewing: true } : {}),
             })
             .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
           if (elsewhere !== undefined && elsewhere.otherModel !== true) return switched

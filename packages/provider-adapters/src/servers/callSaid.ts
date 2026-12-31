@@ -415,7 +415,7 @@ const begins = (part: unknown, whole: unknown): boolean =>
 /**
  * Whether the input a call had was only a part of this one. Before it asks, a bridge that streams an input sends it as it is
  * written: one that goes on from the last takes its place. Once anything was asked, though the call was said to be another
- * since, none does: a request may have shown the last, and one shown is whole. Nor is nothing a part, given in place of something.
+ * since, none does, nor one that comes with another tool: a request may have shown the last, and one shown is whole. Nor is nothing a part, given in place of something.
  */
 const wasPart = (known: CallSaid, now: unknown, names: ToolNames | undefined): boolean =>
   streams(names) &&
@@ -439,8 +439,8 @@ const givesNothing = (input: unknown): boolean => {
 const givenAnew = (known: CallSaid, now: unknown, names: ToolNames | undefined, asks: boolean): boolean => {
   const { rawInput: had } = known
   if (now === undefined || now === null) return false
-  // Asked about with nothing, it was whole as that.
-  if (givesNothing(had)) return asks && known.asked === true && had !== undefined && !givesNothing(now)
+  // Asked about with nothing, it was whole as that: an update that gives it something says another thing, as a request does.
+  if (givesNothing(had)) return known.asked === true && had !== undefined && !givesNothing(now)
   if (!streams(names)) return !isDeepStrictEqual(had, now)
   return known.asked === true ? replacesArguments(had, now, !asks) : !begins(had, now) && !isDeepStrictEqual(had, now)
 }
@@ -592,7 +592,7 @@ export const heardOf = (was: CallSaid, says: Said, names: ToolNames | undefined,
   // All of it from the call's start, though it is judged only once it changed: what it was before that may be what it does.
   const saidAs = saidOf(known, own, names, heard)
   // A part of its input sent late, which `heard` didn't take, is no other input, nor is a part it streamed, once the rest came.
-  const part = wasPart(known, heard.rawInput, names)
+  const part = disagrees === undefined && wasPart(known, heard.rawInput, names)
   const before = (known.saidInputs ?? []).filter((input) => !part || !isDeepStrictEqual(input, known.rawInput))
   const saidInputs = withInput(withInput(before, also), heard.rawInput)
   const gives = call !== undefined && !givesNothing(heard.rawInput)

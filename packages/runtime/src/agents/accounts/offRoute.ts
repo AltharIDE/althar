@@ -39,11 +39,13 @@ export const freshRoute = (
   projectId: string,
   /** What the task's worker can start, where it runs on one. */
   accepts?: (choice: ModelChoice) => boolean,
+  /** Whether it only reads, as a review's lead does (Limits' `route`). */
+  reads = false,
 ) =>
   Effect.gen(function* () {
     if (!(yield* isAgentOff(agentId))) return undefined
     const limits = yield* Limits
-    const way = yield* limits.route({ agentId, model: model ?? null, projectId, ...(accepts === undefined ? {} : { accepts }) })
+    const way = yield* limits.route({ agentId, model: model ?? null, projectId, reads, ...(accepts === undefined ? {} : { accepts }) })
     const words = yield* routedWords(limits, yield* limits.named(agentId, model ?? null), way)
     if (way.kind !== 'elsewhere') return { refused: words.refused ?? OFF_WAITS }
     return { agentId: way.to.agentId, accountId: way.to.accountId, model: way.to.model ?? undefined, said: words.said }

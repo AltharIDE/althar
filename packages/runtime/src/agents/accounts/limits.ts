@@ -416,6 +416,8 @@ export class Limits extends Context.Service<
       readonly accepts?: (choice: ModelChoice) => boolean
       /** The other step's, where the work is a review of it: the review never goes to it (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
+      /** Its agent only reads, as a review's with no lead beside it does: never one no reviewer runs on (`noReader`). */
+      readonly reads?: boolean
       /** The agent stopped listing the model: it goes elsewhere as one turned off there does. */
       readonly gone?: boolean
       /** Other agents it doesn't go to, as ones that stopped listing it too. */
@@ -444,6 +446,8 @@ export class Limits extends Context.Service<
       readonly planned?: { readonly agentId: string; readonly model: string | null }
       /** The step a review reviews: never its agent and model (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
+      /** As `route`'s. */
+      readonly reads?: boolean
     }): Effect.Effect<string | null, Failure>
     /**
      * An agent's name, with the account's where it has more than one, and a
@@ -843,15 +847,17 @@ export class Limits extends Context.Service<
         readonly accepts?: (choice: ModelChoice) => boolean
         readonly planned?: ModelChoice
         readonly reviewing?: ModelChoice
+        readonly reads?: boolean
       }) =>
         Effect.gen(function* () {
           // Same-agent account rotation keeps the step's selected model.
           if (input.planned?.agentId === input.agentId && input.planned.model !== null) return input.planned.model
-          const { reviewing, ...rest } = input
+          const { reviewing, reads, ...rest } = input
           const list = yield* ranked({
             ...rest,
             only: input.agentId,
-            ...(reviewing === undefined ? {} : { other: reviewing, reviewing: true }),
+            ...(reviewing === undefined ? {} : { other: reviewing }),
+            ...(reviewing === undefined && reads !== true ? {} : { reviewing: true }),
           })
           return list[0]?.model ?? (reviewing === undefined && input.accepts === undefined ? yield* preferredModel(rest) : null)
         })
@@ -1106,13 +1112,17 @@ export class Limits extends Context.Service<
           }),
         route: (input) =>
           Effect.gen(function* () {
+            const reviews = {
+              ...(input.reviewing === undefined ? {} : { other: input.reviewing }),
+              ...(input.reviewing === undefined && input.reads !== true ? {} : { reviewing: true }),
+            }
             // Turned off, left with no account to run on, or no reviewer's: nothing of it can take the work.
             const why = (yield* agentOff(input.agentId))
               ? ('off' as const)
               : (yield* accounts.of(input.agentId)).length === 0
                 ? ('no_account' as const)
                 : // A plan kept from before may still name one as its reviewer.
-                  input.reviewing !== undefined && noReader(input.agentId)
+                  reviews.reviewing === true && noReader(input.agentId)
                   ? ('cannot_review' as const)
                   : undefined
             if (why !== undefined) {
@@ -1123,7 +1133,7 @@ export class Limits extends Context.Service<
                 from: { agentId: input.agentId, model: input.model },
                 ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
                 besides: [input.agentId, ...(input.besides ?? [])],
-                ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
+                ...reviews,
               })
               const next = list.find((one) => one.sameModel) ?? list[0]
               if (next === undefined) return { kind: 'off' as const, why }
@@ -1155,7 +1165,7 @@ export class Limits extends Context.Service<
               from: { agentId: input.agentId, model: input.model },
               ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
               besides: [input.agentId, ...(input.besides ?? [])],
-              ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
+              ...reviews,
             })).find((one) => one.sameModel)
             if (same === undefined) return { kind: 'none' as const }
             return {

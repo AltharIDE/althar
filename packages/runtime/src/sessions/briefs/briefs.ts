@@ -29,7 +29,7 @@ import {
 } from '../../policy/reviewInstructions'
 import { LEAD_PLANS_FROM_PRESETS, PARTS_CHANGE, PLAN_FROM_PRESETS } from '../../agents/models/presetBrief'
 import { evidenceFolderOf } from '../../workspace/worktrees/reviewCopy'
-import { type Reviewed, reviewOf, reviewBrief as reviewingBrief } from '../../connections/codeHosts/reviewing'
+import { type Reviewed, reviewBrief as reviewingBrief, reviewingOf as reviewingOn } from '../../connections/codeHosts/reviewing'
 import { withRole } from '../../workspace/projects/roles'
 import {
   CLI_SIGN_IN_WORDS,
@@ -229,24 +229,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           : 'because its folder moved'
         : otherwise
 
-  /**
-   * The pull request a task reviews, where reviewing is all it does, and how far its code is trusted: a task with work of
-   * its own reviews what it reviews beside that, as its brief says, and reads its own code as any lead does.
-   */
-  const reviewingOf = (taskId: string) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const review = yield* reviewOf(taskId)
-      if (review === null) return { review: null, trust: null }
-      const [own] = yield* sql<{ n: number }>`
-            SELECT count(*) AS n FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
-              AND state = 'ready'`
-      if ((own?.n ?? 0) > 0) return { review: null, trust: null }
-      const [trusted] = yield* sql<{ trust: 'safe' | 'full' | null }>`
-            SELECT trust FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read'
-            ORDER BY created_at LIMIT 1`
-      return { review, trust: trusted?.trust ?? null }
-    })
+  const reviewingOf = (taskId: string) => reviewingOn(taskId, instance.deviceId)
 
   /**
    * The brief a session starts from (ADR-005): for a task, the task, where
