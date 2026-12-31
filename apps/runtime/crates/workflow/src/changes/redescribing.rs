@@ -85,14 +85,17 @@ pub(super) fn last_set(
 
 /// Whether an edit's answer was lost on the way, so the host may have made it: its receipt stays uncertain, and nobody may say
 /// it didn't.
-fn is_unsure(error: &Failed) -> bool {
+pub(super) fn is_unsure(error: &Failed) -> bool {
     match error {
         Failed::Act(ActError::Refused(code)) => matches!(**code, ErrorCode::OutwardUncertain),
-        Failed::Host(ConnectorFailed { reason, .. }) => {
-            matches!(reason, Reason::Unreachable | Reason::InvalidResponse)
-        }
+        Failed::Host(failed) => may_have_landed(failed),
         _ => false,
     }
+}
+
+/// The same of a host's own failure.
+pub(crate) fn may_have_landed(failed: &ConnectorFailed) -> bool {
+    matches!(failed.reason, Reason::Unreachable | Reason::InvalidResponse)
 }
 
 /// Why a lead's description didn't go, in words for it, where that is the host's or the person's to put right.
