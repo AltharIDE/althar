@@ -1,15 +1,14 @@
 //! A round of its lead resolving a task's conflict, as the record keeps it (packages/runtime/src/workflow/conflicts/
 //! changeConflicts.ts).
 
-use althar_domain::{AggregateType, kinds};
-use althar_record::json::Json;
-use althar_record::rusqlite::Connection;
-use althar_record::{Fact, Set, Writing, fields, set};
-use althar_rt_store::cards::touch_card;
-use althar_rt_store::items::{At, add_item};
+use althar_domain::kinds;
+use althar_record::rusqlite::{Connection, Row};
+use althar_record::{Writing, fields, set};
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, ReadError, content};
+use althar_rt_store::{ActError, ReadError};
 
+use super::keeping::{Ended, Notice, Waited, end, fail};
+use super::words::{Conflict, change_of, conflicts_in};
 use crate::changes::heard::heard_at;
 use crate::changes::records::seen_of;
 
@@ -22,51 +21,150 @@ pub struct Round {
     pub thread_id: String,
     pub url: Option<String>,
     /// What conflicts in each repository, as it was asked.
-    pub conflicts: String,
+    conflicts: String,
+    /// The try its lead was last asked for.
+    pub attempt: i64,
     pub state: String,
+    /// What Althar pushed for it, its lead asked to fix the checks there since where it resolves again.
+    pub pushed_head: Option<String>,
+    /// Which of the thread's messages asked it last.
+    pub asked_sequence: Option<i64>,
+    pub updated_at: String,
+    /// What it asks its lead once that has a place, where it waits for one.
+    waiting: Option<String>,
+    pub revision: i64,
 }
 
 impl Round {
-    /// The repositories it is on, by their slugs.
+    const COLUMNS: &str = "c.id, c.project_id, c.task_id, t.id AS thread_id, c.pull_request_url AS url, c.conflicts, c.attempt,
+        c.state, c.pushed_head, c.asked_sequence, c.updated_at, c.waiting, c.revision
+        FROM conflict_resolutions c JOIN threads t ON t.task_id = c.task_id AND t.kind = 'task'";
+
+    fn from(row: &Row<'_>) -> althar_record::rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            task_id: row.get(2)?,
+            thread_id: row.get(3)?,
+            url: row.get(4)?,
+            conflicts: row.get(5)?,
+            attempt: row.get(6)?,
+            state: row.get(7)?,
+            pushed_head: row.get(8)?,
+            asked_sequence: row.get(9)?,
+            updated_at: row.get(10)?,
+            waiting: row.get(11)?,
+            revision: row.get(12)?,
+        })
+    }
+
+    /// What it is on, by repository.
+    pub fn on(&self) -> Result<Vec<Conflict>, ReadError> {
+        let of = || format!("the conflicts of {}", self.id);
+        conflicts_in(&self.conflicts).ok_or_else(|| ReadError::unreadable(of(), "not as kept"))
+    }
+
     pub fn repositories(&self) -> Result<Vec<String>, ReadError> {
-        let unread =
-            |why: &str| ReadError::unreadable(format!("the conflicts of {}", self.id), why);
-        let conflicts = Json::parse(&self.conflicts).map_err(|error| unread(&error.to_string()))?;
-        let Json::List(conflicts) = conflicts else {
-            return Err(unread("they aren’t a list"));
+        Ok(self.on()?.into_iter().map(|one| one.repository).collect())
+    }
+
+    /// What it asks its lead once that has a place; none where it waits for none.
+    pub fn waits(&self) -> Result<Option<Waited>, ReadError> {
+        let Some(kept) = &self.waiting else {
+            return Ok(None);
         };
-        let slug = |one: &Json| one.text_of("repository").map(ToOwned::to_owned);
-        let slugs = conflicts
-            .iter()
-            .map(|one| slug(one).ok_or_else(|| unread("one names no repository")));
-        slugs.collect()
+        let of = || format!("what {} waits to ask", self.id);
+        let waits = Waited::read(kept);
+        Ok(Some(waits.ok_or_else(|| {
+            ReadError::unreadable(of(), "not as kept")
+        })?))
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    pub fn is_resolving(&self) -> bool {
+        self.state == "resolving"
+    }
+
+    /// Where its thread is.
+    pub fn thread(&self) -> (&str, &str) {
+        (&self.project_id, &self.thread_id)
     }
 }
 
-/// The rounds of a task on the change at `url` that its lead resolves, or whose checks are waited for.
+pub fn round_of(connection: &Connection, id: &str) -> Result<Option<Round>, ReadError> {
+    let sql = format!("SELECT {} WHERE c.id = ?1", Round::COLUMNS);
+    first(connection, &sql, [id], Round::from)
+}
+
+/// The round the lead on a thread was asked for, and is at.
+pub fn asked_on(connection: &Connection, thread_id: &str) -> Result<Option<Round>, ReadError> {
+    let on = "WHERE t.id = ?1 AND c.state = 'resolving' AND c.waiting IS NULL";
+    let sql = format!("SELECT {} {on}", Round::COLUMNS);
+    first(connection, &sql, [thread_id], Round::from)
+}
+
+/// The rounds of a task, or on the one of its pull requests at `url`, that its lead resolves, or whose checks are waited for:
+/// one at most.
 pub fn under_way(
     connection: &Connection,
     task_id: &str,
-    url: &str,
+    url: Option<&str>,
 ) -> Result<Vec<Round>, ReadError> {
+    let of = "WHERE c.task_id = ?1 AND (?2 IS NULL OR c.pull_request_url = ?2) AND c.state IN ('resolving', 'checking')";
+    let sql = format!("SELECT {} {of}", Round::COLUMNS);
+    rows(connection, &sql, (task_id, url), Round::from)
+}
+
+/// The one on the pull request at `url` that waits for the checks on what Althar pushed for it.
+pub fn checking_on(
+    connection: &Connection,
+    task_id: &str,
+    url: &str,
+) -> Result<Option<Round>, ReadError> {
+    let of = under_way(connection, task_id, Some(url))?.into_iter();
+    Ok(of.into_iter().find(|round| round.state == "checking"))
+}
+
+/// Every round an earlier launch left with its lead at work, by its id and its task.
+pub fn left_resolving(connection: &Connection) -> Result<Vec<(String, String)>, ReadError> {
     rows(
         connection,
-        "SELECT c.id, c.project_id, c.task_id, t.id AS thread_id, c.pull_request_url AS url, c.conflicts, c.state
-            FROM conflict_resolutions c JOIN threads t ON t.task_id = c.task_id AND t.kind = 'task'
-            WHERE c.task_id = ?1 AND c.pull_request_url = ?2 AND c.state IN ('resolving', 'checking')",
-        [task_id, url],
-        |row| {
-            Ok(Round {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                task_id: row.get(2)?,
-                thread_id: row.get(3)?,
-                url: row.get(4)?,
-                conflicts: row.get(5)?,
-                state: row.get(6)?,
-            })
-        },
+        "SELECT id, task_id FROM conflict_resolutions WHERE state = 'resolving' AND waiting IS NULL",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
+}
+
+/// Every round that waits for checks on a pull request no longer listened to: nothing would end it.
+pub fn unheard(connection: &Connection) -> Result<Vec<(String, String)>, ReadError> {
+    rows(
+        connection,
+        "SELECT c.id, c.task_id FROM conflict_resolutions c WHERE c.state = 'checking' AND NOT EXISTS (
+            SELECT 1 FROM external_links l WHERE l.task_id = c.task_id AND l.kind = 'change' AND l.listening = 1
+              AND json_extract(l.snapshot, '$.url') = c.pull_request_url)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+/// Where a round is, in its words: its pull request (`PR #1`), or none for merging here.
+pub fn place_of(
+    connection: &Connection,
+    task_id: &str,
+    url: Option<&str>,
+) -> Result<Option<String>, ReadError> {
+    let Some(url) = url else {
+        return Ok(None);
+    };
+    let seen = seen_of(connection, task_id)?;
+    let named = seen.iter().find(|one| one.url() == url);
+    Ok(Some(named.map_or_else(
+        || change_of(None).to_owned(),
+        |one| one.name(),
+    )))
 }
 
 /// Whether a round is under way on a task, or on the one of its pull requests at `url`: resolving, or seeing the checks on
@@ -84,6 +182,25 @@ pub fn is_under_way(
         |row| row.get(0),
     )?;
     Ok(round.is_some())
+}
+
+/// Whether a round that is over left the pull request's branch at `head` for the person to push: its merge or fix had more with
+/// it than Althar sends, or its lead was stopped or couldn't resolve it. Only that head: what is committed on it since goes as any
+/// commit does.
+pub fn left_to_push(
+    connection: &Connection,
+    (task_id, url): (&str, &str),
+    head: &str,
+) -> Result<bool, ReadError> {
+    let left: Option<i64> = first(
+        connection,
+        "SELECT 1 FROM conflict_resolutions c, json_each(c.ended) e
+            WHERE c.task_id = ?1 AND c.settled_at IS NOT NULL AND (c.pull_request_url = ?2 OR c.state = 'failed')
+              AND c.pushed_head IS NOT ?3 AND e.value ->> '$.head' = ?3 LIMIT 1",
+        (task_id, url, head),
+        |row| row.get(0),
+    )?;
+    Ok(left.is_some())
 }
 
 /// A task's change is the person's from now: they stopped its lead, or pushed to it, or Althar can't see its checks through.
@@ -136,78 +253,23 @@ pub fn worktree_of(
     )
 }
 
-/// Changes a round, with what it says of it, and its task's card.
-fn revise(
-    writing: &Writing<'_>,
-    system_id: &str,
-    round: &Round,
-    kind: &'static str,
-    set: Set,
-    payload: Json,
-) -> Result<(), ActError> {
-    let set = set.with("updated_at", writing.timestamp()?);
-    let revision = writing.change(&round.id, &set)?;
-    writing.record(&Fact {
-        project_id: Some(&round.project_id),
-        aggregate_type: AggregateType::ConflictResolution,
-        aggregate_id: &round.id,
-        revision,
-        kind,
-        payload,
-        actor_id: system_id,
-        command_id: None,
-    })?;
-    touch_card(writing, &round.task_id)
-}
-
 /// The person stopped following the change a round is on: it ends, as nobody hears it any more, and its thread says so.
 /// `ended` is where each of its repositories' branches is.
 pub fn unfollowed(
     writing: &Writing<'_>,
     system_id: &str,
     round: &Round,
-    ended: Vec<(String, String)>,
+    ended: Ended,
 ) -> Result<(), ActError> {
-    let url = round.url.as_deref();
-    let seen =
-        writing.read(|connection| Ok::<_, ActError>(seen_of(connection, &round.task_id)?))?;
-    let seen = seen.iter().find(|one| Some(one.url()) == url);
-    let place = seen.map_or_else(|| "the pull request".to_owned(), |one| one.name());
-    let at = writing.timestamp()?;
-    let title = if round.state == "checking" {
-        let set =
-            set!("conflict_resolutions"; "state" => "resolved".to_owned(), "settled_at" => at);
-        revise(
-            writing,
-            system_id,
-            round,
-            "conflict_resolution.resolved",
-            set,
-            fields! {},
-        )?;
-        format!("No longer following the checks on {place}.")
-    } else {
+    let place = writing.read(|connection| {
+        Ok::<_, ActError>(place_of(connection, &round.task_id, round.url.as_deref())?)
+    })?;
+    let place = change_of(place.as_deref());
+    if round.is_resolving() {
         let failure = format!("Althar stopped listening to {place}.");
-        let left = |(repository, head): (String, String)| fields! { "repository" => repository, "head" => head };
-        let ended = Json::List(ended.into_iter().map(left).collect());
-        let set = set!("conflict_resolutions";
-            "state" => "failed".to_owned(), "failure" => failure.clone(), "ended" => ended.text(), "settled_at" => at);
-        let payload = fields! { "failure" => failure };
-        revise(
-            writing,
-            system_id,
-            round,
-            "conflict_resolution.failed",
-            set,
-            payload,
-        )?;
-        format!("No longer following the conflict on {place}.")
-    };
-    let notice = content!(Notice; "source" => "runtime", "severity" => "info", "title" => title);
-    add_item(
-        writing,
-        &At::of(&round.project_id, &round.thread_id),
-        &notice,
-    )?;
-    Ok(())
+        let said = Notice::info(format!("No longer following the conflict on {place}."));
+        return fail(writing, system_id, round, (&failure, &ended), said);
+    }
+    let said = Notice::info(format!("No longer following the checks on {place}."));
+    end(writing, system_id, round, None, (Some(said), fields! {}))
 }

@@ -357,11 +357,12 @@ async fn tree_of(
         "--write-tree",
         "--name-only",
         "--no-messages",
+        "-z",
         tip,
         head,
     ];
     let merged = git.outcome(root, merging).await;
-    let mut lines = merged.stdout.split('\n');
+    let mut lines = merged.stdout.split('\0');
     let tree = lines.next().unwrap_or_default().to_owned();
     if merged.is_ok() {
         return Ok(Ok(tree));
@@ -375,7 +376,7 @@ async fn tree_of(
         return Ok(Err(files));
     }
     let said = git.git(root, merging).await?;
-    Ok(Ok(said.lines().next().unwrap_or_default().to_owned()))
+    Ok(Ok(said.split('\0').next().unwrap_or_default().to_owned()))
 }
 
 /// The files that conflict merging `head` into `branch` in the repository at `root`: none where it merges cleanly or has it
