@@ -16,6 +16,7 @@ mod models;
 mod notes;
 pub mod planner;
 mod proposing;
+mod pull_requests;
 mod releading;
 mod settings;
 mod starting;
@@ -148,7 +149,8 @@ fn automations<A>(planning: &Planning) -> Handlers<A> {
 fn steering<A>(planning: &Planning) -> Handlers<A> {
     let [stops, holds, restarts, settles] = std::array::from_fn(|_| planning.clone());
     let [accepts, pushes] = std::array::from_fn(|_| planning.clone());
-    let [waits, answers, fronts, anyway, unfollows] = std::array::from_fn(|_| planning.clone());
+    let [waits, answers, fronts, anyway, unfollows, attaches] =
+        std::array::from_fn(|_| planning.clone());
     Handlers::default()
         .with("stop_task", move |call| {
             acting::stop_task(stops.clone(), call)
@@ -179,6 +181,9 @@ fn steering<A>(planning: &Planning) -> Handlers<A> {
         })
         .with("start_anyway", move |call| {
             buttons::start_anyway(anyway.clone(), call)
+        })
+        .with("attach_pull_request", move |call| {
+            pull_requests::attach_pull_request(attaches.clone(), call)
         })
         .with("stop_following", move |call| {
             buttons::stop_following(unfollows.clone(), call)

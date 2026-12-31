@@ -30,6 +30,7 @@ import { models } from './models'
 import { plans } from './plans'
 import { presets } from './presets'
 import { projects } from './projects'
+import { pullRequestReads } from './pullRequestReads'
 import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
 import { reads } from './reads'
@@ -60,6 +61,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...made,
   ...projects,
   ...pullRequests,
+  ...pullRequestReads,
   ...pushes,
   ...conflicts,
   ...attaching,

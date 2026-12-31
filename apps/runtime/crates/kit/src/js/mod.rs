@@ -113,6 +113,19 @@ pub fn without_terminal_codes(text: &str) -> String {
     TERMINAL_CODES.replace_all(text, "")
 }
 
+/// A whole number as English writes it, with a comma at each thousand.
+pub fn in_thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let mut written = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            written.push(',');
+        }
+        written.push(digit);
+    }
+    written
+}
+
 /// `encodeURIComponent(text)`.
 pub fn encode_uri_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
