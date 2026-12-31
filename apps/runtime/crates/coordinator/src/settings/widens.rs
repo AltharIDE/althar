@@ -5,7 +5,9 @@
 //! (settingsTools.ts); here each waits for their press on a card, and so does what it lets an agent change alone: what runs in
 //! every worktree, how many agents work at once, what goes up or out by itself, where it goes, and what is spent on it.
 
+use althar_record::fields;
 use althar_record::json::Json;
+use althar_rt_place::projects::setup::{Recorded, Tidy};
 
 use super::sections::{Field, Section};
 use super::words::{Names, lets_in_an_account};
@@ -137,6 +139,24 @@ fn end(before: Side<'_>, after: Side<'_>) -> bool {
     };
     let order = ["here", "none", "draft", "ready"];
     along(&order, of(before).as_ref(), of(after).as_ref())
+}
+
+/// Whether a repository's setup, recorded in place of `before`, waits for the person's yes: where it gives a folder more, and
+/// always where the one it takes the place of is theirs.
+pub fn setup_waits(before: Option<&Recorded>, after: &Tidy) -> bool {
+    let said = |copy: &[String], commands: &[String], teardown: &[String]| {
+        fields! {
+            "copy" => copy.to_vec(),
+            "commands" => commands.to_vec(),
+            "teardown" => teardown.to_vec(),
+        }
+    };
+    let was = before.map(|one| {
+        let teardown = one.teardown.as_deref().unwrap_or_default();
+        said(&one.copy, &one.commands, teardown)
+    });
+    let is = said(&after.copy, &after.commands, &after.teardown);
+    before.is_some_and(|one| one.task_id.is_none()) || setup(was.as_ref(), Some(&is))
 }
 
 /// A folder is given another setup than some of the commands and files it had, in their order: more, or what Althar works out.

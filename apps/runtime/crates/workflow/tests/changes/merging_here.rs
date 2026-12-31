@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, MergeRefusal, OpenRefusal};
-use althar_rt_store::{ActError, ReadError};
+use althar_rt_store::ActError;
 use althar_rt_workflow::failed::Failed;
 use serde_json::json;
 
@@ -465,13 +465,21 @@ async fn what_conflicts_or_has_nothing_to_merge_or_nowhere_to_go_is_said() {
         "b.txt".to_owned(),
     );
     assert_eq!(cant(here.merge().await), conflicts);
-    // Its lead's to resolve, which this runtime can't have it do yet: it says so before anything starts.
+    // Its lead's to resolve, which it is asked to once, however often it is merged meanwhile.
     here.stage().run("UPDATE tasks SET resolve_conflicts = 1");
-    let owed = here.merge().await.unwrap_err();
-    assert!(
-        matches!(owed, Failed::Act(ActError::Read(ReadError::Owed(_)))),
-        "{owed:?}"
+    let resolving = (
+        MergeRefusal::Resolving,
+        conflicts.1,
+        conflicts.2,
+        conflicts.3,
     );
+    for _ in 0..2 {
+        assert_eq!(cant(here.merge().await), resolving);
+    }
+    let asked = here.stage().told();
+    assert_eq!(asked.len(), 1);
+    let begins = "main has moved on, and merging this task's branch into it conflicts in b.txt.";
+    assert!(asked[0].0.starts_with(begins), "{asked:?}");
     git(work, &["branch", "-m", "main", "trunk"]);
     let gone = here.merge().await;
     let missing = Failed::to_string(gone.as_ref().unwrap_err());
@@ -483,7 +491,7 @@ async fn what_conflicts_or_has_nothing_to_merge_or_nowhere_to_go_is_said() {
     git(work, &["branch", "main", &head(&here.tree, "HEAD")]);
     assert_eq!(why(here.merge().await), MergeRefusal::Nothing);
     assert_eq!(here.stage().one::<String>(STATE), "open");
-    assert_eq!(here.stage().lines(), Vec::<String>::new());
+    assert_eq!(here.stage().lines(), ["It conflicts with main, in b.txt."]);
 }
 
 #[tokio::test]

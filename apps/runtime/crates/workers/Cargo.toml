@@ -1,0 +1,56 @@
+# The workspace's side of its workers (packages/runtime/src/api/workerWorkspace, packages/worker-protocol; docs/plans/native/
+# runtime.md, R5): its own authority for them, the one-time codes one joins by, and the ledger of what each was given. The
+# worker's side is apps/worker, on the same protocol.
+[package]
+name = "althar-rt-workers"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+prost-build.workspace = true
+protoc-bin-vendored.workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-git = { path = "../git" }
+althar-rt-reach = { path = "../reach" }
+althar-rt-store = { path = "../store" }
+bytes.workspace = true
+futures-util = { workspace = true, features = ["sink", "std"] }
+getrandom.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "http2", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+if-addrs.workspace = true
+prost.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+socket2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio-stream.workspace = true
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
+tokio-util.workspace = true
+tonic = { workspace = true, features = ["codegen"] }
+tracing.workspace = true
+url.workspace = true
+x509-parser.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+althar-worker = { path = "../../../worker" }
+rcgen.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tonic = { workspace = true, features = ["channel", "tls-ring"] }

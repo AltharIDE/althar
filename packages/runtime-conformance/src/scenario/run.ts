@@ -12,10 +12,11 @@ import { Context, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { RpcClient, RpcSchema } from 'effect/rpc'
 
 import { approvalsOf } from '../process/approvals'
+import { cloudHere } from '../process/cloud'
 import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
-import { type AppAsk, processRuntime } from '../process/processRuntime'
+import { type AppAsk, type AppDoes, processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
 import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
@@ -81,32 +82,34 @@ const nameOf = (step: Step) =>
             : 'host' in step
               ? 'on the host'
               : 'app' in step
-                ? `the app ${step.app === 'told' ? 'was told' : `asks ${step.app.type}`}`
+                ? `the app ${step.app === 'told' || step.app === 'asked' ? `was ${step.app}` : `asks ${step.app.type}`}`
                 : 'beside' in step
                   ? 'beside'
                   : 'online' in step
                     ? step.online
                       ? 'online'
                       : 'offline'
-                    : 'accounts' in step
-                      ? `accounts ${step.accounts ? 'on' : 'off'}`
-                      : 'enroll' in step
-                        ? `${step.enroll} enrolls`
-                        : 'pair' in step
-                          ? `${step.pair} pairs`
-                          : 'knock' in step
-                            ? `knocks at ${step.knock.path}`
-                            : 'cut' in step
-                              ? `${step.cut} cut`
-                              : 'answered' in step
-                                ? `${step.answered} answered`
-                                : 'starts' in step
-                                  ? `starts ${step.starts}`
-                                  : 'recorded' in step
-                                    ? `${step.recorded.last} recorded`
-                                    : 'there' in step
-                                      ? 'there'
-                                      : step.do
+                    : 'cloud' in step
+                      ? 'the cloud'
+                      : 'accounts' in step
+                        ? `accounts ${step.accounts ? 'on' : 'off'}`
+                        : 'enroll' in step
+                          ? `${step.enroll} enrolls`
+                          : 'pair' in step
+                            ? `${step.pair} pairs`
+                            : 'knock' in step
+                              ? `knocks at ${step.knock.path}`
+                              : 'cut' in step
+                                ? `${step.cut} cut`
+                                : 'answered' in step
+                                  ? `${step.answered} answered`
+                                  : 'starts' in step
+                                    ? `starts ${step.starts}`
+                                    : 'recorded' in step
+                                      ? `${step.recorded.last} recorded`
+                                      : 'there' in step
+                                        ? 'there'
+                                        : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -223,8 +226,17 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const turns: Script = script(asAnswered(scenario.turns, () => turns.answered, kept))
       const { path, received, waiting, ...agents } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
+      const does = [...(scenario.does ?? [])]
+      /** What the app does of the next thing of this kind asked of it. */
+      const doesNext = (asked: AppDoes['asked']) => {
+        const at = does.findIndex((one) => one.asked === asked)
+        return at === -1 ? undefined : (resolved(does.splice(at, 1)[0], kept) as AppDoes)
+      }
       const port = yield* freePort
       const approvals = approvalsOf(() => Date.parse(runtime.now()))
+      const cloud = scenario.steps.some((step) => 'cloud' in step)
+        ? yield* Effect.acquireRelease(Effect.promise(cloudHere), (here) => Effect.promise(here.close))
+        : undefined
       let launches = 0
       const launched = (clock: string) =>
         Effect.gen(function* () {
@@ -237,8 +249,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             start: { clock, ids },
             script: path,
             waiting,
+            does: doesNext,
             phones: { host: PHONE_HOST, port },
             attestationRoot: approvals.root,
+            ...(cloud === undefined ? {} : { cloud: cloud.origin }),
           }
           return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
         })
@@ -305,7 +319,11 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       let feed = yield* watching([], yield* positions)
 
       /** What a stream says on a connection of its own, until it says `until`, and no further, or to its end. */
-      const listened = (step: Extract<Step, { readonly call: string }>, payload: unknown): Effect.Effect<Given, unknown> =>
+      const listened = (
+        step: Extract<Step, { readonly call: string }>,
+        payload: unknown,
+        begun: () => void = () => {},
+      ): Effect.Effect<Given, unknown> =>
         Effect.scoped(
           Effect.gen(function* () {
             const said = wire()
@@ -322,6 +340,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             const listening = Stream.runForEachWhile(stream, (one) =>
               Effect.sync(() => {
                 given = joined(given, one)
+                begun()
                 return upTo() === undefined
               }),
             )
@@ -437,10 +456,15 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('app' in step) {
             const { app } = step
-            return { answer: yield* app === 'told' ? runtime.told : runtime.app(resolved(app, kept) as AppAsk) }
+            return { answer: yield* app === 'told' || app === 'asked' ? runtime[app] : runtime.app(resolved(app, kept) as AppAsk) }
           }
           if ('online' in step) {
             yield* runtime.online(step.online)
+            return { answer: null }
+          }
+          if ('cloud' in step) {
+            if (step.cloud === 'heard') return { answer: cloud?.heard() }
+            cloud?.act(step.cloud)
             return { answer: null }
           }
           if ('accounts' in step) {
@@ -474,6 +498,15 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           const rpc = Api.requests.get(step.call)
           const payload = command(step, index)
+          const streams = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)
+          if (step.unanswered !== undefined && streams) {
+            // Listened to from here: what the steps after bring comes once it has said how things stand.
+            let begins = false
+            const listening = listened(step, payload, () => (begins = true))
+            unanswered.set(step.unanswered, yield* Effect.forkIn(listening, whole))
+            yield* comes(`${step.call} saying how things stand`, () => begins)
+            return { answer: null }
+          }
           if (step.unanswered !== undefined) {
             // On a connection of its own, as each reads the answer that came last.
             const said = wire()
@@ -481,7 +514,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             unanswered.set(step.unanswered, yield* Effect.forkIn(asking({ client, said }, step, payload), whole))
             return { answer: null }
           }
-          if (rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)) {
+          if (streams) {
             const given = yield* listened(step, payload)
             if ('refused' in given !== (step.refused === true))
               return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: ${step.call} gave ${JSON.stringify(given)}`))

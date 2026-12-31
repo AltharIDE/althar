@@ -29,6 +29,7 @@ From the repository root:
 | `bun run dev` | The public site, at `http://localhost:5320` |
 | `bun --filter @althar/desktop dev` | Builds the desktop app and opens it |
 | `bun run app`, in `apps/native` | Builds the native app with everything it needs (the desktop's bundles and the helper that draws its pages) and opens it, on a Mac, Linux and Windows. It needs Rust, CMake and Ninja besides, and says which is missing; `cargo run` alone builds no helper, so its browser can't start. It opens on your own Althar's profile: `ALTHAR_PROFILE=<folder>` gives it another |
+| `bun run specs:rust`, in `apps/native` | The app's end-to-end specs on the native app with its runtime in Rust (`apps/runtime`) in the TypeScript's place: those held to pass there, or the ones named (`bun run specs:rust home goals`). `--built` takes what is built already |
 | `bun --filter @althar/ui storybook` | The UI package's Storybook, at `http://localhost:6006` (see [Showing a change works](#showing-a-change-works) for a port of a task's own) |
 | `bun --filter @althar/host build` | Builds the standalone Linux host; [setup, operation and tests](apps/host/README.md) |
 | `bun run check` | Format, type-aware lint and type checks, in every package |

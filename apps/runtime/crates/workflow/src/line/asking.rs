@@ -3,7 +3,7 @@
 //! whose one step is the merge, taken now where it can be, and in a later turn of the same thread's where it waits: Althar
 //! wakes it for each step.
 
-use althar_connectors::model::{ChangeState, MergeMethod, QueueKind};
+use althar_connectors::model::{ChangeState, QueueKind};
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -207,23 +207,17 @@ impl Line {
                 short(Some(head))
             )));
         }
-        let method = method_of(&repository, given.text_of("method"));
-        let now = given.get("now") == Some(&Json::Bool(true));
-        let asked = (change.url.as_str(), head);
-        let same = method.as_ref().ok().map(|method| (*method, now));
-        if let Some((entry, sent_back)) = self.kept_already(access, asked, same).await? {
-            // That errand is what the person's fresh word is for: a second would only wait in line behind it, and it goes on with
-            // the steps after its merge (a tag once it merges).
+        if let Some(entry) = self.sent_back(access, &change.url, head).await? {
+            // The person's fresh word puts that step back in, as it is, so the errand goes on with the steps after it (a tag
+            // once it merges) and nothing else waits beside it.
             self.errands.word(access, message).await?;
-            if sent_back {
-                let said = fields! { "head" => head, "message" => message };
-                let id = format!("readmitted:{message}");
-                self.note(project_id, entry.step(), "queue_readmitted", id, said)
-                    .await?;
-            }
+            let said = fields! { "head" => head, "message" => message };
+            let id = format!("readmitted:{message}");
+            self.note(project_id, entry.step(), "queue_readmitted", id, said)
+                .await?;
             return self.step_for(access, &entry).await;
         }
-        let method = method.map_err(refused)?;
+        let method = method_of(&repository, given.text_of("method")).map_err(refused)?;
         let target = change.target.as_str();
         let way = self.ways_of(host, &repository, target).await;
         let way = way.map_err(|failed| match failed {
@@ -233,6 +227,7 @@ impl Line {
         let (project, url) = (project_id.to_owned(), change.url.clone());
         let task = self.read(move |connection| task_following(connection, &project, &url));
         let path = repository.path.join("/");
+        let now = given.get("now") == Some(&Json::Bool(true));
         let request = Request {
             repository: format!("{}:{path}", host.product().as_str()),
             number,
@@ -269,28 +264,20 @@ impl Line {
         }
     }
 
-    /// The merge of it this thread keeps already at this head, and whether its host's queue sent it back, which the person's word
-    /// puts back in whichever way it was asked: else one asked for the same way, `same` its method and whether it goes now. One
-    /// asked for alone beside all of its task's stays its own, so either can be called off; one kept from a press is Althar's to
-    /// take, never an agent's.
-    async fn kept_already(
+    /// The merge of it this thread keeps that its host's queue sent back at this head, which waits for the person's word.
+    async fn sent_back(
         &self,
         access: &Access,
-        (url, head): (&str, &str),
-        same: Option<(MergeMethod, bool)>,
-    ) -> Result<Option<(Entry, bool)>, Failed> {
+        url: &str,
+        head: &str,
+    ) -> Result<Option<Entry>, Failed> {
         for entry in self.entries(&access.project_id).await? {
             let is_it = entry.open
                 && entry.thread_id == access.thread_id
                 && entry.head == head
                 && entry.target.to_lowercase() == url.to_lowercase();
-            if !is_it {
-                continue;
-            }
-            let sent_back = self.notes(&entry).await?.sent_back_at(Some(head));
-            let of = (entry.request.method, entry.request.now);
-            if sent_back || (entry.alone && !entry.pressed && same == Some(of)) {
-                return Ok(Some((entry, sent_back)));
+            if is_it && self.notes(&entry).await?.sent_back_at(Some(head)) {
+                return Ok(Some(entry));
             }
         }
         Ok(None)

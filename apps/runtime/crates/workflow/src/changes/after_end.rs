@@ -1,9 +1,8 @@
 //! What a lead's turn ending, or its session going, is looked at for (`lookAfter`, packages/runtime/src/workflow/changes/
 //! changes.ts), each once the lead is done, as it may say or commit something just after its turn: the checks it was to fix,
-//! what it committed, which goes up or is held for Ship, and what it did with git. A conflict it was resolving is looked at
-//! here too, once its rounds begin in this runtime.
+//! what it committed, which goes up or is held for Ship, what it did with git, and the conflict it was asked to resolve.
 //!
-//! After a restart a lead gone isn't asked about its checks; what it committed still goes up, and its branches are still
+//! After a restart a lead gone isn't asked about its checks, and what it was resolving is taken up as the runtime starts; what it committed still goes up, and its branches are still
 //! followed, each from what git and the store say then, so done twice it does nothing more.
 
 use std::collections::HashSet;
@@ -28,6 +27,7 @@ use super::heard::{Heard, hear, line, show};
 use super::holding::turn_heads_of;
 use super::kept::asked_of;
 use super::lead::{Idle, Telling, ToLead, checks_sent, withdraw_checks};
+use super::push_left::Goes;
 use super::records::{Link, Snapshot, links_of};
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
@@ -52,6 +52,7 @@ pub(super) struct Ends {
     checks: Threads,
     commits: Threads,
     branches: Threads,
+    rounds: Threads,
     said: Mutex<HashSet<String>>,
 }
 
@@ -201,6 +202,11 @@ fn warned<E: Display>(done: Result<(), E>, could_not: &'static str) {
 impl Inner {
     pub(super) async fn look_after(self: &Arc<Self>, end: &End, given: &Given) {
         if !given.after_restart {
+            let looked = self.look_at_round(end, given).await;
+            warned(
+                looked,
+                "Could not look at the conflict the lead was resolving",
+            );
             let looked = self.look_at_checks_after(end, given).await;
             warned(looked, "Could not look at the checks the lead was to fix");
         }
@@ -288,6 +294,38 @@ impl Inner {
         }
     }
 
+    /// When a lead's turn on a conflict ends, or its session goes, whether it is resolved is looked at, the turn's once the lead is
+    /// done: it may commit just after it, as from what it left running.
+    async fn look_at_round(self: &Arc<Self>, end: &End, given: &Given) -> Result<(), Failed> {
+        let listening = &self.listening;
+        if !listening.lead.hears() {
+            return Ok(());
+        }
+        let Some((round, how)) = listening.round_ended(end).await? else {
+            return Ok(());
+        };
+        if let End::SessionEnded(_) = end {
+            let settling = Box::pin(listening.settle_round(&round.id, how));
+            return listening.locks.with_lock(&round.task_id, settling).await;
+        }
+        let name = ("Changes.roundAfterTurn", &listening.ends.rounds);
+        let end = end.clone();
+        self.once_done(name, &round.thread_id, given, |inner, done| async move {
+            let listening = &inner.listening;
+            // Gone meanwhile, its session's end says how.
+            if done == Idle::Gone {
+                return Ok(());
+            }
+            // More may have come for it since, or its question to the person.
+            let Some((round, how)) = listening.round_ended(&end).await? else {
+                return Ok(());
+            };
+            let settling = Box::pin(listening.settle_round(&round.id, how));
+            listening.locks.with_lock(&round.task_id, settling).await
+        });
+        Ok(())
+    }
+
     /// When a lead's turn ends, or its session goes, what it committed goes up once it is done: a lead may commit just after
     /// its turn, and one still at work, such as on tests it left running, is pushed for when that ends. What a turn the
     /// person's words began committed is held for Ship first.
@@ -363,7 +401,9 @@ impl Listening {
         // What couldn't be held isn't pushed either: each push looks again.
         let _ = self.hold_turns(task_id, &thread_id, false).await?;
         if pushes {
-            self.push_left(task_id, done == Idle::Late).await?;
+            let late = done == Idle::Late;
+            let why = if late { Goes::Late } else { Goes::Itself };
+            self.push_left(task_id, why).await?;
         }
         Ok(())
     }

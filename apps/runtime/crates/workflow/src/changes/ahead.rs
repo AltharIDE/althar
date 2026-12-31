@@ -227,6 +227,7 @@ impl Listening {
             actor_id: None,
             thread_id,
             about: ("heard", link.id.clone()),
+            attempt: None,
             body: told.collect::<Vec<_>>().join("\n\n"),
             note: true,
         };

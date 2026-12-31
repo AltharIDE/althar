@@ -1,7 +1,7 @@
 import type { ApiError, NewServer, PortLike } from '@althar/contracts'
 import type { LocalApiEndpoint } from '@althar/transport-node'
 import { Database, Ledger } from '@althar/persistence-sqlite'
-import { Context, Effect, Layer, type Scope, Stream } from 'effect'
+import { Clock, Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
@@ -160,6 +160,7 @@ export const startHost = (
 ) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(services(options))
+    const clock = yield* Clock.Clock
     const instance = Context.get(context, Instance)
     const host: Host = {
       workspaceId: instance.workspaceId,
@@ -185,7 +186,8 @@ export const startHost = (
       allowFolder: (path) => Context.get(context, Folders).allow(path),
       online: (online) => Context.get(context, Connectivity).set(online),
       meter: (on) => Context.get(context, MachineLoad).meter(on),
-      accounts: (on) => Context.get(context, CloudAccount).turn(on),
+      // What it sets going goes by the runtime's clock, a harness's where one holds it, not by that of whoever says it.
+      accounts: (on) => Effect.provideService(Context.get(context, CloudAccount).turn(on), Clock.Clock, clock),
       usage: Context.get(context, UsageData).events,
       failures: Context.get(context, Failures).events,
       settling: settling.pipe(Stream.provideContext(context)),
