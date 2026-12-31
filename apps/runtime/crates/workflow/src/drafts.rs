@@ -31,7 +31,7 @@ use althar_kit::clock::SharedClock;
 use althar_record::json::Json;
 use althar_record::{Fact, Ledger, Writing};
 use althar_rt_place::agents::Agents;
-use althar_rt_place::code_hosts::credit::for_host;
+use althar_rt_place::code_hosts::credit::{for_host, for_host_anew};
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_store::follow_ups::FollowUps;
@@ -41,6 +41,7 @@ use althar_rt_store::{ActError, Instance, ReadError, Reads};
 
 pub use self::left::settle_left;
 use self::pace::IssuePace;
+pub(crate) use self::review::Unposted;
 pub use self::review::{CommentEdit, ReviewEdit};
 use self::told::tell_leads;
 use crate::changes::lead::Lead;
@@ -104,6 +105,16 @@ impl Drafts {
             follow_ups: parts.follow_ups,
             outside,
         }))
+    }
+
+    /// What an agent wrote, as its service gets it: without its credit or what looks like a credential.
+    pub(crate) fn prose(&self, text: &str) -> String {
+        self.0.cleaned(text)
+    }
+
+    /// The same, in place of what was read there (`read`): what that said already stays.
+    pub(crate) fn anew(&self, read: &str, text: &str) -> String {
+        for_host_anew(read, text, &self.0.agent_names())
     }
 
     /// Tells leads what became of their drafts, as it is owed.

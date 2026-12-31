@@ -67,6 +67,7 @@ use althar_rt_workflow::drafts::tools::IssueTools;
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::errands::{Errands, tools::ErrandTools};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
+use althar_rt_workflow::integrations::{self, IntegrationTools};
 use althar_rt_workflow::line::{self, MergeLine};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
@@ -345,6 +346,7 @@ impl Runtime {
         // The tools that plan stand on what is made below.
         let (planner, run_tools) = (Planning::default(), RunTools::default());
         let (pull_tools, issue_tools) = (PullRequestTools::default(), IssueTools::default());
+        let integration_tools = IntegrationTools::default();
         let errands = Arc::new(Errands::new(
             ledger.clone(),
             launch.instance.clone(),
@@ -364,6 +366,7 @@ impl Runtime {
                 &pull_tools,
                 &errand_tools,
                 &issue_tools,
+                &integration_tools,
             ),
             &agents.services,
             background,
@@ -623,6 +626,17 @@ impl Runtime {
             says: tools::change_worded,
         });
         issue_tools.stand_on(drafts.clone(), tools::change_worded);
+        integration_tools.stand_on(integrations::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            drafts: drafts.clone(),
+            files: sessions.files().clone(),
+            errands: errand_tools.clone(),
+            says: tools::change_worded,
+        });
         run_tools.stand_on(runs::tools::Parts {
             runs: runs.clone(),
             keeper: Keeper {

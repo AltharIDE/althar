@@ -139,7 +139,18 @@ export const issues: ReadonlyArray<Scenario> = [
     seed: 'fresh',
     folders,
     turns: {
-      lead: [[{ commit: 'one.txt', message: 'Round the amounts' }, finished, { say: 'Done.' }]],
+      // Its issues move on as its work begins, apart from it: read first, they have by the time it writes anything.
+      lead: [
+        [
+          does('read_issue', { issue: '#12' }),
+          does('read_issue', { issue: '#13' }),
+          does('read_issue', { issue: '#14' }),
+          does('find_issues', { state: 'all' }),
+          { commit: 'one.txt', message: 'Round the amounts' },
+          finished,
+          { say: 'Done.' },
+        ],
+      ],
     },
     steps: [
       ...project,
@@ -193,6 +204,8 @@ export const issues: ReadonlyArray<Scenario> = [
     },
     steps: [
       ...project,
+      // An issue added to a task under way moves on apart from what its lead does next, so either may be said first.
+      { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 2, moveIssues: false } },
       more,
       {
         call: 'StartTask',

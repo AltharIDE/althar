@@ -20,30 +20,6 @@
       ]
     },
     {
-      "area": "Integrations",
-      "needs": "The connectors’ own calls, whose limits and secrets are the connections’ (coordinator/tools/integrationTools.ts).",
-      "tools": [
-        "list_integrations",
-        "code_host_api",
-        "tracker_api",
-        "read_issue_comments",
-        "list_linear_resource",
-        "read_linear_resource",
-        "save_linear_resource",
-        "read_issue_relations",
-        "change_issue_relation",
-        "edit_issue_comment",
-        "reply_to_issue_comment",
-        "read_issue_attachments",
-        "upload_issue_attachment",
-        "search_pull_requests",
-        "request_pull_request_reviewers",
-        "resolve_review_thread",
-        "mark_pull_request_draft",
-        "post_review"
-      ]
-    },
-    {
       "area": "Worktrees and what runs in them",
       "needs": "Git’s work on a worktree’s folder, the launches and what they print, and a page to take a picture of.",
       "tools": [

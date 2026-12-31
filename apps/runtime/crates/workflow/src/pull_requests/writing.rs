@@ -107,7 +107,7 @@ impl Projects {
     }
 
     /// `reply_on_pull_request`, signed as from Althar.
-    pub async fn reply(
+    pub(super) async fn reply(
         &self,
         access: &Access,
         pull: Pull<'_>,
@@ -136,7 +136,7 @@ impl Projects {
 
     /// `edit_pull_request`: on one a task follows, as that task's lead would, by the project's naming, the task's title following;
     /// on any other, as given, without the agents' credit, what Althar put around a description it wrote staying.
-    pub async fn edit(
+    pub(super) async fn edit(
         &self,
         access: &Access,
         pull: Pull<'_>,
