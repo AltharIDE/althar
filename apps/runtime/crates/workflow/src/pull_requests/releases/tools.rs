@@ -133,7 +133,7 @@ pub fn handlers<A>(tools: &PullRequestTools) -> Handlers<A> {
                     let named = asked.text("repository");
                     tools
                         .projects
-                        .read_release_steps(asked.project(), named, &tools.worktree_root)
+                        .read_release_steps(asked.project(), named, &tools.worktree_root.now())
                         .await
                 })
         })

@@ -1,8 +1,7 @@
 //! What the host started the runtime with (`RuntimeConfig`, packages/runtime/src/store/instance/config.ts), as far as
 //! what is served needs it.
 
-use std::path::PathBuf;
-
+use althar_kit::files::TaskRoot;
 use althar_kit::machine::size::Size;
 
 use crate::artifacts::Artifacts;
@@ -11,7 +10,7 @@ use crate::artifacts::Artifacts;
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Where tasks' worktrees go, each project's in a folder by its slug.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     /// Where pictures, commands' outputs and canvases' files are kept.
     pub artifacts: Artifacts,
     /// The Althar this is, as the app says it.

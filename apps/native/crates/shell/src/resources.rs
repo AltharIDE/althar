@@ -27,7 +27,11 @@ const NODE: &str = if cfg!(windows) {
 fn beside(folder: &Path) -> Option<PathBuf> {
     [folder.join("resources"), folder.join("../Resources")]
         .into_iter()
-        .find(|resources| [RUNTIME, PROGRAM].iter().any(|it| resources.join(it).is_file()))
+        .find(|resources| {
+            [RUNTIME, PROGRAM]
+                .iter()
+                .any(|it| resources.join(it).is_file())
+        })
 }
 
 /// This app's resources; none in a build from source.

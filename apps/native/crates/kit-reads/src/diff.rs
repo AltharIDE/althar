@@ -26,7 +26,7 @@ use althar_kit::{
     css::{self, El, Latest, Module, el},
     dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
-    foundations::DiffLineKind,
+    foundations::{DiffLineKind, Inking},
     primitives::{Pressable, VisuallyHidden},
     text::selection,
 };
@@ -660,6 +660,8 @@ struct Strips {
     heights: RefCell<HashMap<usize, f32>>,
     /// Since when each line has been in the diff, drawn or not: its ink fades in then.
     since: RefCell<HashMap<usize, Instant>>,
+    /// How the scene does that, for each that is on its way.
+    inking: RefCell<HashMap<usize, Inking>>,
 }
 
 /// All that a strip's rows are drawn from.
@@ -800,9 +802,31 @@ impl Drawing {
         let now = althar_kit::motion::now(cx);
         let since = *self.strips.since.borrow_mut().entry(at).or_insert(now);
         let elapsed = now.saturating_duration_since(since);
-        let progress = match elapsed >= tokens::BASE || althar_kit::motion::reduced_motion(cx) {
-            true => 1.,
+        let eases = elapsed < tokens::BASE && !althar_kit::motion::reduced_motion(cx);
+        let mut all = self.strips.inking.borrow_mut();
+        let inking = match eases {
+            true => Some(all.entry(at).or_insert_with(|| {
+                let theme = althar_kit::ActiveTheme::theme(cx).tokens;
+                let from = althar_kit::theme::colour(match line {
+                    DiffLine::Added { .. } => theme.add_ink,
+                    DiffLine::Removed { .. } => theme.del_ink,
+                    _ => theme.t_2,
+                });
+                let oklab = said.is_some();
+                Inking::new(tokens::BASE, since, move |own, passed| {
+                    css::mix_inks(from, own, tokens::EASE.sample(passed), oklab)
+                })
+            })),
             false => {
+                all.remove(&at);
+                None
+            }
+        };
+        let inking = inking.filter(|inking| inking.moves()).cloned();
+        drop(all);
+        let progress = match eases && inking.is_none() {
+            false => 1.,
+            true => {
                 window.request_animation_frame();
                 tokens::EASE.sample(elapsed.as_secs_f32() / tokens::BASE.as_secs_f32())
             }
@@ -873,7 +897,11 @@ impl Drawing {
                 false => inked(words),
             };
         }
-        row.child(sign_cell).child(words)
+        let row = row.child(sign_cell);
+        match inking {
+            Some(inking) => row.element(inking.draw(words)),
+            None => row.child(words),
+        }
     }
 
     /// Rows of a diff: its lines, in their colours where they have them, with the notes under them; its folds and its
@@ -1434,6 +1462,42 @@ mod tests {
             })
         });
         assert!(inked);
+    }
+
+    /// The scene eases its words' colours in, with none of its lines drawn again for that.
+    #[test]
+    fn its_colours_come_in_with_nothing_drawn_again() {
+        use crate::harness::{app, open};
+        use gpui_kit::{IntoElement as _, VisualTestContext};
+        let mut app = app();
+        let lines: Vec<DiffLine> = (1..30)
+            .map(|new| DiffLine::Added {
+                new,
+                text: format!("export const limit{new} = 20"),
+                changed: Vec::new(),
+            })
+            .collect();
+        let cx = open(&mut app, move |_, _| {
+            Diff::new("diff", lines.clone())
+                .path("limits.ts")
+                .into_any_element()
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn = |cx: &mut VisualTestContext| cx.update(|window, _| window.kept_counts().0);
+        let before = drawn(cx);
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        // The colours themselves come in that time, once for each strip.
+        let anew = drawn(cx) - before;
+        assert!(anew <= 6, "{anew} parts drawn anew");
     }
 
     #[test]

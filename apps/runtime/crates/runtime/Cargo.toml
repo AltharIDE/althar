@@ -44,6 +44,7 @@ althar-rt-reach = { path = "../reach" }
 althar-rt-read = { path = "../read" }
 althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
 althar-skills = { path = "../skills" }
@@ -73,4 +74,4 @@ tempfile.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "process", "test-util"] }

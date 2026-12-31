@@ -172,7 +172,7 @@ pub async fn begin(
         computer.env.set("CODEX_PATH", CODEX_BRIDGE);
     }
     let computer = Arc::new(computer);
-    let web = Web::new(computer.env.proxies());
+    let web = Web::new(environment.proxies.clone());
     let processes = Processes::new(background, computer.env.clone());
     let adapters = Adapters::new(given.node.as_str(), given.packages.clone());
     let registry = Registry::new((*computer).clone(), adapters);

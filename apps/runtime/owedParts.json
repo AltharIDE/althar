@@ -17,13 +17,6 @@
     },
     {
       "of": [
-        "GetAgentCatalog"
-      ],
-      "waits": "Workers (R5)",
-      "what": "`workerPrograms` is left out."
-    },
-    {
-      "of": [
         "StartTask"
       ],
       "waits": "Workers (R5)",

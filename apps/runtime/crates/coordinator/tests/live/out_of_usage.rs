@@ -265,9 +265,12 @@ async fn stopped_as_another_takes_over(once: &str) {
         runtime.settled().await;
     }
     assert_eq!(runtime.rows(SESSIONS), stopped);
-    // What they say next has it, with what they stopped.
+    // What they say next has it, with what they stopped, in a turn after those there were: the stop may have cut the
+    // successor's first one short.
+    let had = runtime.turns(0).await.len();
     script.then("coordinator", json!([{ "say": "Cents." }]));
     coordinators(&runtime).say(hello("Go on")).await.unwrap();
-    runtime.turns(3).await;
-    assert!(!runtime.rows(INPUTS).contains("queued"));
+    let turns = runtime.turns(had + 1).await;
+    let inputs = runtime.rows(INPUTS);
+    assert!(!inputs.contains("queued"), "{turns:?} {inputs} {stopped}");
 }

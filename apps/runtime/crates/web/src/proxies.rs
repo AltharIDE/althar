@@ -10,7 +10,7 @@ use url::Url;
 use super::NoReply;
 
 /// The proxies requests go by. Printed, it says which there are, never their addresses, which may carry a password.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Proxies {
     http: Option<Proxy>,
     https: Option<Proxy>,
@@ -18,14 +18,14 @@ pub struct Proxies {
 }
 
 /// A proxy's address, or that what names it is none.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Proxy {
     At(Url),
     Unreadable,
 }
 
 /// The hosts that go direct.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Direct {
     all: bool,
     hosts: Vec<(String, Option<u16>)>,

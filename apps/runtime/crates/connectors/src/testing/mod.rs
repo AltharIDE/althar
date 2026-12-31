@@ -33,7 +33,8 @@ pub use by_token::{ByToken, by_token, routed};
 pub use controls::{FakeComment, FakeFailure, FakePullRequest};
 pub use issues::FakeIssue;
 pub use options::{
-    By, CheckRerun, ChecksFor, ChecksOn, FakeCheck, FakeServiceOptions, PushUrl, Said, WaitsFor,
+    BranchAt, By, CheckRerun, ChecksFor, ChecksOn, FakeCheck, FakeServiceOptions, PushUrl, Said,
+    WaitsFor,
 };
 pub use releases::{Approval, FakeGate, FakeRun, PushedTag, releasing_of};
 pub use repositories::FakeListing;
@@ -147,7 +148,9 @@ impl FakeService {
         if let Some(waits_for) = &self.options.waits_for {
             waits_for(method).await;
         }
-        self.lock().failing(method)
+        let mut state = self.lock();
+        self.see_pushes(&mut state);
+        state.failing(method)
     }
 
     async fn account(&self) -> Result<Account, ConnectorFailed> {

@@ -27,4 +27,5 @@ mod sealing;
 pub mod sessions;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod threads;
 pub mod tools;

@@ -24,6 +24,7 @@ use std::time::Duration;
 use althar_git::Git;
 use althar_kit::background::{Background, First, Scope};
 use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, TaskRefusal};
+use althar_kit::files::TaskRoot;
 use althar_kit::files::{Disk, disk_of, there};
 use althar_record::rusqlite::Connection;
 use althar_record::{Ledger, Writing, sql};
@@ -93,7 +94,7 @@ pub struct Parts {
     pub queries: Queries,
     pub instance: Instance,
     /// Where Althar keeps its worktrees.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub folders: Arc<Folders>,
     pub going: Arc<dyn Going>,
     /// What tears a folder down before it goes.
@@ -346,7 +347,7 @@ impl Inner {
 
     /// The disk new tasks' folders go on.
     async fn disk(&self) -> Option<Disk> {
-        let (disk, root) = (self.of.disks.disk, self.of.worktree_root.clone());
+        let (disk, root) = (self.of.disks.disk, self.of.worktree_root.now());
         on_disk(move || disk(&root)).await.flatten()
     }
 
@@ -655,7 +656,7 @@ impl Inner {
     async fn sweep(&self) -> Result<(), ActError> {
         let _one = self.one.lock().await;
         // What was to go already, whatever the person chose of what goes by itself.
-        finish_asides(&self.of.worktree_root).await;
+        finish_asides(&self.of.worktree_root.now()).await;
         let wait = self.wait().await?;
         if wait == FolderWait::Never {
             return Ok(());
@@ -678,7 +679,7 @@ impl Inner {
         if !self.disk().await.is_some_and(|disk| share_free(disk) < LOW) {
             return Ok(());
         }
-        let (device, root) = (self.of.disks.device, self.of.worktree_root.clone());
+        let (device, root) = (self.of.disks.device, self.of.worktree_root.now());
         let here = on_disk(move || {
             let Some(low) = device(&root) else {
                 return Vec::new();

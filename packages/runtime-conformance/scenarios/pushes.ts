@@ -407,7 +407,7 @@ export const pushes: ReadonlyArray<Scenario> = [
       { call: 'Push', with: { taskId: '$task.id', head: '$theirs' }, refused: true },
       { byHand: [{ git: ['checkout', '-q', 'althar/retry-checkout'], at: worktree }] },
       { call: 'Merge', with: { taskId: '$task.id', head: '$theirs' }, refused: true },
-      { call: 'Merge', with: { taskId: '$task.id', head: 'head-1' } },
+      { call: 'Merge', with: { taskId: '$task.id', head: '$one' } },
       { do: 'advance', ms: 30_000 },
     ],
   },
