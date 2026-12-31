@@ -36,13 +36,6 @@
       "of": [
         "GetAgentCatalog"
       ],
-      "waits": "Workers (R5)",
-      "what": "`workerPrograms` is left out."
-    },
-    {
-      "of": [
-        "GetAgentCatalog"
-      ],
       "waits": "The look out of a Flatpak's sandbox",
       "what": "An agent installed outside a Flatpak's sandbox reads as not here."
     },

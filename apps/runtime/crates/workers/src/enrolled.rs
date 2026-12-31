@@ -16,15 +16,6 @@ pub enum WaitsFor {
     Commands,
 }
 
-impl WaitsFor {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Work => "work",
-            Self::Commands => "commands",
-        }
-    }
-}
-
 /// A worker the workspace enrolled, as the workspace has it now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Enrolled {

@@ -386,18 +386,28 @@ impl Workers {
         self.managed()?.enrolling.make(name).await
     }
 
+    /// The projects a worker may work on, as the person picked them: those it loses stop their runs there.
+    pub fn assign(&self, worker_id: &str, project_ids: &[String]) -> Result<(), WorkersError> {
+        self.managed()?;
+        Ok(self.ledger.assign(worker_id, project_ids)?)
+    }
+
     /// The ids of the codes a worker joined with, while each is kept.
     pub fn joined_with(&self, worker_id: &str) -> Vec<String> {
         let managed = self.managed.as_ref();
         managed.map_or_else(Vec::new, |managed| managed.enrolling.joined_with(worker_id))
     }
 
-    /// Takes a worker's connection that came some other way: as [`Listener::inject`].
-    pub fn inject<S>(&self, connection: S, verified: impl FnOnce() + Send + 'static)
+    /// Serves a worker's connection that came some other way: as [`Listener::serves`].
+    pub fn serves<S>(
+        &self,
+        connection: S,
+        verified: impl FnOnce() + Send + 'static,
+    ) -> impl Future<Output = ()> + Send + 'static
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        self.listener.inject(connection, verified);
+        self.listener.serves(connection, verified)
     }
 
     /// Stops it: its ports closed, and every connection to them cut.

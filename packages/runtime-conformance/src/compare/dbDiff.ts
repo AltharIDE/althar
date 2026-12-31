@@ -35,10 +35,12 @@ const VARIES: Readonly<Record<string, RegExp>> = {
 }
 
 /** What is each run's own within the JSON a column holds, a field each. */
-const VARIES_WITHIN: Readonly<Record<string, RegExp>> = {
+const VARIES_WITHIN: Readonly<Record<string, readonly [RegExp, string]>> = {
   // Of the call a plan was proposed by, its task's id with it.
-  'task_plans.parameters': /("proposal":")[0-9a-f]{64}"/,
-  'runs.parameters': /("proposal":")[0-9a-f]{64}"/,
+  'task_plans.parameters': [/("proposal":")[0-9a-f]{64}"/, '$1<of the call>"'],
+  'runs.parameters': [/("proposal":")[0-9a-f]{64}"/, '$1<of the call>"'],
+  // Where a worker was told it reaches the workspace: the port it was given.
+  'api_commands.result': [/(\["serverName","[^"]*"\]),\["port",\d+\],\["addresses",\{[^{}]*\}\]/, '$1'],
 }
 
 /** What a table's rows are told apart by where its key varies. */
@@ -58,7 +60,9 @@ const rowsNamed = (name: string, table: Table, { named, ordered }: Naming): Read
   /** The row, what varies in it by its shape. */
   const shaped = (row: Row): Row => ({
     ...row,
-    ...Object.fromEntries(within.map(([column, field]) => [column, String(row[column]).replace(field, '$1<of the call>"')])),
+    ...Object.fromEntries(
+      within.map(([column, [field, said]]) => [column, typeof row[column] === 'string' ? row[column].replace(field, said) : row[column]]),
+    ),
     ...Object.fromEntries(varying.flatMap(([column, shape]) => (shape.test(String(row[column])) ? [[column, `<${column}>`]] : []))),
   })
   const inOrder = table.rows

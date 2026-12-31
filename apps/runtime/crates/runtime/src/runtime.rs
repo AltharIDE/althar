@@ -41,6 +41,7 @@ use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
+use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -58,6 +59,7 @@ use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::load::{self, MachineLoad, ThisComputer};
 use althar_rt_read::storage_sizes::{Places, StorageSizes};
+use althar_rt_read::workers::WorkerLists;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
 use althar_rt_sessions::sessions::Sessions;
@@ -70,6 +72,8 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workers::execution::Execution;
+use althar_rt_workers::network;
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Changes};
@@ -91,6 +95,7 @@ use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
 use crate::connections;
+use crate::environment::worker_release;
 use crate::environment::{Environment, opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
@@ -260,6 +265,18 @@ impl Runtime {
         });
         // Had by what is made before the sessions are, and none goes on until they are open.
         let later = Later::default();
+        let workers = Execution::new(
+            network::Opens {
+                profile: environment.profile.clone(),
+                worktrees: environment.worktrees.clone(),
+                workspace_id: launch.instance.workspace_id.clone(),
+                background: background.clone(),
+                release: worker_release(),
+                connects: None,
+            },
+            scope,
+        );
+        reading.minding.workers_are(Arc::new(workers.clone()));
         let busy = Busy::new(busy::Parts {
             ledger: ledger.clone(),
             machine,
@@ -828,8 +845,34 @@ impl Runtime {
             background.clock().clone(),
             verifier,
         );
+        let sources = Sources {
+            git: queries.git.clone(),
+            connections: connections.clone(),
+        };
+        let device_id = launch.instance.device_id.clone();
+        let worker_fetches = WorkerFetches::new(
+            workers.clone(),
+            sources,
+            reads.clone(),
+            device_id,
+            background,
+            scope,
+        );
+        let worker_lists = WorkerLists::new(queries.clone(), worker_fetches, background, scope);
+        workers.listen().await;
+        let (named, installs) = (
+            agents.services.base.agents.clone(),
+            agents.services.installs.clone(),
+        );
+        workers.wants_installed(move || {
+            let mut installed = named.all();
+            installed.retain(|agent| installs.is_installed(agent));
+            installed.iter().map(|agent| agent.id.clone()).collect()
+        });
         let services = Services {
             queries,
+            workers: workers.clone(),
+            worker_lists,
             projects,
             tasks,
             busy,
@@ -855,7 +898,10 @@ impl Runtime {
             drafts,
             merge_line,
             identities: identities.clone(),
-            pairings: DevicePairings::new(identities.clone(), background.clock().clone(), None),
+            pairings: DevicePairings::new(identities.clone(), background.clock().clone(), {
+                let workers = workers.clone();
+                Some(Arc::new(move |names: &[String]| workers.relay_names(names)))
+            }),
             approvals: ApprovalChallenges::new(
                 approvers.clone(),
                 reads.clone(),
@@ -918,7 +964,7 @@ impl Runtime {
             cloud: Arc::new(Signed(cloud)),
             tls: tls.clone(),
             software: format!("Althar {version}"),
-            workers: None,
+            workers: Some(Arc::new(workers)),
             reaches,
             over: Default::default(),
             scope: scope.child(),
@@ -1008,8 +1054,9 @@ impl Runtime {
     }
 
     /// The ports it listens on for its agents, which no canvas may reach (ADR-104).
-    pub fn ports(&self) -> [u16; 1] {
-        [self.tools_port]
+    pub fn ports(&self) -> Vec<u16> {
+        let workers = self.services().workers.port();
+        [self.tools_port].into_iter().chain(workers).collect()
     }
 
     /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
@@ -1020,6 +1067,7 @@ impl Runtime {
         // First, so what they free starts nothing.
         self.serving.api.0.busy.closes();
         self.sessions.stop_all().await;
+        self.services().workers.close().await;
     }
 
     /// Records that it ended, once nothing of it runs any more.

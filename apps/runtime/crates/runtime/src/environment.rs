@@ -89,6 +89,14 @@ impl Environment {
     }
 }
 
+/// The worker release built from the same commit as this runtime, which the workspace brings its workers to: the one its app
+/// packages beside it.
+pub fn worker_release() -> Option<String> {
+    let package: Value =
+        serde_json::from_str(include_str!("../../../../host/package.json")).ok()?;
+    Some(package.get("version")?.as_str()?.to_owned())
+}
+
 /// The version of Althar that opened a profile's store last, kept beside it (`lastOpenedBy`); none where none said, or
 /// what is kept is no version.
 pub fn last_opened_by(profile: &Path) -> Option<String> {
