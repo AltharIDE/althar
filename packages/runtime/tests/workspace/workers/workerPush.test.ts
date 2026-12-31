@@ -285,7 +285,7 @@ describe('a task’s work pushed from its worker', () => {
         commitThere(there, 'load.txt', 'its load\nread honestly\n', 'A worker’s load reads honestly')
         assert.isNull(yield* fromWorker(taskId))
         yield* until(cards(projectId), (all) => all[0]?.unshipped != null)
-        yield* (yield* Runs).publish(taskId)
+        yield* (yield* Runs).publish(taskId, 'person')
         yield* until(
           Effect.sync(() => github.changes),
           (all) => all.length === 2,

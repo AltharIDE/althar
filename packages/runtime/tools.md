@@ -4197,7 +4197,7 @@ Opens a pull request from one of the repository's branches into another, on the 
 
 ### open_task_pull_request
 
-Opens the pull request of a task whose work ended on its branch, or a new one for its commits after its last pull request merged, as its Change card’s button does: Althar opens it as it opens every task’s, by the project’s naming, as a draft unless its plan said ready. Not for a branch of the repository’s own: open_pull_request does that, on the person’s word. It acts at once, with a line in your thread and the task’s.
+Opens the pull request of a task whose work ended on its branch, or a new one for its commits after its last pull request merged, as its Change card’s button does: Althar opens it as it opens every task’s, by the project’s naming, as a draft unless its plan said ready. One stopped or failed before its work was over opens only in a turn the person’s message started: ask them otherwise. Not for a branch of the repository’s own: open_pull_request does that, on the person’s word. It acts at once, with a line in your thread and the task’s.
 
 ```json
 {

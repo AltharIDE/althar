@@ -120,9 +120,10 @@ export class Runs extends Context.Service<
      * Opens the pull request of a task whose work ended on its branch, a
      * draft, as the person said: pushes the branch and opens it, as the
      * task's own ending would have. A Change ending in a pull request with a reviewer follows Ship first, so this older
-     * opener cannot bypass its review; the answer then means the Ship was admitted.
+     * opener cannot bypass its review; the answer then means the Ship was admitted. One whose work was cut short opens on the
+     * person's own press only, not where Althar or an agent opens it by `itself`.
      */
-    publish(taskId: string): Effect.Effect<void, unknown>
+    publish(taskId: string, asks: 'person' | 'itself'): Effect.Effect<void, unknown>
     /**
      * Hands a step held for a usage limit to another agent, as the person
      * picked, rather than waiting for the reset. NotHeld where it isn't held
@@ -843,7 +844,7 @@ export class Runs extends Context.Service<
           return live.some((session) => Option.exists(session, (one) => one.turnRunning))
         })
 
-      const publish = (taskId: string, asks: 'person' | 'round' = 'person') =>
+      const publish = (taskId: string, asks: 'person' | 'itself') =>
         changes.exclusive(
           taskId,
           Effect.gen(function* () {
@@ -872,7 +873,8 @@ export class Runs extends Context.Service<
             WHERE r.task_id = ${taskId} ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`
             // Work under way opens its pull request as it ends; work that stopped short, stopped or failed, opens it now, as a draft:
             // so does a run whose lead's turn was cut short, as the person interrupting it leaves it, with no agent at work on it.
-            // All of it on the person's own press: a round opens its next by itself only as it ended, and nothing began since.
+            // All of it on the person's own press: a round, or a tool nobody asked, opens it by itself only as its work ended, and
+            // nothing began since.
             if (
               last === undefined ||
               !(asks === 'person' ? ['succeeded', 'suspended', 'failed', 'cancelled', 'running'] : ['succeeded']).includes(last.state) ||
@@ -1036,7 +1038,7 @@ export class Runs extends Context.Service<
             // Apart: publishing takes the task's lock, which what ends the round may hold. Where it can't, the card offers it.
             return yield* Effect.forkIn(
               provide(
-                publish(run.taskId, 'round').pipe(
+                publish(run.taskId, 'itself').pipe(
                   Effect.catchCause((cause) =>
                     Cause.hasInterruptsOnly(cause)
                       ? Effect.interrupt
@@ -3796,7 +3798,7 @@ export class Runs extends Context.Service<
           ),
         routeShip: (input) => provide(routeShip(input)),
         workflowVersion: provide(workflowVersion),
-        publish: (taskId) => provide(publishAsked(taskId)),
+        publish: (taskId, asks) => provide(publishAsked(taskId, asks)),
         answerStuck: (input) => provide(answerStuck(input)),
         handOverHeld: (input) => provide(handOverHeld(input)),
         resume: (input) => provide(resume(input)),

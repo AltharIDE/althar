@@ -127,7 +127,7 @@ describe('a done task of two repositories with commits after in each', () => {
       commitIn(api?.path ?? '', 'after.txt', 'After for api')
       commitIn(web?.path ?? '', 'after.txt', 'After for web')
       yield* until(Effect.orDie(card), (all) => all[0]?.unshipped?.commits === 2)
-      yield* (yield* Runs).publish(task.taskId)
+      yield* (yield* Runs).publish(task.taskId, 'person')
       const sent = github.changes.slice(1).map((change) => {
         const name = change.url.includes('/web/') ? 'web' : 'api'
         return [name, git(bares[name] ?? '', 'log', '--format=%s', `main..${change.source}`)]
@@ -186,7 +186,7 @@ describe('a task merged here, with commits after it the person left out', () => 
       commitIn(path, 'after.txt', 'After')
       // The person goes on with it, which opens it again.
       yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${task.taskId}`
-      yield* runs.publish(task.taskId)
+      yield* runs.publish(task.taskId, 'person')
       const sent = github.changes[0]?.source ?? ''
       assert.strictEqual(git(bare, 'log', '--format=%s', `main..${sent}`), 'After')
       assert.strictEqual(git(path, 'rev-parse', '--abbrev-ref', 'HEAD'), sent)
