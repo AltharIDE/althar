@@ -21,7 +21,7 @@ althar-kit = { path = "../kit" }
 althar-rt-reach = { path = "../reach" }
 althar-rt-store = { path = "../store" }
 bytes.workspace = true
-futures-util = { workspace = true, features = ["std"] }
+futures-util = { workspace = true, features = ["sink", "std"] }
 getrandom.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -34,17 +34,21 @@ rusqlite.workspace = true
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+socket2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio-stream.workspace = true
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tonic = { workspace = true, features = ["codegen"] }
 tracing.workspace = true
+url.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 althar-worker = { path = "../../../worker" }
 tempfile.workspace = true
 rcgen.workspace = true
-tokio = { workspace = true, features = ["io-util", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 tonic = { workspace = true, features = ["channel", "tls-ring"] }

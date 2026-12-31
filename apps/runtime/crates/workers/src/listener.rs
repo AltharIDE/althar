@@ -19,7 +19,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::{Semaphore, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tokio_stream::wrappers::ReceiverStream;
@@ -30,6 +30,7 @@ use tonic::{Request, Response, Status, Streaming};
 use crate::exchange::{Exchanging, Ground, exchange};
 use crate::ledger::Ledger;
 use crate::peer::Peer;
+use crate::port::bind;
 use crate::protocol::MOST_FRAME;
 
 /// How long a connection's TLS has.
@@ -117,7 +118,7 @@ impl Listener {
         scope: &Scope,
     ) -> Result<Self, NotOpen> {
         let tls = TlsAcceptor::from(tls_config(serves)?);
-        let listener = TcpListener::bind(address).await?;
+        let listener = bind(address)?;
         let port = listener.local_addr()?.port();
         let shared = Arc::new(Shared {
             on: Ground {

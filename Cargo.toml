@@ -60,6 +60,8 @@ rustls = { version = "=0.23.46", default-features = false }
 # The certificates this computer trusts, a company's own among them, as Node's `--use-system-ca` trusts them; the native
 # app's own pin.
 rustls-native-certs = "=0.8.5"
+# A port of the workspace's that takes IPv4 and IPv6 alike on every system, as Node opens one; tokio's own.
+socket2 = "=0.6.5"
 # This computer's addresses on its networks, which a worker is told to reach it at.
 if-addrs = "=0.16.0"
 # The certificates a workspace makes itself for the devices that reach it, and reading them: `rcgen` as the relay's tests

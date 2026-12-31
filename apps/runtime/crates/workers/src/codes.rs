@@ -105,6 +105,14 @@ struct Pending {
     claimed: Option<(String, Grant)>,
 }
 
+impl Pending {
+    /// When it is let go of.
+    fn over_at(&self) -> i64 {
+        let after = if self.claimed.is_some() { AFTER } else { 0 };
+        self.expires_at + after
+    }
+}
+
 #[derive(Default)]
 struct Standing {
     /// By their tokens' SHA-256.
@@ -174,6 +182,12 @@ impl Codes {
         let mut standing = self.standing();
         standing.sweep(at);
         !standing.pending.is_empty()
+    }
+
+    /// When the last of them is over, as they stand: none where none is kept.
+    pub fn over_at(&self) -> Option<i64> {
+        let standing = self.standing();
+        standing.pending.values().map(Pending::over_at).max()
     }
 
     /// Whether another may be made now.
@@ -288,10 +302,7 @@ fn used() -> Answer {
 
 impl Standing {
     fn sweep(&mut self, at: i64) {
-        self.pending.retain(|_, code| {
-            let after = if code.claimed.is_some() { AFTER } else { 0 };
-            code.expires_at + after > at
-        });
+        self.pending.retain(|_, code| code.over_at() > at);
     }
 
     fn may_ask(&mut self, from: &str, at: i64) -> bool {

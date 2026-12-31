@@ -25,13 +25,22 @@ pub enum PrivateFileError {
 /// What a private file holds, of `most` bytes at most; none where there is none. A link put in its place is never followed,
 /// nor is one read that another person owns, or that others may read.
 pub fn read_private(path: &Path, most: usize) -> Result<Option<Vec<u8>>, PrivateFileError> {
+    read(path, most, false)
+}
+
+/// As [`read_private`], and only where the file has that one name: not one linked to from elsewhere, where it may be changed.
+pub fn read_alone(path: &Path, most: usize) -> Result<Option<Vec<u8>>, PrivateFileError> {
+    read(path, most, true)
+}
+
+fn read(path: &Path, most: usize, alone: bool) -> Result<Option<Vec<u8>>, PrivateFileError> {
     let file = match system::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) if system::is_link(&error) => return Err(PrivateFileError::Unsafe),
         Err(error) => return Err(error.into()),
     };
-    if !system::is_private(&file, path)? {
+    if !system::is_private(&file, path)? || (alone && !system::is_alone(&file.metadata()?, path)?) {
         return Err(PrivateFileError::Unsafe);
     }
     let limit = u64::try_from(most).unwrap_or(u64::MAX);
@@ -239,9 +248,15 @@ mod tests {
             Some(b"one".as_slice())
         );
         assert_eq!(is_alone(&path).unwrap(), Some(true));
+        assert!(read_alone(&path, 16).unwrap().is_some());
         // By another name too, it isn't this one's alone.
         std::fs::hard_link(&path, own.join("other.json")).unwrap();
         assert_eq!(is_alone(&path).unwrap(), Some(false));
+        assert!(read_private(&path, 16).unwrap().is_some());
+        assert!(matches!(
+            read_alone(&path, 16),
+            Err(PrivateFileError::Unsafe)
+        ));
         assert_eq!(std::fs::read_dir(&own).unwrap().count(), 2);
     }
 
