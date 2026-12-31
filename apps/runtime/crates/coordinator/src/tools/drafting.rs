@@ -19,6 +19,7 @@ use althar_tools::catalog::Role;
 use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call};
 
+use super::issues::{From, from_words};
 use super::planner::{NotStarted, Planner, Planning, text, turn_of};
 use super::whereabouts::Placing;
 
@@ -70,20 +71,6 @@ fn refused(planner: &Planner, error: ActError) -> Failure {
     })
 }
 
-/// Whether a task names an issue it comes from: read from its tracker first, as the first one's key goes in its branch.
-fn names_an_issue(given: &Json) -> bool {
-    let is_named = |issue: &str| !js::trim(issue).is_empty();
-    let issues = given
-        .field("issues")
-        .and_then(Json::array)
-        .unwrap_or_default();
-    text(given, "issue").is_some_and(is_named)
-        || issues.iter().any(|one| {
-            let issue = one.text().or_else(|| text(one, "issue"));
-            issue.is_some_and(is_named)
-        })
-}
-
 impl Planner {
     /// Drafts a task: the task made, or the one this session made under that title before.
     pub(super) async fn drafting(
@@ -91,7 +78,7 @@ impl Planner {
         access: &Access,
         given: &Json,
         kind: Kind,
-    ) -> Result<CreatedTask, Failure> {
+    ) -> Result<(CreatedTask, Vec<From>), Failure> {
         // The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets
         // the first task.
         let lower = js::trim(text(given, "title").unwrap_or_default()).to_lowercase();
@@ -113,7 +100,7 @@ impl Planner {
         given: &Json,
         kind: Kind,
         envelope: Envelope,
-    ) -> Result<CreatedTask, Failure> {
+    ) -> Result<(CreatedTask, Vec<From>), Failure> {
         // A title is read at a glance, in a line on every screen: the rest of what was asked goes in the description.
         let title = text(given, "title").unwrap_or_default();
         let trimmed = js::trim(title);
@@ -123,9 +110,8 @@ impl Planner {
                 "That title is {length} characters. Keep it to {TITLE_LENGTH}: what should change, in a few words. The rest belongs in the description."
             )));
         }
-        if names_an_issue(given) {
-            return Err(self.failed(ActError::owed("reading an issue from its tracker")));
-        }
+        // The issues it comes from are read first: the first one's key goes in the task's branch.
+        let issues = self.issues_named(access, given).await?;
         // The images and files they sent with it are the task's too, referred to where their messages keep them.
         let session_id = access.session_id.clone();
         let said = self
@@ -169,6 +155,7 @@ impl Planner {
                 .await?,
             // What it works toward: as the coordinator said, else the project's Work toward (ADR-093).
             toward: toward.map(|toward| Some(toward.to_owned())),
+            issue_key: issues.first().map(|one| one.read.issue.key.clone()),
             ..NewTask::called(envelope, &access.project_id, title)
         };
         let adopts = Self::starts(access, trimmed);
@@ -178,10 +165,11 @@ impl Planner {
             NotStarted::Refused(words) => Failure::Refused(words),
             NotStarted::Act(error) => refused(self, error),
         })?;
+        self.ties(access, &created.task_id, &issues).await?;
         if !again && request.is_some() {
             self.tell_siblings(access, &created).await?;
         }
-        Ok(created)
+        Ok((created, issues))
     }
 
     async fn is_coordinators(&self, thread_id: &str) -> Result<bool, Failure> {
@@ -236,7 +224,7 @@ impl Planner {
         }
         self.parts.not_a_review(&access).await?;
         let placing = Self::placing_of(&given)?;
-        let created = self.drafting(&access, &given, Kind::default()).await?;
+        let (created, issues) = self.drafting(&access, &given, Kind::default()).await?;
         if let Some(placing) = &placing {
             self.place_draft(&access.project_id, &created.task_id, placing)
                 .await?;
@@ -261,8 +249,9 @@ impl Planner {
             format!(" Its plan runs on {}.", placing.name)
         });
         Ok(Answer::Text(format!(
-            "Drafted {}.{runs} Now propose its plan with propose_plan.",
-            created.slug
+            "Drafted {}{}.{runs} Now propose its plan with propose_plan.",
+            created.slug,
+            from_words(&issues)
         )))
     }
 }

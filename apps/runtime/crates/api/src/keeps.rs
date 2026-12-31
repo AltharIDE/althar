@@ -29,6 +29,7 @@ pub async fn keep_runnable(asked: Commanded<KeepRunnablePayload>) -> Answered<Ke
             name: given.name.as_deref(),
             command: given.command.as_deref(),
             repository: given.repository.as_deref(),
+            task_id: None,
         };
         let actor_id = &asked.caller.identity.actor_id;
         let id = runnables::keep(writing, asked.instance(), actor_id, &keep)?;

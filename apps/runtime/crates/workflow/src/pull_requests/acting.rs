@@ -182,7 +182,11 @@ impl Projects {
     }
 
     /// `mark_ready`: it can go back to a draft on the host.
-    pub async fn mark_ready(&self, access: &Access, pull: Pull<'_>) -> Result<String, Failed> {
+    pub(super) async fn mark_ready(
+        &self,
+        access: &Access,
+        pull: Pull<'_>,
+    ) -> Result<String, Failed> {
         let found = self.to_move(access, "mark_ready", pull).await?;
         let (service, name) = (found.service(), &found.name);
         if !found.is_open() {
@@ -211,7 +215,7 @@ impl Projects {
     }
 
     /// `close_pull_request`: unmerged.
-    pub async fn close(&self, access: &Access, pull: Pull<'_>) -> Result<String, Failed> {
+    pub(super) async fn close(&self, access: &Access, pull: Pull<'_>) -> Result<String, Failed> {
         const TOOL: &str = "close_pull_request";
         let found = self.to_move(access, TOOL, pull).await?;
         let name = &found.name;
@@ -235,7 +239,7 @@ impl Projects {
     }
 
     /// `reopen_pull_request`: where the host can; else it says so in the host's own words.
-    pub async fn reopen(&self, access: &Access, pull: Pull<'_>) -> Result<String, Failed> {
+    pub(super) async fn reopen(&self, access: &Access, pull: Pull<'_>) -> Result<String, Failed> {
         let found = self.to_move(access, "reopen_pull_request", pull).await?;
         let name = &found.name;
         if found.is_open() {

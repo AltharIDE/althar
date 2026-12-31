@@ -25,7 +25,10 @@ use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::tools::app::App as AgentsApp;
+use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
+use althar_rt_place::cloud::{self, Accounts, CloudAccount, asking};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::elsewhere::places::Places as ToolPlaces;
@@ -44,6 +47,7 @@ use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
+use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_reach::approvals::approvers::Approvers;
@@ -55,7 +59,10 @@ use althar_rt_reach::phones::{Phones, PhonesTls};
 use althar_rt_reach::relay::here::{Parts as RelayParts, RelayHere};
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::card_watcher::watch_cards;
-use althar_rt_read::load::{self, MachineLoad, ThisComputer};
+use althar_rt_read::host::store_size;
+#[cfg(not(feature = "testing"))]
+use althar_rt_read::load::ThisComputer;
+use althar_rt_read::load::{self, MachineLoad};
 use althar_rt_read::storage_sizes::{Places, StorageSizes};
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
@@ -74,10 +81,13 @@ use althar_rt_workflow::busy::{self, Busy};
 use althar_rt_workflow::changes::{self, Catalog, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
+use althar_rt_workflow::drafts::tools::IssueTools;
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
 use althar_rt_workflow::elsewhere::{self, Elsewhere};
+use althar_rt_workflow::errands::{Errands, tools::ErrandTools};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
-use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
+use althar_rt_workflow::integrations::{self, IntegrationTools};
+use althar_rt_workflow::line::{self, MergeLine};
 use althar_rt_workflow::plans::{self, Grown, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
 use althar_rt_workflow::reviews::after_merge::{self, MergeReviews};
@@ -92,11 +102,12 @@ use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
 use crate::connections;
-use crate::environment::Environment;
+use crate::environment::{Environment, opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
+use crate::hearing::Threads;
 use crate::leads::Leads;
-use crate::reach::{NobodySignedIn, Serving, attestations};
+use crate::reach::{Serving, Signed, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
@@ -113,7 +124,7 @@ pub enum StartError {
         folder: PathBuf,
         error: std::io::Error,
     },
-    /// Where the feed stands couldn't be read.
+    /// Where the feed stands, or how much the store holds, couldn't be read.
     #[error("The change feed couldn't be read: {0}")]
     Feed(ReadError),
     /// The agents, or those the person connected, couldn't be read.
@@ -136,6 +147,8 @@ pub struct App {
     pub sealer: Arc<dyn Sealer>,
     /// Its window for screenshots.
     pub draws: Arc<dyn Draws>,
+    /// What agents' tools ask of it: pages, and this computer's apps.
+    pub agents: Arc<dyn AgentsApp>,
 }
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
@@ -171,13 +184,22 @@ impl Runtime {
         scope: &Scope,
     ) -> Result<Self, StartError> {
         let folder = environment.profile.clone();
+        let version = environment.app_version.clone();
         let options = Options::file(environment.database()).backups(environment.backups());
+        #[cfg(feature = "testing")]
+        let options = environment.specs.store(options);
         // It makes the folder of a new person's profile, takes the lock, copies and migrates, all of which block. Not
         // background work: the start waits for it.
         let opened = tokio::task::spawn_blocking(move || {
-            std::fs::create_dir_all(&folder)
-                .map_err(|error| StartError::Folder { folder, error })?;
-            Store::open(options).map_err(StartError::from)
+            std::fs::create_dir_all(&folder).map_err(|error| StartError::Folder {
+                folder: folder.clone(),
+                error,
+            })?;
+            let store = Store::open(options)?;
+            if let Err(error) = opened_by(&folder, &version) {
+                tracing::warn!(%error, "Which version opened the store could not be kept");
+            }
+            Ok::<_, StartError>(store)
         });
         let store = match opened.await {
             Ok(opened) => opened?,
@@ -185,13 +207,13 @@ impl Runtime {
         };
 
         let reads = Reads::new(store.clone());
+        says_size(&reads, environment.database()).await;
         let Ground {
             clock,
             random,
             machine,
             pressure,
             connectivity,
-            accounts,
             ..
         } = ground;
         let (grown, growing) = watch::channel(0);
@@ -212,7 +234,8 @@ impl Runtime {
         let drafts_wake = discards.clone();
         let settles = Queue::sliding(1);
         let used = Queue::sliding(1);
-        let told_wake = [settles.clone(), used.clone()];
+        let nudged = Queue::sliding(1);
+        let told_wake = [settles.clone(), used.clone(), nudged.clone()];
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
@@ -291,7 +314,9 @@ impl Runtime {
             git: git.clone(),
             after_open: after_open.clone(),
         };
+        let failures = Failures::default();
         let standing = Standing {
+            failures: failures.clone(),
             ledger: ledger.clone(),
             reads: reads.clone(),
             launch: launch.clone(),
@@ -308,6 +333,19 @@ impl Runtime {
         );
         let given = &environment.connections;
         let web = agents.outside.web.clone();
+        let accounts = Accounts::default();
+        accounts.turn(environment.accounts);
+        let cloud = CloudAccount::begin(cloud::Parts {
+            accounts,
+            asks: asking::over(web.clone()),
+            origin: environment.cloud_origin.clone(),
+            device_name: name(),
+            secrets: agents.outside.secrets.clone(),
+            live: live.clone(),
+            open_page: agents.open_page,
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
         let questions = Questions::new(
@@ -374,10 +412,29 @@ impl Runtime {
         };
         // The tools that plan stand on what is made below.
         let (planner, run_tools) = (Planning::default(), RunTools::default());
-        let pull_tools = PullRequestTools::default();
+        let (pull_tools, issue_tools) = (PullRequestTools::default(), IssueTools::default());
+        let integration_tools = IntegrationTools::default();
+        let errands = Arc::new(Errands::new(
+            ledger.clone(),
+            launch.instance.clone(),
+            launch.id.clone(),
+            background.clock().clone(),
+        ));
+        let errand_tools = ErrandTools {
+            errands: errands.clone(),
+            says: tools::change_worded,
+        };
         let served = tools::serve(
             &queries,
-            (&doing, &planner, &run_tools, &pull_tools),
+            (
+                &doing,
+                &planner,
+                &run_tools,
+                &pull_tools,
+                &errand_tools,
+                &issue_tools,
+                &integration_tools,
+            ),
             &agents.services,
             background,
             scope,
@@ -385,7 +442,6 @@ impl Runtime {
         .await;
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
-        let failures = Failures::default();
         // What a turn begins on is the runs' to keep, which are made below.
         let begins = TurnsBegin::default();
         let shared = sessions::Shared {
@@ -451,12 +507,16 @@ impl Runtime {
         })
         .await;
         let runs = launches.clone();
+        #[cfg(feature = "testing")]
+        let computer = environment.specs.computer();
+        #[cfg(not(feature = "testing"))]
+        let computer = Arc::new(ThisComputer);
         let load = MachineLoad::begin(load::Parts {
             reads: reads.clone(),
             launch_id: launch.id.clone(),
             agents: credited.clone(),
             runs: Arc::new(move || runs.running()),
-            computer: Arc::new(ThisComputer),
+            computer,
             app: app(),
             clock: background.clock().clone(),
             background: background.clone(),
@@ -586,6 +646,7 @@ impl Runtime {
             scope: scope.child(),
             after_open: after_open.clone(),
             says: Arc::new(change_said),
+            busy: busy.clone(),
         });
         let merge_reviews = MergeReviews::new(after_merge::Parts {
             ledger: ledger.clone(),
@@ -639,15 +700,16 @@ impl Runtime {
         begins.is(&runs);
         runs.follow(&follow_ups, scope);
         runs.begin();
-        pull_tools.stand_on(pull_requests::tools::Parts {
-            changes: changes.clone(),
-            drafts: drafts.clone(),
+        issue_tools.stand_on(drafts.clone(), tools::change_worded);
+        integration_tools.stand_on(integrations::Parts {
             ledger: ledger.clone(),
             reads: reads.clone(),
             instance: launch.instance.clone(),
             connections: connections.clone(),
             git: queries.git.clone(),
-            clock: background.clock().clone(),
+            drafts: drafts.clone(),
+            files: sessions.files().clone(),
+            errands: errand_tools.clone(),
             says: tools::change_worded,
         });
         run_tools.stand_on(runs::tools::Parts {
@@ -745,6 +807,7 @@ impl Runtime {
             answering: Arc::default(),
         };
         let settings = Settings::new(settings::Parts {
+            cloud: cloud.clone(),
             ledger: ledger.clone(),
             queries: queries.clone(),
             instance: launch.instance.clone(),
@@ -758,6 +821,7 @@ impl Runtime {
             busy: busy.clone(),
             cleanup: cleanup.clone(),
             automations: automations.clone(),
+            setups: setups.clone(),
         });
         let moving = sessions.clone();
         let canvas_saves = CanvasSaves::new(saves::Parts {
@@ -791,6 +855,11 @@ impl Runtime {
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
+            setups: setups.clone(),
+            launches: launches.clone(),
+            fetches: fetches.clone(),
+            computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
+            app: asks.agents,
             saves: canvas_saves.clone(),
             draws: asks.draws,
             says_change: tools::change_worded,
@@ -800,16 +869,35 @@ impl Runtime {
         let merge_line = MergeLine::new(line::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            launch_id: launch.id.clone(),
+            errands: errands.clone(),
             connections: connections.clone(),
             git: queries.git.clone(),
             clock: background.clock().clone(),
             changes: changes.clone(),
-            // Nor does one hear how its merge goes: that waits for the tools it merges with.
-            hears: Arc::new(NobodyHears),
+            hears: Arc::new(Threads {
+                coordinator: coordinator.clone(),
+                sessions: sessions.clone(),
+                instance: launch.instance.clone(),
+                ledger: ledger.clone(),
+                reads: reads.clone(),
+            }),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+        });
+        pull_tools.stand_on(pull_requests::tools::Parts {
+            changes: changes.clone(),
+            drafts: drafts.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            line: merge_line.clone(),
+            errands,
+            worktree_root: environment.worktrees.clone(),
+            says: tools::change_worded,
         });
         merge_line.begin();
         // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
@@ -869,7 +957,12 @@ impl Runtime {
                 background.clock().clone(),
             ),
             approvers,
-            relay: RelayReaches::new(identities.clone(), accounts.allow()),
+            nudges: Default::default(),
+            cloud: cloud.clone(),
+            relay: RelayReaches::new(identities.clone(), {
+                let cloud = cloud.clone();
+                Arc::new(move || cloud.is_on())
+            }),
             folders,
             going,
             launches,
@@ -900,7 +993,9 @@ impl Runtime {
         };
         let pairings = services.pairings.clone();
         let reaches = services.relay.clone();
+        let nudges = services.nudges.clone();
         let serving = Arc::new(Serving::new(services, launch.id.clone()));
+        nudges.begin(serving.api.0.clone(), nudged, scope);
         let listens = Listens {
             identities,
             pairings,
@@ -915,7 +1010,7 @@ impl Runtime {
         let relayed = RelayParts {
             profile: environment.profile.clone(),
             on: listens.clone(),
-            cloud: Arc::new(NobodySignedIn),
+            cloud: Arc::new(Signed(cloud)),
             tls: tls.clone(),
             software: format!("Althar {version}"),
             workers: None,
@@ -927,6 +1022,17 @@ impl Runtime {
         let relay = RelayHere::begin(relayed).await;
         phones.beside(relay.clone());
         phones.keeps_its_certificate();
+        let size = reads.run(Lane::Interactive, store_size).await;
+        let size = size.map_err(StartError::Feed)?;
+        let database = environment.database();
+        let bytes = on_disk(move || std::fs::metadata(database)).await;
+        tracing::info!(
+            projects = size.projects,
+            tasks = size.tasks,
+            threads = size.threads,
+            database_bytes = bytes.and_then(Result::ok).map(|file| file.len()),
+            "Startup profile"
+        );
         Ok(Self {
             serving,
             phones,
@@ -956,6 +1062,11 @@ impl Runtime {
     /// What its clients are served from.
     pub(crate) fn services(&self) -> &Services {
         &self.serving.api.0
+    }
+
+    /// The person's Althar account.
+    pub(crate) fn cloud(&self) -> &CloudAccount {
+        &self.services().cloud
     }
 
     /// The store's readers.
@@ -1047,6 +1158,25 @@ impl Runtime {
         outgoing: impl Outgoing,
     ) -> impl Future<Output = Ended> {
         self.serving.serve(identity, incoming, outgoing, true)
+    }
+}
+
+/// Says in the log how much the store holds, which a slow start is read by.
+async fn says_size(reads: &Reads, database: PathBuf) {
+    let size = move |connection: &althar_rt_read::Connection| {
+        let bytes = std::fs::metadata(&database).map_or(0, |file| file.len());
+        Ok(althar_rt_read::host::size(connection)?.map(|size| (size, bytes)))
+    };
+    match reads.run(Lane::Interactive, size).await {
+        Ok(Some((size, bytes))) => tracing::info!(
+            projects = size.projects,
+            tasks = size.tasks,
+            threads = size.threads,
+            database_bytes = bytes,
+            "Startup profile"
+        ),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "What the store holds couldn't be counted"),
     }
 }
 

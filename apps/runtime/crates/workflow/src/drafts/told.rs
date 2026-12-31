@@ -72,6 +72,7 @@ pub(super) fn tell_leads(follow_ups: &FollowUps, scope: &Scope, reads: Reads, le
                 actor_id: None,
                 thread_id: told.thread_id,
                 about: (told.about.as_str(), told.draft_id),
+                attempt: None,
                 body: told.words,
                 note: false,
             };

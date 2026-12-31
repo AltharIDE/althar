@@ -109,7 +109,7 @@ fn set_up_of(
 }
 
 /// How a setup that failed ended, in words for the lead; none for one that went through.
-fn how_it_failed(told: &Told) -> Option<String> {
+pub(super) fn how_it_failed(told: &Told) -> Option<String> {
     let ended = match told.code {
         _ if told.command.is_none() => return None,
         _ if told.timed_out => Some("it ran out of time and was stopped".to_owned()),

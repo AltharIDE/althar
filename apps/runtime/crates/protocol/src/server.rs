@@ -200,13 +200,9 @@ impl Shared {
         }
         // Sent under the lock, so nothing said of the call after it can go before it.
         match ending {
-            Ending::Success(value) => {
-                self.send(exit(id, json!({ "_tag": "Success", "value": value })))
-            }
-            Ending::Fail(error) => {
-                self.send(exit(id, failure(json!({ "_tag": "Fail", "error": error }))))
-            }
-            Ending::Die(defect) => self.send(json!({ "_tag": "Defect", "defect": defect })),
+            Ending::Success(value) => self.send(exit(id, tagged("Success", [("value", value)]))),
+            Ending::Fail(error) => self.send(exit(id, failure(tagged("Fail", [("error", error)])))),
+            Ending::Die(defect) => self.send(tagged("Defect", [("defect", defect)])),
         }
     }
 
@@ -219,7 +215,11 @@ impl Shared {
         if let Some(acked) = &flight.acked {
             acked.send_replace(false);
         }
-        self.send(json!({ "_tag": "Chunk", "requestId": id.json(), "values": values }));
+        let values = Value::Array(values);
+        self.send(tagged(
+            "Chunk",
+            [("requestId", id.json()), ("values", values)],
+        ));
         true
     }
 
@@ -263,12 +263,20 @@ enum Ending {
     Die(Value),
 }
 
+/// A message by its tag, its parts moved into it: `json!` copies what it is given whole, which for a long thread's answer
+/// is every word of it, once for each message it goes inside.
+fn tagged<const PARTS: usize>(tag: &str, parts: [(&str, Value); PARTS]) -> Value {
+    let tag = ("_tag".to_owned(), Value::from(tag));
+    let parts = parts.map(|(name, part)| (name.to_owned(), part));
+    Value::Object(std::iter::once(tag).chain(parts).collect())
+}
+
 fn exit(id: &RequestId, exit: Value) -> Value {
-    json!({ "_tag": "Exit", "requestId": id.json(), "exit": exit })
+    tagged("Exit", [("requestId", id.json()), ("exit", exit)])
 }
 
 fn failure(cause: Value) -> Value {
-    json!({ "_tag": "Failure", "cause": [cause] })
+    tagged("Failure", [("cause", Value::Array(vec![cause]))])
 }
 
 fn interrupted(id: &RequestId, fiber: u64) -> Value {
@@ -360,7 +368,7 @@ async fn write_all<O: Outgoing>(
     while let Some(out) = queue.recv().await {
         let message = match out {
             Out::Ready => json!([0]),
-            Out::Response(response) => json!([1, response]),
+            Out::Response(response) => Value::Array(vec![1.into(), response]),
             Out::Stop => break,
         };
         let body = wire::encode_json(&message).map_err(|error| Ended::Broken(error.to_string()))?;

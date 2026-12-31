@@ -27,6 +27,7 @@ import {
   type Host,
   LANDING_EVERY,
   LANDING_TURNS,
+  type Goes,
   type LinkRow,
   type PushedBy,
   type PushingTo,
@@ -224,7 +225,7 @@ export interface ChangeHostDependencies {
   readonly news: (taskId: string) => Effect.Effect<undefined>
   readonly poll: (asked: LinkRow, how?: HowLooked) => Effect.Effect<boolean, unknown, Store>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
-  readonly pushLeft: (taskId: string, late?: boolean) => Effect.Effect<void, unknown, Store>
+  readonly pushLeft: (taskId: string, why: Goes) => Effect.Effect<void, unknown, Store>
   readonly remotesOf: (repository: { readonly remotes: string }) => readonly string[] | never[]
   readonly saveSnapshot: (
     link: LinkRow,
@@ -1203,7 +1204,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       }
       if (waiting.length > 0) {
         yield* touchCard(link.taskId)
-        yield* dependencies.pushLeft(link.taskId).pipe(Effect.ignore)
+        yield* dependencies.pushLeft(link.taskId, 'itself').pipe(Effect.ignore)
       }
     })
 

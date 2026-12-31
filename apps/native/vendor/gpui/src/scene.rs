@@ -870,6 +870,13 @@ impl Scene {
         }
     }
 
+    /// Whether something in it moves once, and is on its way at `now`, whether the window shows it or not.
+    pub(crate) fn moves_once(&self, now: Instant) -> bool {
+        let moves = |motion: &LoopMotion| motion.goes() && !motion.is_over(now);
+        self.loops.iter().any(|one| moves(&one.motion))
+            || self.fading_strips.iter().any(|(_, motion)| moves(motion))
+    }
+
     /// Moves all that loops to where it has it at `now`, without the scene being rebuilt.
     pub(crate) fn advance_loops(&mut self, now: Instant) {
         fn put<T>(all: &mut [T], at: usize, mut one: T, order: fn(&mut T) -> &mut DrawOrder) {

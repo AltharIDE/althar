@@ -7,7 +7,6 @@ use althar_connectors::dates::date_parse;
 use althar_connectors::model::{
     Activity, ChangeRequest, ChangeState, CodeHost, LeftQueue, Repository,
 };
-use althar_kit::background::contained;
 use althar_kit::clock::iso_of_millis;
 use althar_record::Writing;
 use althar_record::json::Json;
@@ -20,11 +19,11 @@ use althar_rt_store::items::Content;
 use althar_rt_store::reads::first;
 use althar_rt_store::{Lane, ReadError};
 
-use super::checks::{ChecksRead, Part, checks_wait};
-use super::conflicts::{How, Stands};
+use super::after_look::Done;
+use super::checks::{ChecksRead, checks_wait};
+use super::conflicts::How;
 use super::heard::{self, Heard, News, line};
 use super::kept::{Leaving, Seen, look_ended};
-use super::lead::Telling;
 use super::pushed::{caught_up, sent_to};
 use super::records::{Link, Snapshot, json_of, links_of};
 use super::said::ForLead;
@@ -97,11 +96,11 @@ impl Queueing {
 impl Listening {
     /// One turn of listening to a change. Whether anything happened on it, so a quiet one is asked less often.
     pub(super) async fn look(&self, asked: &Link) -> Result<bool, Failed> {
-        self.look_so(asked, self.begins()).await
+        Ok(self.look_so(asked, self.begins()).await?.happened)
     }
 
     /// The same, a conflict looked for as `how` says.
-    pub(super) async fn look_so(&self, asked: &Link, how: How) -> Result<bool, Failed> {
+    pub(super) async fn look_so(&self, asked: &Link, how: How) -> Result<Done, Failed> {
         // As kept now, not as when it was asked for: a look that waited on the task's lock behind a merge, or another look,
         // starts from what they saved, so a host's read that lags behind its merge doesn't open it again.
         let (task, id) = (asked.task_id.clone(), asked.id.clone());
@@ -109,10 +108,10 @@ impl Listening {
             .read(move |connection| links_of(connection, &task))
             .await?;
         let Some(link) = links.into_iter().find(|link| link.id == id) else {
-            return Ok(false);
+            return Ok(Done::quiet());
         };
         let Some(connection_id) = link.connection_id.clone() else {
-            return Ok(false);
+            return Ok(Done::quiet());
         };
         // Read and acted on whole while its connection is there, or not at all: a removal waits for it, and none reads after
         // one began. Nothing read through a connection being removed is half heard, so a connection made again hears it anew.
@@ -121,7 +120,7 @@ impl Listening {
             .connections
             .while_there(&connection_id, looking)
             .await?;
-        looked.unwrap_or(Ok(false))
+        looked.unwrap_or_else(|| Ok(Done::quiet()))
     }
 
     async fn look_through(
@@ -129,10 +128,10 @@ impl Listening {
         link: &Link,
         connection_id: &str,
         how: How,
-    ) -> Result<bool, Failed> {
+    ) -> Result<Done, Failed> {
         let (info, adapters) = self.connections.adapters(connection_id).await?;
         let Some(host) = adapters.host else {
-            return Ok(false);
+            return Ok(Done::quiet());
         };
         let host: &dyn CodeHost = host.as_ref();
         let before = link.seen()?;
@@ -141,6 +140,10 @@ impl Listening {
         // Asked about its merge queue too, where its branch has one: whether it is in it, however it got there (the host's
         // site, its command line, another tool), and why the queue took it out.
         let mut now = host.change(&repository, before.number(), true).await?;
+        let how = How {
+            answered: Some(self.begins().began),
+            ..how
+        };
         // Merged, it stays so: for a moment after a merge, a host can still answer it as it was.
         if before.state() == ChangeState::Merged {
             now.state = ChangeState::Merged;
@@ -224,18 +227,6 @@ fn queue_untold(connection: &Connection, link_id: &str, left: i64) -> Result<boo
     Ok(untold.is_some() && heard::heard_at(connection, link_id, QUEUE_TOLD, &id)?.is_none())
 }
 
-/// Whether a pull request's change waits for another of its task's to merge.
-fn waits_for_another(connection: &Connection, task_id: &str, url: &str) -> Result<bool, ReadError> {
-    let waits: Option<i64> = first(
-        connection,
-        "SELECT 1 FROM repository_changes c JOIN folders w ON w.id = c.folder_id JOIN folders o ON o.id = w.waits_for
-            WHERE c.pull_request_url = ?1 AND w.task_id = ?2 LIMIT 1",
-        [url, task_id],
-        |row| row.get(0),
-    )?;
-    Ok(waits.is_some())
-}
-
 impl Look<'_> {
     /// What of this pull request, read now, happened on it since it was seen last.
     async fn at(
@@ -243,7 +234,7 @@ impl Look<'_> {
         before: &Snapshot,
         now: &ChangeRequest,
         (account_id, how): (&str, How),
-    ) -> Result<bool, Failed> {
+    ) -> Result<Done, Failed> {
         // While its plan still publishes, how its checks end waits: once the run has ended, they are heard as the change's,
         // and a failure goes where it should (ADR-040). A Ship waiting to merge on them hears them as they go.
         let task = self.link.task_id.clone();
@@ -357,7 +348,9 @@ impl Look<'_> {
             held,
             landed: before.state() != ChangeState::Merged && after.state() == ChangeState::Merged,
         };
-        self.follow_up(&looked, &checks, (lead, how)).await?;
+        let failed = checks.sum.as_ref();
+        let failed = failed.is_some_and(|sum| sum.outcome == Outcome::Failed);
+        let rest = self.follow_up(&looked, checks, (lead, how)).await?;
         if untold {
             let id = format!("queue_left:{left}");
             self.hear(QUEUE_TOLD, id, Json::Fields(Vec::new()), None)
@@ -368,108 +361,14 @@ impl Look<'_> {
         let ending = move |writing: &Writing<'_>| look_ended(writing, &link, cursor, settled);
         self.of.ledger.write(None, ending).await?;
         // Its lead holding back for another agent, it is asked about as one busy is, so the wait's end is heard as it comes.
-        let failed = checks.sum.is_some_and(|sum| sum.outcome == Outcome::Failed);
         let waits = !happened
             && after.is_open()
             && failed
             && self.fixing().await?.is_some_and(|fixing| fixing.waiting);
-        Ok(happened || waits)
-    }
-
-    /// What follows from it, now that it is kept: a merge's course, then what its lead is told.
-    async fn follow_up(
-        &self,
-        looked: &Looked<'_>,
-        checks: &ChecksRead,
-        (lead, how): (ForLead, How),
-    ) -> Result<(), Failed> {
-        let Looked { now, after, .. } = looked;
-        let task = &self.link.task_id;
-        if looked.landed {
-            self.of.base_moved(&self.link.project_id);
-        }
-        if after.state() == ChangeState::Merged {
-            // Listened to still, one that had merged already is one whose look never ended.
-            self.of
-                .merge_follows(self.link, after, looked.landed)
-                .await?;
-        }
-        self.conflicting(looked, how).await?;
-        // While a round is under way on this pull request, the checks that count are those on the merge it pushes: the round sees
-        // them through. Another pull request's round leaves this one's checks to the lead.
-        let rounds = self.resolving(Some(after.url())).await?;
-        // Held for Ship, the checks that failed are the pushed head's, which Ship replaces: they start no fix, and show beside
-        // Ship. Waiting for another change of the task's to merge, its failures are that one's to fix: they start no fix either.
-        let folder = self.of.worktree_of(task, after.url()).await?;
-        let held_back = folder.is_some_and(|folder| folder.held_at.is_some());
-        let (of, url) = (task.clone(), after.url().to_owned());
-        let waits = self
-            .read(move |connection| waits_for_another(connection, &of, &url))
-            .await?;
-        let for_ship = held_back || waits;
-        let ForLead {
-            mut parts,
-            notes,
-            addressed,
-            ..
-        } = lead;
-        let notes: Vec<Part> = notes.into_iter().map(Part::said).collect();
-        let note = Telling {
-            wake: false,
-            note: true,
-        };
-        self.tell_lead(&notes, note).await?;
-        // Read again as it is told: its person may have stopped its lead since this heard them, which waits for no look.
-        let has_checks = parts.iter().any(|part| part.of_checks);
-        let theirs = rounds || for_ship || (has_checks && self.left_to(checks.told_alone).await?);
-        if theirs {
-            parts.retain(|part| !part.of_checks);
-        }
-        // Merged or closed, what is said on it after starts no turn: its lead reads it with its next one.
-        let open = after.is_open();
-        let telling = Telling {
-            wake: addressed || (open && checks.alone && !theirs),
-            note: !open,
-        };
-        self.tell_lead(&parts, telling).await?;
-        // Failing checks its lead was to see through but was never told, as when an earlier look heard them and ended before it
-        // told the lead: told now, or handed to the person, never neither.
-        let its_to_tell = !checks.told_alone && !checks.rerunning && !rounds && !for_ship;
-        if now.state == ChangeState::Open && !looked.held && its_to_tell {
-            self.tell_untold(looked).await?;
-        }
-        Ok(())
-    }
-
-    /// Whether checks just heard failing are no longer its lead's to be told, as it is about to be: the person stopped it since;
-    /// or, where they were its to see through (`its`), it has been told them, or they are a head's before the one now.
-    async fn left_to(&self, its: bool) -> Result<bool, Failed> {
-        let fixing = self.fixing().await?;
-        Ok(fixing.is_some_and(|fixing| fixing.stopped || (its && !fixing.unreached)))
-    }
-
-    /// Whether it conflicts, looked for before its lead is told the rest; one that can't be keeps none of that from it.
-    async fn conflicting(&self, looked: &Looked<'_>, how: How) -> Result<(), Failed> {
-        let Looked { now, after, .. } = looked;
-        if now.state != ChangeState::Open {
-            let of = (self.link.task_id.as_str(), self.link.id.as_str());
-            return Ok(self.of.forget_unsent(of).await?);
-        }
-        if how.apart {
-            return Ok(());
-        }
-        let stands = Stands {
-            url: after.url(),
-            target: &now.target,
-            conflicts: now.conflicts,
-            head: now.head_sha.as_deref(),
-        };
-        let through = (self.host, self.repository);
-        let looking = self.of.look_for_conflict(self.link, stands, through, how);
-        if let Some(Err(error)) = contained(Box::pin(looking)).await {
-            tracing::warn!(%error, "Could not look for a conflict to resolve");
-        }
-        Ok(())
+        Ok(Done {
+            happened: happened || waits,
+            rest,
+        })
     }
 
     /// Reads the store.

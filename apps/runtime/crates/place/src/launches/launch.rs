@@ -35,6 +35,8 @@ pub struct Ref {
 pub(super) struct Copied {
     /// As it reads at a glance: `feature/x`, `PR #12 · feature/x`.
     pub label: String,
+    /// The commit Althar fetched of it.
+    pub commit: String,
     pub again: Ref,
 }
 
@@ -120,6 +122,8 @@ pub(super) struct Now {
 pub(super) struct Ended {
     pub at: String,
     pub code: Option<i64>,
+    /// The signal that killed it, where one did.
+    pub signal: Option<String>,
 }
 
 /// A lock, whatever became of whoever held it last: nothing here is left half changed under one.

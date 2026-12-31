@@ -23,6 +23,7 @@ use althar_record::json::Json;
 use althar_record::rusqlite::types::FromSql;
 use althar_record::{Cause, Ledger, Writing, set};
 use althar_rt_place::agents::Agents;
+use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::connections::{
     self, Apps, CliTokens, CliTool, CliUnanswered, Connections, Connectors, Offered,
 };
@@ -33,14 +34,21 @@ use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
+use althar_rt_read::standing::line::Agent;
+use althar_rt_read::standing::line::minding::{Minding, Session};
 use althar_rt_read::{Queries, Reading};
+use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_store::follow_ups::{End, FollowUps};
+use althar_rt_store::live::Live;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
-use althar_rt_workflow::changes::lead::{Idle, Lead, Told};
+use althar_rt_workflow::busy::agents::OnTask;
+use althar_rt_workflow::busy::{self, Busy};
+use althar_rt_workflow::changes::lead::{Idle, Lead, Leave, Told};
 use althar_rt_workflow::changes::merging::LANDING_EVERY;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::drafts::{self, Drafts};
+use althar_rt_workflow::errands::Errands;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::pull_requests::tools::{self, PullRequestTools};
@@ -50,6 +58,7 @@ use althar_tools::failure::{Failure, Fault};
 use althar_tools::registry::{Answer, Call};
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
+use tokio::sync::mpsc;
 
 use crate::support::home::{Home, PERSON, PROJECT};
 
@@ -82,6 +91,8 @@ pub struct Recorder {
     pub running: Mutex<bool>,
     /// Whether one not running has a session to start again from.
     pub starts: Mutex<bool>,
+    /// Its agent can't start.
+    pub unstartable: Mutex<bool>,
     /// Telling it fails, once.
     pub fails: Mutex<bool>,
     /// Althar stops once it was told, before it hears so.
@@ -90,16 +101,25 @@ pub struct Recorder {
     pub idle: Mutex<Idle>,
     /// Asking whether it can be told panics, once.
     pub panics: Mutex<bool>,
+    /// The commands leave was asked for, and what the person answers each, once they do.
+    pub leave_asked: Mutex<Vec<String>>,
+    pub answers: mpsc::UnboundedSender<Leave>,
+    answered: tokio::sync::Mutex<mpsc::UnboundedReceiver<Leave>>,
 }
 
 impl Recorder {
     fn new(ledger: Ledger) -> Self {
+        let (answers, answered) = mpsc::unbounded_channel();
         Self {
+            leave_asked: Mutex::default(),
+            answers,
+            answered: tokio::sync::Mutex::new(answered),
             ledger,
             told: Mutex::default(),
             hears: Mutex::new(true),
             running: Mutex::new(true),
             starts: Mutex::new(true),
+            unstartable: Mutex::new(false),
             fails: Mutex::new(false),
             stops: Mutex::new(false),
             idle: Mutex::new(Idle::Idle),
@@ -137,11 +157,24 @@ impl Lead for Recorder {
     }
 
     fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
-        Box::pin(async { Ok(*self.starts.lock().unwrap()) })
+        Box::pin(async {
+            if *self.unstartable.lock().unwrap() {
+                return Err(ActError::owed("an agent that can’t start").into());
+            }
+            Ok(*self.starts.lock().unwrap())
+        })
     }
 
     fn until_idle(&self, _: String, _: Duration) -> BoxFuture<'_, Idle> {
         Box::pin(async { *self.idle.lock().unwrap() })
+    }
+
+    fn asks_leave(&self, _: String, _: String, command: String) -> BoxFuture<'_, Leave> {
+        Box::pin(async {
+            self.leave_asked.lock().unwrap().push(command);
+            let answer = self.answered.lock().await.recv().await;
+            answer.unwrap_or(Leave::Gone)
+        })
     }
 }
 
@@ -177,6 +210,48 @@ fn keep(
             "accepted_at" => at,
         ))?;
         Ok((input, true))
+    }
+}
+
+/// The agents of other tasks, at work or not.
+#[derive(Default)]
+pub struct Others(Mutex<Vec<OnTask>>);
+
+impl Others {
+    /// So many are, each in a turn on a task of its own.
+    pub fn work(&self, many: u32) {
+        let one = |n: u32| OnTask {
+            session: Session {
+                agent: Agent {
+                    task_id: id("task", 100 + n),
+                    review: false,
+                    helper: None,
+                },
+                in_turn: true,
+                takes_turns: true,
+                left: Vec::new(),
+                left_works: true,
+                next_lead: None,
+                out: None,
+                session_id: id("sess", 100 + n),
+                of: "claude".to_owned(),
+                thread_id: id("thr", 100 + n),
+            },
+            pid: None,
+        };
+        *self.0.lock().unwrap() = (0..many).map(one).collect();
+    }
+}
+
+impl busy::agents::Agents for Others {
+    fn on_tasks(&self) -> Vec<OnTask> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn wake(&self, _: &str) {}
+
+    fn start_last<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
+        Box::pin(async { Ok(false) })
     }
 }
 
@@ -216,6 +291,9 @@ pub struct Stage {
     launches: u32,
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
+    pub others: Arc<Others>,
+    /// The places among the agents at work.
+    pub busy: Busy,
     pub changes: Changes,
     /// The merge line, which a test of it begins.
     pub line: MergeLine,
@@ -223,6 +301,23 @@ pub struct Stage {
     pub follow_ups: FollowUps,
     /// What its agents call of pull requests.
     tools: PullRequestTools,
+    /// What does what the person asks for, once.
+    errands: Arc<Errands>,
+}
+
+/// The person's message in the turn at hand, once they said something (`Stage::word`).
+pub const WORD: &str = "input_00000000000000000000000000000009";
+
+/// Who calls a tool.
+fn access(role: Role) -> Access {
+    Access {
+        role,
+        project_id: PROJECT.to_owned(),
+        thread_id: id("thr", 1),
+        session_id: id("ses", 1),
+        task_id: (role == Role::Lead).then(|| TASK.to_owned()),
+        turn: None,
+    }
 }
 
 /// A check called `test`, ended as `state` says.
@@ -251,8 +346,9 @@ impl Stage {
         seed(&home, &change);
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
-        let begun = begin((&home, 1), &open, &host, &lead).await;
-        let (changes, line, queries, follow_ups, tools) = begun;
+        let others = Arc::new(Others::default());
+        let begun = begin((&home, 1), &open, &host, (&lead, &others)).await;
+        let (busy, (changes, line, queries, follow_ups, tools, errands)) = begun;
         follow_ups.resume().await;
         Self {
             home,
@@ -260,11 +356,14 @@ impl Stage {
             launches: 1,
             host,
             lead,
+            others,
+            busy,
             changes,
             line,
             queries,
             follow_ups,
             tools,
+            errands,
         }
     }
 
@@ -284,35 +383,75 @@ impl Stage {
             (&self.home, self.launches),
             &self.open,
             &self.host,
-            &self.lead,
+            (&self.lead, &self.others),
         );
         (
-            self.changes,
-            self.line,
-            self.queries,
-            self.follow_ups,
-            self.tools,
+            self.busy,
+            (
+                self.changes,
+                self.line,
+                self.queries,
+                self.follow_ups,
+                self.tools,
+                self.errands,
+            ),
         ) = begun.await;
         self.home.background.settled().await;
     }
 
+    /// The person says something in the agents' thread, which begins the turn at hand: their word, `WORD`.
+    pub fn word(&self) {
+        let (turn, thread, session) = (id("turn", 9), id("thr", 1), id("ses", 1));
+        self.run(&format!(
+            "INSERT INTO user_inputs (id, project_id, thread_id, sequence, command_id, body, author_actor_id, disposition, state,
+                 sender_kind, accepted_at)
+               VALUES ('{WORD}', '{PROJECT}', '{thread}', 900, '{command}', 'Release it.', '{PERSON}', 'after_current', 'delivered',
+                 'window', '{AT}');
+             INSERT INTO turn_deliveries (id, project_id, thread_id, provider_session_id, origin, state, controller_generation, requested_at)
+               VALUES ('{turn}', '{PROJECT}', '{thread}', '{session}', 'person', 'delivered', 1, '{AT}');
+             INSERT INTO turn_delivery_inputs (delivery_id, user_input_id, project_id, position) VALUES ('{turn}', '{WORD}', '{PROJECT}', 1);",
+            command = id("cmd", 900),
+        ));
+    }
+
+    /// Keeps an errand of `steps` on the person's word, giving its id.
+    pub async fn keeps(&self, steps: serde_json::Value) -> String {
+        let Ok(Json::List(steps)) = Json::parse(&steps.to_string()) else {
+            panic!("steps are a list");
+        };
+        let access = access(Role::Coordinator);
+        self.errands.keep(&access, WORD, steps).await.unwrap()
+    }
+
+    /// What the coordinator hears of a tool the person asks for, on their word.
+    pub async fn asks(&self, key: &str, mut input: serde_json::Value) -> Result<String, String> {
+        input["message"] = WORD.into();
+        let call = Call {
+            input: serde_json::from_value(input).ok(),
+            access: access(Role::Coordinator),
+        };
+        let handlers = tools::handlers(&self.tools);
+        let todo = match handlers.asked(key, call).await.unwrap() {
+            Ok(todo) => todo,
+            Err(Failure::Refused(said)) => return Err(said),
+            Err(Failure::Failed(fault)) => return Err(fault.message.unwrap()),
+            Err(Failure::Died(why)) => panic!("{key} died: {why}"),
+        };
+        let done = self.errands.execute(&access(Role::Coordinator), todo).await;
+        done.map_err(|failed| failed.says())
+    }
+
     /// What an agent hears of a call: what the tool of `key` answers, or why not.
     pub async fn calls(&self, key: &str, input: serde_json::Value) -> Result<String, String> {
-        let role = match key.ends_with("(lead)") || key == "hand_checks_to_person" {
+        let leads = ["hand_checks_to_person", "push_to_pull_request"];
+        let role = match key.ends_with("(lead)") || leads.contains(&key) {
             true => Role::Lead,
             false => Role::Coordinator,
         };
-        let access = Access {
-            role,
-            project_id: PROJECT.to_owned(),
-            thread_id: id("thr", 1),
-            session_id: id("ses", 1),
-            task_id: (role == Role::Lead).then(|| TASK.to_owned()),
-            turn: None,
-        };
         let input = serde_json::from_value(input).ok();
+        let access = access(role);
         let call = Call { input, access };
-        let handlers = tools::handlers::<()>(&self.tools);
+        let handlers = tools::handlers(&self.tools);
         match handlers.done(key, call).await.unwrap() {
             Ok(Answer::Text(said)) => Ok(said),
             Ok(_) => panic!("{key} says no words"),
@@ -326,6 +465,14 @@ impl Stage {
     pub async fn look(&self) {
         self.changes.refresh(TASK);
         self.home.background.settled().await;
+    }
+
+    /// One agent works at once, and another task's does.
+    pub fn one_place_taken(&self) {
+        self.run(&format!(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('agents_at_once', '1', '{AT}')"
+        ));
+        self.others.work(1);
     }
 
     /// So many looks.
@@ -406,12 +553,22 @@ pub fn quiet_git(clock: SharedClock) -> Git {
     })
 }
 
+/// What a launch begins, but its places.
+type Begun = (
+    Changes,
+    MergeLine,
+    Queries,
+    FollowUps,
+    PullRequestTools,
+    Arc<Errands>,
+);
+
 async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
-    lead: &Arc<Recorder>,
-) -> (Changes, MergeLine, Queries, FollowUps, PullRequestTools) {
+    (lead, others): (&Arc<Recorder>, &Arc<Others>),
+) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
         workspace_id: id("ws", 1),
@@ -502,6 +659,19 @@ async fn begin(
             _ => &["Changes.afterEnd"],
         },
     );
+    let busy = Busy::new(busy::Parts {
+        ledger: home.ledger.clone(),
+        machine: Size {
+            cores: 8,
+            memory: 32 * 1024 * 1024 * 1024,
+        },
+        connectivity: Connectivity::default(),
+        minding: Minding::default(),
+        agents: others.clone(),
+        gives: true,
+        pressure: None,
+    });
+    busy.begin(&home.background, open, &Live::new(), &follow_ups);
     let changes = Changes::new(changes::Parts {
         ledger: home.ledger.clone(),
         connections: connections.clone(),
@@ -521,12 +691,33 @@ async fn begin(
         scope: open.child(),
         after_open: AfterOpen::immediate(),
         says: Arc::new(|failed| failed.says()),
+        busy: busy.clone(),
     });
     changes.reconcile().await;
     changes.begin();
     changes.follow_ends();
     changes.follow_closes();
     changes.sweep();
+    let errands = Arc::new(Errands::new(
+        home.ledger.clone(),
+        instance.clone(),
+        launch_id.clone(),
+        home.clock.shared(),
+    ));
+    let line = MergeLine::new(line::Parts {
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        errands: errands.clone(),
+        connections: connections.clone(),
+        git: git.clone(),
+        clock: home.clock.shared(),
+        changes: changes.clone(),
+        hears: Arc::new(NobodyHears),
+        background: home.background.clone(),
+        scope: open.child(),
+        after_open: AfterOpen::immediate(),
+    });
+    busy.launched();
     let tools = PullRequestTools::default();
     tools.stand_on(tools::Parts {
         changes: changes.clone(),
@@ -540,31 +731,21 @@ async fn begin(
             going: Arc::new(NothingGoes),
             lead: lead.clone(),
             follow_ups: follow_ups.clone(),
-            launch_id: launch_id.clone(),
+            launch_id,
         }),
         ledger: home.ledger.clone(),
         reads: Reads::new(home.ledger.store().clone()),
-        instance: instance.clone(),
-        connections: connections.clone(),
-        git: git.clone(),
-        clock: home.clock.shared(),
-        says: |failed| Fault::of("Failed", &failed.says()),
-    });
-    let line = MergeLine::new(line::Parts {
-        ledger: home.ledger.clone(),
         instance,
-        launch_id,
         connections,
         git,
         clock: home.clock.shared(),
-        changes: changes.clone(),
-        hears: Arc::new(NobodyHears),
-        background: home.background.clone(),
-        scope: open.child(),
-        after_open: AfterOpen::immediate(),
+        line: line.clone(),
+        errands: errands.clone(),
+        worktree_root: home.root().join("trees"),
+        says: |failed| Fault::of("Failed", &failed.says()),
     });
     home.background.settled().await;
-    (changes, line, queries, follow_ups, tools)
+    (busy, (changes, line, queries, follow_ups, tools, errands))
 }
 
 /// A task at work with a pull request opened for it, listened to.

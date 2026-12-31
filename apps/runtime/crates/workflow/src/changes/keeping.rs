@@ -145,7 +145,7 @@ pub async fn stop_listening(
     let device = instance.device_id.clone();
     let there = move |connection: &althar_record::rusqlite::Connection| {
         let mut found: Vec<(Round, Branches)> = Vec::new();
-        for round in rounds::under_way(connection, &task, &at)? {
+        for round in rounds::under_way(connection, &task, Some(&at))? {
             let mut branches = Vec::new();
             for slug in round.repositories()? {
                 let path = rounds::worktree_of(connection, &device, &task, &slug)?;
@@ -194,8 +194,9 @@ pub async fn stop_listening(
             })?;
             touch_card(writing, &task_id)?;
         }
-        let under_way = writing
-            .read(|connection| Ok::<_, ActError>(rounds::under_way(connection, &task_id, &url)?))?;
+        let under_way = writing.read(|connection| {
+            Ok::<_, ActError>(rounds::under_way(connection, &task_id, Some(&url))?)
+        })?;
         for round in under_way {
             let heads = ended.iter().find(|(id, _)| *id == round.id);
             let heads = heads.map(|(_, heads)| heads.clone()).unwrap_or_default();

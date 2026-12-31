@@ -4,10 +4,12 @@ use std::borrow::Cow;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::model::Product;
+use althar_connectors::products::info_of;
 use althar_git::GitFailed;
 use althar_kit::errors::{ChangeRefusedWhy, ErrorCode, PushRefusal};
 use althar_record::WriteError;
 use althar_rt_place::code_hosts::push_failure::{push_detail_of, push_failure_of};
+use althar_rt_place::connections::Unread;
 use althar_rt_store::{ActError, ReadError};
 
 /// A push its remote didn't take, or Althar didn't send.
@@ -152,6 +154,22 @@ impl Failed {
 impl From<PushRefused> for Failed {
     fn from(refused: PushRefused) -> Self {
         Self::Push(Box::new(refused))
+    }
+}
+
+/// An issue that couldn't be read, for the person who named it.
+impl From<Unread> for Failed {
+    fn from(unread: Unread) -> Self {
+        match unread {
+            Unread::NotFound(id) => ActError::not_found("issue", id).into(),
+            Unread::NotConnected(product) => {
+                let service = Some(info_of(product).name.to_owned());
+                ErrorCode::NotConnected { service }.into()
+            }
+            Unread::NotAnIssue(what) => ErrorCode::NotAnIssue { what }.into(),
+            Unread::Tracker(failed) => failed.into(),
+            Unread::Read(error) => error.into(),
+        }
     }
 }
 

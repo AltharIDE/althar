@@ -238,7 +238,10 @@ async fn on_tree(
     let stands = match (landed, &tree.root) {
         (None, root) => {
             let remote = match (&head, root) {
-                (Some(head), Some(root)) => branch_remote_of(git, root, tree, head).await,
+                (Some(head), Some(root)) => {
+                    let asked = kept.remote_asked(&tree.path, &tree.branch, head);
+                    branch_remote_of(git, root, tree, (head, asked)).await
+                }
                 _ => None,
             };
             Stands::ToMerge(merges_here(tree, head.as_deref(), remote))
@@ -388,9 +391,17 @@ async fn landed_in(
 
 /// Where a task's branch stands on its repository's remote, for pushing it without a connection: the remote it goes to,
 /// whether that has the branch, how many commits of it it doesn't have, and the host's page for a new pull request from
-/// it. None without a remote. The remote isn't asked here, so what is known is only what git or Althar's own push noted,
-/// which can miss a push made elsewhere: a count above none isn't known then.
-async fn branch_remote_of(git: &Git, root: &Path, tree: &Tree, head: &str) -> Option<Value> {
+/// it. None without a remote. What it has is what it said when last asked at this commit (`asked`, [`Keeping::remote_said`]);
+/// not asked, only what git or Althar's own push noted here, which can miss a push made elsewhere: so then a count above none
+/// isn't known.
+///
+/// [`Keeping::remote_said`]: super::keeping::Keeping::remote_said
+async fn branch_remote_of(
+    git: &Git,
+    root: &Path,
+    tree: &Tree,
+    (head, asked): (&str, bool),
+) -> Option<Value> {
     let remote = git
         .branch_remote_in(root, &tree.default_branch, tree.change_target)
         .await?;
@@ -401,6 +412,7 @@ async fn branch_remote_of(git: &Git, root: &Path, tree: &Tree, head: &str) -> Op
         .await
         .into_iter();
     let (there, pushed) = (found.next().flatten(), found.next().flatten());
+    let pushed = pushed.filter(|_| !asked);
     let same = |commit: &Option<String>| commit.as_deref() == Some(head);
     // Its own commits, since it started, on nothing the remote is known to have: what a default branch merged in brought,
     // the remote has already.
@@ -437,7 +449,7 @@ async fn branch_remote_of(git: &Git, root: &Path, tree: &Tree, head: &str) -> Op
         "name": remote,
         "branch": &tree.branch,
         "pushed": there.is_some() || pushed.is_some(),
-        "ahead": counted.filter(|counted| *counted == 0),
+        "ahead": counted.filter(|counted| asked || *counted == 0),
         "newPullRequest": page,
     }))
 }

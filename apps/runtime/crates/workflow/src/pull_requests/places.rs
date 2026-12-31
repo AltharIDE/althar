@@ -163,7 +163,7 @@ impl Unplaced {
 const NO_REPOSITORY: &str = "The project’s repository isn’t on a host Althar is connected to. The person connects it in Settings.";
 
 /// A host's failure said to who asked, in the host's words (`hostSays`).
-pub(super) fn says(failed: ConnectorFailed) -> Failed {
+pub(crate) fn says(failed: ConnectorFailed) -> Failed {
     Failed::Refused(Failed::Host(failed).says().into())
 }
 

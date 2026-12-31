@@ -207,6 +207,26 @@ export const pushes: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task’s branch with no pull request, its remote asked where it is as the person looks, never pushed and then pushed elsewhere',
+    seed: 'fresh',
+    folders,
+    // Not the fresh reads' own answers: the remote is asked beside them, and may say before they are over or after.
+    compared: ['answers › 9 ', 'answers › 11 ', 'answers › 15 ', 'database'],
+    steps: [
+      ...atWork,
+      { byHand: commits('a.txt', 'one') },
+      // Read as it is known here, then as the remote says it: that it has no such branch.
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      { call: 'GetThread', with: { threadId: '$task.threadId', fresh: true } },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+      // Pushed with nothing here to note it, then one more commit.
+      { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:refs/heads/althar/retry-checkout'], at: worktree }] },
+      { byHand: commits('b.txt', 'two') },
+      { call: 'GetThread', with: { threadId: '$task.threadId', fresh: true } },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
     name: 'a task’s pull request opened once, pushed to, and the next one opened after it merged with only what came after',
     seed: 'fresh',
     folders,

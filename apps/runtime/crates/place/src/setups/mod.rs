@@ -5,9 +5,11 @@
 //!
 //! And torn down, just before they go ([`teardown`]).
 
+pub mod again;
 mod clones;
 mod from_checkout;
 mod lines;
+pub mod recording;
 mod setting_up;
 mod teardown;
 pub mod told;
@@ -85,7 +87,8 @@ struct Inner {
     setting_up: SettingUp,
 }
 
-/// A worktree not set up yet, with where its task's thread is, and what its repository has to set it up with.
+/// A folder to set up, a task's worktree mostly, with where the thread it is said in is, and what its repository has to set
+/// it up with.
 struct Unset {
     id: String,
     project_id: String,
@@ -113,7 +116,16 @@ impl Unset {
     }
 }
 
+/// Whether how a setup went is kept: on a task's own worktree, which is then set up; not on the coordinator's copies, made
+/// again for each of its turns, nor on the person's checkout, whose setup is theirs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    OnItsFolder,
+    Nowhere,
+}
+
 /// How a worktree's setup went, as its folder keeps it.
+#[derive(Clone)]
 struct SetUp {
     at: String,
     /// What ran, or was copied; none for nothing to run.
@@ -250,20 +262,33 @@ impl Inner {
         let (id, device_id) = (folder_id.to_owned(), self.instance.device_id.clone());
         let read = move |connection: &Connection| unset(connection, &id, &device_id);
         match self.reads.run(Lane::Interactive, read).await? {
-            Some(unset) if !stops.is_closed() => self.set_up(unset, stops).await,
-            _ => Ok(()),
+            Some(unset) if !stops.is_closed() => {
+                self.set_up(unset, stops, Kept::OnItsFolder).await?;
+            }
+            _ => {}
         }
+        Ok(())
     }
 
-    /// Sets a worktree up: its item in the thread first, then the setup, kept, then the item saying how it ended. Stopped
-    /// part way, it is left unfinished, its item saying it stopped: as Althar stops, that is for the next launch to say.
-    async fn set_up(&self, unset: Unset, stops: &Scope) -> Result<(), ActError> {
+    /// Sets a folder up: its item in the thread first, then the setup, kept where it is, then the item saying how it ended.
+    /// How it went; none where it was stopped part way: it is left unfinished, its item saying it stopped, and as Althar
+    /// stops, that is for the next launch to say.
+    async fn set_up(
+        &self,
+        unset: Unset,
+        stops: &Scope,
+        kept: Kept,
+    ) -> Result<Option<SetUp>, ActError> {
+        let keeps = kept == Kept::OnItsFolder;
         let unset = Arc::new(unset);
         let looked = unset.clone();
         let plan = on_disk(move || plan_of(&looked)).await?;
         let Some(command) = plan.command else {
-            let at = self.ledger.making().timestamp()?;
-            return self.keep(&unset, SetUp::nothing(at)).await;
+            let done = SetUp::nothing(self.ledger.making().timestamp()?);
+            if keeps {
+                self.keep(&unset, &done).await?;
+            }
+            return Ok(Some(done));
         };
         let started_at = self.ledger.making().timestamp()?;
         let recorded = plan.recorded;
@@ -278,13 +303,16 @@ impl Inner {
                 "ended" => Json::Null,
             },
         );
-        self.begun(&unset, started_at, &command).await?;
+        if keeps {
+            self.begun(&unset, started_at, &command).await?;
+        }
         let (at, said) = (At::of(&unset.project_id, &unset.thread_id), shown.clone());
         let post = move |writing: &Writing<'_>| add_item(writing, &at, &said);
         let item = self.ledger.write(None, post).await?.id;
 
         let Some((mut said, taken)) = self.take(&unset, recorded.as_ref(), stops).await? else {
-            return self.stopped(&unset, &item, shown).await;
+            self.stopped(&unset, &item, shown).await?;
+            return Ok(None);
         };
         // The thread says what it cloned and copied as soon as it has, before the install, so a slow one says why.
         if !taken.cloned.is_empty() {
@@ -310,11 +338,16 @@ impl Inner {
                     folder: &unset.folder(),
                     line: &line,
                     within: self.within,
-                    task_folder: unset.worktree.parent(),
+                    // A task's own folder names its stack; the coordinator's copies and the person's checkout keep
+                    // Compose's own name.
+                    task_folder: unset.worktree.parent().filter(|_| keeps),
                 };
                 match self.run_line(asked, stops).await? {
                     Some(ran) => Some(ran),
-                    None => return self.stopped(&unset, &item, shown).await,
+                    None => {
+                        self.stopped(&unset, &item, shown).await?;
+                        return Ok(None);
+                    }
                 }
             }
         };
@@ -335,8 +368,11 @@ impl Inner {
             missing: taken.missing,
         };
         shown.set("ended", done.ended());
-        self.keep(&unset, done).await?;
-        self.say(&unset, &item, &shown).await
+        if keeps {
+            self.keep(&unset, &done).await?;
+        }
+        self.say(&unset, &item, &shown).await?;
+        Ok(Some(done))
     }
 
     /// What it takes from the person's checkout: the files a recorded setup names, then, before what installs, the packages
@@ -416,9 +452,9 @@ impl Inner {
     }
 
     /// Keeps how a worktree's setup went on its folder, as a fact of its own.
-    async fn keep(&self, unset: &Unset, done: SetUp) -> Result<(), ActError> {
+    async fn keep(&self, unset: &Unset, done: &SetUp) -> Result<(), ActError> {
         let (id, project_id) = (unset.id.clone(), unset.project_id.clone());
-        let system_id = self.instance.system_id.clone();
+        let (system_id, done) = (self.instance.system_id.clone(), done.clone());
         let write = move |writing: &Writing<'_>| {
             let kept = set!("folders"; "setup" => done.json().text());
             let revision = writing.change(&id, &kept)?;

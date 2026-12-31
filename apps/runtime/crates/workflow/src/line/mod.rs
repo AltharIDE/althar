@@ -11,12 +11,17 @@
 //!
 //! A press of the person's is their word for each step, so Althar takes those itself. One kept from an agent's turn only that
 //! agent's turn takes: Althar brings its branch up to date and shows where it stands, and tells its thread as it can go on
-//! (`Hears`). The tools an agent merges with, and what a merge of a task's whole work binds, come with them.
+//! (`Hears`). An agent asks with `merge_pull_request` (`asking`), whose merge of a task's whole work binds each of its pull requests
+//! as they come (`binding`), and takes one out with `leave_queue` (`leaving`). Each round also looks at the releases, tags and runs
+//! the errands wait for (`pull_requests::watching`).
 
 mod acting;
+mod asking;
+mod binding;
 mod bring_up;
 mod card;
 mod entries;
+mod leaving;
 mod look;
 mod news;
 mod notes;
@@ -44,6 +49,7 @@ pub use self::press::Pressed;
 use crate::changes::Changes;
 use crate::errands::Errands;
 use crate::failed::Failed;
+use crate::pull_requests::places::Projects;
 
 /// How long a sweep of the line waits for the next, unless a press wakes it sooner.
 pub const LINE_EVERY: Duration = Duration::from_secs(30);
@@ -55,7 +61,7 @@ const WAYS_KEPT: Duration = Duration::from_secs(60 * 60);
 pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
-    pub launch_id: String,
+    pub errands: Arc<Errands>,
     pub connections: Connections,
     pub git: Git,
     pub clock: SharedClock,
@@ -78,9 +84,11 @@ struct Line {
     instance: Instance,
     connections: Connections,
     git: Git,
+    /// Where the project's pull requests are, whoever opened them.
+    projects: Projects,
     clock: SharedClock,
     changes: Changes,
-    errands: Errands,
+    errands: Arc<Errands>,
     hears: Arc<dyn Hears>,
     background: Background,
     scope: Scope,
@@ -96,15 +104,18 @@ struct Line {
 
 impl MergeLine {
     pub fn new(parts: Parts) -> Self {
-        let clock = parts.clock.clone();
+        let reads = Reads::new(parts.ledger.store().clone());
+        let projects = Projects {
+            ledger: parts.ledger.clone(),
+            reads: reads.clone(),
+            instance: parts.instance.clone(),
+            connections: parts.connections.clone(),
+            git: parts.git.clone(),
+        };
         Self(Arc::new(Line {
-            errands: Errands::new(
-                parts.ledger.clone(),
-                parts.instance.clone(),
-                parts.launch_id,
-                clock,
-            ),
-            reads: Reads::new(parts.ledger.store().clone()),
+            projects,
+            errands: parts.errands,
+            reads,
             ledger: parts.ledger,
             began: parts.clock.now_millis(),
             instance: parts.instance,
