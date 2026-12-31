@@ -174,6 +174,11 @@ pub async fn begin(
     let computer = Arc::new(computer);
     let web = Web::new(environment.proxies.clone());
     let processes = Processes::new(background, computer.env.clone());
+    #[cfg(feature = "testing")]
+    let processes = match &given.fakes {
+        Some(fakes) if fakes.in_front() => processes.with_agents_in_front(),
+        _ => processes,
+    };
     let adapters = Adapters::new(given.node.as_str(), given.packages.clone());
     let registry = Registry::new((*computer).clone(), adapters);
     let registry = Arc::new(registry.map_err(|error| ReadError::unreadable("the agents", error))?);
