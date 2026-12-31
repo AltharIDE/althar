@@ -32,6 +32,7 @@ althar-record = { path = "../record" }
 althar-rt-api = { path = "../api" }
 althar-rt-coordinator = { path = "../coordinator" }
 althar-rt-place = { path = "../place" }
+althar-rt-reach = { path = "../reach" }
 althar-rt-read = { path = "../read" }
 althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }

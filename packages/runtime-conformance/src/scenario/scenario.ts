@@ -6,6 +6,7 @@ import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
+import type { Knock } from '../process/devices'
 import type { Seed } from '../process/seeds'
 import type { Changed, Put, Recorded, Refusing } from './tables'
 
@@ -36,6 +37,8 @@ type CallOf<R> = R extends Rpc.Any
 /** A call of the API, then a settle, so what it answers and what follows from it are each whole. */
 export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly as?: Who
+  /** The paired device it is made as (`pair`), over the HTTPS listener. */
+  readonly by?: string
   /** The command it is, by a name of the scenario's: steps of one name share its id, as a retry does. Each is its own unless said. */
   readonly command?: string
   /** The name its answer is kept under, for the steps after (`Ref`). */
@@ -67,6 +70,21 @@ export type Step =
   | { readonly recorded: Recorded }
   /** Waited for until there is such a path, as a hook of a repository's says that git has come to it. */
   | { readonly there: string }
+  /**
+   * A phone reads a pairing code the runtime made and pairs by it, over its HTTPS listener: what the code says, and what it was
+   * answered. `changed` is what it sends otherwise than it signed, and `refused`, that it isn't to pair.
+   */
+  | {
+      readonly pair: string
+      readonly code: Ref
+      readonly changed?: Readonly<Record<string, unknown>>
+      readonly refused?: true
+      readonly keep?: string
+    }
+  /** A request made of the listener by hand (devices.ts), and what it was answered. */
+  | { readonly knock: Knock }
+  /** Over once the runtime has cut a paired device's connection to the API. */
+  | { readonly cut: string }
   /** The commit a repository's folder is on, for the steps after to name. */
   | { readonly commitAt: string; readonly keep: string }
   /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */

@@ -391,6 +391,7 @@ mod tests {
             language: None,
             agents: Default::default(),
             connections: Default::default(),
+            phones: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

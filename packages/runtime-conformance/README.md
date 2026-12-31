@@ -47,6 +47,7 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 - **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work. A scenario that ends so says `leftAtWork: true`.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.
 - **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
+- **`{ pair: 'Phone', code: '$made.code' }`** has a phone read a pairing code and pair by it, over the runtime's own HTTPS listener, once `SetPhoneAccess` let phones in; a call says `by: 'Phone'` to be made as it. `knock` is one request of the listener by hand, with what it is answered, and `cut` waits until the runtime ends a phone's connection.
 - **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time. Of a scenario that leaves an agent at work, what search and the board keep is read before the runtime stops, as either may still be catching up with what the stop changed.
 
 ## What is compared

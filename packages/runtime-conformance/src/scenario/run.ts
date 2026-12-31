@@ -11,6 +11,7 @@ import { played, type Received, type Script, script, type Turn } from '@althar/p
 import { Context, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { RpcSchema } from 'effect/rpc'
 
+import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
 import { processRuntime } from '../process/processRuntime'
@@ -84,15 +85,21 @@ const nameOf = (step: Step) =>
                   ? step.online
                     ? 'online'
                     : 'offline'
-                  : 'answered' in step
-                    ? `${step.answered} answered`
-                    : 'starts' in step
-                      ? `starts ${step.starts}`
-                      : 'recorded' in step
-                        ? `${step.recorded.last} recorded`
-                        : 'there' in step
-                          ? 'there'
-                          : step.do
+                  : 'pair' in step
+                    ? `${step.pair} pairs`
+                    : 'knock' in step
+                      ? `knocks at ${step.knock.path}`
+                      : 'cut' in step
+                        ? `${step.cut} cut`
+                        : 'answered' in step
+                          ? `${step.answered} answered`
+                          : 'starts' in step
+                            ? `starts ${step.starts}`
+                            : 'recorded' in step
+                              ? `${step.recorded.last} recorded`
+                              : 'there' in step
+                                ? 'there'
+                                : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -201,16 +208,35 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const turns: Script = script(asAnswered(scenario.turns, () => turns.answered, kept))
       const { path, received, waiting, ...agents } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
+      const port = yield* freePort
       let launches = 0
       const launched = (clock: string) =>
         Effect.gen(function* () {
           const running = yield* Scope.fork(whole)
           // Each launch's ids its own, as the ones before are in the store.
           const ids = ++launches === 1 ? scenario.name : `${scenario.name}, launch ${launches}`
-          const start = { program, home, start: { clock, ids }, script: path, waiting }
+          const start = { program, home, start: { clock, ids }, script: path, waiting, phones: { host: PHONE_HOST, port } }
           return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
         })
       let { running, runtime } = yield* launched(CLOCK)
+
+      const devices = devicesOn(port, () => Date.parse(runtime.now()))
+      /** The paired devices come in to the API, each until it is cut. */
+      const comeIn = new Map<string, Speaking & { readonly cut: Effect.Effect<void> }>()
+      const deviceOf = (name: string) =>
+        Effect.suspend(() => {
+          const open = comeIn.get(name)
+          if (open !== undefined) return Effect.succeed(open)
+          const said = wire()
+          return devices.connect(name, said.heard).pipe(
+            Scope.provide(running),
+            Effect.map((connected) => {
+              const speaking = { ...connected, said }
+              comeIn.set(name, speaking)
+              return speaking
+            }),
+          )
+        })
 
       const clients = new Map<Who, Speaking>()
       const clientOf = (who: Who) =>
@@ -332,6 +358,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             yield* step.relaunch === 'quit' ? runtime.stop : runtime.crash
             const clock = runtime.now()
             clients.clear()
+            comeIn.clear()
             yield* Scope.close(running, Exit.void)
             ;({ running, runtime } = yield* launched(clock))
             feed = yield* watching(feed.threads, feed.at())
@@ -339,6 +366,26 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('byHand' in step) {
             for (const one of resolved(step.byHand, kept) as ReadonlyArray<ByHand>) yield* Effect.sync(() => home.byHand(one))
+            return { answer: null }
+          }
+          if ('pair' in step) {
+            const code = resolved(step.code, kept) as string
+            const says = devices.read(code)
+            const sends = { ...(yield* devices.claim(step.pair, code)), ...step.changed }
+            const answered = yield* devices.knock({ path: '/v1/pairing/complete', sends })
+            const { status, says: body } = answered as {
+              readonly status?: number
+              readonly says?: { readonly device?: { readonly deviceId: string } }
+            }
+            if ((status === 200) !== (step.refused !== true))
+              return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: pairing gave ${JSON.stringify(answered)}`))
+            if (body?.device !== undefined) devices.keep(step.pair, code, body.device.deviceId)
+            return { answer: { code: says, answered } }
+          }
+          if ('knock' in step) return { answer: yield* devices.knock(resolved(step.knock, kept) as typeof step.knock) }
+          if ('cut' in step) {
+            yield* (yield* deviceOf(step.cut)).cut
+            comeIn.delete(step.cut)
             return { answer: null }
           }
           if ('commitAt' in step) return { answer: home.commitAt(resolved(step.commitAt, kept) as string) }
@@ -394,7 +441,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
               return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: ${step.call} gave ${JSON.stringify(given)}`))
             return given
           }
-          const asked = asking(yield* clientOf(step.as ?? 'person'), step, payload)
+          const asked = asking(yield* step.by === undefined ? clientOf(step.as ?? 'person') : deviceOf(step.by), step, payload)
           let given = yield* asked
           const { until } = step
           const from = Date.now()

@@ -14,4 +14,4 @@ pub mod server;
 
 pub use lanes::Behind;
 pub use rules::{Headers, Refusal, Workspace};
-pub use server::{Caller, Connection, Ended, serve, serve_frames};
+pub use server::{Authority, Caller, Connection, Ended, serve, serve_frames};

@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
-use crate::errors::not_yet_served;
+use crate::errors::{client_refused, not_yet_served};
 use crate::{
     Services, accounts, automations, changes, connections, devices, drafts, folders, goals, home,
     keeps, launches, live_lane, marks, models, places, plans, presets, previews, projects,
@@ -66,13 +66,26 @@ where
             payload,
             gives,
             work: Box::new(move || {
+                let identities = asked.services.identities.clone();
+                let identity = asked.caller.identity.clone();
+                // Again as its turn comes, as it may have waited while its client's leave was taken.
+                let checked = async move {
+                    let checked = identities.check(&identity).await;
+                    checked.map_err(|error| Failure::Fail(client_refused(error)))
+                };
                 if let Some(refused) = refused {
-                    return Box::pin(async move { Err(Failure::Fail(refused)) });
+                    return Box::pin(async move {
+                        checked.await?;
+                        Err(Failure::Fail(refused))
+                    });
                 }
                 let cause = cause(&asked.caller.identity, &asked.command_id);
                 let device = asked.caller.identity.device_id.clone();
                 let answering = pressed::over(device, cause.over(handle(asked)));
-                Box::pin(async move { encode(&answering.await?) })
+                Box::pin(async move {
+                    checked.await?;
+                    encode(&answering.await?)
+                })
             }),
         };
         Box::pin(async move { commands.execute(request).await })
@@ -178,6 +191,16 @@ served! {
     answer GetTaskFindings => search::get_task_findings;
     answer GetLineComments => search::get_line_comments;
     answer ListClientDevices => projects::list_client_devices;
+    command IssueDevicePairing gives("homeId", "expiresAt") => devices::issue_device_pairing;
+    answer CreatePairingCode => devices::create_pairing_code;
+    answer GetPairingStatus => devices::get_pairing_status;
+    answer GetPhoneAccess => devices::get_phone_access;
+    command SetPhoneAccess gives("origin", "switchable", "on") => devices::set_phone_access;
+    command RegisterClientDevice gives(
+        "deviceId", "name", "publicKey", "role", "revision", "createdAt", "revokedAt"
+    ) => devices::register_client_device;
+    command RevokeClientDevice => devices::revoke_client_device;
+    command RevokeConnectionDevice => devices::revoke_connection_device;
     command SetInstructions => settings::set_instructions;
     command SetCoAuthor => settings::set_co_author;
     command SetReviewSeal => settings::set_review_seal;

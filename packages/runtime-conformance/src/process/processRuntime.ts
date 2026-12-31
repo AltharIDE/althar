@@ -53,6 +53,8 @@ export interface Starting {
   readonly script?: string
   /** How many of its agents wait for words in a turn now. */
   readonly waiting?: () => number
+  /** Where phones reach it once they are let in (devices.ts). */
+  readonly phones?: { readonly host: string; readonly port: number }
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -71,7 +73,7 @@ interface Closed {
 }
 
 /** A port that tells `heard` each message that comes before it is handed on. */
-const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
+export const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
   ...port,
   listen: (handler) =>
     port.listen((message) => {
@@ -87,6 +89,7 @@ export const processRuntime = ({
   start,
   script,
   waiting = () => 0,
+  phones,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -108,6 +111,7 @@ export const processRuntime = ({
             ALTHAR_FAKE_AGENTS: '1',
             ALTHAR_FAKE_AGENT: FAKE_AGENT,
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
+            ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
             [TEST_CONTROL]: JSON.stringify(start),
           },
         }),

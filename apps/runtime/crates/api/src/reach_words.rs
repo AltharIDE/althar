@@ -1,0 +1,106 @@
+//! What a client says of who may reach the workspace being refused (`workspace`, packages/words/src/en/errors/
+//! workspace.ts): a device, a pairing, phones let in, the relay, an approval.
+
+use althar_kit::errors::{
+    ApprovalRefusedWhy, ApproverRefusedWhy, ConnectionRefusedWhy, DeviceRefusedWhy,
+    ErrorCode as Code, ForbiddenWhy, PairingRefusedWhy, PhonesRefusedWhy, RelayRefusedWhy,
+};
+use althar_words::words;
+
+/// The words of such a code; none for any other, or for one only this workspace has the words of.
+pub fn code_words(code: &Code) -> Option<String> {
+    let errors = words().errors;
+    let workspace = errors.workspace;
+    let said = match code {
+        Code::Forbidden { why } => {
+            let table = &errors.general.codes.forbidden;
+            match why {
+                ForbiddenWhy::Admin => table.admin,
+                ForbiddenWhy::Goals => table.goals,
+                ForbiddenWhy::Network => table.network,
+                ForbiddenWhy::Unknown => return None,
+            }
+        }
+        Code::DeviceRefused { why } => {
+            let table = &workspace.device_refused;
+            match why {
+                DeviceRefusedWhy::Unauthenticated => table.unauthenticated,
+                DeviceRefusedWhy::ConnectionUnauthenticated => table.connection_unauthenticated,
+                DeviceRefusedWhy::Revoked => table.revoked,
+                DeviceRefusedWhy::KeyTaken => table.key_taken,
+                DeviceRefusedWhy::TooMany => table.too_many,
+                DeviceRefusedWhy::NotFound => table.not_found,
+                DeviceRefusedWhy::NotAConnection => table.not_a_connection,
+                DeviceRefusedWhy::Unreadable => table.unreadable,
+                DeviceRefusedWhy::BadRequest => table.bad_request,
+                DeviceRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::ConnectionRefused { why } => {
+            let table = &workspace.connection_refused;
+            match why {
+                ConnectionRefusedWhy::Refused => table.refused,
+                ConnectionRefusedWhy::NoSocket => table.no_socket,
+                ConnectionRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::PairingRefused { why } => {
+            let table = &workspace.pairing_refused;
+            match why {
+                PairingRefusedWhy::Code => table.code,
+                PairingRefusedWhy::TooMany => table.too_many,
+                PairingRefusedWhy::Unreachable => table.unreachable,
+                PairingRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::PhonesRefused { why } => {
+            let table = &workspace.phones_refused;
+            match why {
+                PhonesRefusedWhy::Unsaved => table.unsaved,
+                PhonesRefusedWhy::Certificate => table.certificate,
+                PhonesRefusedWhy::ShutUnsaved => table.shut_unsaved,
+                PhonesRefusedWhy::PortTaken | PhonesRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::RelayRefused { why } => {
+            let table = &workspace.relay_refused;
+            match why {
+                RelayRefusedWhy::Unsaved => table.unsaved,
+                RelayRefusedWhy::Key => table.key,
+                RelayRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::ApprovalRefused { why } => {
+            let table = &workspace.approval_refused;
+            match why {
+                ApprovalRefusedWhy::Unverified => table.unverified,
+                ApprovalRefusedWhy::Unavailable => table.unavailable,
+                ApprovalRefusedWhy::KeyRefused => table.key_refused,
+                ApprovalRefusedWhy::Mismatch => table.mismatch,
+                ApprovalRefusedWhy::NotNeeded => table.not_needed,
+                ApprovalRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::ApprovalRequired => workspace.approval_required,
+        Code::ApprovalExpired => workspace.approval_expired,
+        Code::ApprovalStale { .. } => workspace.approval_stale,
+        Code::ApprovalNotEnrolled => workspace.approval_not_enrolled,
+        Code::ApproverRefused { why } => {
+            let table = &workspace.approver_refused;
+            match why {
+                ApproverRefusedWhy::Enrollment => table.enrollment,
+                ApproverRefusedWhy::OtherDevice => table.other_device,
+                ApproverRefusedWhy::Device => table.device,
+                ApproverRefusedWhy::Proof => table.proof,
+                ApproverRefusedWhy::KeyTaken => table.key_taken,
+                ApproverRefusedWhy::Attestation => table.attestation,
+                ApproverRefusedWhy::AttestationUnavailable => table.attestation_unavailable,
+                ApproverRefusedWhy::NotFound => table.not_found,
+                ApproverRefusedWhy::Revoked => table.revoked,
+                ApproverRefusedWhy::Unknown => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(said.to_owned())
+}

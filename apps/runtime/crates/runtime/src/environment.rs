@@ -4,10 +4,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use althar_rt_reach::phones::PhonesGiven;
 use serde_json::Value;
 
 use crate::agents::AgentsGiven;
 use crate::connections::ConnectionsGiven;
+use crate::reach::phones_given;
 
 /// The environment as the runtime read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub struct Environment {
     pub agents: AgentsGiven,
     /// What the person can connect to.
     pub connections: ConnectionsGiven,
+    /// Where phones reach this computer.
+    pub phones: PhonesGiven,
 }
 
 /// A variable the runtime can't start without.
@@ -50,6 +54,7 @@ impl Environment {
             language: set("ALTHAR_LANGUAGE").and_then(|language| language.into_string().ok()),
             agents: AgentsGiven::read(&variable),
             connections: ConnectionsGiven::read(&variable),
+            phones: phones_given(&variable),
         })
     }
 

@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 
-use althar_wire::generated::ClientIdentity;
+use althar_wire::generated::{ApiError, ClientIdentity};
 use althar_wire::rpc::{CallRules, rules};
 use althar_wire::server::{Answered, Failure, Routed, Router};
 use althar_wire::wire;
@@ -43,6 +43,15 @@ use crate::frames::{Frames, FramesOut, Incoming, MAX_FRAME, Outgoing};
 use crate::lanes::{Behind, in_background, queues};
 use crate::rules::{Headers, Refusal, Workspace, api_version_refusal, refused_by};
 
+/// Whether a connection's client may still ask anything: asked before each call it makes, so one whose leave to come in
+/// was taken is refused from then on.
+pub trait Authority: Send + Sync + std::fmt::Debug {
+    fn check<'a>(
+        &'a self,
+        identity: &'a ClientIdentity,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Box<ApiError>>> + Send + 'a>>;
+}
+
 /// A connection's client and what it may make: who the workspace took it for, the workspace's own person and device (to
 /// tell the person's own clients), whether its listener takes the calls only those may make (`AdminListener`), and the
 /// background lane all connections share.
@@ -54,6 +63,8 @@ pub struct Connection {
     pub workspace: Workspace,
     pub admin_listener: bool,
     pub behind: Behind,
+    /// What says, before each call, that its client may still make it; none where no client's leave is ever taken.
+    pub authority: Option<Arc<dyn Authority>>,
 }
 
 /// What a handler is told of the call it answers (the area traits' `Cx`).
@@ -66,6 +77,8 @@ pub struct Caller {
     /// The call's rules, its name among them.
     pub rules: &'static CallRules,
     pub headers: Headers,
+    /// Whether its listener takes the calls only the person's own clients may make.
+    pub admin_listener: bool,
     /// Whether it runs in the background lane, so its reads go to the store's background reader.
     pub background: bool,
     /// What its connection began and it alone may follow and end, by id: a socket's sign-ins. Kept as long as it lasts.
@@ -534,6 +547,7 @@ fn start<H: Router<Caller>>(
         identity: connection.identity.clone(),
         rules,
         headers,
+        admin_listener: connection.admin_listener,
         background,
         began: shared.began.clone(),
     });
@@ -607,8 +621,14 @@ impl Call {
         waiting: Option<watch::Receiver<bool>>,
     ) -> Option<Ending> {
         let rules = self.caller.rules;
-        // Its version first, as the TypeScript's middleware refuses it, then the rules the contract declares on it.
+        // Its version first, as the TypeScript's middleware refuses it, then whether its client may still ask anything, then
+        // the rules the contract declares on it.
         if let Some(refusal) = api_version_refusal(&self.caller.headers) {
+            return Some(fail(&refusal));
+        }
+        if let Some(authority) = &self.connection.authority
+            && let Err(refusal) = authority.check(&self.caller.identity).await
+        {
             return Some(fail(&refusal));
         }
         let refused = refused_by(
