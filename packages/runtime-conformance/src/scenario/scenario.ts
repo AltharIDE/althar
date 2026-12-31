@@ -7,7 +7,7 @@ import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
 import type { Seed } from '../process/seeds'
-import type { Changed, Put, Refusing } from './tables'
+import type { Changed, Put, Recorded, Refusing } from './tables'
 
 /*
  * A scenario is data: the profile a runtime starts on, what its agents do, and the steps a client and the harness take,
@@ -44,6 +44,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly during?: true
   /** Asked again until its answer says this, and still does once what brought it is over, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. Of a stream, it is listened to until it says this, and what it said up to there is compared, or, of one that says events, the event that does; one that isn't to say anything, to its end. */
   readonly until?: string
+  /** Asked, and not waited for: the steps after are taken while it is still to be answered, until one waits for it by this name (`answered`); nothing settles meanwhile. */
+  readonly unanswered?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
 }
@@ -54,6 +56,17 @@ export type Step =
   | (TestAsk & { readonly keep?: string; readonly during?: true })
   /** What the person does on the disk themselves, in order; then a settle. */
   | { readonly byHand: ReadonlyArray<ByHand> }
+  /** The answer of a call asked before and not waited for (`unanswered`); then a settle. */
+  | { readonly answered: string; readonly during?: true }
+  /**
+   * Its agents' sessions held as they start, from here on; then one waited for that has come to start, with nothing settled,
+   * as what starts it is still under way; then let go, those after too.
+   */
+  | { readonly starts: 'held' | 'reached' | 'let' }
+  /** Waited for until the store says so: how far a call that is still to be answered has got. */
+  | { readonly recorded: Recorded }
+  /** Waited for until there is such a path, as a hook of a repository's says that git has come to it. */
+  | { readonly there: string }
   /** The commit a repository's folder is on, for the steps after to name. */
   | { readonly commitAt: string; readonly keep: string }
   /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */
