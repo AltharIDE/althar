@@ -32,6 +32,7 @@ import {
   repository,
   runtime,
   turns,
+  settle,
   until,
   withWork,
 } from '../../support/support'
@@ -839,6 +840,85 @@ describe('a lead waiting for an external condition', () => {
           withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) }),
         ),
       ),
+    )
+  })
+
+  /** A lead that waits for a merge for five seconds, on a host that can't be reached while `away` says so. */
+  const cutOff = (gate: ReturnType<typeof holds>) => {
+    const { working, bare } = hosted()
+    const host = { away: false }
+    const github = makeFakeService({
+      pushUrl: () => bare,
+      waitsFor: (method) => {
+        if (host.away && method === 'change') github.failNext('change', 'unreachable')
+        return Effect.void
+      },
+    })
+    github.addRepository(['meridian', 'api'])
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'A change', author: 'ada' })
+    const waits = Effect.gen(function* () {
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: (yield* Instance).personId, webUrl: HOST })
+      const task = yield* planned(working)
+      yield* callTool(task.access, 'wait_for', {
+        reason: 'Merge the backlog',
+        timeout_seconds: 5,
+        conditions: [{ kind: 'pull_request', repository: 'meridian/api', number: 1, until: 'merged' }],
+      })
+      gate.open('[lead:slowly]')
+      yield* idle(task.threadId)
+      yield* TestClock.adjust(Duration.seconds(2))
+      yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.lastCheck != null)
+      host.away = true
+      return task
+    })
+    const layer = withQueries(':memory:', { holds: gate }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+    return { github, host, layer, waits }
+  }
+  const asked = (taskId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`,
+    )
+
+  it.effect('a wait past its deadline isn’t over while its host can’t be reached: it is met once it can', () => {
+    const gate = holds()
+    const { github, host, layer, waits } = cutOff(gate)
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* waits
+        github.mergeByHand(1)
+        yield* TestClock.adjust(Duration.minutes(30))
+        yield* until(held(task.taskId), (rows) => externalWaitOf(rows[0]?.output ?? null)?.unreadSince !== undefined)
+        assert.lengthOf(yield* asked(task.taskId), 0)
+        host.away = false
+        yield* TestClock.adjust(Duration.minutes(15))
+        yield* ready(task.projectId, task.taskId)
+        assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(Effect.provide(layer)),
+    )
+  })
+
+  it.effect('a wait past its deadline that can’t be read for an hour asks the person, saying so', () => {
+    const gate = holds()
+    const { layer, waits } = cutOff(gate)
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* waits
+        const from = yield* Clock.currentTimeMillis
+        while ((yield* asked(task.taskId)).length === 0) {
+          const now = yield* Clock.currentTimeMillis
+          assert.isBelow(now - from, 70 * 60_000)
+          const [step] = yield* held(task.taskId)
+          const next = Date.parse(externalWaitOf(step?.output ?? null)?.nextCheck ?? '')
+          if (next > now) yield* TestClock.adjust(Duration.millis(next - now))
+          else yield* settle()
+        }
+        assert.isAtLeast((yield* Clock.currentTimeMillis) - from, 60 * 60_000)
+        const payload = (yield* asked(task.taskId))[0]?.payload ?? ''
+        assert.include(payload, 'Wait over, but Althar couldn’t read whether it was met: Merge the backlog.')
+        assert.include(payload, 'Last check: The fake change failed (unreachable)')
+        assert.lengthOf(yield* turns(task.threadId), 1)
+      }).pipe(Effect.provide(layer)),
     )
   })
 

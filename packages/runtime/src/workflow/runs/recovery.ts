@@ -38,7 +38,7 @@ import {
   type UnknownAgent,
 } from '../../kit/errors/errors'
 import { answerCommand, answerKept, askedAgain, asPicked, couldNotStart, onAccountsThere, pickedBy } from './keptAnswers'
-import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
+import { type ExternalWait, type Observation, externalWaitOf, observeExternal, undecided, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
 import { wallWait } from '../../kit/time/wallWait'
@@ -1791,6 +1791,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
     /* What waited for a usage limit and couldn't go on at its reset, each waiting a while before it is tried again. */
     const tries = backoff()
 
+    /** At most how long between two looks at what can't be read. */
+    const UNREAD_AT_MOST = 15 * 60_000
+    /** How long a wait past its deadline is still looked at while it can't be read, before the person is asked. */
+    const READ_WITHIN = 60 * 60_000
+
     /** Polls only while the hold is still the one read. Host I/O is always outside the transaction. */
     const pollExternal = (
       step: { taskId: string; attemptId: string; nodeKey: string; iteration: number; output: string },
@@ -1871,14 +1876,24 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         if (outcome === 'waiting') {
           const errors = observations.flatMap((one) => (one.error === undefined ? [] : [one.error]))
           const error = errors.length === 0 ? null : errors.join('; ').slice(0, 1000)
+          const late = now >= Date.parse(wait.deadline)
+          const unread = late && undecided(wait.mode, observations)
           // Expired only as what it waits for was just seen not to be so: the computer may have slept, or Althar been closed,
           // as it came to be, and a time within the wait was reached.
-          if (now >= Date.parse(wait.deadline))
+          if (late && !unread)
             return yield* needsPerson(
               `Wait expired: ${wait.reason}. Check what is blocking it, then tell the lead whether to keep waiting or change the task.${error === null ? '' : ` Last check: ${error}`}`,
             )
+          // One that can't be read past its deadline is looked at for an hour more: a computer that just woke has no network yet.
+          // The hour starts over where Althar slept through its next look.
+          const slept = now - Date.parse(wait.nextCheck) > UNREAD_AT_MOST
+          const unreadSince = wait.unreadSince === undefined || slept ? now : Date.parse(wait.unreadSince)
+          if (unread && now >= unreadSince + READ_WITHIN)
+            return yield* needsPerson(
+              `Wait over, but Althar couldn’t read whether it was met: ${wait.reason}. Check it, then tell the lead whether to go on, keep waiting or change the task.${error === null ? '' : ` Last check: ${error}`}`,
+            )
           const failures = errors.length === 0 ? 0 : wait.failures + 1
-          const delay = errors.length === 0 ? externalEvery : Math.min(15 * 60_000, externalEvery * 2 ** Math.min(failures, 8))
+          const delay = errors.length === 0 ? externalEvery : Math.min(UNREAD_AT_MOST, externalEvery * 2 ** Math.min(failures, 8))
           const remote = wait.conditions.some((one) => one.target.kind !== 'time')
           const times = wait.conditions.flatMap((one) =>
             one.target.kind === 'time' && Date.parse(one.target.at) > now ? [Date.parse(one.target.at)] : [],
@@ -1889,7 +1904,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           )
           const remoteReady = wait.conditions.every((one, index) => one.target.kind === 'time' || observations[index]?.met === true)
           const due = Math.min(
-            Date.parse(wait.deadline),
+            unread ? unreadSince + READ_WITHIN : Date.parse(wait.deadline),
             ...(remote ? [Math.max(now + delay, retryAt)] : []),
             ...(wait.mode === 'any' || remoteReady ? times : []),
           )
@@ -1900,6 +1915,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               seen: observations[index]?.seen ?? one.seen,
               met: observations[index]?.met ?? false,
             })),
+            ...(unread ? { unreadSince: waitTime(unreadSince) } : {}),
             lastCheck: waitTime(now),
             nextCheck: waitTime(due),
             failures,
