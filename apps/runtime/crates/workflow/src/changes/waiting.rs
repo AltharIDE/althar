@@ -16,6 +16,7 @@ use althar_rt_store::{ActError, ReadError};
 
 use super::heard::{Heard, hear, line, show};
 use super::merged::{FOLDER, Folder, folder};
+use super::push_left::Goes;
 use super::records::{Link, Snapshot, links_of};
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -133,7 +134,7 @@ impl Listening {
             self.ledger.write(None, letting_go).await?;
             over = true;
         }
-        if over && let Err(error) = Box::pin(self.push_left(&link.task_id, false)).await {
+        if over && let Err(error) = Box::pin(self.push_left(&link.task_id, Goes::Itself)).await {
             tracing::warn!(%error, "Could not push what came in with a merged change");
         }
         Ok(())

@@ -120,39 +120,26 @@ fn change_of(given: &SetProjectRulesPayload) -> RulesChange {
     }
 }
 
-/// Refuses a switch newly on that has something to act on now: a conflict to look for in an open task's folder, or
-/// screenshots to send to an open task's pull request. None of that is done here yet, and rules that said it was would lie.
+/// Refuses a switch newly on that has something to act on now: screenshots to send to an open task's pull request. That isn't
+/// done here yet, and rules that said it was would lie.
 fn acts_on_nothing(
     writing: &Writing<'_>,
     project_id: &str,
     was: &ProjectRules,
     now: &ProjectRules,
 ) -> Result<(), ActError> {
-    let is_any = |sql: &str| {
-        writing.read(|connection| {
-            let found = first(connection, sql, [project_id], |_| Ok(()))?;
-            Ok::<_, ActError>(found.is_some())
-        })
-    };
-    let resolves = !was.resolves_conflicts() && now.resolves_conflicts();
-    if resolves
-        && is_any(
-            "SELECT 1 FROM tasks k JOIN folders f ON f.task_id = k.id AND f.access = 'write'
-          WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1",
-        )?
-    {
-        return Err(ActError::owed("looking for conflicts to resolve"));
+    if was.posts_screenshots() || !now.posts_screenshots() {
+        return Ok(());
     }
-    let posts = !was.posts_screenshots() && now.posts_screenshots();
-    if posts
-        && is_any(
-            "SELECT 1 FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.kind = 'change' AND l.state = 'open'
-          WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1",
-        )?
-    {
-        return Err(ActError::owed("sending to a pull request"));
+    let open = "SELECT 1 FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.kind = 'change' AND l.state = 'open'
+          WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1";
+    let any = writing.read(|connection| {
+        Ok::<_, ActError>(first(connection, open, [project_id], |_| Ok(()))?.is_some())
+    })?;
+    match any {
+        true => Err(ActError::owed("sending to a pull request")),
+        false => Ok(()),
     }
-    Ok(())
 }
 
 /// What a change to the rules sets going once it is kept.
@@ -160,12 +147,17 @@ fn acts_on_nothing(
 pub struct SetGoing {
     /// What their leads left while every push was the person's goes up now.
     pushes: bool,
+    /// What conflicts now is looked for.
+    conflicts: bool,
 }
 
 impl SetGoing {
     /// Every request still waiting is decided again by the rules as they are now, and a switch newly on acts on what waits.
     pub async fn goes(self, permissions: &Asking, changes: &Changes, project_id: &str) {
         permissions.reconsider(project_id, None).await;
+        if self.conflicts {
+            changes.look_for_conflicts(project_id.to_owned());
+        }
         if self.pushes {
             changes.push_now(project_id);
         }
@@ -205,6 +197,7 @@ pub fn change_rules(
         .ok_or_else(|| ActError::not_found("project", project_id))?;
     let set_going = SetGoing {
         pushes: !was.pushes_commits() && now.pushes_commits(),
+        conflicts: !was.resolves_conflicts() && now.resolves_conflicts(),
     };
     Ok(RulesChanged { kept, set_going })
 }

@@ -131,7 +131,7 @@ describe('a thread', () => {
       const seen: Array<{ cleared: boolean; clearable: boolean; carried: boolean }> = []
       for (const { from, open } of views) {
         for (const database of [store.database, join(runtimes.profile, 'althar.sqlite')]) {
-          const kept = new DatabaseSync(database)
+          const kept = new DatabaseSync(database, { timeout: 5_000 })
           kept.prepare('UPDATE threads SET view_from = ?, earlier_shown = ? WHERE id = ?').run(from, open, store.coordinator)
           kept.close()
         }

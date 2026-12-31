@@ -333,6 +333,7 @@ impl Listening {
             actor_id: Some(by_actor.to_owned()),
             thread_id,
             about: ("heard", row.id.clone()),
+            attempt: None,
             body,
             note: true,
         };

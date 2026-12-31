@@ -43,6 +43,8 @@ export interface ProcessRuntime {
   readonly app: (asked: AppAsk) => Effect.Effect<unknown, Error>
   /** What it told the app of itself since this was last asked: usage data, and what came to be over. */
   readonly told: Effect.Effect<ReadonlyArray<unknown>>
+  /** What its agents asked of the app since this was last asked, and what they called off or were over with, in order. */
+  readonly asked: Effect.Effect<ReadonlyArray<unknown>>
   /** Where its clock stands. */
   readonly now: () => string
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
@@ -59,6 +61,8 @@ export interface Starting {
   readonly script?: string
   /** How many of its agents wait for words in a turn now. */
   readonly waiting?: () => number
+  /** What the app does of what an agent asks of it next: none is never answered. */
+  readonly does?: (asked: AgentAsk['type']) => AppDoes | undefined
   /** Where phones reach it once they are let in (devices.ts). */
   readonly phones?: { readonly host: string; readonly port: number }
   /** The root its phones' attestations end in, its DER (approvals.ts). */
@@ -83,6 +87,23 @@ interface AppAnswer {
   readonly value?: unknown
   readonly error?: string
 }
+
+/** What an agent asks of the app, which has the pages and this computer's apps. */
+type AgentAsk =
+  | { readonly type: 'screenshot'; readonly requestId: string; readonly shot: unknown }
+  | { readonly type: 'page'; readonly requestId: string; readonly owner: unknown; readonly call: unknown }
+  | { readonly type: 'computer'; readonly id: string; readonly owner: unknown; readonly call: unknown }
+
+/** What nobody waits for any more, and a turn that is over with the computer. */
+type AgentOver =
+  | { readonly type: 'page-cancel'; readonly requestId: string }
+  | { readonly type: 'computer-cancel'; readonly id: string }
+  | { readonly type: 'computer-turn-ended'; readonly owner: unknown }
+
+/** What the app does of what an agent asks of it: what comes of it, or why nothing does. */
+export type AppDoes = { readonly asked: AgentAsk['type'] } & ({ readonly value: unknown } | { readonly error: string })
+
+const ANSWERED = { screenshot: 'screenshot-taken', page: 'page-done', computer: 'computer-done' } as const
 
 /** What it tells the app unasked. */
 type Told =
@@ -118,6 +139,7 @@ export const processRuntime = ({
   start,
   script,
   waiting = () => 0,
+  does = () => undefined,
   phones,
   attestationRoot,
   cloud = 'http://127.0.0.1:9',
@@ -170,6 +192,20 @@ export const processRuntime = ({
     const asks = new Map<string, Deferred.Deferred<string | null, Error>>()
     const appAsks = new Map<string, Deferred.Deferred<unknown, Error>>()
     let told: ReadonlyArray<Told> = []
+    let askedOfApp: ReadonlyArray<unknown> = []
+    /** Each ask by its place among them, as its id is any. */
+    const placed = new Map<string, number>()
+    const hearsAgent = (said: AgentAsk | AgentOver) => {
+      const id = 'requestId' in said ? said.requestId : 'id' in said ? said.id : undefined
+      if (id !== undefined && !placed.has(id)) placed.set(id, placed.size)
+      const { requestId: _request, id: _id, ...what } = { requestId: undefined, id: undefined, ...said }
+      askedOfApp = [...askedOfApp, id === undefined ? what : { ...what, ask: placed.get(id) }]
+      if (said.type !== 'screenshot' && said.type !== 'page' && said.type !== 'computer') return
+      const done = does(said.type)
+      if (done === undefined) return
+      const { asked: _asked, ...answer } = done
+      channels.control.post({ type: ANSWERED[said.type], requestId: id, ...answer })
+    }
     channels.control.listen((message) => {
       const said = message as
         | { readonly type: 'runtime-ready' | 'store-failed' | 'profile-in-use' }
@@ -177,6 +213,8 @@ export const processRuntime = ({
         | TestAnswer
         | AppAnswer
         | Told
+        | AgentAsk
+        | AgentOver
       if (said.type === 'runtime-ready') Deferred.doneUnsafe(ready, Exit.void)
       else if (said.type === 'store-failed' || said.type === 'profile-in-use')
         Deferred.doneUnsafe(ready, Exit.fail(new Error(`${program.name} can't serve the profile: ${JSON.stringify(said)}`)))
@@ -186,6 +224,15 @@ export const processRuntime = ({
         asks.delete(said.requestId)
         if (asked !== undefined) Deferred.doneUnsafe(asked, 'error' in said ? Exit.fail(new Error(said.error)) : Exit.succeed(said.value))
       } else if (said.type === 'usage' || said.type === 'settled') told = [...told, said]
+      else if (
+        said.type === 'screenshot' ||
+        said.type === 'page' ||
+        said.type === 'page-cancel' ||
+        said.type === 'computer' ||
+        said.type === 'computer-cancel' ||
+        said.type === 'computer-turn-ended'
+      )
+        hearsAgent(said)
       else if ('requestId' in said) {
         const asked = appAsks.get(said.requestId)
         appAsks.delete(said.requestId)
@@ -252,6 +299,11 @@ export const processRuntime = ({
       told: Effect.sync(() => {
         const all = told
         told = []
+        return all
+      }),
+      asked: Effect.sync(() => {
+        const all = askedOfApp
+        askedOfApp = []
         return all
       }),
       settled,

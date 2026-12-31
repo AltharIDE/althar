@@ -10,16 +10,17 @@ use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use althar_rt_place::connections::connectivity::Connectivity;
+use althar_rt_place::projects::grants::GrantKind;
 use althar_rt_store::failures::Failure;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::agents::AppSealer;
+use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
 use crate::runtime::{App, Runtime, StartError};
-use crate::screenshots::Screenshots;
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
 use crate::testing::control::{self, TestControl};
@@ -69,27 +70,31 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
     let sealing = Arc::<Sealing>::default();
-    let screenshots = Arc::new(Screenshots::new(control.clone()));
+    let asking = Asking::new(control.clone(), ground.clock.clone());
     let app = App {
         sealer: Arc::new(AppSealer {
             sealing: sealing.clone(),
             control: control.clone(),
         }),
-        draws: screenshots.clone(),
+        draws: Arc::new(asking.clone()),
+        agents: Arc::new(asking.clone()),
     };
     let mut host = Host {
+        asking: asking.clone(),
         control: control.clone(),
         opener,
         sealing,
-        screenshots,
         told: Told::default(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
+        chosen: Vec::new(),
         background: background.clone(),
         clients: scope.child(),
         #[cfg(feature = "testing")]
         testing: (ground.stand.take())
             .map(|stand| TestControl::new(stand, control.clone(), background.clone())),
+        #[cfg(feature = "testing")]
+        refuses: environment.specs.refuses.clone(),
     };
 
     let ending = {
@@ -133,7 +138,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         }
         scope.close().await;
     };
-    heard_to(stopping, &mut said, &host.sealing).await;
+    heard_to(stopping, &mut said, (&host.sealing, &host.asking)).await;
     if let Some(runtime) = host.runtime.take() {
         #[cfg(feature = "testing")]
         if let Some(testing) = &host.testing {
@@ -149,7 +154,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
 async fn heard_to(
     closing: impl Future<Output = ()>,
     said: &mut mpsc::UnboundedReceiver<Value>,
-    sealing: &Sealing,
+    (sealing, asking): (&Sealing, &Asking),
 ) {
     tokio::pin!(closing);
     let mut there = true;
@@ -159,6 +164,7 @@ async fn heard_to(
             () = &mut closing => return,
             message = said.recv(), if there => match message {
                 Some(message) if message["type"] == "sealed" => sealing.answer(&message),
+                Some(message) if is_answer(&message) => asking.answer(&message),
                 Some(_) => {}
                 None => {
                     there = false;
@@ -167,6 +173,12 @@ async fn heard_to(
             },
         }
     }
+}
+
+/// Whether the app answers what an agent asked of it.
+fn is_answer(message: &Value) -> bool {
+    let kind = message["type"].as_str();
+    kind.is_some_and(|kind| ANSWERS.contains(&kind))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -180,18 +192,23 @@ struct Host {
     opener: Opener,
     /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
-    /// Pictures it is asked to take.
-    screenshots: Arc<Screenshots>,
+    /// What agents ask of it.
+    asking: Asking,
     told: Told,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
+    /// Folders the person chose before the store was open, each by its request: allowed once it is.
+    chosen: Vec<(String, String)>,
     background: Background,
     /// Where its clients are served, closed before anything else is.
     clients: Scope,
     /// The conformance harness's hold on it, where one started it.
     #[cfg(feature = "testing")]
     testing: Option<TestControl>,
+    /// The file that names the calls an end-to-end spec has refused.
+    #[cfg(feature = "testing")]
+    refuses: Option<std::path::PathBuf>,
 }
 
 impl Host {
@@ -212,6 +229,9 @@ impl Host {
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
+        for (request, path) in std::mem::take(&mut self.chosen) {
+            self.allow_folder(request, path);
+        }
         runtime.tells_settled(self.control.clone(), background, scope);
         runtime.tells_usage(self.control.clone(), background, scope);
         runtime.tells_workers(self.control.clone(), background, scope);
@@ -246,6 +266,9 @@ impl Host {
             #[cfg(feature = "testing")]
             opened_as,
         } = client;
+        #[cfg(feature = "testing")]
+        let (incoming, outgoing) =
+            crate::testing::refusals::refusing((incoming, outgoing), self.refuses.clone());
         // Until its connection closes, as when a window reloads. Its way out goes with it, which closes the app's end.
         background.run("Host.window", &self.clients, move |_| async move {
             let identity = runtime.person(role);
@@ -303,7 +326,12 @@ impl Host {
                 }
             }
             Some("sealed") => self.sealing.answer(message),
-            Some("screenshot-taken") => self.screenshots.answer(message),
+            _ if is_answer(message) => self.asking.answer(message),
+            Some("allow-folder") => {
+                if let (Some(request), Some(path)) = (request, message["path"].as_str()) {
+                    self.allow_folder(request.to_owned(), path.to_owned());
+                }
+            }
             Some(kind) if ASKS.contains(&kind) => {
                 if let Some(request) = request {
                     self.answer(kind, request, message);
@@ -312,6 +340,27 @@ impl Host {
             _ => {}
         }
         Heard::GoesOn
+    }
+
+    /// A folder the person chose in the app's picker, or dropped on it: its grant goes back, for the window to open it by.
+    fn allow_folder(&mut self, request: String, path: String) {
+        let Some(runtime) = self.runtime.clone() else {
+            return self.chosen.push((request, path));
+        };
+        let control = self.control.clone();
+        self.background
+            .fork("Host.allowFolder", &self.clients, async move {
+                let grants = &runtime.services().folders.grants;
+                let grant = grants.allow(&path, GrantKind::Chosen).await;
+                if let Err(error) = &grant {
+                    tracing::warn!(%error, "A folder the person chose couldn't be allowed");
+                }
+                control.post(&json!({
+                    "type": "folder-allowed",
+                    "requestId": request,
+                    "grant": grant.ok(),
+                }));
+            });
     }
 
     /// What the app asks for a report, or before it quits. Where it can't be told, the app goes on without, and says what it can
@@ -424,6 +473,8 @@ mod tests {
             accounts: Default::default(),
             cloud_origin: None,
             development: Default::default(),
+            #[cfg(feature = "testing")]
+            specs: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }
@@ -502,6 +553,13 @@ mod tests {
         (scope, sealing, told)
     }
 
+    /// An app nobody asks anything of.
+    fn unasked() -> Asking {
+        let (reader, writer) = tokio::io::split(tokio::io::duplex(64).0);
+        let clock = althar_kit::clock::SystemClock::shared();
+        Asking::new(pipe(reader, writer).0.control, clock)
+    }
+
     #[tokio::test]
     async fn hears_what_the_app_sealed_while_it_closes() {
         let (scope, sealing, told) = finishing().await;
@@ -513,7 +571,9 @@ mod tests {
             say.send(json!({ "type": "sealed", "requestId": "seal-0", "value": "sealed!" }))
                 .unwrap();
         };
-        tokio::join!(heard_to(scope.close(), &mut said, &sealing), answers);
+        let asking = unasked();
+        let closing = heard_to(scope.close(), &mut said, (&sealing, &asking));
+        tokio::join!(closing, answers);
         assert_eq!(told.await, Ok(true));
     }
 
@@ -522,7 +582,8 @@ mod tests {
         let (scope, sealing, told) = finishing().await;
         let (say, mut said) = mpsc::unbounded_channel::<Value>();
         drop(say);
-        let closing = heard_to(scope.close(), &mut said, &sealing);
+        let asking = unasked();
+        let closing = heard_to(scope.close(), &mut said, (&sealing, &asking));
         assert!(
             tokio::time::timeout(Duration::from_secs(5), closing)
                 .await

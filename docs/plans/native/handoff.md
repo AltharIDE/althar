@@ -156,6 +156,13 @@ The end-to-end specs are the desktop's own, `apps/desktop/e2e`, and run on eithe
 ALTHAR_E2E_APP=native ALTHAR_NATIVE_APP=<target>/release/althar-native bunx playwright test e2e/that.spec.ts --workers=1 --trace off
 ```
 
+The same on the runtime in Rust, built and started in the TypeScript's place, with nothing named for those held to pass there
+(`apps/runtime/specs.json`), or by name:
+
+```bash
+bun run specs:rust home goals
+```
+
 On GitHub, by hand. The first takes about 80 minutes, the packages 95, memory 55, web content 25:
 
 ```bash
@@ -166,7 +173,7 @@ gh workflow run native.yml --ref <branch>
 gh workflow run native.yml --ref <branch> -f specs="browser thisComputer" -f systems='["macos-15"]'
 ```
 
-`specs` takes the names of specs and nothing else: an option such as `--repeat-each` stops the run. `built=<run id>` reuses that run's build of the
+`-f rust=true` runs the specs named, or all of them, on the runtime in Rust. `specs` takes the names of specs and nothing else: an option such as `--repeat-each` stops the run. `built=<run id>` reuses that run's build of the
 app where only specs changed since.
 
 **Learnt the hard way:**

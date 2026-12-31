@@ -17,7 +17,7 @@ import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type WorkerAct, workerKeyOf, workersHere } from '../process/workers'
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
-import { type AppAsk, processRuntime } from '../process/processRuntime'
+import { type AppAsk, type AppDoes, processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
 import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
@@ -83,7 +83,7 @@ const nameOf = (step: Step) =>
             : 'host' in step
               ? 'on the host'
               : 'app' in step
-                ? `the app ${step.app === 'told' ? 'was told' : `asks ${step.app.type}`}`
+                ? `the app ${step.app === 'told' || step.app === 'asked' ? `was ${step.app}` : `asks ${step.app.type}`}`
                 : 'beside' in step
                   ? 'beside'
                   : 'online' in step
@@ -133,7 +133,7 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
 
 /**
  * The turns, each call's input with its references (`Ref`) what Althar last answered a call of that tool: a turn's messages, as
- * read_turn names them (`$read_turn.messages.0`); or what a step before kept; or a finding the turn's prompt names, by its
+ * read_turn names them (`$read_turn.messages.0`), or what one lists (`$read_errands.0.id`); or what a step before kept; or a finding the turn's prompt names, by its
  * place there (`$found.0`).
  */
 const asAnswered = (
@@ -147,7 +147,7 @@ const asAnswered = (
     if (!('call' in act) || typeof act.input === 'function' || !names(act.input)) return act
     const { input } = act
     const told = () =>
-      Object.fromEntries(answered().flatMap(({ call, answer }) => (answer.startsWith('{') ? [[call, JSON.parse(answer)]] : [])))
+      Object.fromEntries(answered().flatMap(({ call, answer }) => (/^(?:\{|\[[{\]])/.test(answer) ? [[call, JSON.parse(answer)]] : [])))
     const found = (given: string) => [...given.matchAll(/^- (find_\w+) \[/gm)].map(([, id]) => id)
     return {
       ...act,
@@ -230,6 +230,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const turns: Script = script(asAnswered(scenario.turns, () => turns.answered, kept))
       const { path, received, waiting, ...agents } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
+      const does = [...(scenario.does ?? [])]
+      /** What the app does of the next thing of this kind asked of it. */
+      const doesNext = (asked: AppDoes['asked']) => {
+        const at = does.findIndex((one) => one.asked === asked)
+        return at === -1 ? undefined : (resolved(does.splice(at, 1)[0], kept) as AppDoes)
+      }
       const port = yield* freePort
       const approvals = approvalsOf(() => Date.parse(runtime.now()))
       const cloud = scenario.steps.some((step) => 'cloud' in step)
@@ -248,6 +254,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             start: { clock, ids },
             script: path,
             waiting,
+            does: doesNext,
             phones: { host: PHONE_HOST, port },
             attestationRoot: approvals.root,
             ...(cloud === undefined ? {} : { cloud: cloud.origin }),
@@ -454,7 +461,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('app' in step) {
             const { app } = step
-            return { answer: yield* app === 'told' ? runtime.told : runtime.app(resolved(app, kept) as AppAsk) }
+            return { answer: yield* app === 'told' || app === 'asked' ? runtime[app] : runtime.app(resolved(app, kept) as AppAsk) }
           }
           if ('online' in step) {
             yield* runtime.online(step.online)

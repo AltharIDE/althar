@@ -18,7 +18,7 @@ use super::ahead::Standing;
 use super::heard::{line, show};
 use super::holding::kept_open;
 use super::lead::led;
-use super::push_left::{held_at, is_publishing};
+use super::push_left::{Goes, held_at, is_publishing};
 use super::pushed::sent_to;
 use super::reaching::{Reached, on_worker};
 use super::records::{Link, links_of};
@@ -225,7 +225,7 @@ impl Listening {
         if lacked.is_empty() {
             return Ok(LeftOut::Nothing);
         }
-        self.push_left(task_id, false).await?;
+        self.push_left(task_id, Goes::Asked).await?;
         let mut left = LeftOut::Unsent;
         for (url, before) in lacked {
             let on = self.current(task_id, Some(url)).await?;

@@ -15,14 +15,14 @@ import { workOn } from './worked'
 
 /** Changes the store the Rust opens, before it does. */
 const changing = (sql: string) => (database: string) => {
-  const store = new DatabaseSync(database)
+  const store = new DatabaseSync(database, { timeout: 5_000 })
   store.exec(sql)
   store.close()
 }
 
 /** Leaves a closed store's tasks each standing otherwise: one asking the person, one failed, one with red checks, one waiting for another. */
 const standing = ({ database, projects, tasks }: Busy) => {
-  const store = new DatabaseSync(database)
+  const store = new DatabaseSync(database, { timeout: 5_000 })
   const [asks, failed, red, waits] = tasks.map(({ taskId }) => taskId)
   if (asks === undefined || failed === undefined || red === undefined || waits === undefined) return assert.fail('four tasks')
   const at = '2026-10-02T08:00:00.000Z'
