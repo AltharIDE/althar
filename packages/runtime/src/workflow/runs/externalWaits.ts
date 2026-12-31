@@ -39,12 +39,12 @@ export const ExternalWait = Schema.Struct({
   wordsRead: Schema.optional(Schema.Int),
   since: Timestamp,
   deadline: Timestamp,
-  /** The first look past its deadline that couldn't tell whether it was met: it is looked at for an hour from there (`undecided`). */
-  unreadSince: Schema.optional(Timestamp),
   nextCheck: Timestamp,
   lastCheck: Schema.NullOr(Timestamp),
   failures: Schema.Int,
   error: Schema.NullOr(Schema.String),
+  /** The first look past its deadline that couldn't tell whether it was met: it is looked at for an hour from there (`undecided`). */
+  unreadSince: Schema.optional(Timestamp),
 })
 export type ExternalWait = typeof ExternalWait.Type
 type Target = typeof Target.Type

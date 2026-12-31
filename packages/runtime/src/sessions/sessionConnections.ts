@@ -458,14 +458,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   const endOf = (
     running: Running,
     state: string,
-    why: { readonly reason: SessionStop; readonly stopper?: TurnStopper | undefined } | undefined,
+    why: { readonly reason: SessionStop; readonly stoppedBy?: TurnStopper | undefined } | undefined,
   ): SessionEnd => ({
     _tag: 'SessionEnded',
     threadId: running.thread.threadId,
     sessionId: running.sessionId,
     state,
     ...(why === undefined ? {} : { reason: why.reason }),
-    ...(why?.stopper === undefined ? {} : { stoppedBy: why.stopper }),
+    ...(why?.stoppedBy === undefined ? {} : { stoppedBy: why.stoppedBy }),
   })
 
   /**
@@ -1707,7 +1707,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         ...(model === null ? {} : { model }),
       })
       if (calledOff()) {
-        yield* stopRunning(running, { state: 'completed', reason: 'stopped', stopper: stopperOf(thread.threadId) })
+        yield* stopRunning(running, { state: 'completed', reason: 'stopped', stoppedBy: stopperOf(thread.threadId) })
         return yield* stoppedFirst
       }
       call?.done()

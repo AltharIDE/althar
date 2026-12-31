@@ -2438,7 +2438,7 @@ export class Sessions extends Context.Service<
                   if (previous === undefined || threads.get(input.threadId) !== previous || previous.stopping) return Effect.void
                   // Stopped as it switched, its stop having answered: the lead it would have handed back to stops instead.
                   if (call.stopped())
-                    return stopRunning(previous, { state: 'completed', reason: 'stopped', stopper: stopperOf(input.threadId) })
+                    return stopRunning(previous, { state: 'completed', reason: 'stopped', stoppedBy: stopperOf(input.threadId) })
                   previous.handover = previousHandover ?? 'none'
                   // The lead carries on as it was, with what was picked of its own agent meanwhile.
                   return Effect.andThen(handedBack(previous, holder), Effect.asVoid(Queue.offer(previous.wake, undefined)))
@@ -2553,7 +2553,10 @@ export class Sessions extends Context.Service<
                 if (threads.get(previous.thread.threadId) !== previous) return Effect.void
                 // Stopped as it was handed over, its stop having answered: it stops, as the stop asked.
                 if (stopped())
-                  return exclusive(threadId, stopRunning(previous, { state: 'completed', reason: 'stopped', stopper: stopperOf(threadId) }))
+                  return exclusive(
+                    threadId,
+                    stopRunning(previous, { state: 'completed', reason: 'stopped', stoppedBy: stopperOf(threadId) }),
+                  )
                 // Lost, it can't carry on: it stops, and the person is told.
                 if (reason !== 'moved') return exclusive(previous.thread.threadId, cannotCarryOn(previous, reason.lost))
                 // Startup failed and already said why. Keep the messages queued for a later attempt in the new folder, and what
@@ -3507,7 +3510,7 @@ export class Sessions extends Context.Service<
                 input.threadId,
                 Effect.gen(function* () {
                   const running = threads.get(input.threadId)
-                  if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped', stopper: 'person' })
+                  if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped', stoppedBy: 'person' })
                   yield* forgetItems({ envelope: input.envelope, threadId: input.threadId, asked, ended: running?.sessionId ?? null })
                 }),
               )
@@ -3534,7 +3537,7 @@ export class Sessions extends Context.Service<
                   const gate = yield* Deferred.make<void>()
                   undoing.set(item.threadId, gate)
                   return yield* Effect.gen(function* () {
-                    if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped', stopper: 'person' })
+                    if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped', stoppedBy: 'person' })
                     yield* pauseGoal(item.threadId, 'The conversation was undone. Check the work before resuming.')
                     yield* recoverTurnUndo(item.threadId)
                     const undone = yield* undoConversation(input)
@@ -3797,7 +3800,7 @@ export class Sessions extends Context.Service<
                   ? waiting === undefined
                     ? Effect.fail(new NoSession({ threadId }))
                     : Effect.void
-                  : stopRunning(running, { state: 'completed', reason: 'stopped', stopper: by })
+                  : stopRunning(running, { state: 'completed', reason: 'stopped', stoppedBy: by })
               }),
             )
           }),
