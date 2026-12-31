@@ -18,13 +18,13 @@ import { listeners } from '../../kit/background/listeners'
  */
 
 /**
- * Who stops a turn, as it says when it does (`Sessions.interrupt`): the person; a task's stop, by the coordinator or a
+ * Who stops a turn or a session, as it says when it does (`Sessions.interrupt`, `Sessions.stop`): the person; a task's stop, by the coordinator or a
  * lead (`stop_task`); Althar for a stall, to tell the agent something now; Althar for a command repeated over and over;
  * Althar while the agent can't reach its service.
  */
 export type TurnStopper = 'person' | 'task_stop' | 'stall' | 'loop' | 'connection'
 
-/** Why a session was stopped: the person stopped it; the runtime closes; it can't carry on, or its task settled; it was let go at rest. */
+/** Why a session was stopped: something stopped it, who said beside it; the runtime closes; it can't carry on, or its task settled; it was let go at rest. */
 export type SessionStop = 'stopped' | 'shutdown' | 'settled' | 'idle'
 
 export type LiveEvent =
@@ -74,8 +74,10 @@ export type LiveEvent =
       readonly threadId: string
       readonly sessionId: string
       readonly state: string
-      /** Why it was stopped, where it was: by the person, or by Althar, at rest or with its task settled. None in what an older release owed. */
+      /** Why it was stopped, where it was: `stopped`, let go at rest or with its task settled. None in what an older release owed. */
       readonly reason?: SessionStop
+      /** Who stopped it, where it was `stopped`, as whoever stopped it named itself; none where Althar did for work of its own. */
+      readonly stoppedBy?: TurnStopper
     }
   /** The computer came online, or went offline, as the app says (`connections/connectivity.ts`). */
   | { readonly _tag: 'Connection'; readonly online: boolean }

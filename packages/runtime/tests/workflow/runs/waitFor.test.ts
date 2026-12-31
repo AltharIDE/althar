@@ -297,7 +297,7 @@ describe('a lead waiting for an external condition', () => {
         })
         gate.open('[lead:slowly]')
         yield* idle(task.threadId)
-        yield* (yield* Sessions).stop(task.threadId)
+        yield* (yield* Sessions).stop(task.threadId, 'person')
         yield* until(held(task.taskId), (rows) => rows.length === 0)
         yield* TestClock.adjust(Duration.seconds(31))
         assert.lengthOf(yield* turns(task.threadId), 1)
@@ -327,6 +327,36 @@ describe('a lead waiting for an external condition', () => {
         yield* TestClock.adjust(Duration.seconds(61))
         yield* ready(task.projectId, task.taskId)
         assert.lengthOf(yield* turns(task.threadId), 2)
+      }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
+    )
+  })
+
+  it.effect('a lead whose session Althar stops, gone quiet twice, still waits; once the person stops it, its wait is over', () => {
+    const gate = holds()
+    return onTestClock(
+      Effect.gen(function* () {
+        const task = yield* planned(repository())
+        const now = yield* Clock.currentTimeMillis
+        yield* callTool(task.access, 'wait_for', {
+          reason: 'Wait briefly',
+          conditions: [{ kind: 'time', at: new Date(now + 60_000).toISOString() }],
+        })
+        gate.open('[lead:slowly]')
+        yield* idle(task.threadId)
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const ends = (count: number) =>
+          until(
+            sql<{ state: string }>`SELECT state FROM work_items WHERE kind = 'session_ended'`,
+            (rows) => rows.length === count && rows.every((row) => row.state === 'done'),
+          )
+        yield* sessions.stop(task.threadId, 'stall')
+        yield* ends(1)
+        assert.lengthOf(yield* held(task.taskId), 1)
+        yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
+        yield* sessions.stop(task.threadId, 'person')
+        yield* ends(2)
+        assert.lengthOf(yield* held(task.taskId), 0)
       }).pipe(Effect.provide(withQueries(':memory:', { holds: gate }))),
     )
   })

@@ -328,8 +328,8 @@ export class Sessions extends Context.Service<
     }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
     /** Stops the turn running, if there is one, saying who stops it; the session waits for what comes next. */
     interrupt(threadId: string, by?: TurnStopper, background?: boolean): Effect.Effect<void, NoSession>
-    /** Stops the thread's session, after ending its turn. */
-    stop(threadId: string): Effect.Effect<void, NoSession>
+    /** Stops the thread's session, after ending its turn, saying who stops it; none, where Althar does for work of its own. */
+    stop(threadId: string, by?: TurnStopper): Effect.Effect<void, NoSession>
     /** Stops a command the thread's session left running; it goes from the list. Nothing, where the session or the command is gone already. */
     stopBackground(threadId: string, id: string): Effect.Effect<void, AgentRequestFailed | AgentExited>
     /** Clears one that ended by itself from the list. */
@@ -1482,6 +1482,7 @@ export class Sessions extends Context.Service<
           startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
           skillsConfig,
           stopGrace,
+          stopperOf: (threadId) => stopperOf(threadId),
           stopTree,
           threads,
           toolServer,
@@ -1494,8 +1495,10 @@ export class Sessions extends Context.Service<
       const exclusive = locks.withLock
 
       /** Each thread's stops so far: a start's wait for its model ends at one counted since it was asked for, and nothing is handed on after (`elsewhereIfGone`). */
-      const stops = new Map<string, number>()
-      const stopsOf = (threadId: string) => stops.get(threadId) ?? 0
+      const stops = new Map<string, { readonly count: number; readonly by: TurnStopper | undefined }>()
+      const stopsOf = (threadId: string) => stops.get(threadId)?.count ?? 0
+      /** Who stopped the thread last, for what a stop called off, which stops itself. */
+      const stopperOf = (threadId: string) => stops.get(threadId)?.by
       const stoppedSince = (threadId: string, since: number) => stopsOf(threadId) !== since
       /**
        * What the person said, from their window or a paired device, that a turn took and gave back as its service was out of
@@ -2434,7 +2437,8 @@ export class Sessions extends Context.Service<
                   handed(input.threadId, holder)
                   if (previous === undefined || threads.get(input.threadId) !== previous || previous.stopping) return Effect.void
                   // Stopped as it switched, its stop having answered: the lead it would have handed back to stops instead.
-                  if (call.stopped()) return stopRunning(previous, { state: 'completed', reason: 'stopped' })
+                  if (call.stopped())
+                    return stopRunning(previous, { state: 'completed', reason: 'stopped', stopper: stopperOf(input.threadId) })
                   previous.handover = previousHandover ?? 'none'
                   // The lead carries on as it was, with what was picked of its own agent meanwhile.
                   return Effect.andThen(handedBack(previous, holder), Effect.asVoid(Queue.offer(previous.wake, undefined)))
@@ -2548,7 +2552,8 @@ export class Sessions extends Context.Service<
                 if (holder !== undefined) handed(previous.thread.threadId, holder)
                 if (threads.get(previous.thread.threadId) !== previous) return Effect.void
                 // Stopped as it was handed over, its stop having answered: it stops, as the stop asked.
-                if (stopped()) return exclusive(threadId, stopRunning(previous, { state: 'completed', reason: 'stopped' }))
+                if (stopped())
+                  return exclusive(threadId, stopRunning(previous, { state: 'completed', reason: 'stopped', stopper: stopperOf(threadId) }))
                 // Lost, it can't carry on: it stops, and the person is told.
                 if (reason !== 'moved') return exclusive(previous.thread.threadId, cannotCarryOn(previous, reason.lost))
                 // Startup failed and already said why. Keep the messages queued for a later attempt in the new folder, and what
@@ -3502,7 +3507,7 @@ export class Sessions extends Context.Service<
                 input.threadId,
                 Effect.gen(function* () {
                   const running = threads.get(input.threadId)
-                  if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+                  if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped', stopper: 'person' })
                   yield* forgetItems({ envelope: input.envelope, threadId: input.threadId, asked, ended: running?.sessionId ?? null })
                 }),
               )
@@ -3529,7 +3534,7 @@ export class Sessions extends Context.Service<
                   const gate = yield* Deferred.make<void>()
                   undoing.set(item.threadId, gate)
                   return yield* Effect.gen(function* () {
-                    if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+                    if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped', stopper: 'person' })
                     yield* pauseGoal(item.threadId, 'The conversation was undone. Check the work before resuming.')
                     yield* recoverTurnUndo(item.threadId)
                     const undone = yield* undoConversation(input)
@@ -3765,11 +3770,11 @@ export class Sessions extends Context.Service<
             )
             yield* background ? Effect.forkIn(cancel, running.scope) : cancel
           }),
-        stop: (threadId) =>
+        stop: (threadId, by) =>
           Effect.gen(function* () {
             // Every start waiting for its worker, under way (its worker's setup, its brief) or for its agent to list its model again,
             // is called off at once, without its thread's lock, which the first holds none of; nothing it would hand on starts.
-            stops.set(threadId, stopsOf(threadId) + 1)
+            stops.set(threadId, { count: stopsOf(threadId) + 1, by })
             const waits = [...(workerWaits.get(threadId) ?? [])]
             const listing = yield* callOffWaits(threadId)
             const held = yield* run(callOffHeld(threadId)).pipe(
@@ -3792,7 +3797,7 @@ export class Sessions extends Context.Service<
                   ? waiting === undefined
                     ? Effect.fail(new NoSession({ threadId }))
                     : Effect.void
-                  : stopRunning(running, { state: 'completed', reason: 'stopped' })
+                  : stopRunning(running, { state: 'completed', reason: 'stopped', stopper: by })
               }),
             )
           }),

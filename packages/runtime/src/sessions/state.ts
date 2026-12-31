@@ -637,7 +637,12 @@ export const heardContext = (running: Running, event: SessionEvent) => {
 export const accountOf = (input: { readonly accountId?: string }) => (input.accountId === undefined ? {} : { accountId: input.accountId })
 
 export type StopRequest =
-  | { readonly state: 'completed'; readonly reason: SessionStop }
+  | {
+      readonly state: 'completed'
+      readonly reason: SessionStop
+      /** Who stops it, where it is `stopped`: none where Althar does for work of its own. */
+      readonly stopper?: TurnStopper | undefined
+    }
   | { readonly state: 'lost' }
   | { readonly state: 'superseded'; readonly by: string }
 

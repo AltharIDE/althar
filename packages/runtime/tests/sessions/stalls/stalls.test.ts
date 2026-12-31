@@ -241,6 +241,13 @@ describe("on the coordinator's thread", () => {
         ['Fake claude-code went quiet again after a fresh start. Stopped.', 'Say something to start it again.'],
       )
       yield* gone(threadId)
+      // Its end says whose stop it was: Althar's, not the person's.
+      const sql = yield* SqlClient.SqlClient
+      const ends = yield* until(
+        sql<{ by: string | null }>`SELECT payload ->> '$.stoppedBy' AS by FROM work_items WHERE kind = 'session_ended' ORDER BY rowid`,
+        (rows) => rows.some((row) => row.by !== null),
+      )
+      assert.deepStrictEqual(ends.at(-1)?.by, 'stall')
     }).pipe(
       Effect.provide(
         withQueries(undefined, undefined, {
