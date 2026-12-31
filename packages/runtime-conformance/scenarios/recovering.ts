@@ -301,7 +301,7 @@ export const recovering: ReadonlyArray<Scenario> = [
   },
   {
     ...books,
-    name: 'a step let into its place, then one that waits for its place, as Althar is quit: each goes on once it is back',
+    name: 'a step let into its place as Althar is quit, then one that waits for its place as it crashes: each goes on once it is back',
     turns: { lead: [at('Rounding.'), at('Going on with it.'), ends] },
     steps: [
       ...under(['ledger']),
@@ -314,7 +314,8 @@ export const recovering: ReadonlyArray<Scenario> = [
         hold_reason: 'machine_busy',
         output: { place: { how: 'restart' }, since: '2026-12-01T09:00:05.000Z' },
       }),
-      quit,
+      // Its lead works all the same, and a quit would end its turn, which has the places read again before Althar is gone.
+      crash,
       ...reads('All of it is in.'),
       ...goesOn(4),
       ...looked,
