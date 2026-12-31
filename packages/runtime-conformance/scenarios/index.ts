@@ -61,6 +61,7 @@ import { reviewsCut } from './reviewsCut'
 import { shipReviews } from './shipReviews'
 import { reviewsAfterMerge } from './reviewsAfterMerge'
 import { reviewsOfOthers } from './reviewsOfOthers'
+import { reviewsRun } from './reviewsRun'
 import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
@@ -160,6 +161,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...automationRuns,
   ...reviewsAfterMerge,
   ...reviewsOfOthers,
+  ...reviewsRun,
   ...worktreeTools,
   ...appTools,
 ]

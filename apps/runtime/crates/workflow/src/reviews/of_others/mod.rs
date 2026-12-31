@@ -7,8 +7,10 @@
 //! The lead drafts its review with `draft_review`, a card the person posts (`crate::drafts`): nothing reaches the code host
 //! until they do, or their own setting posts their team's.
 
+mod beside;
 mod fetching;
 mod leading;
+mod running;
 mod starting;
 
 use std::path::PathBuf;
@@ -16,6 +18,7 @@ use std::sync::Arc;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_git::Git;
+use althar_kit::background::KeyedLock;
 use althar_kit::errors::{ErrorCode, ReviewRefusedWhy as Why};
 use althar_record::Ledger;
 use althar_rt_place::agents::Agents;
@@ -24,6 +27,8 @@ use althar_rt_place::worktrees::room::Room;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::{ActError, Instance, Reads};
 
+pub use beside::{Beside, TakenOn};
+pub use running::{RunIt, Trusting};
 pub use starting::{Asked, Lead, Leading, Made, Started};
 
 use crate::pull_requests::places::Projects;
@@ -56,6 +61,8 @@ struct Inner {
     room: Room,
     sessions: Sessions,
     agents: Agents,
+    /// What changes the copies a task reads waits its turn, by the task.
+    one_at_a_time: KeyedLock,
 }
 
 impl Reviews {
@@ -77,6 +84,7 @@ impl Reviews {
             room: parts.room,
             sessions: parts.sessions,
             agents: parts.agents,
+            one_at_a_time: KeyedLock::new(),
         }))
     }
 }

@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use althar_connectors::model::{ChangeState, ChangeToReview, ChangeWords, from_outside};
+use althar_connectors::model::{
+    ChangeRequest, ChangeState, ChangeToReview, ChangeWords, from_outside,
+};
 use althar_domain::{AggregateType, TaskState, kinds};
 use althar_kit::errors::ReviewRefusedWhy as Why;
 use althar_kit::js::{self, patterns, trim};
@@ -11,7 +13,7 @@ use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::links::seen;
 use althar_record::states::tasks::new_task;
-use althar_record::{Envelope, Fact, WriteError, Writing, fields, set};
+use althar_record::{Envelope, Fact, Set, WriteError, Writing, fields, set};
 use althar_rt_place::projects::names::{free_slug, slugify};
 use althar_rt_place::reviewing::copy_reviewed;
 use althar_rt_place::settings::switches;
@@ -123,7 +125,7 @@ struct Rows {
 }
 
 /// The pull request as the review's link keeps it, its fields in the TypeScript's order.
-fn reviewed(
+pub(super) fn reviewed(
     place: &Place,
     (pull, fetched): (&ChangeToReview, &Fetched),
     (author, outside, since): (&str, bool, Option<&str>),
@@ -155,7 +157,7 @@ fn reviewed(
 }
 
 /// Its branch as its host names it: a fork's by who has it.
-fn branch_of(pull: &ChangeToReview) -> String {
+pub(super) fn branch_of(pull: &ChangeToReview) -> String {
     match &pull.fork {
         None => pull.change.source.clone(),
         Some(fork) => match fork.first() {
@@ -163,6 +165,35 @@ fn branch_of(pull: &ChangeToReview) -> String {
             None => pull.change.source.clone(),
         },
     }
+}
+
+/// Where a pull request under review is.
+pub(super) struct On<'a> {
+    pub connection_id: &'a str,
+    pub product: &'a str,
+    /// Its repository's path there.
+    pub path: &'a str,
+    pub words: &'a ChangeWords,
+}
+
+/// The link of a task to a pull request it reviews, but for its id, its times and what was seen of it.
+pub(super) fn link_row(
+    (project_id, task_id): (&str, &str),
+    on: On<'_>,
+    change: &ChangeRequest,
+) -> Set {
+    let (words, number) = (on.words, change.number);
+    set!("external_links";
+        "project_id" => project_id.to_owned(),
+        "task_id" => task_id.to_owned(),
+        "connection_id" => on.connection_id.to_owned(),
+        "product" => on.product.to_owned(),
+        "kind" => "review".to_owned(),
+        "external_id" => change.id.clone(),
+        "ref" => format!("{}{}{number}", on.path, words.prefix),
+        "key" => format!("{} {}{number}", words.short, words.prefix),
+        "url" => change.url.clone(),
+    )
 }
 
 /// Its title, cut at a word, so it reads as words.
@@ -293,21 +324,17 @@ impl Making {
             "state" => "preparing".to_owned(),
             "created_at" => at.clone(),
         ))?;
-        let (words, number) = (&self.words, change.number);
-        let link = set!("external_links";
-            "id" => writing.id::<kinds::ExternalLink>()?,
-            "project_id" => project.to_owned(),
-            "task_id" => task_id.clone(),
-            "connection_id" => self.connection_id.clone(),
-            "product" => self.product.to_owned(),
-            "kind" => "review".to_owned(),
-            "external_id" => change.id.clone(),
-            "ref" => format!("{}{}{number}", self.path, words.prefix),
-            "key" => format!("{} {}{number}", words.short, words.prefix),
-            "url" => change.url.clone(),
-            "created_at" => at.clone(),
-            "updated_at" => at,
-        );
+        let words = &self.words;
+        let on = On {
+            connection_id: &self.connection_id,
+            product: self.product,
+            path: &self.path,
+            words,
+        };
+        let link = link_row((project, &task_id), on, change)
+            .with("id", writing.id::<kinds::ExternalLink>()?)
+            .with("created_at", at.clone())
+            .with("updated_at", at);
         writing.insert(&seen(link, &self.snapshot))?;
         writing.record(&Fact {
             project_id: Some(project),
@@ -472,7 +499,7 @@ impl Reviews {
 }
 
 /// What finding one refused with, as what starts one refuses.
-fn refused(error: crate::failed::Failed) -> ActError {
+pub(super) fn refused(error: crate::failed::Failed) -> ActError {
     error.into_act()
 }
 

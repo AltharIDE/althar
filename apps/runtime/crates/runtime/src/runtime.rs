@@ -947,6 +947,7 @@ impl Runtime {
             chats,
             changes,
             merge_reviews,
+            reviews: reviews.clone(),
             drafts,
             merge_line,
             identities: identities.clone(),

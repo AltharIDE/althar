@@ -39,6 +39,7 @@ use crate::Reading;
 pub use branches::Folder;
 pub use checks::{FIX_ROUNDS, FixingOn, Hands, OTHERS_WAIT, STUCK_AFTER, pushed_unread};
 pub use on_git::IN_TARGET;
+pub use reviews::offer as review_offered;
 pub use runs::{BeforeStart, before_start, waiting};
 pub use unshipped::{AfterLast, LEFT_OUT, Shipping, after_last, commits_in};
 

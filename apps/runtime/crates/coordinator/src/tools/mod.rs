@@ -19,6 +19,7 @@ mod issues;
 mod leads;
 mod models;
 mod notes;
+mod offering;
 mod pages;
 pub mod planner;
 mod proposing;
@@ -188,12 +189,20 @@ fn settings<A>(planning: &Planning) -> Handlers<A> {
         })
 }
 
-/// The reviews of others' pull requests.
+/// The reviews of others' pull requests, and those a task is offered.
 fn reviews<A>(planning: &Planning) -> Handlers<A> {
-    let starts = planning.clone();
-    Handlers::default().with("review_pull_request", move |call| {
-        reviewing::review_pull_request(starts.clone(), call)
-    })
+    let [starts, adds, offers, runs] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("review_pull_request", move |call| {
+            reviewing::review_pull_request(starts.clone(), call)
+        })
+        .with("add_review", move |call| {
+            reviewing::add_review(adds.clone(), call)
+        })
+        .with("offer_review", move |call| {
+            offering::offer_review(offers.clone(), call)
+        })
+        .with("run_it", move |call| reviewing::run_it(runs.clone(), call))
 }
 
 /// What starts work by itself.

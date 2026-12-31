@@ -144,6 +144,25 @@ pub enum Trust {
     Full,
 }
 
+impl Trust {
+    /// As its folder keeps it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::Full => "full",
+        }
+    }
+
+    /// The one a folder keeps, or an agent names; none for any other word.
+    pub fn of(word: &str) -> Option<Self> {
+        match word {
+            "safe" => Some(Self::Safe),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+}
+
 /// A pull request as people say it: pull request #12.
 pub fn pull_request_words(review: &Reviewed) -> String {
     format!(

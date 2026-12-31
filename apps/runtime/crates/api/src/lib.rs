@@ -104,6 +104,7 @@ use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
 use althar_rt_workflow::reviews::after_merge::MergeReviews;
+use althar_rt_workflow::reviews::of_others::Reviews;
 use althar_rt_workflow::runs::Runs;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
@@ -219,6 +220,8 @@ pub struct Services {
     pub changes: Changes,
     /// The reviews of what merged with none.
     pub merge_reviews: MergeReviews,
+    /// The reviews of others' pull requests.
+    pub reviews: Reviews,
     /// What agents drafted that goes outside on the person's word.
     pub drafts: Drafts,
     /// Merges the person asked for, each waiting for its checks and its turn.

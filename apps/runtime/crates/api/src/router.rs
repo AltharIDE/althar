@@ -484,6 +484,7 @@ served! {
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command StopBackground => runs::stop_background;
+    command RunIt => runs::run_it;
     command StopRunning => runs::stop_running;
     command ClearBackground => runs::clear_background;
     answer ReadBackgroundOutput => runs::read_background_output;

@@ -2,15 +2,22 @@
 //! task whose lead reads a read-only copy of it and drafts a review, which the person posts. Its plan, of its lead alone,
 //! starts after the countdown, so the person can hold it or pick another lead first, as for any planned task. Asked again, it
 //! says the task already reviewing it.
+//!
+//! `add_review`: one a task takes on beside its own work (`addReview`, taskActions.ts there). `run_it`: a reviewed pull request's
+//! code run by its lead, on the person's word (workflow/reviews/reviews.ts).
 
 use althar_kit::errors::ErrorCode;
 use althar_kit::js;
 use althar_record::json::sha256_hex;
 use althar_record::{Envelope, Writing, fields};
+use althar_rt_place::reviewing::Trust;
 use althar_rt_store::ActError;
+use althar_rt_store::cards::touch_task;
 use althar_rt_store::reads::first;
 use althar_rt_workflow::plans::Proposal;
-use althar_rt_workflow::reviews::of_others::{Asked, Lead, Leading, Made, Started};
+use althar_rt_workflow::reviews::of_others::{
+    Asked, Beside, Lead, Leading, Made, RunIt, Started, Trusting,
+};
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::failure::Failure;
@@ -19,7 +26,32 @@ use althar_tools::registry::{Answer, Call};
 
 use super::drafting::said_in;
 use super::planner::{Child, NotStarted, Planner, Planning, text};
+use super::words::persons_words;
 use crate::picks::{Asked as Picking, Pick, Step};
+
+/// What a lead is told of a pull request's code it may not run: how far it is trusted is the person's to say, never its own.
+const NOT_ON_ITS_OWN: &str = "Running it is the person's to say, in a message of theirs or at the top of this task, under its title: nothing changed. Tell them, and what running it would show.";
+const NOT_FULLY: &str = "Trusting an outside author's code fully is the person's own press: Trust fully, at the top of this task. Nothing changed. Tell them; you're started afresh to run it once they do.";
+const HOW_FAR: &str = "The person hasn’t said how far to trust it. Ask them: Run safely (its packages installed with their install scripts off, run offline), and you call run_it with how safe; or Trust fully (as the team’s code, with the network), which they press themselves, at the top of this task.";
+
+/// Why a lead's word isn't enough to run what it reviews, `asked` where a message of the person's started its turn; none where
+/// it goes as far as they said themselves.
+fn not_run(trusting: Trusting, how: Option<Trust>, asked: bool) -> Option<&'static str> {
+    if !asked {
+        return Some(NOT_ON_ITS_OWN);
+    }
+    let is_theirs = !trusting.outside || trusting.setting == Some(Trust::Full);
+    (how == Some(Trust::Full) && !is_theirs).then_some(NOT_FULLY)
+}
+
+/// The pull request a call names, by its link or its number.
+fn pull_request_of(given: &Json) -> String {
+    let named = given.field("pull_request").unwrap_or(&Json::Null);
+    match named {
+        named if named.text().is_some() => js::trim(named.text().unwrap_or_default()).to_owned(),
+        named => written(named),
+    }
+}
 
 /// What one that wouldn't start, or has already, is told; none where its plan is to be proposed.
 fn told(started: &Started) -> Option<String> {
@@ -137,12 +169,8 @@ impl Planner {
         let picked = Pick::of(pick);
         let lead = (self.picks).step_of(project_id, &picked, Picking::default());
         let lead = lead.await?;
-        let named = given.field("pull_request").unwrap_or(&Json::Null);
-        let named = match named.text() {
-            Some(link) => link.to_owned(),
-            None => written(named),
-        };
-        let asked = self.review_asked(&access, js::trim(&named), &lead).await?;
+        let named = pull_request_of(&given);
+        let asked = self.review_asked(&access, &named, &lead).await?;
         let of_a_lead = access.clone();
         let also = move |writing: &Writing<'_>, made: &Made<'_>| {
             let child = Child {
@@ -176,7 +204,99 @@ impl Planner {
     }
 }
 
+impl Planner {
+    fn unreviewed(&self, error: ActError) -> Failure {
+        self.unstarted(NotStarted::Act(error))
+    }
+
+    async fn adds_review(self, call: Call) -> Result<Answer, Failure> {
+        let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
+        let task = self.named(&access, text(&given, "task")).await?;
+        let mut named = pull_request_of(&given);
+        if given.field("pull_request").and_then(Json::text).is_none() {
+            named.insert(0, '#');
+        }
+        let actor_id = self.actor_of(&access);
+        let added = self.reviews.review_in(Beside {
+            task_id: &task.id,
+            pull_request: &named,
+            actor_id: &actor_id,
+        });
+        let added = Box::pin(added).await;
+        let added = added.map_err(|error| self.unreviewed(error))?;
+        let (id, slug) = (task.id, task.slug);
+        self.write(move |writing| touch_task(writing, &id)).await?;
+        let (name, path) = (added.name, added.path);
+        Ok(Answer::Text(match added.already {
+            true => format!("{slug} reviews {name} already: its copy is in {path}."),
+            false => format!(
+                "{slug} reviews {name} now, beside its own work: a read-only copy of its head is in {path}. Its lead reads it and drafts the review with draft_review; nothing is posted until the person posts it."
+            ),
+        }))
+    }
+
+    /// Runs what the lead reviews, in a turn a message of the person's started, and no further than they said themselves: the
+    /// team's own as theirs runs, an outside author's safely, or as their setting answers. A lead that has read an outside
+    /// author's words is never the one who says to trust them fully.
+    async fn runs_it(self, call: Call) -> Result<Answer, Failure> {
+        let access = call.access;
+        let how = call.input.as_ref().and_then(|given| text(given, "how"));
+        let how = how.and_then(Trust::of);
+        let task_id = access.task_id.clone().unwrap_or_default();
+        let trusting = self.reviews.trusting(&task_id).await;
+        let trusting = trusting.map_err(|error| self.failed(error))?;
+        if let Some(trusting) = trusting {
+            let said = self.read(move |connection| persons_words(connection, &access));
+            if let Some(words) = not_run(trusting, how, said.await?.is_some()) {
+                return Err(Failure::Refused(words.to_owned()));
+            }
+        }
+        let ran = (self.reviews).run_it(&self.setups, None, (&task_id, how));
+        match Box::pin(ran).await {
+            Ok(RunIt::Asks) => Ok(Answer::Text(HOW_FAR.to_owned())),
+            Ok(RunIt::Ran { said, .. }) => Ok(Answer::Text(said)),
+            Err(error) => Err(self.unreviewed(error)),
+        }
+    }
+}
+
+/// `add_review`.
+pub(super) async fn add_review(planning: Planning, call: Call) -> Result<Answer, Failure> {
+    Box::pin(planning.get()?.adds_review(call)).await
+}
+
+/// `run_it`.
+pub(super) async fn run_it(planning: Planning, call: Call) -> Result<Answer, Failure> {
+    Box::pin(planning.get()?.runs_it(call)).await
+}
+
 /// `review_pull_request`.
 pub(super) async fn review_pull_request(planning: Planning, call: Call) -> Result<Answer, Failure> {
     Box::pin(planning.get()?.review(call)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lead_runs_what_it_reviews_no_further_than_the_person_said() {
+        let safe = Some(Trust::Safe);
+        let full = Some(Trust::Full);
+        let of = |outside, setting| Trusting { outside, setting };
+        // Nobody asked: not even the team's own.
+        for trusting in [of(true, None), of(true, full), of(false, None)] {
+            for how in [None, safe, full] {
+                assert_eq!(not_run(trusting, how, false), Some(NOT_ON_ITS_OWN));
+            }
+        }
+        // Asked, an outside author's is never trusted fully on the lead's word, only on the person's own setting.
+        for setting in [None, safe] {
+            assert_eq!(not_run(of(true, setting), full, true), Some(NOT_FULLY));
+            assert_eq!(not_run(of(true, setting), safe, true), None);
+            assert_eq!(not_run(of(true, setting), None, true), None);
+        }
+        assert_eq!(not_run(of(true, full), full, true), None);
+        assert_eq!(not_run(of(false, None), full, true), None);
+    }
 }
