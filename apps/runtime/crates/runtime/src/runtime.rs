@@ -464,6 +464,8 @@ impl Runtime {
             folders: task_folders.clone(),
             setups: setups.clone(),
             going: going.clone(),
+            follow_ups: follow_ups.clone(),
+            live: live.clone(),
         }));
         let checkouts = Checkouts::new(checkouts::Parts {
             ledger: ledger.clone(),
@@ -537,6 +539,7 @@ impl Runtime {
             checkouts: checkouts.clone(),
             changes: changes.clone(),
             says: Arc::new(change_said),
+            follow_ups: follow_ups.clone(),
             background: background.clone(),
             scope: scope.child(),
         });
@@ -679,6 +682,7 @@ impl Runtime {
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;
+        runs.catches_up_asides();
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
         automations.begin(scope);

@@ -163,6 +163,7 @@ fn code_words(code: &Code) -> Option<String> {
     let said = match code {
         Code::CommandIdReused => general.command_id_reused,
         Code::NothingToClear => general.nothing_to_clear,
+        Code::NotHeld => general.not_held,
         Code::NoRoom { free, needed } => return Some(general.no_room(*free, *needed)),
         Code::NotFound {
             what: Some(Gone::Terminal),

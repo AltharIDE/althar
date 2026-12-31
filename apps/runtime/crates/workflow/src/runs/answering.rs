@@ -69,6 +69,8 @@ pub struct Answering {
     pub sender: Option<Sender>,
     /// What kind of client gave it, for the decision.
     pub from: DecidedFrom,
+    /// Given again by a launch after the one it was given to, which may have stopped before its step went on: it goes on now.
+    pub again: bool,
 }
 
 /// A call that waits on the person.
@@ -126,6 +128,23 @@ pub fn waits_on_person(
     Ok(waits.then(|| (id, info.detail().unwrap_or_default().to_owned())))
 }
 
+/// Whether a call was answered by a command whose step still waits to go on.
+fn cut_short(
+    connection: &Connection,
+    call: &Call,
+    (attention_id, command_id): (&str, &str),
+) -> Result<bool, ReadError> {
+    let cut = "SELECT 1 FROM node_attempts a JOIN record_events e ON e.aggregate_type = 'attention_request'
+          AND e.aggregate_id = ?1 AND e.type = 'attention_request.answered' AND e.command_id = ?2
+        WHERE a.id = ?3 AND a.state = 'waiting_attention' LIMIT 1";
+    let of = [
+        Some(attention_id),
+        Some(command_id),
+        call.attempt.as_deref(),
+    ];
+    Ok(first(connection, cut, of, |_| Ok(()))?.is_some())
+}
+
 /// Closes the call with the answer, and the decision it is.
 fn answers(
     writing: &Writing<'_>,
@@ -134,6 +153,7 @@ fn answers(
         attention_id,
         said,
         from,
+        again,
         ..
     }: &Answering,
 ) -> Result<(Call, Option<Run>), ActError> {
@@ -141,6 +161,17 @@ fn answers(
         writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
     let call = call.ok_or_else(|| ActError::not_found("attention_request", attention_id))?;
     if call.state != "open" {
+        // Answered by this very command as Althar stopped, before its step went on.
+        let command = &envelope.command_id;
+        let cut = *again
+            && writing.read(|connection| {
+                cut_short(connection, &call, (attention_id, command)).map_err(ActError::from)
+            })?;
+        if cut {
+            let run = writing
+                .read(|connection| current_run(connection, &call.task).map_err(ActError::from))?;
+            return Ok((call, run));
+        }
         return Err(ErrorCode::AttentionClosed.into());
     }
     let run = writing.read(|connection| {

@@ -383,6 +383,7 @@ impl Moves {
                 attention_id: call.id,
                 said: answer.clone(),
                 sender: None,
+                again: false,
             };
             Box::pin(self.runs.answer_stuck(answering)).await?;
         }

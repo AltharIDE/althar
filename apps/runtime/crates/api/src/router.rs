@@ -294,6 +294,7 @@ served! {
     command RouteShip => changes::route_ship;
     command AnswerCheckout => stuck::answer_checkout;
     command AnswerStuck => stuck::answer_stuck;
+    command HandOverHeld => stuck::hand_over_held;
     command Merge => changes::merge;
     command MergeHere => changes::merge_here;
     command MergeWhenGreen => changes::merge_when_green;

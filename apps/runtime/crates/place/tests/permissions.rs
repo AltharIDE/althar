@@ -340,9 +340,11 @@ impl Case {
                     sender: sender(step),
                     attention_id,
                     answers,
-                    keep: part(step, "keep").unwrap_or(false),
                 };
-                came_to(self.questions.answer(given).await, told)
+                let keep: bool = part(step, "keep").unwrap_or(false);
+                let answering =
+                    (self.questions).answer_placed(given, move |_| Ok((!keep).then_some(())));
+                came_to(answering.await.map(|(answered, _)| answered), told)
             }
             "tell" => came_to(self.questions.tell(&self.call(step)).await, told),
             "release" => {

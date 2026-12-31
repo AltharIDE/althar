@@ -201,7 +201,7 @@ impl Inner {
 
     /// As one carried on at once: an agent that can't start leaves the step needing the person, not admitted with nothing at
     /// work. What they told it is theirs in the task's thread, where whichever agent leads it next reads it first.
-    async fn answered_not_started(
+    pub(super) async fn answered_not_started(
         &self,
         run: &Run,
         attempt_id: &str,
