@@ -91,6 +91,12 @@ enum HostAct {
         number: u64,
         yes: bool,
     },
+    /// Its target branch moves on, so its branch is behind; in `conflicts`, both changed the same.
+    Behind {
+        number: u64,
+        #[serde(default)]
+        conflicts: Vec<String>,
+    },
     Push {
         number: u64,
         head: Option<String>,
@@ -220,6 +226,10 @@ impl FakeService {
             }
             HostAct::ChecksAt { sha, state } => self.checks_at(&sha, state),
             HostAct::Conflict { number, yes } => self.conflict(number, Some(yes)),
+            HostAct::Behind { number, conflicts } => {
+                let conflicts: Vec<_> = conflicts.iter().map(String::as_str).collect();
+                self.fall_behind(number, &conflicts);
+            }
             HostAct::Push { number, head } => {
                 self.push_to(number, head.as_deref());
             }

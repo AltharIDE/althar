@@ -23,7 +23,7 @@ use crate::failed::Failed;
 use crate::outward::Action;
 
 /// That a host is being asked to run checks again, kept until it has answered.
-const ASKED: &str = "checks_rerun_asked";
+pub(super) const ASKED: &str = "checks_rerun_asked";
 
 /// Checks run again: how that is heard, and the line that says which.
 #[derive(Clone, Debug)]
@@ -45,7 +45,7 @@ impl Rerun {
     }
 
     /// Its host has answered: they run again from now, or none of them does and nothing is kept of it.
-    fn answered(
+    pub(super) fn answered(
         &self,
         writing: &Writing<'_>,
         (system_id, link): (&str, &Link),

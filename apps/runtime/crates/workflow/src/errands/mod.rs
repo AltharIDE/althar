@@ -5,6 +5,7 @@
 
 pub mod kept;
 pub mod taking;
+pub mod word;
 
 use std::collections::BTreeSet;
 
