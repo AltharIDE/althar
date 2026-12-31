@@ -424,11 +424,15 @@ export function Composer({
     onChange(words)
     caretToEnd()
   }
-  /* What is done is not sent: the field empties as it is done, and the screen puts the words back where it couldn't be. */
-  const run = (does: () => void) => {
+  /*
+   * What is done is not sent: the field empties as it is done, and the screen puts the words back where it couldn't be.
+   * Done, it is as a message sent: Undo brings back nothing from before it, for it to be done twice. Refused, or only
+   * asked, Undo keeps it all, an attachment taken off before it included.
+   */
+  const run = (does: () => void | false) => {
     setDismissed(null)
     onChange('')
-    does()
+    if (does() !== false) history?.clear()
   }
   /* A pick taken in place of the word being typed, with a space after it and the caret there, to go on writing: a step Undo takes back. */
   const pick = (row: Extract<CommandRow, { kind: 'pick' }>) => {

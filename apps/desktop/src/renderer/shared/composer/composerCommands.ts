@@ -34,7 +34,7 @@ const statusOf = (goal: ThreadGoal) => commandText.goal.status[goal.waiting ? 'w
  * objective does. What Enter does is the words TaskView reads (`/goal …`),
  * so a goal set by the command and one typed whole land the same way.
  */
-export const goalCommandOf = (goal: ThreadGoal | null, onGoal: (body: string) => void): ComposerCommand => {
+export const goalCommandOf = (goal: ThreadGoal | null, onGoal: (body: string) => void | false): ComposerCommand => {
   const t = commandText.goal
   const body = (words: string) => `/goal ${words}`.trim()
   const options: CommandOption[] =
@@ -80,7 +80,7 @@ export const goalCommandOf = (goal: ThreadGoal | null, onGoal: (body: string) =>
  * objective is said to the coordinator, which plans a task toward it with the
  * goal on it, as it plans any task (its countdown and Hold included).
  */
-export const coordinatorGoalOf = (onGoal: (body: string) => void): ComposerCommand => {
+export const coordinatorGoalOf = (onGoal: (body: string) => void | false): ComposerCommand => {
   const t = commandText.goal
   return {
     name: 'goal',
@@ -89,9 +89,7 @@ export const coordinatorGoalOf = (onGoal: (body: string) => void): ComposerComma
     takes: t.takes(false),
     detail: { title: t.title, now: t.newTask, note: t.taskWhat },
     action: (words) => (words.trim() === '' ? null : t.start),
-    run: (words) => {
-      if (words.trim() !== '') onGoal(`/goal ${words.trim()}`)
-    },
+    run: (words) => (words.trim() === '' ? undefined : onGoal(`/goal ${words.trim()}`)),
   }
 }
 
@@ -113,13 +111,27 @@ export const interruptCommandOf = (busy: boolean, owner: string, onInterrupt: ()
   busy ? { name: 'interrupt', does: commandText.interrupt.does(owner), icon: 'square', run: onInterrupt } : null
 
 /** A command that takes nothing: done as it is picked. */
-export const pressOf = (name: string, does: string, icon: ComposerCommand['icon'], run: () => void, now?: string): ComposerCommand => ({
+export const pressOf = (
+  name: string,
+  does: string,
+  icon: ComposerCommand['icon'],
+  run: () => void | false,
+  now?: string,
+): ComposerCommand => ({
   name,
   does,
   icon,
   ...(now === undefined ? {} : { now }),
   run,
 })
+
+/** A command that only asks first, as /clear does: what was written isn't taken, so the composer's Undo keeps it. */
+export const asking =
+  (ask: () => void): (() => false) =>
+  () => {
+    ask()
+    return false
+  }
 
 /** /rename, with the new title after it. */
 export const renameCommandOf = (onRename: (title: string) => void): ComposerCommand => ({
@@ -156,15 +168,13 @@ export const runCommandOf = (runnables: ReadonlyArray<Runnable>, onRun: (runnabl
 }
 
 /** /aside, with what to ask on the side. */
-export const asideCommandOf = (onAsk: (words: string) => void): ComposerCommand => ({
+export const asideCommandOf = (onAsk: (words: string) => void | false): ComposerCommand => ({
   name: 'aside',
   does: commandText.aside.does,
   icon: 'comment',
   takes: commandText.aside.takes,
   action: (words) => (words === '' ? null : commandText.aside.start),
-  run: (words) => {
-    if (words !== '') onAsk(words)
-  },
+  run: (words) => (words === '' ? undefined : onAsk(words)),
 })
 
 /**
