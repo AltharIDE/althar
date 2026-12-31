@@ -44,6 +44,11 @@ impl Fault {
             ..Self::default()
         }
     }
+
+    /// It as a refusal, where what `did` it says itself what didn't happen, whichever tool called on it.
+    pub fn refusal(&self, did: &str) -> Failure {
+        Failure::Refused(redact_credentials(&worded(self, did)))
+    }
 }
 
 /// How what failed under a tool is worded: the runtime's words for its errors, which the layer above every tool has.
