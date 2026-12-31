@@ -257,10 +257,6 @@ impl busy::agents::Agents for Others {
     fn start_last<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
         Box::pin(async { Ok(false) })
     }
-
-    fn retire_idle<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async { false })
-    }
 }
 
 struct NoNetwork;
