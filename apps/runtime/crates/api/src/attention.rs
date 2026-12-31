@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use althar_kit::background::{Listeners, Loop, Queue, Scope};
-use althar_rt_read::{Connection, Reading, feed};
 use althar_rt_read::nudges::{Copy, Kind, Needs, Nudge, Works, moved_since, needs, works};
 use althar_rt_read::ready::ReadyKind;
+use althar_rt_read::{Connection, Reading, feed};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::generated::{
     HeardAttention, HeardAttentionNudge, HeardAttentionNudgeCopy, HeardAttentionNudgeKind,
@@ -109,8 +109,16 @@ impl Nudges {
         };
         // Every card is looked at once as Althar opens. From then the watcher keeps them, and this only reads them.
         let read = match is_first {
-            true => queries.read_cards_like(Lane::Background, "nudges", read).await,
-            false => queries.read_cards_unseen(Lane::Background, "nudges", read).await,
+            true => {
+                queries
+                    .read_cards_like(Lane::Background, "nudges", read)
+                    .await
+            }
+            false => {
+                queries
+                    .read_cards_unseen(Lane::Background, "nudges", read)
+                    .await
+            }
         };
         let (cursor, Needs { nudges, count }, works) = read?;
         if let Some(before) = &seen.keys {
