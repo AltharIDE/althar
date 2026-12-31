@@ -40,4 +40,4 @@ pub use room::Room;
 pub use select::{State, States};
 pub use sheet::{Module, Sheet};
 pub(crate) use value::stacked;
-pub use value::{Align, Css, Display, Len, LineHeight, ListType, Paint, Reading, Track};
+pub use value::{Align, Css, Display, Len, LineHeight, ListType, Paint, Reading, Track, mix_inks};
