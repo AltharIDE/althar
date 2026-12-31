@@ -154,6 +154,11 @@ impl FakeService {
         state.update(number, |change| change.state = ChangeState::Closed);
     }
 
+    /// Someone touches a change on the host in a way it says nothing of, as with a label: it was updated now.
+    pub fn touch(&self, number: u64) {
+        self.lock().update(number, |_| ());
+    }
+
     /// Someone reopens a closed change on the host itself.
     pub fn reopen(&self, number: u64) {
         let mut state = self.lock();

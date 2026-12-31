@@ -52,8 +52,11 @@ const UNDER_WAY: &str = "SELECT o.id, o.automation_id, o.task_id, k.project_id, 
     EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions x ON x.id = n.execution_id
       JOIN runs r ON r.id = x.run_id
       WHERE r.task_id = k.id AND r.state = 'running'
-        AND ((n.node_key = 'review' AND a.state IN ('admitted', 'running', 'waiting_attention', 'held'))
-          OR (n.node_key = 'publish' AND a.state IN ('admitted', 'running')))),
+        AND n.node_key = 'review' AND a.state IN ('admitted', 'running', 'waiting_attention', 'held')),
+    EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions x ON x.id = n.execution_id
+      JOIN runs r ON r.id = x.run_id
+      WHERE r.task_id = k.id AND r.state = 'running'
+        AND n.node_key = 'publish' AND a.state IN ('admitted', 'running')),
     (SELECT json_group_array(json_array(t.delivered_at, t.ended_at))
       FROM turn_deliveries t JOIN threads h ON h.id = t.thread_id WHERE h.task_id = k.id AND t.delivered_at IS NOT NULL),
     d.name, d.prompt, d.parts
@@ -76,8 +79,9 @@ struct UnderWay {
     /// When its lead's latest turn was over.
     over_at: Option<i64>,
     has_queued: bool,
-    /// Its lead's work is done, and its review or its publishing is what runs on.
-    is_past_its_lead: bool,
+    /// Its lead's work is done, and its review is what runs on, or its publishing.
+    is_in_review: bool,
+    is_publishing: bool,
     /// When each turn of its agents was given, and when it ended.
     turns: Vec<(i64, Option<i64>)>,
     definition: Option<Definition>,
@@ -97,7 +101,7 @@ fn under_way(connection: &Connection) -> Result<Vec<UnderWay>, ReadError> {
     rows(connection, UNDER_WAY, [], |row: &Row<'_>| {
         let over_at: Option<String> = row.get(10)?;
         let (name, prompt, parts): (String, String, String) =
-            (row.get(14)?, row.get(15)?, row.get(16)?);
+            (row.get(15)?, row.get(16)?, row.get(17)?);
         Ok(UnderWay {
             id: row.get(0)?,
             automation_id: row.get(1)?,
@@ -111,8 +115,9 @@ fn under_way(connection: &Connection) -> Result<Vec<UnderWay>, ReadError> {
             turn: row.get(9)?,
             over_at: over_at.as_deref().and_then(date_parse),
             has_queued: row.get(11)?,
-            is_past_its_lead: row.get(12)?,
-            turns: turns(&row.get::<_, String>(13)?),
+            is_in_review: row.get(12)?,
+            is_publishing: row.get(13)?,
+            turns: turns(&row.get::<_, String>(14)?),
             definition: Definition::stored(&name, &prompt, &parts),
         })
     })
@@ -200,8 +205,22 @@ impl Inner {
         if one.waits_to_start() {
             return self.start_left(one).await;
         }
-        // Its review, or its work being published, isn't cut short: it ends on its own, or waits on the person.
-        if !one.is_past(one.worked(at, slept)) || one.is_past_its_lead {
+        if !one.is_past(one.worked(at, slept)) {
+            return Ok(());
+        }
+        // Its lead's work is done and its review is what runs on: the review is what stops, not the task. It goes on without one
+        // and ends as it was to, its work published, not stopped with it kept from the person.
+        if one.is_in_review {
+            let skipping = async {
+                let said = self.system_says("task.skip_review", &one.task_id).await?;
+                self.runs.skip_review(&one.task_id, said.cause()).await
+            };
+            self.went("Automations.skipReview", skipping).await;
+            return Ok(());
+        }
+        // Its work being published, as after a review it went on without, isn't cut short: it ends on its own, or waits on the
+        // person.
+        if one.is_publishing {
             return Ok(());
         }
         self.stop(&one.task_id).await;
@@ -238,7 +257,7 @@ impl Inner {
     /// Stops a run's task; one that couldn't be is logged, as its run ends all the same.
     async fn stop(&self, task_id: &str) {
         let stopping = async {
-            let stop = self.stops(task_id).await?;
+            let stop = self.system_says("task.stop", task_id).await?;
             self.course.stop(stop, task_id).await
         };
         self.went("Automations.stop", stopping).await;
@@ -247,13 +266,18 @@ impl Inner {
             .await;
     }
 
-    async fn stops(&self, task_id: &str) -> Result<Envelope, ActError> {
+    /// A command of Althar's own on a task.
+    async fn system_says(
+        &self,
+        command_type: &'static str,
+        task_id: &str,
+    ) -> Result<Envelope, ActError> {
         let instance = self.instance.clone();
         let payload = fields! { "taskId" => task_id };
         let saying = self.ledger.write(None, move |writing| {
             Ok(Envelope {
                 command_id: writing.id::<kinds::Command>()?,
-                command_type: "task.stop",
+                command_type,
                 actor_id: instance.system_id,
                 on_behalf_of: None,
                 device_id: instance.device_id,

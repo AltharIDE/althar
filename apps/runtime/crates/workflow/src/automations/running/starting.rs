@@ -14,7 +14,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::super::definition::Step;
-use super::super::events::Sighting;
+use super::super::events::{Sighting, Unsighted};
 use super::super::{Definition, cards, defined, load, refused};
 use super::Inner;
 use super::hearing::{Found, hour_of};
@@ -177,14 +177,15 @@ pub(super) enum Before {
 
 impl Inner {
     /// Fires a run: kept once, skipped where something stops it, else its work started. The person who asked for one is told
-    /// why it can't, rather than a skip kept. `found`, what a look found for it, where it runs on an event.
+    /// why it can't, rather than a skip kept. `found`, what it runs on, where that is an event: what a look found, or what
+    /// `reads_first` read, before it takes its turn to start.
     pub(super) async fn fire(
         &self,
         row: &Automation,
         definition: &Definition,
         (cause, slot): (Cause, Option<&str>),
         due: i64,
-        found: Option<Found>,
+        found: Option<Result<Found, Unsighted>>,
     ) -> Result<(), ActError> {
         let _one = self.admitting.lock().await;
         let (begins, reason, unable, instead) = match self.admits(row, definition, cause).await? {
@@ -194,7 +195,8 @@ impl Inner {
             Placed::Not(why, unable) => (Begins::Skipped, Some(why), unable, None),
         };
         // A look that found what it can't start is said once an hour, not at every look: it waits for the next.
-        let is_said_hourly = begins == Begins::Skipped && found.is_some();
+        let is_look = found.is_some() && !definition.is_timed();
+        let is_said_hourly = begins == Begins::Skipped && is_look;
         let slot = slot.map(|slot| if is_said_hourly { hour_of(slot) } else { slot });
         let slot = slot.map(str::to_owned);
         let system = self.instance.system_id.clone();
@@ -235,19 +237,43 @@ impl Inner {
         self.withdraw_ask(&row.id, &id).await
     }
 
+    /// What one asked to run now runs on, where that is an event: read before it takes its turn to start, as a host may be slow
+    /// and every other run waits for that turn, which checks again what stops it. None where something does already: it says so
+    /// as it starts.
+    async fn reads_first(
+        &self,
+        row: &Automation,
+        definition: &Definition,
+    ) -> Result<Option<Result<Found, Unsighted>>, ActError> {
+        let Some(event) = definition.event() else {
+            return Ok(None);
+        };
+        if let Placed::Not(..) = self.admits(row, definition, Cause::Now).await? {
+            return Ok(None);
+        }
+        let reading = self.went("Automations.runsOn", self.latest(row, &event));
+        Ok(Some(reading.await.unwrap_or_else(|| {
+            Err(Unsighted {
+                why: NOT_STARTED.to_owned(),
+                is_passing: false,
+            })
+        })))
+    }
+
     /// A run's work, started: on what its look found, or, asked to run now, on the latest its event is so of; else a task.
     async fn work(
         &self,
         row: &Automation,
         definition: &Definition,
         run: Run<'_>,
-        found: Option<Found>,
+        found: Option<Result<Found, Unsighted>>,
     ) -> Result<(), ActError> {
         let event = definition.event();
         let on_event = async {
             let found = match (found, &event) {
+                // Not read before, as something stopped it then that doesn't any more, it is read now.
                 (None, Some(event)) => self.latest(row, event).await?,
-                (Some(found), _) => Ok(found),
+                (Some(found), _) => found,
                 (None, None) => return Ok(false),
             };
             match found {
@@ -381,7 +407,8 @@ impl Inner {
         let row = self.ledger.write(None, reading).await?;
         let definition = defined(&row)?;
         definition.runs_here()?;
-        self.fire(&row, &definition, (Cause::Now, None), self.now(), None)
+        let found = Box::pin(self.reads_first(&row, &definition)).await?;
+        self.fire(&row, &definition, (Cause::Now, None), self.now(), found)
             .await?;
         let (id, item) = (automation_id.to_owned(), item_id.map(str::to_owned));
         let answering = self.ledger.write(None, move |writing| {

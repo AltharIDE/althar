@@ -9,18 +9,18 @@ use althar_rt_store::{Lane, ReadError};
 
 use super::filters::PatternTooSlow;
 use super::own::{Filed, Own};
-use super::{Around, Event, Every, LookAt, Sighted, Sighting, Unsighted, time_of};
+use super::{Around, Event, Every, FIRST_PAGES, LookAt, Sighted, Sighting, Unsighted, time_of};
 
-/// Issues a look reads.
+/// Issues a look reads, but its first, which reads them to the end.
 const ISSUES: usize = 50;
 
-/// Issues a page holds, and the pages a look reads at most, where no search finds the ones it is after: whose label contains or
-/// matches something. Read to the end, so one labelled before it was turned on isn't taken for a new one.
+/// Issues a page holds, where more than one is read.
 const PAGE: usize = 100;
-const PAGES: usize = 10;
 
 fn query_of(event: &Event, at: &LookAt) -> IssueQuery {
     let (label, compared) = &event.label;
+    // Opened ones are known by when they were made, so its first look needs no more of them than any.
+    let limit = if at.is_first { PAGE } else { ISSUES };
     match event.every {
         Every::IssueOpened => IssueQuery {
             updated_since: Some(at.since.clone()),
@@ -28,12 +28,12 @@ fn query_of(event: &Event, at: &LookAt) -> IssueQuery {
         },
         Every::IssueAssigned => IssueQuery {
             mine: Some(true),
-            ..IssueQuery::of(IssueState::Open, ISSUES)
+            ..IssueQuery::of(IssueState::Open, limit)
         },
         // Only the label itself is one a tracker finds issues by: one that contains it, or matches it, is read of each issue.
         _ if compared.is_exact() => IssueQuery {
             labels: Some(vec![label.clone()]),
-            ..IssueQuery::of(IssueState::Open, ISSUES)
+            ..IssueQuery::of(IssueState::Open, limit)
         },
         _ => IssueQuery::of(IssueState::Open, PAGE),
     }
@@ -58,7 +58,7 @@ pub(super) async fn on_trackers(
         connections.find_issues(&at.project_id, bound, &query, next)
     };
     let mut found = find(None).await?;
-    let pages = if query.limit == PAGE { PAGES } else { 1 };
+    let pages = if query.limit == PAGE { FIRST_PAGES } else { 1 };
     for _ in 1..pages {
         let Some(next) = found.next.take() else {
             break;
@@ -82,6 +82,7 @@ pub(super) async fn on_trackers(
                 && found.failed.is_empty(),
             failed: found.failed,
             is_passing: true,
+            read: Vec::new(),
         }),
         Err(slow) => Err(Unsighted {
             why: slow.words(),
@@ -127,6 +128,8 @@ async fn news(
             at: made.unwrap_or(&issue.updated_at).to_owned(),
             said: said(event, *product, issue),
             is_own: false,
+            // Labelled or assigned, it was updated; asked only where there are more than a look reads.
+            by: found.next.as_ref().map(|_| issue.updated_at.clone()),
         });
     }
     Ok(sightings)

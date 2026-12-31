@@ -114,12 +114,14 @@ describe('GitHub answers that leave things out', () => {
                   nodes: [
                     listed({
                       state: 'CLOSED',
+                      closedAt: '2026-10-12T09:00:00Z',
                       headRefOid: null,
                       author: { __typename: 'User', login: 'ninemate' },
                       commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
                     }),
                     listed({
                       number: 13,
+                      closedAt: null,
                       isCrossRepository: true,
                       headRepositoryOwner: null,
                       author: { __typename: 'Bot', login: 'renovate' },
@@ -142,7 +144,9 @@ describe('GitHub answers that leave things out', () => {
         author: { id: 'ninemate', login: 'ninemate', name: null, bot: false },
         checks: 'passed',
         forkOwner: null,
+        endedAt: '2026-10-12T09:00:00Z',
       })
+      assert.notProperty(fromBot, 'endedAt')
       // A fork GitHub no longer has: it is from a fork, but whose isn't said.
       assert.deepInclude(fromBot, {
         author: { id: 'renovate', login: 'renovate[bot]', name: null, bot: true },

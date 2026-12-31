@@ -287,6 +287,8 @@ impl PullAnswer {
             fork_owner: None,
             review_decision: decision,
             checks: None,
+            // Bitbucket doesn't say when one merged or closed.
+            ended_at: None,
         })
     }
 }

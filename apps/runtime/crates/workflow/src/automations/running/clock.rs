@@ -97,6 +97,10 @@ impl Inner {
             looked.settled = at + SETTLE;
             looked.slept.keep(looked.at, at);
         }
+        // Set back, the clock is long in coming to when it was to settle.
+        if at < looked.at {
+            looked.settled = looked.settled.min(at + SETTLE);
+        }
         looked.at = at;
         let device = self.instance.device_id.clone();
         let read = move |connection: &Connection| Automation::on_device(connection, &device);

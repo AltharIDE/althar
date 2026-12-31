@@ -298,6 +298,8 @@ export interface FakeControls {
   /** Someone merges a change on the host itself. */
   mergeByHand(number: number): void
   close(number: number): void
+  /** Someone touches a change on the host in a way it says nothing of, as with a label: it was updated now. */
+  touch(number: number): void
   /** Someone reopens a closed change on the host itself. */
   reopen(number: number): void
   /** Someone marks a draft ready on the host itself. */
@@ -600,6 +602,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     const at = changes.findIndex((one) => one.number === number)
     changes[at] = { ...stands, mergeCommit: `merge-${number}`, ...rest, state: 'merged' }
     update(number, {})
+    ended.set(number, changeNumbered(number).updatedAt)
     historyOf(repositoryOf.get(number) ?? '', change.target).push(`merge-${number}`)
   }
 
@@ -651,11 +654,16 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     if (change === undefined) throw new Error(`No change ${number}`)
     return change
   }
+  /** When each that merged or closed did. */
+  const ended = new Map<number, string>()
   const update = (number: number, set: Partial<ChangeRequest>) => {
     const index = changes.findIndex((candidate) => candidate.number === number)
     const change = changes[index]
     if (change === undefined) return
-    changes[index] = { ...change, ...set, updatedAt: now() }
+    const at = now()
+    changes[index] = { ...change, ...set, updatedAt: at }
+    if (set.state === 'open') ended.delete(number)
+    else if (set.state !== undefined && set.state !== change.state) ended.set(number, at)
   }
   const person = (login: string, bot = false): Person => (login === me.login ? me : { id: `user-${login}`, login, name: login, bot })
   /** Where issues can be filed: its repositories, by path, then the containers a test added. */
@@ -901,9 +909,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           const fork = forks.get(change.number)
           const conflicts = change.state === 'open' ? (options.conflictsOf?.(change.number) ?? conflicting.get(change.number)) : undefined
           const decision = decided.get(change.number)
+          const over = ended.get(change.number)
           return {
             ...change,
             body: '',
+            ...(over === undefined ? {} : { endedAt: over }),
             ...(conflicts === undefined ? {} : { conflicts }),
             forkOwner: fork === undefined || fork === '' ? null : (fork.split('/')[0] ?? null),
             reviewDecision:
@@ -1577,6 +1587,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     },
     mergeByHand: (number) => land(number),
     close: (number) => update(number, { state: 'closed' }),
+    touch: (number) => update(number, {}),
     reopen: (number) => update(number, { state: 'open' }),
     readyByHand: (number) => update(number, { draft: false }),
     draftByHand: (number) => update(number, { draft: true }),

@@ -11,7 +11,9 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Lane};
 
 use super::super::Definition;
-use super::super::events::{Around, Event, LookAt, Sighted, Sighting, Unsighted, sight, time_of};
+use super::super::events::{
+    Around, Event, LookAt, ReadThrough, Sighted, Sighting, Unsighted, sight, time_of,
+};
 use super::occurrences::{self, Begins, Cause, Kept, Occurrence, Slot, Went};
 use super::starting::Run;
 use super::{Inner, limits, seen};
@@ -24,8 +26,16 @@ const A_RUN: usize = 5;
 
 const NOTHING_YET: &str = "Nothing to run on: it hasn’t happened since it was turned on.";
 
-/// When each automation that listens last looked, and for the time it was turned on: turned on again, it looks at once.
-pub(super) type Heard = HashMap<String, (i64, String)>;
+/// When one that listens last looked, and for the time it was turned on: turned on again, it looks at once. And when each pull
+/// request's comments were last read with all found there seen or run on (`LookAt::read`).
+pub(super) struct Listened {
+    at: i64,
+    since: String,
+    read: HashMap<String, i64>,
+}
+
+/// Each automation that listens.
+pub(super) type Heard = HashMap<String, Listened>;
 
 /// What a run starts on, the oldest first; and how many more wait for its next.
 pub(super) struct Found {
@@ -66,23 +76,30 @@ impl Inner {
         (at, settled): (i64, i64),
         heard: &mut Heard,
     ) -> Result<i64, ActError> {
-        let last = heard.get(&row.id).filter(|(_, of)| of == since);
-        let last = last.map(|(last, _)| *last);
-        if let Some(last) = last.filter(|last| at - last < LISTEN) {
-            return Ok(last + LISTEN);
+        // The clock set back since, it looks now: what it said then may be long to come.
+        let last = heard.get(&row.id).filter(|last| last.since == since);
+        let last = last.filter(|last| at >= last.at);
+        if let Some(last) = last.filter(|last| at - last.at < LISTEN) {
+            return Ok(last.at + LISTEN);
         }
         // Back from sleep, it waits for the computer to settle, as a time it slept through does.
         if at < settled {
             return Ok(settled);
         }
-        heard.insert(row.id.clone(), (at, since.to_owned()));
+        let looks = Listened {
+            at,
+            since: since.to_owned(),
+            read: last.map(|last| last.read.clone()).unwrap_or_default(),
+        };
+        let looks = heard.entry(row.id.clone()).insert_entry(looks).into_mut();
         let kept = row.clone();
         let read = move |connection: &Connection| {
             Ok((all_paused(connection)?, seen::seen(connection, &kept)?))
         };
         let (is_paused, seen) = self.reads.run(Lane::Background, read).await?;
         if !is_paused {
-            self.hear((row, definition, since), event, (at, last), seen)
+            let read = &mut looks.read;
+            self.hear((row, definition, since), event, (at, read), seen)
                 .await?;
         }
         Ok(at + LISTEN)
@@ -107,14 +124,14 @@ impl Inner {
         &self,
         (row, definition, since): (&Automation, &Definition, &str),
         event: &Event,
-        (at, last): (i64, Option<i64>),
+        (at, read): (i64, &mut HashMap<String, i64>),
         seen: Option<HashSet<String>>,
     ) -> Result<(), ActError> {
         let look = LookAt {
             automation_id: row.id.clone(),
             project_id: row.project_id.clone(),
             since: since.to_owned(),
-            last: last.map(iso_of_millis),
+            read: read.clone(),
             is_first: seen.is_none(),
             seen: seen.clone().unwrap_or_default(),
         };
@@ -140,10 +157,14 @@ impl Inner {
             let keeping = self.ledger.write(None, move |writing| {
                 seen::starts_with(writing, &row, &since, &keys)
             });
-            return keeping.await;
+            keeping.await?;
+            read.extend(sighted.read.into_iter().map(|one| (one.on, at)));
+            return Ok(());
         };
-        self.keeps_up((row, since), &sighted, &seen).await?;
-        let fresh = fresh(sighted.sightings, &seen);
+        let mut handled = self.keeps_up((row, since), &sighted, seen).await?;
+        let through = sighted.read;
+        read_through(&through, &handled, (at, read));
+        let fresh = fresh(sighted.sightings, &handled);
         // Its last run still going, what came waits for the next look, which finds it again.
         let id = row.id.clone();
         let going = move |connection: &Connection| limits::is_going(connection, &id);
@@ -151,19 +172,22 @@ impl Inner {
             return Ok(());
         }
         let slot = look_of(at, &self.zone());
-        let found = Some(Found::of(fresh, A_RUN));
+        let found = Some(Ok(Found::of(fresh, A_RUN)));
         let of = (Cause::Schedule, Some(slot.as_str()));
         self.fire(row, definition, of, at, found).await?;
-        self.keep_what_ran((row, since), slot).await
+        handled.extend(self.keep_what_ran((row, since), slot).await?);
+        read_through(&through, &handled, (at, read));
+        Ok(())
     }
 
-    /// Lets go of what isn't so any more, and keeps as seen what its own runs did, which it never runs on.
+    /// Lets go of what isn't so any more, and keeps as seen what its own runs did, which it never runs on, and what was so
+    /// before it was turned on, past where its first look read. All it has seen, then.
     async fn keeps_up(
         &self,
         (row, since): (&Automation, &str),
         sighted: &Sighted,
-        seen: &HashSet<String>,
-    ) -> Result<(), ActError> {
+        mut seen: HashSet<String>,
+    ) -> Result<HashSet<String>, ActError> {
         let now: HashSet<&str> = sighted
             .sightings
             .iter()
@@ -171,23 +195,28 @@ impl Inner {
             .collect();
         let gone = seen.iter().filter(|key| !now.contains(key.as_str()));
         let gone: Vec<String> = gone.filter(|_| sighted.is_whole).cloned().collect();
-        let own = sighted.sightings.iter().filter(|one| one.is_own);
-        let own = own.filter(|one| !seen.contains(&one.key));
-        let own: Vec<String> = own.map(|one| one.key.clone()).collect();
-        if gone.is_empty() && own.is_empty() {
-            return Ok(());
+        let on = time_of(since);
+        let was_before = |one: &Sighting| one.by.as_ref().is_some_and(|by| time_of(by) <= on);
+        let known = sighted.sightings.iter();
+        let known = known.filter(|one| one.is_own || was_before(one));
+        let known = known.filter(|one| !seen.contains(&one.key));
+        let known: Vec<String> = known.map(|one| one.key.clone()).collect();
+        if gone.is_empty() && known.is_empty() {
+            return Ok(seen);
         }
+        seen.extend(known.iter().cloned());
         let (row, since) = (row.clone(), since.to_owned());
         let keeping = self.ledger.write(None, move |writing| {
             for key in &gone {
                 seen::let_go(writing, &row.id, key)?;
             }
-            for key in &own {
+            for key in &known {
                 seen::keep(writing, (&row.id, &row.project_id), &since, key)?;
             }
             Ok::<_, ActError>(())
         });
-        keeping.await
+        keeping.await?;
+        Ok(seen)
     }
 
     /// Keeps what its run has as seen, one whose task couldn't start too: the next look doesn't run on it again.
@@ -195,7 +224,7 @@ impl Inner {
         &self,
         (row, since): (&Automation, &str),
         slot: String,
-    ) -> Result<(), ActError> {
+    ) -> Result<Vec<String>, ActError> {
         let (row, since) = (row.clone(), since.to_owned());
         let keeping = self.ledger.write(None, move |writing| {
             let had = "SELECT subject FROM automation_occurrences WHERE automation_id = ?1 AND slot = ?2 AND subject <> ''";
@@ -205,7 +234,7 @@ impl Inner {
             for subject in &had {
                 seen::keep(writing, (&row.id, &row.project_id), &since, subject)?;
             }
-            Ok::<_, ActError>(())
+            Ok::<_, ActError>(had)
         });
         keeping.await
     }
@@ -242,7 +271,7 @@ impl Inner {
             automation_id: row.id.clone(),
             project_id: row.project_id.clone(),
             since: row.since.clone().unwrap_or_else(|| iso_of_millis(0)),
-            last: None,
+            read: HashMap::new(),
             is_first: false,
             seen: HashSet::new(),
         };
@@ -304,6 +333,17 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+/// Keeps each pull request whose comments a look read, at `at`, as read, where all found there was seen or run on: else a later
+/// look finds what is left again.
+fn read_through(
+    through: &[ReadThrough],
+    handled: &HashSet<String>,
+    (at, read): (i64, &mut HashMap<String, i64>),
+) {
+    let is_read = |one: &&ReadThrough| one.found.iter().all(|key| handled.contains(key));
+    read.extend(through.iter().filter(is_read).map(|one| (one.on.clone(), at)));
 }
 
 /// What a look found that it hasn't seen, the oldest first, and the same thing twice in one look (a pull request in two of its

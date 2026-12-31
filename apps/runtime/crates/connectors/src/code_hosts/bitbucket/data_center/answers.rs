@@ -115,6 +115,8 @@ shape! {
         links?: OwnLinks,
         properties?: Properties,
         updated("updatedDate"): Num,
+        // As it merged, too.
+        closed("closedDate")?: Option<Num>,
     }
 }
 
@@ -251,6 +253,7 @@ impl PullAnswer {
             fork_owner: (!own).then(|| self.from.repository.project.key.clone()),
             review_decision: decision,
             checks: None,
+            ended_at: self.closed.flatten().map(time_of).transpose()?,
         })
     }
 }

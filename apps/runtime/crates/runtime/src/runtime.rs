@@ -597,6 +597,7 @@ impl Runtime {
             plans: plans.clone(),
             course,
             changes: changes.clone(),
+            runs: runs.clone(),
             connections: connections.clone(),
             limits: agents.services.limits.clone(),
             live: live.clone(),

@@ -16,7 +16,7 @@ mod issues;
 mod own;
 mod pull_requests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use althar_connectors::dates::date_parse;
 use althar_rt_place::connections::Connections;
@@ -24,6 +24,11 @@ use althar_rt_store::{ReadError, Reads};
 use serde_json::Value;
 
 use self::filters::{Compared, Filters};
+
+/// Pages its first look reads at most, a hundred each, of open pull requests as of issues: read to the end, so what was so
+/// before it was turned on isn't taken for new. Every look reads as many issues where no search finds the ones it is after:
+/// whose label contains or matches something.
+const FIRST_PAGES: usize = 10;
 
 /// What it happens to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +131,16 @@ pub(super) struct Sighting {
     pub(super) said: String,
     /// The automation's own run did it: seen, and never run on.
     pub(super) is_own: bool,
+    /// When it can have come to be so at the latest, where that is known: one so by the time the automation was turned on was
+    /// so already, though its first look didn't read as far.
+    pub(super) by: Option<String>,
+}
+
+/// A pull request whose comments a look read, and what it found there: read, once all of it was seen or run on.
+#[derive(Debug)]
+pub(super) struct ReadThrough {
+    pub(super) on: String,
+    pub(super) found: Vec<String>,
 }
 
 /// What a look sighted.
@@ -138,6 +153,7 @@ pub(super) struct Sighted {
     pub(super) failed: Vec<String>,
     /// Every failure was the network's or the host's limit, which pass by themselves.
     pub(super) is_passing: bool,
+    pub(super) read: Vec<ReadThrough>,
 }
 
 /// Why a look couldn't look, and whether that passes by itself.
@@ -151,9 +167,10 @@ pub(super) struct Unsighted {
 pub(super) struct LookAt {
     pub(super) automation_id: String,
     pub(super) project_id: String,
-    /// When the automation was turned on, and when it last looked.
+    /// When the automation was turned on.
     pub(super) since: String,
-    pub(super) last: Option<String>,
+    /// When each pull request's comments were last read with all found there seen or run on (`ReadThrough::on`).
+    pub(super) read: HashMap<String, i64>,
     /// What it sights is only kept as so already: what it can't read to be sure of is taken as so too.
     pub(super) is_first: bool,
     /// The keys it has seen: what it wouldn't run on costs no call to learn more of.
@@ -168,9 +185,11 @@ pub(super) struct Around<'a> {
 }
 
 /// What a part of a look found, and whether it was read to its end.
+#[derive(Default)]
 struct Found {
     sightings: Vec<Sighting>,
     is_whole: bool,
+    read: Vec<ReadThrough>,
 }
 
 /// A time as its milliseconds: hosts and trackers write theirs each their own way, with an offset or none, with

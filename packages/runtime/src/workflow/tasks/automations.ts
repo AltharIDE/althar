@@ -1203,14 +1203,10 @@ export class Automations extends Context.Service<
         cause: 'schedule' | 'now',
         slot: string,
         due: number,
-        heard?: Listed,
+        listed: Listed,
       ) =>
         Effect.gen(function* () {
-          const work = definition.work.kind === 'review' ? definition.work : undefined
-          const reviewRequested = work?.reviewRequested
-          // One that listens never reviews what was open when it started, unless the person asks it to run now.
-          const before = cause === 'schedule' && !isTimed(definition.schedule) ? yield* openBefore(row) : null
-          const listed = heard ?? (yield* subjectsOf(row, work, definition.schedule, before ?? undefined))
+          const reviewRequested = definition.work.kind === 'review' && definition.work.reviewRequested
           if (!('subjects' in listed)) return yield* end(occurrenceId, 'failed', listed.failed)
           if (listed.subjects.length === 0)
             return yield* end(
@@ -1310,7 +1306,8 @@ export class Automations extends Context.Service<
             if (stopped !== null && cause === 'now') return yield* refused(stopped.why)
             const id = yield* newId(Ids.automationOccurrence)
             // A look that found pull requests it can't start is said once an hour, not at every look: they wait for the next.
-            const at = slot === null ? `now:${id}` : stopped !== null && heard !== undefined ? hourOf(slot) : slot
+            const isLook = heard !== undefined && !isTimed(definition.schedule)
+            const at = slot === null ? `now:${id}` : stopped !== null && isLook ? hourOf(slot) : slot
             const recorded = yield* record({
               row,
               cause,
@@ -1442,9 +1439,28 @@ export class Automations extends Context.Service<
         })
 
       /**
-       * An occurrence's work, started; where it fails, the occurrence says why. One on an event runs on what its look
-       * found, or, asked to run now, on the latest it hasn't run on: a review or a task of each.
+       * What a run is on, where its hosts or its trackers say: for a review, the pull requests it finds; for one on an event asked
+       * to run now, the latest it hasn't run on. Undefined where nothing is read for it.
        */
+      const runsOn = (row: Row, definition: AutomationDefinition, cause: 'schedule' | 'now') =>
+        Effect.gen(function* () {
+          if (cause === 'now' && hears(definition)) return yield* latest(row, definition.schedule)
+          if (definition.work.kind !== 'review') return undefined
+          // One that listens never reviews what was open when it started, unless the person asks it to run now.
+          const before = cause === 'schedule' && !isTimed(definition.schedule) ? yield* openBefore(row) : null
+          return yield* subjectsOf(row, definition.work, definition.schedule, before ?? undefined)
+        }).pipe(contained('Automations.runsOn', () => ({ failed: 'Althar couldn’t start its task.', passing: false })))
+
+      /**
+       * The same, read before the run takes its turn to start, as a host may be slow and every other run waits for that turn;
+       * which checks again what stops it. Undefined where something does already: it says so as it starts.
+       */
+      const readFirst = (row: Row, definition: AutomationDefinition, cause: 'schedule' | 'now') =>
+        Effect.gen(function* () {
+          return (yield* blocked(row, definition, cause))?.why === undefined ? yield* runsOn(row, definition, cause) : undefined
+        })
+
+      /** An occurrence's work, started; where it fails, the occurrence says why. */
       const work = (
         row: Row,
         definition: AutomationDefinition,
@@ -1455,10 +1471,11 @@ export class Automations extends Context.Service<
         heard?: Listed,
       ) =>
         Effect.gen(function* () {
-          const found = heard ?? (cause === 'now' && hears(definition) ? yield* latest(row, definition.schedule) : undefined)
+          // Not read before, as something stopped it then that doesn't any more, it is read now.
+          const found = heard ?? (yield* runsOn(row, definition, cause))
+          if (found === undefined) return yield* startTask(row, definition, occurrenceId, due)
           if (definition.work.kind === 'review') return yield* startReviews(row, definition, occurrenceId, cause, slot, due, found)
-          if (found !== undefined) return yield* startTasks(row, definition, occurrenceId, cause, slot, due, found)
-          return yield* startTask(row, definition, occurrenceId, due)
+          return yield* startTasks(row, definition, occurrenceId, cause, slot, due, found)
         }).pipe(
           contained('Automations.start', () => 'failed' as const),
           Effect.flatMap((outcome) =>
@@ -1473,7 +1490,7 @@ export class Automations extends Context.Service<
           if (!asSeen(row, (yield* askShows(itemId, seen)).seen))
             return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
           const definition = yield* definitionIn(row)
-          yield* fire(row, definition, 'now', null, nowOf())
+          yield* fire(row, definition, 'now', null, nowOf(), yield* readFirst(row, definition, 'now'))
           yield* answered(itemId)
           yield* refreshCards(automationId)
         })
@@ -1522,8 +1539,11 @@ export class Automations extends Context.Service<
           )
         })
 
-      /** When each automation that listens last looked, and for the time it was turned on: turned on again, it looks at once. */
-      const looked = new Map<string, { readonly at: number; readonly since: string }>()
+      /**
+       * When each automation that listens last looked, and for the time it was turned on: turned on again, it looks at once.
+       * And when each pull request's comments were last read with all found there seen or run on (`LookAt.read`).
+       */
+      const looked = new Map<string, { readonly at: number; readonly since: string; readonly read: Map<string, number> }>()
 
       /**
        * A look of one that runs as pull requests come in: its first since it was turned on keeps what is open, and
@@ -1535,13 +1555,16 @@ export class Automations extends Context.Service<
           const since = row.since
           if (since === null) return at + every
           const last = looked.get(row.id)
-          if (last !== undefined && last.since === since && at - last.at < every) return last.at + every
+          // The clock set back since, it looks now: what it said then may be long to come.
+          const back = last !== undefined && at < last.at
+          if (last !== undefined && last.since === since && !back && at - last.at < every) return last.at + every
           // Back from sleep, it waits for the computer to settle, as a slot it slept through does.
           if (at < settledAt) return settledAt
-          looked.set(row.id, { at, since })
+          const read = last === undefined || last.since !== since || back ? new Map<string, number>() : last.read
+          looked.set(row.id, { at, since, read })
           if (yield* allPaused) return at + every
           if (hears(definition)) {
-            yield* hear(row, definition, since, at, last?.since === since ? last.at : null)
+            yield* hear(row, definition, since, at, read)
             return at + every
           }
           if (definition.work.kind !== 'review') return at + every
@@ -1589,7 +1612,7 @@ export class Automations extends Context.Service<
         definition: AutomationDefinition & { readonly schedule: EventSchedule },
         since: string,
         at: number,
-        last: number | null,
+        read: Map<string, number>,
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1597,7 +1620,7 @@ export class Automations extends Context.Service<
           const sighted = yield* sight(row.projectId, definition.schedule, {
             automationId: row.id,
             since,
-            last: last === null ? null : new Date(last).toISOString(),
+            read,
             listed: listedAtOnce,
             first: seen === null,
             ...(seen === null ? {} : { seen }),
@@ -1606,12 +1629,13 @@ export class Automations extends Context.Service<
           if (!sighted.passing && failed !== '') yield* couldNotList(row, at, failed)
           if (!('sightings' in sighted)) return
           if (seen === null) {
-            if (sighted.failed.length === 0)
-              yield* keepOpenBefore(
-                row,
-                since,
-                sighted.sightings.map((one) => one.key),
-              )
+            if (sighted.failed.length > 0) return
+            yield* keepOpenBefore(
+              row,
+              since,
+              sighted.sightings.map((one) => one.key),
+            )
+            for (const one of sighted.read) read.set(one.on, at)
             return
           }
           const now = new Set(sighted.sightings.map((one) => one.key))
@@ -1626,10 +1650,20 @@ export class Automations extends Context.Service<
               since,
               listedAt,
             })}`
-          // What its own run did is seen, and never run on.
-          for (const one of sighted.sightings) if (one.own === true && !seen.has(one.key)) yield* keep(one.key)
+          // What its own run did is seen, and never run on; and what was so before it was turned on, past where its first look read.
+          const before = (one: Sighting) => one.by !== undefined && Date.parse(one.by) <= Date.parse(since)
+          const handled = new Set(seen)
+          for (const one of sighted.sightings)
+            if ((one.own === true || before(one)) && !seen.has(one.key)) {
+              yield* keep(one.key)
+              handled.add(one.key)
+            }
+          const readThrough = () => {
+            for (const one of sighted.read) if (one.found.every((key) => handled.has(key))) read.set(one.on, at)
+          }
+          readThrough()
           const fresh = sighted.sightings
-            .filter((one) => !seen.has(one.key) && one.own !== true)
+            .filter((one) => !handled.has(one.key))
             .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
             // The same thing twice in one look (a pull request in two of its repositories' listings) runs once.
             .filter((one, i, all) => all.findIndex((other) => other.key === one.key) === i)
@@ -1640,7 +1674,11 @@ export class Automations extends Context.Service<
           // What its run has is seen, one whose task couldn't start too: the next look doesn't run on it again.
           const had = yield* sql<{ subject: string }>`
             SELECT subject FROM automation_occurrences WHERE automation_id = ${row.id} AND slot = ${slot} AND subject <> ''`
-          for (const one of had) yield* keep(one.subject)
+          for (const one of had) {
+            yield* keep(one.subject)
+            handled.add(one.subject)
+          }
+          readThrough()
         })
 
       /** What an event's automation runs on when asked to run now: the latest thing it is so of that it hasn't run on. */
@@ -1650,7 +1688,6 @@ export class Automations extends Context.Service<
           const sighted = yield* sight(row.projectId, schedule, {
             automationId: row.id,
             since: row.since ?? new Date(0).toISOString(),
-            last: null,
             listed: listedAtOnce,
           })
           if (!('sightings' in sighted)) return sighted
@@ -1697,6 +1734,8 @@ export class Automations extends Context.Service<
           settledAt = at + settle
           slept.push({ from: lookedAt, to: at })
         }
+        // Set back, the clock is long in coming to when it was to settle.
+        if (at < lookedAt) settledAt = Math.min(settledAt, at + settle)
         lookedAt = at
         const zone = zoneOf()
         const rows = yield* sql<Row>`
@@ -1728,7 +1767,7 @@ export class Automations extends Context.Service<
             }
             // Come while the computer slept: it waits for the computer to settle, then runs once.
             if (late && at < settledAt) return settledAt
-            yield* fire(row, definition, 'schedule', slot, time)
+            yield* fire(row, definition, 'schedule', slot, time, yield* readFirst(row, definition, 'schedule'))
             return coming
           }).pipe(contained('Automations.look', () => at + tick))
           next = Math.min(next, due)
@@ -1890,7 +1929,9 @@ export class Automations extends Context.Service<
             const found = yield* placed(row.value, definition)
             if (found?.why !== undefined) return yield* end(one.id, 'skipped', found.why)
             if (found?.instead !== undefined) yield* keepLine(one.id, found.line)
-            yield* admitted(work(row.value, found?.instead ?? definition, one.id, one.cause, one.slot, Date.parse(one.dueAt)))
+            const runs = found?.instead ?? definition
+            const on = yield* runsOn(row.value, runs, one.cause)
+            yield* admitted(work(row.value, runs, one.id, one.cause, one.slot, Date.parse(one.dueAt), on))
           }).pipe(contained('Automations.recover', () => undefined))
       })
 
