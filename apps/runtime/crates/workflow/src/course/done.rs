@@ -86,24 +86,3 @@ pub(super) fn doneable(
     })?;
     Ok(found.flatten())
 }
-
-/// Whether a task is an aside that hasn't begun: its first step held for its checkout, its card asking the person about it
-/// or waiting. Clearing it would throw away work they never saw start, so it is held instead, which takes its run back.
-pub(super) fn holds_for_checkout(
-    connection: &Connection,
-    task_id: &str,
-) -> Result<bool, ReadError> {
-    let waiting = first(
-        connection,
-        "SELECT 1 FROM tasks k
-            JOIN runs r ON r.task_id = k.id AND r.state = 'running'
-            JOIN task_plans p ON p.id = r.plan_id AND p.state = 'accepted'
-            WHERE k.id = ?1 AND k.shelf = 'scratch' AND k.state IN ('draft', 'open')
-              AND EXISTS (SELECT 1 FROM workflow_executions e JOIN nodes n ON n.execution_id = e.id
-                JOIN node_attempts a ON a.node_id = n.id
-                WHERE e.run_id = r.id AND a.state = 'held' AND a.hold_reason = 'checkout') LIMIT 1",
-        [task_id],
-        |_| Ok(()),
-    )?;
-    Ok(waiting.is_some())
-}

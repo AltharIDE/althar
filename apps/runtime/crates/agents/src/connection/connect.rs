@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use althar_kit::background::{Background, Queue, Scope, Work};
+use althar_kit::machine::groups::ASKS;
 use althar_kit::machine::groups::StopReport;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
@@ -508,6 +509,11 @@ impl Held {
     async fn close(self) -> Option<StopReport> {
         self.client.release_all(self.closes).await;
         self.client.rpc.close(closed_error());
+        // Where it can't be asked to stop (Windows), its input's end asks it: otherwise every stop waits its grace out, and
+        // what is known once it has gone, as the models an agent lists, comes that much later.
+        if !ASKS {
+            self.client.rpc.hangs_up();
+        }
         let report = match self.owned {
             Some(owned) => Some(owned.stop(GRACE).await),
             None => None,

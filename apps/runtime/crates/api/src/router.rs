@@ -285,6 +285,7 @@ served! {
         "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
     ) => tasks::create_task;
     command StopTask => tasks::stop_task;
+    command StopHelper => tasks::stop_helper;
     command ResumeTask => tasks::resume_task;
     command AbandonTask => tasks::abandon_task;
     command MarkTaskDone => tasks::mark_task_done;
@@ -348,6 +349,8 @@ served! {
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
     command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
     command SetReviewAfterMerge => plans::set_review_after_merge;
+    command FixAfterMerge => plans::fix_after_merge;
+    command LeaveAfterMerge => plans::leave_after_merge;
     command StartPlan => plans::start_plan;
     command HoldPlan => plans::hold_plan;
     command PlacePlan => plans::place_plan;
@@ -493,6 +496,7 @@ served! {
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command StopBackground => runs::stop_background;
+    command RunIt => runs::run_it;
     command StopRunning => runs::stop_running;
     command ClearBackground => runs::clear_background;
     answer ReadBackgroundOutput => runs::read_background_output;

@@ -5,37 +5,9 @@
       "area": "Reviews",
       "needs": "The review drafts’ store and the runs of reviews.",
       "tools": [
-        "draft_review",
-        "run_it",
-        "review_pull_request",
-        "offer_review",
         "skip_review",
         "review_after_merge",
-        "add_review",
         "answer_review_after_merge"
-      ]
-    },
-    {
-      "area": "Helpers",
-      "needs": "The agents a lead starts beside it, and their threads.",
-      "tools": ["ask_helper", "start_helper", "stop_helper"]
-    },
-    {
-      "area": "Plans, tasks and what they do next",
-      "needs": "The runs’ rounds, stops and answers (workflow/runs/planChanges.ts, coordinator/taskActions.ts), and what goes outside the project. A Ship its lead asks for once its turn ends (`ship_task`) is let go as its task is stopped (`dropKept`).",
-      "tools": [
-        "push_task",
-        "ship_task",
-        "start_change",
-        "join_changes",
-        "add_part",
-        "change_part",
-        "remove_part",
-        "work_toward",
-        "find_base_again",
-        "open_task_pull_request",
-        "push_task_branch",
-        "resolve_conflicts"
       ]
     }
   ]

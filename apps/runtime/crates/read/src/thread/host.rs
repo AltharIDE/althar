@@ -179,15 +179,37 @@ pub fn host_of(
     Ok(text_or_none(&host, "name").map(str::to_owned))
 }
 
+/// A project's code host by its name, and whether it is connected, from a moment of the store alone.
+pub fn host_and_connected(
+    connection: &Connection,
+    reading: &Reading,
+    project_id: &str,
+) -> Result<Option<(String, bool)>, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = Facts::new(connection, reading, now, &reading.asked, true);
+    let host = host_for(&facts, project_id)?;
+    let connected = host["connected"] == Value::Bool(true);
+    Ok(text_or_none(&host, "name").map(|name| (name.to_owned(), connected)))
+}
+
 /// The route a press without one takes, as the task's card offers it.
 pub fn route_of(
     connection: &Connection,
     reading: &Reading,
-    (project_id, task_id): (&str, &str),
+    of: (&str, &str),
 ) -> Result<Option<Route>, ReadError> {
+    Ok(route_and_reviewable(connection, reading, of)?.map(|(route, _)| route))
+}
+
+/// The same, with whether its plan has a reviewer to read the work before it goes up.
+pub fn route_and_reviewable(
+    connection: &Connection,
+    reading: &Reading,
+    (project_id, task_id): (&str, &str),
+) -> Result<Option<(Route, bool)>, ReadError> {
     let now = reading.clock.now_millis();
     let facts = Facts::new(connection, reading, now, &reading.asked, true);
-    Ok(Route::read(
-        &ship_route(&facts, project_id, task_id)?["route"],
-    ))
+    let own = ship_route(&facts, project_id, task_id)?;
+    let reviewable = own["reviewable"] == Value::Bool(true);
+    Ok(Route::read(&own["route"]).map(|route| (route, reviewable)))
 }

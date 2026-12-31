@@ -21,6 +21,7 @@ use althar_rt_api::{ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::canvases::look::Draws;
 use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
+use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
@@ -82,7 +83,8 @@ use althar_rt_workers::execution::Execution;
 use althar_rt_workers::network;
 use althar_rt_workflow::automations::running::{self, Automations};
 use althar_rt_workflow::busy::{self, Busy};
-use althar_rt_workflow::changes::{self, Changes};
+use althar_rt_workflow::changes::ship::kept::KeptShips;
+use althar_rt_workflow::changes::{self, Catalog, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::tools::IssueTools;
@@ -92,8 +94,10 @@ use althar_rt_workflow::errands::{Errands, tools::ErrandTools};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::integrations::{self, IntegrationTools};
 use althar_rt_workflow::line::{self, MergeLine};
-use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
+use althar_rt_workflow::plans::{self, Grown, Plans};
 use althar_rt_workflow::pull_requests::{self, tools::PullRequestTools};
+use althar_rt_workflow::reviews::after_merge::{self, MergeReviews};
+use althar_rt_workflow::reviews::of_others::{self, Reviews};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::tools::RunTools;
 use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
@@ -291,6 +295,7 @@ impl Runtime {
                 release: worker_release(),
                 connects: None,
             },
+            git.clone(),
             scope,
         );
         reading.minding.workers_are(Arc::new(workers.clone()));
@@ -563,6 +568,7 @@ impl Runtime {
             folders: task_folders.clone(),
             setups: setups.clone(),
         }));
+        let kept_ships = KeptShips::default();
         let course = Arc::new(Course::new(course::Parts {
             ledger: ledger.clone(),
             queries: queries.clone(),
@@ -573,6 +579,7 @@ impl Runtime {
             going: going.clone(),
             follow_ups: follow_ups.clone(),
             live: live.clone(),
+            kept_ships: kept_ships.clone(),
         }));
         let checkouts = Checkouts::new(checkouts::Parts {
             ledger: ledger.clone(),
@@ -624,10 +631,10 @@ impl Runtime {
         );
         busy.begin(background, scope, &live, &follow_ups);
         let models = agents.services.models.clone();
-        let catalog = move || -> BoxFuture<'static, _> {
+        let catalog: Catalog = Arc::new(move || -> BoxFuture<'static, _> {
             let models = models.clone();
             Box::pin(async move { models.catalog().await.unwrap_or_default() })
-        };
+        });
         let lead = Arc::new(Leads {
             sessions: sessions.clone(),
             instance: launch.instance.clone(),
@@ -636,6 +643,7 @@ impl Runtime {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
             connections: connections.clone(),
+            git: queries.git.clone(),
             clock: background.clock().clone(),
             agents: credited.clone(),
             going: going.clone(),
@@ -657,14 +665,28 @@ impl Runtime {
             lead: lead.clone(),
             launch_id: launch.id.clone(),
             agents: credited.clone(),
-            models: Arc::new(catalog),
+            models: catalog.clone(),
             local: local.clone(),
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
             says: Arc::new(change_said),
             busy: busy.clone(),
+            kept_ships,
         });
+        let merge_reviews = MergeReviews::new(after_merge::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            git: git.clone(),
+            sessions: sessions.clone(),
+            agents: credited.clone(),
+            models: catalog,
+            says: Arc::new(change_said),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        merge_reviews.follow(&follow_ups, scope);
+        changes.reviewed_after(merge_reviews.clone());
         changes.reconcile().await;
         changes.begin();
         changes.follow_ends();
@@ -686,6 +708,7 @@ impl Runtime {
             out_of_usage: out_of_usage.clone(),
             checkouts: checkouts.clone(),
             changes: changes.clone(),
+            merge_reviews: merge_reviews.clone(),
             says: Arc::new(change_said),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
@@ -729,7 +752,16 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             says: tools::SAYS,
         });
-        // No review of a pull request is led here yet.
+        let reviews = Reviews::new(of_others::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: git.clone(),
+            worktree_root: environment.worktrees.clone(),
+            room: Room::default(),
+            sessions: sessions.clone(),
+            agents: credited.clone(),
+        });
         let plans = Plans::new(plans::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -739,7 +771,7 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             busy: busy.clone(),
             runs: runs.clone(),
-            reviews: Arc::new(NoReviews),
+            reviews: reviews.clone(),
             failures: failures.clone(),
             grown: grows,
         });
@@ -767,6 +799,8 @@ impl Runtime {
             course,
             changes: changes.clone(),
             runs: runs.clone(),
+            reviews: reviews.clone(),
+            says: Arc::new(change_said),
             connections: connections.clone(),
             limits: agents.services.limits.clone(),
             live: live.clone(),
@@ -834,6 +868,20 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let helpers = Helpers::new(helpers::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            sessions: sessions.clone(),
+            limits: agents.services.limits.clone(),
+            plan_usage: agents.services.plan_usage.clone(),
+            follow_ups: follow_ups.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+        });
+        let helpers = helpers.await.map_err(StartError::Agents)?;
+        helpers.follow(scope);
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -847,7 +895,9 @@ impl Runtime {
             drafting: drafting.clone(),
             picks,
             runs: runs.clone(),
+            reviews: reviews.clone(),
             goals: Default::default(),
+            helpers: helpers.clone(),
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
@@ -906,6 +956,7 @@ impl Runtime {
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
         automations.begin(scope);
+        helpers.begin(scope);
         canvas_saves.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
@@ -951,6 +1002,7 @@ impl Runtime {
             plans,
             elsewhere,
             automations,
+            helpers,
             runs,
             moves,
             settings,
@@ -967,6 +1019,8 @@ impl Runtime {
             }),
             chats,
             changes,
+            merge_reviews,
+            reviews: reviews.clone(),
             drafts,
             merge_line,
             identities: identities.clone(),

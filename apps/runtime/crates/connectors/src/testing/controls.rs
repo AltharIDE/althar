@@ -260,6 +260,7 @@ impl FakeService {
     #[track_caller]
     pub fn push_to(&self, number: u64, head: Option<&str>) -> String {
         let mut state = self.lock();
+        self.see_pushes(&mut state);
         let head = match head {
             Some(head) => head.to_owned(),
             None => {

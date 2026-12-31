@@ -11,18 +11,35 @@ use althar_words::words;
 pub fn code_words(code: &Code) -> Option<String> {
     let work = words().errors.work;
     Some(match code {
-        Code::ChangeRefused { why, name, .. } => {
+        Code::ChangeRefused {
+            why,
+            name,
+            repository,
+            repositories,
+            branch,
+            ..
+        } => {
             let table = work.change_refused;
+            let has: Vec<&str> = repositories.iter().flatten().map(String::as_str).collect();
+            let of = &Change {
+                name: name.as_deref().unwrap_or_default(),
+                repository: repository.as_deref().unwrap_or_default(),
+                repositories: &has,
+                branch: branch.as_deref().unwrap_or_default(),
+            };
             match why {
                 ChangeRefusedWhy::TaskGone => table.task_gone(),
                 ChangeRefusedWhy::ReviewStays => table.review_stays(),
                 ChangeRefusedWhy::ReviewFromPullRequest => table.review_from_pull_request(),
-                ChangeRefusedWhy::NoReviewerModel => table.no_reviewer_model(&Change {
-                    name: name.as_deref().unwrap_or_default(),
-                    repository: "",
-                    repositories: &[],
-                    branch: "",
-                }),
+                ChangeRefusedWhy::NoReviewerModel => table.no_reviewer_model(of),
+                ChangeRefusedWhy::Unnamed => table.unnamed(),
+                ChangeRefusedWhy::NoWorktree => table.no_worktree(),
+                ChangeRefusedWhy::NoRepository => table.no_repository(of),
+                ChangeRefusedWhy::NameTaken => table.name_taken(of),
+                ChangeRefusedWhy::NothingBelow => table.nothing_below(of),
+                ChangeRefusedWhy::NothingWaited => table.nothing_waited(of),
+                ChangeRefusedWhy::StacksAndWaits => table.stacks_and_waits(),
+                ChangeRefusedWhy::BranchTaken => table.branch_taken(of),
                 _ => return None,
             }
         }
@@ -54,7 +71,14 @@ pub fn code_words(code: &Code) -> Option<String> {
                 ReviewRefusedWhy::Several => table.several(of),
                 ReviewRefusedWhy::NotThere => table.not_there(),
                 ReviewRefusedWhy::HostSaid => table.host_said(of),
+                ReviewRefusedWhy::Unsupported => table.unsupported(),
+                ReviewRefusedWhy::Closed => table.closed(of),
+                ReviewRefusedWhy::Unfetched => table.unfetched(of),
+                ReviewRefusedWhy::HeadMoved => table.head_moved(of),
                 ReviewRefusedWhy::NoAgent => table.no_agent(),
+                ReviewRefusedWhy::Settled => table.settled(),
+                ReviewRefusedWhy::NothingToRun => table.nothing_to_run(),
+                ReviewRefusedWhy::CopyElsewhere => table.copy_elsewhere(),
                 ReviewRefusedWhy::NothingRuns => table.nothing_runs(),
                 _ => return None,
             }

@@ -79,6 +79,12 @@ impl Changes {
         Ok(after.collect())
     }
 
+    /// How many commits of a task's no pull request open or merged has: what its next Ship sends in one of their own.
+    pub async fn commits_waiting(&self, task_id: &str) -> Result<usize, Failed> {
+        let after = self.0.listening.unshipped_of(task_id).await?;
+        Ok(after.iter().map(|one| one.commits.len()).sum())
+    }
+
     /// Whether a task has a pull request, in any of its repositories, whatever became of it.
     pub(crate) async fn has_any(&self, task_id: &str) -> Result<bool, ReadError> {
         let task = task_id.to_owned();

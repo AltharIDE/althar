@@ -3,21 +3,50 @@
 //! configuration listens for them from the start; one that doesn't opens its worker port the first time the person adds a worker, as
 //! its own authority, without a restart.
 
+mod agents;
+mod at_work;
+mod commands;
+mod folders;
+mod holds;
+mod keeping;
+mod moving;
+mod opening;
+mod pushes;
+mod record;
+mod said;
+
+pub use agents::{Agent, Beside, Checkpoint, Ended, Helper};
+pub use at_work::Held;
+pub use commands::{At, Read, ReadPart, Shows, Started};
+pub use folders::{
+    Aside, Assigned, Begins, FetchesFrom, HowOpens, Opening, OpensFolder, Owned, TaskFolders,
+};
+pub use holds::{Opened, Reserved, WentThere};
+pub use keeping::Away;
+pub use moving::{ClosedFolder, HeldFolder};
+pub use opening::FROM_WORKER;
+pub use pushes::{BranchPush, Bundled, NotPushed, PushFailed, SentBack, send_script};
+pub use said::Behind;
+
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
-use althar_kit::background::{First, Queue, Scope};
+use althar_git::Git;
+use althar_kit::background::{Background, First, KeyedLock, Queue, Scope};
 use althar_rt_reach::relay::RelayStream;
 use althar_rt_reach::relay::door::TakesWorkers;
 use futures_util::future::BoxFuture;
 
 use crate::codes::{Grant, Made};
 use crate::enrolled::{Enrolled, Listed, Resume, WorkersHere};
+use crate::ledger::Ledger;
 use crate::network::{Opens, Workers};
+use crate::runs::pool::RepositoryAccess;
 use crate::runs::said::MOST_SERVER_PROGRAMS;
-use crate::runs::updates::UPDATE_UNSUPPORTED;
+use crate::runs::settled::Refused;
+use crate::runs::updates::{UPDATE_UNSUPPORTED, UpdateState};
 
 /// How often the agents installed here are looked at, for the workers that are to have them.
 const WANTED_EVERY: Duration = Duration::from_secs(10);
@@ -46,6 +75,12 @@ struct Shared {
     workers: OnceLock<Workers>,
     kept: Mutex<Kept>,
     told: Queue<Told>,
+    git: Git,
+    /// The task folders open on them.
+    holds: Mutex<holds::Holds>,
+    /// One opening of a task's folder at a time, by its worktree. Tasks open side by side.
+    openings: KeyedLock,
+    folders: RwLock<Option<Arc<dyn TaskFolders>>>,
 }
 
 /// What the runtime gave the workers, most likely before there were any: given them as their port opens.
@@ -77,7 +112,7 @@ async fn is_configured(profile: &Path) -> bool {
 
 impl Execution {
     /// The workspace's workers, not listened for yet: [`Self::listen`] does, in `scope`.
-    pub fn new(opens: Opens, scope: &Scope) -> Self {
+    pub fn new(opens: Opens, git: Git, scope: &Scope) -> Self {
         let told = Queue::unbounded();
         let mut opens = opens;
         let (tells, connects) = (told.clone(), opens.connects.take());
@@ -94,7 +129,43 @@ impl Execution {
             workers: OnceLock::new(),
             kept: Mutex::default(),
             told,
+            git,
+            holds: Mutex::default(),
+            openings: KeyedLock::new(),
+            folders: RwLock::default(),
         }))
+    }
+
+    /// What the runtime knows of its tasks that the workers' side asks for, and is told: given once, as it starts.
+    pub fn task_folders(&self, folders: Arc<dyn TaskFolders>) {
+        let given = self.0.folders.write();
+        *given.unwrap_or_else(PoisonError::into_inner) = Some(folders);
+    }
+
+    fn folders(&self) -> Option<Arc<dyn TaskFolders>> {
+        let given = self.0.folders.read();
+        given.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The port of the workspace's own tools here, which a folder a worker kept reaches them by as it is taken up again.
+    pub fn workspace_tools(&self, port: u16) {
+        self.holds().workspace_tools = Some(port);
+        // What waited for it is taken up now.
+        if let Some(open) = self.open() {
+            open.pool().offer_all();
+        }
+    }
+
+    fn background(&self) -> &Background {
+        &self.0.opens.background
+    }
+
+    fn git(&self) -> &Git {
+        &self.0.git
+    }
+
+    fn ledger(&self) -> Option<&Ledger> {
+        self.open().map(Workers::ledger)
     }
 
     /// Listens for them, where the profile says the workspace takes any.
@@ -127,7 +198,16 @@ impl Execution {
         pool.relay_names(&kept.at_relay);
         pool.want_agents(&kept.wanted_agents);
         pool.want_server_programs(&kept.wanted_programs);
+        let pool = pool.clone();
         let _ = self.0.workers.set(workers);
+        drop(kept);
+        // Each asked while the pool works: they read what is held here, and never ask the pool.
+        let own = Arc::downgrade(&self.0);
+        pool.hold_updates_while(move |worker_id| {
+            let own = own.upgrade().map(Self);
+            own.is_some_and(|own| own.holds().readying(worker_id).is_some())
+        });
+        pool.keep_runs(Arc::new(keeping::Keeps(Arc::downgrade(&self.0))));
     }
 
     /// The workers' side of the workspace, while it is open.
@@ -259,9 +339,9 @@ impl Execution {
 
     /// Takes a worker out of this workspace for good: its certificate is no longer accepted.
     pub async fn revoke(&self, worker_id: &str) -> Result<(), String> {
-        let worker_id = worker_id.to_owned();
+        let (own, worker_id) = (self.clone(), worker_id.to_owned());
         self.asks(move |open| {
-            if is_working(open, &worker_id) {
+            if own.is_working(&worker_id) {
                 return Err("It runs a task. Remove it once that finishes.".to_owned());
             }
             // Gone in the middle of a run, it holds its task's folder until it reconnects and says that run stopped. Taken out now,
@@ -278,18 +358,35 @@ impl Execution {
 
     /// Asks a worker to update to the workspace's release now, between its runs, or `anyway`, whatever runs there.
     pub async fn update(&self, worker_id: &str, anyway: bool) -> Result<(), String> {
-        let worker_id = worker_id.to_owned();
+        let (own, worker_id) = (self.clone(), worker_id.to_owned());
         self.asks(move |open| {
             let enrolled = open.workers().map_err(said)?;
             if enrolled.iter().all(|one| one.worker_id != worker_id) {
                 return Err("This workspace has no such worker.".to_owned());
             }
-            match open.pool().update(&worker_id, anyway) {
-                true => Ok(()),
-                false => Err(UPDATE_UNSUPPORTED.to_owned()),
+            // Not while the workspace readies it for a task: told once that's let go, or after the run, between runs; anyway, now.
+            if !open.pool().update(&worker_id, anyway) {
+                return Err(UPDATE_UNSUPPORTED.to_owned());
             }
+            // It updates before its next task: a folder taken up again after a restart, held there only in case its lead or a command
+            // joins it, is let go now, so the update doesn't wait out that time.
+            for hold in own.holds_on(&worker_id) {
+                own.ends_linger(&hold);
+            }
+            own.releases_idle(&worker_id);
+            Ok(())
         })
         .await
+    }
+
+    /// Whether a connected worker can fetch a repository from its code host, with its own sign-in or the one lent it, as it finds now.
+    pub async fn check_repository(
+        &self,
+        worker_id: &str,
+        url: &str,
+        header: Option<&str>,
+    ) -> Result<RepositoryAccess, Refused> {
+        self.pool()?.check_repository(worker_id, url, header).await
     }
 
     /// Takes back an update a worker hasn't been told of yet.
@@ -319,13 +416,6 @@ fn said(error: crate::WorkersError) -> String {
     error.message
 }
 
-/// Whether a worker is at work: taking it out would cut its tasks off, so it waits.
-fn is_working(open: &Workers, worker_id: &str) -> bool {
-    let connected = open.pool().connected();
-    let one = connected.iter().find(|one| one.worker_id == worker_id);
-    one.is_some_and(|one| one.is_busy || one.running > 0)
-}
-
 impl WorkersHere for Execution {
     fn enrolled(&self) -> Option<Vec<Enrolled>> {
         let open = self.open()?;
@@ -339,18 +429,26 @@ impl WorkersHere for Execution {
         });
         let of = workers.into_iter().map(|one| {
             let worker_id = one.worker_id;
+            let update = pool.update_of(&worker_id);
+            let folder_id = {
+                let outstanding = open.ledger().outstanding(&worker_id).unwrap_or_default();
+                let held = outstanding.into_iter().next().map(|run| run.folder_id);
+                held.or_else(|| self.holds().readying(&worker_id).cloned())
+            };
             let live = live.remove(&worker_id);
             // The folder its run holds, connected or not: one that dropped in the middle of a run holds it until it says it stopped.
-            let outstanding = open.ledger().outstanding(&worker_id).unwrap_or_default();
             Enrolled {
                 name: one.name,
                 ssh: one.ssh,
                 project_ids: one.project_ids,
                 seen: one.seen,
                 joined_with: open.joined_with(&worker_id),
-                update: pool.update_of(&worker_id),
-                update_waits_for: Vec::new(),
-                folder_id: outstanding.into_iter().next().map(|run| run.folder_id),
+                update_waits_for: match update {
+                    Some(UpdateState::Waiting) => self.update_waits_for(&worker_id),
+                    _ => Vec::new(),
+                },
+                update,
+                folder_id,
                 refused: match live {
                     Some(_) => None,
                     None => pool.refused_for(&worker_id),
@@ -375,15 +473,16 @@ impl WorkersHere for Execution {
             workers.map(|one| (one.worker_id, one.name)).collect();
         let of = listed.into_iter().map(|live| Listed {
             name: names.remove(&live.worker_id).flatten(),
-            is_busy: live.is_busy,
+            // An older release is busy with the task it is readied for; one that runs tasks side by side takes another.
+            is_busy: live.is_busy
+                || (!live.is_side_by_side && self.holds().readying(&live.worker_id).is_some()),
             live,
         });
         of.collect()
     }
 
     fn resume_of(&self, worker_id: &str, folder_id: &str) -> Option<Resume> {
-        let ran = self.open()?.pool().ran_here(worker_id, folder_id);
-        ran.then_some(Resume::Ready)
+        self.resumes(worker_id, folder_id)
     }
 
     fn addresses(&self) -> Option<Vec<String>> {

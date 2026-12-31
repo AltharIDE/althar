@@ -177,7 +177,8 @@ impl Listening {
             Ok::<_, ActError>(())
         };
         self.ledger.write(None, keeping).await?;
-        if merged && before.state() != ChangeState::Merged {
+        let landed = merged && before.state() != ChangeState::Merged;
+        if landed {
             self.base_moved(&on.link.project_id);
         }
         if !after.is_open() {
@@ -188,7 +189,7 @@ impl Listening {
             return Ok(());
         }
         // Where git, the store or the host couldn't say all of it, the merge stands, and listening asks again.
-        if let Err(error) = self.merge_follows(&on.link, &after).await {
+        if let Err(error) = self.merge_follows(&on.link, &after, landed).await {
             tracing::warn!(%error, "Could not settle a merged task");
             return Ok(());
         }

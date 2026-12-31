@@ -788,7 +788,7 @@ describe('this repository', () => {
    * and the native kit's highlighting corpus, which is code to colour.
    */
   const sample = (one: string) =>
-    /^(?:packages\/ui\/src\/fixtures\/|apps\/native\/crates\/kit\/tests\/syntax\/corpus\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|apps\/native\/conformance\/windows\/seed\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/(?:structure|workspace\/worktrees\/vectors\/worktreeVectors)\.test\.ts:)/.test(
+    /^(?:packages\/ui\/src\/fixtures\/|apps\/native\/crates\/kit\/tests\/syntax\/corpus\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|apps\/desktop\/tests\/scripts\/nativeRuntimes\.test\.ts:|apps\/native\/conformance\/windows\/seed\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/(?:structure|workspace\/worktrees\/vectors\/worktreeVectors)\.test\.ts:)/.test(
       one,
     )
 

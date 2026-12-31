@@ -4,7 +4,7 @@ import { join, win32 } from 'node:path'
 import { Effect } from 'effect'
 
 import { committerIdentity } from '../../kit/git/commitIdentity'
-import { commitOf, git, gitExactly, gitOutcome, gitWith, trackedStatus } from '../../kit/git/git'
+import { commitOf, git, gitExactly, gitOutcome, gitWith, trackedStatus, namesOf } from '../../kit/git/git'
 
 /*
  * Merging a task's branch into its repository's default branch on this Mac,
@@ -175,13 +175,10 @@ export const conflictsOf = (root: string, branch: string, head: string) =>
   Effect.gen(function* () {
     const tip = yield* commitOf(root, `refs/heads/${branch}`).pipe(Effect.orElseSucceed(() => ''))
     if (tip === '') return null
-    const merged = yield* gitOutcome(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', tip, head)
+    const merged = yield* gitOutcome(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', tip, head)
     // 0 is git's word for a clean merge, 1 for one that conflicts, or for a commit it can't find, which names no file.
     if (merged.code === 0) return []
-    const files = merged.stdout
-      .split('\n')
-      .slice(1)
-      .filter((line) => line !== '')
+    const files = namesOf(merged.stdout).slice(1)
     return merged.code === 1 && files.length > 0 ? files : null
   })
 
@@ -190,9 +187,9 @@ const mergeOf = (root: string, tip: string, head: string, message: string) =>
   Effect.gen(function* () {
     const forward = yield* gitOutcome(root, 'merge-base', '--is-ancestor', tip, head)
     if (forward.code === 0) return { kind: 'move', to: head, from: tip, fastForward: true, warning: null } as const
-    const merged = yield* gitOutcome(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', tip, head)
-    const [tree, ...rest] = merged.stdout.split('\n')
-    if (merged.code !== 0) return { kind: 'conflicts', files: rest.filter((line) => line !== '') } as const
+    const merged = yield* gitOutcome(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', tip, head)
+    const [tree, ...files] = namesOf(merged.stdout)
+    if (merged.code !== 0) return { kind: 'conflicts', files } as const
     // Written as the person, or as Althar where git here would write a test's identity or no one.
     const { as, warning } = yield* committerIdentity(root)
     const to = yield* gitWith(as, root, 'commit-tree', tree ?? '', '-p', tip, '-p', head, '-m', message)

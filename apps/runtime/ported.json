@@ -1438,8 +1438,8 @@
     },
     "packages/runtime/tests/workspace/projects/folderSetup.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs", "apps/runtime/crates/place/src/projects/folder_setup.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
-      "owed": "A folder made ready is held; clones and what is published to a host come with the code hosts (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts", "packages/runtime-conformance/scenarios/hosting.ts"],
+      "owed": "A folder made ready, clones by a path and by a URL, with why one was refused, and what is published to a host are held; a host reached over SSH, and a clone stopped as it goes, are not."
     },
     "packages/runtime/tests/workspace/projects/newRepository.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs"],
@@ -1463,11 +1463,49 @@
       "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
       "owed": "The ids the app's own first screen has them by are its main process's."
     },
+    "packages/runtime/tests/coordinator/helpers.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/helpers.ts"],
+      "owed": "One started, its result told, asked more, let go, stopped by its lead and by the person, writing or only looking in a copy, out of usage, its agent gone and its hour are held. Ported with no case of their own: a failing service tried again after each pause, what a restart carries on or tells late, two asks at once, the four at work at once, an idle agent let go, what one left running, and every agent."
+    },
+    "packages/runtime/tests/coordinator/helpersEdges.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/helpers.ts"],
+      "owed": "No brief, no such change, one at work there already, no such model and no such helper are held, and one that says nothing. The most at work and in a life, an agent that won’t start, a lead that can’t be told and a restart between a helper’s end and its telling have no case."
+    },
     "packages/runtime/tests/workspace/projects/workToward.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/openings.ts", "packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "The project's setting, a task made where it is set, which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; pull requests and release branches come with changes (R4)."
+      "owed": "The project's setting, a task made where it is set, which branch a task goes to, what it starts from, one pointed elsewhere before it starts, and a branch made on the host from a list that hasn’t it are held; a release branch's own pull request is not."
+    },
+    "packages/runtime/tests/workspace/projects/retarget.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/towards.ts"],
+      "owed": "A change moved with nothing pushed, one with a pull request open given a fresh branch and one of its own, and commits that conflict, told to its lead, are held. One asked while its lead works, by its lead or through a plan's choice, one asked again as it waits, one held until Ship, the mark of what its review read, a restart between the move and its opening, and a clone that fetches only its default branch are ported with no test of their own yet."
+    },
+    "packages/runtime/tests/workspace/elsewhere/elsewhereVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/elsewhere.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/elsewhere.json"]
+    },
+    "packages/runtime/tests/workspace/elsewhere/elsewhereShapes.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/elsewhere.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/elsewhere.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/elsewhere.ts"],
+      "owed": "What each tool writes is held; how far a branch is past an upstream of its own is not."
+    },
+    "packages/runtime/tests/workspace/elsewhere/elsewhereOpen.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/elsewhere.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/elsewhere.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/elsewhere.ts"]
+    },
+    "packages/runtime/tests/workflow/tasks/elsewhere.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/elsewhere.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/elsewhere.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/elsewhere.ts"],
+      "owed": "A home reached through a link, a reply too long to read, and what git status lists counted have no Rust case."
+    },
+    "packages/runtime/tests/workflow/tasks/bringIn.test.ts": {
+      "vectors": ["apps/runtime/crates/place/tests/vectors/elsewhere.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/elsewhere.ts"],
+      "owed": "What is picked brought in once however often, what couldn't come in said, and a message waiting while its tool has the conversation open are held. A long conversation cut to its latest, a worktree its tool removed brought back in a folder of Althar's own, an aside carried on from where it stood, a folder another tool made never cleaned up, and Codex's lock held by a process have no Rust case yet."
     },
     "packages/runtime/tests/store/instance/instance.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
@@ -1480,14 +1518,38 @@
       "owed": "A draft changed, filed, discarded, and one Althar closed while filing or waiting to, are held, with what its lead is told; drafting one comes with the agents' tools (R4)."
     },
     "packages/runtime/tests/workflow/reviews/runIt.test.ts": {
-      "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts"],
-      "owed": "What is stopped, and a review that runs nothing, are held; running it, its lead trusted with it, and telling that lead come with reviews and leads (R4)."
+      "rust": ["apps/runtime/crates/runtime/tests/runs.rs", "apps/runtime/crates/place/tests/setups/safely.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts", "packages/runtime-conformance/scenarios/reviewsRun.ts"]
+    },
+    "packages/runtime/tests/workflow/reviews/runItEdges.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/safely.rs", "apps/runtime/crates/place/src/setups/lock_outside.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsRun.ts", "packages/runtime-conformance/scenarios/towards.ts"],
+      "owed": "A copy on another computer, a host whose reviews it doesn't read, and a head with no history in common with its base, are refused or read as there but held by no test."
+    },
+    "packages/runtime/tests/workflow/reviews/reviewInTask.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsRun.ts"]
+    },
+    "packages/runtime/tests/workspace/launches/lockOutside.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/setups/lock_outside.rs"]
     },
     "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
-      "owed": "A draft changed, posted, discarded, one Althar closed while posting and a posted review's task settled at the next launch are held; drafting one comes with the agents' tools (R4)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/drafts.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ],
+      "owed": "One asked for, read on its copy, drafted, drafted again, posted by itself or by the person, settled, and opened again are held; one waiting in the line, a posted one written to again, and Bitbucket's have no scenario."
+    },
+    "packages/runtime/tests/workflow/reviews/reviewStartAndPost.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts"
+      ],
+      "owed": "A review started and posted is held; one of a history that never meets its base, of a change that merged, and a copy that couldn't be made have no scenario."
     },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
@@ -1780,8 +1842,32 @@
       "owed": "Only a model kept, its Undo and their refusals; that a kept model leads at work again is held at the sessions (hand_overs.rs) until leads run, and the fast lane comes with runs (R4)."
     },
     "packages/runtime/tests/workflow/reviews/afterMergeReview.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "Only the task's own word where nothing of it merged, and its refusals; asking for a review, one after a merge, and the reviewer come with runs and reviews (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
+      ],
+      "owed": "The task's own word and its project's rule, before a merge and after, and what each brings back are held; a lead's review_after_merge comes with that tool, and one chosen for an open pull request beside a merged one has no scenario."
+    },
+    "packages/runtime/tests/workflow/reviews/mergeReviews.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/src/reviews/after_merge/record.rs",
+        "apps/runtime/crates/workflow/src/reviews/after_merge/starting.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
+      ],
+      "owed": "What merged read, found, fixed or left, and what couldn't start tried again are held; a merge whose owing a stop cut short, and one whose reviewer changed with its lead, have no scenario."
+    },
+    "packages/runtime/tests/workflow/reviews/mergeReviewsEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/src/reviews/after_merge/answering.rs",
+        "apps/runtime/crates/workflow/src/reviews/after_merge/starting.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
+      ],
+      "owed": "Each of its waits, reminders and refusals a scenario can bring about is held; a merged head fetched from its host, one rewritten there, and a task's worktree on another computer have none."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
       "scenarios": [
@@ -2098,7 +2184,7 @@
         "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
       ],
-      "owed": "What a lead may plan, a plan's blockers, a misspelled preset, quick tasks in the person's checkout and artifacts are held; tracker pages, an issue's parts and a review offered come with those tools (R4)."
+      "owed": "What a lead may plan, a plan's blockers, a misspelled preset, quick tasks in the person's checkout and artifacts are held; a review offered too (reviewsRun.ts); tracker pages and an issue's parts come with those tools (R4)."
     },
     "packages/runtime/tests/coordinator/leadsStartTasks.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
@@ -2117,9 +2203,14 @@
       "owed": "What a task may wait for, what propose_plan says of it, wait_for_tasks and the person's Stop waiting are held; a plan that starts once they merge is workflow's (plans)."
     },
     "packages/runtime/tests/workflow/reviews/reviewRouting.test.ts": {
-      "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "start_task and draft_task refused for a review asked for are held; review_pull_request comes with reviews (R4)."
+      "rust": [
+        "apps/runtime/crates/coordinator/src/tools/words.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts"
+      ],
+      "owed": "start_task and draft_task refused for a review asked for, and review_pull_request, are held; add_review comes with that tool (R4)."
     },
     "packages/runtime/tests/coordinator/coordinatorTools.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
@@ -2371,9 +2462,9 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/automations.ts",
         "packages/runtime-conformance/scenarios/automationRuns.ts",
-        "packages/runtime-conformance/scenarios/automationEvents.ts"
-      ],
-      "owed": "The reviews an automation starts (R4)."
+        "packages/runtime-conformance/scenarios/automationEvents.ts",
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts"
+      ]
     },
     "packages/runtime/tests/workflow/tasks/automationFilters.test.ts": {
       "rust": ["apps/runtime/crates/kit/tests/given.rs"],
@@ -2453,7 +2544,7 @@
     },
     "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts", "packages/runtime-conformance/scenarios/team.ts"],
-      "owed": "A task's lead told things, its failed turn tried again, its context compacted, its title given and its lead changed are held; a review offered comes with that tool, and a held step handed over with HandOverHeld (R4)."
+      "owed": "A task's lead told things, its failed turn tried again, its context compacted, its title given and its lead changed are held; a review offered is in reviewsRun.ts, and a held step handed over comes with HandOverHeld (R4)."
     },
     "packages/runtime/tests/workflow/runs/shownPictures.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],

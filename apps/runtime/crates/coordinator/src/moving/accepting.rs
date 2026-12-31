@@ -31,7 +31,7 @@ pub struct OpenChange {
 }
 
 /// Why it can't merge, in the card's words, where its code says it can't.
-fn unmergeable(slug: &str, error: &Failed) -> Option<String> {
+pub(super) fn unmergeable(slug: &str, error: &Failed) -> Option<String> {
     match super::code_of(error)? {
         ErrorCode::CantMerge {
             why,

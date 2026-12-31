@@ -1,8 +1,8 @@
 //! What the person says of work before it goes out, of the `plans`, `reviews`, `changes`, `models` and `tasks` areas
 //! (packages/runtime/src/api): a plan held, and one task's own say over its project's rules.
 
-use althar_record::fields;
 use althar_record::json::Json;
+use althar_record::{Cause, fields};
 use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_read::thread::end_of;
 use althar_rt_store::Lane;
@@ -10,9 +10,9 @@ use althar_rt_store::reads::first;
 use althar_rt_workflow::choices;
 use althar_rt_workflow::plans::{Choice, On, Reshaped};
 use althar_wire::generated::{
-    ApplyPresetPayload, ChangePlanPayload, HoldDraftPayload, HoldPlanPayload, PlacePlanPayload,
-    PlanStep, SetReviewAfterMergePayload, SetTaskResolveConflictsPayload, StartPlanPayload,
-    TaskEnd, WorkerSelection,
+    ApplyPresetPayload, ChangePlanPayload, FixAfterMergePayload, HoldDraftPayload, HoldPlanPayload,
+    LeaveAfterMergePayload, PlacePlanPayload, PlanStep, SetReviewAfterMergePayload,
+    SetTaskResolveConflictsPayload, StartPlanPayload, TaskEnd, WorkerSelection,
 };
 use althar_wire::server::Answered;
 
@@ -144,11 +144,38 @@ pub async fn set_task_resolve_conflicts(
 
 /// `SetReviewAfterMerge`.
 pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let given = &asked.payload;
-        let by = &asked.caller.identity.actor_id;
-        let review = given.review.as_ref().map(|review| review.as_str());
-        choices::review_after_merge(writing, by, &given.task_id, review)
-    })
-    .await
+    let given = &asked.payload;
+    let review = given.review.as_ref().map(|review| review.as_str());
+    let payload = fields! { "taskId" => given.task_id.as_str() };
+    let said = asked.envelope("task.skip_review", payload);
+    let runs = &asked.services.runs;
+    let chosen = runs.review_after_merge(&given.task_id, review, said);
+    chosen.await.map_err(asked.failed())
+}
+
+/// `FixAfterMerge`: what a review after a merge found goes to the lead, and once its turn is over its fix ships as the next pull
+/// request.
+pub async fn fix_after_merge(asked: Commanded<FixAfterMergePayload>) -> Answered<()> {
+    let (services, given) = (&asked.services, &asked.payload);
+    let (changes, task_id) = (services.changes.clone(), given.task_id.clone());
+    // The person's, and no part of answering them: it ships long after this is over.
+    let theirs = Cause {
+        command_id: None,
+        ..asked.cause()
+    };
+    let ships = async move {
+        if let Err(error) = Box::pin(changes.ship(theirs, task_id, None, None)).await {
+            tracing::warn!(%error, "Could not ship a fix after a merge");
+        }
+    };
+    let fixing =
+        (services.merge_reviews).fix(&given.task_id, given.url.as_deref(), Box::pin(ships));
+    Box::pin(fixing).await.map_err(asked.failed())
+}
+
+/// `LeaveAfterMerge`: what it found stays as it is.
+pub async fn leave_after_merge(asked: Commanded<LeaveAfterMergePayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let left = (asked.services.merge_reviews).leave(&given.task_id, given.url.as_deref());
+    left.await.map_err(asked.failed())
 }

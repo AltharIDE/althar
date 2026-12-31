@@ -86,6 +86,13 @@
       "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after."
     },
     {
+      "at": "database › * › * › aggregate_revision",
+      "scenario": "a review after a merge whose findings the lead fixes: the fix goes out as the next pull request",
+      "one": "4",
+      "other": "3",
+      "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after, which is one more revision of the run."
+    },
+    {
       "at": "feed › * advance.logs.home_*",
       "scenario": "a coordinator that reads settings, and changes those that let agents do no more",
       "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
@@ -251,6 +258,20 @@
       "reason": "Why a pull request couldn't open where its host isn't connected is said on its card in words: the TypeScript's error has none there, and its name reaches the person."
     },
     {
+      "at": "answers › 33 GetThread.answer.turns.0.place",
+      "scenario": "an automation that reviews what is open, each once, and one again as it is pushed to",
+      "one": "0",
+      "other": "60000",
+      "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
+    },
+    {
+      "at": "database › turn_deliveries › turn#2 › timings.place",
+      "scenario": "an automation that reviews what is open, each once, and one again as it is pushed to",
+      "one": "0",
+      "other": "60000",
+      "reason": "The second review waits its turn behind the first, as one of an automation's runs is at work at once: the wait is counted from when it first asked for a place, where the TypeScript starts counting again as its session wakes and asks once more, so says it never waited."
+    },
+    {
       "at": "database › record_events › * › aggregate_revision",
       "scenario": "a task’s later commits shipped to its open pull request, and to the next one after it merged, and refused where nothing waits",
       "one": "4",
@@ -338,6 +359,11 @@
       "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
       "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
       "reason": "A review Althar hands on by itself, its reviewer gone or ended without its report, is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › api_commands › * › result.data.value*",
+      "scenario": "a pull request from outside run safely, trusted fully, and stopped, as the person presses",
+      "reason": "The order a kept answer's fields are written in; the answers themselves are compared."
     }
   ]
 }

@@ -31,6 +31,7 @@ use althar_tools::registry::{Answer, Call, Handlers};
 
 use self::descriptions::GivenBefore;
 use self::reported::Reported;
+pub(crate) use self::reporting::{NO_REVIEW, followed};
 use super::service::{Inner, Runs};
 
 /// What the tools of a run stand on beside the runs.
@@ -99,7 +100,7 @@ fn told(says: Says, error: ActError) -> Failure {
 const TOOL_REFUSED: &str = "ToolRefused";
 
 /// A call refused, in the tool's own words.
-pub(super) fn refuses(words: impl Into<String>) -> ActError {
+pub(crate) fn refuses(words: impl Into<String>) -> ActError {
     let words = words.into();
     let by = TOOL_REFUSED;
     ActError::Read(ReadError::Refused { by, words })

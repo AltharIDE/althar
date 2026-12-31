@@ -280,12 +280,22 @@ impl Inner {
         run: &'a Run,
         attempt_id: Option<&'a str>,
         info: &'a StuckInfo,
-        carrying: Carrying,
+        mut carrying: Carrying,
     ) -> BoxFuture<'a, Result<(), SessionError>> {
-        match info.step() {
-            StepKind::Review => Box::pin(self.carries_review_on(run, attempt_id, info, carrying)),
-            _ => Box::pin(self.carries_lead_on(run, attempt_id, info, carrying)),
-        }
+        Box::pin(async move {
+            // Tried again on an agent that couldn't start, it goes on what was picked for it then, but for an account removed
+            // since.
+            let there = self.read(accounts_there).await?;
+            let answer = as_picked(info, carrying.answer);
+            let (info, answer) = on_accounts_there(info.clone(), answer, &there);
+            carrying.answer = answer;
+            match info.step() {
+                StepKind::Review => {
+                    Box::pin(self.carries_review_on(run, attempt_id, &info, carrying)).await
+                }
+                _ => Box::pin(self.carries_lead_on(run, attempt_id, &info, carrying)).await,
+            }
+        })
     }
 
     async fn carries_lead_on(
@@ -293,14 +303,8 @@ impl Inner {
         run: &Run,
         attempt_id: Option<&str>,
         info: &StuckInfo,
-        mut carrying: Carrying,
+        carrying: Carrying,
     ) -> Result<(), SessionError> {
-        // Tried again on an agent that couldn't start, it goes on what was picked for it then, but for an account removed since.
-        let there = self.read(accounts_there).await?;
-        let answer = as_picked(info, carrying.answer);
-        let (info, answer) = on_accounts_there(info.clone(), answer, &there);
-        carrying.answer = answer;
-        let info = &info;
         let step = info.step();
         if carrying.answer == StepAnswer::Abandon {
             let actor = &carrying.envelope.actor_id;

@@ -54,6 +54,7 @@ impl Stops<'_> {
     /// Stops running it, saying what that did; refused for a task that reviews no pull request.
     pub async fn stop_running(&self, by: Cause, task_id: &str) -> Result<String, ActError> {
         let (task, actor_id) = (task_id.to_owned(), by.actor_id.clone());
+        let whose = by.actor_id.clone();
         let command = by.command_id.clone();
         let untrusted = self.ledger.write(Some(by), move |writing| {
             let found = writing.read(|connection| {
@@ -116,7 +117,7 @@ impl Stops<'_> {
             "The person stopped running {name}. Its copy is read only again: read it, and run nothing of it, no install, build, tests or scripts."
         );
         let once = command.unwrap_or_else(|| copy.folder_id.clone());
-        if let Err(error) = self.tells(&copy.thread_id, &once, &body).await {
+        if let Err(error) = self.tells(&copy.thread_id, (&once, &whose), &body).await {
             tracing::warn!(%error, "Could not tell a review’s lead it runs nothing now");
         }
         let task = task_id.to_owned();
@@ -126,12 +127,17 @@ impl Stops<'_> {
     }
 
     /// Tells its lead, once for the press.
-    async fn tells(&self, thread_id: &str, press: &str, body: &str) -> Result<(), ActError> {
+    async fn tells(
+        &self,
+        thread_id: &str,
+        (press, whose): (&str, &str),
+        body: &str,
+    ) -> Result<(), ActError> {
         let once = sha256_hex(&format!("stopped-running\0{press}"));
         let envelope = Envelope {
             command_id: format!("cmd_{}", &once[..32]),
             command_type: "thread.send",
-            actor_id: self.instance.system_id.clone(),
+            actor_id: whose.to_owned(),
             on_behalf_of: None,
             device_id: self.instance.device_id.clone(),
             aggregate_id: None,
