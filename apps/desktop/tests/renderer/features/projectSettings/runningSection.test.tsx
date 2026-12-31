@@ -1,10 +1,13 @@
+import { notifyManager, useQuery } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type Runnable } from '@althar/contracts'
+import { ApiError, type ProjectRepository, type Runnable } from '@althar/contracts'
 
+import type { Client } from '../../../../src/renderer/data/client'
+import { reads } from '../../../../src/renderer/data/reads'
 import { RunningSection, SHOWN, setupLine } from '../../../../src/renderer/features/projectSettings/RunningSection'
 import { fakeClient, repositories, runnables } from '../../../fixtures'
 import { withServices } from '../../../render'
@@ -226,6 +229,56 @@ describe('the running section', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Running' }))
     expect(screen.getByRole('list', { name: 'What Run starts' })).toBeTruthy()
+  })
+
+  it('builds a change on the read after the last one, even before the screen has heard that read', async () => {
+    const changed: ReadonlyArray<ProjectRepository> = repositories.map((one) =>
+      one.id !== 'repo_api'
+        ? one
+        : { ...one, setup: { copy: ['.env'], commands: ['bun install --frozen-lockfile', 'bun test'], by: 'person' } },
+    )
+    const getRepositories = vi.fn<Client['getRepositories']>().mockResolvedValueOnce(repositories).mockResolvedValue(changed)
+    const setRepository = vi.fn<Client['setRepository']>(async () => undefined)
+    const client = fakeClient({ getRepositories, setRepository }).client
+    // The section as its page gives it the repositories: from the window's read of them.
+    const Page = () => (
+      <RunningSection
+        {...{ projectId: 'p1', project: 'kestrel', runnables, worktrees: null, onWorksIn: vi.fn() }}
+        repositories={useQuery(reads(client).repositories('p1')).data ?? null}
+      />
+    )
+    withServices(<Page />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /^kestrel-api/ }))
+    const commands = within(screen.getByRole('region', { name: 'Then it runs, in order' }))
+    // What reads the cache hears of a read a moment after it lands: held here, so the person acts in between.
+    const heard: Array<() => void> = []
+    notifyManager.setScheduler((tell) => void heard.push(tell))
+    try {
+      await userEvent.click(commands.getByRole('button', { name: 'Add a command' }))
+      await userEvent.type(commands.getByRole('textbox', { name: 'Add a command' }), 'bun test{Enter}{Escape}')
+      // Kept, and read back.
+      await waitFor(() => expect(heard.length).toBeGreaterThan(0))
+      await act(async () => {
+        for (let hop = 0; hop < 10; hop++) await Promise.resolve()
+      })
+      expect(commands.getAllByRole('button', { name: /^bun / }).map((one) => one.textContent)).toEqual([
+        'bun install --frozen-lockfile',
+        'bun test',
+      ])
+      const copied = within(screen.getByRole('region', { name: 'Copied in from your checkout' }))
+      await userEvent.click(copied.getByRole('button', { name: 'Add a file' }))
+      await userEvent.type(copied.getByRole('textbox', { name: 'Add a file' }), '.env.local{Enter}')
+      expect(setRepository).toHaveBeenLastCalledWith({
+        projectId: 'p1',
+        repositoryId: 'repo_api',
+        setup: { copy: ['.env', '.env.local'], commands: ['bun install --frozen-lockfile', 'bun test'], teardown: [] },
+      })
+    } finally {
+      notifyManager.setScheduler((tell) => setTimeout(tell, 0))
+      await act(async () => {
+        for (const tell of heard) tell()
+      })
+    }
   })
 
   it('hands a setup back for an agent to record again, and says why a change didn’t hold', async () => {
