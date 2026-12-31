@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use althar_kit::background::contained;
 use althar_record::rusqlite::Connection;
-use althar_rt_read::standing::looked_for::Unsent;
+use althar_rt_read::standing::looked_for::{Unsent, here_of};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::rows;
 
@@ -14,7 +14,7 @@ use super::Inner;
 use super::askable::{Askable, Asking};
 use super::conflicts::{BASE_TURNS, How, Stands, couldnt_merge, couldnt_read, no_folder};
 use super::local_merge::conflicts_of;
-use super::merging_here::repositories_here;
+use super::merging_here::{Repository, repositories_here};
 use super::records::{Link, links_of};
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -62,65 +62,55 @@ impl Listening {
             force,
             targets: None,
         };
-        // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
-        match self.askable(task_id, None, asking).await? {
-            Askable::Off
-            | Askable::Resolving
-            | Askable::Checking
-            | Askable::Why { off: true, .. } => return Ok(()),
-            _ => {}
+        let first = self.askable(task_id, None, asking).await?;
+        if first == Askable::Resolving {
+            return Ok(());
         }
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let all = self.read(move |connection| repositories_here(connection, &device, &task));
-        let mut targets = Vec::new();
-        // Why a branch couldn't be looked at here: no conflict found isn't none there.
-        let mut couldnt = None;
-        for one in all.await?.iter().filter(|one| !one.opened) {
-            let head = match self.git.commit_of(&one.worktree, "HEAD").await {
-                Ok(head) => head,
-                Err(failed) => {
-                    let is_there = one.worktree.exists();
-                    if is_there {
-                        tracing::warn!(error = %failed, "Could not read the branch a task works on");
+        let mut here = all.await?;
+        here.retain(|one| !one.opened);
+        // What it no longer listens to, or no longer has here, is said no more.
+        let links = self.listened_of(task_id).await?;
+        let mut still: Vec<String> = links.into_iter().map(|link| link.id).collect();
+        still.extend(here.iter().map(|one| here_of(&one.slug, &one.base)));
+        if self.looked_for().only(task_id, &still) {
+            self.shows_again(task_id).await?;
+        }
+        if first == Askable::Checking {
+            return Ok(());
+        }
+        // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever. Pressed, why that went nowhere
+        // stays while it conflicts.
+        let off = matches!(first, Askable::Off | Askable::Why { off: true, .. });
+        let (mut found, mut targets) = (Vec::new(), Vec::new());
+        for one in &here {
+            let about = here_of(&one.slug, &one.base);
+            let of = (task_id, about.as_str());
+            if off && !self.looked_for().is_pressed(task_id, &about) {
+                self.forget_unsent(of).await?;
+                continue;
+            }
+            let files = match self.files_here(one).await {
+                Ok(files) => files,
+                // Why it couldn't be looked at here: no conflict found isn't none there.
+                Err(why) => {
+                    if !off {
+                        let unsent = Unsent::conflicts(why).checked(false).pressed(force);
+                        self.not_sent(of, unsent).await?;
                     }
-                    couldnt.get_or_insert_with(|| match is_there {
-                        true => couldnt_read(&failed),
-                        false => no_folder(&one.base),
-                    });
                     continue;
                 }
             };
-            match conflicts_of(&self.git, &one.root, &one.base, &head).await {
-                None => {
-                    couldnt.get_or_insert_with(|| couldnt_merge(&one.base));
-                }
-                Some(files) if files.is_empty() => {}
-                Some(_) => {
-                    let base = format!("refs/heads/{}", one.base);
-                    targets.push(self.git.commit_of(&one.root, &base).await?);
-                }
+            if files.is_empty() {
+                self.forget_unsent(of).await?;
+            } else if !off {
+                let base = format!("refs/heads/{}", one.base);
+                targets.push(self.git.commit_of(&one.root, &base).await?);
+                found.push((one, about));
             }
         }
-        if targets.is_empty() {
-            // A task with a pull request too is said of as that is looked at, unless a branch here couldn't be: that, where it
-            // says no conflict.
-            let listened = !self.listened_of(task_id).await?.is_empty();
-            let conflicts = || {
-                let said = self.looked_for().unsent(task_id);
-                said.is_some_and(|said| said.checked)
-            };
-            match couldnt {
-                Some(_) if listened && conflicts() => {}
-                Some(why) => {
-                    let unsent = Unsent {
-                        why,
-                        checked: false,
-                    };
-                    self.not_sent(task_id, unsent, true).await?;
-                }
-                None if !listened => self.forget_unsent(task_id).await?,
-                None => {}
-            }
+        if found.is_empty() {
             return Ok(());
         }
         let asking = Asking {
@@ -128,7 +118,28 @@ impl Listening {
             targets: Some(&targets),
         };
         let asked = self.askable(task_id, None, asking).await?;
-        Ok(self.say_why(task_id, asked, force).await?)
+        for (one, about) in found {
+            let on = (one.worktree.as_path(), one.branch.as_str());
+            self.say_why((task_id, &about), asked.clone(), on, force)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The files a repository's branch conflicts in with its default branch here, or why it couldn't be looked at: the branch
+    /// itself, whatever its folder is on.
+    async fn files_here(&self, one: &Repository) -> Result<Vec<String>, String> {
+        let branch = format!("refs/heads/{}", one.branch);
+        let head = match self.git.commit_of(&one.worktree, &branch).await {
+            Ok(head) => head,
+            Err(failed) if one.worktree.exists() => {
+                tracing::warn!(error = %failed, "Could not read the branch a task works on");
+                return Err(couldnt_read(&failed));
+            }
+            Err(_) => return Err(no_folder(&one.base)),
+        };
+        let files = conflicts_of(&self.git, &one.root, &one.base, &head).await;
+        files.ok_or_else(|| couldnt_merge(&one.base))
     }
 
     /// The same, one thing at a time on the task.
@@ -145,7 +156,8 @@ impl Listening {
         let how = How {
             force,
             fresh: true,
-            sweep: false,
+            began: Some(self.looks.bases.begins()),
+            ..How::default()
         };
         for link in self.listened_of(task_id).await? {
             if self.pace.is_let(&link, now) {
@@ -183,7 +195,6 @@ impl Listening {
 
     /// One task, as its person's Resolve now: past the rules, a stop and a round handed back. Its card says again what was found.
     pub(super) async fn resolve_now(&self, task_id: &str) {
-        self.looks.press(task_id);
         self.conflicts_of_task(task_id, true).await;
         self.looked_for().looked(task_id);
         self.shows_look(task_id).await;
@@ -195,9 +206,17 @@ impl Listening {
         }
     }
 
+    /// What it goes into, fetched before the task is held.
+    async fn fetches_first(&self, (link_id, task_id): (&str, &str), how: How) {
+        let links = self.listened_of(task_id).await.unwrap_or_default();
+        if let Some(link) = links.iter().find(|link| link.id == link_id) {
+            self.fetch_first(link, how).await;
+        }
+    }
+
     /// An open pull request merged here with its target as last fetched, or fetched where that was a while ago, without asking
     /// its host how it stands; whether it is to be asked now.
-    async fn sweep_one(&self, link_id: &str, task_id: &str) -> Result<bool, Failed> {
+    async fn sweep_one(&self, (link_id, task_id): (&str, &str), how: How) -> Result<bool, Failed> {
         // Read once it has the task's lock: a look that held it meanwhile may have heard more of it.
         let links = self.listened_of(task_id).await?;
         let Some(link) = links.iter().find(|link| link.id == link_id) else {
@@ -222,10 +241,6 @@ impl Listening {
                 conflicts: seen.conflicts(),
                 head: seen.head_sha(),
             };
-            let how = How {
-                sweep: true,
-                ..How::default()
-            };
             self.look_for_conflict(link, now, (host.as_ref(), &repository), how)
                 .await
         });
@@ -240,12 +255,18 @@ impl Inner {
     pub(super) async fn sweep_conflicts(&self) {
         let listening = &self.listening;
         let warn = |error: &dyn std::fmt::Display| tracing::warn!(%error, "Could not look for a conflict to resolve");
+        let how = How {
+            sweep: true,
+            began: Some(listening.looks.bases.begins()),
+            ..How::default()
+        };
         let listened = listening.read(open_listened).await;
         for (link, task) in listened
             .inspect_err(|error| warn(error))
             .unwrap_or_default()
         {
-            let looking = Box::pin(listening.sweep_one(&link, &task));
+            listening.fetches_first((&link, &task), how).await;
+            let looking = Box::pin(listening.sweep_one((&link, &task), how));
             let looked = contained(listening.locks.with_lock(&task, looking)).await;
             match looked {
                 Some(Ok(true)) => {

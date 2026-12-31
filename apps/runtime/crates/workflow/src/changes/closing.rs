@@ -181,7 +181,8 @@ impl Listening {
             self.base_moved(&on.link.project_id);
         }
         if !after.is_open() {
-            self.forget_unsent(&on.link.task_id).await?;
+            let of = (on.link.task_id.as_str(), on.link.id.as_str());
+            self.forget_unsent(of).await?;
         }
         if !merged {
             return Ok(());

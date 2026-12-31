@@ -429,7 +429,8 @@ impl Look<'_> {
     async fn conflicting(&self, looked: &Looked<'_>, how: How) -> Result<(), Failed> {
         let Looked { now, after, .. } = looked;
         if now.state != ChangeState::Open {
-            return Ok(self.of.forget_unsent(&self.link.task_id).await?);
+            let of = (self.link.task_id.as_str(), self.link.id.as_str());
+            return Ok(self.of.forget_unsent(of).await?);
         }
         let stands = Stands {
             url: after.url(),

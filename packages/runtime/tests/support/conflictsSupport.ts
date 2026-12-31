@@ -267,6 +267,8 @@ export const hostOf = (
     readonly into?: string
     /** Where its branches are pushed, where it isn't the bare repository's path: its address as a URL, say. */
     readonly pushUrl?: string
+    /** The same, as it is when it is asked. */
+    readonly pushUrlNow?: () => string
   } = {},
 ) => {
   const tip = () => {
@@ -278,7 +280,7 @@ export const hostOf = (
     }
   }
   const github = makeFakeService({
-    pushUrl: () => more.pushUrl ?? bare,
+    pushUrl: () => more.pushUrlNow?.() ?? more.pushUrl ?? bare,
     headOf: tip,
     conflictsOf: () => {
       const said = more.says?.()

@@ -33,6 +33,7 @@ import {
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
 import type { FailedChecks } from '../conflicts/conflicts'
+import type { HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
 import type { PushRefused } from '../../kit/errors/errors'
@@ -172,6 +173,7 @@ export interface ChangeListeningDependencies {
   ) => Effect.Effect<void>
   readonly forgetUnsent: (
     taskId: string,
+    about: string,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly instance: InstanceInfo
   readonly linksOf: (taskId: string) => Effect.Effect<readonly LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
@@ -181,7 +183,7 @@ export interface ChangeListeningDependencies {
     now: { readonly target: string; readonly conflicts?: boolean | null | undefined; readonly headSha: string | null },
     host: CodeHost,
     repository: Repository,
-    how: { readonly force: boolean; readonly fresh: boolean; readonly sweep?: boolean },
+    how: HowLooked,
     failed?: FailedChecks | null,
   ) => Effect.Effect<boolean, unknown, Store>
   /** What follows a merge, done once and never failing: what it couldn't do is left to the next look. */
@@ -1206,7 +1208,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * what was said since the cursor. Whether anything happened on it, so
      * a quiet one is asked less often.
      */
-    const poll = (asked: LinkRow, how: { readonly force: boolean; readonly fresh: boolean } = { force: false, fresh: false }) =>
+    const poll = (asked: LinkRow, how: HowLooked = { force: false, fresh: false }) =>
       Effect.gen(function* () {
         // As kept now, not as when it was asked for: a poll that waited on the task's lock behind a merge, or another poll, starts
         // from what they saved, so a host's read that lags behind its merge doesn't open it again.
@@ -1219,7 +1221,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       })
 
     /** One look at a pull request through its connection, held by `poll` against the connection's removal. */
-    const pollThrough = (link: LinkRow, connectionId: string, how: { readonly force: boolean; readonly fresh: boolean }) =>
+    const pollThrough = (link: LinkRow, connectionId: string, how: HowLooked) =>
       Effect.gen(function* () {
         const adapters = yield* connections.adapters(connectionId)
         const host = adapters.host
@@ -1698,7 +1700,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             ? yield* dependencies
                 .lookAt(link, before, now, host, repository, how, theRounds ? null : failedNow)
                 .pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look for a conflict to resolve', cause), false)))
-            : yield* Effect.as(dependencies.forgetUnsent(link.taskId), false)
+            : yield* Effect.as(dependencies.forgetUnsent(link.taskId, link.id), false)
         // While a round is under way on this pull request, the checks that count are those on the merge it pushes: the round sees
         // them through. Another pull request's round leaves this one's checks to the lead.
         const rounds = theRounds || began || (yield* roundUnderWay(link.taskId, before.url))

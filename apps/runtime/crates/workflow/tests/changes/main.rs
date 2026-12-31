@@ -9,6 +9,7 @@ mod attached_own;
 mod attaching;
 mod base_only;
 mod closing;
+mod conflict_looks;
 mod conflicting;
 mod describing;
 mod ends;

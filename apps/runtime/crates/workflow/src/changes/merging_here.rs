@@ -34,12 +34,12 @@ const MERGING: &str = "refs/althar/merging/";
 /// A repository of the task's here, with its worktree and the default branch it merges into.
 pub(super) struct Repository {
     folder_id: String,
-    slug: String,
+    pub slug: String,
     name: String,
     pub base: String,
     pub root: PathBuf,
     pub worktree: PathBuf,
-    branch: String,
+    pub branch: String,
     /// It has had a pull request, which it merges through.
     pub opened: bool,
 }

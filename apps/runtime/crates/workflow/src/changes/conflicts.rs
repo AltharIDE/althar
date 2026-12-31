@@ -2,15 +2,14 @@
 //! host, which works it out lazily and needn't say again when only the branch it goes into moved (`lookAt`, `baseOf`,
 //! `notSent`, packages/runtime/src/workflow/conflicts/changeConflicts.ts): why its lead isn't asked, for its card.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use althar_connectors::model::{CodeHost, Repository};
 use althar_git::GitFailed;
-use althar_git::remotes::Which;
 use althar_git::said::{git_line, git_summary};
-use althar_kit::background::Queue;
+use althar_kit::background::{Queue, contained};
 use althar_record::rusqlite::Connection;
 use althar_rt_read::standing::looked_for::{Clean, LookedFor, Unsent};
 use althar_rt_store::cards::touch_task;
@@ -18,16 +17,13 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
 use super::askable::{Askable, Asking};
-use super::pushed::git_target;
+use super::bases::{Bases, Checkout};
 use super::records::Link;
 use super::turns::Listening;
 use crate::failed::Failed;
 
 /// How often a default branch is fetched at most to look for conflicts with what goes into it: a few listening turns.
 pub(super) const BASE_TURNS: f64 = 4.0;
-
-/// Where the branch a fork's pull request goes into is fetched, where none of its clone's remotes has its parent.
-const PARENT_FETCHED: &str = "refs/althar/parent/";
 
 /// How a look for conflicts is made.
 #[derive(Clone, Copy, Debug, Default)]
@@ -38,6 +34,9 @@ pub(super) struct How {
     pub fresh: bool,
     /// Made by the sweep, which doesn't ask the host.
     pub sweep: bool,
+    /// Where the look, or the turn or sweep it is part of, began ([`Bases::begins`]): what was fetched, or couldn't be, since
+    /// stands for it.
+    pub began: Option<u64>,
 }
 
 /// A pull request as its host has it, or last had it.
@@ -49,24 +48,12 @@ pub(super) struct Stands<'a> {
     pub head: Option<&'a str>,
 }
 
-/// Where a branch was when last fetched, and when.
-struct Fetched {
-    at: i64,
-    tip: String,
-}
-
 /// What looks for conflicts remember while Althar runs, beside what cards say of them ([`LookedFor`]).
 pub(super) struct Looks {
-    /// By the repository's binding and the ref.
-    fetched: Mutex<HashMap<(String, String), Fetched>>,
+    pub bases: Bases,
     /// The conflicts the sweep found, by their pull request's link: what it would merge, and from what. Handed to a look at the
     /// pull request first, which hears its checks with it; still there at the next sweep, the sweep goes on itself.
     swept: Mutex<HashMap<String, String>>,
-    /// The last reason logged for each task's conflict: each is logged once.
-    logged: Mutex<HashMap<String, String>>,
-    /// The tasks the person pressed Resolve now on: why it went nowhere stays, though the rules leave it to them, until it is
-    /// answered.
-    pressed: Mutex<HashSet<String>>,
     /// A default branch moved, as Althar saw: the next sweep is now.
     pub moved: Queue<()>,
 }
@@ -74,10 +61,8 @@ pub(super) struct Looks {
 impl Default for Looks {
     fn default() -> Self {
         Self {
-            fetched: Mutex::default(),
+            bases: Bases::default(),
             swept: Mutex::default(),
-            logged: Mutex::default(),
-            pressed: Mutex::default(),
             moved: Queue::sliding(1),
         }
     }
@@ -88,23 +73,10 @@ fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Looks {
-    pub fn press(&self, task_id: &str) {
-        locked(&self.pressed).insert(task_id.to_owned());
-    }
-
-    fn is_pressed(&self, task_id: &str) -> bool {
-        locked(&self.pressed).contains(task_id)
-    }
-
-    /// Whether this is not what was logged of the task last.
-    fn is_new(&self, task_id: &str, why: &str) -> bool {
-        let was = locked(&self.logged).insert(task_id.to_owned(), why.to_owned());
-        was.as_deref() != Some(why)
-    }
-
     /// Pull requests no longer listened to are forgotten.
     pub fn only(&self, listened: &[Link]) {
         locked(&self.swept).retain(|id, _| listened.iter().any(|link| link.id == *id));
+        self.bases.only(listened);
     }
 }
 
@@ -139,23 +111,47 @@ pub(super) fn no_folder(target: &str) -> String {
     format!("Its folder isn’t on this computer, so Althar can’t merge {target} into it here.")
 }
 
-/// The folder a pull request's branch is merged in, and its repository's binding: the one it is from, else the task's first.
+/// A folder a pull request's branch is merged in, and that branch.
+struct Merges {
+    path: PathBuf,
+    branch: String,
+    binding: String,
+}
+
+/// The one it is from, else the task's first.
 fn folder_for(
     connection: &Connection,
     device_id: &str,
     (task_id, url): (&str, &str),
-) -> Result<Option<(String, String)>, ReadError> {
+) -> Result<Option<Merges>, ReadError> {
     first(
         connection,
-        "SELECT w.path, b.id FROM folders w
+        "SELECT w.path, w.branch, b.id FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
             WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write' AND w.state <> 'cleaned'
             ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1) DESC,
               b.created_at, b.rowid
             LIMIT 1",
         [task_id, device_id, url],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| {
+            Ok(Merges {
+                path: row.get::<_, String>(0)?.into(),
+                branch: row.get(1)?,
+                binding: row.get(2)?,
+            })
+        },
     )
+}
+
+/// Whether a branch is one of the task's own changes'.
+fn is_its_own(connection: &Connection, task_id: &str, branch: &str) -> Result<bool, ReadError> {
+    let own: Option<i64> = first(
+        connection,
+        "SELECT 1 FROM folders WHERE task_id = ?1 AND branch = ?2 LIMIT 1",
+        [task_id, branch],
+        |row| row.get(0),
+    )?;
+    Ok(own.is_some())
 }
 
 impl Listening {
@@ -173,17 +169,18 @@ impl Listening {
         touching.await
     }
 
-    /// A task that conflicts wasn't asked of its lead, or one couldn't be looked at for a conflict (not `checked`): why, logged,
-    /// and on its card where the person is to see it.
+    /// A conflict wasn't asked of its lead, or a branch couldn't be looked at for one (not `checked`): why, logged, and on its
+    /// task's card where the person is to see it. `about` is what it is of: a pull request's link, or a branch merging here
+    /// ([`here_of`](althar_rt_read::standing::looked_for::here_of)).
     pub(super) async fn not_sent(
         &self,
-        task_id: &str,
+        (task_id, about): (&str, &str),
         unsent: Unsent,
-        shown: bool,
     ) -> Result<(), ActError> {
-        let Unsent { why, checked } = &unsent;
-        if self.looks.is_new(task_id, why) {
-            if *checked {
+        let (why, checked) = (unsent.why.clone(), unsent.checked);
+        let said = self.looked_for().say(task_id, about, unsent);
+        if said.is_new {
+            if checked {
                 tracing::info!(task_id, "A conflict wasn’t sent to its lead: {why}");
             } else {
                 tracing::info!(
@@ -193,57 +190,62 @@ impl Listening {
             }
         }
         // Its board card and its task say it too, not only its card in the conversation.
-        if self.looked_for().say(task_id, shown.then_some(unsent)) {
+        if said.shows {
             self.shows_again(task_id).await?;
         }
         Ok(())
     }
 
-    /// Nothing to say of a task's conflict any more: asked of its lead, or it conflicts no more.
-    pub(super) async fn forget_unsent(&self, task_id: &str) -> Result<(), ActError> {
-        locked(&self.looks.logged).remove(task_id);
-        locked(&self.looks.pressed).remove(task_id);
-        if self.looked_for().say(task_id, None) {
+    /// Nothing to say of it any more: it conflicts no more, or is handed back.
+    pub(super) async fn forget_unsent(
+        &self,
+        (task_id, about): (&str, &str),
+    ) -> Result<(), ActError> {
+        if self.looked_for().forget(task_id, about) {
             self.shows_again(task_id).await?;
         }
         Ok(())
     }
 
     /// The same, unless they pressed Resolve now: why that went nowhere stays.
-    async fn forget_unless_pressed(&self, task_id: &str) -> Result<(), ActError> {
-        if self.looks.is_pressed(task_id) {
+    pub(super) async fn forget_unless_pressed(&self, of: (&str, &str)) -> Result<(), ActError> {
+        if self.looked_for().is_pressed(of.0, of.1) {
             return Ok(());
         }
-        self.forget_unsent(task_id).await
+        self.forget_unsent(of).await
     }
 
-    /// What `askable` said of a conflict found, done: why its lead isn't asked is kept. Where it would be, the round it resolves
-    /// it in isn't here yet, so it goes no further than the log.
+    /// What `askable` said of a conflict on `branch` in the folder at `path`, done: why its lead isn't asked is kept. Where it
+    /// would be, the round it resolves it in isn't here yet, so it goes no further than the log.
     pub(super) async fn say_why(
         &self,
-        task_id: &str,
+        of: (&str, &str),
         asked: Askable,
+        (path, branch): (&Path, &str),
         force: bool,
-    ) -> Result<(), ActError> {
+    ) -> Result<(), Failed> {
+        let (task_id, about) = of;
         match asked {
             Askable::Yes => {
+                // Its lead would merge into whatever the folder is on.
+                if let Some(why) = self.cant_resolve_in(path, branch).await? {
+                    let unsent = Unsent::conflicts(why).pressed(force);
+                    return Ok(self.not_sent(of, unsent).await?);
+                }
                 let says = "It is its lead’s to resolve, whom nothing here asks yet.";
-                if self.looks.is_new(task_id, says) {
-                    tracing::info!(task_id, "A conflict wasn’t sent to its lead: {says}");
-                }
                 // Pressed, what kept it from its lead stays said.
-                if !force && self.looked_for().say(task_id, None) {
-                    self.shows_again(task_id).await?;
+                if force && self.looked_for().is_said(task_id, about) {
+                    return Ok(());
                 }
-                Ok(())
+                let unsent = Unsent::conflicts(says).shown(false);
+                Ok(self.not_sent(of, unsent).await?)
             }
-            Askable::Off => self.forget_unless_pressed(task_id).await,
-            Askable::Handed => self.forget_unsent(task_id).await,
+            Askable::Off => Ok(self.forget_unless_pressed(of).await?),
+            Askable::Handed => Ok(self.forget_unsent(of).await?),
             Askable::Resolving | Askable::Checking => Ok(()),
             Askable::Why { why, shown, .. } => {
-                let why = why.to_owned();
-                let unsent = Unsent { why, checked: true };
-                self.not_sent(task_id, unsent, shown).await
+                let unsent = Unsent::conflicts(why).shown(shown).pressed(force);
+                Ok(self.not_sent(of, unsent).await?)
             }
         }
     }
@@ -251,7 +253,7 @@ impl Listening {
     /// A default branch of the project's moved, as Althar saw: each is fetched again, every open task looked at for a conflict
     /// with it now, and the project's coordinator reads it in its copies from its next turn.
     pub(super) fn base_moved(&self, project_id: &str) {
-        locked(&self.looks.fetched).clear();
+        self.looks.bases.moved();
         self.looks.moved.offer(());
         self.lead.host_moved(project_id);
     }
@@ -272,6 +274,7 @@ impl Listening {
             url, target, head, ..
         } = now;
         let task_id = link.task_id.as_str();
+        let of = (task_id, link.id.as_str());
         // Held for Ship, a conflict waits for it: what the person tried goes up first, and the look after brings the target in.
         let from = self.worktree_of(task_id, url).await?;
         if from.is_some_and(|folder| folder.held_at.is_some()) {
@@ -283,30 +286,35 @@ impl Listening {
         };
         let asked = self.askable(task_id, Some(url), asking).await?;
         let says = now.conflicts == Some(true);
+        let mut off = false;
         match &asked {
             Askable::Off => {
-                self.forget_unless_pressed(task_id).await?;
+                self.forget_unless_pressed(of).await?;
                 return Ok(false);
             }
             Askable::Resolving => return Ok(false),
             // Turned off, nothing is merged here for it: where its host says it conflicts, its card says why it waits for the
-            // person.
-            Askable::Why { off: true, .. } => {
+            // person. Pressed, why that went nowhere stays while it conflicts: it is merged here all the same, and forgotten once
+            // it is clean.
+            Askable::Why { off: true, why, .. } => {
                 if says {
-                    self.say_why(task_id, asked, how.force).await?;
-                } else {
-                    self.forget_unless_pressed(task_id).await?;
+                    self.not_sent(of, Unsent::conflicts(*why)).await?;
+                    return Ok(false);
                 }
-                return Ok(false);
+                if !self.looked_for().is_pressed(of.0, of.1) {
+                    self.forget_unsent(of).await?;
+                    return Ok(false);
+                }
+                off = true;
             }
             _ => {}
         }
         // Where it can't be looked at here, that is said whatever its host says: a host saying it merges cleanly may be out of
         // date. A round waiting on the checks of its merge is under way all the same: it goes on, not the person's.
         let couldnt = async |why: String| {
-            if asked != Askable::Checking {
-                let unsent = Unsent { why, checked: says };
-                self.not_sent(task_id, unsent, true).await?;
+            if asked != Askable::Checking && !off {
+                let unsent = Unsent::conflicts(why).checked(says);
+                self.not_sent(of, unsent.pressed(how.force)).await?;
             }
             Ok::<_, Failed>(false)
         };
@@ -314,17 +322,17 @@ impl Listening {
         let at = url.to_owned();
         let folder = self.read(move |connection| folder_for(connection, &device, (&task, &at)));
         // Without its folder here, nothing can be merged: the card says why nothing happens.
-        let Some((path, binding)) = folder.await? else {
+        let Some(folder) = folder.await? else {
             return couldnt(no_folder(target)).await;
         };
-        let path = Path::new(&path);
-        let into = self.target_ref(path, repository, target).await;
-        let fetching = self.base_of(
-            (path, binding),
-            (host, repository),
-            (target, into),
-            how.fresh || says,
-        );
+        self.looks.bases.is_of(&link.id, repository);
+        let path = folder.path.as_path();
+        let clone = Checkout {
+            path,
+            binding: &folder.binding,
+        };
+        let fresh = how.fresh || says;
+        let fetching = self.base_tip(clone, (host, repository), target, How { fresh, ..how });
         // Where either can't be had, the card says what git said, and the log keeps all of it.
         let tip = match fetching.await {
             Ok(tip) => tip,
@@ -334,7 +342,9 @@ impl Listening {
             }
             Err(error) => return Err(error),
         };
-        let from = match self.git.commit_of(path, "HEAD").await {
+        // The branch itself, whatever its folder is on: it may be on another change's by now, or in the middle of a rebase.
+        let branch = format!("refs/heads/{}", folder.branch);
+        let from = match self.git.commit_of(path, &branch).await {
             Ok(from) => from,
             Err(failed) => {
                 tracing::warn!(error = %failed, "Could not read the branch a pull request comes from");
@@ -358,13 +368,16 @@ impl Listening {
             if self.looked_for().merged(&link.id, Some(clean)) {
                 self.shows_again(task_id).await?;
             }
-            self.forget_unsent(task_id).await?;
+            self.forget_unsent(of).await?;
             return Ok(false);
         }
         self.looked_for().merged(&link.id, None);
         // 1 is git's word for a merge that conflicts; anything else, one it couldn't work out.
         if merged.code != 1 {
             return couldnt(couldnt_merge(target)).await;
+        }
+        if off {
+            return Ok(false);
         }
         // Found by the sweep, which doesn't ask the host, it goes to a look at the pull request first: that hears its checks
         // too, so checks that failed meanwhile are asked of the lead with it, once.
@@ -381,51 +394,69 @@ impl Listening {
             targets: Some(&targets),
         };
         let asked = self.askable(task_id, Some(url), asking).await?;
-        self.say_why(task_id, asked, how.force).await?;
+        let on = (path, folder.branch.as_str());
+        self.say_why(of, asked, on, how.force).await?;
         Ok(false)
     }
-
-    /// Where the branch a pull request goes into is fetched to. Into the repository a fork came from, it is that remote's, by
-    /// whatever name the clone has it; otherwise origin's, as `git fetch` names them. A parent among none of the clone's remotes
-    /// has its branch fetched beside them, never into origin's, which is the fork's.
-    async fn target_ref(&self, path: &Path, repository: &Repository, target: &str) -> String {
-        let remotes = self.git.named_remotes(path, Which::Fetch).await;
-        let fork = self.git.forks().fork_of(&remotes.unwrap_or_default());
-        let named = |path: &[String]| path.join("/").to_lowercase();
-        let parent = fork
-            .map(|fork| fork.upstream)
-            .filter(|parent| named(&parent.path) == named(&repository.path));
-        match parent.map(|parent| parent.remote) {
-            Some(None) => format!("{PARENT_FETCHED}{target}"),
-            Some(Some(remote)) => format!("refs/remotes/{remote}/{target}"),
-            None => format!("refs/remotes/origin/{target}"),
+    /// What an open pull request goes into, fetched as a look is about to, before its task is held: a host that hangs keeps no
+    /// push or Ship of its waiting. What couldn't be fetched the look says itself, as it finds that known. Left to the look
+    /// where that branch is another change of the task's, pushed by what its remote was last seen at.
+    pub(super) async fn fetch_first(&self, link: &Link, how: How) {
+        let fetching = Box::pin(async {
+            let Some(connection) = &link.connection_id else {
+                return Ok(());
+            };
+            let fetching = Box::pin(self.fetch_through(link, connection, how));
+            let fetched = self.connections.while_there(connection, fetching).await?;
+            fetched.unwrap_or(Ok(()))
+        });
+        if let Some(Err(error)) = contained::<Result<(), Failed>>(fetching).await {
+            tracing::debug!(%error, "Could not fetch what a pull request goes into before its look");
         }
     }
 
-    /// The branch a pull request goes into as its host has it now, fetched where it was a while ago, or `fresh`: tasks on one
-    /// repository share what one fetched.
-    async fn base_of(
-        &self,
-        (path, binding): (&Path, String),
-        (host, repository): (&dyn CodeHost, &Repository),
-        (branch, into): (&str, String),
-        fresh: bool,
-    ) -> Result<String, Failed> {
-        let at = self.now();
-        let key = (binding, into);
-        if !fresh && let Some(known) = locked(&self.looks.fetched).get(&key) {
-            let since = (at - known.at) as f64;
-            if since < self.every * BASE_TURNS {
-                return Ok(known.tip.clone());
-            }
-        }
-        let target = git_target(host.push_target(repository).await?);
-        let tip = self.git.fetched_into(path, &target, branch, &key.1).await?;
-        let fetched = Fetched {
-            at,
-            tip: tip.clone(),
+    async fn fetch_through(&self, link: &Link, connection: &str, how: How) -> Result<(), Failed> {
+        let (seen, task_id) = (link.seen()?, link.task_id.as_str());
+        let Some(target) = seen.target().filter(|_| seen.is_open()) else {
+            return Ok(());
         };
-        locked(&self.looks.fetched).insert(key, fetched);
-        Ok(tip)
+        let from = self.worktree_of(task_id, seen.url()).await?;
+        if from.is_some_and(|folder| folder.held_at.is_some()) {
+            return Ok(());
+        }
+        let asking = Asking {
+            force: how.force,
+            targets: None,
+        };
+        match self.askable(task_id, Some(seen.url()), asking).await? {
+            Askable::Off | Askable::Resolving | Askable::Why { off: true, .. } => return Ok(()),
+            _ => {}
+        }
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let (at, into) = (seen.url().to_owned(), target.to_owned());
+        let reading = self.read(move |connection| {
+            let own = is_its_own(connection, &task, &into)?;
+            Ok(folder_for(connection, &device, (&task, &at))?.filter(|_| !own))
+        });
+        let Some(folder) = reading.await? else {
+            return Ok(());
+        };
+        let (_, adapters) = self.connections.adapters(connection).await?;
+        let Some(host) = adapters.host else {
+            return Ok(());
+        };
+        let repository = match self.looks.bases.repository(&link.id) {
+            Some(known) => known,
+            None => host.repository(&seen.repository()).await?,
+        };
+        let clone = Checkout {
+            path: &folder.path,
+            binding: &folder.binding,
+        };
+        let fresh = how.fresh || seen.conflicts() == Some(true);
+        let through = (host.as_ref(), &repository);
+        self.base_tip(clone, through, target, How { fresh, ..how })
+            .await?;
+        Ok(())
     }
 }
