@@ -67,41 +67,42 @@ export const codexServers = (toml: string): ReadonlyMap<string, CodexTransport |
 }
 
 /**
- * JSON without its comments, its strings as they are, in one pass: a pattern
- * for them went over the rest of the text again from each quote or comment
- * that never closed. A comment that never closes is kept, so it is no JSON.
+ * JSON with comments and trailing commas, as OpenCode's `.jsonc` allows; nothing where it isn't JSON after all. Read in
+ * one pass, character by character, so a quoted string stays as it is (`"a,]"` or `"//x"` in one), and no text takes
+ * longer than its length.
  */
-const withoutComments = (text: string): string => {
-  let out = ''
-  let from = 0
-  let at = 0
-  /** Leaves out the text from here to `end`. */
-  const skip = (end: number) => {
-    out += text.slice(from, at)
-    at = end
-    from = end
-  }
-  while (at < text.length) {
-    if (text[at] === '"') {
-      // A string, to the quote that closes it: an escaped one doesn't.
-      at += 1
-      while (at < text.length && text[at] !== '"') at += text[at] === '\\' ? 2 : 1
-      at += 1
-    } else if (text.startsWith('//', at)) {
+export const jsonc = (text: string): unknown => {
+  let stripped = ''
+  // Where a comma was held back: dropped if a bracket closes next, kept otherwise.
+  let comma = -1
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at] ?? ''
+    if (char === '"') {
+      const start = at
+      for (at++; at < text.length && text[at] !== '"'; at++) if (text[at] === '\\') at++
+      stripped += text.slice(start, at + 1)
+      comma = -1
+    } else if (char === '/' && text[at + 1] === '/') {
       const end = text.indexOf('\n', at)
-      skip(end === -1 ? text.length : end)
-    } else if (text.startsWith('/*', at)) {
+      at = end === -1 ? text.length : end - 1
+    } else if (char === '/' && text[at + 1] === '*') {
       const end = text.indexOf('*/', at + 2)
-      if (end === -1) break
-      skip(end + 2)
-    } else at += 1
+      // A comment that never closes is kept, so the text is no JSON.
+      if (end === -1) {
+        stripped += text.slice(at)
+        break
+      }
+      at = end + 1
+    } else if (char === '}' || char === ']') {
+      if (comma !== -1) stripped = stripped.slice(0, comma) + stripped.slice(comma + 1)
+      stripped += char
+      comma = -1
+    } else {
+      if (char === ',') comma = stripped.length
+      else if (!/\s/.test(char)) comma = -1
+      stripped += char
+    }
   }
-  return out + text.slice(from)
-}
-
-/** JSON with comments and trailing commas, as OpenCode's `.jsonc` allows; nothing where it isn't JSON after all. */
-const jsonc = (text: string): unknown => {
-  const stripped = withoutComments(text).replace(/,(\s*[}\]])/g, '$1')
   try {
     return JSON.parse(stripped)
   } catch {
