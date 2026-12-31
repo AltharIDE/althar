@@ -94,7 +94,7 @@ const does = [
   'decisions',
   'tasks',
 ]
-const compared = ['answers', 'disk', ...does.map((table) => `database › ${table} `)]
+export const compared = ['answers', 'disk', ...does.map((table) => `database › ${table} `)]
 
 /** Ship, how far it goes, and what a person says of one that is under way or couldn't go up. */
 export const shipping: ReadonlyArray<Scenario> = [

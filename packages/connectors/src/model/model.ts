@@ -280,6 +280,8 @@ export const ListedChange = Schema.Struct({
   forkOwner: Schema.NullOr(Schema.String),
   reviewDecision: Schema.NullOr(ReviewDecision),
   checks: Schema.NullOr(Schema.Literals(['passed', 'failed', 'running'])),
+  /** When it merged or closed; absent while it is open, and where the host doesn't say. */
+  endedAt: Schema.optional(Schema.String),
 })
 export type ListedChange = typeof ListedChange.Type
 

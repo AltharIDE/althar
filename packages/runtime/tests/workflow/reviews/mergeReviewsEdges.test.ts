@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
-import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
+import { type FakeAgentOptions, holds, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -562,6 +562,22 @@ describe('the review after a merge, at its edges', () => {
       assert.strictEqual((yield* reviewOf(task.url))?.state, 'stopped')
       assert.isTrue(Option.isNone(yield* (yield* Sessions).running(reviewer)))
     }).pipe(Effect.provide(runtimeWith(github, {}, { codex: { noReport: true } })))
+  })
+
+  it.live('is owed again where its reviewer’s agent goes by itself as it reads, and another reads it', () => {
+    const { working, bare, github } = onGitHub()
+    const reviewer = script({
+      reviewer: [[{ fail: 'gone' }], [{ call: 'report_review', input: { verdict: 'pass', summary: 'It holds.' } }]],
+    })
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '')
+      yield* mergeIt(bare, github, task.taskId)
+      const owed = yield* until(reviewOf(task.url), (row) => row?.state === 'owed' && row.message !== null)
+      assert.strictEqual(owed?.message, 'Its reviewer’s turn failed (agent_exited).')
+      yield* aged(task.url)
+      yield* (yield* MergeReviews).retry()
+      yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+    }).pipe(Effect.provide(runtimeWith(github, {}, { codex: { script: reviewer } })))
   })
 
   it.live('starts its reviewer on the model and effort the plan names', () => {

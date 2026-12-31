@@ -2,6 +2,8 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): by Althar as it starts, where a stop cut it short, or as the person says,
 //! where it needed them. Either way what went up already isn't sent again, and only what was shipped goes.
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, AttentionState, NodeAttemptState, RunState, kinds};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
@@ -15,7 +17,7 @@ use althar_rt_store::decided_from::{DecidedFrom, Sender};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
-use super::again::Mended;
+use super::again::{Again, Mended};
 use super::queue::unshipped_since;
 use super::records::{Attempt, PUBLISH, Run, UNENDED, current_run};
 use crate::changes::{Changes, Inner, cut_short};
@@ -35,11 +37,10 @@ pub enum StuckAnswer {
 }
 
 /// An answer a Ship takes, as the record keeps it.
+#[derive(Clone, Debug)]
 struct Answer {
     said: Json,
     abandons: bool,
-    /// What it is to send, tried again on a branch mended since.
-    mended: Option<Mended>,
 }
 
 /// A publishing step a stop cut short.
@@ -120,6 +121,7 @@ fn left_of(connection: &Connection, after_crash: bool) -> Result<Vec<Left>, Read
 }
 
 /// A call that waits on the person, as it is answered.
+#[derive(Clone, Debug)]
 struct Call {
     project: String,
     task: String,
@@ -147,76 +149,103 @@ fn call_of(connection: &Connection, attention_id: &str) -> Result<Option<Call>, 
     )
 }
 
+/// A call as the person answers it.
+#[derive(Clone, Debug)]
+pub(super) struct Answering {
+    said: Envelope,
+    from: DecidedFrom,
+    attention_id: String,
+    call: Call,
+    answer: Answer,
+}
+
+impl Answering {
+    /// Closes the call, still open, with the person's decision.
+    pub fn closes(&self, writing: &Writing<'_>) -> Result<(), ActError> {
+        let Self {
+            said,
+            from,
+            attention_id,
+            call,
+            answer,
+        } = self;
+        let open =
+            writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
+        if open.is_none_or(|now| now.state != "open") {
+            return Err(ErrorCode::AttentionClosed.into());
+        }
+        // An account picked is one of the agent's own, still there; otherwise the call stays open.
+        if let Some(account) = answer.said.text_of("accountId") {
+            let owner: Option<String> = writing.read(|connection| {
+                let owner =
+                    "SELECT agent_id FROM agent_accounts WHERE id = ?1 AND removed_at IS NULL";
+                first(connection, owner, [account], |row| row.get(0)).map_err(ActError::from)
+            })?;
+            if owner.as_deref() != answer.said.text_of("agentId") {
+                return Err(ActError::not_found("account", account));
+            }
+        }
+        let (project, actor) = (call.project.as_str(), said.actor_id.as_str());
+        let at = writing.timestamp()?;
+        let answered = Move {
+            to: AttentionState::Answered,
+            set: set!("attention_requests"; "answered_at" => at.clone()),
+            by: BY,
+        };
+        let revision = move_attention(writing, attention_id, answered)?;
+        let record = |aggregate_type, aggregate_id: &str, revision, kind| {
+            writing.record(&Fact {
+                project_id: Some(project),
+                aggregate_type,
+                aggregate_id,
+                revision,
+                kind,
+                payload: answer.said.clone(),
+                actor_id: actor,
+                command_id: Some(&said.command_id),
+            })
+        };
+        record(
+            AggregateType::AttentionRequest,
+            attention_id.as_str(),
+            revision,
+            "attention_request.answered",
+        )?;
+        let decision = writing.id::<kinds::Decision>()?;
+        let reason = match (answer.abandons, answer.said.text_of("note")) {
+            (true, _) => "Abandon".to_owned(),
+            (false, Some(note)) => note.to_owned(),
+            (false, None) => format!(
+                "Hand the step to {}",
+                answer.said.text_of("agentId").unwrap_or_default()
+            ),
+        };
+        writing.insert(&set!("decisions";
+            "id" => decision.clone(),
+            "project_id" => project.to_owned(),
+            "attention_request_id" => attention_id.clone(),
+            "outcome" => "answer".to_owned(),
+            "reason" => reason,
+            "decided_by_actor_id" => actor.to_owned(),
+            "sender_kind" => from.sender_kind.to_owned(),
+            "sender_device_id" => from.sender_device_id.clone(),
+            "decided_at" => at,
+        ))?;
+        record(AggregateType::Decision, &decision, 1, "decision.made")?;
+        Ok(())
+    }
+}
+
 /// Closes the call and carries its step on, or ends it, in one piece: a stop leaves it asked, or its Ship under way.
 fn answer(
     writing: &Writing<'_>,
-    said: &Envelope,
-    from: DecidedFrom,
-    (attention_id, call, answer): (&str, &Call, &Answer),
+    answering: &Answering,
+    mended: Option<&Mended>,
     system: &str,
 ) -> Result<Option<(Run, Option<Attempt>)>, ActError> {
-    let open =
-        writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
-    if open.is_none_or(|now| now.state != "open") {
-        return Err(ErrorCode::AttentionClosed.into());
-    }
-    // An account picked is one of the agent's own, still there; otherwise the call stays open.
-    if let Some(account) = answer.said.text_of("accountId") {
-        let owner: Option<String> = writing.read(|connection| {
-            let owner = "SELECT agent_id FROM agent_accounts WHERE id = ?1 AND removed_at IS NULL";
-            first(connection, owner, [account], |row| row.get(0)).map_err(ActError::from)
-        })?;
-        if owner.as_deref() != answer.said.text_of("agentId") {
-            return Err(ActError::not_found("account", account));
-        }
-    }
-    let (project, actor) = (call.project.as_str(), said.actor_id.as_str());
-    let at = writing.timestamp()?;
-    let answered = Move {
-        to: AttentionState::Answered,
-        set: set!("attention_requests"; "answered_at" => at.clone()),
-        by: BY,
-    };
-    let revision = move_attention(writing, attention_id, answered)?;
-    let record = |aggregate_type, aggregate_id: &str, revision, kind| {
-        writing.record(&Fact {
-            project_id: Some(project),
-            aggregate_type,
-            aggregate_id,
-            revision,
-            kind,
-            payload: answer.said.clone(),
-            actor_id: actor,
-            command_id: Some(&said.command_id),
-        })
-    };
-    record(
-        AggregateType::AttentionRequest,
-        attention_id,
-        revision,
-        "attention_request.answered",
-    )?;
-    let decision = writing.id::<kinds::Decision>()?;
-    let reason = match (answer.abandons, answer.said.text_of("note")) {
-        (true, _) => "Abandon".to_owned(),
-        (false, Some(note)) => note.to_owned(),
-        (false, None) => format!(
-            "Hand the step to {}",
-            answer.said.text_of("agentId").unwrap_or_default()
-        ),
-    };
-    writing.insert(&set!("decisions";
-        "id" => decision.clone(),
-        "project_id" => project.to_owned(),
-        "attention_request_id" => attention_id.to_owned(),
-        "outcome" => "answer".to_owned(),
-        "reason" => reason,
-        "decided_by_actor_id" => actor.to_owned(),
-        "sender_kind" => from.sender_kind.to_owned(),
-        "sender_device_id" => from.sender_device_id,
-        "decided_at" => at,
-    ))?;
-    record(AggregateType::Decision, &decision, 1, "decision.made")?;
+    answering.closes(writing)?;
+    let Answering { call, answer, .. } = answering;
+    let actor = answering.said.actor_id.as_str();
     let read = writing.read(|connection| {
         let run = current_run(connection, &call.task)?;
         let attempt: Option<Attempt> = match &call.attempt {
@@ -259,7 +288,7 @@ fn answer(
         touch_card(writing, &call.task)?;
         return Ok(Some((run, None)));
     }
-    if let Some(mended) = &answer.mended {
+    if let Some(mended) = mended {
         mended.keep(writing, &run)?;
     }
     // Its card is touched as its step begins again, right after.
@@ -334,12 +363,10 @@ impl Changes {
             StuckAnswer::Retry(said) => Answer {
                 said,
                 abandons: false,
-                mended: None,
             },
             StuckAnswer::Abandon(said) => Answer {
                 said,
                 abandons: true,
-                mended: None,
             },
             StuckAnswer::Wait => {
                 return Err(ErrorCode::NothingToWaitFor.into());
@@ -354,23 +381,35 @@ impl Changes {
                 actor_id: said.actor_id.clone(),
                 command_id: Some(said.command_id.clone()),
             };
+            let answering = Answering {
+                from: DecidedFrom::of(sender, &said),
+                said,
+                attention_id,
+                call,
+                answer: answered,
+            };
             let acting = async move {
-                match its
-                    .answers(&cause, said, sender, (attention_id, call, answered))
-                    .await
-                {
+                match its.answers(&cause, answering).await {
                     Err(failed) => {
                         let _ = tell.send(Err(failed));
+                        None
                     }
                     Ok(goes_on) => {
                         let _ = tell.send(Ok(()));
-                        if let Some(run) = goes_on {
-                            its.concludes(&run, Some(cause)).await;
+                        match goes_on {
+                            GoesOn::Rests => None,
+                            GoesOn::Concludes(run) => {
+                                its.concludes(&run, Some(cause)).await;
+                                None
+                            }
+                            GoesOn::Afresh(run) => its.begins(*run).await,
                         }
                     }
                 }
             };
-            inner.listening.locks.with_lock(&task, acting).await;
+            if let Some(run) = inner.listening.locks.with_lock(&task, acting).await {
+                inner.reviews(run).await;
+            }
         };
         let listening = &self.0.listening;
         (listening.background).finish("Ship.answered", &listening.scope, acting);
@@ -378,57 +417,55 @@ impl Changes {
     }
 }
 
+/// What an answered Ship does next.
+enum GoesOn {
+    /// It is over.
+    Rests,
+    /// It publishes again.
+    Concludes(Box<Run>),
+    /// A fresh one took its place.
+    Afresh(Box<Run>),
+}
+
 impl Inner {
-    /// The run to go on with; none where it is over.
-    async fn answers(
-        &self,
-        cause: &Cause,
-        said: Envelope,
-        sender: Option<Sender>,
-        (attention_id, call, mut answered): (String, Call, Answer),
-    ) -> Result<Option<Run>, Failed> {
+    async fn answers(&self, cause: &Cause, answering: Answering) -> Result<GoesOn, Failed> {
         self.cut()?;
         let listening = &self.listening;
-        let abandons = answered.abandons;
+        let abandons = answering.answer.abandons;
+        let task = answering.call.task.clone();
         // Going on without opening the pull request doesn't finish a task whose lead is still at work.
-        if abandons && listening.is_task_at_work(&call.task).await? {
+        if abandons && listening.is_task_at_work(&task).await? {
             let why = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
             return Err(Failed::Refused(why.into()));
         }
+        let answering = Arc::new(answering);
         // What it was to send may not go any more, its lead having mended the branch since: then what waits now does.
+        let mut mended = None;
         if !abandons {
-            let task = call.task.clone();
             let run = listening.read(move |connection| current_run(connection, &task));
             if let Some(run) = run.await? {
-                answered.mended = listening.mended(&run).await?;
+                match listening.mended(&run, (cause, &answering)).await? {
+                    Again::AsItWas => {}
+                    Again::Mended(now) => mended = Some(now),
+                    Again::Afresh(run) => return Ok(GoesOn::Afresh(run)),
+                }
             }
         }
         let system = listening.instance.system_id.clone();
-        let from = DecidedFrom::of(sender, &said);
-        let answering = move |writing: &Writing<'_>| {
-            answer(
-                writing,
-                &said,
-                from,
-                (&attention_id, &call, &answered),
-                &system,
-            )
-        };
-        let answered = listening
-            .ledger
-            .write(Some(cause.clone()), answering)
-            .await?;
+        let answers =
+            move |writing: &Writing<'_>| answer(writing, &answering, mended.as_ref(), &system);
+        let answered = listening.ledger.write(Some(cause.clone()), answers).await?;
         match answered {
             Some((run, _)) if abandons => {
                 listening.rest(&run.task).await;
-                Ok(None)
+                Ok(GoesOn::Rests)
             }
-            Some((run, _)) => Ok(Some(run)),
-            None => Ok(None),
+            Some((run, _)) => Ok(GoesOn::Concludes(Box::new(run))),
+            None => Ok(GoesOn::Rests),
         }
     }
 
-    fn carries_on(self: &std::sync::Arc<Self>, left: Left, after_crash: bool) {
+    fn carries_on(self: &Arc<Self>, left: Left, after_crash: bool) {
         let inner = self.clone();
         let carrying = async move {
             let task = left.run.task.clone();

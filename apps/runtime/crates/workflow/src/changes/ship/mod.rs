@@ -1,8 +1,8 @@
 //! Shipping (packages/runtime/src/workflow/runs/runShipping.ts): what waits on a task's branches goes up as the person says,
 //! past the hold, in a run of its own, which keeps the commits it was asked with and how far it goes.
 //!
-//! What needs an agent stays with the sessions, and is refused as owed before anything begins: the review before a Ship, and
-//! the one Merge now owes after it. What an agent's own turn leads to, a Ship asked for by its tool, comes with them too.
+//! The review Merge now owes after it is refused as owed, before anything begins. What an agent's own turn leads to, a Ship
+//! asked for by its tool, comes with the sessions.
 
 mod again;
 mod ending;
@@ -13,6 +13,7 @@ mod queue;
 mod records;
 pub mod recovery;
 mod rerouting;
+pub(crate) mod reviewing;
 pub mod skipping;
 mod standing;
 mod stops;
@@ -207,7 +208,7 @@ impl Inner {
             let shipping = async move {
                 if let Err(cut) = its.cut() {
                     let _ = tell.send(Err(cut));
-                    return;
+                    return None;
                 }
                 let actor = cause.actor_id.clone();
                 let admitting = its.listening.admits(&task, &actor, &asked);
@@ -215,20 +216,24 @@ impl Inner {
                     Ok(pressed) => pressed,
                     Err(failed) => {
                         let _ = tell.send(Err(failed));
-                        return;
+                        return None;
                     }
                 };
                 match pressed {
                     Pressed::Sent(far) => {
                         let _ = tell.send(cause.over(its.goes_on(&task, &far)).await);
+                        None
                     }
                     Pressed::Admitted(run) => {
                         let _ = tell.send(Ok(()));
-                        its.concludes(&run, None).await;
+                        its.begins(*run).await
                     }
                 }
             };
-            inner.listening.locks.with_lock(&task_id, shipping).await;
+            let reviewed = inner.listening.locks.with_lock(&task_id, shipping).await;
+            if let Some(run) = reviewed {
+                inner.reviews(run).await;
+            }
         };
         let listening = &self.listening;
         let shipping = pressed::carried(shipping);

@@ -104,12 +104,11 @@ says whether the computer is online; the harness sets it, and what the computer 
    to another agent, held for its service or its connection, moved on where it is out of usage, and started again where it is gone, once in a
    while. A round of work after the plan that made nothing new ends quietly, and one whose agent only restated its report is over; `runs/rounds.rs`
    opens one, its run and first step in one transaction, where a quick task whose run is over is made a change. One stopped as it ends opens no pull request by itself, only the person's
-   own press does (`changes/open_change.rs`, `Asks`). An aside its lead asked to make a task carries on once it is one (`runs/made_task.rs`). Left of it: a review's end, whose
-   missed report is kept with its attempt (5). `Runs.followUp` hears both ends (`runs/follow.rs`); the other reactions to them aren't all here.
+   own press does (`changes/open_change.rs`, `Asks`). An aside its lead asked to make a task carries on once it is one (`runs/made_task.rs`). `Runs.followUp` hears both ends (`runs/follow.rs`); the other reactions to them aren't all here.
 4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
    `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/ship/ending.rs`). Done: a lead's
    `finish_step` ends its step, keeps its evidence and descriptions, and ends its run as the plan says: ready on its branch, or its pull request
-   opened, and where it can't be, the person tries it again or goes on without it (`letting_go.rs`). A plan with a review refuses it until 5.
+   opened, and where it can't be, the person tries it again or goes on without it (`letting_go.rs`).
    With `wait_for` the lead's step waits on a pull request, a commit's checks or a time with no agent at work (`runs/outside/`): looked at every
    half minute, later each time where its host can't be read, and carried on as it is over, or the person asked where it can't be.
    Only the person takes it back: by words of their own (`wordsRead`), or by stopping its turn, its session or its task. A turn that a client of the
@@ -118,14 +117,18 @@ says whether the computer is online; the harness sets it, and what the computer 
    and hadn't come. Where that can't be read, it is looked at for an hour more, from the first look past the deadline (a computer that just woke
    has no network yet), and then the person is asked, told so. The pull request of work cut short opens on the person's word alone
    (`Asks::Person`): `open_task_pull_request`, once it is here, asks for it as `Asks::Itself` in a turn their message didn't start.
-5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
+5. `runs/reviewing/`: a run's own review rounds. Done: the reviewer's session on a copy of the work with the lead's evidence beside it, its
+   verdict and findings (`tools/reporting.rs`), the lead settling them (`tools/settling.rs`), a check of the fixes unless they are too small for
+   one, and the person asked where the rounds are out. A Ship's work is read so before it goes up (`changes/ship/reviewing.rs`): the review
+   begins once the task's lock is let go, as its end takes it again. A reviewer that starts is given what the round reads with its brief. The
+   reviews of other people's pull requests, and those after a merge, aren't in it.
 6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
    `AnswerStuck` but a Ship's, which `changes/ship` has. Done: `AnswerStuck`, `AnswerCheckout`, `StopTask`
    (`course/stopping.rs`: its run suspended first, then every agent on it stopped, one still starting too) and `ResumeTask`
    (`after_stop.rs`): the run on a new attempt, from the step it was cut short in, on its last lead or the one the person picks, with what they
    said meanwhile; its place or its checkout waited for again; a publish cut short taken up by its Ship. It holds
-   the task's turn only until its step is admitted, so a stop never waits for its lead to start, or for its work to go up. One whose review was cut short, or
-   was being settled, is refused before anything is written, until 5. What the person answers stays with its step
+   the task's turn only until its step is admitted, so a stop never waits for its lead to start, or for its work to go up. One whose review was cut short is read
+   again, and one being settled is told what is open. What the person answers stays with its step
    until its agent has started with it (`kept_answers.rs`), so an agent that can't start loses no words, and the new card is about who was
    picked. `HandOverHeld` (`handing.rs`): a step held for a usage limit goes to who the person, or `change_lead`, names, before its reset.
    `AnswerQuestion` (`asked.rs`): an agent's question answered goes back to it once it has a place, kept until then, and is told to the one

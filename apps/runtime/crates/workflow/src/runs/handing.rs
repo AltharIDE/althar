@@ -16,7 +16,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 
-use super::carrying::{Carrying, Picked, StepAnswer, not_carried};
+use super::carrying::{Carrying, Picked, StepAnswer};
 use super::record::{Run, current_run};
 use super::service::Runs;
 use super::stuck_info::{On, StepKind, StuckInfo};
@@ -139,9 +139,6 @@ impl Runs {
             return Err(ActError::not_found("account", account));
         }
         let step = StepKind::of(&held.node).unwrap_or(StepKind::Implement);
-        if let Some(owed) = not_carried(step, false) {
-            return Err(owed);
-        }
         let on = On {
             step,
             round: held.round,

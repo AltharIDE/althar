@@ -92,6 +92,8 @@ shape! {
         merge_when_pipeline_succeeds?: Option<bool>,
         head_pipeline?: Option<Pipeline>,
         updated_at: String,
+        merged_at?: Option<String>,
+        closed_at?: Option<String>,
         diff_refs?: Option<DiffRefs>,
     }
 
@@ -262,11 +264,17 @@ impl MergeAnswer {
     /// which a list doesn't say.
     pub(super) fn listed(&self) -> ListedChange {
         let status = self.detailed_merge_status.as_deref();
+        let change = self.change();
         ListedChange {
+            ended_at: match change.state {
+                ChangeState::Merged => said(&self.merged_at),
+                ChangeState::Closed => said(&self.closed_at),
+                _ => None,
+            },
             change: ChangeRequest {
                 // Never read from a list: what it says is read with the merge request.
                 body: String::new(),
-                ..self.change()
+                ..change
             },
             fork_owner: None,
             review_decision: match status {

@@ -1,6 +1,7 @@
 //! What a lead shows of its work (packages/runtime/src/store/artifacts/evidence.ts), as far as it is read here: the
-//! pictures it handed, by where they are.
+//! pictures it handed, by where they are, and what its reviewer is given of it ([`for_review`]).
 
+pub mod for_review;
 pub mod handing;
 
 use std::path::Path;

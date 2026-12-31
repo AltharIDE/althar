@@ -115,7 +115,8 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
 
 /**
  * The turns, each call's input with its references (`Ref`) what Althar last answered a call of that tool: a turn's messages, as
- * read_turn names them (`$read_turn.messages.0`); or what a step before kept.
+ * read_turn names them (`$read_turn.messages.0`); or what a step before kept; or a finding the turn's prompt names, by its
+ * place there (`$found.0`).
  */
 const asAnswered = (
   turns: Scenario['turns'],
@@ -129,7 +130,11 @@ const asAnswered = (
     const { input } = act
     const told = () =>
       Object.fromEntries(answered().flatMap(({ call, answer }) => (answer.startsWith('{') ? [[call, JSON.parse(answer)]] : [])))
-    return { ...act, input: () => resolved(input, { ...kept, ...told() }) as Readonly<Record<string, unknown>> }
+    const found = (given: string) => [...given.matchAll(/^- (find_\w+) \[/gm)].map(([, id]) => id)
+    return {
+      ...act,
+      input: (given: string) => resolved(input, { ...kept, ...told(), found: found(given) }) as Readonly<Record<string, unknown>>,
+    }
   }
   return Object.fromEntries(Object.entries(turns ?? {}).map(([role, all]) => [role, all.map((turn) => turn.map(named))]))
 }

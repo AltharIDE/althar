@@ -56,6 +56,8 @@ shape! {
         mergeable?: Option<String>,
         commits?: Commits,
         updated_at("updatedAt"): String,
+        // As it merged, too.
+        closed_at("closedAt")?: Option<String>,
     }
 
     // An issue the search found has none of a pull request's fields: it is left out.
@@ -72,7 +74,7 @@ const SEARCH: &str = "query($q: String!, $n: Int!) {
     issueCount
     nodes {
       ... on PullRequest {
-        id number title url state isDraft headRefName baseRefName headRefOid updatedAt
+        id number title url state isDraft headRefName baseRefName headRefOid updatedAt closedAt
         isCrossRepository headRepositoryOwner { login }
         author { __typename login ... on User { databaseId name } ... on Bot { databaseId } }
         reviewDecision mergeable
@@ -176,6 +178,7 @@ impl ListedAnswer {
                 _ => None,
             },
             checks,
+            ended_at: self.closed_at.flatten(),
             change: ChangeRequest {
                 id: self.id,
                 number: self.number,
@@ -270,6 +273,7 @@ impl GitHub {
                 fork_owner: fork.map(|path| path.first().cloned().unwrap_or_default()),
                 review_decision: None,
                 checks: None,
+                ended_at: None,
                 change,
             }
         };
