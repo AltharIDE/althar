@@ -91,7 +91,7 @@ use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
 use crate::connections;
-use crate::environment::Environment;
+use crate::environment::{Environment, opened_by};
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::hearing::Threads;
@@ -171,13 +171,20 @@ impl Runtime {
         scope: &Scope,
     ) -> Result<Self, StartError> {
         let folder = environment.profile.clone();
+        let version = environment.app_version.clone();
         let options = Options::file(environment.database()).backups(environment.backups());
         // It makes the folder of a new person's profile, takes the lock, copies and migrates, all of which block. Not
         // background work: the start waits for it.
         let opened = tokio::task::spawn_blocking(move || {
-            std::fs::create_dir_all(&folder)
-                .map_err(|error| StartError::Folder { folder, error })?;
-            Store::open(options).map_err(StartError::from)
+            std::fs::create_dir_all(&folder).map_err(|error| StartError::Folder {
+                folder: folder.clone(),
+                error,
+            })?;
+            let store = Store::open(options)?;
+            if let Err(error) = opened_by(&folder, &version) {
+                tracing::warn!(%error, "Which version opened the store could not be kept");
+            }
+            Ok::<_, StartError>(store)
         });
         let store = match opened.await {
             Ok(opened) => opened?,
@@ -185,6 +192,7 @@ impl Runtime {
         };
 
         let reads = Reads::new(store.clone());
+        says_size(&reads, environment.database()).await;
         let Ground {
             clock,
             random,
@@ -1037,6 +1045,25 @@ impl Runtime {
         outgoing: impl Outgoing,
     ) -> impl Future<Output = Ended> {
         self.serving.serve(identity, incoming, outgoing, true)
+    }
+}
+
+/// Says in the log how much the store holds, which a slow start is read by.
+async fn says_size(reads: &Reads, database: PathBuf) {
+    let size = move |connection: &althar_rt_read::Connection| {
+        let bytes = std::fs::metadata(&database).map_or(0, |file| file.len());
+        Ok(althar_rt_read::host::size(connection)?.map(|size| (size, bytes)))
+    };
+    match reads.run(Lane::Interactive, size).await {
+        Ok(Some((size, bytes))) => tracing::info!(
+            projects = size.projects,
+            tasks = size.tasks,
+            threads = size.threads,
+            database_bytes = bytes,
+            "Startup profile"
+        ),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "What the store holds couldn't be counted"),
     }
 }
 
