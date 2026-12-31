@@ -54,6 +54,7 @@ mod threads;
 mod tool_words;
 mod tools;
 mod work_words;
+mod workers;
 mod workspace;
 
 use std::path::PathBuf;
@@ -90,10 +91,12 @@ use althar_rt_reach::pairings::DevicePairings;
 use althar_rt_reach::relay::reaches::RelayReaches;
 use althar_rt_read::load::MachineLoad;
 use althar_rt_read::storage_sizes::StorageSizes;
+use althar_rt_read::workers::WorkerLists;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
+use althar_rt_workers::execution::Execution;
 use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
@@ -222,6 +225,10 @@ pub struct Services {
     pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
+    /// The workspace's workers, whether or not it takes any yet.
+    pub workers: Execution,
+    /// Them as its windows list them.
+    pub worker_lists: WorkerLists,
     /// The devices that may reach the workspace, each checked again before every call it makes.
     pub identities: ClientIdentities,
     /// The codes that pair one, and where phones reach the workspace.

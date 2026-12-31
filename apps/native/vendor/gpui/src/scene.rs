@@ -910,10 +910,8 @@ impl Scene {
                 Primitive::PolychromeSprite(one) => {
                     put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
                 }
-                Primitive::Backdrop(_)
-                | Primitive::Path(_)
-                | Primitive::Surface(_)
-                | Primitive::NativeView(_) => {}
+                Primitive::Path(one) => put(&mut self.paths, at, one, |it| &mut it.order),
+                Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
             }
         }
     }
@@ -1270,14 +1268,12 @@ impl Scene {
         looped.index = match &looped.primitive {
             Primitive::Shadow(_) => self.shadows.len(),
             Primitive::Quad(_) => self.quads.len(),
+            Primitive::Path(_) => self.paths.len(),
             Primitive::Underline(_) => self.underlines.len(),
             Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
             Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
             Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
-            Primitive::Backdrop(_)
-            | Primitive::Path(_)
-            | Primitive::Surface(_)
-            | Primitive::NativeView(_) => return,
+            Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return,
         };
         self.push_primitive(shown(&self.loops, &[], &looped), order);
         // What a loop moves is anywhere on its way.
@@ -1677,6 +1673,7 @@ impl Scene {
         }
         let shadows = places(&self.shadows, |it| (it.order, 0));
         let quads = places(&self.quads, |it| (it.order, 0));
+        let paths = places(&self.paths, |it| (it.order, 0));
         let underlines = places(&self.underlines, |it| (it.order, 0));
         let mono = places(&self.monochrome_sprites, |it| {
             (it.order, it.tile.texture_id.index)
@@ -1691,6 +1688,7 @@ impl Scene {
             let places = match looped.primitive {
                 Primitive::Shadow(_) => &shadows,
                 Primitive::Quad(_) => &quads,
+                Primitive::Path(_) => &paths,
                 Primitive::Underline(_) => &underlines,
                 Primitive::MonochromeSprite(_) => &mono,
                 Primitive::SubpixelSprite(_) => &subpixel,

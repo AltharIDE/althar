@@ -581,6 +581,15 @@ pub fn available() -> impl Iterator<Item = &'static ProductInfo> {
     all.filter(|info| info.make.is_some())
 }
 
+/// Whether a product is signed in to by a code typed in any browser, so that it can be from another computer than this.
+pub fn takes_a_code(product: Product) -> bool {
+    let browser = available().find(|info| info.product == product);
+    matches!(
+        browser.and_then(|info| info.browser),
+        Some(Browser::Device { .. })
+    )
+}
+
 /// The hosts of these products' hosted services, for reading their links and remotes.
 pub fn hosted_of<'a>(infos: impl IntoIterator<Item = &'a ProductInfo>) -> KnownHosts {
     let host = |info: &ProductInfo| {

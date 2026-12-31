@@ -10,6 +10,21 @@ import { makeFakeService } from '../../src/testing/fakeService'
  */
 
 describe('the fake’s pull requests', () => {
+  it.effect('keep the checks said of a commit the host was told of before it was pushed', () =>
+    Effect.gen(function* () {
+      let at = 'c0ffee1'
+      const fake = makeFakeService({ pushUrl: () => '/api.git', branchAt: () => at })
+      const repository = fake.addRepository(['meridian', 'api'])
+      const { number } = fake.addPullRequest({ path: ['meridian', 'api'], title: 'Refunds', author: 'you' })
+      yield* fake.change(repository, number)
+      fake.pushTo(number, 'c0ffee2')
+      at = 'c0ffee2'
+      fake.setChecks(number, [{ name: 'verify', state: 'passed' }])
+      fake.pushTo(number, 'c0ffee2')
+      assert.strictEqual((yield* fake.checks(repository, 'c0ffee2')).length, 1)
+    }),
+  )
+
   it.effect('move with each push while open, and stay where they merged', () =>
     Effect.gen(function* () {
       let at = 'c0ffee1'

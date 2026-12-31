@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use althar_connectors::model::Product;
 use althar_kit::background::{AfterOpen, Background, Opener, Scope};
 use althar_kit::files::TaskRoot;
 use althar_kit::js::slice_to;
@@ -47,10 +48,10 @@ struct Told {
     locale: Option<String>,
     /// Whether the load meter is on (`load`): only then is the computer read on its own.
     load: bool,
-    /// The proxies its own requests go by (`proxy`), once the app has said others than it started with.
-    proxies: Option<Proxies>,
     /// Whether the person's Althar account is on (`accounts`), where that is said before the runtime is open.
     accounts: Option<bool>,
+    /// The proxies its own requests go by (`proxy`), once the app has said others than it started with.
+    proxies: Option<Proxies>,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
@@ -68,7 +69,18 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         pid = std::process::id(),
         "Startup"
     );
-    // The app shows how far a slow start has come: the device's part has nothing to it here.
+    let without: Vec<&str> = (environment.connections.without_apps())
+        .map(Product::as_str)
+        .chain((environment.agents.copilot_client_id.is_none()).then_some("copilot"))
+        .collect();
+    if !without.is_empty() {
+        let services = without.join(", ");
+        tracing::info!(
+            services,
+            "This build has no app of Althar's at these services"
+        );
+    }
+    // The app shows how far a slow start has come: a Flatpak's device is asked as the agents begin.
     control.post(&json!({ "type": "startup-stage", "stage": "device" }));
     control.post(&json!({ "type": "startup-stage", "stage": "data" }));
     let background = Background::new(ground.clock.clone());
@@ -245,6 +257,7 @@ impl Host {
         }
         runtime.tells_settled(self.control.clone(), background, scope);
         runtime.tells_usage(self.control.clone(), background, scope);
+        runtime.tells_workers(self.control.clone(), background, scope);
         let (failures, control) = (runtime.failures().clone(), self.control.clone());
         background.run("Host.failures", scope, |looping| async move {
             while let Ok(failure) = looping.take(failures.told()).await {

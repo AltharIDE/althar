@@ -59,8 +59,8 @@ pub enum UpdateState {
 }
 
 impl UpdateState {
-    /// Asked for, and not told yet, or told and waited for.
-    fn is_pending(&self) -> bool {
+    /// Asked for, and not told yet, or told and waited for: it can wait on a task's open folder. Once started, it takes no work.
+    pub fn is_pending(&self) -> bool {
         matches!(self, Self::Asked | Self::Waiting)
     }
 

@@ -71,7 +71,7 @@ enum Why {
     /// Time, or what other tasks do, may have moved it: said where it came out otherwise than it was written.
     Time,
     /// A preset or its project's rules moved it, or it moved before this runtime opened: no change says so of it, nor does
-    /// this, but to a read that showed it otherwise.
+    /// this, but to a read that showed it otherwise. So too where only the runtime read it ([`Looked::read_unseen`]).
     Quiet,
 }
 
@@ -248,7 +248,9 @@ impl Watcher {
         let looked = self.queries.reading.looked.clone();
         let (shown, mut more) = looked.to_look_at(LOOKED_AT);
         for id in shown {
-            work.entry(id).or_insert(Why::Shown);
+            let unseen = looked.shown_of(&id).is_empty();
+            work.entry(id)
+                .or_insert(if unseen { Why::Quiet } else { Why::Shown });
         }
         let timed = self
             .until

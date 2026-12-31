@@ -171,29 +171,39 @@ impl Listener {
         self.port
     }
 
-    /// Takes a connection that came some other way, its TLS not yet begun. `verified` is told once its TLS is through and its
-    /// certificate is a worker's the workspace has now: one removed is still answered, that it was, but never told of so.
-    pub fn inject<S>(&self, connection: S, verified: impl FnOnce() + Send + 'static)
+    /// Takes a connection that came some other way, its TLS not yet begun, and serves it until it closes, as long as the listener is
+    /// open. `verified` is told once its TLS is through and its certificate is a worker's the workspace has now: one removed is still
+    /// answered, that it was, but never told of so.
+    pub fn serves<S>(
+        &self,
+        connection: S,
+        verified: impl FnOnce() + Send + 'static,
+    ) -> impl Future<Output = ()> + Send + 'static
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let shared = self.shared.clone();
-        let ledger = self.shared.on.ledger.clone();
-        let arrived = async move |peer: Option<&Peer>| {
-            let enrolled = peer.map(|peer| peer.enrolled(&ledger));
-            if let Some(Ok(Some(_))) = enrolled {
-                verified();
-            }
-        };
-        let served = async move {
+        async move {
+            let ledger = shared.on.ledger.clone();
+            let is_known = |peer: &Peer| matches!(peer.enrolled(&ledger), Ok(Some(_)));
             if let Some((socket, peer)) = arrive(&shared.tls, connection).await {
-                arrived(Some(&peer)).await;
+                if is_known(&peer) {
+                    verified();
+                }
                 shared.connection(socket, peer).await;
             }
-        };
+        }
+    }
+
+    /// The same, on its own.
+    pub fn inject<S>(&self, connection: S, verified: impl FnOnce() + Send + 'static)
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let Shared {
             background, scope, ..
         } = &*self.shared;
+        let served = self.serves(connection, verified);
         background.run("a worker's connection", scope, |_| served);
     }
 
