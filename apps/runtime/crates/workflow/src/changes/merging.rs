@@ -446,8 +446,7 @@ impl Listening {
         let how = self.begins();
         for _ in 0..LANDING_TURNS {
             self.clock.sleep(LANDING_EVERY).await;
-            // What it goes into is fetched before its task is held, once for all of these.
-            self.fetch_first(link, how).await;
+            // What it goes into is fetched once for all of these.
             let looking = async {
                 let (task, id) = (link.task_id.clone(), link.id.clone());
                 let links = self
@@ -456,12 +455,12 @@ impl Listening {
                 let now = links.into_iter().find(|one| one.id == id);
                 match now {
                     Some(now) if now.seen()?.is_open() => {
-                        self.look_so(&now, how).await.map(|_| true)
+                        self.listen(&now, how).await.map(|_| true)
                     }
-                    _ => Ok(false),
+                    _ => Ok::<_, Failed>(false),
                 }
             };
-            match self.locks.with_lock(&link.task_id, looking).await {
+            match Box::pin(looking).await {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(error) => tracing::warn!(%error, "Could not hear whether a merge landed"),

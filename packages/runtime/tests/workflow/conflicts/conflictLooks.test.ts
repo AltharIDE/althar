@@ -136,7 +136,10 @@ describe('why a conflict wasn’t asked of its lead', () => {
       yield* taskSays(taskId, false)
       yield* (yield* Changes).resolveNow({ taskId }, true)
       yield* settle()
-      assert.isNotNull(yield* unsentOf(projectId))
+      yield* until(
+        Effect.map(unsentOf(projectId), (one) => [one]),
+        ([one]) => one !== null,
+      )
       git(bare, 'update-ref', 'refs/heads/main', was)
       yield* says(projectId, null)
     }).pipe(Effect.provide(runtimeWith({ github })))
@@ -297,16 +300,23 @@ describe('the branch a pull request goes into', () => {
     })
   })
 
-  it.live('is fetched before its task is held, so a host that hangs keeps nothing else of the task’s waiting', () => {
+  it.live('is fetched with its task let go, so a host that hangs keeps nothing of the task’s waiting, nor the news of its checks', () => {
     const { working, bare } = hosted()
     let url = bare
     let asked = 0
     const hangs: Server = createServer(() => void (asked += 1))
-    const github = hostOf(bare, () => PASSED, undefined, { says: () => undefined, pushUrlNow: () => url })
+    const github = hostOf(bare, () => PASSED, undefined, {
+      says: () => undefined,
+      pushUrlNow: () => url,
+      // Git hangs from its pull request's opening on: the first look at it never has what it goes into.
+      waitsFor: (method) =>
+        Effect.sync(() => {
+          if (method === 'openChange') url = `http://127.0.0.1:${(hangs.address() as AddressInfo).port}/api.git`
+        }),
+    })
     return Effect.gen(function* () {
       yield* Effect.promise(() => new Promise<void>((listening) => hangs.listen(0, '127.0.0.1', listening)))
-      const { taskId } = yield* opened(working, '[lead:resolve]')
-      url = `http://127.0.0.1:${(hangs.address() as AddressInfo).port}/api.git`
+      const { projectId, taskId } = yield* opened(working, '[lead:resolve]')
       yield* until(
         Effect.sync(() => [asked]),
         ([times]) => (times ?? 0) > 0,
@@ -314,6 +324,7 @@ describe('the branch a pull request goes into', () => {
       // What takes the task to itself goes at once: this press waits for no one.
       const changes = yield* Changes
       yield* changes.exclusive(taskId, Effect.void).pipe(Effect.timeout('5 seconds'))
+      assert.strictEqual((yield* cards(projectId))[0]?.change?.checks?.outcome, 'passed')
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {

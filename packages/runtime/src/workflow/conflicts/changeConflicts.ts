@@ -979,29 +979,47 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       })
 
     /**
-     * What an open pull request goes into, fetched as a look is about to,
-     * before its task is held: a host that hangs keeps no push or Ship of
-     * its waiting. What couldn't be fetched the look says itself, as it
-     * finds that known. Left to the look where that branch is another
-     * change of the task's, pushed by what its remote was last seen at.
+     * The fetch a look at an open pull request needs before it can say
+     * whether it conflicts, for its caller to make with the task let go: a
+     * remote that hangs keeps no push or Ship of its waiting. None where
+     * nothing is looked for, or what it goes into was fetched lately. What
+     * couldn't be fetched the look says itself, as it finds that known.
+     * None either where that branch is another change of the task's, pushed
+     * by what its remote was last seen at: the look fetches it, holding it.
      */
-    const fetchFirst = (link: LinkRow, how: HowLooked) =>
+    const fetchDue = (
+      link: LinkRow,
+      now: { readonly target: string; readonly conflicts?: boolean | null | undefined },
+      repository: Repository,
+      host: CodeHost,
+      how: HowLooked,
+    ) =>
       Effect.gen(function* () {
         const seen = yield* decodeSnapshot(link.snapshot)
-        const target = seen.target
-        if (seen.state !== 'open' || target === undefined) return
-        if ((yield* worktreeOf(link.taskId, seen.url))?.heldAt != null) return
+        const target = now.target
+        if ((yield* worktreeOf(link.taskId, seen.url))?.heldAt != null) return null
+        const says = now.conflicts === true
         const first = yield* askable(link.taskId, seen.url, { force: how.force })
-        if (first === 'off' || first === 'resolving' || (typeof first === 'object' && first.off === true)) return
+        if (first === 'off' || first === 'resolving') return null
+        if (typeof first === 'object' && first.off === true && (says || !unsent.isPressed(link.taskId, link.id))) return null
         const sql = yield* SqlClient.SqlClient
         const own = yield* sql`SELECT 1 FROM folders WHERE task_id = ${link.taskId} AND branch = ${target} LIMIT 1`
         const folder = yield* folderFor(link.taskId, seen.url)
-        const { host } = yield* dependencies.adapters(link.connectionId ?? '')
-        if (own.length > 0 || folder === undefined || host === undefined) return
-        const repository = bases.repositories.get(link.id) ?? (yield* host.repository(seen.repository))
+        if (own.length > 0 || folder === undefined) return null
         const ref = yield* bases.refOf(folder.path, repository, target)
-        const fresh = how.fresh || seen.conflicts === true
-        yield* bases.tipOf(folder, host, repository, { branch: target, ref }, { fresh, began: how.began })
+        const asks = { fresh: how.fresh || says, began: how.began }
+        if (bases.known(folder, ref, asks) !== null) return null
+        return Effect.ignore(bases.tipOf(folder, host, repository, { branch: target, ref }, asks))
+      }).pipe(Effect.catch(() => Effect.succeed(null)))
+
+    /** That fetch, for a sweep, which doesn't ask the host: by what the pull request was last seen as. */
+    const fetchFirst = (link: LinkRow, how: HowLooked) =>
+      Effect.gen(function* () {
+        const seen = yield* decodeSnapshot(link.snapshot)
+        const { host } = yield* dependencies.adapters(link.connectionId ?? '')
+        if (seen.state !== 'open' || seen.target === undefined || host === undefined) return
+        const repository = bases.repositories.get(link.id) ?? (yield* host.repository(seen.repository))
+        yield* (yield* fetchDue(link, { target: seen.target, conflicts: seen.conflicts }, repository, host, how)) ?? Effect.void
       }).pipe(Effect.catch(() => Effect.void))
 
     /**
@@ -1078,11 +1096,13 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const from = read.success
         const merging = () => gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
         let merged = yield* merging()
-        // Its host says it conflicts, and it doesn't with what was fetched before the host was asked: that branch may have moved in
+        // Its host says it conflicts, and it doesn't with what was fetched before the host answered: that branch may have moved in
         // between, so it is fetched once more, but where the two are known to differ on this head already.
         const known = cleanHere.get(link.id)
         if (merged.code === 0 && says && !(known?.hostSaid === true && known.head === now.headSha)) {
-          const again = yield* bases.tipOf(folder, host, repository, into, { fresh: true, began: yield* bases.begins }).pipe(Effect.option)
+          const again = yield* bases
+            .tipOf(folder, host, repository, into, { fresh: true, began: how.answered ?? (yield* bases.begins) })
+            .pipe(Effect.option)
           if (Option.isSome(again) && again.value !== target) {
             target = again.value
             merged = yield* merging()
@@ -1112,6 +1132,10 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         // Its lead would merge into whatever the folder is on.
         const cant = yield* cantResolveIn(folder)
         if (cant !== null) return yield* Effect.as(notSent(link.taskId, about, cant, { pressed: how.force }), false)
+        // Their logs are read from its host, which takes a while: the person may have stopped its lead meanwhile.
+        const failing = failed ?? (yield* failedOn(link, host, repository))
+        const still = yield* askable(link.taskId, seen.url, { force: how.force, targets: [target] })
+        if (!(yield* sayingWhy(link.taskId, about, still, how.force))) return false
         // The round that waited on the checks of its merge is overtaken: what it merged moved on, and its checks are no longer
         // what counts.
         if (first === 'checking') yield* overtaken(link.taskId, seen.url)
@@ -1136,7 +1160,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
                 .filter((line) => line !== ''),
             },
           ],
-          failed ?? (yield* failedOn(link, host, repository)),
+          failing,
         )
         return true
       })
@@ -1561,6 +1585,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       busyUpTo,
       checked,
       failedOn,
+      fetchDue,
       fetchFirst,
       forgetUnsent,
       look,

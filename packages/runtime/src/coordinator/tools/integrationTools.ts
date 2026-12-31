@@ -12,7 +12,7 @@ import {
   readIssueDiscussion,
   trackerCapabilities,
 } from '@althar/connectors'
-import { Context, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
 
 import { Connections } from '../../connections/connections'
 import { agentFolderOf } from '../../sessions/input/sentFiles'
@@ -20,15 +20,18 @@ import { defineTool } from '../../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 
 import {
+  cleaned,
   connected,
   connectionInput,
   ensureSuccess,
   integration,
   issueAt,
+  rawWithoutSecrets,
   readyAccount,
   Record,
   refused,
   serialize,
+  withoutSecrets,
   Word,
   wordInput,
   write,
@@ -57,6 +60,8 @@ const ResourceAsked = Schema.Struct({
   data: Schema.optional(Record),
   ...Word,
 })
+/** A resource as Linear answers a read of it. */
+const decodeResource = Schema.decodeUnknownOption(Schema.Struct({ result: Record }))
 const RelationsAsked = Schema.Struct({
   issue: Schema.String,
   direction: Schema.optional(Schema.Literals(['outgoing', 'incoming'])),
@@ -144,13 +149,14 @@ export class IntegrationTools extends Context.Service<IntegrationTools, { readon
                 const found = yield* connected(connection, name === 'code_host_api' ? 'host' : 'tracker')
                 const plan = yield* found.api.prepare(request)
                 if (!plan.write) return serialize(yield* found.api.request(request))
+                const sent = rawWithoutSecrets(request)
                 return yield* write(
                   name,
                   access,
                   { message, errand, step },
                   `${found.connection.id}:${plan.path}`,
-                  { connection: found.connection.id, ...request },
-                  found.api.request(request).pipe(Effect.flatMap(ensureSuccess)),
+                  { connection: found.connection.id, ...sent },
+                  found.api.request(sent).pipe(Effect.flatMap(ensureSuccess)),
                   readyAccount(found.api, found.connection.product, found.host?.account ?? found.tracker?.account),
                 )
               }),
@@ -201,27 +207,46 @@ export class IntegrationTools extends Context.Service<IntegrationTools, { readon
                 if (action === 'save' && (asked.data === undefined || Object.keys(asked.data).length === 0))
                   return yield* refused('Give data with the fields to save.')
                 const found = yield* connected(asked.connection, 'linear')
-                const request = linearResourceRequest(asked.entity, action, {
-                  ...(asked.id === undefined ? {} : { id: asked.id }),
-                  ...(asked.cursor === undefined ? {} : { cursor: asked.cursor }),
-                  ...(asked.filter === undefined ? {} : { filter: asked.filter }),
-                  ...(asked.data === undefined ? {} : { data: asked.data }),
-                  limit: Math.min(100, Math.max(1, asked.limit ?? 50)),
-                })
-                if (action !== 'save') return serialize(yield* found.api.request(request))
+                const id = asked.id === undefined ? {} : { id: asked.id }
+                if (action !== 'save')
+                  return serialize(
+                    yield* found.api.request(
+                      linearResourceRequest(asked.entity, action, {
+                        ...id,
+                        ...(asked.cursor === undefined ? {} : { cursor: asked.cursor }),
+                        ...(asked.filter === undefined ? {} : { filter: asked.filter }),
+                        limit: Math.min(100, Math.max(1, asked.limit ?? 50)),
+                      }),
+                    ),
+                  )
+                const { anew } = yield* cleaned
+                // As it is before this: what it said already goes back as it was.
+                let was: Readonly<Record<string, unknown>> = {}
+                const said = (field: string) => (typeof was[field] === 'string' ? was[field] : '')
+                const data = () =>
+                  Object.fromEntries(
+                    Object.entries(asked.data ?? {}).map(([field, value]) => [
+                      field,
+                      typeof value === 'string' ? anew(said(field), value) : withoutSecrets(value),
+                    ]),
+                  )
+                const saves = Effect.suspend(() => found.api.request(linearResourceRequest(asked.entity, 'save', { ...id, data: data() })))
                 const read =
                   asked.id === undefined
                     ? readyAccount(found.api, 'linear')
-                    : found.api
-                        .request(linearResourceRequest(asked.entity, 'read', { id: asked.id }))
-                        .pipe(Effect.as({ state: 'ready' as const }))
+                    : found.api.request(linearResourceRequest(asked.entity, 'read', { id: asked.id })).pipe(
+                        Effect.map((answer) => {
+                          was = Option.getOrElse(decodeResource(answer.body), () => ({ result: {} })).result
+                          return { state: 'ready' as const }
+                        }),
+                      )
                 return yield* write(
                   'save_linear_resource',
                   access,
                   asked,
                   `${found.connection.id}:${asked.entity}:${asked.id ?? 'new'}`,
-                  { entity: asked.entity, id: asked.id ?? null, data: asked.data },
-                  found.api.request(request).pipe(Effect.flatMap(ensureSuccess)),
+                  { entity: asked.entity, id: asked.id ?? null, data: withoutSecrets(asked.data) },
+                  saves.pipe(Effect.flatMap(ensureSuccess)),
                   read,
                 )
               }),
@@ -305,10 +330,11 @@ export class IntegrationTools extends Context.Service<IntegrationTools, { readon
                 // A comment written to by its id alone is read first, to be this issue's.
                 if (!(yield* commentOnIssue(found.connection.product, found.api, found.issue, asked.comment)))
                   return yield* refused('That comment belongs to another issue.')
+                const body = (yield* cleaned).prose(asked.body)
                 const request = yield* issueCommentRequest(
                   found.connection.product,
                   found.issue,
-                  asked.body,
+                  body,
                   name === 'edit_issue_comment' ? { id: asked.comment } : { parent: asked.comment },
                 )
                 return yield* write(
@@ -316,7 +342,7 @@ export class IntegrationTools extends Context.Service<IntegrationTools, { readon
                   access,
                   asked,
                   `${found.issue.url} comment ${asked.comment}`,
-                  { issue: found.issue.id, comment: asked.comment, body: asked.body },
+                  { issue: found.issue.id, comment: asked.comment, body },
                   found.api.request(request).pipe(Effect.flatMap(ensureSuccess)),
                   readyAccount(found.api, found.connection.product),
                 )

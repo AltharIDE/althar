@@ -35,6 +35,8 @@ export interface HowLooked {
    * it, and so does what was fetched lately then, however long it waits for its task.
    */
   readonly began: Began
+  /** When its host answered, where it was asked: what was fetched since is as new as what the host said. */
+  readonly answered?: Began
 }
 
 export const makeBases = (every: number) => {
@@ -65,6 +67,12 @@ export const makeBases = (every: number) => {
       }),
     )
 
+  /** Where that branch is, where it needn't be fetched again: fetched since the look began, or lately where not `fresh`. */
+  const known = (folder: { readonly binding: string }, ref: string, how: { readonly fresh: boolean; readonly began: Began }) => {
+    const one = fetched.get(`${folder.binding}:${ref}`)
+    return one !== undefined && (one.nth > how.began.nth || (!how.fresh && how.began.at - one.at < every)) ? one.tip : null
+  }
+
   /**
    * Where that branch is, fetched where it was a while ago, or not since the look began where `fresh`. Where it couldn't be
    * fetched, git's failure, which its caller puts in words.
@@ -78,14 +86,12 @@ export const makeBases = (every: number) => {
   ) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
-      const since = (one: { readonly nth: number }) => one.nth > how.began.nth
-      const lately = (one: { readonly at: number }) => how.began.at - one.at < every
       const key = `${folder.binding}:${into.ref}`
-      const known = fetched.get(key)
-      if (known !== undefined && (since(known) || (!how.fresh && lately(known)))) return known.tip
+      const has = known(folder, into.ref, how)
+      if (has !== null) return has
       const target = yield* host.pushTarget(repository)
       const couldnt = unreached.get(target.url)
-      if (couldnt !== undefined && since(couldnt)) return yield* couldnt.failed
+      if (couldnt !== undefined && couldnt.nth > how.began.nth) return yield* couldnt.failed
       const nth = ++fetches
       const tip = yield* fetchedInto(
         folder.path,
@@ -106,6 +112,7 @@ export const makeBases = (every: number) => {
     })
 
   return {
+    known,
     refOf,
     tipOf,
     /** Where a look, or a turn or sweep of them, begins. */

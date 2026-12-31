@@ -406,13 +406,16 @@ impl Look<'_> {
             note: true,
         };
         self.tell_lead(&notes, note).await?;
-        if rounds || for_ship {
+        // Read again as it is told: its person may have stopped its lead since this heard them, which waits for no look.
+        let has_checks = parts.iter().any(|part| part.of_checks);
+        let theirs = rounds || for_ship || (has_checks && self.left_to(checks.told_alone).await?);
+        if theirs {
             parts.retain(|part| !part.of_checks);
         }
         // Merged or closed, what is said on it after starts no turn: its lead reads it with its next one.
         let open = after.is_open();
         let telling = Telling {
-            wake: addressed || (open && checks.alone && !rounds && !for_ship),
+            wake: addressed || (open && checks.alone && !theirs),
             note: !open,
         };
         self.tell_lead(&parts, telling).await?;
@@ -425,12 +428,22 @@ impl Look<'_> {
         Ok(())
     }
 
+    /// Whether checks just heard failing are no longer its lead's to be told, as it is about to be: the person stopped it since;
+    /// or, where they were its to see through (`its`), it has been told them, or they are a head's before the one now.
+    async fn left_to(&self, its: bool) -> Result<bool, Failed> {
+        let fixing = self.fixing().await?;
+        Ok(fixing.is_some_and(|fixing| fixing.stopped || (its && !fixing.unreached)))
+    }
+
     /// Whether it conflicts, looked for before its lead is told the rest; one that can't be keeps none of that from it.
     async fn conflicting(&self, looked: &Looked<'_>, how: How) -> Result<(), Failed> {
         let Looked { now, after, .. } = looked;
         if now.state != ChangeState::Open {
             let of = (self.link.task_id.as_str(), self.link.id.as_str());
             return Ok(self.of.forget_unsent(of).await?);
+        }
+        if how.apart {
+            return Ok(());
         }
         let stands = Stands {
             url: after.url(),
