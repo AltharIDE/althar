@@ -93,8 +93,6 @@ export const leadPushes: ReadonlyArray<Scenario> = [
   {
     name: 'a lead that pushes its fix for the checks that failed on its pull request, where its commits go up by themselves',
     seed: 'fresh',
-    // All but the feed: the TypeScript can't say until when a card stands whose unshipped work it is still reading (`turnsAt`).
-    compared: ['answers ›', 'agents ›', 'database ›', 'disk ›'],
     folders,
     turns: {
       lead: [
