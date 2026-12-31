@@ -1147,7 +1147,7 @@ pub(crate) struct Frame {
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PrepaintStateIndex {
-    hitboxes_index: usize,
+    pub(crate) hitboxes_index: usize,
     hitbox_marks_index: usize,
     tooltips_index: usize,
     pub(crate) notes_index: usize,
@@ -1829,7 +1829,7 @@ pub struct Window {
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
     pub(crate) middle_scroll: Option<crate::elements::MiddleScroll>,
     pub(crate) mouse_position: Point<Pixels>,
-    mouse_hit_test: HitTest,
+    pub(crate) mouse_hit_test: HitTest,
     pub(crate) modifiers: Modifiers,
     capslock: Capslock,
     /// How far all of it is zoomed ([`Window::set_page_zoom`]); in `scale_factor` already.
@@ -6051,6 +6051,7 @@ impl Window {
         let hitboxes = self.next_frame.hitboxes.len();
         self.next_frame.stacked_hitboxes.sort(hitboxes);
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        self.passes_what_goes_fast();
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]

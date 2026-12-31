@@ -519,6 +519,8 @@ mod tests {
         drawn.set(0);
         let mut anew = 0;
         for step in 0..30 {
+            // 200 px a second: slow enough for what comes under the pointer to be lit.
+            cx.executor().advance_clock(Duration::from_millis(70));
             cx.simulate_event(gpui_kit::ScrollEvent {
                 position: at(50., 50.),
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-14.))),

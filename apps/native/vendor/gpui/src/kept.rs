@@ -135,6 +135,11 @@ impl<K> Kept<K> {
 
 /// How far past what shows of it a part that travels is drawn, each way.
 const REACH: Pixels = px(600.);
+/// Scrolled faster than this, in px a second, what goes by under a pointer isn't lit by it: a row would be for less time than
+/// it takes to be lit and go out again. It is slow again at a part of that, so none is lit and not by turns.
+const FAST: f32 = 250.;
+const SLOW: f32 = 0.6 * FAST;
+
 /// How far past what shows of it what a box holds is drawn, for it to scroll there with nothing drawn ([`OfABox`]).
 const AHEAD: Pixels = px(2000.);
 /// How long after a box is first drawn what it holds is drawn so.
@@ -655,6 +660,9 @@ pub(crate) struct Keeping {
     /// The parts put where they weren't drawn, when the last was, and what draws them there once they rest.
     adrift: Vec<Weak<Facts>>,
     travelled_at: Option<Instant>,
+    /// The frame that was, and whether it goes fast ([`FAST`]).
+    travelled_in: usize,
+    goes_fast: bool,
     resting: Option<Task<()>>,
     /// When a wheel was last turned.
     pub(crate) wheeled_at: Option<Instant>,
@@ -1791,7 +1799,7 @@ impl Window {
             }
             self.slides(part, &mut alone, travel.by, cx);
             self.keeping.adrift.push(Rc::downgrade(part));
-            self.has_moved(cx);
+            self.has_moved(travel.by, cx);
         } else {
             // It could a moment ago, as the frame was asked for.
             self.keeping.unsound = true;
@@ -2053,9 +2061,36 @@ impl Window {
             && just(self.keeping.wheeled_at)
     }
 
+    /// What a wheel takes by fast isn't under the pointer: nothing in it is lit, nor drawn for that.
+    pub(crate) fn passes_what_goes_fast(&mut self) {
+        if !self.keeping.goes_fast || self.mouse_hit_test.ids.is_empty() {
+            return;
+        }
+        let mut passes = FxHashSet::default();
+        for part in self.keeping.adrift.iter().filter_map(Weak::upgrade) {
+            if let Some(record) = self.next_frame.records.get(part.record) {
+                let (start, end) = (&record.prepaint.start, &record.prepaint.end);
+                let held = &self.next_frame.hitboxes[start.hitboxes_index..end.hitboxes_index];
+                passes.extend(held.iter().map(|hitbox| hitbox.id));
+            }
+        }
+        let hit = &mut self.mouse_hit_test;
+        let lit = hit.ids.iter().take(hit.hover_hitbox_count);
+        hit.hover_hitbox_count = lit.filter(|id| !passes.contains(id)).count();
+        hit.ids.retain(|id| !passes.contains(id));
+    }
+
     /// Something that travels has: it is drawn where it is once it rests.
-    fn has_moved(&mut self, cx: &mut App) {
-        self.keeping.travelled_at = Some(cx.background_executor().clock_now());
+    fn has_moved(&mut self, by: Point<Pixels>, cx: &mut App) {
+        let now = cx.background_executor().clock_now();
+        let was = self.keeping.travelled_at.replace(now);
+        if mem::replace(&mut self.keeping.travelled_in, self.keeping.frame) != self.keeping.frame {
+            let since = was.map(|was| now.saturating_duration_since(was));
+            let limit = if self.keeping.goes_fast { SLOW } else { FAST };
+            let far = by.x.0.abs().max(by.y.0.abs());
+            self.keeping.goes_fast = self.slides_by_hand(cx)
+                && since.is_some_and(|since| since < RESTS && far > limit * since.as_secs_f32());
+        }
         if self.keeping.resting.is_some() {
             return;
         }
@@ -2088,6 +2123,7 @@ impl Window {
     /// Has what was put where it wasn't drawn drawn there in the next frame: whether there is any.
     fn lands(&mut self) -> bool {
         let mut any = false;
+        self.keeping.goes_fast = false;
         for part in mem::take(&mut self.keeping.adrift) {
             if let Some(part) = part.upgrade() {
                 part.spoil();
@@ -2850,7 +2886,7 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                 {
                     window.prepaint_moved(&facts, place, travel, cx);
                     window.keeping.adrift.push(Rc::downgrade(&facts));
-                    window.has_moved(cx);
+                    window.has_moved(travel.by, cx);
                     return (None, held);
                 }
                 if window.shape_stands(&facts)
@@ -4597,6 +4633,39 @@ mod tests {
         cx.simulate_mouse_move(to(30), None, Modifiers::none());
         cx.simulate_mouse_down(to(30), crate::MouseButton::Left, Modifiers::none());
         assert_eq!(moved(cx), [to(30)]);
+    }
+
+    /// Fast, what goes by isn't lit: the card that was goes out, and then none is drawn for a frame. Slow, or at rest, the one
+    /// the pointer is over is.
+    #[gpui::test]
+    fn what_goes_by_fast_is_not_lit_and_is_as_it_slows(cx: &mut TestAppContext) {
+        let (view, cx) = lane(true, false, 2., cx);
+        let at = point(px(100.), px(150.));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        let mut went = 0.;
+        let mut turn = |by: f32, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(8));
+            went += by;
+            wheel(&view, -by, cx).1
+        };
+        // One px in 8 ms: each card is lit as it comes.
+        let slow: usize = (0..70).map(|_| turn(1., cx)).sum();
+        assert!((2..=6).contains(&slow), "{slow}");
+        // 1,500 px a second.
+        let out: usize = (0..3).map(|_| turn(12., cx)).sum();
+        assert!((1..=2).contains(&out), "it went out: {out}");
+        let fast: usize = (0..40).map(|_| turn(12., cx)).sum();
+        assert_eq!(fast, 0);
+        let again: usize = (0..4).map(|_| turn(1., cx)).sum();
+        assert_eq!(again, 1, "it slowed");
+        (0..10).for_each(|_| _ = turn(12., cx));
+        cx.executor().advance_clock(RESTS * 2);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        let under = ((went + 150.) / CARD) as usize;
+        cx.simulate_click(at, Modifiers::none());
+        let pressed = view.read_with(cx, |lane, _| lane.pressed.borrow().last().copied());
+        assert_eq!(pressed, Some(under));
     }
 
     #[gpui::test]

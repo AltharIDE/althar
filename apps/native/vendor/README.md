@@ -1056,6 +1056,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     lanes was drawn for every turn of it. And a part drawn alone in one that has to be drawn anew after all, for what holds
     that moved, keeps the layout nodes it is taken with: they were freed with the rest and given to something else in the next frame,
     which then painted a text never measured and ended the app.
+243. **What a wheel takes by fast isn't lit as it passes** (`gpui`). Each row a list took by under a pointer was lit and put out
+    again, a frame at a time as that eased: most of what a frame of a board's scroll cost. Faster than 250 px a second, nothing in
+    what travels or slides is under the pointer as it is drawn: what was lit goes out, and once it is slower than 150, or rests,
+    what the pointer is over is lit. Chromium lights each in its next frame, which costs its scroll nothing. The wheel and a press
+    are heard where they were.
 
 ### What the patches don't do yet
 
