@@ -155,6 +155,18 @@ pub fn end_of(
     end_for(&facts, project_id, task_id)
 }
 
+/// Whether any repository a task changes is on a host Althar knows, from a moment of the store alone.
+pub fn is_hosted(
+    connection: &Connection,
+    reading: &Reading,
+    (project_id, task_id): (&str, &str),
+) -> Result<bool, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = Facts::new(connection, reading, now, &reading.asked, true);
+    let hosts = hosts_for(&facts, project_id, Some(task_id))?;
+    Ok(hosts.iter().any(Option::is_some))
+}
+
 /// A project's code host by its name, from a moment of the store alone; none where it is on none Althar knows.
 pub fn host_of(
     connection: &Connection,

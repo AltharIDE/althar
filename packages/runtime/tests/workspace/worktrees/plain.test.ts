@@ -988,6 +988,28 @@ describe('making a quick task a change', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('keeps all else its plan holds, as the worker it was placed on: its work is still read there', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const place = yield* opened
+      const task = yield* started(place, 'Look around', 'Look. [lead:finish] [lead:terse]')
+      yield* cardOnce(task.id, (one) => one.phase === 'ready')
+      for (const table of ['task_plans', 'runs'])
+        yield* sql`UPDATE ${sql(table)} SET parameters = json_set(parameters, '$.runsOn', 'auto', '$.workerId', 'worker_far')
+          WHERE task_id = ${task.id}`
+      yield* (yield* Runs).makeChange(task.id, null, 'draft', (yield* Instance).systemId)
+      const kept = yield* sql<{ parameters: string }>`
+        SELECT parameters FROM task_plans WHERE task_id = ${task.id} UNION ALL SELECT parameters FROM runs WHERE task_id = ${task.id}`
+      assert.deepStrictEqual(
+        kept.map((row) => {
+          const { runsOn, workerId, end, here } = JSON.parse(row.parameters) as Record<string, unknown>
+          return { runsOn, workerId, end, here }
+        }),
+        [0, 1].map(() => ({ runsOn: 'auto', workerId: 'worker_far', end: 'draft', here: undefined })),
+      )
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('is refused on a planned task, on a review, and for a model Althar can’t use or a title too long', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
