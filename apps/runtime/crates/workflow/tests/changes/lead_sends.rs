@@ -1,0 +1,152 @@
+//! What a lead sends to the code host itself: its fix for failing checks, where every push is the person's, and its own tags, the
+//! person's word for one asked on a card. What of it goes at once is held to the TypeScript's by the harness's scenarios (packages/
+//! runtime-conformance/scenarios/leadPushes.ts); this is what an answer that comes late, a tag moved meanwhile, or a remote that
+//! won't take one comes to.
+
+use std::cell::Cell;
+use std::time::Duration;
+
+use althar_connectors::model::CheckState;
+use althar_rt_workflow::changes::lead::Leave;
+use serde_json::json;
+
+use crate::push_left::{by_lead, turn};
+use crate::pushing::{Pushed, head};
+use crate::stage::{WORD, check};
+use crate::waiting::git;
+
+const PUSH: &str = "push_tag (lead)";
+const REFUSES: &str = "#!/bin/sh\necho 'Tags are made by the release job' >&2\nexit 1\n";
+
+fn tags_there(on: &Pushed) -> String {
+    git(&on.remote, &["tag", "--list"])
+}
+
+/// One whose lead tagged its commit v1.0.0.
+async fn tagged() -> Pushed {
+    let on = Pushed::new().await;
+    git(&on.work, &["tag", "v1.0.0"]);
+    on
+}
+
+#[tokio::test]
+async fn a_fix_for_failing_checks_goes_up_at_once_and_as_althar_s_own() {
+    let on = Pushed::new().await;
+    on.stage
+        .run("UPDATE policies SET rules = json_set(rules, '$.pushCommits', json('false'))");
+    on.stage.host.set_checks(1, &[check(CheckState::Failed)]);
+    on.stage.look().await;
+    on.stage.looks(8).await;
+    turn(&on.stage);
+    let fix = by_lead(&on.work, "c.txt", "three");
+    on.stage.told();
+    let said = on.stage.calls("push_to_pull_request", json!({})).await;
+    let said = said.unwrap();
+    assert!(
+        said.contains("a fix for failing checks goes up as you make it"),
+        "{said}"
+    );
+    assert_eq!(on.there(), fix);
+    // The TypeScript tells it that the person pushed its commit, as it asked them to.
+    on.stage.home.background.settled().await;
+    let told = on.stage.told();
+    assert!(
+        !told.iter().any(|told| told.0.contains("The person pushed")),
+        "{told:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_merge_an_agent_asks_for_never_leaves_what_the_lead_committed_behind() {
+    let on = Pushed::new().await;
+    on.stage.look().await;
+    turn(&on.stage);
+    let left = by_lead(&on.work, "c.txt", "three");
+    on.stage.run(
+        r#"UPDATE repository_bindings SET remote_fingerprints = '["https://github.com/meridian/api.git"]';
+           UPDATE connections SET state = 'ready';"#,
+    );
+    on.stage.word();
+    let merges = json!({ "pull_request": "#1", "head": on.first, "message": WORD });
+    // Althar pushes them by itself here, so they go up now: what the person saw is no longer what would merge.
+    let merges = on.stage.calls("merge_pull_request", merges);
+    let said = merges.await.unwrap_err();
+    assert!(said.contains("Althar pushed them now"), "{said}");
+    assert_eq!(on.there(), left);
+    assert!(on.stage.host.merged().is_empty());
+}
+
+#[tokio::test]
+async fn a_tag_the_person_allows_late_is_told_to_its_lead_and_is_the_one_they_allowed() {
+    let on = tagged().await;
+    // Half a minute goes by once it waits.
+    let answered = Cell::new(false);
+    let calls = async {
+        let said = on.stage.calls(PUSH, json!({ "tag": "v1.0.0" })).await;
+        answered.set(true);
+        said
+    };
+    let goes_by = async {
+        while !answered.get() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            on.stage.later(30).await;
+        }
+    };
+    let (said, ()) = tokio::join!(calls, goes_by);
+    assert_eq!(
+        said.unwrap(),
+        "Asked the person to allow pushing v1.0.0 to origin. Nothing goes up until they do; you'll be told when it's pushed, or if it isn't."
+    );
+    assert_eq!(
+        *on.stage.lead.leave_asked.lock().unwrap(),
+        ["git push origin refs/tags/v1.0.0"]
+    );
+    assert_eq!(tags_there(&on), "");
+    // Its lead tags something else by that name meanwhile.
+    on.commits("c.txt", "three");
+    git(&on.work, &["tag", "-f", "v1.0.0"]);
+    on.stage.lead.answers.send(Leave::Given).unwrap();
+    on.stage.home.background.settled().await;
+    let pushed = format!("Pushed v1.0.0, on {}, to origin.", &on.first[..8]);
+    assert_eq!(on.stage.told(), [(pushed, false)]);
+    assert_eq!(head(&on.remote, "v1.0.0^{commit}"), on.first);
+    assert!(
+        on.stage
+            .lines()
+            .contains(&"Pushed tag v1.0.0 to origin.".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_tag_that_isn_t_pushed_says_why() {
+    let on = tagged().await;
+    let calls = async || on.stage.calls(PUSH, json!({ "tag": "v1.0.0" })).await;
+    let answers = &on.stage.lead.answers;
+    answers.send(Leave::Refused(None)).unwrap();
+    let said = "v1.0.0 wasn't pushed: the person didn't allow it. Don't push it another way.";
+    assert_eq!(calls().await.unwrap(), said);
+    answers.send(Leave::Gone).unwrap();
+    let said = "v1.0.0 wasn't pushed: the session that asked has ended.";
+    assert_eq!(calls().await.unwrap(), said);
+    // The remote turns tags down, in its own words.
+    let hook = on.remote.join("hooks/pre-receive");
+    std::fs::write(&hook, REFUSES).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        answers.send(Leave::Given).unwrap();
+        let said = "origin refused v1.0.0: Tags are made by the release job. Tell the person.";
+        assert_eq!(calls().await.unwrap(), said);
+    }
+    std::fs::remove_file(&hook).unwrap();
+    // It has one of that name on another commit, which stays.
+    git(&on.work, &["push", "-q", "origin", "main:refs/tags/v1.0.0"]);
+    answers.send(Leave::Given).unwrap();
+    let said = "origin has a tag v1.0.0 already, on another commit, so v1.0.0 wasn't pushed. Althar doesn't move it.";
+    assert_eq!(calls().await.unwrap(), said);
+    // And there is no one to ask for with no lead at work.
+    *on.stage.lead.running.lock().unwrap() = false;
+    let said = "Only a running lead can push a tag.";
+    assert_eq!(calls().await.unwrap_err(), said);
+}

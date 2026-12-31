@@ -43,6 +43,27 @@ pub fn names(connection: &Connection) -> Result<Value, ReadError> {
     Ok(json!({ "projects": projects.concat(), "repositories": repositories }))
 }
 
+/// How much the store holds, for the host's log as it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoreSize {
+    pub projects: i64,
+    pub tasks: i64,
+    pub threads: i64,
+}
+
+/// How much the store holds (`storeSize`).
+pub fn store_size(connection: &Connection) -> Result<StoreSize, ReadError> {
+    let sql = "SELECT (SELECT count(*) FROM projects), (SELECT count(*) FROM tasks), (SELECT count(*) FROM threads)";
+    let size = first(connection, sql, [], |row| {
+        Ok(StoreSize {
+            projects: row.get(0)?,
+            tasks: row.get(1)?,
+            threads: row.get(2)?,
+        })
+    })?;
+    size.ok_or_else(|| ReadError::unreadable("the store's size", "no row"))
+}
+
 fn basename(path: &str) -> String {
     let name = Path::new(path).file_name();
     name.map(|name| name.to_string_lossy().into_owned())

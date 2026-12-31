@@ -327,7 +327,7 @@ pub fn check_failures(change: &Change) -> CheckFailures {
     }
 }
 
-fn is_open(change: &Change) -> bool {
+pub fn is_open(change: &Change) -> bool {
     change.get("state").and_then(Value::as_str) == Some("open")
 }
 
@@ -347,24 +347,57 @@ fn checks_running(change: &Change) -> bool {
     running > 0.0 || checks_outcome(change) == Some("running")
 }
 
+/// What stands between a ready change's open pull request and merging it, most pressing first (`standingOf`'s blockers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocker {
+    /// The branch here and the pull request have parted.
+    Parted,
+    /// Commits here the person pushes.
+    Unpushed,
+    /// Commits here that go up on their own as the lead's turn ends.
+    Going,
+    /// Commits here that Ship alone sends up.
+    Shipping,
+    Conflict,
+    Failed,
+    Running,
+    Cancelled,
+}
+
+pub fn blockers(change: &Change) -> Vec<Blocker> {
+    let mut blockers = Vec::new();
+    if parted(change) {
+        blockers.push(Blocker::Parted);
+    } else if unpushed(change) > 0.0 {
+        blockers.push(if for_ship(change) {
+            Blocker::Shipping
+        } else if on_their_way(change) {
+            Blocker::Going
+        } else {
+            Blocker::Unpushed
+        });
+    }
+    if conflicts(change) {
+        blockers.push(Blocker::Conflict);
+    }
+    let failures = check_failures(change);
+    let has_checks = checks_outcome(change).is_some();
+    // The checks say one thing: one failed, or they're still running, or, once done, one was cancelled.
+    if has_checks && failures.failed > 0.0 {
+        blockers.push(Blocker::Failed);
+    } else if has_checks && (checks_running(change) || failures.outcome == "running") {
+        blockers.push(Blocker::Running);
+    } else if failures.cancelled > 0 {
+        blockers.push(Blocker::Cancelled);
+    }
+    blockers
+}
+
 /// Whether nothing in the way of an open change is before the person: its checks only run, or its commits go up on their
 /// own, or nothing at all (`standingOf`'s blockers, each `running` or `going`).
 pub fn goes_by_itself(change: &Change) -> bool {
-    if !is_open(change) || parted(change) || conflicts(change) {
-        return false;
-    }
-    let going = on_their_way(change) && !for_ship(change);
-    if unpushed(change) > 0.0 && !going {
-        return false;
-    }
-    let CheckFailures {
-        failed,
-        cancelled,
-        outcome,
-    } = check_failures(change);
-    let has_checks = checks_outcome(change).is_some();
-    let runs = has_checks && (checks_running(change) || outcome == "running");
-    !(has_checks && failed > 0.0) && (runs || cancelled == 0)
+    let goes = |blocker: &Blocker| matches!(blocker, Blocker::Running | Blocker::Going);
+    is_open(change) && blockers(change).iter().all(goes)
 }
 
 /// What the open pull request goes on to by itself, before anything is the person's (`byItself`).

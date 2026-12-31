@@ -5,13 +5,16 @@ use althar_kit::js;
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_coordinator::helpers::StoppedBy;
+use althar_rt_place::connections::IssueRead;
 use althar_rt_place::projects::tasks::NewTask;
 use althar_rt_place::projects::waits;
 use althar_rt_place::worktrees::local::{MoveConsent, Moved, To};
 use althar_rt_read::tasks as listed;
 use althar_rt_store::{ActError, Lane};
+use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rt_workflow::course::Done;
+use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::runs::checkouts;
 use althar_rt_workflow::runs::record::Planned;
 use althar_rt_workflow::runs::toward::Toward;
@@ -24,10 +27,14 @@ use althar_wire::generated::{
     StopTaskPayload, StopWaitingPayload, TaskSummary, WorkTowardPayload, WorksIn,
 };
 use althar_wire::server::Answered;
+use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
 
 use crate::commanded::{Commanded, act};
 use crate::commands::cause;
 use crate::errors::{act_failed, change_failed, read_failed};
+
+/// How many of the issues a task is made from are read at once.
+const READING: usize = 4;
 
 /// The issues a task is made from, each once, in the order given: the first by itself, then the others.
 pub(crate) fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<String> {
@@ -43,8 +50,40 @@ pub(crate) fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<S
     all
 }
 
-/// What the person asked for, as a task they made says it: what they wrote.
-pub(crate) fn words_of(title: &str, description: Option<&str>) -> Option<String> {
+/// The issues a task is made from, each read before it is made, so one no tracker has makes no task.
+pub(crate) async fn read_issues(
+    changes: &Changes,
+    project_id: &str,
+    issues: &[String],
+) -> Result<Vec<IssueRead>, Failed> {
+    let reading: Vec<_> = (issues.iter())
+        .map(|one| changes.read_issue(project_id, one))
+        .collect();
+    Ok(stream::iter(reading)
+        .buffered(READING)
+        .try_collect()
+        .await?)
+}
+
+/// Ties a task just made to the issues it is from.
+pub(crate) async fn tie_issues(
+    changes: &Changes,
+    of: (&str, &str),
+    issues: Vec<IssueRead>,
+) -> Result<(), ActError> {
+    for one in issues {
+        changes.attach_issue(of, one).await?;
+    }
+    Ok(())
+}
+
+/// What the person asked for, as a task they made says it: what they wrote, the title among it but where it is its issue's.
+pub(crate) fn words_of(
+    title: &str,
+    description: Option<&str>,
+    issue: Option<&String>,
+) -> Option<String> {
+    let title = if issue.is_some() { "" } else { title };
     let words = [title, description.unwrap_or_default()];
     let words: Vec<&str> = (words.into_iter())
         .filter(|part| !js::trim(part).is_empty())
@@ -57,20 +96,22 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
     let services = asked.services.clone();
     let given = &asked.payload;
     let failed = act_failed("CreateTask");
-    if !issues_of(given.issue.as_deref(), given.issues.as_deref()).is_empty() {
-        return Err(failed(ActError::owed("reading an issue from its tracker")));
-    }
+    let issues = issues_of(given.issue.as_deref(), given.issues.as_deref());
+    let read = read_issues(&services.changes, &given.project_id, &issues).await;
+    let read = read.map_err(change_failed("CreateTask"))?;
     let (title, description) = (given.title.as_str(), given.description.as_deref());
     let payload = fields! {
         "projectId" => given.project_id.as_str(),
         "title" => title,
         "description" if description,
+        "issue" if issues.first().map(String::as_str),
     };
     let envelope = asked.envelope("task.create", payload);
     let task = NewTask {
         description: given.description.clone(),
         repositories: given.repositories.clone().unwrap_or_default(),
-        request: words_of(title, description),
+        request: words_of(title, description, issues.first()),
+        issue_key: read.first().map(|one| one.issue.key.clone()),
         ..NewTask::called(envelope, &given.project_id, title)
     };
     let cause = cause(&asked.caller.identity, &asked.command_id);
@@ -79,6 +120,9 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
         .create(Some(&cause), task)
         .await
         .map_err(failed)?;
+    let of = (given.project_id.as_str(), made.task_id.as_str());
+    let tied = tie_issues(&services.changes, of, read).await;
+    tied.map_err(act_failed("CreateTask"))?;
     let read = services
         .queries
         .read(Lane::Interactive, move |connection, reading| {

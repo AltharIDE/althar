@@ -1082,6 +1082,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     Moved by their layout or by a motion of their list, those are now as they were drawn until they come into sight or all of it
     rests, as when a window is sized (`hides_at`): in a box that is drawn ahead of its scroll too, which
     is drawn anew as a scroll would bring one into sight that is as large as it no longer is. What travels is drawn ahead yet: it scrolls by its layout.
+250. **What a box holds is drawn ahead once nothing moves** (`gpui`). It was a quarter of a second after it was first drawn, in
+    the midst of a dialog that opens: 40 rows of it in one frame. That, and what was left as it was out of sight, wait for what
+    the scene moves once to end.
 
 ### What the patches don't do yet
 

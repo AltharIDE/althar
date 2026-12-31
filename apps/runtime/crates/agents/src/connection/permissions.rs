@@ -50,6 +50,32 @@ pub struct PermissionRequest {
     pub althar: Option<String>,
 }
 
+impl PermissionRequest {
+    /// A command Althar would run for a session's agent, asked for as the agent's own would be (`askPermission`,
+    /// packages/runtime/src/sessions/sessions.ts): the rules, or the person on a card, allow it this once or don't.
+    pub fn for_command(session_id: &str, tool_call_id: String, command: &str) -> Self {
+        let option = |id: &str, name: &str, kind| PermissionOption {
+            option_id: id.to_owned(),
+            name: name.to_owned(),
+            kind,
+        };
+        Self {
+            session_id: session_id.to_owned(),
+            tool_call_id,
+            title: command.to_owned(),
+            kind: ToolKind::Execute,
+            raw_input: Some(serde_json::json!({ "command": command })),
+            paths: Vec::new(),
+            options: vec![
+                option("allow", "Allow", PermissionOptionKind::AllowOnce),
+                option("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+            mcp: None,
+            althar: None,
+        }
+    }
+}
+
 /// Who decided, where it wasn't the person on a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

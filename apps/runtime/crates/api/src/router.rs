@@ -21,11 +21,11 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::{client_refused, not_yet_served};
 use crate::{
-    Services, accounts, approvals, automations, changes, connections, devices, drafts, elsewhere,
-    folders, goals, home, keeps, launches, live_lane, marks, models, places, plans, presets,
-    previews, projects, repositories, rules as project_rules, runs, search, sending, sessions,
-    settings, skills, starting, stuck, task_folders, tasks, teams, terminals, threads, tools,
-    workspace,
+    Services, accounts, approvals, attention, automations, changes, cloud, connections, devices,
+    drafts, elsewhere, folders, goals, home, keeps, launches, live_lane, marks, models, places,
+    plans, presets, previews, projects, repositories, rules as project_rules, runs, search,
+    sending, sessions, settings, skills, starting, stuck, task_folders, tasks, teams, terminals,
+    threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -219,6 +219,23 @@ served! {
     command SetRelayReach gives("switchable", "on", "state", "why", "problem", "missed", "deviceId", "name", "at") => devices::set_relay_reach;
     command NewRelayKey gives("switchable", "on", "state", "why", "problem", "missed", "deviceId", "name", "at") => devices::new_relay_key;
     command ReportUnreached => devices::report_unreached;
+    answer GetCloudAccount => cloud::get_cloud_account;
+    command StartCloudSignIn gives("flowId", "state", "message") => cloud::start_cloud_sign_in;
+    answer GetCloudSignIn => cloud::get_cloud_sign_in;
+    command CancelCloudSignIn => cloud::cancel_cloud_sign_in;
+    command SignOutOfCloud => cloud::sign_out_of_cloud;
+    command PutCloudEndingAside => cloud::put_cloud_ending_aside;
+    command ChangeCloudProfile gives("id", "name", "email", "handle", "picture", "deletion", "dueAt") => cloud::change_cloud_profile;
+    command SetCloudPicture gives("id", "name", "email", "handle", "picture", "deletion", "dueAt") => cloud::set_cloud_picture;
+    command RemoveCloudPicture gives("id", "name", "email", "handle", "picture", "deletion", "dueAt") => cloud::remove_cloud_picture;
+    answer GetCloudSignInWays => cloud::get_cloud_sign_in_ways;
+    command RemoveCloudPasskey => cloud::remove_cloud_passkey;
+    command UnlinkCloudProvider => cloud::unlink_cloud_provider;
+    answer GetCloudPlaces => cloud::get_cloud_places;
+    command EndCloudPlace => cloud::end_cloud_place;
+    command ConfirmCloudIdentity gives("page") => cloud::confirm_cloud_identity;
+    command ScheduleCloudDeletion gives("dueAt") => cloud::schedule_cloud_deletion;
+    command CancelCloudDeletion => cloud::cancel_cloud_deletion;
     answer BeginApproval => approvals::begin_approval;
     answer CreateApproverEnrollment => approvals::create_approver_enrollment;
     command EnrollApprover gives(
@@ -473,6 +490,7 @@ served! {
     command AnswerQuestion => sessions::answer_question;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
+    stream WatchAttention => attention::watch_attention;
     stream WatchLive => workspace::watch_live;
 }
 

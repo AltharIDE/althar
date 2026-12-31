@@ -140,9 +140,18 @@ pub struct Trees {
     pub unshipped: Keeper<Option<Unshipped>>,
     /// By a worktree whose branch was last read as written again after it went up, what more its unshipped follows from.
     again: Mutex<HashMap<PathBuf, Vec<String>>>,
+    /// Where each worktree was, by its path and its branch, when its remote last said where that branch is.
+    asked_remotes: Mutex<HashMap<(PathBuf, String), String>>,
 }
 
 impl Trees {
+    /// Whether a branch's remote said where the branch is while its worktree was at `head`.
+    pub(super) fn remote_asked(&self, path: &Path, branch: &str, head: &str) -> bool {
+        let asked = lock(&self.asked_remotes);
+        let at = asked.get(&(path.to_owned(), branch.to_owned()));
+        at.is_some_and(|at| at == head)
+    }
+
     pub(super) fn written_again(&self, path: &Path) -> Vec<String> {
         lock(&self.again).get(path).cloned().unwrap_or_default()
     }
@@ -166,6 +175,7 @@ impl Default for Trees {
             against: Keeper::new("against"),
             unshipped: Keeper::new("unshipped"),
             again: Mutex::default(),
+            asked_remotes: Mutex::default(),
         }
     }
 }
@@ -221,6 +231,20 @@ impl Keeping {
         trees.landed.forget(&gone);
         trees.against.forget(&gone);
         trees.unshipped.forget(&gone);
+    }
+
+    /// A branch's remote said where the branch is, its worktree at `head`: what isn't pushed is counted from that, and what was
+    /// answered of the worktree before goes, as nothing it stands on may have changed.
+    pub fn remote_said(&self, path: &Path, branch: &str, head: &str) {
+        let of = (path.to_owned(), branch.to_owned());
+        lock(&self.trees.asked_remotes).insert(of, head.to_owned());
+        let mut answers = lock(&self.answers);
+        let stays = |question: &Arc<Question>| match question.as_ref() {
+            Question::Trees(asked) => asked.trees.iter().all(|tree| tree.path != path),
+            _ => true,
+        };
+        answers.kept.retain(|question, _| stays(question));
+        answers.order.retain(stays);
     }
 
     /// The answer kept to a question, where all it stands on still says the same; what it stood on is noted in what is

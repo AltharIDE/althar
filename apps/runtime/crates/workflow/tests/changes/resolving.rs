@@ -155,7 +155,12 @@ async fn not_resolved_it_is_asked_once_more_with_why_then_it_is_the_person_s() {
 #[tokio::test]
 async fn markers_left_in_a_file_of_any_name_are_no_resolution() {
     let (on, says) = opened().await;
-    let name = "naïve \"quoted\".txt";
+    // Windows takes no quotes in a name; git quotes one for its letters alone too.
+    let name = if cfg!(windows) {
+        "naïve.txt"
+    } else {
+        "naïve \"quoted\".txt"
+    };
     commit(&on.work, name, "ours");
     git(
         &on.work,

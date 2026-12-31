@@ -4,23 +4,30 @@
 
 mod accepting;
 mod acting;
+pub mod app;
 mod artifacts;
 mod automations;
 mod buttons;
 mod canvases;
 mod changing;
+pub mod computer;
 mod drafting;
+mod fetching;
 mod goals;
 mod helpers;
 mod in_place;
+mod issues;
 mod leads;
 mod models;
 mod notes;
+mod pages;
 pub mod planner;
 mod proposing;
 mod pull_requests;
 mod releading;
+mod running;
 mod settings;
+mod setups;
 mod starting;
 mod tuning;
 mod whereabouts;
@@ -61,6 +68,7 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
     let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
     let [drafts, proposes, starts, draws, renames, sets] =
         std::array::from_fn(|_| planning.clone());
+    let [parts_of, adds] = std::array::from_fn(|_| planning.clone());
     let [changes, passes, retries, compacts, tunes, releads] =
         std::array::from_fn(|_| planning.clone());
     Handlers::default()
@@ -92,6 +100,12 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
         .with("compact_lead", move |call| {
             leads::compact_lead(compacts.clone(), call)
         })
+        .with("set_part_of_issue", move |call| {
+            issues::set_part_of_issue(parts_of.clone(), call)
+        })
+        .with("add_issue", move |call| {
+            issues::add_issue(adds.clone(), call)
+        })
         .with("change_lead", move |call| {
             releading::change_lead(releads.clone(), call)
         })
@@ -110,10 +124,56 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
             models::list_models(usable.clone(), call)
         })
         .and(steering(planning))
+        .and(folders(planning))
+        .and(of_the_app(planning))
         .and(settings(planning))
         .and(automations(planning))
         .and(helping(planning))
         .and(canvases::handlers(planning))
+}
+
+/// The folders work is done in, and what runs in them.
+fn folders<A>(planning: &Planning) -> Handlers<A> {
+    let [installs, records, fetches] = std::array::from_fn(|_| planning.clone());
+    let [runs, stops, ways, keeps] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("install_dependencies", move |call| {
+            setups::install_dependencies(installs.clone(), call)
+        })
+        .with("record_setup", move |call| {
+            setups::record_setup(records.clone(), call)
+        })
+        .with("fetch_from_remote", move |call| {
+            fetching::fetch_from_remote(fetches.clone(), call)
+        })
+        .with("run_project", move |call| {
+            running::run_project(runs.clone(), call)
+        })
+        .with("stop_project", move |call| {
+            running::stop_project(stops.clone(), call)
+        })
+        .with("set_run_command", move |call| {
+            running::set_run_command(ways.clone(), call)
+        })
+        .with("keep_run", move |call| {
+            running::keep_run(keeps.clone(), call)
+        })
+}
+
+/// What the app does for agents: pages, and this computer's apps.
+fn of_the_app<A>(planning: &Planning) -> Handlers<A> {
+    let [shots, drives] = std::array::from_fn(|_| planning.clone());
+    let others = Handlers::default()
+        .with("screenshot", move |call| {
+            pages::screenshot(shots.clone(), call)
+        })
+        .with("computer", move |call| {
+            computer::computer(drives.clone(), call)
+        });
+    pages::PAGE_TOOLS.into_iter().fold(others, |tools, name| {
+        let planning = planning.clone();
+        tools.with(name, move |call| pages::page(planning.clone(), call))
+    })
 }
 
 /// What the Settings screens show, read and changed.
