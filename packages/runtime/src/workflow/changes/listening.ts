@@ -13,7 +13,7 @@ import type {
 } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import { Clock, Duration, Effect, Option, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
@@ -32,7 +32,7 @@ import {
 } from './changeRecords'
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
-import type { FailedChecks } from '../conflicts/conflicts'
+import { Ended, type FailedChecks } from '../conflicts/conflicts'
 import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
@@ -939,6 +939,24 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             SELECT 1 AS one FROM conflict_resolutions WHERE task_id = ${taskId} AND state IN ('resolving', 'checking')
               AND (${url ?? null} IS NULL OR pull_request_url = ${url ?? null}) LIMIT 1`
         return row !== undefined
+      })
+
+    const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Ended))
+
+    /**
+     * Whether a round that is over left the pull request's branch at `head` for the person to push: its merge or fix had more
+     * with it than Althar sends, or its lead was stopped or couldn't resolve it. Only that head: what is committed on it since
+     * goes as any commit does.
+     */
+    const leftToPush = (taskId: string, url: string, head: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const over = yield* sql<{ ended: string }>`
+            SELECT ended FROM conflict_resolutions
+            WHERE task_id = ${taskId} AND settled_at IS NOT NULL AND ended IS NOT NULL AND pushed_head IS NOT ${head}
+              AND (pull_request_url = ${url} OR state = 'failed')`
+        const left = yield* Effect.forEach(over, (round) => decodeEnded(round.ended))
+        return left.some((ended) => ended.some((one) => one.head === head))
       })
 
     /**
@@ -1848,6 +1866,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       publishing,
       ranAgain,
       read,
+      leftToPush,
       roundUnderWay,
       redOn,
       runAgainYet,
