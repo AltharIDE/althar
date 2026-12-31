@@ -331,7 +331,17 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           let given = yield* asked
           const { until } = step
           const from = Date.now()
-          while (until !== undefined && 'answer' in given && !JSON.stringify(given.answer).includes(until)) {
+          const says = () => until === undefined || !('answer' in given) || JSON.stringify(given.answer).includes(until)
+          // An answer is read in parts, at once: one that says the words may have read its others before what brought them, so it is
+          // asked once more with that over.
+          const saysAtRest = Effect.gen(function* () {
+            if (!says()) return false
+            if (until === undefined || !('answer' in given)) return true
+            yield* 'during' in step && step.during === true ? runtime.under : runtime.settled
+            given = yield* asked
+            return says()
+          })
+          while (!(yield* saysAtRest)) {
             if (Date.now() - from > UNTIL)
               return yield* Effect.fail(
                 new Error(`${scenario.name}, step ${index + 1}: ${step.call} never said ${until}: ${JSON.stringify(given)}`),
