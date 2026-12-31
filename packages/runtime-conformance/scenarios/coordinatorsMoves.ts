@@ -300,15 +300,19 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
     recordInAnyOrder: true,
   },
   {
-    name: 'a coordinator that stops a task at work, whole, and has nothing more to stop',
+    name: 'a coordinator that stops a task at work, whole, has nothing more to stop, and carries it on',
     seed: 'opened',
     turns: {
       coordinator: [
         [{ say: 'I am here.' }],
         [task('stop_task', 'round-the-amounts', { why: 'the person asked' }), { say: 'It is stopped.' }],
         [task('stop_task', 'round-the-amounts'), { say: 'It was already.' }],
+        [task('restart_task', 'round-the-amounts', { why: 'the person asked' }), { say: 'It goes on.' }],
       ],
-      lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]],
+      lead: [
+        [{ say: 'Rounding.' }, { steered: 'takes' }],
+        [{ say: 'Rounding on.' }, { steered: 'takes' }],
+      ],
     },
     steps: [
       ...opened,
@@ -322,7 +326,11 @@ export const coordinatorsMoves: ReadonlyArray<Scenario> = [
       { call: 'GetBoard', with: { projectId: project } },
       said('Stop it, please.'),
       goesBy,
+      said('Carry it on.'),
+      works,
+      soon,
     ],
+    leftAtWork: true,
     compared: done,
     recordInAnyOrder: true,
   },
