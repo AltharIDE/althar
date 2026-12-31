@@ -520,8 +520,10 @@ impl Runtime {
             agents: credited.clone(),
             going: going.clone(),
             lead: lead.clone(),
+            follow_ups: follow_ups.clone(),
             launch_id: launch.id.clone(),
         });
+        drafts.follow(scope);
         let changes = Changes::new(changes::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),

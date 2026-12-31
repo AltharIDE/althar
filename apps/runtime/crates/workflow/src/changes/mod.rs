@@ -218,7 +218,9 @@ impl Changes {
             let every = EVERY.as_millis() as i64;
             let mut due = inner.listening.now() + every;
             loop {
-                let left = u64::try_from(due - inner.listening.now()).unwrap_or_default();
+                // Never longer than a turn is, though the clock was set back since the last.
+                let left = (due - inner.listening.now()).min(every);
+                let left = u64::try_from(left).unwrap_or_default();
                 let asked = if left == 0 {
                     None
                 } else {

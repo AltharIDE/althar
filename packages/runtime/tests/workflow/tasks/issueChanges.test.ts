@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { IssueChangesCard } from '@althar/contracts'
 import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
@@ -22,7 +26,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { transcript } from '../../../src/store/threads/threads'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, items, listTools, repository, runtime, turns, until } from '../../support/support'
+import { callTool, fakeConnectors, items, listTools, repository, runtime, settle, turns, until } from '../../support/support'
 
 /*
  * Changes to issues on the person's trackers (docs/architecture/06,
@@ -34,8 +38,8 @@ import { callTool, fakeConnectors, items, listTools, repository, runtime, turns,
 
 type Services = { readonly github?: FakeService; readonly linear?: FakeService }
 
-const withQueries = (services: Services) =>
-  Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors(services) })))
+const withQueries = (services: Services, database = ':memory:') =>
+  Queries.layer.pipe(Layer.provideMerge(runtime(database, {}, { connectors: fakeConnectors(services) })))
 
 const linear = () => {
   const service = makeFakeService({ product: 'linear' })
@@ -90,6 +94,15 @@ const led = (projectId: ProjectId, access: ToolAccess, title: string, issue?: st
     if (issue !== undefined) yield* (yield* Issues).attach({ projectId, taskId: task.id, issue })
     const lead: ToolAccess = { role: 'lead', projectId, threadId: task.threadId, sessionId: 'lead-session', taskId: task.id }
     return { task, lead }
+  })
+
+/** What Althar has told a thread of its cards, oldest first. */
+const toldOf = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const told = yield* sql<{ body: string }>`
+      SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE '%your change to the issue%' COLLATE NOCASE ORDER BY sequence`
+    return told.map((one) => one.body)
   })
 
 describe('changes to issues', () => {
@@ -450,9 +463,13 @@ describe('changes to issues', () => {
     const signed = 'Now with steps: Authorization: Basic made-up-for-a-test\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
     return Effect.gen(function* () {
       yield* connect('github')
-      const { access } = yield* project()
+      const { threadId, access } = yield* project()
       yield* callTool(access, 'comment_on_issue', { issue, body: signed })
       assert.deepStrictEqual(github.issueComments('meridian/api#12'), ['Now with steps: Authorization: Basic [REDACTED]'])
+      // Its line in the thread says what is there.
+      assert.deepStrictEqual((yield* cardsIn(threadId))[0]?.issues[0]?.changes, [
+        { field: 'comment', to: 'Now with steps: Authorization: Basic [REDACTED]' },
+      ])
       yield* callTool(access, 'change_issues', {
         changes: [{ issue, description: `Authorization: Basic made-up-by-a-person\n\n${signed}` }],
         at_once: true,
@@ -479,37 +496,41 @@ describe('changes to issues', () => {
     }).pipe(Effect.provide(withQueries({ github })))
   })
 
-  it.live('never post a comment twice whose answer couldn’t be read: the card says to look on the tracker', () => {
-    const tracker = linear()
-    let calls = 0
-    // Linear takes the comment, then answers with what Althar can't read.
-    const unreadable: FakeService = {
-      ...tracker,
-      comment: (issue, body) =>
-        Effect.andThen(tracker.comment(issue, body), () =>
-          calls++ === 0
-            ? Effect.fail(new ConnectorFailed({ product: 'linear', reason: 'invalid_response', message: 'Unexpected token <' }))
-            : Effect.void,
-        ),
-    }
-    return Effect.gen(function* () {
-      yield* connect('linear')
-      const { threadId, access } = yield* project()
-      const instance = yield* Instance
-      assert.strictEqual(
-        yield* callTool(access, 'comment_on_issue', { issue: 'MER-231', body: 'Fixed in #12.' }),
-        "The comment on MER-231 wasn't posted: Its answer was lost, so Althar can’t tell whether Linear took the comment. Look on Linear before you try again.",
-      )
-      const [card] = yield* cardsIn(threadId)
-      assert.strictEqual(card?.state, 'failed')
-      // Applied again, Linear isn't asked again: the comment stays one.
-      const again = yield* (yield* IssueChanges).apply(card?.changesId ?? '', instance.personId)
-      assert.strictEqual(again.state, 'failed')
-      assert.match(again.issues[0]?.error ?? '', /Look on Linear before you try again\.$/)
-      assert.deepStrictEqual(tracker.issueComments('MER-231'), ['Fixed in #12.'])
-      assert.strictEqual(calls, 1)
-    }).pipe(Effect.provide(withQueries({ linear: unreadable })))
-  })
+  it.live(
+    'never post a comment twice by themselves whose answer couldn’t be read: the person looks on the tracker, then presses again',
+    () => {
+      const tracker = linear()
+      let calls = 0
+      // Linear takes the comment, then answers with what Althar can't read.
+      const unreadable: FakeService = {
+        ...tracker,
+        comment: (issue, body) =>
+          Effect.andThen(tracker.comment(issue, body), () =>
+            calls++ === 0
+              ? Effect.fail(new ConnectorFailed({ product: 'linear', reason: 'invalid_response', message: 'Unexpected token <' }))
+              : Effect.void,
+          ),
+      }
+      return Effect.gen(function* () {
+        yield* connect('linear')
+        const { threadId, access } = yield* project()
+        const instance = yield* Instance
+        assert.strictEqual(
+          yield* callTool(access, 'comment_on_issue', { issue: 'MER-231', body: 'Fixed in #12.' }),
+          "The comment on MER-231 wasn't posted: Its answer was lost, so Althar can’t tell whether Linear took the comment. Look on Linear before you try again.",
+        )
+        const [card] = yield* cardsIn(threadId)
+        assert.strictEqual(card?.state, 'failed')
+        assert.deepStrictEqual(tracker.issueComments('MER-231'), ['Fixed in #12.'])
+        // The person looked, didn't find it, as where someone took it away, and presses Apply again: it goes, once.
+        const again = yield* (yield* IssueChanges).apply(card?.changesId ?? '', instance.personId)
+        assert.strictEqual(again.state, 'applied')
+        assert.strictEqual(calls, 2)
+        assert.instanceOf(yield* Effect.flip((yield* IssueChanges).apply(card?.changesId ?? '', instance.personId)), ChangesClosed)
+        assert.strictEqual(calls, 2)
+      }).pipe(Effect.provide(withQueries({ linear: unreadable })))
+    },
+  )
 
   it.live('are told to the coordinator as the person decides them', () => {
     const tracker = linear()
@@ -552,7 +573,132 @@ describe('changes to issues', () => {
     }).pipe(Effect.provide(withQueries({ linear: tracker })))
   })
 
+  it.live('that Althar closed while applying say to look for a comment first, and that some may be there once discarded', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-issue-changes-')), 'althar.sqlite')
+    const tracker = linear()
+    return Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      let closing = true
+      // The first is posted; the second's answer never comes before Althar closes.
+      const cut: FakeService = {
+        ...tracker,
+        comment: (issue, body) =>
+          closing && issue.key === 'MER-232'
+            ? Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)
+            : tracker.comment(issue, body),
+      }
+      const { threadId, projectId, changesId } = yield* Effect.gen(function* () {
+        yield* connect('linear')
+        const own = yield* project()
+        const { coordinatorId, personId } = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        yield* (yield* Coordinator).say({
+          envelope: yield* Runtime.envelope('thread.send', { body: 'Hello.' }),
+          threadId: own.threadId,
+          body: 'Hello.',
+          disposition: 'after_current',
+        })
+        yield* until(
+          sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${own.threadId}`,
+          (rows) => rows.length > 0 && rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'),
+        )
+        const changes = yield* IssueChanges
+        const { card } = yield* changes.commentOnEach({
+          projectId: own.projectId,
+          threadId: own.threadId,
+          targets: [{ issue: 'MER-231' }, { issue: 'MER-232' }],
+          body: 'Fixed in #12.',
+          direct: false,
+          by: 'coordinator',
+          actorId: coordinatorId,
+        })
+        yield* Effect.forkChild(changes.apply(card?.changesId ?? '', personId))
+        yield* Deferred.await(entered)
+        return { ...own, changesId: card?.changesId ?? '' }
+      }).pipe(Effect.provide(withQueries({ linear: cut }, file)))
+      closing = false
+      yield* Effect.gen(function* () {
+        const [card] = yield* cardsIn(threadId)
+        assert.strictEqual(card?.state, 'failed')
+        assert.strictEqual(
+          card?.error,
+          'Althar closed while applying these, so it can’t tell whether the comment on MER-232 went through. Look on Linear before you apply them again.',
+        )
+        const { personId } = yield* Instance
+        yield* (yield* IssueChanges).discard(changesId, personId)
+        const news = (yield* coordinatorNews(threadId, projectId, yield* modelNamer)) ?? ''
+        assert.include(
+          news,
+          '- The person discarded your change to issues: MER-231: a comment; MER-232: a comment. This went through before, and stays: MER-231: a comment. Althar can’t tell whether this went through: MER-232: a comment. Look on Linear before you say it didn’t.',
+        )
+      }).pipe(Effect.provide(withQueries({ linear: cut }, file)))
+      assert.deepStrictEqual(tracker.issueComments('MER-231'), ['Fixed in #12.'])
+    })
+  })
+
   describe('of a task’s lead', () => {
+    it.live('discarded after some applied say what stays, and what may', () => {
+      const tracker = linear()
+      return Effect.gen(function* () {
+        yield* connect('linear')
+        const { projectId, access } = yield* project()
+        const { task, lead } = yield* led(projectId, access, 'Rate-limit refunds')
+        const changes = yield* IssueChanges
+        const { personId } = yield* Instance
+        yield* callTool(lead, 'change_issue', {
+          changes: [
+            { issue: 'MER-231', priority: 'low' },
+            { issue: 'MER-232', priority: 'medium' },
+          ],
+        })
+        const [card] = yield* cardsIn(task.threadId)
+        const id = card?.changesId ?? ''
+        tracker.failNext('update', 'forbidden')
+        assert.strictEqual((yield* changes.apply(id, personId)).error, 'MER-231 didn’t change.')
+        tracker.failNext('update', 'invalid_response')
+        const lost = yield* changes.apply(id, personId)
+        assert.strictEqual(lost.error, 'Althar can’t tell whether MER-231 changed.')
+        yield* changes.discard(id, personId)
+        yield* settle()
+        assert.strictEqual(
+          (yield* toldOf(task.threadId)).at(-1),
+          "The person discarded your change to the issue (MER-231: priority to Low; MER-232: priority to Medium). This went through before, and stays: MER-232: priority to Medium. Althar can’t tell whether this went through: MER-231: priority to Low. Look on Linear before you say it didn’t. Don't propose it again unless they ask.",
+        )
+      }).pipe(Effect.provide(withQueries({ linear: tracker })))
+    })
+
+    for (const stopped of ['before its lead was told', 'just after'] as const)
+      it.live(`tell its lead once what became of them, though Althar stopped ${stopped}`, () => {
+        const file = join(mkdtempSync(join(tmpdir(), 'althar-issue-changes-')), 'althar.sqlite')
+        const services = { linear: linear() }
+        return Effect.gen(function* () {
+          const threadId = yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            yield* connect('linear')
+            const { projectId, access } = yield* project()
+            const { task, lead } = yield* led(projectId, access, 'Rate-limit refunds')
+            yield* callTool(lead, 'change_issue', { issue: 'MER-231', priority: 'low' })
+            const [card] = yield* cardsIn(task.threadId)
+            if (stopped === 'before its lead was told')
+              yield* sql`CREATE TRIGGER stopped BEFORE INSERT ON user_inputs BEGIN SELECT raise(ABORT, 'Althar stopped'); END`
+            yield* (yield* IssueChanges).discard(card?.changesId ?? '', (yield* Instance).personId)
+            yield* settle()
+            yield* sql`DROP TRIGGER IF EXISTS stopped`
+            assert.lengthOf(yield* toldOf(task.threadId), stopped === 'just after' ? 1 : 0)
+            // As it left it, stopped there: owed still.
+            yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+              WHERE kind = 'draft_told'`
+            return task.threadId
+          }).pipe(Effect.provide(withQueries(services, file)))
+          yield* Effect.gen(function* () {
+            yield* settle()
+            assert.deepStrictEqual(yield* toldOf(threadId), [
+              "The person discarded your change to the issue (MER-231: priority to Low): nothing changed on the tracker. Don't propose it again unless they ask.",
+            ])
+          }).pipe(Effect.provide(withQueries(services, file)))
+        })
+      })
+
     it.live('comment on its own issue, link its pull request, and propose a move on a card it hears the outcome of', () => {
       const tracker = linear()
       return Effect.gen(function* () {

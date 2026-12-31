@@ -279,7 +279,7 @@ jobs:
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
 
-  # The harness, and the TypeScript runtime held to itself on some of the scenarios, as many as reach all of the harness:
+  # The harness, and the TypeScript runtime held to itself on half of the scenarios, enough to reach the harness:
   # what it gives twice alike is what the Rust one is held to. The rest are held in `again`, with these.
   compared:
     name: Runtimes compared
@@ -301,7 +301,7 @@ jobs:
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
         env:
-          ALTHAR_SCENARIOS_PART: '1/5'
+          ALTHAR_SCENARIOS_PART: '1/2'
 
   # Every scenario twice, for what differs only now and then, a fifth of them on each machine.
   again:

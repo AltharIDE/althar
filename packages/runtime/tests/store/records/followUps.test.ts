@@ -101,6 +101,8 @@ const ofEnd = (ending: End) => {
       return ending.threadId
     case 'ChangeClosed':
       return ending.linkId
+    case 'DraftTold':
+      return ending.threadId
   }
 }
 

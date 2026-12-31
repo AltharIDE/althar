@@ -1,5 +1,7 @@
 //! What a task's lead is told of its pull request, and what a look cut short leaves for the next.
 
+use std::time::Duration;
+
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, Verdict};
 use althar_connectors::testing::{By, FakeCheck, FakeComment, FakeFailure};
@@ -42,6 +44,20 @@ async fn a_failed_check_is_run_again_once_and_its_lead_told_once_where_it_fails_
     assert_eq!(says(&told, "Checks failed on PR #1: test."), 1);
     assert_eq!(stage.host.reruns().len(), 1);
     assert_eq!(count(&stage.lines(), AGAIN), 1);
+}
+
+/// The turn after one a task asked for comes when it should, not once the clock is again where it was.
+#[tokio::test]
+async fn a_clock_set_back_keeps_no_turn_from_coming() {
+    let stage = Stage::new().await;
+    stage.host.set_checks(1, &[check(CheckState::Running)]);
+    stage.turn().await;
+    stage.home.clock.set_back(Duration::from_secs(3600));
+    stage.look().await;
+    stage.host.set_checks(1, &[check(CheckState::Passed)]);
+    stage.later(31).await;
+    let checks: String = stage.one("SELECT snapshot ->> '$.checks.outcome' FROM external_links");
+    assert_eq!(checks, "passed");
 }
 
 #[tokio::test]

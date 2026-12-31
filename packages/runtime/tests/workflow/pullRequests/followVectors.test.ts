@@ -88,6 +88,8 @@ describe('when one is read', () => {
             [minutes(6), now - 24 * HOUR, minutes(30), 4],
             [minutes(2), now - HOUR, minutes(10), 1],
             [minutes(1), now - HOUR, minutes(10), 1],
+            // Read at a time yet to come, by a clock set back since.
+            [minutes(-1), now - HOUR, minutes(10), 1],
           ] as const) {
             const row = { headSha, checksSha: 'a', checksOutcome, failedAt: failedAt === null ? null : new Date(failedAt).toISOString() }
             vector(
@@ -109,7 +111,8 @@ describe('when one is read', () => {
   it('says whether a turn asks about one listened to', () => {
     const now = 40 * HOUR
     const every = 30_000
-    for (const polled of [null, 0, 14_999, 15_000, 30_000, 284_999, 285_000, 300_000])
+    // Asked at a time yet to come, by a clock set back since, it is due.
+    for (const polled of [null, -HOUR, -1, 0, 14_999, 15_000, 30_000, 284_999, 285_000, 300_000])
       for (const quiet of [0, 599_999, 600_000]) {
         const input = { now, polledAt: polled === null ? null : now - polled, newsAt: now - quiet, every }
         vector(

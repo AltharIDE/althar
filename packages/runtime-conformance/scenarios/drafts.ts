@@ -199,6 +199,7 @@ const changes = (digit: string, threadId: string, by: 'coordinator' | 'lead', it
 }
 const CHANGES = named('ich', '5')
 const MORE = named('ich', '6')
+const PART = named('ich', '7')
 
 /** The issue the task came from. */
 const from: Put = {
@@ -366,7 +367,30 @@ export const drafts: ReadonlyArray<Scenario> = [
       // Its lead is told of each, in its next turn: none has begun, so the clock stays where it is.
       { call: 'ApplyIssueChanges', with: { changesId: MORE }, as: 'device' },
       reads,
+      // A comment whose answer was lost goes again as the person, told to look first, presses Apply again.
       { call: 'ApplyIssueChanges', with: { changesId: MORE }, as: 'device' },
+      reads,
+    ],
+  },
+  {
+    name: 'changes an agent asked of issues, discarded after some went through and one’s answer was lost, which its lead hears once',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      {
+        beside: changes('7', '$task.threadId', 'lead', [
+          { change: { status: { id: 'closed', name: 'Closed' } } },
+          { comment: 'Done.' },
+          { change: { title: 'Try three times' } },
+        ]),
+      },
+      { host: [{ act: 'fail', method: 'comment', reason: 'unreachable', message: 'No answer.' }] },
+      { call: 'ApplyIssueChanges', with: { changesId: PART } },
+      reads,
+      { call: 'DiscardIssueChanges', with: { changesId: PART }, command: 'discarded' },
+      { call: 'DiscardIssueChanges', with: { changesId: PART }, command: 'discarded' },
+      { call: 'DiscardIssueChanges', with: { changesId: PART }, refused: true },
       reads,
     ],
   },

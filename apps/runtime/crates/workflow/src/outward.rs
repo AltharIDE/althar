@@ -60,9 +60,10 @@ pub struct Action {
 
 /// When something its service was read just now as not having done is asked for again: once `after` has passed since it was
 /// last asked, whatever became of the answer, unless the one kept says it is `done` for good. Before that it may still land.
+/// Asked for again by the person, who looked, it has no `after`: at once, whatever the clock says.
 #[derive(Clone, Copy, Debug)]
 pub struct Again {
-    pub after: Duration,
+    pub after: Option<Duration>,
     pub done: fn(&Json) -> bool,
 }
 
@@ -245,7 +246,8 @@ fn begin(
         let kept = response.and_then(|kept| Json::parse(&kept).ok());
         let since = date_parse(&asked).map(|asked| writing.millis() - asked);
         let undone = action.again.is_some_and(|again| {
-            since.is_some_and(|since| since >= again.after.as_millis() as i64)
+            let after = again.after.map(|after| after.as_millis() as i64);
+            after.is_none_or(|after| since.is_some_and(|since| since >= after))
                 && !kept.as_ref().is_some_and(again.done)
         });
         if !undone && state == "confirmed" {
