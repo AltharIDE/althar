@@ -16,6 +16,12 @@ const PARENT_FETCHED = 'refs/althar/parent/'
 /** What git says where a remote answers, but hasn't the branch. */
 const NO_BRANCH = /couldn['’]t find remote ref/i
 
+/** When a look began, and how many fetches had by then. */
+export interface Began {
+  readonly at: number
+  readonly nth: number
+}
+
 /** How a look for conflicts is made. */
 export interface HowLooked {
   /** The person's Resolve now: past the rules, a stop and a round handed back. */
@@ -24,8 +30,11 @@ export interface HowLooked {
   readonly fresh: boolean
   /** Made by the sweep, which doesn't ask the host. */
   readonly sweep?: boolean
-  /** Where the look, or the turn or sweep it is part of, began (`begins`): what was fetched, or couldn't be, since stands for it. */
-  readonly began?: number
+  /**
+   * Where the look, or the turn or sweep it is part of, began (`begins`): what was fetched, or couldn't be, since stands for
+   * it, and so does what was fetched lately then, however long it waits for its task.
+   */
+  readonly began: Began
 }
 
 export const makeBases = (every: number) => {
@@ -63,12 +72,12 @@ export const makeBases = (every: number) => {
     host: CodeHost,
     repository: Repository,
     into: { readonly branch: string; readonly ref: string },
-    how: { readonly fresh: boolean; readonly began?: number | undefined },
+    how: { readonly fresh: boolean; readonly began: Began },
   ) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
-      const since = (one: { readonly nth: number }) => how.began !== undefined && one.nth > how.began
-      const lately = (one: { readonly at: number }) => at - one.at < every
+      const since = (one: { readonly nth: number }) => one.nth > how.began.nth
+      const lately = (one: { readonly at: number }) => how.began.at - one.at < every
       const key = `${folder.binding}:${into.ref}`
       const known = fetched.get(key)
       if (known !== undefined && (since(known) || (!how.fresh && lately(known)))) return known.tip
@@ -97,7 +106,7 @@ export const makeBases = (every: number) => {
     refOf,
     tipOf,
     /** Where a look, or a turn or sweep of them, begins. */
-    begins: () => fetches,
+    begins: Effect.map(Clock.currentTimeMillis, (at): Began => ({ at, nth: fetches })),
     /** One moved, as Althar saw: each is fetched again. */
     moved: () => {
       fetched.clear()

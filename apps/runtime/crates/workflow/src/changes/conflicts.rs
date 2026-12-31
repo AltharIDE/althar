@@ -17,7 +17,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
 use super::askable::{Askable, Asking};
-use super::bases::{Bases, Checkout};
+use super::bases::{Bases, Began, Checkout};
 use super::records::Link;
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -25,8 +25,8 @@ use crate::failed::Failed;
 /// How often a default branch is fetched at most to look for conflicts with what goes into it: a few listening turns.
 pub(super) const BASE_TURNS: f64 = 4.0;
 
-/// How a look for conflicts is made.
-#[derive(Clone, Copy, Debug, Default)]
+/// How a look for conflicts is made; one that nothing more is asked of is what [`Listening::begins`] gives.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct How {
     /// The person's Resolve now: past the rules, a stop and a round handed back.
     pub force: bool,
@@ -34,9 +34,9 @@ pub(super) struct How {
     pub fresh: bool,
     /// Made by the sweep, which doesn't ask the host.
     pub sweep: bool,
-    /// Where the look, or the turn or sweep it is part of, began ([`Bases::begins`]): what was fetched, or couldn't be, since
-    /// stands for it.
-    pub began: Option<u64>,
+    /// Where the look, or the turn or sweep it is part of, began: what was fetched, or couldn't be, since stands for it, and so
+    /// does what was fetched lately then, however long it waits for its task.
+    pub began: Began,
 }
 
 /// A pull request as its host has it, or last had it.
@@ -363,8 +363,7 @@ impl Listening {
         if merged.is_ok() && says && !self.looked_for().is_clean(&link.id, head) {
             let again = How {
                 fresh: true,
-                began: Some(self.looks.bases.begins()),
-                ..how
+                ..self.begins()
             };
             let fetching = self.base_tip(clone, (host, repository), target, again);
             if let Ok(now) = fetching.await

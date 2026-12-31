@@ -33,7 +33,7 @@ import {
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
 import type { FailedChecks } from '../conflicts/conflicts'
-import type { HowLooked } from '../conflicts/bases'
+import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
 import type { PushRefused } from '../../kit/errors/errors'
@@ -139,6 +139,7 @@ export interface ChangeListeningDependencies {
     url: string,
   ) => Effect.Effect<{ id: string; projectId: ProjectId; content: Asked }[], SqlError.SqlError, SqlClient.SqlClient>
   readonly baseMoved: (projectId: string) => Effect.Effect<void>
+  readonly bases: Bases
   readonly behindAny: (path: string, commits: ReadonlyArray<string>, tips: ReadonlyArray<string>) => Effect.Effect<boolean>
   readonly checked: (
     link: LinkRow,
@@ -250,6 +251,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
     const {
       askedOf,
       baseMoved,
+      bases,
       behindAny,
       checksAppear,
       connections,
@@ -1208,8 +1210,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * what was said since the cursor. Whether anything happened on it, so
      * a quiet one is asked less often.
      */
-    const poll = (asked: LinkRow, how: HowLooked = { force: false, fresh: false }) =>
+    const poll = (asked: LinkRow, given?: HowLooked) =>
       Effect.gen(function* () {
+        const how = given ?? { force: false, fresh: false, began: yield* bases.begins }
         // As kept now, not as when it was asked for: a poll that waited on the task's lock behind a merge, or another poll, starts
         // from what they saved, so a host's read that lags behind its merge doesn't open it again.
         const link = (yield* linksOf(asked.taskId)).find((candidate) => candidate.id === asked.id) ?? asked

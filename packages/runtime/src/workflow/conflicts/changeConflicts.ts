@@ -1082,7 +1082,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         // between, so it is fetched once more, but where the two are known to differ on this head already.
         const known = cleanHere.get(link.id)
         if (merged.code === 0 && says && !(known?.hostSaid === true && known.head === now.headSha)) {
-          const again = yield* bases.tipOf(folder, host, repository, into, { fresh: true, began: bases.begins() }).pipe(Effect.option)
+          const again = yield* bases.tipOf(folder, host, repository, into, { fresh: true, began: yield* bases.begins }).pipe(Effect.option)
           if (Option.isSome(again) && again.value !== target) {
             target = again.value
             merged = yield* merging()
