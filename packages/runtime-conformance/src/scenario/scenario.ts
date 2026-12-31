@@ -92,6 +92,8 @@ export interface Scenario {
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true
+  /** What of it the Rust runtime doesn't do yet where no call of its says so: a run of what is served leaves it out. */
+  readonly owes?: string
   readonly steps: ReadonlyArray<Step>
   /**
    * Where alone the two are compared, by how a difference's place begins (`database › runs`), where a look at the code host

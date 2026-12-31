@@ -96,7 +96,7 @@ fn is_unsure(error: &Failed) -> bool {
 }
 
 /// Why a lead's description didn't go, in words for it, where that is the host's or the person's to put right.
-fn refusal_of(error: &Failed) -> Option<String> {
+pub(crate) fn refusal_of(error: &Failed) -> Option<String> {
     const NOT_CONNECTED: &str = "Althar isn’t connected to this repository’s host, so it can’t reach the pull request. Tell the person.";
     match error {
         Failed::Act(ActError::Read(ReadError::NotFound { kind, .. })) => match *kind {

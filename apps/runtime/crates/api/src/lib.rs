@@ -84,6 +84,7 @@ use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
+use althar_rt_workflow::chats::Chats;
 use althar_rt_workflow::drafts::Drafts;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
@@ -167,6 +168,8 @@ pub struct Services {
     pub setups: Setups,
     /// Finished tasks' folders, removed to free the disk.
     pub cleanup: Cleanup,
+    /// Where the person's chats with no project go.
+    pub chats: Chats,
     /// The tasks' changes on their code hosts, listened to.
     pub changes: Changes,
     /// What agents drafted that goes outside on the person's word.

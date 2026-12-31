@@ -199,6 +199,12 @@ fn failing_words(failing: &[String]) -> String {
 
 /// The checks on the default branch's latest commit, as `read_default_branch_checks` tells the lead (ADR-070).
 pub fn base_checks_for_lead(sum: &ChecksSum, base: &str, logs: &[String]) -> String {
+    let sha = slice_to(&sum.sha, 7);
+    base_checks(sum, base, &format!("{base}'s latest commit, {sha}"), logs)
+}
+
+/// The checks at the end of a branch others build on, called `on`: how many went how, each, and the logs read of them.
+pub fn base_checks(sum: &ChecksSum, base: &str, on: &str, logs: &[String]) -> String {
     let stand = if sum.total == 0 {
         format!(
             "none have run. Some repositories run their checks on pull requests only, so this says nothing of whether {base} is broken."
@@ -207,10 +213,7 @@ pub fn base_checks_for_lead(sum: &ChecksSum, base: &str, logs: &[String]) -> Str
         let (passed, failed, running) = (sum.passed, sum.failed, sum.running);
         format!("{passed} passed, {failed} failed, {running} running.")
     };
-    let sha = slice_to(&sum.sha, 7);
-    let mut parts = vec![format!(
-        "The checks on {base}'s latest commit, {sha}: {stand}"
-    )];
+    let mut parts = vec![format!("The checks on {on}: {stand}")];
     if sum.total > 0 {
         let each = sum.list.iter().flatten().map(|check| {
             let summary = check.summary.as_deref();

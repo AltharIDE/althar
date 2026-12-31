@@ -9,7 +9,7 @@ const link = (number: number) => `https://github.test/kestrel/api/pull/${number}
 const attaches = (pullRequest: string, start?: boolean) => ({ ...task, pullRequest, ...(start === undefined ? {} : { start }) })
 
 /** Someone's branch on the harness's GitHub, a commit ahead of main, made beside the person's own work. */
-const theirs = (branch: string): ReadonlyArray<ByHand> => [
+export const theirs = (branch: string): ReadonlyArray<ByHand> => [
   { git: ['checkout', '-q', '-b', branch], at: '$made.api' },
   { write: '$made.api/theirs.txt', text: 'theirs\n' },
   { git: ['add', '-A'], at: '$made.api' },
@@ -18,14 +18,14 @@ const theirs = (branch: string): ReadonlyArray<ByHand> => [
 ]
 const back: ReadonlyArray<ByHand> = [{ git: ['checkout', '-q', 'main'], at: '$made.api' }]
 /** Its pull request there, open at the commit it has. */
-const opens = (source: string, more: { readonly state?: 'closed' } = {}): Scenario['steps'] => [
+export const opens = (source: string, more: { readonly state?: 'closed' } = {}): Scenario['steps'] => [
   { commitAt: '$made.api', keep: 'theirs' },
   { host: [{ act: 'open', path, title: 'Retry checkout', author: 'sam', source, headSha: '$theirs', ...more }] },
   { byHand: back },
 ]
 
 /** What says how attaching stands: the task's own branch is where git has it, and its card and thread say so. */
-const compared = [
+export const compared = [
   'answers',
   'disk',
   ...['external_links', 'repository_changes', 'change_sets', 'thread_items', 'tasks', 'folders'].map((table) => `database › ${table} `),

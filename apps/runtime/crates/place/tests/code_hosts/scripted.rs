@@ -75,6 +75,37 @@ pub struct Told {
     head: Option<Answer<String>>,
 }
 
+impl Told {
+    /// These checks on a commit or a branch, each with its log, or none.
+    pub fn logged(
+        reference: &str,
+        checks: Vec<Check>,
+        logs: HashMap<String, Option<String>>,
+    ) -> Self {
+        let annotation = Annotation {
+            path: "a.ts".to_owned(),
+            line: Num(4.0),
+            message: "Bad “type”\n".to_owned(),
+            title: None,
+            level: None,
+        };
+        let said = logs.into_iter().map(|(id, log)| {
+            let annotations = vec![annotation.clone()];
+            let says = Says {
+                log,
+                annotations,
+                ..Says::default()
+            };
+            (id, says)
+        });
+        Self {
+            checks: HashMap::from([(reference.to_owned(), Answer::Said(checks))]),
+            said: said.collect(),
+            head: None,
+        }
+    }
+}
+
 pub struct Scripted {
     told: Told,
     logs: Mutex<Vec<String>>,

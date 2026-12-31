@@ -2,10 +2,16 @@
 //! feed (`Watch`, `WatchFrom`, `WatchLive`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_git::Git;
+use althar_kit::files::disk_of;
+use althar_kit::machine::size::Size;
+use althar_kit::machine::system::system_name;
 use althar_protocol::Caller;
+use althar_rt_place::worktrees::on_disk;
 use althar_rt_read::feed::{self, LogHead, ThreadChange, wire_log, wire_position};
 use althar_rt_read::sent::objects_for;
 use althar_rt_store::Lane;
@@ -13,14 +19,15 @@ use althar_wire::API_VERSION;
 use althar_wire::generated::{
     ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged,
     HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent, Load,
-    ObjectsWanted, Status, StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
+    Machine, MachineChats, MachineDisk, ObjectsWanted, Status, StatusPayload, WatchFromPayload,
+    WatchLivePayload, WatchPayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::watch;
 
-use crate::errors::{read_failed, snapshot_required};
+use crate::errors::{act_failed, read_failed, snapshot_required};
 use crate::live_lane::{among_changes, live_lane};
 use crate::{Asked, Services};
 
@@ -44,6 +51,49 @@ pub async fn status((services, _, payload): Asked<StatusPayload>) -> Answered<St
 pub async fn get_load((services, _, _): Asked<NoPayload>) -> Answered<Load> {
     let load = services.load.now().await.map_err(read_failed("GetLoad"))?;
     Ok(Arc::unwrap_or_clone(load))
+}
+
+/// `GetMachine`: what this computer is, and where the person's chats with no project go on it, where it is theirs alone.
+pub async fn get_machine((services, _, _): Asked<NoPayload>) -> Answered<Machine> {
+    let home = services.folders.person_home.clone();
+    let person = home.clone();
+    let git = git_version(&services.queries.git, &person);
+    let of_disk = on_disk(move || (system_name(), Size::here(), disk_of(&home)));
+    let (git, facts, place) = tokio::join!(git, of_disk, services.chats.place());
+    // A read that panicked, as one never does, says only what it is on.
+    let (system, size, disk) = facts.unwrap_or_else(|| (String::new(), Size::here(), None));
+    let place = place.map_err(act_failed("GetMachine"))?;
+    Ok(Machine {
+        system,
+        cores: size.cores.try_into().unwrap_or(i64::MAX),
+        memory: (size.memory as f64).into(),
+        disk: disk.map(|disk| MachineDisk {
+            free: (disk.free as f64).into(),
+            size: (disk.total as f64).into(),
+            extra: Default::default(),
+        }),
+        git,
+        chats: place.map(|(project_id, computer)| MachineChats {
+            computer,
+            project_id,
+            extra: Default::default(),
+        }),
+        extra: Default::default(),
+    })
+}
+
+/// git's version, as `git --version` says it (2.43.0); none where there's no git.
+async fn git_version(git: &Git, home: &Path) -> Option<String> {
+    let said = git.git(home, ["--version"]).await.ok()?;
+    Some(version_in(&said).unwrap_or(&said).to_owned())
+}
+
+/// The first version in what a program says, its numbers each after a dot (`/(\d+(?:\.\d+)+)/`).
+fn version_in(said: &str) -> Option<&str> {
+    let parts = said.split(|letter: char| !letter.is_ascii_digit() && letter != '.');
+    parts
+        .map(|part| part.split("..").next().unwrap_or(part).trim_matches('.'))
+        .find(|part| part.contains('.'))
 }
 
 /// `WatchLive`: what is happening now, beside the record: its own request, so neither it nor the logs' watch waits for the

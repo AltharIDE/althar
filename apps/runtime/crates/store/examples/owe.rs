@@ -48,7 +48,7 @@ async fn owe(
         MovePolicy::refusing(),
     );
     let ledger = Ledger::new(store, making, || {});
-    let launch = Launch::begin(&ledger, "0.0.0-test").await?;
+    let launch = Launch::begin(&ledger, "0.0.0-test", "Host").await?;
     let (background, scope) = (Background::new(SystemClock::shared()), Scope::new());
     let follow_ups = FollowUps::new(ledger.clone(), background, scope.child(), launch.id);
     let owed = ledger.write::<_, WriteError>(None, move |writing| {

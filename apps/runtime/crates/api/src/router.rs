@@ -136,6 +136,7 @@ served! {
     answer GetRepositoryScripts => repositories::get_repository_scripts;
     answer GetVocabulary => repositories::get_vocabulary;
     answer ReadFolder => folders::read_folder;
+    answer GetMachine => workspace::get_machine;
     answer FindWorkspaceFolders => folders::find_workspace_folders;
     answer GrantWorkspaceFolder => folders::grant_workspace_folder;
     answer PlaceRepository => folders::place;
