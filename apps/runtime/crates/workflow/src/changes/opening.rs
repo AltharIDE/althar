@@ -63,21 +63,25 @@ impl Opened {
 }
 
 /// An issue a task came from.
-struct IssueLink {
-    id: String,
+pub(super) struct IssueLink {
+    pub id: String,
+    pub project_id: String,
     product: String,
-    key: String,
-    url: String,
-    reference: String,
+    pub key: String,
+    pub url: String,
+    pub reference: String,
     connection_id: Option<String>,
-    part_of: bool,
+    pub part_of: bool,
 }
 
 /// Each issue a task came from, as a pull request names and links it, in the order they were tied to it.
-fn issues_of(connection: &Connection, task_id: &str) -> Result<Vec<IssueLink>, ReadError> {
+pub(super) fn issues_of(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Vec<IssueLink>, ReadError> {
     rows(
         connection,
-        "SELECT id, product, key, url, ref, connection_id, part_of = 1 FROM external_links WHERE task_id = ?1 AND kind = 'issue'
+        "SELECT id, product, key, url, ref, connection_id, part_of = 1, project_id FROM external_links WHERE task_id = ?1 AND kind = 'issue'
             ORDER BY created_at, rowid",
         [task_id],
         |row| {
@@ -89,6 +93,7 @@ fn issues_of(connection: &Connection, task_id: &str) -> Result<Vec<IssueLink>, R
                 reference: row.get(4)?,
                 connection_id: row.get(5)?,
                 part_of: row.get(6)?,
+                project_id: row.get(7)?,
             })
         },
     )
@@ -96,7 +101,7 @@ fn issues_of(connection: &Connection, task_id: &str) -> Result<Vec<IssueLink>, R
 
 /// Whether an issue lives on a pull request's own host and repository, which links its key by itself; case aside, as hosts
 /// don't mind it.
-fn is_there(issue: &IssueLink, product: Product, repository: &[String]) -> bool {
+pub(super) fn is_there(issue: &IssueLink, product: Product, repository: &[String]) -> bool {
     let there = format!("{}#", repository.join("/")).to_lowercase();
     issue.product == product.as_str() && issue.reference.to_lowercase().starts_with(&there)
 }
@@ -425,7 +430,7 @@ impl Listening {
 
     /// Links a pull request on issues elsewhere, each once, by this or its lead's link_pull_request, which shares its key; one
     /// tracker that can't leaves the others linked. Not where the project's rules say not to link issues.
-    async fn link_issues<'a>(
+    pub(super) async fn link_issues<'a>(
         &self,
         project_id: &str,
         issues: impl Iterator<Item = &'a IssueLink>,

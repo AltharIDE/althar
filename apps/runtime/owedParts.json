@@ -216,22 +216,6 @@
     },
     {
       "of": [
-        "DiscardIssueDraft"
-      ],
-      "part": "telling a lead its issue draft was discarded",
-      "waits": "A task's lead",
-      "what": "One whose lead is to be told."
-    },
-    {
-      "of": [
-        "DiscardIssueChanges"
-      ],
-      "part": "telling a lead its changes to an issue were discarded",
-      "waits": "A task's lead",
-      "what": "One whose lead is to be told."
-    },
-    {
-      "of": [
         "SetTaskResolveConflicts"
       ],
       "part": "a lead resolving what conflicts now",

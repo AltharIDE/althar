@@ -71,7 +71,7 @@ fn said(text: Option<&str>) -> Option<&str> {
 
 /// The lines a description names its issues in: those it does all of, then those it does part of, each in a line of its own,
 /// where a tracker reads its keys.
-fn issue_lines(issues: &[Issue]) -> String {
+pub(super) fn issue_lines(issues: &[Issue]) -> String {
     let named = |issue: &Issue| match issue.same_host {
         true => issue.key.clone(),
         false => format!("[{}]({})", issue.key, issue.url),

@@ -12,6 +12,7 @@ pub mod commands;
 mod connection_words;
 mod connections;
 mod devices;
+mod drafts;
 pub mod errors;
 mod folders;
 mod git_words;
@@ -81,6 +82,7 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
+use althar_rt_workflow::drafts::Drafts;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
@@ -163,6 +165,8 @@ pub struct Services {
     pub cleanup: Cleanup,
     /// The tasks' changes on their code hosts, listened to.
     pub changes: Changes,
+    /// What agents drafted that goes outside on the person's word.
+    pub drafts: Drafts,
     /// Merges the person asked for, each waiting for its checks and its turn.
     pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
