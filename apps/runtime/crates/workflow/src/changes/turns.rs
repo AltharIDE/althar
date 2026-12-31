@@ -251,6 +251,11 @@ impl Listening {
 
     /// Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while.
     pub(super) async fn listen_to(&self, link: &Link, now: f64, how: How) {
+        let how = How {
+            began: Some(now as i64),
+            ..how
+        };
+        self.fetch_first(link, how).await;
         let looking = self.listens(link, how);
         let looked = self.locks.with_lock(&link.task_id, looking).await;
         self.looked(link, now, looked);

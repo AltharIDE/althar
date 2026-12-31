@@ -39,8 +39,15 @@ const SOON: Duration = Duration::from_secs(15);
 const COMMON_DEFAULTS: [&str; 4] = ["main", "master", "trunk", "develop"];
 
 /// What every fetch is given first: tags come only where a refspec names them, and nothing is written to FETCH_HEAD, as
-/// these run in the person's own repository too, where theirs is.
-const FETCH: [&str; 4] = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"];
+/// these run in the person's own repository too, where theirs is. A submodule that moved isn't fetched from its own remote
+/// after it, as git does where one is checked out: that remote not answering would fail, or hold up, the whole fetch.
+const FETCH: [&str; 5] = [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--recurse-submodules=no",
+];
 
 /// Which of a remote's addresses: what it fetches from, or what it pushes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -46,6 +46,7 @@ import { destinationOf, strays } from './destinations'
 import { onItsBranch } from './itsBranch'
 import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
+import type { HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
 import { type Memory, forHost } from '../../connections/codeHosts/credit'
@@ -186,6 +187,7 @@ export interface ChangeHostDependencies {
   ) => Effect.Effect<void>
   readonly forgetUnsent: (
     taskId: string,
+    about: string,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly heard: (
     link: LinkRow,
@@ -217,7 +219,7 @@ export interface ChangeHostDependencies {
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly memory: Memory
   readonly news: (taskId: string) => Effect.Effect<undefined>
-  readonly poll: (asked: LinkRow, how?: { readonly force: boolean; readonly fresh: boolean }) => Effect.Effect<boolean, unknown, Store>
+  readonly poll: (asked: LinkRow, how?: HowLooked) => Effect.Effect<boolean, unknown, Store>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
   readonly pushLeft: (taskId: string, late?: boolean) => Effect.Effect<void, unknown, Store>
   readonly remotesOf: (repository: { readonly remotes: string }) => readonly string[] | never[]
@@ -1167,7 +1169,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             // Its folder may be another change's by now, or on a branch the person switched it to: it is merged into its own alone.
             const on = yield* gitOutcome(one.path, 'symbolic-ref', '--quiet', 'HEAD')
             if (one.state !== 'ready' || on.stdout !== `refs/heads/${one.branch}`) return 'none' as const
-            yield* git(one.path, 'fetch', '--quiet', 'origin', into).pipe(Effect.ignore)
+            yield* git(one.path, 'fetch', '--quiet', '--recurse-submodules=no', 'origin', into).pipe(Effect.ignore)
             const tip = (yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${into}`)).stdout
             if (tip === '') return 'none' as const
             // A merge its lead is in the middle of is its own: aborting over it would lose what they resolved.
@@ -1333,7 +1335,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         )
       }
       if (merged) yield* mergeFollows(link, after)
-      if (settled) yield* dependencies.forgetUnsent(link.taskId)
+      if (settled) yield* dependencies.forgetUnsent(link.taskId, link.id)
       return after
     })
 
@@ -1412,7 +1414,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const conflictHere = (repository: HereRow, files: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const target = yield* commitOf(repository.root, `refs/heads/${repository.base}`)
-      const from = yield* commitOf(repository.worktree, 'HEAD')
+      const from = yield* commitOf(repository.worktree, `refs/heads/${repository.branch}`)
       return {
         repository: repository.slug,
         name: repository.name,

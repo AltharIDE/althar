@@ -14,12 +14,12 @@ use crate::stage::TASK;
 use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
-const STOPPED: &str = "UPDATE runs SET state = 'suspended'";
-const OVER: &str = "UPDATE runs SET state = 'succeeded'";
+pub const STOPPED: &str = "UPDATE runs SET state = 'suspended'";
+pub const OVER: &str = "UPDATE runs SET state = 'succeeded'";
 
 /// What the host says of whether the pull request conflicts.
 #[derive(Clone, Default)]
-struct Says(Arc<AtomicU8>);
+pub struct Says(Arc<AtomicU8>);
 
 impl Says {
     fn conflicts(&self, says: Option<bool>) {
@@ -36,7 +36,7 @@ impl Says {
 }
 
 /// A task with a pull request of its own, its host saying what the test does.
-async fn opened() -> (Ready, Says) {
+pub async fn opened() -> (Ready, Says) {
     let says = Says::default();
     let said = says.clone();
     let on = Ready::hosted(|options| {
@@ -50,7 +50,7 @@ async fn opened() -> (Ready, Says) {
 
 impl Ready {
     /// Main moves on its host, with `words` in the file the task wrote.
-    fn main_goes_on(&self, words: &str) {
+    pub fn main_goes_on(&self, words: &str) {
         let other = self.root.path().join("other");
         if !other.exists() {
             git(self.root.path(), &["clone", "-q", "remote.git", "other"]);
@@ -60,14 +60,14 @@ impl Ready {
     }
 
     /// So does main here, moved to where its host has it.
-    fn main_moved_on_here(&self, words: &str) {
+    pub fn main_moved_on_here(&self, words: &str) {
         self.main_goes_on(words);
         let remote = self.remote.to_str().unwrap();
         git(&self.work, &["fetch", "-q", remote, "+main:main"]);
     }
 
     /// Why the task's conflict wasn't asked of its lead, and why it couldn't be looked for, as its card says them.
-    async fn card(&self) -> (Option<String>, Option<String>) {
+    pub async fn card(&self) -> (Option<String>, Option<String>) {
         let read = self
             .stage
             .queries
@@ -80,7 +80,7 @@ impl Ready {
         (said("conflictUnsent"), said("conflictUnchecked"))
     }
 
-    async fn unsent(&self) -> Option<String> {
+    pub async fn unsent(&self) -> Option<String> {
         self.card().await.0
     }
 
@@ -88,18 +88,18 @@ impl Ready {
         self.card().await.1
     }
 
-    async fn resolve_now(&self) {
+    pub async fn resolve_now(&self) {
         self.stage.changes.resolve_now(TASK.to_owned()).await;
         self.stage.home.background.settled().await;
     }
 
     /// The next look at every open task, what it goes into fetched again.
-    async fn sweep(&self) {
+    pub async fn sweep(&self) {
         self.stage.later(125).await;
     }
 
     /// The branch takes main in as its host has it, keeping its own.
-    fn takes_main_in(&self) {
+    pub fn takes_main_in(&self) {
         let remote = self.remote.to_str().unwrap();
         git(&self.work, &["fetch", "-q", remote, "main"]);
         let merge = ["merge", "-q", "-X", "ours", "--no-edit", "FETCH_HEAD"];
