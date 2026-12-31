@@ -502,7 +502,7 @@ async fn begin(
         git: git.clone(),
         ledger: home.ledger.clone(),
         instance: instance.clone(),
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         room: Room::default(),
     }));
     let setups = Setups::new(setups::Parts {
@@ -520,13 +520,13 @@ async fn begin(
         git: git.clone(),
         ledger: home.ledger.clone(),
         instance: instance.clone(),
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         room: Room::default(),
         folders,
         setups,
     });
     let config = Config {
-        worktree_root: home.root().join("trees"),
+        worktree_root: home.root().join("trees").into(),
         artifacts: Artifacts::new(home.root().join("artifacts")),
         app_version: String::new(),
         machine: Size::here(),

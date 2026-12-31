@@ -2,16 +2,19 @@
 //! its end (apps/desktop/src/runtime/runtime.ts): each message with the shape the TypeScript gives it, so the app can't
 //! tell which of the two it started.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_kit::background::{AfterOpen, Background, Opener, Scope};
+use althar_kit::files::TaskRoot;
 use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::projects::grants::GrantKind;
 use althar_rt_store::failures::Failure;
+use althar_web::Proxies;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -45,6 +48,8 @@ struct Told {
     locale: Option<String>,
     /// Whether the load meter is on (`load`): only then is the computer read on its own.
     load: bool,
+    /// The proxies its own requests go by (`proxy`), once the app has said others than it started with.
+    proxies: Option<Proxies>,
 }
 
 /// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
@@ -85,6 +90,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         screenshots,
         told: Told::default(),
         accounts: ground.accounts.clone(),
+        worktrees: environment.worktrees.clone(),
         connectivity: ground.connectivity.clone(),
         runtime: None,
         chosen: Vec::new(),
@@ -190,6 +196,8 @@ struct Host {
     told: Told,
     /// Whether the person's Althar account is on, as the app says (`accounts`).
     accounts: Accounts,
+    /// Where new tasks' folders go, as the app says the person chose another place, or the default again (`task-root`).
+    worktrees: TaskRoot,
     /// Whether the computer is online, as the app says (`online`, ADR-060).
     connectivity: Connectivity,
     runtime: Option<Arc<Runtime>>,
@@ -218,6 +226,9 @@ impl Host {
         self.runtime = Some(runtime.clone());
         // As the app said while it started.
         runtime.load().meter(self.told.load);
+        if let Some(proxies) = &self.told.proxies {
+            runtime.follow(proxies.clone());
+        }
         self.control.post(&json!({ "type": "runtime-ready" }));
         self.control
             .post(&json!({ "type": "listening", "ports": runtime.ports() }));
@@ -313,6 +324,22 @@ impl Host {
                     self.accounts.turn(on);
                 }
             }
+            // The computer's settings changed, as a laptop's do between the office and home.
+            Some("proxy") => {
+                let proxies = said_proxies(message);
+                if let Some(runtime) = &self.runtime {
+                    runtime.follow(proxies.clone());
+                }
+                self.told.proxies = Some(proxies);
+            }
+            // Only an absolute path, as the app checked it.
+            Some("task-root") => match &message["chosen"] {
+                Value::Null => self.worktrees.choose(None),
+                Value::String(path) if Path::new(path).is_absolute() => {
+                    self.worktrees.choose(Some(path.into()));
+                }
+                _ => {}
+            },
             Some("sealed") => self.sealing.answer(message),
             Some("screenshot-taken") => self.screenshots.answer(message),
             Some("allow-folder") => {
@@ -376,6 +403,20 @@ impl Host {
                 told(answered.map_err(|error| error.to_string()));
             });
     }
+}
+
+/// The proxies the app found in the computer's settings, each an address or none, and the hosts that go direct (`saidIn`,
+/// apps/desktop/src/runtime/parent/followProxy.ts).
+fn said_proxies(message: &Value) -> Proxies {
+    Proxies::of(|name| {
+        let said = match name {
+            "http_proxy" => "http",
+            "https_proxy" => "https",
+            "no_proxy" => "bypass",
+            _ => return None,
+        };
+        message[said].as_str().map(str::to_owned)
+    })
 }
 
 /// What Althar didn't expect, for the app's crash report (`handledOf`, apps/desktop/src/runtime/crashes.ts).
@@ -457,6 +498,7 @@ mod tests {
             language: None,
             agents: Default::default(),
             connections: Default::default(),
+            proxies: Default::default(),
             phones: Default::default(),
             accounts: Default::default(),
             development: Default::default(),
@@ -521,6 +563,20 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn reads_the_proxy_said_and_that_there_is_none() {
+        let office = "http://office.test:3128";
+        let said = json!({ "type": "proxy", "http": null, "https": office, "bypass": "localhost" });
+        let by = |name: &str| match name {
+            "https_proxy" => Some(office.to_owned()),
+            "no_proxy" => Some("localhost".to_owned()),
+            _ => None,
+        };
+        assert_eq!(said_proxies(&said), Proxies::of(by));
+        let none = json!({ "type": "proxy", "http": null, "https": null, "bypass": "" });
+        assert_eq!(said_proxies(&none), Proxies::none());
     }
 
     /// What seals a secret as the scope closes, what it said once it had its answer, and the app's ear.

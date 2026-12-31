@@ -1,11 +1,12 @@
 //! Files as the workspace reads them (packages/runtime/src/kit/files, and what `store/artifacts/handed.ts` asks of a
-//! path): where a path really is, whether anything is there, a file opened beneath a folder that others change, and the disk a folder is on. Each
+//! path): where a path really is, whether anything is there, a file opened beneath a folder that others change, the disk a folder is on, and where new tasks' folders go. Each
 //! waits on the disk: never on a thread that answers.
 
 mod beneath;
 mod disk;
 mod owned;
 mod private;
+mod task_root;
 mod usage;
 
 use std::ffi::OsStr;
@@ -16,6 +17,7 @@ pub use beneath::{Anchor, FolderMark, file_id, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
 pub use owned::owned_bytes;
 pub use private::{PrivateFileError, read_private, write_private};
+pub use task_root::{TASK_FOLDERS_MARK, TaskRoot, usable_root};
 pub use usage::{Measured, Size, is_beneath, measure};
 
 /// Where a path really is, its links followed (`realpath`), as this system writes it: without the mark Windows puts

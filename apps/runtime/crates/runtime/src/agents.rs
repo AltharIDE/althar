@@ -157,7 +157,7 @@ pub async fn begin(
     let within = |name: &str| (environment.profile.join(name).to_string_lossy()).into_owned();
     let computer = Arc::new(Computer::here());
     let spawner: Arc<dyn Spawner> = Arc::new(Lanes::new());
-    let web = Web::new(computer.env.proxies());
+    let web = Web::new(environment.proxies.clone());
     let processes = Processes::new(background, computer.env.clone());
     let adapters = Adapters::new(given.node.as_str(), given.packages.clone());
     let registry = Registry::new((*computer).clone(), adapters);

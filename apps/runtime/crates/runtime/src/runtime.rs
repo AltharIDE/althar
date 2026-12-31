@@ -88,6 +88,7 @@ use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::tools::RunTools;
 use althar_rt_workflow::runs::{self, Runs, TurnsBegin, mend_stranded_ships};
 use althar_rules::system::Machine;
+use althar_web::{Proxies, Web};
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
 use tokio::sync::watch;
@@ -152,6 +153,8 @@ pub struct Runtime {
     follow_ups: FollowUps,
     sessions: Sessions,
     failures: Failures,
+    /// The network its own requests go over.
+    web: Web,
     /// The port its agents' tools are served on.
     tools_port: u16,
     /// Woken as the store grows, for what tells the app of itself (`host_answers.rs`): the tasks that are over, and usage data.
@@ -937,6 +940,7 @@ impl Runtime {
             follow_ups,
             sessions,
             failures,
+            web,
             tools_port,
             settles,
             used,
@@ -986,6 +990,11 @@ impl Runtime {
     #[cfg(feature = "testing")]
     pub(crate) fn projects(&self) -> &Projects {
         &self.serving.api.0.projects
+    }
+
+    /// Has its own requests go by these proxies from here on.
+    pub fn follow(&self, proxies: Proxies) {
+        self.web.follow(proxies);
     }
 
     /// How hard the computer works, read on its own while the app says the meter is on.

@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use althar_agents::processes::{Processes, clean_up};
 use althar_git::Git;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
+use althar_kit::files::TaskRoot;
 use althar_record::{Cause, Ledger, WriteError};
 use althar_rt_store::{ActError, Instance, Reads};
 
@@ -61,7 +62,7 @@ pub struct Parts {
     pub launch: Arc<str>,
     pub git: Git,
     /// Where Althar's worktrees are.
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     pub processes: Processes,
     pub copies: Arc<Copies>,
     pub folders: Arc<Folders>,
@@ -159,7 +160,7 @@ impl Launches {
     /// removed once the first screen is shown.
     async fn clear_copies(&self) {
         let parts = &self.0.parts;
-        let (root, launch) = (parts.worktree_root.clone(), parts.launch.clone());
+        let (root, launch) = (parts.worktree_root.now(), parts.launch.clone());
         let aside = on_disk(move || {
             let moved = |copies: PathBuf| {
                 if !copies.ends_with(BRANCH_COPIES) {
