@@ -3,6 +3,7 @@ import { accounts } from './accounts'
 import { answers } from './answers'
 import { drafts } from './drafts'
 import { ends } from './ends'
+import { errands } from './errands'
 import { finishing } from './finishing'
 import { handing } from './handing'
 import { holds } from './holds'
@@ -76,6 +77,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...attaching,
   ...shipping,
   ...drafts,
+  ...errands,
   ...stacks,
   ...mergeLine,
   ...marks,

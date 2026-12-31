@@ -1,6 +1,5 @@
 //! Open tasks looked at now for what already conflicts (`lookHere`, `resolveNow`, `sweep`, packages/runtime/src/workflow/
-//! changes/changes.ts): as the person asks, and every few turns. The errands reminded of in the same round of the TypeScript's
-//! come with them.
+//! changes/changes.ts): as the person asks, and every few turns, when the errands that wait are reminded of too.
 
 use std::time::Duration;
 
@@ -17,6 +16,7 @@ use super::local_merge::conflicts_of;
 use super::merging_here::{Repository, repositories_here};
 use super::records::{Link, links_of};
 use super::turns::Listening;
+use crate::errands::reminding::remind;
 use crate::failed::Failed;
 
 /// The open tasks of a project, or of every one not archived: those without a folder here too, whose pull requests are looked
@@ -253,10 +253,31 @@ impl Listening {
 }
 
 impl Inner {
+    /// What the person's errands still wait for, reminded of in the same round.
+    async fn remind_errands(&self) {
+        let listening = &self.listening;
+        let projects = listening.read(|connection| {
+            let projects = "SELECT id FROM projects WHERE archived_at IS NULL";
+            rows(connection, projects, [], |row| row.get::<_, String>(0))
+        });
+        let warn = |error: &dyn std::fmt::Display| {
+            tracing::warn!(%error, "Could not remind of the errands that wait");
+        };
+        let projects = projects.await.inspect_err(|error| warn(error));
+        for project in projects.unwrap_or_default() {
+            let system = &listening.instance.system_id;
+            let reminding = remind(&listening.ledger, system, &project);
+            if let Some(Err(error)) = contained(reminding).await {
+                warn(&error);
+            }
+        }
+    }
+
     /// Every open task looked at for a conflict with its default branch: a listened pull request with what it goes into, a
     /// branch with none with its default branch here.
     pub(super) async fn sweep_conflicts(&self) {
         let listening = &self.listening;
+        self.remind_errands().await;
         let warn = |error: &dyn std::fmt::Display| tracing::warn!(%error, "Could not look for a conflict to resolve");
         let how = How {
             sweep: true,

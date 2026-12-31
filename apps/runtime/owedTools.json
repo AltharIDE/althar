@@ -2,17 +2,6 @@
   "about": "The tools agents are listed that the Rust runtime doesn't do yet, by area, each area with what it waits for. A call to one is told so (crates/tools/src/server/calls.rs). It only shrinks: crates/read/tests/owed_tools.rs holds it to the handlers there are.",
   "owed": [
     {
-      "area": "Errands",
-      "needs": "The errands’ store and their steps (connections/errands/errands.ts), and Errands.execute, which every tool the person asks for goes through.",
-      "tools": [
-        "keep_errand",
-        "read_errands",
-        "pause_errand",
-        "resume_errand",
-        "cancel_errand"
-      ]
-    },
-    {
       "area": "Pushes, releases and the merge queue",
       "needs": "The connectors, git’s pushes under the rules, and the merge line’s store. A lead’s push asks the person while its run has yet to publish (`step_owes`, changes/plan_ending.rs), as changeLeadTools.ts does.",
       "tools": [
@@ -100,11 +89,7 @@
     {
       "area": "Helpers",
       "needs": "The agents a lead starts beside it, and their threads.",
-      "tools": [
-        "ask_helper",
-        "start_helper",
-        "stop_helper"
-      ]
+      "tools": ["ask_helper", "start_helper", "stop_helper"]
     },
     {
       "area": "Plans, tasks and what they do next",
@@ -127,14 +112,7 @@
     {
       "area": "Canvases",
       "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
-      "tools": [
-        "canvas_get",
-        "canvas_publish",
-        "canvas_look",
-        "canvas_open",
-        "canvas_resolve",
-        "canvas_archive"
-      ]
+      "tools": ["canvas_get", "canvas_publish", "canvas_look", "canvas_open", "canvas_resolve", "canvas_archive"]
     },
     {
       "area": "The page beside a conversation",
@@ -161,9 +139,7 @@
     {
       "area": "This computer’s apps",
       "needs": "The host’s program that drives them, and who holds an app. A call is read here already.",
-      "tools": [
-        "computer"
-      ]
+      "tools": ["computer"]
     }
   ]
 }

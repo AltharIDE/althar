@@ -2,7 +2,6 @@
 //! errands/errands.ts): what is read here is served, and each other is refused by its name, as not here yet
 //! (apps/runtime/owedTools.json).
 
-use std::convert::Infallible;
 use std::sync::Arc;
 
 use althar_kit::background::{Background, Scope};
@@ -17,6 +16,8 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{AltharCall, keep_althar_call};
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::errands::taking::ToDo;
+use althar_rt_workflow::errands::tools::{self as keeping, ErrandTools};
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::pull_requests::tools::{self as pulling, PullRequestTools};
 use althar_rt_workflow::runs::tools::{self as running, RunTools};
@@ -34,6 +35,7 @@ use futures_util::future::BoxFuture;
 struct Served {
     queries: Queries,
     ledger: Ledger,
+    errands: ErrandTools,
 }
 
 impl Served {
@@ -55,8 +57,8 @@ impl Served {
 }
 
 impl Host for Served {
-    /// No tool that does what the person asks for is here yet.
-    type Action = Infallible;
+    /// What an asked-for tool would do, on a read of its own, once the person's word for it stands.
+    type Action = ToDo;
 
     fn turn<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>> {
         Box::pin(self.read(access, |connection, _, access| {
@@ -71,10 +73,10 @@ impl Host for Served {
     fn execute<'a>(
         &'a self,
         _: &'a str,
-        _: &'a Access,
-        action: Infallible,
+        access: &'a Access,
+        action: ToDo,
     ) -> BoxFuture<'a, Result<String, Failure>> {
-        match action {}
+        Box::pin(self.errands.execute(access, action))
     }
 
     fn called<'a>(&'a self, called: &'a Called) -> BoxFuture<'a, ()> {
@@ -157,7 +159,13 @@ pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 /// `pulls` has what they stand on, on a port of their own, until `scope` closes.
 pub async fn serve(
     queries: &Queries,
-    (parts, planning, run, pulls): (&doing::Parts, &Planning, &RunTools, &PullRequestTools),
+    (parts, planning, run, pulls, errands): (
+        &doing::Parts,
+        &Planning,
+        &RunTools,
+        &PullRequestTools,
+        &ErrandTools,
+    ),
     agents: &AgentServices,
     background: &Background,
     scope: &Scope,
@@ -166,13 +174,15 @@ pub async fn serve(
     let done = handlers(queries, parts.says, &named)
         .and(doing::handlers(parts, planning))
         .and(running::handlers(run))
-        .and(pulling::handlers(pulls));
+        .and(pulling::handlers(pulls))
+        .and(keeping::handlers(errands));
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;
     let host = Served {
         queries: queries.clone(),
         ledger: parts.ledger.clone(),
+        errands: errands.clone(),
     };
     Ok(ToolServer::start(background, scope, tools, host).await?)
 }
