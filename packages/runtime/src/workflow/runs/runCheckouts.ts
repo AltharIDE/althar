@@ -77,7 +77,7 @@ interface RunCheckoutsDependencies {
     SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly waitForPlace: (
-    run: Pick<RunRow, 'projectId'>,
+    run: Pick<RunRow, 'projectId' | 'generation'>,
     attemptId: string,
     place: Place,
     since?: string,
@@ -115,6 +115,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
           to: 'held',
           set: { holdReason: 'checkout', output: JSON.stringify(hold) },
           by: 'runCheckouts.holdForCheckout',
+          under: run.generation,
         })
         yield* fact({
           projectId: run.projectId,

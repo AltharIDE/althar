@@ -65,6 +65,7 @@ import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { answerQueued, Questions } from '../policy/permissions/questions'
 import { outputText } from './reading'
+import { nextSessionGeneration } from '../store/records/generations'
 import { retriesNothingOfTheirs, retryOf } from './retries'
 import { makeNeverStarted, type Unstarted } from './neverStarted'
 import { Reserve } from '../store/instance/reserve'
@@ -1143,7 +1144,8 @@ export class Sessions extends Context.Service<
                 threadId: thread.threadId,
                 agentId,
                 accountId: account.id,
-                controllerGeneration: 1,
+                // The thread's first session, or one that takes it over from those before it, a generation up.
+                controllerGeneration: yield* nextSessionGeneration(thread.threadId),
                 state: 'starting',
                 ...(model === undefined ? {} : { model }),
                 startedAt: yield* timestamp,

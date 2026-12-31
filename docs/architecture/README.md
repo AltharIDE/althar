@@ -230,8 +230,9 @@ These rules matter more than the eventual class or folder names:
 4. A project may bind zero, one, or many repositories and survives changes to
    that set.
 5. Shared repository identity never implies a shared path or credential.
-6. One run attempt has one controller generation: an incrementing ownership
-   token that prevents an older worker from writing after replacement.
+6. One run attempt has one controller generation at a time: an incrementing
+   ownership token, raised at each take-over, that prevents an older worker
+   from writing after replacement.
 7. Completed or running workflow nodes cannot be retroactively rewritten.
 8. A graph change cannot broaden repositories, tools, credentials, external
    mutation rights, visibility, or budget without policy evaluation.

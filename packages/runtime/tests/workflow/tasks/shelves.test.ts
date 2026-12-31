@@ -253,7 +253,7 @@ describe('an aside made a task while its lead waits for that', () => {
           }
           if (stopped === 'with its step going on, before it was told') {
             const [step] = yield* sql<{ id: string }>`SELECT node_attempt_id AS id FROM attention_requests WHERE task_id = ${made.taskId}`
-            yield* moveAttempt(step?.id ?? '', { to: 'running', by: 'shelves.test' })
+            yield* moveAttempt(step?.id ?? '', { to: 'running', by: 'shelves.test', under: 'workspace' })
           }
           return made
         }).pipe(Effect.provide(runtime(file)))

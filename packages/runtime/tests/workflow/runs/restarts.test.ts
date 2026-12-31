@@ -262,6 +262,19 @@ describe('A step a restart stopped', () => {
         const said = (yield* notices(task.threadId)).filter((notice) => notice.title === CARRIED)
         assert.strictEqual(said.length, 1)
         assert.strictEqual(said[0]?.severity, 'info')
+        // This launch took the run's attempt over as it reconciled, a controller generation up, and carries the step on under
+        // it, on a session that took the thread over: what the launch before left going is refused (store/records/generations.ts).
+        const sql = yield* SqlClient.SqlClient
+        const generations = (table: string) =>
+          Effect.map(sql.unsafe<{ n: number }>(`SELECT controller_generation AS n FROM ${table} ORDER BY rowid`), (rows) =>
+            rows.map((row) => row.n),
+          )
+        assert.deepStrictEqual(yield* generations('run_attempts'), [2])
+        assert.deepStrictEqual(yield* generations('node_attempts'), [2])
+        assert.deepStrictEqual(yield* generations('provider_sessions'), [1, 2])
+        assert.deepStrictEqual(yield* sql<{ type: string }>`SELECT type FROM record_events WHERE aggregate_type = 'run_attempt'`, [
+          { type: 'run_attempt.taken_over' },
+        ])
       }).pipe(Effect.provide(runtime(file)))
     }),
   )

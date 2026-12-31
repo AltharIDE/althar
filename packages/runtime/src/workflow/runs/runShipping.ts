@@ -21,6 +21,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { quickIn } from '../../workspace/tasks/kinds'
 import type { LeftBehind } from '../tasks/leftBehind'
 import type { MergeReviews } from '../reviews/mergeReviews'
+import { FIRST_GENERATION, runRefuses } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { roundsNow } from '../../policy/plansAndReviews'
 import { reviewedCommit } from '../changes/pullRequestReview'
@@ -93,7 +94,7 @@ interface RunShippingDependencies {
     state: 'succeeded' | 'failed' | 'cancelled',
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly externalEvery: number
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly instance: InstanceInfo
   readonly keeps: (
     run: RunRow,
@@ -432,7 +433,13 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (ships === undefined) return
       const heads = yield* shipHeads(run.taskId, ships.heads === undefined ? ships.only : Object.keys(ships.heads))
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, '$.ships.heads', json(${JSON.stringify(heads)})), '$.ships.snapshots'), revision = revision + 1 WHERE id = ${run.runId}`
+      // Git was read meanwhile: a run stopped and resumed since is another controller's, whose boundary these heads aren't.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (yield* runRefuses(run, { by: 'RunShipping.acceptShipWork', heads })) return
+          yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, '$.ships.heads', json(${JSON.stringify(heads)})), '$.ships.snapshots'), revision = revision + 1 WHERE id = ${run.runId}`
+        }),
+      )
     })
 
   /** Resolve exactly what the last review read, then persist that committed boundary once. Never widen a retry to HEAD. */
@@ -466,8 +473,20 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           })
         heads[folder.id] = head
       }
-      if (snapshots !== undefined)
-        yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, '$.ships.heads', json(${JSON.stringify(heads)})), '$.ships.snapshots'), revision = revision + 1 WHERE id = ${run.runId}`
+      // Git was read meanwhile: a run stopped and resumed since is another controller's, and this Ship goes no further with
+      // a boundary of its own, whether or not it had one to write.
+      const stale = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (yield* runRefuses(run, { by: 'RunShipping.acceptedShip', heads })) return true
+          if (snapshots !== undefined)
+            yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, '$.ships.heads', json(${JSON.stringify(heads)})), '$.ships.snapshots'), revision = revision + 1 WHERE id = ${run.runId}`
+          return false
+        }),
+      )
+      if (stale)
+        return yield* new ToolRefused({
+          message: 'This Ship was stopped and started again, so it goes no further on its earlier boundary.',
+        })
       return { ...ships, heads, snapshots: undefined }
     })
 
@@ -680,7 +699,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               runId,
               attemptNumber: 1,
               deviceId: instance.deviceId,
-              controllerGeneration: 1,
+              controllerGeneration: FIRST_GENERATION,
               controllerInstanceId: instance.id,
               state: 'active',
               startedAt: at,
@@ -924,7 +943,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               runId,
               attemptNumber: 1,
               deviceId: instance.deviceId,
-              controllerGeneration: 1,
+              controllerGeneration: FIRST_GENERATION,
               controllerInstanceId: instance.id,
               state: 'active',
               startedAt: at,
@@ -1026,6 +1045,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               to: 'running',
               set: { startedAt: yield* timestamp },
               by: 'runShipping.shipEnding',
+              under: run.generation,
             })
             yield* fact({
               projectId: run.projectId,

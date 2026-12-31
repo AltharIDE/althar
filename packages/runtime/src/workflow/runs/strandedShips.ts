@@ -4,6 +4,7 @@ import { SqlClient } from 'effect/sql'
 
 import type { InstanceInfo } from '../../store/instance/instance'
 import { moveAttention } from '../../store/records/attentionRequests'
+import { WORKSPACE } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { change, fact, timestamp } from '../../store/records/records'
 import { moveRun } from '../../store/records/runStates'
@@ -65,6 +66,8 @@ export const retireRun = (
           endedAt: at,
         },
         by,
+        // A new Ship's word, or the launch's, on what it read in this transaction: no controller's, so none to be older than.
+        under: WORKSPACE,
       })
       yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
       yield* fact({

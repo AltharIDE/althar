@@ -28,7 +28,7 @@ policy.
 | `WorkflowExecution` | One run's materialized workflow version and current graph revision |
 | `ExecutionGraphRevision` | Immutable snapshot of nodes, edges, resolved parameters, and bounds |
 | `Node` | Durable unit of orchestration with typed input/output contract |
-| `NodeAttempt` | One scheduled try of one node under one controller generation |
+| `NodeAttempt` | One scheduled try of one node, moved only under its run's current controller generation |
 | `GraphPatchProposal` | Typed proposed change against an expected graph revision |
 | `CompensationPlan` | Explicit action for reducing or reversing a confirmed external effect |
 
@@ -110,7 +110,9 @@ At run admission:
 5. materialize `ExecutionGraphRevision 1`;
 6. persist it before scheduling;
 7. enqueue ready nodes transactionally;
-8. assign one controller generation to the run attempt.
+8. assign one controller generation to the run attempt: 1 for a run's first
+   attempt, raised when a launch takes the attempt over or a resume makes the
+   next ([02](02-desktop-runtime.md#controller-generation-and-fencing)).
 
 A node is ready only when:
 
@@ -331,7 +333,8 @@ stateDiagram-v2
   went. Nothing new is admitted on a suspended run, an agent a step was
   starting as it stopped is stopped once it is up, a step's report that
   arrives from before the stop (and a resume) is dropped and said in the
-  record, since what may write to a run is fenced by its run attempt, and
+  record, since what may write to a run is fenced by its run attempt and that
+  attempt's controller generation, and
   publishing Althar had
   begun on the host says what it did there when it ends, without ending the
   run or asking the person anything. Nothing runs, and nothing waits on the

@@ -288,6 +288,8 @@ export const findingsText = (findings: ReadonlyArray<Finding & { readonly id: st
 export interface RunRow {
   readonly runId: string
   readonly runAttemptId: string
+  /** The controller generation its run attempt was read at: what its writes are made under (store/records/generations.ts). */
+  readonly generation: number
   readonly executionId: string
   readonly projectId: ProjectId
   readonly taskId: string

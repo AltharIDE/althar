@@ -13,6 +13,7 @@ import { envelope } from '../../store/records/envelope'
 import { type GitFailed, NotFound, ShipRefused, TaskRefused } from '../../kit/errors/errors'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
+import { WORKSPACE } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { PlanParameters, type PlanStep, reviewOffTakesWord, type TaskEnd, endingOf } from '../../store/plans/parameters'
 import { roundsNow } from '../../policy/plansAndReviews'
@@ -50,7 +51,7 @@ interface RunPlanChangesDependencies {
     SqlError.SqlError,
     SqlClient.SqlClient
   >
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly instance: InstanceInfo
   readonly mergeReviews: MergeReviews['Service']
   readonly mergeWakes: Map<string, Queue.Queue<void, never>>
@@ -627,6 +628,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
               to: 'cancelled',
               set: { holdReason: null, output: JSON.stringify({ skipped: true }), endedAt: at },
               by: 'runPlanChanges.skipReview',
+              under: WORKSPACE,
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({

@@ -392,7 +392,8 @@ describe('a settling that needs the person', () => {
       const sql = yield* SqlClient.SqlClient
       const { task, call } = yield* settledQuietly
       const [finding] = yield* sql<{ id: string }>`SELECT id FROM findings`
-      const [lead] = yield* sessionsOn(task.threadId)
+      // The session that holds the thread now: one it took the thread over from reports as an older controller, and is refused.
+      const lead = (yield* sessionsOn(task.threadId)).at(-1)
       const access: ToolAccess = {
         role: 'lead',
         projectId: task.projectId,

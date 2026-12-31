@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql'
 
 import { moveAttention } from '../records/attentionRequests'
 import { currentBranch, git } from '../../kit/git/git'
+import { takeOverRuns } from '../records/generations'
 import { change, fact, timestamp } from '../records/records'
 
 /*
@@ -12,6 +13,9 @@ import { change, fact, timestamp } from '../records/records'
  * anything new starts (docs/architecture/02, Runtime crash). Nothing is
  * resumed or repeated: a session is marked lost, a turn whose end was never
  * seen is marked uncertain, and a request no one answered is cancelled.
+ * A run attempt still active becomes this launch's, a controller generation
+ * up, so nothing the earlier launch left going can write to it any more
+ * (store/records/generations.ts); carrying its steps on is the runs' own.
  *
  * A process is stopped only when it is provably the one that was started: its
  * pid is alive and the OS gives the start time recorded when it was launched.
@@ -40,6 +44,7 @@ export interface Reconciled {
   readonly turnsUncertain: number
   readonly turnsFailed: number
   readonly requestsCancelled: number
+  readonly runsTakenOver: number
 }
 
 export const reconcile = Effect.fn('reconcile')(function* (instance: {
@@ -176,6 +181,19 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
     })
   }
 
+  // Taken over before anything of this launch reads a run: what it reads then is the generation it writes under.
+  const taken = yield* takeOverRuns(instance.id)
+  for (const attempt of taken)
+    yield* fact({
+      projectId: attempt.projectId,
+      aggregateType: 'run_attempt',
+      aggregateId: attempt.id,
+      revision: attempt.revision,
+      type: 'run_attempt.taken_over',
+      payload: { reason: 'runtime_restarted', controllerGeneration: attempt.controllerGeneration },
+      actorId,
+    })
+
   yield* sql`UPDATE runtime_instances SET ended_at = ${yield* timestamp} WHERE ended_at IS NULL AND id <> ${instance.id}`
   return {
     processesStopped,
@@ -184,5 +202,6 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
     turnsUncertain: turns.filter((turn) => turn.state === 'delivered').length,
     turnsFailed: turns.filter((turn) => turn.state === 'pending').length,
     requestsCancelled: requests.length,
+    runsTakenOver: taken.length,
   } satisfies Reconciled
 })
