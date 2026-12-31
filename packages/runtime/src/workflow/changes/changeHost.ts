@@ -205,7 +205,7 @@ export interface ChangeHostDependencies {
     depth?: number,
   ) => Effect.Effect<string | null, unknown, Store>
   readonly bases: Bases
-  readonly fetchFirst: (link: LinkRow, how: HowLooked) => Effect.Effect<void, never, Store>
+  readonly listen: (asked: LinkRow, how: HowLooked) => Effect.Effect<boolean, unknown, Store>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly releaseHolds: (taskId: string, why: 'left', only: ReadonlyArray<string>) => Effect.Effect<void, unknown, Store>
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
@@ -1093,11 +1093,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         yield* Effect.sleep(LANDING_EVERY)
         const [now] = (yield* linksOf(taskId)).filter((candidate) => candidate.id === linkId)
         if (now === undefined || (yield* decodeSnapshot(now.snapshot)).state !== 'open') return
-        const how = { force: false, fresh: false, began }
-        yield* dependencies.fetchFirst(now, how)
-        yield* locked(taskId)(dependencies.poll(now, how)).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)),
-        )
+        yield* dependencies
+          .listen(now, { force: false, fresh: false, began })
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)))
       }
     }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear whether a merge landed', cause)))
 

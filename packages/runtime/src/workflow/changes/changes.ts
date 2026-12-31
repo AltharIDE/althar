@@ -1090,8 +1090,8 @@ export class Changes extends Context.Service<
           return holdBeforePush
         },
         bases,
-        get fetchFirst(): ChangeHostDependencies['fetchFirst'] {
-          return fetchFirst
+        get listen(): ChangeHostDependencies['listen'] {
+          return listen
         },
         hostOfRemotes,
         instance,
@@ -1139,6 +1139,7 @@ export class Changes extends Context.Service<
         handsOf,
         heard,
         leadRanAgain,
+        listen,
         othersFirst,
         poll,
         publishing,
@@ -1188,6 +1189,10 @@ export class Changes extends Context.Service<
         get taken(): ChangeListeningDependencies['taken'] {
           return taken
         },
+        get fetchDue(): ChangeListeningDependencies['fetchDue'] {
+          return fetchDue
+        },
+        locked,
         get tellUntold(): ChangeListeningDependencies['tellUntold'] {
           return tellUntold
         },
@@ -1273,6 +1278,7 @@ export class Changes extends Context.Service<
         busyUpTo,
         checked,
         failedOn,
+        fetchDue,
         fetchFirst,
         forgetUnsent,
         look,
@@ -1397,6 +1403,8 @@ export class Changes extends Context.Service<
             const reran = yield* ranAgain(link, sum.sha)
             const folder = yield* worktreeOf(link.taskId, row.url).pipe(Effect.orElseSucceed(() => undefined))
             const branch = folder === undefined ? null : yield* commitOf(folder.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+            // Stopped by the person as its logs were read, they are theirs: neither told, nor handed over.
+            if ((yield* fixingOn(link))?.stopped === true) return true
             yield* heard(link, 'checks_told', `told:${sum.sha}${reran?.again ?? ''}`, { sha: sum.sha, branch })
             return yield* tellLead(
               link,
@@ -1681,14 +1689,7 @@ export class Changes extends Context.Service<
       const listenTo = (link: LinkRow, now: number, how: HowLooked) => {
         const waits = waitUntil.get(link.id)
         if (waits?.limited === true && waits.at > now) return Effect.succeed(false)
-        const looking = locked(link.taskId)(
-          Effect.gen(function* () {
-            // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
-            const current = (yield* linksOf(link.taskId)).find((one) => one.id === link.id)
-            return current?.listening === 1 ? yield* poll(current, how) : false
-          }),
-        )
-        return Effect.andThen(fetchFirst(link, how), looking).pipe(
+        return listen(link, how).pipe(
           Effect.flatMap((happened) => Effect.as(happened ? news(link.taskId) : Effect.void, true)),
           // Whether it was looked at.
           Effect.catchCause((cause) =>
