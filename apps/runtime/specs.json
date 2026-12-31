@@ -167,7 +167,8 @@
     "webReach",
     "welcome",
     "window",
-    "workspaceTools"
+    "workspaceTools",
+    "zoom"
   ],
   "left": [
     {
@@ -268,10 +269,6 @@
     {
       "specs": ["startNow", "switchOnWindows", "theSwitch", "updatesToNative"],
       "why": "Needs both apps packaged, or runs on Electron alone (apps/native/conformance/specs.test.ts)."
-    },
-    {
-      "specs": ["zoom"],
-      "why": "Not run whole on it yet: the first run was cut off before it ended."
     }
   ]
 }
