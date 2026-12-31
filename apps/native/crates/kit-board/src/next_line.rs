@@ -224,20 +224,34 @@ struct State {
     came: usize,
 }
 
-/// How many rows more each frame has, once those that show at first do.
+/// How a line's rows come in ([`coming`]).
+struct ComingIn {
+    /// How many are drawn.
+    came: usize,
+    /// All there were.
+    all: bool,
+    /// How large they were drawn.
+    large: (f32, Pixels),
+    /// More are due in the next frame.
+    more: bool,
+    /// They wait for what moves to be still.
+    waits: bool,
+}
+
+/// How many rows more each time has, once those that show at first do.
 const COME: usize = 10;
 /// How low a row is at the least, in px, for how many show at first; and how tall one not in yet is taken to be.
 const LOW: f32 = 60.;
 const TALL: f32 = 84.;
 
-/// How many of a line's `count` rows are drawn in this frame, `came` in the last: a lane come to shows its first rows at once
+/// How many of a line's `count` rows are drawn in this frame, `came` in the last, where `more` are due: a lane come to shows its first rows at once
 /// and has the rest over the frames after, so a long one doesn't hold back the page it is on. All of them where it is
 /// scrolled, or read whole.
-fn coming(count: usize, came: usize, whole: bool, view: f32) -> usize {
+fn coming(count: usize, came: usize, more: bool, whole: bool, view: f32) -> usize {
     let first = (view / LOW).ceil() as usize;
     match whole || count <= first + COME {
         true => count,
-        false => (came + COME).max(first).min(count),
+        false => (came + if more { COME } else { 0 }).max(first).min(count),
     }
 }
 
@@ -590,21 +604,12 @@ impl NextLine {
     }
 }
 
-/// What is never what it was.
-struct Anew;
-
-impl PartialEq for Anew {
-    fn eq(&self, _: &Anew) -> bool {
-        false
-    }
-}
-
 impl RenderOnce for NextLine {
     /// A part of its own, drawn anew with what it is in, and by itself as its own state moves: a row dragged draws the line,
     /// a frame at a time, and none of the board around it.
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let id = ElementId::from((self.id.clone(), "part"));
-        css::kept(id, Anew, move |window, cx| self.clone().drawn(window, cx))
+        css::kept(id, css::Anew, move |window, cx| self.clone().drawn(window, cx))
     }
 }
 
@@ -775,16 +780,33 @@ impl NextLine {
         // with the lane, so one come back to starts with its first again.
         // Drawn larger or smaller, it is all drawn anew, and has its first rows first too.
         let large = (window.scale_factor(), window.rem_size());
-        let coming_in = window.use_passing_state((id.clone(), "came"), cx, |_, _| (0usize, large));
-        let had = match *coming_in.read(cx) {
-            (came, was) if was == large => came,
-            _ => 0,
-        };
-        let came = coming(shown.len(), had, whole, view);
-        coming_in.update(cx, |kept, _| *kept = (came, large));
+        let coming_in = window.use_passing_state((id.clone(), "came"), cx, |_, _| ComingIn {
+            came: 0,
+            all: false,
+            large,
+            more: false,
+            waits: false,
+        });
+        let came = coming_in.update(cx, |kept, _| {
+            if kept.large != large {
+                (kept.came, kept.all, kept.large) = (0, false, large);
+            }
+            let more = std::mem::take(&mut kept.more);
+            // One that joins a line all there is in with it.
+            kept.came = coming(shown.len(), kept.came, more, whole || kept.all, view);
+            kept.all = kept.came == shown.len();
+            kept.came
+        });
         state.update(cx, |kept, _| kept.came = came);
-        if came < shown.len() {
-            window.on_next_frame(move |_, cx| coming_in.update(cx, |_, cx| cx.notify()));
+        if came < shown.len() && !coming_in.read(cx).waits {
+            coming_in.update(cx, |kept, _| kept.waits = true);
+            // Under what shows, so nothing misses them: the page they are on is still coming in, which they would hold up.
+            window.once_still(cx, move |_, cx| {
+                coming_in.update(cx, |kept, cx| {
+                    (kept.more, kept.waits) = (true, false);
+                    cx.notify();
+                })
+            });
         }
         let mut rows = Vec::new();
         for (index, row_id) in shown.iter().enumerate().take(came) {
@@ -1381,20 +1403,55 @@ mod tests {
     };
 
     #[test]
-    fn a_long_line_shows_its_first_rows_and_has_the_rest_over_the_frames_after() {
-        let mut came = 0;
-        let frames: Vec<usize> = std::iter::from_fn(|| {
+    fn a_long_line_shows_its_first_rows_and_has_the_rest_some_at_a_time() {
+        let first = coming(60, 0, false, false, 900.);
+        assert_eq!(first, 15);
+        assert_eq!(coming(60, first, false, false, 900.), 15, "none are due");
+        let mut came = first;
+        let times: Vec<usize> = std::iter::from_fn(|| {
             (came < 60).then(|| {
-                came = coming(60, came, false, 900.);
+                came = coming(60, came, true, false, 900.);
                 came
             })
         })
         .collect();
-        assert_eq!(frames, [15, 25, 35, 45, 55, 60]);
-        assert_eq!(coming(20, 0, false, 900.), 20);
-        assert_eq!(coming(60, 0, true, 900.), 60);
-        // One that joins a line that is all there is in with it.
-        assert_eq!(coming(61, 60, false, 900.), 61);
+        assert_eq!(times, [25, 35, 45, 55, 60]);
+        assert_eq!(coming(20, 0, false, false, 900.), 20);
+        assert_eq!(coming(60, 0, false, true, 900.), 60);
+    }
+
+    /// Its rows still to come wait for what moves, as the page the line is on: no frame of that has the time for them.
+    #[test]
+    fn the_rows_still_to_come_wait_for_nothing_to_move() {
+        let ids: Vec<String> = (0..60).map(|at| format!("t{at}")).collect();
+        let rig = Rig::new(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut app = app();
+        let line = rig.drawn();
+        let moves = Rc::new(Cell::new(true));
+        let moving = moves.clone();
+        let cx = open(&mut app, move |window, cx| {
+            if moving.get() {
+                window.request_animation_frame();
+            }
+            line(window, cx)
+        });
+        let rows = |cx: &mut gpui_kit::VisualTestContext| {
+            let nodes = cx.update(|window, _| althar_kit::observe::nodes(window));
+            (nodes.iter())
+                .filter(|one| one.node.label().is_some_and(|name| name.starts_with("Open t")))
+                .count()
+        };
+        let first = rows(cx);
+        assert!((10..60).contains(&first), "{first}");
+        for _ in 0..20 {
+            after(Duration::from_millis(16), cx);
+        }
+        assert_eq!(rows(cx), first, "it moves yet");
+        moves.set(false);
+        for _ in 0..20 {
+            after(Duration::from_millis(100), cx);
+        }
+        assert_eq!(rows(cx), 60);
     }
 
     #[test]

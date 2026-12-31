@@ -1101,6 +1101,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     part of one that a loop moves counts as over the others, so one that fades as it grows had what is under it kept and laid back,
     two passes of the graphics card each: a grid of 179 squares coming in, as a project's settings start with, was 358 passes a
     frame. One whose middle is less than 16 pixels by 16 is painted whole.
+255. **What waits for nothing to move waits for a view's motions too** (`gpui`). What patch 250 has wait saw only what the scene moves:
+    a view that moves something itself, asking for each next frame, had a board's rows all drawn ahead in one frame of a tab's
+    slide. It waits for those too, a second at the most, as some have no end. `Window::once_still` has an app's own work wait
+    the same way.
 
 ### What the patches don't do yet
 

@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bal=C3=A1zs?= <balazs@otakomaiya.com>
+Date: Thu, 31 Dec 2026 23:13:32 +0000
+Subject: [PATCH] What waits for nothing to move waits for a view's motions too
+
+What is drawn ahead in a box, and what was left out of sight, waited for what the scene moves once. A view that moves something
+itself, asking for each next frame, wasn't seen to: the board was drawn ahead, all its rows in one frame, in the midst of the
+slide of the tab pressed to come to it. Both wait for that now, a second at the most, as some moves have no end; and
+Window::once_still has an app's own work wait the same way.
+---
+ gpui/src/kept.rs   | 128 ++++++++++++++++++++++++++++++++++++++++-----
+ gpui/src/window.rs |   1 +
+ 2 files changed, 116 insertions(+), 13 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index ffc1723..e5e8ae0 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -144,6 +144,15 @@ const SLOW: f32 = 0.6 * FAST;
+ const AHEAD: Pixels = px(2000.);
+ /// How long after a box is first drawn what it holds is drawn so.
+ const READY: Duration = Duration::from_millis(250);
++/// How long a view moves something, asking for each frame of it, before that is taken to go on for ever.
++const FOR_EVER: Duration = Duration::from_secs(1);
++
++/// What a window's views had moved when it was last asked ([`Window::stirs`]).
++struct Stirred {
++    asked: usize,
++    /// How many times on end one had.
++    for_long: u32,
++}
+ /// For how long after something travelled a part drawn is taken to be about to, and is drawn past what shows of it.
+ const MOVING: Duration = Duration::from_millis(200);
+ /// How long what travelled has to rest to be drawn where it is.
+@@ -678,6 +687,8 @@ pub(crate) struct Keeping {
+     /// time once that rests.
+     behind: Vec<Weak<Facts>>,
+     hidden_at: Option<Instant>,
++    /// How many times a view asked for its next frame ([`Window::request_animation_frame`]), as it moves something.
++    pub(crate) asked: Cell<usize>,
+     /// When one of them was last laid out as large as it wasn't.
+     sized_at: Option<Instant>,
+     /// Whether all of them are being drawn as they are laid out, what is in them too.
+@@ -1771,23 +1782,42 @@ impl Window {
+     /// Has what a box holds drawn past what shows of it a moment after it was first drawn, for its first scroll to have it:
+     /// once nothing moves, as what it is in as it opens, a frame of which that would be too much for.
+     fn readies(&mut self, facts: &Rc<Facts>, cx: &mut App) {
+-        let (facts, window) = (Rc::downgrade(facts), self.handle);
++        let facts = Rc::downgrade(facts);
++        self.once_still_after(READY, cx, move |window, _| {
++            if let Some(facts) = facts.upgrade()
++                && !facts.travels.replace(true)
++            {
++                facts.spoil();
++                window.draw_what_changed();
++            }
++        });
++    }
++
++    /// Runs `then` a moment from now, once nothing moves: neither what the scene moves once, nor what a view moves, asking
++    /// for each next frame ([`Self::request_animation_frame`]). For work that no frame of a motion has the time for. What a view moves
++    /// for ever is waited for no longer than a second.
++    pub fn once_still(&self, cx: &App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
++        self.once_still_after(RESTS, cx, then);
++    }
++
++    fn once_still_after(
++        &self,
++        first: Duration,
++        cx: &App,
++        then: impl FnOnce(&mut Window, &mut App) + 'static,
++    ) {
++        let (window, mut stirred) = (self.handle, self.stirred());
+         cx.spawn(async move |cx| {
+-            let mut wait = READY;
++            let (mut wait, mut then) = (first, Some(then));
+             loop {
+                 cx.background_executor().timer(wait).await;
++                wait = RESTS;
+                 let done = window.update(cx, |_, window, cx| {
+-                    let now = cx.background_executor().clock_now();
+-                    let Some(facts) = facts.upgrade() else {
+-                        return true;
+-                    };
+-                    if window.rendered_frame.scene.moves_once(now) {
+-                        wait = RESTS;
++                    if window.stirs(&mut stirred, cx) {
+                         return false;
+                     }
+-                    if !facts.travels.replace(true) {
+-                        facts.spoil();
+-                        window.draw_what_changed();
++                    if let Some(then) = then.take() {
++                        then(window, cx);
+                     }
+                     true
+                 });
+@@ -1799,6 +1829,29 @@ impl Window {
+         .detach();
+     }
+ 
++    /// How often a view had asked for its next frame by now, for [`Self::stirs`] to tell whether one has since.
++    fn stirred(&self) -> Stirred {
++        Stirred {
++            asked: self.keeping.asked.get(),
++            for_long: 0,
++        }
++    }
++
++    /// Whether something moves: by the scene, or by a view that asked for its next frame since this was last asked, a rest ago.
++    fn stirs(&self, was: &mut Stirred, cx: &App) -> bool {
++        if (self.rendered_frame.scene).moves_once(cx.background_executor().clock_now()) {
++            was.asked = self.keeping.asked.get();
++            return true;
++        }
++        let asked = self.keeping.asked.get();
++        if mem::replace(&mut was.asked, asked) == asked {
++            was.for_long = 0;
++            return false;
++        }
++        was.for_long += 1;
++        RESTS * was.for_long < FOR_EVER
++    }
++
+     /// Prepaints what of a box that scrolled `record` of the last frame is.
+     fn prepaint_of_a_box(&mut self, part: &Rc<Facts>, cx: &mut App) {
+         let at = (self.keeping.alone.iter()).position(|alone| alone.part.record == part.record);
+@@ -2028,7 +2081,7 @@ impl Window {
+         if self.keeping.catching_up.is_some() {
+             return;
+         }
+-        let window = self.handle;
++        let (window, mut stirred) = (self.handle, self.stirred());
+         self.keeping.catching_up = Some(cx.spawn(async move |cx| {
+             let mut wait = RESTS;
+             loop {
+@@ -2041,7 +2094,7 @@ impl Window {
+                         wait = RESTS - since;
+                         return false;
+                     }
+-                    if window.rendered_frame.scene.moves_once(now) {
++                    if window.stirs(&mut stirred, cx) {
+                         wait = RESTS;
+                         return false;
+                     }
+@@ -4770,6 +4823,55 @@ mod tests {
+         assert_eq!(drawn.get(), 1, "it has opened");
+     }
+ 
++    /// Nor in the midst of what a view moves itself, asking for each next frame: but one that never ends isn't waited out.
++    #[gpui::test]
++    fn what_waits_for_nothing_to_move_waits_for_a_view_that_moves(cx: &mut TestAppContext) {
++        struct Moves(Duration, Rc<Cell<usize>>, Instant);
++        impl Render for Moves {
++            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++                let now = cx.background_executor().clock_now();
++                if now.saturating_duration_since(self.2) < self.0 {
++                    window.request_animation_frame();
++                }
++                let drawn = self.1.clone();
++                div().size_full().child(kept("list", (), move |_, _: &mut App| {
++                    drawn.set(drawn.get() + 1);
++                    let rows = (0..40).map(|_| div().flex_none().h(px(30.)).child("row"));
++                    let list = div().id("scrolls").size_full().overflow_y_scroll();
++                    list.slides().flex().flex_col().children(rows)
++                }))
++            }
++        }
++        for (moves, waits) in [
++            (READY * 2, READY * 2),
++            (Duration::from_secs(60), READY + FOR_EVER - RESTS * 2),
++        ] {
++            let drawn = Rc::<Cell<usize>>::default();
++            let (into, since) = (drawn.clone(), cx.executor().now());
++            let still = Rc::<Cell<bool>>::default();
++            let (_, cx) = cx.add_window_view(|_, _| Moves(moves, into, since));
++            cx.run_until_parked();
++            let told = still.clone();
++            cx.update(|window, cx| window.once_still(cx, move |_, _| told.set(true)));
++            drawn.set(0);
++            let frame = Duration::from_millis(16);
++            let on = |by: Duration, cx: &mut VisualTestContext| {
++                for _ in 0..by.as_millis() / frame.as_millis() {
++                    cx.executor().advance_clock(frame);
++                    cx.run_until_parked();
++                    cx.update(|window, cx| {
++                        window.simulate_next_frame(cx);
++                        window.draw(cx).clear(cx);
++                    });
++                }
++            };
++            on(waits - RESTS, cx);
++            assert_eq!((drawn.get(), still.get()), (0, false), "it moves yet");
++            on(RESTS * 6, cx);
++            assert_eq!((drawn.get(), still.get()), (1, true), "it rests");
++        }
++    }
++
+     /// The round corners around a box that scrolls stay where they are as what it holds goes, and cut what comes to them.
+     #[gpui::test]
+     fn what_a_box_holds_goes_under_the_round_corners_around_it(cx: &mut TestAppContext) {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index c06c441..32b4ef0 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4318,6 +4318,7 @@ impl Window {
+     /// method directly for decorative motion, check [`App::reduce_motion`]
+     /// and skip the frame request when it is set.
+     pub fn request_animation_frame(&self) {
++        self.keeping.asked.set(self.keeping.asked.get() + 1);
+         let entity = self.current_view();
+         self.on_next_frame(move |_, cx| cx.notify(entity));
+     }

@@ -4318,6 +4318,7 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
+        self.keeping.asked.set(self.keeping.asked.get() + 1);
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
