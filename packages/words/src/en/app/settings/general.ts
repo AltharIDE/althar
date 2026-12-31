@@ -39,6 +39,7 @@ const setting = {
     logs: 'Logs',
     worktrees: 'Task folders',
     /** The button that opens a place, on a Mac, on Windows and on Linux. */
+    // oxlint-disable-next-line althar/mac-only -- chosen only on a Mac (features/settings/setting/text.ts)
     showFinder: 'Show in Finder',
     showExplorer: 'Show in Explorer',
     showFiles: 'Show in Files',
@@ -301,6 +302,7 @@ export const general = {
     /** As the system is, whichever language that is. */
     languageSystem: 'Match the system',
     theme: 'Theme',
+    // oxlint-disable-next-line althar/mac-only -- only a Mac offers the icons to choose from
     iconMore: 'How Althar shows in the Dock. Some are offered only for a season.',
   },
   /** The example the pictures of the edge of the screen show while nothing is under way. */

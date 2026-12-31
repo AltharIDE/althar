@@ -12,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
+import { computerDescription } from '../../../src/coordinator/tools/computerTools'
 import { thisDevice } from '../../../src/store/words/device'
 import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -38,7 +39,8 @@ interface Listed {
  * A description as a computer with Linux reads it: a few name the computer they run on (`thisDevice`), this Mac or this PC
  * elsewhere, and tools.md is the same on every computer that checks it.
  */
-const asOnLinux = (description: string) => description.replaceAll(thisDevice(), thisDevice('linux'))
+const asOnLinux = (description: string) =>
+  description.replaceAll(computerDescription(process.platform), computerDescription('linux')).replaceAll(thisDevice(), thisDevice('linux'))
 
 /** Each tool a session is offered, in the order it is offered them. */
 const offered = (access: ToolAccess) =>

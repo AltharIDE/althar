@@ -16,6 +16,7 @@ import { callTool, HOST, hosted, notices, repository, runtime, until } from '../
 
 import { ask, cards, connect, git, pushByHand, runtimeWith, tipOf } from '../support/changesSupport'
 import { identify } from '@althar/testing'
+import { thisDevice } from '../../src/store/words/device'
 
 /*
  * The buttons of a task's Change card and menu, as tools (ADR-097, "Matching the window"): the coordinator, or a lead,
@@ -281,7 +282,7 @@ describe('what an agent is told when a merge or push doesn’t go', () => {
 
     assert.match(
       pushRefused(new PushRefused({ taskId: 't', why: 'behind', remote: 'origin/main' })),
-      /^origin\/main has commits this Mac doesn’t/,
+      new RegExp(`^origin/main has commits ${thisDevice()} doesn’t`),
     )
     assert.strictEqual(
       pushRefused(new PushRefused({ taskId: 't', why: 'refused', remote: 'origin/main', said: 'hook said no' })),

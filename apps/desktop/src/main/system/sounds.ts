@@ -30,6 +30,6 @@ export const alertSounds = async (folder = SOUNDS, platform: NodeJS.Platform = p
 export const playSound = async (name: unknown, folder = SOUNDS, beep: () => void = () => undefined): Promise<void> => {
   if (name === 'default') return beep()
   const known = await alertSounds(folder)
-  if (typeof name !== 'string' || !known.includes(name)) throw new Error(`The Mac has no sound ${String(name)}.`)
+  if (typeof name !== 'string' || !known.includes(name)) throw new Error(`There is no sound ${String(name)} here.`)
   await new Promise<void>((resolve) => execFile('afplay', [join(folder, `${name}.aiff`)], () => resolve()))
 }

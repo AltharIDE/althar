@@ -148,7 +148,11 @@ export const nativeComputer = () => {
     const result = await driver.callTool('launch_app', JSON.stringify(launchArguments(app, process.platform)))
     if (result.isError)
       throw new ComputerProblem(
-        `${app.name} didn’t open${codeOf(result)}. Check its name against the apps that status lists, or open it from Spotlight: key ["cmd","space"] to "desktop", then type its name and key ["return"].`,
+        `${app.name} didn’t open${codeOf(result)}. Check its name against the apps that status lists${
+          process.platform === 'darwin'
+            ? ', or open it from Spotlight: key ["cmd","space"] to "desktop", then type its name and key ["return"]'
+            : ''
+        }.`,
       )
     const info = JSON.parse(result.structuredJson ?? '{}') as { readonly pid?: unknown; readonly bundle_id?: unknown }
     if (typeof info.pid !== 'number' || !Number.isSafeInteger(info.pid) || info.pid < 1) return { kind: 'launched', windows: [] }

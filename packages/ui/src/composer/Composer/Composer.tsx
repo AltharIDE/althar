@@ -125,7 +125,7 @@ export interface ComposerFile {
 
 export type ComposerText = ReturnType<Words['kit']['composer']['composer']>
 
-export const composerText: ComposerText = words.kit.composer.composer({ stop: modKey('.'), sendNow: modKey(keys.enter) })
+export const composerText: ComposerText = words.kit.composer.composer({ stop: modKey('.'), sendNow: modKey(keys.enter), send: keys.enter })
 
 export interface ComposerProps {
   value: string

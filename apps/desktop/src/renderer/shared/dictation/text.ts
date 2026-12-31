@@ -3,7 +3,7 @@ import { chord, keys } from '@althar/ui/foundations'
 import { type DictationSettingsText } from '@althar/ui/setup'
 import { words } from '@althar/words'
 
-import { device } from '../words/device'
+import { deviceWords } from '../words/device'
 
 /** The shortcut that starts and stops dictation anywhere in the window, as this system writes it. It clashes with no default of macOS, Windows or Linux, nor with any of Althar's own (⌘D is a task's diff, ⌘⇧C comments on a page). */
 export const SHORTCUT = chord(keys.mod, keys.shift, 'D')
@@ -28,7 +28,7 @@ export const trayText = (platform: string): Partial<DictationTrayText> => {
 
 /** The Settings section's words for each system: the same names the tray uses, and this computer by its own name. */
 export const settingsText = (platform: string): Partial<DictationSettingsText> => {
-  const here = platform === 'win32' ? said.thisPc : platform === 'darwin' ? said.thisMac : device.this
+  const here = deviceWords(platform).this
   const base: Partial<DictationSettingsText> = {
     absent: (name, size) => said.absent(name, here, size),
     partial: (name, onDisk, size) => said.partial(name, here, onDisk, size),

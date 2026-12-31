@@ -50,7 +50,8 @@ interface WhatAsksText {
   askMore: string
 }
 
-export const whatAsks: WhatAsksText = {
+/** `keychain` is what this computer keeps sign-ins in (the kit’s devices). */
+export const whatAsks = (keychain: string): WhatAsksText => ({
   title: 'What asks',
   lede: 'Agents go ahead with everything else, in every task.',
   kinds: {
@@ -66,7 +67,7 @@ export const whatAsks: WhatAsksText = {
     },
     publish: { name: 'Publishing and merging', catches: ['a merge', 'npm publish', 'a release or its tag', 'terraform destroy'] },
     speak: { name: 'Speaking for you', catches: ['a post on someone else’s pull request or issue', 'a message through an MCP server'] },
-    secrets: { name: 'Secrets', catches: ['~/.ssh', 'token files', 'the keychain'] },
+    secrets: { name: 'Secrets', catches: ['~/.ssh', 'token files', `the ${keychain}`] },
   },
   place: {
     asks: { title: 'Asks you', note: 'Every time' },
@@ -75,7 +76,7 @@ export const whatAsks: WhatAsksText = {
   secrets: 'Never',
   yours: 'Your own',
   askMore: 'Ask about more',
-}
+})
 
 /** ProjectRules and ProjectTaskRules: a project’s rules, read as sentences. `thisDevice` is what this computer is called. */
 interface ProjectRulesText {

@@ -4,6 +4,7 @@ import { Fragment, type ReactNode } from 'react'
 import { type Words, words } from '@althar/words'
 
 import type { Brand } from '../../foundations/brands/brands'
+import { device } from '../../foundations/device'
 import { BrandChip } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -58,9 +59,9 @@ export function AgentTabs({ value, onValueChange, children, className }: AgentTa
   )
 }
 
-export type AgentTabListText = Words['kit']['setup']['agentTabList']
+export type AgentTabListText = ReturnType<Words['kit']['setup']['agentTabList']>
 
-export const agentTabListText: AgentTabListText = words.kit.setup.agentTabList
+export const agentTabListText: AgentTabListText = words.kit.setup.agentTabList(device.this)
 
 export interface AgentTabListProps {
   /** What the tabs are, for a screen reader: Agents. */

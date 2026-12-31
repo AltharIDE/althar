@@ -67,11 +67,11 @@ interface ComposerText {
   commands: string
 }
 
-/** `keys` are the system's chords for stopping the agent and for sending now, as they are drawn. */
-const composerBox = (keys: { stop: string; sendNow: string }): ComposerText => ({
+/** `keys` are the system's chords for stopping the agent and for sending now, and its Enter, as they are drawn. */
+const composerBox = (keys: { stop: string; sendNow: string; send: string }): ComposerText => ({
   send: 'Send',
   takeKey: 'Tab',
-  sendKey: '↵',
+  sendKey: keys.send,
   queue: 'Queue',
   stop: 'Interrupt the lead',
   stopKey: keys.stop,
@@ -229,6 +229,7 @@ const dictationTray = (computer: string): DictationTrayText => ({
   offerNote: `Runs on ${computer}`,
   download: 'Download',
   notNow: 'Not now',
+  // oxlint-disable-next-line althar/mac-only -- the kit's own, a Mac's: the app says Windows' and Linux's (shared/dictation/text.ts)
   asking: 'Waiting for macOS to allow the microphone',
   downloading: 'Downloading the speech model',
   downloadingFacts: (got, size, left) => `${got} of ${size}${left ? `, ${left}` : ''}`,
@@ -242,9 +243,12 @@ const dictationTray = (computer: string): DictationTrayText => ({
   noRoom: 'Not enough space for the speech model',
   noRoomNote: (need, free) => `It needs ${need}; ${free} is free.`,
   denied: 'Althar can’t use the microphone',
+  // oxlint-disable-next-line althar/mac-only -- the kit's own, a Mac's: the app says Windows' and Linux's (shared/dictation/text.ts)
   deniedNote: 'Turn on Althar in System Settings › Privacy & Security › Microphone, then press the microphone again.',
+  // oxlint-disable-next-line althar/mac-only -- the kit's own, a Mac's: the app says Windows' and Linux's (shared/dictation/text.ts)
   openPrivacy: 'Open System Settings',
   noMicrophone: 'No microphone found',
+  // oxlint-disable-next-line althar/mac-only -- the kit's own, a Mac's: the app says Windows' and Linux's (shared/dictation/text.ts)
   noMicrophoneNote: 'Connect one, or choose an input in System Settings › Sound.',
   openSound: 'Open Sound settings',
   failed: 'Couldn’t write that down',
@@ -384,8 +388,8 @@ interface ModelBrowserText {
   retry: string
 }
 
-/** `pinChord` is the system's chord that pins the model you are on, as it is drawn. */
-const modelBrowser = (pinChord: string): ModelBrowserText => ({
+/** `drawn` are the system's Enter and its chord that pins the model you are on, as they are drawn. */
+const modelBrowser = (drawn: { enter: string; pin: string }): ModelBrowserText => ({
   title: 'Models',
   search: 'Search models',
   filters: 'Filter models',
@@ -404,7 +408,7 @@ const modelBrowser = (pinChord: string): ModelBrowserText => ({
   context: thousands,
   noContext: '—',
   empty: (q) => `No model matches “${q}”.`,
-  keys: { escape: 'esc', up: '↑', down: '↓', enter: '↵', pin: pinChord },
+  keys: { escape: 'esc', up: '↑', down: '↓', enter: drawn.enter, pin: drawn.pin },
   move: 'move',
   choose: 'use',
   pinVerb: 'pin',

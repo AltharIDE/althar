@@ -6,7 +6,9 @@ const pairPhone = {
   qr: 'Pairing code',
   tooLong: 'This workspace’s code is too long for a QR. Paste it in Althar on your phone instead.',
   letIn: (home: string) => `Let phones in to ${home}`,
-  letInNote: 'Phones on the same Wi-Fi reach it while this Mac is awake. Each one pairs with a code from here before it can open anything.',
+  /** `here` is what this computer is called: this Mac. */
+  letInNote: (here: string) =>
+    `Phones on the same Wi-Fi reach it while ${here} is awake. Each one pairs with a code from here before it can open anything.`,
   letInPress: 'Let phones in',
   shutOut: 'Stop letting phones in',
   closed: (home: string) => `${home} doesn’t take phones yet`,

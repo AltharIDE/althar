@@ -6,10 +6,10 @@
 
 /** With no project: the computer itself, files, a one-off bit of code, something to learn, write or sort out. */
 const ON_THIS_MAC: readonly string[] = [
-  // The Mac
-  'free up space on this Mac',
+  // The computer
+  'free up space on this computer',
   'find what’s holding port 6196',
-  'work out why this Mac is slow',
+  'work out why this computer is slow',
   'find out what’s using my battery',
   'find the biggest files I haven’t opened this year',
   'clear out the Xcode simulators I no longer use',
@@ -19,9 +19,9 @@ const ON_THIS_MAC: readonly string[] = [
   'check my backups are actually running',
   'find out what’s been writing to the disk all day',
   'find the launch agents I forgot I installed',
-  'see what’s listening on the network on this Mac',
+  'see what’s listening on the network on this computer',
   'list my browser extensions and what each can read',
-  'check whether this Mac needs any updates',
+  'check whether this computer needs any updates',
   'find leftovers from apps I’ve deleted',
   'clear the caches that are safe to clear',
   'find out why the fans keep spinning up',
@@ -52,7 +52,7 @@ const ON_THIS_MAC: readonly string[] = [
   'turn photos of whiteboards into text',
   'compare two versions of a document and say what changed',
   'give the files in Documents names that sort sensibly',
-  // The developer's Mac
+  // The developer's computer
   'find the folders with the most node_modules',
   'clean up old Homebrew versions',
   'list the Homebrew packages that are out of date',
@@ -70,7 +70,7 @@ const ON_THIS_MAC: readonly string[] = [
   'tidy my .zshrc',
   'make aliases for the commands I type most',
   'set up a new machine’s dotfiles from this one',
-  'find why npm install fails on this Mac',
+  'find why npm install fails on this computer',
   'check which dev servers clash on a port',
   'check whether any of my certificates expire soon',
   'find which of my repos use an old React',
@@ -101,6 +101,7 @@ const ON_THIS_MAC: readonly string[] = [
   'teach me enough Swift to read an app’s source',
   'plan a week of learning Rust, an hour a day',
   'read a paper and give me the one idea worth keeping',
+  // oxlint-disable-next-line althar/mac-only -- in ONLY_ON_A_MAC below: no other system is offered it
   'explain a macOS error code',
   'find out what a process with an odd name is',
   'find a good talk on designing calm software',
@@ -197,6 +198,8 @@ const IN_A_PROJECT: readonly string[] = [
 /** Of the ideas with no project, those only a Mac has the things for, and what stands for them on Windows. */
 const ONLY_ON_A_MAC: ReadonlySet<string> = new Set([
   'clear out the Xcode simulators I no longer use',
+  'find the launch agents I forgot I installed',
+  'see how much space Mail takes and what to do about it',
   'list the apps that are still Intel-only',
   'check whether Time Machine has room for another month',
   'convert the HEIC photos on my desktop to JPEG',
@@ -204,6 +207,7 @@ const ONLY_ON_A_MAC: ReadonlySet<string> = new Set([
   'list the Homebrew packages that are out of date',
   'make a Brewfile of everything installed',
   'tidy my .zshrc',
+  // oxlint-disable-next-line althar/mac-only -- one of the ideas only a Mac is offered
   'explain a macOS error code',
   'teach me enough Swift to read an app’s source',
 ])
@@ -223,7 +227,7 @@ const ideas = {
     [
       ...(platform === 'darwin' ? ON_THIS_MAC : ON_THIS_MAC.filter((idea) => !ONLY_ON_A_MAC.has(idea))),
       ...(platform === 'win32' ? ON_WINDOWS : []),
-    ].map((idea) => idea.replaceAll('this Mac', device)),
+    ].map((idea) => idea.replaceAll('this computer', device)),
   inAProject: IN_A_PROJECT,
 }
 

@@ -2,7 +2,7 @@ import { words } from '@althar/words'
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { SearchDialog } from '@althar/ui/chrome'
-import { Icon } from '@althar/ui/foundations'
+import { Icon, keys } from '@althar/ui/foundations'
 import { Kbd } from '@althar/ui/primitives'
 
 import type { Entry, Found } from './model'
@@ -19,8 +19,7 @@ import s from './search.module.css'
 
 const cx = (...names: ReadonlyArray<string | false | undefined | null>) => names.filter(Boolean).join(' ')
 
-const isMac = /Mac/.test(navigator.platform)
-export const ENTER = isMac ? '↵' : words.app.projects.finderParts.enterKey
+export const ENTER = keys.enter
 
 /** The words, the matched ones darker. */
 function Marked({ parts }: { parts: ReadonlyArray<Part> }) {

@@ -61,6 +61,7 @@ const error = (message: string): ComputerDone => ({ error: message })
 const missingGrants = (grants: { readonly screen: boolean; readonly access: boolean } | undefined) => {
   if (grants === undefined || (grants.screen && grants.access)) return undefined
   const off = [...(grants.screen ? [] : ['Screen Recording']), ...(grants.access ? [] : ['Accessibility'])].join(' and ')
+  // oxlint-disable-next-line althar/mac-only -- only macOS has grants to give, so only there is one missing
   return `macOS hasn’t let Althar see or use other apps: ${off} ${off.includes(' and ') ? 'are' : 'is'} off for Althar in System Settings › Privacy & Security. Tell the person: they switch it on once, then reopen Althar, and you can request again.`
 }
 const done = (text: string): ComputerDone => ({ value: { text } })

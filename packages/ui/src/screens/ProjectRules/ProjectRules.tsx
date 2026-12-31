@@ -114,9 +114,9 @@ export interface WhatAsksModel {
 }
 
 /** What What asks says. */
-export type WhatAsksText = Words['kit']['screens']['whatAsks']
+export type WhatAsksText = ReturnType<Words['kit']['screens']['whatAsks']>
 
-export const whatAsksText: WhatAsksText = words.kit.screens.whatAsks
+export const whatAsksText: WhatAsksText = words.kit.screens.whatAsks(device.keychain)
 
 export interface ProjectRulesText extends ReturnType<Words['kit']['screens']['projectRules']> {
   key: Partial<CharterKeyText>

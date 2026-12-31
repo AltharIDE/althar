@@ -35,7 +35,11 @@ export const displayInputProblem = (
   if (altharInFront && (action.op === 'key' || action.op === 'type')) {
     const chord = action.op === 'key' ? keyChord(action.keys) : null
     if (chord === null || !SYSTEM_CHORDS.has([...chord.modifiers.toSorted(), chord.key].join('+')))
-      return 'Althar’s window is in front, so keys and typing to "desktop" would reach it. Bring the app forward first: click it in the Dock, or open it with Spotlight (key ["cmd","space"]); or send the keys to the app’s window with foreground: true.'
+      return `Althar’s window is in front, so keys and typing to "desktop" would reach it. Bring the app forward first: ${
+        process.platform === 'darwin'
+          ? 'click it in the Dock, or open it with Spotlight (key ["cmd","space"])'
+          : 'click it in the system’s bar'
+      }; or send the keys to the app’s window with foreground: true.`
   }
   if (action.op === 'key') return undefined
   if (frame === undefined || frame.width <= 0 || frame.height <= 0)
@@ -53,6 +57,7 @@ export const displayInputProblem = (
     Math.min(first.y, last.y) < window.y + window.height &&
     Math.max(first.y, last.y) >= window.y
   if (menuBar !== undefined && menuBar.height > 0 && over(menuBar))
+    // oxlint-disable-next-line althar/mac-only -- only a Mac gives a menu bar to keep input off
     return 'That point is on the menu bar, which stays the person’s: Althar’s menu and the system’s are there. Use the app’s window as target, or its keyboard shortcuts.'
   return protectedWindows.some(over)
     ? 'That point is on Althar’s own window, which stays the person’s. Pick a point outside it, or use the app’s window as target.'

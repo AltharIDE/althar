@@ -1,5 +1,6 @@
 import { type Words, words } from '@althar/words'
 
+import { chord, keys } from '../../foundations/keys'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
@@ -154,11 +155,11 @@ export function BoardsControls({
             {t.zoomOut}
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onSelect={() => onZoom('fit')} kbd="⇧1">
+          <MenuItem onSelect={() => onZoom('fit')} kbd={chord(keys.shift, '1')}>
             {view === 'one' ? t.fitOne : t.fit}
           </MenuItem>
           <MenuItem onSelect={() => onZoom(0.5)}>{t.percent(0.5)}</MenuItem>
-          <MenuItem onSelect={() => onZoom(1)} kbd="⇧0">
+          <MenuItem onSelect={() => onZoom(1)} kbd={chord(keys.shift, '0')}>
             {t.percent(1)}
           </MenuItem>
           <MenuItem onSelect={() => onZoom(2)}>{t.percent(2)}</MenuItem>

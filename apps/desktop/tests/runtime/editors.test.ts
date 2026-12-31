@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { Effect } from 'effect'
 
 import { argsAt, bundleOf, editorsHere, fileLink, fileManagerOf, openInEditor, OWN_APP, start } from '../../src/runtime/editors'
-import { thisDevice } from '@althar/runtime/device'
+import { keychainName, thisDevice } from '@althar/runtime/device'
 import { deviceWords } from '../../src/renderer/shared/words/device'
 import { isGenerated } from '../../src/renderer/shared/tasks/generated'
 
@@ -134,12 +134,29 @@ describe('generated files', () => {
 
 describe('this computer, as each system calls it', () => {
   it('is a Mac with a Dock, a PC with no count on its icon, or a computer with a launcher', () => {
-    expect(deviceWords('darwin')).toEqual({ this: 'this Mac', This: 'This Mac', the: 'the Mac', count: 'the Dock icon', files: 'Finder' })
-    expect(deviceWords('win32')).toEqual({ this: 'this PC', This: 'This PC', the: 'the PC', count: null, files: 'File Explorer' })
+    expect(deviceWords('darwin')).toEqual({
+      this: 'this Mac',
+      This: 'This Mac',
+      the: 'the Mac',
+      count: 'the Dock icon',
+      files: 'Finder',
+      keychain: 'keychain',
+    })
+    expect(deviceWords('win32')).toEqual({
+      this: 'this PC',
+      This: 'This PC',
+      the: 'the PC',
+      count: null,
+      files: 'File Explorer',
+      keychain: 'sign-in store',
+    })
     expect(deviceWords('linux')).toMatchObject({ this: 'this computer', count: 'the launcher icon' })
   })
 
   it('is called the same in the words the runtime writes', () => {
-    for (const platform of ['darwin', 'win32', 'linux'] as const) expect(thisDevice(platform)).toBe(deviceWords(platform).this)
+    for (const platform of ['darwin', 'win32', 'linux'] as const) {
+      expect(thisDevice(platform)).toBe(deviceWords(platform).this)
+      expect(keychainName(platform)).toBe(deviceWords(platform).keychain)
+    }
   })
 })

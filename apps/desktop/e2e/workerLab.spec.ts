@@ -19,7 +19,7 @@ import { launch, openFirstProject, planTask, sizeWindow, still, toConversation }
  */
 
 const lab = process.env.ALTHAR_WORKER_LAB
-const THIS = 'This Mac'
+const THIS = process.platform === 'darwin' ? 'This Mac' : process.platform === 'win32' ? 'This PC' : 'This computer'
 
 const shoot = async (page: Page, name: string, what?: ReturnType<Page['getByRole']>) => {
   for (const scheme of ['light', 'dark'] as const) {

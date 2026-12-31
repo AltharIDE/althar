@@ -144,6 +144,7 @@ const dictationSettings: DictationSettingsText = {
   allowed: 'Dictation is allowed to use the microphone.',
   denied: 'The microphone is turned off for Althar, so dictation can’t hear you.',
   ask: 'The system asks the first time you dictate.',
+  // oxlint-disable-next-line althar/mac-only -- shown only where Althar can open the settings: not on Linux, and Windows says its own
   openSettings: 'Open System Settings',
   states: { allowed: 'Allowed', denied: 'Not allowed', ask: 'Not asked yet' },
   model: 'Speech model',
@@ -170,6 +171,7 @@ const notificationSettings: NotificationSettingsText = {
   callsNote: 'A permission, a plan to look at, a question.',
   ready: 'A task is ready for you',
   stopped: 'Work stopped and couldn’t start again',
+  // oxlint-disable-next-line althar/mac-only -- the app says the system's own count (features/settings/setting/text.ts)
   badge: 'Count them on the Dock icon',
 }
 
@@ -195,7 +197,9 @@ const notificationPermission: NotificationPermissionText = {
   title: 'Permission',
   allowed: 'Notifications are on for Althar.',
   denied: 'Notifications are off for Althar, so none reach you.',
+  // oxlint-disable-next-line althar/mac-only -- Windows says its own (words.app's notifyWindows); Linux has no such row
   unknown: 'macOS doesn’t say whether they’re on until Althar sends one.',
+  // oxlint-disable-next-line althar/mac-only -- Windows says its own (words.app's notifyWindows); Linux has no such row
   openSettings: 'Open System Settings',
   states: { allowed: 'Allowed', denied: 'Not allowed' },
   test: 'Send a test',

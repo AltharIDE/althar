@@ -71,7 +71,7 @@ Rules marked "prefer" are leanings; follow them unless the screen gives a reason
 - **Talk like a person, not like the code.** No internal terms ("Unrestricted", "Resumed after a rejection") and no raw tool names (`moveIssues`).
 - **Name a setting plainly, with its on and off clear:** "Resolve conflicts automatically", not a terse house phrase.
 - **Don't repeat what is already visible.** No model name inside its own chat, no branch or date on every repository row, no breakdown of file counts beside the files.
-- **Word everything for every OS.** No Mac-only words, no ⌘-only hints; a shortcut shows the key for the platform it runs on.
+- **Word everything for every OS.** No Mac-only words, no ⌘-only hints; a shortcut shows the key for the platform it runs on. Lint refuses Mac-only text that every system reads (`althar/mac-only`).
 - **Write pull request descriptions as a teammate would:** why, what changed, and how it was reasoned about. No "evidence", review rounds or Althar's internal terms.
 - **In a thread, an agent acknowledges briefly, narrates little and ends with a clear final message.**
 

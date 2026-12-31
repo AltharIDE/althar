@@ -284,7 +284,6 @@ const workspaceMenu = {
   addWorker: 'Add a worker…',
   manageWorkers: 'Manage workers…',
   pairPhone: 'Pair a phone…',
-  thisMac: 'This Mac',
   reconnecting: 'Reconnecting…',
   /** The chip's name for a screen reader: the workspace, and how it is connected. */
   chip: (name: string, state: 'disconnected' | 'reconnecting' | 'ssh' | 'wsl' | 'connected' | null, menu: string) =>

@@ -29,6 +29,7 @@ const exportedWhereMade = await rule('exports.js', 'exportedWhereMade')
 const testTime = await rule('budget.js', 'testTime')
 const specTime = await rule('budget.js', 'specTime')
 const systemKeys = await rule('keys.js', 'systemKeys')
+const macOnly = await rule('mac.js', 'macOnly')
 const noFutureDates = await rule('dates.js', 'noFutureDates')
 const callsInAreas = await rule('areas.js', 'callsInAreas')
 const callRules = await rule('areas.js', 'callRules')
@@ -1455,5 +1456,54 @@ check(tsx, 'file-names, on the disk', repositoryNames, {
       code: 'export {}',
       errors: [{ messageId: 'folder', data: { folder: 'Steps', path: 'packages/ui/src/thread/Steps/steps.ts', suggested: 'steps' } }],
     },
+  ],
+})
+
+const macs = (found: string) => [{ messageId: 'mac', data: { found } }]
+
+check(tsx, 'mac-only', macOnly, {
+  valid: [
+    // This computer by its own name, and its keys as it draws them.
+    `const more = (computer) => \`with all of \${computer} and the network\``,
+    `const view = <Kbd>{modKey('J')}</Kbd>`,
+    // What only a Mac reads, said so: under its name, or past a test that the system is one.
+    `const words = { mac: 'Show in Finder', windows: 'Show in File Explorer' }`,
+    `const keys = { darwin: '⌘K' }`,
+    `const label = platform === 'darwin' ? 'Show in Finder' : files`,
+    `const label = platform !== 'darwin' ? files : 'Show in Finder'`,
+    `const label = !isMac ? files : '⌘K'`,
+    `const off = platform === 'darwin' && 'Turn it on in System Settings.'`,
+    `if (process.platform === 'darwin') say('Open it from Spotlight.')`,
+    // A platform's name, on its own or beside the others, and a word that is code's own.
+    `const name = 'macOS'`,
+    `const runsOn = 'Runs on macOS, Windows and Linux.'`,
+    `app.commandLine.appendSwitch('use-mock-keychain')`,
+    `const path = '/System/Library/CoreServices/Finder.app'`,
+    `const span = 'Finder.index'`,
+    `import { Dock } from './Dock'`,
+    `type Backend = 'keychain'`,
+    // An exception that says why, which the linter itself then honours.
+    `// oxlint-disable-next-line althar/mac-only -- only a Mac offers it\nconst title = ''`,
+  ],
+  invalid: [
+    { code: `const group = 'This Mac'`, errors: macs('Mac') },
+    { code: `const more = \`\${n} commits this Mac doesn’t have\``, errors: macs('Mac') },
+    { code: `const view = <p>Kept in the keychain.</p>`, errors: macs('keychain') },
+    { code: `const view = <Aside searchKbd="⌘J" />`, errors: macs('⌘') },
+    { code: `const hint = '⇧1'`, errors: macs('⇧') },
+    { code: `const send = '↵'`, errors: macs('↵') },
+    { code: `const show = 'Show in Finder'`, errors: macs('Finder') },
+    { code: `const note = 'How Althar shows in the Dock.'`, errors: macs('Dock') },
+    { code: `const note = 'Turn it on in System Settings.'`, errors: macs('System Settings') },
+    { code: `const note = 'Click the mark in the menu bar.'`, errors: macs('menu bar') },
+    { code: `const note = 'The sign-in is in the macOS keychain.'`, errors: macs('macOS') },
+    // The other side of a test is every other system's.
+    { code: `const label = platform === 'darwin' ? files : 'Show in Finder'`, errors: macs('Finder') },
+    { code: `const words = { windows: 'Show in Finder' }`, errors: macs('Finder') },
+    // An exception that doesn't say why, however it is spelled.
+    { code: `// oxlint-disable-next-line althar/mac-only\nconst a = 1`, errors: [{ messageId: 'why' }] },
+    { code: `// eslint-disable-next-line althar/mac-only\nconst a = 1`, errors: [{ messageId: 'why' }] },
+    { code: `const a = 1 // eslint-disable-line althar/mac-only`, errors: [{ messageId: 'why' }] },
+    { code: `/* oxlint-disable althar/mac-only */\nconst a = 1`, errors: [{ messageId: 'why' }] },
   ],
 })

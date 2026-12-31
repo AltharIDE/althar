@@ -256,7 +256,7 @@ function PhonesFromMenu({ workspaces }: { workspaces: WorkspacesHost }) {
   if (dialog !== 'phones' || here === null) return null
   return (
     <PhonesDialog
-      workspace={here.current.kind === 'local' ? text.thisMac : here.current.workspace.name}
+      workspace={here.current.kind === 'local' ? device.This : here.current.workspace.name}
       onClose={() => workspacesUi.set({ dialog: null })}
     />
   )

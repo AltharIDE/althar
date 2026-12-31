@@ -199,7 +199,8 @@ interface CodeViewText {
   copy: string
   beside: string
   inEditor: (editor: string) => string
-  orClick: string
+  /** `mod` is the system's key held as the name is clicked: ⌘, Ctrl. */
+  orClick: (mod: string) => string
   before: string
   next: string
   at: (at: number, of: number) => string
@@ -250,7 +251,7 @@ const codeView: CodeViewText = {
   copy: 'Copy path',
   beside: 'Open beside',
   inEditor: (editor) => `Open in ${editor}`,
-  orClick: 'Or ⌘-click its name',
+  orClick: (mod) => `Or ${mod}-click its name`,
   before: 'The reference before',
   next: 'The next reference',
   at: (at, of) => `${at} of ${of}`,

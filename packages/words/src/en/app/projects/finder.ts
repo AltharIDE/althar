@@ -98,8 +98,6 @@ const oneBox = {
 
 /** A row of what was found. */
 const finderParts = {
-  /** The key that picks the chosen row, where it has no symbol. */
-  enterKey: 'Enter',
   /** Who said a line that was found. */
   who: { you: 'You', lead: 'Lead', coordinator: 'Coordinator' },
 }
