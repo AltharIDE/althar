@@ -35,6 +35,7 @@ fn main() {
         move || RuntimeOptions {
             node: None,
             bundle: None,
+            program: None,
             profile: root.join("profile"),
             worktrees: root.join("worktrees"),
             chosen_worktrees: None,
@@ -42,6 +43,7 @@ fn main() {
             compile_cache: root.join("compile-cache"),
             app_version: "0.0.0".into(),
             locale: "en".into(),
+            language: None,
             accounts: false,
             env: vec![("ALTHAR_FAKE_AGENTS".into(), "1".into())],
         }
