@@ -15,6 +15,9 @@ const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g
  */
 const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32}|(?<=\.althar\/attachments\/)[0-9a-f]{12})\b/g
 
+/** A helper's step in its task's run, named by the end of the helper's id, which its row says whole. */
+const HELPERS = /\bhelper:[0-9a-f]{12}\b/g
+
 /** A temporary folder's own ending (`mkdtemp`), and the port a server of Althar's was given. */
 const TEMPORARY = /(<run>\/tmp\/[\w.-]*-)[A-Za-z0-9]{6}\b/g
 const PORT = /\b(127\.0\.0\.1|localhost|althar\.local):\d+/g
@@ -98,6 +101,7 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
       .replace(ID, (id, kind: string) => name(id, kind))
       .replace(UUID, (id) => name(id, 'uuid'))
       .replace(RANDOM, (id) => name(id, 'random'))
+      .replace(HELPERS, 'helper:*')
       .replace(TEMPORARY, '$1*')
       .replace(PORT, '$1:*')
   }

@@ -62,6 +62,7 @@ use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_coordinator::canvases::saves::CanvasSaves;
 use althar_rt_coordinator::drafting::Drafting;
+use althar_rt_coordinator::helpers::Helpers;
 use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_coordinator::settings::Settings;
@@ -190,6 +191,8 @@ pub struct Services {
     /// The tasks' plans, until each begins.
     pub plans: Plans,
     /// What other tools left on this computer, looked at and brought in.
+    /// The agents tasks' leads start beside them.
+    pub helpers: Helpers,
     pub elsewhere: Elsewhere,
     /// The automations, as they start work by themselves.
     pub automations: Automations,

@@ -297,6 +297,22 @@ impl Sessions {
         }
     }
 
+    /// Lets go of a session at rest, which what is said to it next starts again. By work of its own, so a caller that gives up
+    /// never leaves it half stopped.
+    pub async fn retire_idle(&self, thread_id: &str, session_id: &str) {
+        let (core, thread, session) = (self.0.clone(), thread_id.to_owned(), session_id.to_owned());
+        let retiring = async move {
+            if let Err(error) = core.retires_idle(&thread, &session).await {
+                tracing::warn!(%error, "Could not let an idle session go");
+            }
+        };
+        let work = self
+            .0
+            .background
+            .fork("Sessions.retireIdle", &self.0.closing, retiring);
+        work.join().await;
+    }
+
     /// The person's start that failed before its session was recorded, as where the model asked for isn't offered: said in the
     /// thread, in `words`.
     pub async fn say_unstarted(&self, asked: &Asked, words: String) {

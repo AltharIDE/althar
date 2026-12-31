@@ -37,7 +37,6 @@
     "SetWorkerProjects",
     "SignOutOfCloud",
     "StartCloudSignIn",
-    "StopHelper",
     "TrustBot",
     "UnlinkCloudProvider",
     "UpdateWorker",

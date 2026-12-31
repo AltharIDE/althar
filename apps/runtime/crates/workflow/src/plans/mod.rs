@@ -5,11 +5,13 @@
 //! - [`record`]: a plan as its moves read it and write it;
 //! - [`proposing`]: one proposed, in place of the one before;
 //! - [`holding`]: one held, or taken back before anything of it began;
+//! - [`asides`]: an aside's, held as the person clears it before it began;
 //! - [`placing`]: where one runs;
 //! - [`changing`]: its parts changed, one by one or as a preset has them;
 //! - [`starting`]: one started, up to its first step;
 //! - [`countdown`]: those that start by themselves.
 
+mod asides;
 mod changing;
 mod countdown;
 mod holding;

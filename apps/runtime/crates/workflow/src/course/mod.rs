@@ -379,16 +379,9 @@ fn marked_done(
         return Ok(Marked::Settled(true));
     }
     let clears = done == Done::Clears;
-    let (unbegun, ready) = writing.read(|connection| {
-        let unbegun = clears && done::holds_for_checkout(connection, task_id)?;
-        let ready = done::doneable(connection, task_id, nothing_built)?;
-        Ok::<_, ActError>((unbegun, ready))
+    let ready = writing.read(|connection| {
+        done::doneable(connection, task_id, nothing_built).map_err(ActError::from)
     })?;
-    if unbegun {
-        return Err(ActError::owed(
-            "taking back an aside that waits for its checkout",
-        ));
-    }
     // An aside its lead is at work on is let go of rather than settled as it stands: Done would leave its lead to end its
     // turn, at work on it until then, its pill back over the conversation.
     let at_work =
