@@ -26,13 +26,13 @@ use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
+use althar_rt_place::agents::judging::CoordinatorJudges;
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
 use althar_rt_place::elsewhere::places::Places as ToolPlaces;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
-use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
 use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
@@ -327,8 +327,7 @@ impl Runtime {
             instance: launch.instance.clone(),
             live: live.clone(),
             follow_ups: follow_ups.clone(),
-            // No session of this runtime's judges yet: what the coordinator would, the person does.
-            judges: Arc::new(NobodyJudges),
+            judges: Arc::new(CoordinatorJudges::new(&agents.services)),
             git: git.clone(),
             guards: guards.clone(),
             machine: Machine::local(),

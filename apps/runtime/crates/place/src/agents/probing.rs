@@ -13,15 +13,25 @@ pub(super) async fn recorded(
     executable: String,
     args: String,
 ) -> Result<String, WriteError> {
+    recorded_as(base, ("probe", None), (executable, args)).await
+}
+
+/// The same, for a purpose of its own, and the project it is asked for, where it is for one.
+pub(super) async fn recorded_as(
+    base: &Base,
+    (purpose, project_id): (&'static str, Option<String>),
+    (executable, args): (String, String),
+) -> Result<String, WriteError> {
     let device = base.instance.device_id.clone();
     let launch = base.launch.to_string();
     let recording = base.ledger.write(None, move |writing| {
         let id = writing.id::<kinds::Process>()?;
         writing.insert(&set!("processes";
             "id" => id.clone(),
+            "project_id" => project_id,
             "device_id" => device,
             "runtime_instance_id" => launch,
-            "purpose" => "probe".to_owned(),
+            "purpose" => purpose.to_owned(),
             "executable" => executable,
             "args_redacted" => args,
             "controller_generation" => 1,

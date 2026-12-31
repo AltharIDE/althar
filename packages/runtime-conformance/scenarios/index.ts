@@ -68,6 +68,7 @@ import { turns } from './turns'
 import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { waiting } from './waiting'
+import { judging } from './judging'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
@@ -107,6 +108,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...tools,
   ...commands,
   ...approvals,
+  ...judging,
   ...devices,
   ...waiting,
   ...plans,

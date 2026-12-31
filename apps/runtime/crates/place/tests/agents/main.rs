@@ -10,6 +10,7 @@ mod connections_issues;
 mod copilot;
 mod fetches;
 mod installs;
+mod judging;
 mod model_names;
 mod models;
 mod says_models;

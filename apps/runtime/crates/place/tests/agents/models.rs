@@ -115,13 +115,13 @@ impl Downloads for Offline {
 }
 
 /// What a case runs over.
-struct Run {
+pub struct Run {
     offers: Arc<Offers>,
     rules: Arc<Rules>,
-    accounts: Accounts,
-    sign_ins: SignIns,
+    pub accounts: Accounts,
+    pub sign_ins: SignIns,
     models: Models,
-    limits: Limits,
+    pub limits: Limits,
     usage: PlanUsage,
 }
 
@@ -265,7 +265,7 @@ fn preset_json(preset: &Preset, known: &PresetModels<'_>) -> Value {
 }
 
 impl Run {
-    fn over(ground: &Ground, facts: &Value) -> Self {
+    pub fn over(ground: &Ground, facts: &Value) -> Self {
         let base = &ground.base;
         let (offers, rules) = (Arc::new(Offers::default()), Arc::new(Rules::default()));
         let copilot = copilot(ground);

@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod installs;
+pub mod judging;
 pub mod models;
 mod probing;
 pub mod reaching;
