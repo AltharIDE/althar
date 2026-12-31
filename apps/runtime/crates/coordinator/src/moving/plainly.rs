@@ -97,8 +97,9 @@ fn says(error: &Failed) -> Says {
             }
             true
         }
+        // A place refused is a call refused in the TypeScript, whose tag is that call's.
         Failed::Act(ActError::Refused(code) | ActError::Said { code, .. }) => {
-            EXPECTED.contains(&code.tag())
+            code.tag() == "PlacementRefused" || EXPECTED.contains(&code.tag())
         }
         Failed::Act(ActError::Read(ReadError::NotFound { .. })) => true,
         _ => false,
@@ -168,6 +169,8 @@ mod tests {
         assert_eq!(says(&gone.into()), Says::Changed);
         let not_begun = placement(PlacementRefusedWhy::Started);
         assert_eq!(says(&called("Invalid", not_begun)), Says::Changed);
+        let on_worker = placement(PlacementRefusedWhy::OnWorker);
+        assert_eq!(says(&on_worker.into()), Says::Changed);
         // What ran on its worker may have stopped before this was refused.
         let closing = placement(PlacementRefusedWhy::CloseFailed);
         assert_eq!(says(&called("Invalid", closing)), Says::Words);
