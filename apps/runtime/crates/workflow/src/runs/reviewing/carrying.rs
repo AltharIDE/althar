@@ -116,7 +116,9 @@ impl Inner {
         };
         let task = run.task.clone();
         let its = move |connection: &Connection| review_thread(connection, &task);
-        let on = self.read(its.clone()).await?;
+        // Nothing to tell, its first turn waits for no words.
+        let tells = matches!(carrying.answer, StepAnswer::Tell { .. });
+        let on = self.read(its.clone()).await?.filter(|_| tells);
         let starting: BoxFuture<'_, Result<(), SessionError>> = Box::pin(async {
             let started = self.reviews(run, round, reviewing).await?;
             let StepAnswer::Tell { note, quiet } = carrying.answer else {
