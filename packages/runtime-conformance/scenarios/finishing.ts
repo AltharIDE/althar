@@ -111,6 +111,44 @@ const shot = (caption: string, more: Readonly<Record<string, unknown>> = {}) => 
   ...more,
 })
 
+/** A lead that commits in both repositories of its task, each to have a pull request of its own. */
+const OF_TWO = [
+  { commit: 'api/one.txt', message: 'Round the amounts' },
+  { commit: 'web/one.txt', message: 'Round the tax' },
+  reports({
+    descriptions: [
+      { repository: 'api', text: 'Rounds each amount.' },
+      { repository: 'web', text: 'Rounds the tax.' },
+    ],
+  }),
+  { say: 'Both are on their way.' },
+] as const
+
+/** Its task, on a host that has only the first of the two, up to its publish. */
+const ofTwo: ReadonlyArray<Step> = [
+  { call: 'SetCoAuthor', with: { on: false } },
+  { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
+  { call: 'GrantWorkspaceFolder', with: { path: '$made.shop' }, keep: 'folder' },
+  { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+  models,
+  { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 1, resolveConflicts: false } },
+  starts(['api', 'web']),
+  ...goesOn(4),
+  ...looked,
+]
+
+/**
+ * What was sent, held and answered: the two folders are set up apart, before the plan is made or after, which moves on every
+ * change after them in the logs.
+ */
+const WHAT_WAS_SENT = [
+  'answers ›',
+  'disk ›',
+  ...['folders', 'runs', 'node_attempts', 'attention_requests', 'external_links', 'repository_changes'].map(
+    (table) => `database › ${table} ›`,
+  ),
+]
+
 /** A lead that says its step is done, and what becomes of the task: each answer or refusal as its tool gives it. */
 export const finishing: ReadonlyArray<Scenario> = [
   {
@@ -403,46 +441,28 @@ export const finishing: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'one pull request opened and the other refused: the one that opened is asked about at once, before the next look at all',
+    seed: 'fresh',
+    compared: WHAT_WAS_SENT,
+    folders: { ...TWO, kestrel: hosted.kestrel },
+    turns: { lead: [OF_TWO] },
+    steps: [...ofTwo],
+  },
+  {
     name: 'one pull request opened and the other refused, gone on without it: what its lead committed since is held for Ship',
     seed: 'fresh',
-    // What was sent, held and answered: the two folders are set up apart, before the plan is made or after, which moves on
-    // every change after them in the logs.
-    compared: [
-      'answers ›',
-      'disk ›',
-      ...['folders', 'runs', 'node_attempts', 'attention_requests', 'external_links', 'repository_changes'].map(
-        (table) => `database › ${table} ›`,
-      ),
-    ],
+    compared: WHAT_WAS_SENT,
     // The harness's GitHub has no kestrel/web to open one in.
     folders: { ...TWO, kestrel: hosted.kestrel },
     turns: {
       lead: [
-        [
-          { commit: 'api/one.txt', message: 'Round the amounts' },
-          { commit: 'web/one.txt', message: 'Round the tax' },
-          reports({
-            descriptions: [
-              { repository: 'api', text: 'Rounds each amount.' },
-              { repository: 'web', text: 'Rounds the tax.' },
-            ],
-          }),
-          { say: 'Both are on their way.' },
-        ],
+        OF_TWO,
         [{ commit: 'api/two.txt', message: 'Say what was rounded' }, { say: 'It says so now.' }, { steered: 'takes' }],
         [{ say: 'It holds.' }, { steered: 'takes' }],
       ],
     },
     steps: [
-      { call: 'SetCoAuthor', with: { on: false } },
-      { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
-      { call: 'GrantWorkspaceFolder', with: { path: '$made.shop' }, keep: 'folder' },
-      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
-      models,
-      { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 1, resolveConflicts: false } },
-      starts(['api', 'web']),
-      ...goesOn(4),
-      ...looked,
+      ...ofTwo,
       tells('Say it in words too.'),
       ...goesOn(1),
       said('It says so now.'),

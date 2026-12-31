@@ -331,7 +331,17 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           let given = yield* asked
           const { until } = step
           const from = Date.now()
-          while (until !== undefined && 'answer' in given && !JSON.stringify(given.answer).includes(until)) {
+          const says = () => until === undefined || !('answer' in given) || JSON.stringify(given.answer).includes(until)
+          // An answer is read in parts, at once: one that says the words may have read its others before what brought them, so it is
+          // asked once more with that over.
+          const saysAtRest = Effect.gen(function* () {
+            if (!says()) return false
+            if (until === undefined || !('answer' in given)) return true
+            yield* 'during' in step && step.during === true ? runtime.under : runtime.settled
+            given = yield* asked
+            return says()
+          })
+          while (!(yield* saysAtRest)) {
             if (Date.now() - from > UNTIL)
               return yield* Effect.fail(
                 new Error(`${scenario.name}, step ${index + 1}: ${step.call} never said ${until}: ${JSON.stringify(given)}`),
@@ -379,8 +389,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         agents: { ...received, given: turns.given, answered: turns.answered },
         tables: { ...readTables(home.profile), ...caughtUp },
         disk: diskOf(home),
-        // The record as one window, where which step wrote what is no part of what either does.
-        settles: scenario.recordInAnyOrder === true ? settles.map((places) => ({ ...places, sequence: Infinity })) : settles,
+        // The record as one window, where which step wrote what is no part of what either does, and the feed the store keeps too
+        // where no step's feed is compared (`Scenario.compared`).
+        settles: settles.map(({ cursor, sequence }) => {
+          const anyStep = scenario.compared !== undefined && !scenario.compared.some((where) => where.startsWith('feed'))
+          return { cursor: anyStep ? Infinity : cursor, sequence: anyStep || scenario.recordInAnyOrder === true ? Infinity : sequence }
+        }),
       }
     }),
   )

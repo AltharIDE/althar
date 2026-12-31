@@ -13,11 +13,18 @@ const worktree = '$worktrees/api/retry-checkout/api'
 
 /** The person's own git reaches it too. */
 export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
-/** A commit made in the task's worktree, of a file that says `text`. */
-export const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
+/**
+ * A commit made in the task's worktree, of a file that says `text`: of a date of its own, written and committed, where that is
+ * said, or in place of the last one.
+ */
+export const commits = (
+  file: string,
+  text: string,
+  { dated, amend }: { readonly dated?: string; readonly amend?: true } = {},
+): ReadonlyArray<ByHand> => [
   { write: `${worktree}/${file}`, text: `${text}\n` },
   { git: ['add', '-A'], at: worktree },
-  { git: ['commit', '-q', ...how, '-m', text], at: worktree },
+  { git: ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], at: worktree, ...(dated === undefined ? {} : { dated }) },
 ]
 
 /** A project with a task at work in a worktree of its own. */
@@ -185,11 +192,11 @@ export const pushes: ReadonlyArray<Scenario> = [
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] } },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'web', head: '$one' }] }, refused: true },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
-      { byHand: commits('b.txt', 'two, again', '--amend') },
+      { byHand: commits('b.txt', 'two, again', { amend: true }) },
       { commitAt: worktree, keep: 'two' },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
-      { byHand: commits('c.txt', 'three', '--amend') },
+      { byHand: commits('c.txt', 'three', { amend: true }) },
       { commitAt: worktree, keep: 'three' },
       { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$three' }] }, refused: true },
     ],
@@ -414,7 +421,7 @@ export const pushes: ReadonlyArray<Scenario> = [
       { beside: ran },
       { call: 'OpenChange', with: task },
       { commitAt: worktree, keep: 'one' },
-      { byHand: commits('a.txt', 'one, again', '--amend') },
+      { byHand: commits('a.txt', 'one, again', { amend: true }) },
       { commitAt: worktree, keep: 'again' },
       { call: 'Push', with: { taskId: '$task.id', head: '$again' }, refused: true },
       { call: 'ReplacePullRequest', with: { taskId: '$task.id', head: '$again', replaces: '$again' }, refused: true },

@@ -6,6 +6,8 @@
 //! thread shows, is the run's to write.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -31,6 +33,8 @@ pub struct Ending {
     pub run_id: String,
     pub attempt_id: String,
     pub end: TaskEnd,
+    /// Whether a pull request of it opened, though the rest may fail after: said as it does, for whoever is to ask about it.
+    pub opened: Arc<AtomicBool>,
 }
 
 /// What came of it.
@@ -269,6 +273,7 @@ impl Listening {
             run_id,
             attempt_id,
             end,
+            opened,
         } = ending;
         let its = (run_id.clone(), attempt_id.clone(), task_id.to_owned());
         let project: Option<String> = self
@@ -309,6 +314,7 @@ impl Listening {
             up_to: Some(UpTo {
                 attempt: &attempt_id,
                 heads: &heads,
+                opened: &opened,
             }),
         });
         let published = publishing.await?;

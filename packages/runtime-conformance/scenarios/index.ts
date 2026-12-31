@@ -8,6 +8,7 @@ import { holds } from './holds'
 import { asked } from './asked'
 import { attaching } from './attaching'
 import { commands } from './commands'
+import { conflicts } from './conflicts'
 import { connections } from './connections'
 import { coordinatorsLeads } from './coordinatorsLeads'
 import { coordinatorsMoves } from './coordinatorsMoves'
@@ -54,6 +55,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...projects,
   ...pullRequests,
   ...pushes,
+  ...conflicts,
   ...attaching,
   ...shipping,
   ...stacks,

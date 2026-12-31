@@ -298,6 +298,8 @@ served! {
     command AttachPullRequest gives("kind", "name", "source", "started", "kept", "own") => changes::attach_pull_request;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
+    command ResolveConflictsNow => changes::resolve_conflicts_now;
+    command LookForConflicts => changes::look_for_conflicts;
     command LeaveOutCommits => changes::leave_out_commits;
     command JoinChanges => changes::join_changes;
     command DropChange => changes::drop_change;

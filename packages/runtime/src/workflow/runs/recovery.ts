@@ -145,9 +145,7 @@ interface RunRecoveryDependencies {
   readonly connectivity: Connectivity['Service']
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly externalEvery: number
-  readonly externalInstructions: (
-    threadId: string,
-  ) => Effect.Effect<{ total: number; queued: number }, SqlError.SqlError, SqlClient.SqlClient>
+  readonly toldByPerson: (threadId: string) => Effect.Effect<{ total: number; queued: number }, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdPastStep: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient>
   readonly finish: (run: RunRow, state: 'succeeded' | 'failed' | 'cancelled') => Effect.Effect<void, unknown, SqlClient.SqlClient | Ledger>
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
@@ -292,7 +290,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       connectivity,
       currentRun,
       externalEvery,
-      externalInstructions,
+      toldByPerson,
       finish,
       holdPastStep,
       going,
@@ -1805,8 +1803,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const live = yield* sessions.running(current.threadId)
         const now = yield* Clock.currentTimeMillis
         const stillHeld = Effect.gen(function* () {
-          if (wait.instructionCount !== undefined && (yield* externalInstructions(current.threadId)).total !== wait.instructionCount)
-            return false
+          if (wait.wordsRead !== undefined && (yield* toldByPerson(current.threadId)).total !== wait.wordsRead) return false
           const [still] = yield* sql<{
             state: string
             output: string | null
@@ -1836,10 +1833,6 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             Effect.gen(function* () {
               if (yield* stillHeld) yield* stuck(current, { id: step.attemptId }, { ...info, detail })
             }),
-          )
-        if (now >= Date.parse(wait.deadline))
-          return yield* needsPerson(
-            `Wait expired: ${wait.reason}. Check what is blocking it, then tell the lead whether to keep waiting or change the task.${wait.error === null ? '' : ` Last check: ${wait.error}`}`,
           )
         // An any-mode timer is independent of a code host's retry time. Once due, it needs no host read at all.
         const timeReached =
@@ -1877,6 +1870,13 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           )
         if (outcome === 'waiting') {
           const errors = observations.flatMap((one) => (one.error === undefined ? [] : [one.error]))
+          const error = errors.length === 0 ? null : errors.join('; ').slice(0, 1000)
+          // Expired only as what it waits for was just seen not to be so: the computer may have slept, or Althar been closed,
+          // as it came to be, and a time within the wait was reached.
+          if (now >= Date.parse(wait.deadline))
+            return yield* needsPerson(
+              `Wait expired: ${wait.reason}. Check what is blocking it, then tell the lead whether to keep waiting or change the task.${error === null ? '' : ` Last check: ${error}`}`,
+            )
           const failures = errors.length === 0 ? 0 : wait.failures + 1
           const delay = errors.length === 0 ? externalEvery : Math.min(15 * 60_000, externalEvery * 2 ** Math.min(failures, 8))
           const remote = wait.conditions.some((one) => one.target.kind !== 'time')
@@ -1903,7 +1903,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             lastCheck: waitTime(now),
             nextCheck: waitTime(due),
             failures,
-            error: errors.length === 0 ? null : errors.join('; ').slice(0, 1000),
+            error,
           })
           return
         }
@@ -1960,6 +1960,18 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 ),
         })
         yield* touchCard(current.taskId)
+      })
+
+    /**
+     * A look that kept nothing of its step's wait, the person's words being on their way to releasing it, say, left it due as it
+     * was: it is looked at again a while later, never at once, so the loop goes on with the rest.
+     */
+    const restUnkept = (step: { attemptId: string; output: string }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const [same] = yield* sql<{ id: string }>`
+          SELECT id FROM node_attempts WHERE id = ${step.attemptId} AND state = 'held' AND hold_reason = 'external' AND output = ${step.output}`
+        if (same !== undefined) tries.rest(step.attemptId, (yield* Clock.currentTimeMillis) + externalEvery)
       })
 
     /*
@@ -2031,8 +2043,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             }
             due.push({
               key: step.attemptId,
-              at: Math.min(Date.parse(wait.nextCheck), Date.parse(wait.deadline)),
-              run: pollExternal(step, wait),
+              at: Date.parse(wait.nextCheck),
+              run: Effect.andThen(pollExternal(step, wait), restUnkept(step)),
             })
             continue
           }

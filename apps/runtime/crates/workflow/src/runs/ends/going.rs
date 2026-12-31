@@ -111,7 +111,10 @@ impl Runs {
         // Its writes still get a quick task's branch, whatever ended it.
         inner.changes.first_written(thread_id).await;
         if self.waits_outside(thread_id).await? {
-            if ended.state != "completed" {
+            // Only the person's stop takes it back: a lead at rest let go, for its worker to update, say, still waits. An older
+            // release's end didn't say why.
+            let stopped = matches!(ended.reason.as_deref(), None | Some("stopped"));
+            if ended.state != "completed" || !stopped {
                 return Ok(());
             }
             inner.release_external(thread_id, "lead_stopped").await?;

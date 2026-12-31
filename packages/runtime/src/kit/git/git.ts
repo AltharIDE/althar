@@ -729,16 +729,17 @@ export const remoteHasRefs = (cwd: string, target: { readonly url: string; reado
   run(60_000, cwd, ['ls-remote', target.url], signedIn(target)).pipe(Effect.map((listed) => listed.trim() !== ''))
 
 /**
+ * Said with every fetch: what is named comes, and nothing else. A submodule that moved isn't fetched from its own remote after
+ * it, as git does where one is checked out: that remote not answering would fail, or hold up, the whole fetch.
+ */
+const FETCH_ALONE = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no'] as const
+
+/**
  * Fetches a remote's branch by URL into a ref here, as a push is signed in:
  * the commit it is at, or git's failure where it can't be fetched.
  */
 export const fetchedInto = (cwd: string, target: { readonly url: string; readonly header: string | null }, branch: string, ref: string) =>
-  run(
-    120_000,
-    cwd,
-    ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', target.url, `+refs/heads/${branch}:${ref}`],
-    signedIn(target),
-  ).pipe(Effect.andThen(commitOf(cwd, ref)))
+  run(120_000, cwd, [...FETCH_ALONE, target.url, `+refs/heads/${branch}:${ref}`], signedIn(target)).pipe(Effect.andThen(commitOf(cwd, ref)))
 
 /**
  * A fetch that failed, kept in the debug log with all git said (its fields,
@@ -765,13 +766,7 @@ export const fetchedRefs = (
   cwd: string,
   target: { readonly url: string; readonly header: string | null },
   refs: ReadonlyArray<{ readonly from: string; readonly into: string }>,
-) =>
-  run(
-    120_000,
-    cwd,
-    ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', target.url, ...refs.map((ref) => `+${ref.from}:${ref.into}`)],
-    signedIn(target),
-  ).pipe(Effect.asVoid)
+) => run(120_000, cwd, [...FETCH_ALONE, target.url, ...refs.map((ref) => `+${ref.from}:${ref.into}`)], signedIn(target)).pipe(Effect.asVoid)
 
 /**
  * Where git fetches from: a URL with the header that signs Althar in, or a
@@ -810,7 +805,7 @@ export const branchOn = (cwd: string, source: FetchSource, branch: string) =>
  * nothing is written to FETCH_HEAD.
  */
 export const fetchSpecs = (cwd: string, source: FetchSource, refspecs: ReadonlyArray<string>) =>
-  run(120_000, cwd, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', source.url, ...refspecs], signedIn(source)).pipe(
+  run(120_000, cwd, [...FETCH_ALONE, source.url, ...refspecs], signedIn(source)).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
@@ -1028,23 +1023,14 @@ export const defaultBranch = (cwd: string, remote = 'origin') =>
  * as these run in the person's own repository too, where theirs is.
  */
 export const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
-  gitWithin(
-    60_000,
-    cwd,
-    'fetch',
-    '--quiet',
-    '--no-tags',
-    '--no-write-fetch-head',
-    remote,
-    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
-  ).pipe(
+  gitWithin(60_000, cwd, ...FETCH_ALONE, remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
 
 /** Fetches every branch of a remote, quietly: false where it couldn't be reached. FETCH_HEAD is left as it was (`fetchBranch`). */
 export const fetchRemote = (cwd: string, remote: string) =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote).pipe(
+  gitWithin(60_000, cwd, ...FETCH_ALONE, remote).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )

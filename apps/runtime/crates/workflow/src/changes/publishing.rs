@@ -7,6 +7,7 @@
 //! gives back rather than open a second.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_connectors::checks::access::SignedInBy;
 use althar_connectors::errors::{ConnectorFailed, Reason};
@@ -58,6 +59,8 @@ pub(super) struct Of<'a> {
 pub(super) struct UpTo<'a> {
     pub attempt: &'a str,
     pub heads: &'a [(String, String)],
+    /// Said once a pull request of it opened.
+    pub opened: &'a AtomicBool,
 }
 
 /// One of a task's repositories, with its worktree here.
@@ -379,11 +382,16 @@ impl Listening {
             }
             let one = self.publish_one(of, row, (several, of_several), next);
             match Box::pin(one).await {
-                Ok(Went::Done(did, left)) => done.push(Published {
-                    repository,
-                    did,
-                    left,
-                }),
+                Ok(Went::Done(did, left)) => {
+                    if let (Did::Opened(_), Some(up_to)) = (&did, of.up_to) {
+                        up_to.opened.store(true, Ordering::Relaxed);
+                    }
+                    done.push(Published {
+                        repository,
+                        did,
+                        left,
+                    });
+                }
                 Ok(Went::NotConnected(why)) => {
                     unconnected.get_or_insert(why);
                 }

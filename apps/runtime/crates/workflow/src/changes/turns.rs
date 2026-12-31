@@ -24,6 +24,7 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
 use super::after_end::Ends;
+use super::conflicts::{How, Looks};
 use super::keeping;
 use super::lead::Lead;
 use super::pace::{Listened, listen_due};
@@ -133,6 +134,8 @@ pub(super) struct Listening {
     /// What waits for a lead to be done after its turn, and what was said of it.
     pub ends: Ends,
     pub pace: PaceKept,
+    /// What looks for conflicts remember.
+    pub looks: Looks,
 }
 
 /// The pace of listening, shared by its turns.
@@ -152,6 +155,11 @@ impl PaceKept {
         } else {
             pace.unknown_for.remove(link_id);
         }
+    }
+
+    /// Whether its service lets a pull request be asked now.
+    pub fn is_let(&self, link: &Link, now: f64) -> bool {
+        self.now().is_let(link, now)
     }
 
     /// Something happened on a task's pull request: it is asked about often from now.
@@ -214,6 +222,10 @@ impl Listening {
             .read(move |connection| listened(connection, task.as_deref()))
             .await?;
         let now = self.now() as f64;
+        let how = How {
+            began: Some(self.looks.bases.begins()),
+            ..How::default()
+        };
         for link in &links {
             {
                 let mut pace = self.pace.now();
@@ -227,7 +239,7 @@ impl Listening {
                 pace.polled_at.insert(link.id.clone(), now);
             }
             // One whose look can't be made at all keeps none of the others from theirs.
-            if contained(Box::pin(self.listen_to(link, now)))
+            if contained(Box::pin(self.listen_to(link, now, how)))
                 .await
                 .is_none()
             {
@@ -236,13 +248,19 @@ impl Listening {
         }
         if only.is_none() {
             self.pace.now().only(&links);
+            self.looks.only(&links);
         }
         Ok(())
     }
 
     /// Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while.
-    async fn listen_to(&self, link: &Link, now: f64) {
-        let looking = self.listens(link);
+    pub(super) async fn listen_to(&self, link: &Link, now: f64, how: How) {
+        let how = How {
+            began: how.began.or_else(|| Some(self.looks.bases.begins())),
+            ..how
+        };
+        self.fetch_first(link, how).await;
+        let looking = self.listens(link, how);
         let looked = self.locks.with_lock(&link.task_id, looking).await;
         self.looked(link, now, looked);
     }
@@ -257,13 +275,13 @@ impl Listening {
             }
             pace.polled_at.insert(link.id.clone(), now);
         }
-        let looked = self.listens(link).await;
+        let looked = self.listens(link, How::default()).await;
         let answered = looked.is_ok();
         self.looked(link, now, looked);
         answered
     }
 
-    async fn listens(&self, link: &Link) -> Result<bool, Failed> {
+    async fn listens(&self, link: &Link, how: How) -> Result<bool, Failed> {
         // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
         let task = link.task_id.clone();
         let links = self
@@ -271,7 +289,7 @@ impl Listening {
             .await?;
         let still = links.iter().find(|one| one.id == link.id && one.listening);
         match still {
-            Some(link) => self.look(link).await,
+            Some(link) => self.look_so(link, how).await,
             None => Ok(false),
         }
     }

@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::asked::Asked;
 use super::line::minding::Minding;
+use super::looked_for::LookedFor;
 use crate::Reading;
 use crate::json::parse;
 
@@ -19,6 +20,8 @@ pub struct Facts<'a> {
     pub instance: &'a Instance,
     /// Who is at work here.
     pub minding: &'a Minding,
+    /// What looking for conflicts found that the record doesn't say.
+    pub looked_for: &'a LookedFor,
     pub now: i64,
     pub asked: &'a Asked,
     /// Whether git says its part (`WorktreeDetails`).
@@ -39,6 +42,7 @@ impl<'a> Facts<'a> {
             connection,
             instance: &reading.instance,
             minding: &reading.minding,
+            looked_for: &reading.looked_for,
             now,
             asked,
             details,
