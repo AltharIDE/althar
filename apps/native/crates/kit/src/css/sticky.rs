@@ -526,6 +526,9 @@ mod tests {
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-14.))),
                 ..Default::default()
             });
+            // What comes under the pointer by it is the next frame's to light.
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
             anew += drawn.take();
             if step % 4 == 1 {
                 let stale = cx.update(|window, cx| window.stale_in_frame(cx));

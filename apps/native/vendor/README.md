@@ -1061,6 +1061,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     what travels or slides is under the pointer as it is drawn: what was lit goes out, and once it is slower than 150, or rests,
     what the pointer is over is lit. Chromium lights each in its next frame, which costs its scroll nothing. The wheel and a press
     are heard where they were.
+244. **What comes under the pointer is lit in the next frame** (`gpui`). A frame whose copied parts turned out to be pointed at, or
+    no longer to be, was thrown away and drawn a second time in its place: the finder's first, a page's first, and each in which a
+    row came under the pointer. It is shown now, and the next draws those parts alone, as Chromium has `:hover` after what is
+    under a still pointer changed. A part painted through something else is still drawn anew at once.
 
 ### What the patches don't do yet
 

@@ -5557,9 +5557,18 @@ impl Window {
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
     /// the contents of the new [`Scene`], use [`Self::present`].
     ///
-    /// A part drawn from the last frame that turns out, once the frame is laid out, to be under the pointer now or not to be
-    /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
+    /// A part drawn from the last frame that turns out, once the frame is laid out, to be painted through something else, is
+    /// drawn anew in a frame drawn at once in its place; one that turns out to be under the pointer now, or not to be any more,
+    /// in the next, as Chromium has `:hover` (`kept.rs`).
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let drawn = self.draw_soundly(cx);
+        for view in self.take_lit() {
+            self.on_next_frame(move |_, cx| cx.notify(view));
+        }
+        drawn
+    }
+
+    fn draw_soundly(&mut self, cx: &mut App) -> ArenaClearNeeded {
         let mut drawn = self.draw_frame(cx);
         if !self.tabs_waiting.is_empty() {
             self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
@@ -5594,6 +5603,7 @@ impl Window {
     #[profiling::function]
     fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
         self.drawing = true;
+        self.take_lit();
         let drawn = crate::touched::while_drawing(|| self.draw_frame_now(cx));
         self.drawing = false;
         drawn

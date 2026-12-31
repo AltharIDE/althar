@@ -639,6 +639,8 @@ pub(crate) struct Keeping {
     pub(crate) notified: FxHashSet<EntityId>,
     /// The parts that turned out, as they were painted from the last frame, to have to be drawn anew.
     again: SmallVec<[EntityId; 2]>,
+    /// Those that turned out to be under the pointer now, or not to be any more: the next frame's to draw.
+    lit: SmallVec<[EntityId; 2]>,
     /// How many parts were drawn anew, and how many from the last frame, since the window opened.
     counts: (usize, usize),
     /// Which were drawn anew in this frame, and why, where the frame's phases are said ([`Phases`]).
@@ -2629,6 +2631,11 @@ impl Window {
         mem::take(&mut self.keeping.again)
     }
 
+    /// The parts that turned out to be pointed at, or not to be any more.
+    pub(crate) fn take_lit(&mut self) -> SmallVec<[EntityId; 2]> {
+        mem::take(&mut self.keeping.lit)
+    }
+
     // What `Entity::cached` keeps its views by.
 
     /// Whether the view, in `bounds`, can be prepainted as the last frame has it: then it is.
@@ -2726,7 +2733,7 @@ impl Window {
                 self.keeping.again.push(facts.view);
             }
         }
-        let mut again: SmallVec<[EntityId; 2]> = SmallVec::new();
+        let mut lit: SmallVec<[EntityId; 2]> = SmallVec::new();
         let alone: Vec<RecordId> = self
             .keeping
             .alone
@@ -2736,10 +2743,10 @@ impl Window {
         facts.each(&|part| alone.contains(&part.record), &mut |part| {
             let hovers = &part.last.borrow().reads.hovers;
             if !(hovers.iter()).all(|(hitbox, over)| hitbox.is_hovered_now(self) == *over) {
-                again.push(part.view);
+                lit.push(part.view);
             }
         });
-        self.keeping.again.extend(again);
+        self.keeping.lit.extend(lit);
     }
 }
 
@@ -3777,12 +3784,16 @@ mod tests {
         let (rows, cx) = rows(cx);
         cx.simulate_mouse_move(point(px(150.), px(16.)), None, Modifiers::default());
         assert_eq!(drawn_by(&rows, cx, |_, _| {}), [0]);
-        // Covered under a pointer that is still, it isn't hovered any more, in the same frame.
+        // Covered under a pointer that is still, it isn't hovered any more: the next frame draws it, and it alone, and not the
+        // one that covers it a second time.
         let covered = drawn_by(&rows, cx, |rows, cx| {
             rows.over = true;
             cx.notify();
         });
-        assert_eq!(covered, [0]);
+        assert!(covered.is_empty(), "{covered:?}");
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(drawn_by(&rows, cx, |_, _| {}), [0]);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     /// Asks for the next frame `left` times, as what moves does.
@@ -4646,7 +4657,11 @@ mod tests {
         let mut turn = |by: f32, cx: &mut VisualTestContext| {
             cx.executor().advance_clock(Duration::from_millis(8));
             went += by;
-            wheel(&view, -by, cx).1
+            // What it brings under the pointer, or takes from it, is the next frame's to draw.
+            let now = wheel(&view, -by, cx).1;
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            now + view.read_with(cx, |lane, _| lane.cards.borrow_mut().drain(..).count())
         };
         // One px in 8 ms: each card is lit as it comes.
         let slow: usize = (0..70).map(|_| turn(1., cx)).sum();
