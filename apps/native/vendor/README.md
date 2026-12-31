@@ -1085,6 +1085,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 250. **What a box holds is drawn ahead once nothing moves** (`gpui`). It was a quarter of a second after it was first drawn, in
     the midst of a dialog that opens: 40 rows of it in one frame. That, and what was left as it was out of sight, wait for what
     the scene moves once to end.
+251. **What moves once can ease its letters' ink** (`gpui`). `LoopMotion::inked`: the scene colours the letters painted in it, and
+    the lines under them, at each share of its way, each from another ink to its own, as CSS eases a `color` from one all of them
+    have. A diff's code fades its colours in so: every line of it that showed was built again for each frame of that.
 
 ### What the patches don't do yet
 
