@@ -271,7 +271,8 @@ impl Line {
 
     /// The merge of it this thread keeps already at this head, and whether its host's queue sent it back, which the person's word
     /// puts back in whichever way it was asked: else one asked for the same way, `same` its method and whether it goes now. One
-    /// kept from a press is Althar's to take, never an agent's.
+    /// asked for alone beside all of its task's stays its own, so either can be called off; one kept from a press is Althar's to
+    /// take, never an agent's.
     async fn kept_already(
         &self,
         access: &Access,
@@ -288,7 +289,7 @@ impl Line {
             }
             let sent_back = self.notes(&entry).await?.sent_back_at(Some(head));
             let of = (entry.request.method, entry.request.now);
-            if sent_back || (!entry.pressed && same == Some(of)) {
+            if sent_back || (entry.alone && !entry.pressed && same == Some(of)) {
                 return Ok(Some((entry, sent_back)));
             }
         }
