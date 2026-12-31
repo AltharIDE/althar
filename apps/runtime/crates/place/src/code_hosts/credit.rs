@@ -197,8 +197,10 @@ fn drop_blank_end(lines: &mut Vec<&str>) {
 }
 
 /// Lines without the agents' credit, and whether there was any. Where one goes, the blank line it leaves goes with it;
-/// elsewhere the text is as written, and nothing in a fenced block is touched.
-fn without_credit<'a>(text: &'a str, agents: &[String]) -> (Vec<&'a str>, bool) {
+/// elsewhere the text is as written, and nothing in a fenced block is touched, nor a line of `read`, which it is set in place
+/// of: a teammate's own footer isn't an agent's to take out as it writes another paragraph anew.
+fn without_credit<'a>(text: &'a str, agents: &[String], read: &str) -> (Vec<&'a str>, bool) {
+    let was = |line: &str| read.split('\n').any(|one| trim_end(one) == trim_end(line));
     // A fence never closed fences nothing: it is text, not a block.
     let fences = text.split('\n').filter(|line| FENCE.test(line)).count() % 2 == 0;
     let mut kept: Vec<&str> = Vec::new();
@@ -207,7 +209,7 @@ fn without_credit<'a>(text: &'a str, agents: &[String]) -> (Vec<&'a str>, bool) 
         if fences && FENCE.test(line) {
             fenced = !fenced;
         }
-        if !fenced && credit_line(line, agents) {
+        if !fenced && credit_line(line, agents) && !was(line) {
             (removed, any) = (true, true);
             continue;
         }
@@ -227,13 +229,13 @@ fn without_credit<'a>(text: &'a str, agents: &[String]) -> (Vec<&'a str>, bool) 
 
 /// Whether a text has an agent's credit line in it, or Althar's.
 pub(super) fn is_credited(text: &str, agents: &[String]) -> bool {
-    without_credit(text, agents).1
+    without_credit(text, agents, "").1
 }
 
 /// A commit message as Althar sends it: the agents' credit lines out, and Althar's trailer last when it is co-author, in the
 /// message's own trailers where it ends with some. A message that needs nothing comes back as it was.
 pub fn credited_message(message: &str, co_author: bool, agents: &[String]) -> String {
-    let (mut kept, any) = without_credit(message, agents);
+    let (mut kept, any) = without_credit(message, agents, "");
     drop_blank_end(&mut kept);
     // A message that was all credit is left alone rather than emptied.
     if kept.is_empty() || (!any && !co_author) {
@@ -259,7 +261,11 @@ pub fn credited_message(message: &str, co_author: bool, agents: &[String]) -> St
 
 /// A pull request's description, or any text Althar sends, without the agents' credit lines.
 pub fn without_agent_credit(text: &str, agents: &[String]) -> String {
-    let (kept, any) = without_credit(text, agents);
+    without_its_credit(text, agents, "")
+}
+
+fn without_its_credit(text: &str, agents: &[String], read: &str) -> String {
+    let (kept, any) = without_credit(text, agents, read);
     if !any || kept.is_empty() {
         text.to_owned()
     } else {
@@ -289,4 +295,10 @@ pub fn set_anew(read: &str, body: &str) -> String {
 /// What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential.
 pub fn for_host(text: &str, agents: &[String]) -> String {
     redact_in_prose(&without_agent_credit(text, agents))
+}
+
+/// The same of what an agent sets in place of text it read, a description or a document: what was read of it goes back as it
+/// was.
+pub fn for_host_anew(read: &str, text: &str, agents: &[String]) -> String {
+    set_anew(read, &without_its_credit(text, agents, read))
 }

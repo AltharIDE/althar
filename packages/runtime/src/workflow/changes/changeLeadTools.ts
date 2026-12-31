@@ -758,6 +758,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   access.projectId,
                   { ...replied, pull_request: replied.pull_request },
                   by,
+                  agents.list.map((entry) => entry.definition.name),
                   personsWordOf(errands, access),
                 )
               if (seen.length > 1 && (named === undefined || matching.length > 1))

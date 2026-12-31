@@ -13,7 +13,9 @@ use althar_kit::clock::SystemClock;
 use althar_kit::errors::PushRefusal;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
-use althar_rt_place::code_hosts::credit::{credited_message, set_anew, without_agent_credit};
+use althar_rt_place::code_hosts::credit::{
+    credited_message, for_host_anew, set_anew, without_agent_credit,
+};
 use althar_rt_place::code_hosts::credit_branch::{Crediting, Memory};
 use althar_rt_place::code_hosts::push_failure::{push_detail_of, push_failure_of};
 use althar_rt_place::settings::CO_AUTHOR_LINE;
@@ -77,6 +79,10 @@ fn a_description_is_set_without_a_credential_and_what_stood_around_it_goes_back(
     }
     holds("setAnew", |asked: Asked| {
         as_json(&set_anew(&asked.read, &asked.body))
+    });
+    let agents = agents();
+    holds("forHostAnew", |asked: Asked| {
+        as_json(&for_host_anew(&asked.read, &asked.body, &agents))
     });
 }
 

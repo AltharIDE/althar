@@ -8,7 +8,7 @@ import { Reviews } from '../../workflow/reviews/reviews'
 import { signed } from '../../connections/codeHosts/pullRequestWords'
 import { placeOf } from '../../workflow/pullRequests/coordinatorPullRequests'
 import type { FreshAction } from '../../connections/errands/errands'
-import { connected, connectionInput, ensureSuccess, integration, refused, wordInput, Word, write } from './integrationSupport'
+import { cleaned, connected, connectionInput, ensureSuccess, integration, refused, wordInput, Word, write } from './integrationSupport'
 import { defineTool } from '../../store/tools/toolDefinition'
 import { ActionNotPerformed } from '../../kit/errors/toolErrors'
 
@@ -277,7 +277,7 @@ export const hostIntegrationTools = [
         }
         if (asked.pull_request === undefined || asked.verdict === undefined || asked.body === undefined || asked.commit === undefined)
           return yield* refused('Give a draft ID, or pull_request, verdict, body and commit for a new review.')
-        const { verdict, body, commit } = asked
+        const { verdict, commit } = asked
         const found = yield* pullAt(access.projectId, asked.pull_request)
         if (!found.host.capabilities.reviews) return yield* refused('This host does not yet support posting reviews through its adapter.')
         const owned = yield* sql<{
@@ -304,18 +304,21 @@ export const hostIntegrationTools = [
                 : Effect.succeed({ state: 'ready' as const, head: now.headSha ?? undefined }),
             ),
           )
+        const { prose } = yield* cleaned
+        const body = prose(asked.body)
+        const comments = (asked.comments ?? []).map((one) => ({ ...one, body: prose(one.body) }))
         return yield* write(
           'post_review',
           access,
           asked,
           found.change.url,
-          { verdict, body, commit, comments: asked.comments ?? [] },
+          { verdict, body, commit, comments },
           found.host
             .postReview(found.repository, found.change.number, {
               event: verdict,
               body: signed(body, null),
               commit,
-              comments: asked.comments ?? [],
+              comments,
             })
             .pipe(Effect.map(JSON.stringify)),
           read,

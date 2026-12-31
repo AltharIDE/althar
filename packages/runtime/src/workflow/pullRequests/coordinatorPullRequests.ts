@@ -7,11 +7,19 @@ import { SqlClient } from 'effect/sql'
 import { keepUpdate } from '../conflicts/branchUpdates'
 import { hostName, logForLead, readLog } from '../../connections/codeHosts/checkLogs'
 import { Connections } from '../../connections/connections'
-import { forHost } from '../../connections/codeHosts/credit'
+import { forHost, forHostAnew } from '../../connections/codeHosts/credit'
 import { forkOf } from '../../kit/git/forks'
 import { namedRemotes } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
-import { checksOf, nameOf, sameDescription, signed, titleWords, withDescribed } from '../../connections/codeHosts/pullRequestWords'
+import {
+  checksOf,
+  framedOf,
+  nameOf,
+  sameDescription,
+  signed,
+  titleWords,
+  withDescribed,
+} from '../../connections/codeHosts/pullRequestWords'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { isOnlyTheirs } from '../changes/changeRecords'
 import type { ToolAccess } from '../../agents/tools/toolServer'
@@ -496,14 +504,20 @@ const authoredByOwn = (host: CodeHost, repository: Repository, number: number, a
  * connected account or one of the repository's people. A reply to an outside
  * author notifies them for good, so that one goes on the person's word.
  */
-export const replyOnPullRequest = (projectId: string, asked: typeof ReplyAsked.Type, by: string | null, word: PersonsWord) =>
+export const replyOnPullRequest = (
+  projectId: string,
+  asked: typeof ReplyAsked.Type,
+  by: string | null,
+  agents: ReadonlyArray<string>,
+  word: PersonsWord,
+) =>
   Effect.gen(function* () {
     if (asked.body.trim() === '') return yield* refused('Say what to reply.')
     const { host, repository, change, name, own } = yield* readOne(projectId, String(asked.pull_request))
     if (!own && !(yield* authoredByOwn(host, repository, change.number, change.author)))
       yield* onWord(word, 'reply_on_pull_request', change.url, asked.message, `${name} is ${whose(change)}, an outside author’s`)
     const comment = yield* viaHost(
-      host.reply(repository, change.number, { body: signed(asked.body, by), threadId: asked.thread_id ?? null }),
+      host.reply(repository, change.number, { body: signed(forHost(asked.body, agents), by), threadId: asked.thread_id ?? null }),
     )
     return `Replied on ${name}${comment.url === null ? '' : `: ${comment.url}`}.`
   })
@@ -566,7 +580,7 @@ export const editPullRequest = <R>(
       )
     const title = given.title === undefined ? undefined : titleWords(given.title, agents, null)
     if (title === '') return yield* refused('Give it a title: what the change does, in a few words.')
-    const described = given.body === undefined ? undefined : forHost(given.body, agents).trim()
+    const described = given.body === undefined ? undefined : forHostAnew(framedOf(change.body).described, given.body, agents).trim()
     if (described === '') return yield* refused('Say what the description should say.')
     const body = described === undefined ? undefined : withDescribed(change.body, described)
     const set = {

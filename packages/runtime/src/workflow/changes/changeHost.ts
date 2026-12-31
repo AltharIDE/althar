@@ -49,7 +49,7 @@ import type { Conflict, FailedChecks } from '../conflicts/conflicts'
 import type { Bases, HowLooked } from '../conflicts/bases'
 import type { Connections } from '../../connections/connections'
 import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
-import { type Memory, forHost } from '../../connections/codeHosts/credit'
+import { type Memory, forHost, forHostAnew } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import {
   CantMerge,
@@ -105,6 +105,7 @@ import {
   sameDescription,
   signed,
   titleWords,
+  framedOf,
   withDescribed,
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
@@ -2063,7 +2064,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         request: { number: snapshot.number, threadId: input.threadId },
         retryable: false,
         // Posted as the person's account, so it says who wrote it.
-        perform: host.reply(repository, snapshot.number, { body: signed(input.body, input.by), threadId: input.threadId }),
+        perform: host.reply(repository, snapshot.number, {
+          body: signed(forHost(input.body, agentNames), input.by),
+          threadId: input.threadId,
+        }),
         encode: (answer) => answer,
         decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(Comment)(kept)),
       })
@@ -2213,7 +2217,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (asked.body !== undefined) {
         const where = yield* worktreeOf(taskId, snapshot.url)
         const template = where === undefined ? null : ((yield* conventionsAt(where.path, 'HEAD')).template?.text ?? null)
-        const described = describedAs(forHost(asked.body, agentNames), template)
+        const described = describedAs(forHostAnew(framedOf(now.body).described, asked.body, agentNames), template)
         if (described === '') return yield* new ToolRefused({ message: 'Say what the description should say.' })
         body = withDescribed(now.body, described)
       }
