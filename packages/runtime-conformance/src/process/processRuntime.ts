@@ -37,6 +37,8 @@ export interface ProcessRuntime {
   readonly under: Effect.Effect<void, Error>
   /** Tells it whether the computer is online, as the app does. */
   readonly online: (online: boolean) => Effect.Effect<void>
+  /** Tells it whether the person's Althar account is on, as the app does. */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
   /** What it answers the app's main process itself, which no window asks (`AppAsk`). */
   readonly app: (asked: AppAsk) => Effect.Effect<unknown, Error>
   /** What it told the app of itself since this was last asked: usage data, and what came to be over. */
@@ -57,6 +59,10 @@ export interface Starting {
   readonly script?: string
   /** How many of its agents wait for words in a turn now. */
   readonly waiting?: () => number
+  /** Where phones reach it once they are let in (devices.ts). */
+  readonly phones?: { readonly host: string; readonly port: number }
+  /** The root its phones' attestations end in, its DER (approvals.ts). */
+  readonly attestationRoot?: Uint8Array
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -94,7 +100,7 @@ interface Closed {
 }
 
 /** A port that tells `heard` each message that comes before it is handed on. */
-const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
+export const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
   ...port,
   listen: (handler) =>
     port.listen((message) => {
@@ -110,6 +116,8 @@ export const processRuntime = ({
   start,
   script,
   waiting = () => 0,
+  phones,
+  attestationRoot,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -126,11 +134,15 @@ export const processRuntime = ({
             ALTHAR_APP_VERSION: '0.0.0-test',
             ALTHAR_LOCALE_IN_USE: 'en',
             ALTHAR_ACCOUNTS: '0',
+            // Never Althar's own cloud, whatever is turned on: nothing answers there.
+            ALTHAR_CLOUD_ORIGIN: 'http://127.0.0.1:9',
             ALTHAR_DEVELOPMENT: '1',
             ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
             ALTHAR_FAKE_AGENTS: '1',
             ALTHAR_FAKE_AGENT: FAKE_AGENT,
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
+            ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
+            ...(attestationRoot === undefined ? {} : { ALTHAR_FAKE_ATTESTATION_ROOT: Buffer.from(attestationRoot).toString('base64') }),
             [TEST_CONTROL]: JSON.stringify(start),
           },
         }),
@@ -244,6 +256,7 @@ export const processRuntime = ({
       settled,
       under,
       online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),
+      accounts: (on) => Effect.sync(() => channels.control.post({ type: 'accounts', on })),
       now: () => new Date(now).toISOString(),
       crash: Effect.suspend(() => {
         child.kill('SIGKILL')

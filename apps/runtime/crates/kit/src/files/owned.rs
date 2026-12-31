@@ -8,14 +8,14 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// What one thing takes, and, where a file has other names, which file it is and how many it has.
-struct Found {
-    bytes: u64,
+pub(super) struct Found {
+    pub(super) bytes: u64,
     folder: bool,
-    linked: Option<((u64, u64), u64)>,
+    pub(super) linked: Option<((u64, u64), u64)>,
 }
 
 #[cfg(unix)]
-fn found(_: &Path, stats: &std::fs::Metadata) -> io::Result<Found> {
+pub(super) fn found(_: &Path, stats: &std::fs::Metadata) -> io::Result<Found> {
     use std::os::unix::fs::MetadataExt as _;
     let bytes = match stats.blocks() {
         0 if stats.is_file() => stats.len(),
@@ -31,7 +31,7 @@ fn found(_: &Path, stats: &std::fs::Metadata) -> io::Result<Found> {
 
 /// A file's length, as its blocks take a call of their own to read there.
 #[cfg(windows)]
-fn found(path: &Path, stats: &std::fs::Metadata) -> io::Result<Found> {
+pub(super) fn found(path: &Path, stats: &std::fs::Metadata) -> io::Result<Found> {
     let folder = stats.is_dir();
     let (which, links) = if folder {
         (None, 1)
@@ -45,7 +45,7 @@ fn found(path: &Path, stats: &std::fs::Metadata) -> io::Result<Found> {
     })
 }
 
-fn gone(error: &io::Error) -> bool {
+pub(super) fn gone(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 

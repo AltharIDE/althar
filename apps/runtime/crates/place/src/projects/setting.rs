@@ -126,10 +126,11 @@ impl By<'_> {
 
 impl Projects {
     /// Sets what is said of a repository, each part on its own, in the order the TypeScript has them: one refused leaves
-    /// those before it set.
+    /// those before it set. `said_by` is the command its events name: a setup brought in names none, as it does there.
     pub async fn set_repository(
         &self,
         cause: &Cause,
+        said_by: Option<&str>,
         project_id: &str,
         repository_id: &str,
         change: SetRepository,
@@ -159,7 +160,7 @@ impl Projects {
         ];
         for part in parts {
             for step in self.setting(project_id, repository_id, part).await? {
-                let (project_id, command_id) = (project_id.to_owned(), cause.command_id.clone());
+                let (project_id, command_id) = (project_id.to_owned(), said_by.map(str::to_owned));
                 let write = move |writing: &Writing<'_>, instance: &Instance| {
                     let by = By {
                         instance,

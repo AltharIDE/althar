@@ -5,13 +5,14 @@ use std::path::Path;
 
 use althar_connectors::errors::Reason;
 use althar_connectors::json::Num;
-use althar_connectors::model::{ChangeRequest, ChangeState, CodeHost, PushTarget, Repository};
+use althar_connectors::model::{ChangeRequest, ChangeState, CodeHost, Repository};
 use althar_git::address::parse_remote;
 use althar_git::remotes::Which;
 use althar_git::{Git, Target};
 use althar_kit::errors::PushRefusal;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::code_hosts::said_words::name_of;
+use althar_rt_place::connections::git_target;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
 
@@ -52,14 +53,6 @@ pub struct Pull {
     pub number: Num,
     pub source: String,
     pub head: Option<Option<Vec<String>>>,
-}
-
-/// The place git reaches a repository its host gave by, signed in as its connection.
-pub fn git_target(target: PushTarget) -> Target {
-    Target {
-        header: target.header.map(|header| header.told().to_owned()),
-        url: target.url,
-    }
 }
 
 /// The repository a pull request's branch is on, where its commits are pushed, whatever the project says of the task's next

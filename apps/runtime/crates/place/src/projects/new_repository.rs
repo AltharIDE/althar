@@ -66,7 +66,7 @@ pub async fn make_repository(git: &Git, parent: &str, name: &str) -> Result<Plac
         let folder = staging.clone();
         make_folder(move || std::fs::create_dir(folder), parent).await?;
         git.start_repository(&staging).await?;
-        Ok(())
+        Ok::<_, ActError>(())
     };
     land_whole(path, "making", build, || taken(&placed.name, parent)).await?;
     let Placed { name, path } = placed;

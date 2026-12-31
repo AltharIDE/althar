@@ -3,7 +3,7 @@
 //! package.json files say, as they are here (`scripts`, packages/runtime/src/workspace/launches/launches.ts).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{MutexGuard, PoisonError};
 
 use althar_rt_store::reads::{first, rows};
@@ -16,6 +16,9 @@ use super::{Projects, on_disk};
 
 /// The most folders a listing says.
 const FOLDER_LIMIT: usize = 5000;
+
+/// Where teams usually keep designs, the likeliest first.
+const DESIGNS: [&str; 3] = ["design", "designs", "docs/design"];
 
 /// A repository's folders, each with its slash at the end; whether there are more than are said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,13 +46,13 @@ impl Projects {
         self.trees.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A repository's folders at the head of its default branch, as its remote last said it is here: none where it has no
-    /// clone on this device, or no remote.
-    pub async fn folders(
+    /// The head of a repository's default branch, as its remote last said it is here, and where the repository is: none where
+    /// it has no clone on this device, or no remote.
+    async fn default_head(
         &self,
         project_id: &str,
         repository_id: &str,
-    ) -> Result<Folders, ReadError> {
+    ) -> Result<Option<(PathBuf, String)>, ReadError> {
         let (project, repository) = (project_id.to_owned(), repository_id.to_owned());
         let read = move |connection: &Connection, instance: &Instance| {
             let found = first(
@@ -63,25 +66,55 @@ impl Projects {
             found.ok_or_else(|| ReadError::not_found("repository", &repository))
         };
         let (base, Some(path)) = self.read(read).await? else {
-            return Ok(Folders::default());
+            return Ok(None);
         };
-        let (git, at) = (&self.git, Path::new(&path));
+        let (git, at) = (&self.git, PathBuf::from(path));
         let head = ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"];
-        let head = match git.git(at, head).await {
+        let head = match git.git(&at, head).await {
             Ok(head) => Some(head),
             Err(_) => base.map(|base| format!("refs/remotes/origin/{base}")),
         };
         let Some(head) = head else {
-            return Ok(Folders::default());
+            return Ok(None);
         };
-        let Ok(commit) = git.commit_of(at, &head).await else {
+        let commit = git.commit_of(&at, &head).await.ok();
+        Ok(commit.map(|commit| (at, commit)))
+    }
+
+    /// The folder a repository keeps its designs in, of those teams usually do, at the head of its default branch; none where
+    /// it has none, or that can't be read.
+    pub async fn design_folder(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+    ) -> Option<&'static str> {
+        let (at, commit) = self
+            .default_head(project_id, repository_id)
+            .await
+            .ok()
+            .flatten()?;
+        let asked = ["ls-tree", "-d", "-z", "--name-only", &commit, "--"];
+        let asked = asked.into_iter().chain(DESIGNS);
+        let listed = self.git.exactly(&at, asked).await.ok()?;
+        let there: Vec<&str> = listed.split('\0').collect();
+        DESIGNS.into_iter().find(|folder| there.contains(folder))
+    }
+
+    /// A repository's folders at the head of its default branch, as its remote last said it is here: none where it has no
+    /// clone on this device, or no remote.
+    pub async fn folders(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+    ) -> Result<Folders, ReadError> {
+        let Some((at, commit)) = self.default_head(project_id, repository_id).await? else {
             return Ok(Folders::default());
         };
         let read = self.trees().get(repository_id).cloned();
         if let Some(tree) = read.filter(|tree| tree.commit == commit) {
             return Ok(tree.folders);
         }
-        let mut listed = git.folders_in(at, &commit, FOLDER_LIMIT).await?;
+        let mut listed = self.git.folders_in(&at, &commit, FOLDER_LIMIT).await?;
         let truncated = listed.len() > FOLDER_LIMIT;
         listed.truncate(FOLDER_LIMIT);
         let folders = Folders {
