@@ -211,7 +211,12 @@ impl Inner {
         }
         self.begins(run, &attempt.id, (&session, &thread), false)
             .await?;
-        self.sessions.wake(&thread);
+        // A session just started looks at its brief by itself, and one in its turn has been told: a wake kept past that turn
+        // would have it go on where a usage limit ended it, whatever became of the review since.
+        let in_turn = self.sessions.summary(&thread);
+        if live && in_turn.is_some_and(|on| on.turn_started_at.is_none()) {
+            self.sessions.wake(&thread);
+        }
         Ok(self.touched(run).await?)
     }
 
