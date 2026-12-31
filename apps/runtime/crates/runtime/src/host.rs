@@ -15,12 +15,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::agents::AppSealer;
+use crate::asking::{ANSWERS, Asking};
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::host_answers::{ASKS, is_told_empty};
 use crate::reach::Accounts;
 use crate::runtime::{App, Runtime, StartError};
-use crate::screenshots::Screenshots;
 use crate::sealing::Sealing;
 #[cfg(feature = "testing")]
 use crate::testing::control::{self, TestControl};
@@ -69,19 +69,20 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
     let sealing = Arc::<Sealing>::default();
-    let screenshots = Arc::new(Screenshots::new(control.clone()));
+    let asking = Asking::new(control.clone(), ground.clock.clone());
     let app = App {
         sealer: Arc::new(AppSealer {
             sealing: sealing.clone(),
             control: control.clone(),
         }),
-        draws: screenshots.clone(),
+        draws: Arc::new(asking.clone()),
+        agents: Arc::new(asking.clone()),
     };
     let mut host = Host {
+        asking: asking.clone(),
         control: control.clone(),
         opener,
         sealing,
-        screenshots,
         told: Told::default(),
         accounts: ground.accounts.clone(),
         connectivity: ground.connectivity.clone(),
@@ -134,7 +135,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         }
         scope.close().await;
     };
-    heard_to(stopping, &mut said, &host.sealing).await;
+    heard_to(stopping, &mut said, (&host.sealing, &host.asking)).await;
     if let Some(runtime) = host.runtime.take() {
         #[cfg(feature = "testing")]
         if let Some(testing) = &host.testing {
@@ -150,7 +151,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
 async fn heard_to(
     closing: impl Future<Output = ()>,
     said: &mut mpsc::UnboundedReceiver<Value>,
-    sealing: &Sealing,
+    (sealing, asking): (&Sealing, &Asking),
 ) {
     tokio::pin!(closing);
     let mut there = true;
@@ -160,6 +161,7 @@ async fn heard_to(
             () = &mut closing => return,
             message = said.recv(), if there => match message {
                 Some(message) if message["type"] == "sealed" => sealing.answer(&message),
+                Some(message) if is_answer(&message) => asking.answer(&message),
                 Some(_) => {}
                 None => {
                     there = false;
@@ -168,6 +170,12 @@ async fn heard_to(
             },
         }
     }
+}
+
+/// Whether the app answers what an agent asked of it.
+fn is_answer(message: &Value) -> bool {
+    let kind = message["type"].as_str();
+    kind.is_some_and(|kind| ANSWERS.contains(&kind))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -181,8 +189,8 @@ struct Host {
     opener: Opener,
     /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
-    /// Pictures it is asked to take.
-    screenshots: Arc<Screenshots>,
+    /// What agents ask of it.
+    asking: Asking,
     told: Told,
     /// Whether the person's Althar account is on, as the app says (`accounts`).
     accounts: Accounts,
@@ -299,7 +307,7 @@ impl Host {
                 }
             }
             Some("sealed") => self.sealing.answer(message),
-            Some("screenshot-taken") => self.screenshots.answer(message),
+            _ if is_answer(message) => self.asking.answer(message),
             Some(kind) if ASKS.contains(&kind) => {
                 if let Some(request) = request {
                     self.answer(kind, request, message);
@@ -497,6 +505,13 @@ mod tests {
         (scope, sealing, told)
     }
 
+    /// An app nobody asks anything of.
+    fn unasked() -> Asking {
+        let (reader, writer) = tokio::io::split(tokio::io::duplex(64).0);
+        let clock = althar_kit::clock::SystemClock::shared();
+        Asking::new(pipe(reader, writer).0.control, clock)
+    }
+
     #[tokio::test]
     async fn hears_what_the_app_sealed_while_it_closes() {
         let (scope, sealing, told) = finishing().await;
@@ -508,7 +523,9 @@ mod tests {
             say.send(json!({ "type": "sealed", "requestId": "seal-0", "value": "sealed!" }))
                 .unwrap();
         };
-        tokio::join!(heard_to(scope.close(), &mut said, &sealing), answers);
+        let asking = unasked();
+        let closing = heard_to(scope.close(), &mut said, (&sealing, &asking));
+        tokio::join!(closing, answers);
         assert_eq!(told.await, Ok(true));
     }
 
@@ -517,7 +534,8 @@ mod tests {
         let (scope, sealing, told) = finishing().await;
         let (say, mut said) = mpsc::unbounded_channel::<Value>();
         drop(say);
-        let closing = heard_to(scope.close(), &mut said, &sealing);
+        let asking = unasked();
+        let closing = heard_to(scope.close(), &mut said, (&sealing, &asking));
         assert!(
             tokio::time::timeout(Duration::from_secs(5), closing)
                 .await

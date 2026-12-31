@@ -15,7 +15,7 @@ import { approvalsOf } from '../process/approvals'
 import { devicesOn, freePort, PHONE_HOST } from '../process/devices'
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
-import { type AppAsk, processRuntime } from '../process/processRuntime'
+import { type AppAsk, type AppDoes, processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
 import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
@@ -81,7 +81,7 @@ const nameOf = (step: Step) =>
             : 'host' in step
               ? 'on the host'
               : 'app' in step
-                ? `the app ${step.app === 'told' ? 'was told' : `asks ${step.app.type}`}`
+                ? `the app ${step.app === 'told' || step.app === 'asked' ? `was ${step.app}` : `asks ${step.app.type}`}`
                 : 'beside' in step
                   ? 'beside'
                   : 'online' in step
@@ -223,6 +223,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const turns: Script = script(asAnswered(scenario.turns, () => turns.answered, kept))
       const { path, received, waiting, ...agents } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
+      const does = [...(scenario.does ?? [])]
+      /** What the app does of the next thing of this kind asked of it. */
+      const doesNext = (asked: AppDoes['asked']) => {
+        const at = does.findIndex((one) => one.asked === asked)
+        return at === -1 ? undefined : (resolved(does.splice(at, 1)[0], kept) as AppDoes)
+      }
       const port = yield* freePort
       const approvals = approvalsOf(() => Date.parse(runtime.now()))
       let launches = 0
@@ -237,6 +243,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             start: { clock, ids },
             script: path,
             waiting,
+            does: doesNext,
             phones: { host: PHONE_HOST, port },
             attestationRoot: approvals.root,
           }
@@ -437,7 +444,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('app' in step) {
             const { app } = step
-            return { answer: yield* app === 'told' ? runtime.told : runtime.app(resolved(app, kept) as AppAsk) }
+            return { answer: yield* app === 'told' || app === 'asked' ? runtime[app] : runtime.app(resolved(app, kept) as AppAsk) }
           }
           if ('online' in step) {
             yield* runtime.online(step.online)

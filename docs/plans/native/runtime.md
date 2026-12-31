@@ -163,6 +163,12 @@ starts, and a task on a worker (R5).
 
 Where the Rust differs from the TypeScript on purpose:
 
+- **A setup a lead records waits for the person** (`record_setup`, `crates/coordinator/src/tools/setups.rs`): its lines run outside any sandbox in every later
+  worktree, so one that gives a folder more than the last did, or replaces the person's own, waits on the card a change to the project's settings waits on. The
+  call answers at once, and the files it names come to the lead's folder with the yes, as reading the person's `.env` always asks. One that gives no more is kept
+  as the TypeScript keeps it. The TypeScript asks only before it replaces the person's own, and holds the call until they answer.
+- **What a turn held of this computer's apps goes as another turn of its task asks for them** (`crates/coordinator/src/tools/computer.rs`), where the TypeScript
+  forgets the turn before if the next asks within a second of its end, and never tells the app it is over.
 - **A card a read showed just so is no news** (`read/src/card_watcher.rs`): the TypeScript says once more, as it was, a card first looked at in this run.
 - **A person's pattern has steps, not milliseconds** (`kit/src/js/given.rs`): what an automation's filter matches by regular expression is given
   up after so many steps back, the same on every computer, where the TypeScript gives it 50 ms on a thread of its own. Two rare forms read otherwise,

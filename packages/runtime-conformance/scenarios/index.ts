@@ -13,6 +13,7 @@ import { holds } from './holds'
 import { hosting } from './hosting'
 import { asked } from './asked'
 import { app } from './app'
+import { appTools } from './appTools'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
@@ -66,6 +67,7 @@ import { turns } from './turns'
 import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { waiting } from './waiting'
+import { worktreeTools } from './worktreeTools'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
@@ -136,4 +138,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...automations,
   ...automationEvents,
   ...automationRuns,
+  ...worktreeTools,
+  ...appTools,
 ]

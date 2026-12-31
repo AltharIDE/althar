@@ -51,6 +51,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "time"] }
 tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 althar-web = { path = "../web" }

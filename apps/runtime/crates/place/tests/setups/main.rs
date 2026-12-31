@@ -8,6 +8,8 @@ mod common;
 mod copies;
 #[cfg(unix)]
 mod folders;
+#[cfg(unix)]
+mod recording;
 mod words;
 #[cfg(unix)]
 mod yard;

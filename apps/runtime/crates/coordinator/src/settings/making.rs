@@ -65,7 +65,7 @@ fn word<'a>(change: &'a Json, key: &str) -> Option<&'a str> {
     change.text_of(key)
 }
 
-fn words(value: Option<&Json>) -> Vec<String> {
+pub(super) fn words(value: Option<&Json>) -> Vec<String> {
     let items = match value {
         Some(Json::List(items)) => items.as_slice(),
         _ => &[],

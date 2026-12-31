@@ -25,6 +25,8 @@ use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::tools::app::App as AgentsApp;
+use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
@@ -134,6 +136,8 @@ pub struct App {
     pub sealer: Arc<dyn Sealer>,
     /// Its window for screenshots.
     pub draws: Arc<dyn Draws>,
+    /// What agents' tools ask of it: pages, and this computer's apps.
+    pub agents: Arc<dyn AgentsApp>,
 }
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
@@ -739,6 +743,7 @@ impl Runtime {
             busy: busy.clone(),
             cleanup: cleanup.clone(),
             automations: automations.clone(),
+            setups: setups.clone(),
         });
         let moving = sessions.clone();
         let canvas_saves = CanvasSaves::new(saves::Parts {
@@ -771,6 +776,11 @@ impl Runtime {
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
+            setups: setups.clone(),
+            launches: launches.clone(),
+            fetches: fetches.clone(),
+            computer: Holding::begin(asks.agents.clone(), reads.clone(), background, scope),
+            app: asks.agents,
             saves: canvas_saves.clone(),
             draws: asks.draws,
             says_change: tools::change_worded,
