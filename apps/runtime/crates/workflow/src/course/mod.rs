@@ -9,6 +9,7 @@ mod done;
 pub(crate) mod letting_go;
 mod reopening;
 pub(crate) mod shelves;
+mod stopping;
 mod written_to;
 
 use std::collections::{HashMap, HashSet};

@@ -644,8 +644,8 @@
       "owed": "A task put on Scratch and taken off is held; an aside whose lead waits to be a task comes with sessions (R3)."
     },
     "packages/runtime/tests/workflow/tasks/tasks.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "A task with no agent abandoned, done and opened again, its plan held, is held; one with a run, a review or a lead at work comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
+      "owed": "A task stopped in its lead's turn, before it, at rest, waiting on the person or on something outside, and with its push refused, and one abandoned at work, are held. Resuming comes with ResumeTask, a review stopped with reviews, and a stop in the middle of a step's end or of publishing has no scenario."
     },
     "packages/runtime/tests/workspace/launches/setups.test.ts": {
       "rust": [
@@ -1792,9 +1792,10 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/ends.ts",
         "packages/runtime-conformance/scenarios/finishing.ts",
-        "packages/runtime-conformance/scenarios/handing.ts"
+        "packages/runtime-conformance/scenarios/handing.ts",
+        "packages/runtime-conformance/scenarios/stopping.ts"
       ],
-      "owed": "A task stopped meanwhile comes with StopTask."
+      "owed": "A task stopped as its step's end is being kept has no scenario."
     },
     "packages/runtime/tests/connections/connectionLost.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/ends.ts", "packages/runtime-conformance/scenarios/turns.ts"],
@@ -2029,7 +2030,7 @@
     },
     "packages/runtime/tests/coordinator/taskActions.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
-      "owed": "A lead's turn stopped, a plan held, and tasks settled, discarded and opened again are held, with the lines both threads carry; a task at work stopped, folded into another or carried on comes with StopTask and ResumeTask (R4)."
+      "owed": "A lead's turn stopped, a plan held, and tasks settled, discarded and opened again are held, with the lines both threads carry; a task at work is stopped too; one folded into another as it is stopped, or carried on, comes with ResumeTask (R4)."
     },
     "packages/runtime/tests/coordinator/acceptTask.test.ts": {
       "rust": [
@@ -2407,8 +2408,8 @@
       "rust": ["apps/runtime/crates/workflow/src/runs/outside/mod.rs", "apps/runtime/crates/store/src/external_waits.rs"]
     },
     "packages/runtime/tests/workflow/runs/waitFor.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/outside.ts"],
-      "owed": "A wait stopped with its task, one kept over a restart, and what comes of a host's answer after either come with StopTask and recovery. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
+      "scenarios": ["packages/runtime-conformance/scenarios/outside.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
+      "owed": "One kept over a restart comes with recovery. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
     }
   }
 }

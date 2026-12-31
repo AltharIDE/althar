@@ -94,7 +94,6 @@
     "StartCloudSignIn",
     "StopHelper",
     "StopSavingCanvas",
-    "StopTask",
     "TrustBot",
     "UnlinkCloudProvider",
     "UpdateWorker",

@@ -107,7 +107,7 @@ impl Opening<'_> {
         reading: &Reading,
     ) -> Result<Result<CoordinatorSnapshot, NeedsModels>, ReadError> {
         let now = reading.clock.now_millis();
-        let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+        let facts = Facts::new(connection, reading, now, &reading.asked, true);
         let (cursor, _) = feed::standing_now(connection, &reading.instance)?;
         let (name, thread_id) = self.found(connection, reading)?;
         let thread_id = thread_id.as_str();

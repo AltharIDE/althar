@@ -9,6 +9,7 @@ use althar_rt_store::decided_from::DecidedFrom;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::course::Done;
 use althar_rt_workflow::plans::On;
@@ -43,14 +44,21 @@ fn can(standing: &Course, action: &str) -> bool {
 }
 
 impl Moves {
-    /// Its step cut short and its agents stopped, which its runs don't do yet: one with nothing to stop is told so.
-    pub(super) async fn stops(&self, task: &Named) -> Result<Outcome, NotMoved> {
+    /// Its step cut short and its agents stopped: one with nothing to stop is told so.
+    pub(super) async fn stops(&self, task: &Named, actor_id: &str) -> Result<Outcome, NotMoved> {
         let slug = &task.slug;
-        if can(&self.standing(&task.id).await?, "stop") {
-            return Err(ActError::owed("stopping a task at work").into());
+        if !can(&self.standing(&task.id).await?, "stop") {
+            return Ok(Outcome::Nothing(format!(
+                "{slug} isn’t running: there is nothing to stop."
+            )));
         }
-        Ok(Outcome::Nothing(format!(
-            "{slug} isn’t running: there is nothing to stop."
+        let said = self.said("task.stop", of_task(task), actor_id)?;
+        self.checkouts.course().stop(said, &task.id).await?;
+        (self.changes)
+            .lead_stopped(StoppedOf::Task(&task.id), Stopped::Stopped)
+            .await;
+        Ok(Outcome::Done(format!(
+            "Stopped {slug}: its step is cut short and its agents stopped. Restarting carries it on."
         )))
     }
 
@@ -69,6 +77,9 @@ impl Moves {
                 "{slug}’s lead isn’t in a turn, nor waiting to take one: there is nothing to stop."
             )));
         }
+        (self.changes)
+            .lead_stopped(StoppedOf::Thread(thread), Stopped::Interrupted)
+            .await;
         let stopped = (self.sessions).interrupt(thread, Some(TurnStopper::TaskStop), false);
         stopped.await?;
         Ok(Outcome::Done(format!(

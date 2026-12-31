@@ -9,6 +9,7 @@ use althar_rt_place::projects::waits;
 use althar_rt_place::worktrees::local::{MoveConsent, Moved, To};
 use althar_rt_read::tasks as listed;
 use althar_rt_store::{ActError, Lane};
+use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rt_workflow::course::Done;
 use althar_rt_workflow::runs::checkouts;
 use althar_rt_workflow::tasks;
@@ -16,7 +17,8 @@ use althar_wire::generated::{
     AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
     MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
     MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, SeeTaskPayload,
-    SettledWithOnePressPayload, ShelveTaskPayload, StopWaitingPayload, TaskSummary, WorksIn,
+    SettledWithOnePressPayload, ShelveTaskPayload, StopTaskPayload, StopWaitingPayload,
+    TaskSummary, WorksIn,
 };
 use althar_wire::server::Answered;
 
@@ -80,6 +82,17 @@ pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSu
             listed::task(connection, reading, &made.task_id)
         });
     read.await.map_err(read_failed("CreateTask"))
+}
+
+/// `StopTask`.
+pub async fn stop_task(asked: Commanded<StopTaskPayload>) -> Answered<()> {
+    let task_id = asked.payload.task_id.as_str();
+    let said = asked.envelope("task.stop", fields! { "taskId" => task_id });
+    let stopped = (asked.services.checkouts.course()).stop(said, task_id);
+    stopped.await.map_err(act_failed("StopTask"))?;
+    let changes = &asked.services.changes;
+    (changes.lead_stopped(StoppedOf::Task(task_id), Stopped::Stopped)).await;
+    Ok(())
 }
 
 /// `AbandonTask`.

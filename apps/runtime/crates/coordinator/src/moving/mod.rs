@@ -331,7 +331,7 @@ impl Moves {
             TaskMove::AsIs | TaskMove::SkipReview | TaskMove::Again | TaskMove::HandOn => {
                 Box::pin(self.answers_stuck(of, given)).await
             }
-            TaskMove::Stop => self.stops(task).await,
+            TaskMove::Stop => self.stops(task, actor_id).await,
             TaskMove::StopTurn => self.stops_turn(task).await,
             TaskMove::Hold => self.holds(task, actor_id).await,
             TaskMove::Restart => Box::pin(self.restarts(task, actor_id, given)).await,

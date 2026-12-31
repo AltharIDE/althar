@@ -321,6 +321,10 @@ impl Going for Told {
         NothingGoes.task_settled(project, task, now)
     }
 
+    fn task_stopped(&self, task: String) -> BoxFuture<'static, ()> {
+        NothingGoes.task_stopped(task)
+    }
+
     fn at_work(&self) -> HashSet<String> {
         NothingGoes.at_work()
     }

@@ -10,11 +10,15 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use super::asked::Asked;
+use super::line::minding::Minding;
+use crate::Reading;
 use crate::json::parse;
 
 pub struct Facts<'a> {
     pub connection: &'a Connection,
     pub instance: &'a Instance,
+    /// Who is at work here.
+    pub minding: &'a Minding,
     pub now: i64,
     pub asked: &'a Asked,
     /// Whether git says its part (`WorktreeDetails`).
@@ -26,14 +30,15 @@ pub struct Facts<'a> {
 impl<'a> Facts<'a> {
     pub fn new(
         connection: &'a Connection,
-        instance: &'a Instance,
+        reading: &'a Reading,
         now: i64,
         asked: &'a Asked,
         details: bool,
     ) -> Self {
         Self {
             connection,
-            instance,
+            instance: &reading.instance,
+            minding: &reading.minding,
             now,
             asked,
             details,

@@ -144,7 +144,7 @@ impl Opening<'_> {
         reading: &Reading,
     ) -> Result<Result<(Opened, String), NeedsModels>, ReadError> {
         let now = reading.clock.now_millis();
-        let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+        let facts = Facts::new(connection, reading, now, &reading.asked, true);
         let (cursor, positions) = feed::standing_now(connection, &reading.instance)?;
         let head = head(&facts, self.thread_id)?;
         let (held, handing_over) = (
