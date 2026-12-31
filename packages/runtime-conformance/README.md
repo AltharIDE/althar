@@ -46,6 +46,7 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
 - **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work. A scenario that ends so says `leftAtWork: true`.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.
+- **`{ app: 'told' }`** is what the runtime told the app since it was last asked, and `{ app: 'asked' }` what its agents asked of it: a page, a screenshot, this computer's apps. `does` says what the app does of each, in the order it is asked its kind: `{ asked: 'page', value: { text: '…' } }`, or an `error`. Past the last, it never answers.
 - **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
 - **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time. Of a scenario that leaves an agent at work, what search and the board keep is read before the runtime stops, as either may still be catching up with what the stop changed.
 

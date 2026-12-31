@@ -8,7 +8,10 @@ use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_record::json::Json as Kept;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, sql};
+use althar_rt_place::connections::fetches::Fetches;
+use althar_rt_place::launches::Launches;
 use althar_rt_place::projects::tasks::{CreatedTask, Tasks};
+use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::thread::end_of;
@@ -29,6 +32,8 @@ use althar_tools::failure::{Failure, Fault};
 use althar_wire::generated::WorksIn;
 
 use super::Parts;
+use super::app::App;
+use super::computer::Holding;
 use super::goals::GoalsAsked;
 use super::whereabouts::Placing;
 use crate::drafting::Drafting;
@@ -67,6 +72,13 @@ pub struct Planner {
     pub moves: Moves,
     /// The settings, as an agent reads and changes them.
     pub settings: Settings,
+    /// The setups of the folders work is done in, what runs in them, and what is fetched for them.
+    pub setups: Setups,
+    pub launches: Launches,
+    pub fetches: Fetches,
+    /// The app, for pages and this computer's apps, and the turns that hold those.
+    pub app: Arc<dyn App>,
+    pub computer: Holding,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,

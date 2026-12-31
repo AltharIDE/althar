@@ -24,6 +24,8 @@ use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::tools::app::App;
+use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
@@ -141,7 +143,7 @@ impl Runtime {
     pub async fn start(
         environment: &Environment,
         ground: Ground,
-        sealer: Arc<dyn Sealer>,
+        (sealer, hosted): (Arc<dyn Sealer>, Arc<dyn App>),
         after_open: AfterOpen,
         background: &Background,
         scope: &Scope,
@@ -685,6 +687,7 @@ impl Runtime {
             busy: busy.clone(),
             cleanup: cleanup.clone(),
             automations: automations.clone(),
+            setups: setups.clone(),
         });
         planner.is(Planner {
             parts: doing,
@@ -703,6 +706,11 @@ impl Runtime {
             planning: Arc::default(),
             moves: moves.clone(),
             settings: settings.clone(),
+            setups: setups.clone(),
+            launches: launches.clone(),
+            fetches: fetches.clone(),
+            computer: Holding::begin(hosted.clone(), reads.clone(), background, scope),
+            app: hosted,
             says_change: tools::change_worded,
             background: background.clone(),
             scope: Arc::new(scope.child()),

@@ -37,6 +37,14 @@ pub struct Keep<'a> {
     pub command: Option<&'a str>,
     /// By its name or its slug; without one, the one it runs in already, or the project's only one.
     pub repository: Option<&'a str>,
+    /// The task whose lead keeps it, which it goes with as that task's worktrees do; none kept by anyone else.
+    pub task_id: Option<&'a str>,
+}
+
+/// How a repository runs, as an agent keeps it: its command, and what makes a fresh copy ready.
+pub struct Way {
+    pub command: String,
+    pub setup: Option<String>,
 }
 
 fn refused(
@@ -136,22 +144,70 @@ fn trimmed(words: Option<&str>) -> Option<String> {
     (!words.is_empty()).then(|| words.to_owned())
 }
 
+/// The one of these a repository is named by, by its name or its slug.
+fn named<'a>(places: &'a [Binding], named: &str) -> Result<&'a Binding, ActError> {
+    let wanted = js::trim(named).to_lowercase();
+    let is_it = |one: &&Binding| one.name.to_lowercase() == wanted || one.slug == wanted;
+    places.iter().find(is_it).ok_or_else(|| {
+        let why = LaunchRefusedWhy::NoRepositoryNamed;
+        refused(why, Some(named.to_owned()), Some(names_of(places))).into()
+    })
+}
+
+fn names_of(places: &[Binding]) -> Vec<String> {
+    places.iter().map(|one| one.name.clone()).collect()
+}
+
+/// Keeps how a repository runs, or, with none, goes back to working it out from what is in it. Gives its name.
+pub fn keep_way(
+    writing: &Writing<'_>,
+    instance: &Instance,
+    actor_id: &str,
+    (project_id, repository): (&str, Option<&str>),
+    way: Option<Way>,
+) -> Result<String, ActError> {
+    let places = bindings(writing, instance, project_id)?;
+    let binding = match (repository, places.as_slice()) {
+        (Some(repository), places) => named(places, repository)?,
+        (None, [only]) => only,
+        (None, []) => {
+            return Err(ActError::Said {
+                code: Box::new(refused(LaunchRefusedWhy::NoneToKeep, None, None)),
+                words: format!(
+                    "The project has no repository on {} to keep a way to run.",
+                    this_device()
+                ),
+            });
+        }
+        (None, places) => {
+            let why = LaunchRefusedWhy::WhichRepository;
+            return Err(refused(why, None, Some(names_of(places))).into());
+        }
+    };
+    let (command, setup) = way.map(|way| (way.command, way.setup)).unzip();
+    let setup = setup.flatten();
+    writing.run(
+        sql!("UPDATE repository_bindings SET run_command = ?1, run_setup = ?2 WHERE id = ?3"),
+        (&command, &setup, &binding.id),
+    )?;
+    let payload = fields! {
+        "repository" => binding.name.as_str(),
+        "command" => command,
+        "setup" => setup,
+    };
+    let kind = "project.run_command_kept";
+    record(writing, project_id, actor_id, kind, payload)?;
+    Ok(binding.name.clone())
+}
+
 /// Which of the project's repositories here it runs in.
 fn chosen<'a>(
     places: &'a [Binding],
     asked: &Keep<'_>,
     was: Option<&Kept>,
 ) -> Result<&'a Binding, ActError> {
-    let names = || places.iter().map(|one| one.name.clone()).collect();
-    if let Some(named) = asked.repository {
-        let wanted = js::trim(named).to_lowercase();
-        let found = places
-            .iter()
-            .find(|one| one.name.to_lowercase() == wanted || one.slug == wanted);
-        return found.ok_or_else(|| {
-            let why = LaunchRefusedWhy::NoRepositoryNamed;
-            refused(why, Some(named.to_owned()), Some(names())).into()
-        });
+    if let Some(repository) = asked.repository {
+        return named(places, repository);
     }
     let found = match (was, places) {
         (Some(was), _) => places.iter().find(|one| one.id == was.binding_id),
@@ -166,7 +222,12 @@ fn chosen<'a>(
                 this_device()
             ),
         },
-        _ => refused(LaunchRefusedWhy::WhichRepositoryIn, None, Some(names())).into(),
+        _ => refused(
+            LaunchRefusedWhy::WhichRepositoryIn,
+            None,
+            Some(names_of(places)),
+        )
+        .into(),
     })
 }
 
@@ -210,7 +271,7 @@ pub fn keep(
             "position" => last.unwrap_or(-1) + 1,
             "kept_by_actor_id" => actor_id.to_owned(),
             "created_at" => writing.timestamp()?,
-            "task_id" => None::<String>,
+            "task_id" => asked.task_id.map(str::to_owned),
         ))?;
         let payload = fields! {
             "name" => name,
@@ -234,7 +295,7 @@ pub fn keep(
             "name" => name.clone(),
             "command" => command.clone(),
             "kept_by_actor_id" if (!was.theirs).then(|| actor_id.to_owned()),
-            "task_id" => None::<String>,
+            "task_id" => asked.task_id.filter(|_| !was.theirs).map(str::to_owned),
         ),
     )?;
     let payload = fields! {

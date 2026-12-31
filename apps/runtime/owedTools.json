@@ -4,13 +4,7 @@
     {
       "area": "Errands",
       "needs": "The errands’ store and their steps (connections/errands/errands.ts), and Errands.execute, which every tool the person asks for goes through.",
-      "tools": [
-        "keep_errand",
-        "read_errands",
-        "pause_errand",
-        "resume_errand",
-        "cancel_errand"
-      ]
+      "tools": ["keep_errand", "read_errands", "pause_errand", "resume_errand", "cancel_errand"]
     },
     {
       "area": "Pushes, releases and the merge queue",
@@ -70,20 +64,6 @@
       ]
     },
     {
-      "area": "Worktrees and what runs in them",
-      "needs": "Git’s work on a worktree’s folder, the launches and what they print, and a page to take a picture of.",
-      "tools": [
-        "install_dependencies",
-        "record_setup",
-        "fetch_from_remote",
-        "screenshot",
-        "run_project",
-        "stop_project",
-        "set_run_command",
-        "keep_run"
-      ]
-    },
-    {
       "area": "Reviews",
       "needs": "The review drafts’ store and the runs of reviews.",
       "tools": [
@@ -100,11 +80,7 @@
     {
       "area": "Helpers",
       "needs": "The agents a lead starts beside it, and their threads.",
-      "tools": [
-        "ask_helper",
-        "start_helper",
-        "stop_helper"
-      ]
+      "tools": ["ask_helper", "start_helper", "stop_helper"]
     },
     {
       "area": "Plans, tasks and what they do next",
@@ -127,43 +103,7 @@
     {
       "area": "Canvases",
       "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
-      "tools": [
-        "canvas_get",
-        "canvas_publish",
-        "canvas_look",
-        "canvas_open",
-        "canvas_resolve",
-        "canvas_archive"
-      ]
-    },
-    {
-      "area": "The page beside a conversation",
-      "needs": "The desktop app’s end of it, over the host port. What each call asks of the page is read here already.",
-      "tools": [
-        "page_state",
-        "page_open",
-        "page_move",
-        "page_viewport",
-        "page_snapshot",
-        "page_screenshot",
-        "page_logs",
-        "page_click",
-        "page_hover",
-        "page_type",
-        "page_press",
-        "page_scroll",
-        "page_select",
-        "page_wait",
-        "page_evaluate",
-        "page_dialog"
-      ]
-    },
-    {
-      "area": "This computer’s apps",
-      "needs": "The host’s program that drives them, and who holds an app. A call is read here already.",
-      "tools": [
-        "computer"
-      ]
+      "tools": ["canvas_get", "canvas_publish", "canvas_look", "canvas_open", "canvas_resolve", "canvas_archive"]
     }
   ]
 }
