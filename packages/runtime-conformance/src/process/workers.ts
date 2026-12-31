@@ -1,9 +1,12 @@
 import { createECDH, createHash, createPrivateKey, createPublicKey } from 'node:crypto'
 import { request as asked } from 'node:https'
+import { connect } from 'node:net'
 import { setTimeout } from 'node:timers/promises'
 
 import type { WorkerGrant } from '@althar/contracts'
-import { connectWorker, type HomeSaid, type WorkerHello, type WorkerTarget } from '@althar/worker-protocol/testing'
+import { connectWorker, type HomeSaid, type WorkerHello, type WorkerSays, type WorkerTarget } from '@althar/worker-protocol/testing'
+
+import { workerFolders } from './workerFolders'
 
 /*
  * A person's other computers that run tasks, as the workspace's workers are: each with a key of its own, joined by a code the
@@ -19,13 +22,18 @@ export type WorkerAct =
   | { readonly granted: unknown }
   /**
    * Comes in, saying this in its hello, and is heard: what the workspace said first. Asked whether it can fetch a repository, it can,
-   * unless this is why not.
+   * unless this is why not. One that works does what it is asked: it keeps tasks' folders, and runs what it is told to in them
+   * (workerFolders.ts).
    */
-  | { readonly connects: Told<WorkerHello>; readonly cantFetch?: string }
+  | { readonly connects: Told<WorkerHello>; readonly cantFetch?: string; readonly works?: true }
   /** What the workspace has said to it since it was last asked, but for its answers to its heartbeats. */
   | 'heard'
-  /** Goes, its connection cut. */
+  /** Goes, its connection cut: what it runs goes on. */
   | 'leaves'
+  /** Goes, and starts again: what it ran is gone, and its folders stay. */
+  | 'restarts'
+  /** The files its task folders hold. */
+  | 'holds'
 
 /** What its hello says of the harness's worker unless a scenario has it otherwise: one of now, set up by its workspace. */
 const HELLO = {
@@ -36,6 +44,40 @@ const HELLO = {
   updatesOnRequest: true,
   takesNamedRelease: true,
   release: '0.0.1',
+} satisfies WorkerHello
+
+/** What the hello of one that works says besides: a worker of now, which runs codex, a command and a terminal in a task's folder. */
+const WORKS = {
+  capabilities: [
+    {
+      projectId: '*',
+      providerId: 'codex',
+      workspaceSetup: true,
+      managedCommands: true,
+      managedPreview: true,
+      workspaceSets: true,
+      helperAgents: true,
+      skillFiles: true,
+      helperSkillFiles: true,
+      helperCheckouts: true,
+      fileReads: true,
+      workspaceIndex: true,
+      fileWrites: true,
+      manyCommands: true,
+      terminals: true,
+      folderFiles: true,
+      folderRuns: true,
+      refPuts: true,
+      keptHelpers: true,
+      fileParts: true,
+    },
+  ],
+  signedIn: ['codex'],
+  readiness: { sandboxStarts: true, tools: [{ name: 'git', version: '2.43.0' }], agents: [{ providerId: 'codex', starts: true }] },
+  // It keeps no history its workspace knows of: each send carries it whole.
+  keepsTaskFolders: true,
+  bringsHome: true,
+  updatesOnRequest: false,
 } satisfies WorkerHello
 
 /** What a scenario may have a hello say, as data. */
@@ -119,41 +161,82 @@ const saidOf = (said: HomeSaid) => {
 export const workersHere = () => {
   const grants = new Map<string, Omit<WorkerTarget, 'key'> & { readonly workerId: string }>()
   const open = new Map<string, { readonly leave: () => void; readonly heard: Array<HomeSaid>; readonly why: () => string | undefined }>()
+  const folders = new Map<string, ReturnType<typeof workerFolders>>()
+  let connections = 0
   const leaves = (name: string) => {
     open.get(name)?.leave()
     open.delete(name)
   }
-  const comes = async (name: string, hello: WorkerHello, cantFetch: string | undefined) => {
+  const comes = async (name: string, asked: WorkerHello, cantFetch: string | undefined, works: boolean) => {
     const grant = grants.get(name)
     if (grant === undefined) throw new Error(`No worker is enrolled as ${name}`)
     leaves(name)
     const heard: Array<HomeSaid> = []
     let why: string | undefined
     const target = { ...grant, key: keyOf(name).key }
-    const { say, leave } = connectWorker(
-      target,
-      (said) => {
-        if (said.case !== 'heartbeat') heard.push(said)
-        if (said.case !== 'repositoryCheck') return
-        const { checkId } = said.value
-        say({ case: 'repositoryChecked', value: { checkId, fetches: cantFetch === undefined, problem: cantFetch ?? '' } })
+    const does = works ? (folders.get(name) ?? workerFolders()) : undefined
+    if (does !== undefined) folders.set(name, does)
+    connections += 1
+    const ids = {
+      workerId: grant.workerId,
+      journalId: `wjn_${digits(name)}`,
+      connectionId: `wcn_${digits(works ? `${name}, connected ${connections} times` : `${name}, connected`)}`,
+    }
+    const hello = { ...HELLO, ...(works ? WORKS : {}), ...ids, ...asked }
+    const { reportsSignIn } = hello
+    const { signedIn, capacity }: WorkerHello = hello
+    const streams: Array<{ readonly leave: () => void }> = []
+    let waiting: { readonly say: (payload: WorkerSays) => void; sequence: number } | undefined
+    let gone = false
+    /** Its stream that waits for work: one that works opens the next as this takes some. */
+    const waits = () => {
+      if (gone) return
+      const mine: { said?: ((said: HomeSaid) => void) | undefined } = {}
+      const { say, leave, previews } = connectWorker(
+        target,
+        (said) => {
+          if (said.case !== 'heartbeat') heard.push(said)
+          if (said.case === 'repositoryCheck')
+            say({
+              case: 'repositoryChecked',
+              value: { checkId: said.value.checkId, fetches: cantFetch === undefined, problem: cantFetch ?? '' },
+            })
+          // What a command serves on this computer's loopback, reached through its worker.
+          if (works && said.case === 'previewOpen') previews(said.value.tunnelId, () => connect(said.value.port, '127.0.0.1'))
+          mine.said?.(said)
+        },
+        (ended) => {
+          if (!works) why ??= ended
+        },
+      )
+      const stream = { say, sequence: 0 }
+      streams.push({ leave })
+      // Beside what it does now: what it answers this one goes first.
+      mine.said = does?.serves(say, () => {
+        if (waiting === stream) waiting = undefined
+        void setTimeout(5).then(waits)
+      })
+      waiting = stream
+      say({ case: 'hello', value: { ...hello, detachedRuns: does?.detached() ?? hello.detachedRuns ?? [] } })
+    }
+    waits()
+    const beats = setInterval(
+      () => {
+        if (waiting === undefined) return
+        const more = { ...(signedIn === undefined ? {} : { signedIn }), ...(capacity === undefined ? {} : { capacity }) }
+        waiting.sequence += 1
+        waiting.say({ case: 'heartbeat', value: { sequence: waiting.sequence, reportsSignIn, ...more } })
       },
-      (ended) => (why ??= ended),
+      works ? 500 : BEATS,
     )
-    const ids = { workerId: grant.workerId, journalId: `wjn_${digits(name)}`, connectionId: `wcn_${digits(`${name}, connected`)}` }
-    say({ case: 'hello', value: { ...HELLO, ...ids, ...hello } })
-    let sequence = 0
-    const { reportsSignIn, signedIn, capacity } = { ...HELLO, ...hello }
-    const beats = setInterval(() => {
-      const more = { ...(signedIn === undefined ? {} : { signedIn }), ...(capacity === undefined ? {} : { capacity }) }
-      say({ case: 'heartbeat', value: { sequence: ++sequence, reportsSignIn, ...more } })
-    }, BEATS)
     open.set(name, {
       heard,
       why: () => why,
       leave: () => {
+        gone = true
         clearInterval(beats)
-        leave()
+        does?.away()
+        for (const stream of streams) stream.leave()
       },
     })
     const from = Date.now()
@@ -167,12 +250,17 @@ export const workersHere = () => {
   return {
     act: async (name: string, act: WorkerAct): Promise<unknown> => {
       if (act === 'leaves') return leaves(name)
+      if (act === 'restarts') {
+        leaves(name)
+        return folders.get(name)?.restarts()
+      }
+      if (act === 'holds') return folders.get(name)?.holds() ?? []
       if (act === 'heard') {
         const one = open.get(name)
         const said = (one?.heard.splice(0) ?? []).map(saidOf)
         return { said, ...(one?.why() === undefined ? {} : { ended: one.why() }) }
       }
-      if ('connects' in act) return await comes(name, act.connects as WorkerHello, act.cantFetch)
+      if ('connects' in act) return await comes(name, act.connects as WorkerHello, act.cantFetch, act.works === true)
       if ('granted' in act) {
         const { port, authority, certificate, serverName, workerId } = act.granted as WorkerGrant
         return void grants.set(name, { port, authority, certificate, serverName, workerId })
@@ -190,6 +278,7 @@ export const workersHere = () => {
     close: () => {
       for (const one of open.values()) one.leave()
       open.clear()
+      for (const one of folders.values()) one.close()
     },
   }
 }

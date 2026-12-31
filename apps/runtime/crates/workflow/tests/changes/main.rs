@@ -42,6 +42,7 @@ mod resolving;
 mod resolving_checks;
 mod resolving_waits;
 mod resolving_words;
+mod screenshots;
 mod settled;
 mod settling;
 mod shipping;

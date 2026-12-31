@@ -10,6 +10,7 @@ mod queueing;
 mod reading;
 pub(crate) mod releases;
 pub(crate) mod rerunning;
+pub(crate) mod screenshots_comment;
 pub(crate) mod task_pulls;
 pub mod tools;
 mod watching;

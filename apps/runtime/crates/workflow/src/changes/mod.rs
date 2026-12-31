@@ -69,6 +69,7 @@ pub mod review_shown;
 mod rounds;
 pub mod rules_change;
 mod said;
+mod screenshots;
 mod settled;
 mod settling;
 pub mod ship;
@@ -101,7 +102,7 @@ use futures_util::future::BoxFuture;
 
 use self::after_end::Ends;
 pub use self::attach::Attached;
-use self::attach::Attaches;
+use self::attach::{Asker, Attaches};
 use self::conflicts::Looks;
 use self::lead::Lead;
 use self::look_here::sweeps_every;
@@ -508,22 +509,38 @@ impl Changes {
         pull_request: String,
         start: bool,
     ) -> Result<Attached, Failed> {
-        self.asked(
-            cause,
-            "Changes.attach",
-            task_id,
-            move |of, task_id| async move {
-                let listening = &of.listening;
-                let attaching =
-                    Box::pin(listening.attach(&task_id, &pull_request, Attaches::Asked { start }));
+        let attaching = Self::attaching(pull_request, start, Asker::Person);
+        (self.asked(cause, "Changes.attach", task_id, attaching)).await
+    }
+
+    /// The same, as the coordinator does it.
+    pub async fn attach_as_coordinator(
+        &self,
+        task_id: String,
+        pull_request: String,
+        start: bool,
+    ) -> Result<Attached, Failed> {
+        let attaching = Self::attaching(pull_request, start, Asker::Coordinator);
+        (self.in_turn("Changes.attach", task_id, attaching)).await
+    }
+
+    fn attaching(
+        pull_request: String,
+        start: bool,
+        by: Asker,
+    ) -> impl FnOnce(Arc<Inner>, String) -> BoxFuture<'static, Result<Attached, Failed>> + Send + 'static
+    {
+        move |of, task_id| {
+            Box::pin(async move {
+                let (listening, on) = (&of.listening, Attaches::Asked { start, by });
+                let attaching = Box::pin(listening.attach(&task_id, &pull_request, on));
                 let attached = listening.attaching.with_lock("", attaching).await?;
                 if !attached.asks {
                     of.wake.offer(Some(task_id));
                 }
                 Ok(attached)
-            },
-        )
-        .await
+            })
+        }
     }
 
     /// Pushes the task's branch to its pull request, up to the commit the person saw: the pull request's address.

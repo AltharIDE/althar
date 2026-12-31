@@ -376,6 +376,12 @@ impl Stage {
         }
     }
 
+    /// Keeps a file in the store, as what an agent hands back is.
+    pub async fn artifact(&self, bytes: Vec<u8>) -> althar_rt_store::artifacts::Put {
+        let artifacts = &self.queries.reading.config.artifacts;
+        artifacts.put(bytes).await.expect("it is kept")
+    }
+
     /// Althar stops, and starts again, giving what an earlier launch owed.
     pub async fn starts_again(&mut self) {
         self.starts_listening().await;

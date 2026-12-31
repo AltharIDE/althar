@@ -10,7 +10,7 @@ use althar_kit::js;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 use althar_rules::reach::RunCommand;
-use althar_rules::system::Machine;
+use althar_rules::system::{Machine, Platform};
 use rusqlite::Connection;
 
 use super::run_process::{KeptFor, ready_first, run_of};
@@ -85,6 +85,8 @@ pub(super) struct Facts {
     pub runnable: Option<String>,
     pub on: Option<String>,
     pub port: Option<i64>,
+    /// The worker it is of, as the person calls it.
+    pub worker: Option<String>,
 }
 
 fn code(why: LaunchRefusedWhy, facts: Facts) -> ErrorCode {
@@ -94,7 +96,7 @@ fn code(why: LaunchRefusedWhy, facts: Facts) -> ErrorCode {
         repositories: facts.repositories,
         task: facts.task,
         runnable: facts.runnable,
-        worker: None,
+        worker: facts.worker,
         on: facts.on,
         port: facts.port,
     }
@@ -250,8 +252,17 @@ impl Project {
 
 /// How a runnable runs from a root: its repository's own way, or its command after its repository's setup; none where its
 /// own way can't be told. It waits on the disk.
-pub(super) fn run_of_kept(kept: &Kept, binding: &Binding, root: &Path) -> Option<RunCommand> {
-    let machine = Machine::local();
+pub(super) fn run_of_kept(
+    kept: &Kept,
+    binding: &Binding,
+    root: &Path,
+    on: Platform,
+) -> Option<RunCommand> {
+    // Its files are read here, for the system it runs on.
+    let machine = Machine {
+        platform: on,
+        ..Machine::local()
+    };
     let folder = binding.within(root);
     let (folder, root) = (folder.to_string_lossy(), root.to_string_lossy());
     let setup = binding.run_setup.as_deref();

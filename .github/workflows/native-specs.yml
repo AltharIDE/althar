@@ -43,9 +43,9 @@ on:
         type: boolean
         default: false
       apart:
-        description: Whether the first part goes on to the specs run apart from the rest, on a keyring, the screen itself or a desktop.
-        type: boolean
-        default: true
+        description: What the first part goes on to of the specs run apart from the rest, on a keyring, the screen itself or a desktop; all, all but pairing, or nothing.
+        type: string
+        default: all
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -313,9 +313,9 @@ jobs:
           exit "${failed:-0}"
       # A workspace paired, on the system's own keyring, by the native app and by the Electron one before it: apart from the
       # rest and after them, as it changes which keychain is a Mac's own.
-      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart == 'all' && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
-      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart == 'all' && matrix.part == 1 && runner.os == 'macOS' }}
         working-directory: apps/desktop
         run: |
           keychain="$RUNNER_TEMP/althar-native.keychain-db"
@@ -338,7 +338,7 @@ jobs:
             security set-generic-password-partition-list -S "$both" -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null
           done
       - name: Pairing, on the system's keyring
-        if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && inputs.apart == 'all' && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         run: |
@@ -352,7 +352,7 @@ jobs:
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
             *) "${pairing[@]}" ;;
           esac
-      - if: ${{ always() && inputs.electron && !inputs.beside && inputs.apart && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ always() && inputs.electron && !inputs.beside && inputs.apart == 'all' && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
       # An agent's use of the computer, on the screen itself, as desktop.yml tries the Electron app's: two apps of the spec's own,
       # one written in and one read, which are Electron's.

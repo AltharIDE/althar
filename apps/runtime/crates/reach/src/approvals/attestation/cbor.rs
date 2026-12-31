@@ -36,6 +36,59 @@ impl<'a> Cbor<'a> {
     }
 }
 
+impl Cbor<'_> {
+    /// What a map holds by a number, as a COSE key names its parts; none where it is no map or hasn't it.
+    pub fn part(&self, number: i64) -> Option<&Self> {
+        let Self::Map(entries) = self else {
+            return None;
+        };
+        let found = entries.iter().find(|(key, _)| *key == Self::Number(number));
+        found.map(|(_, value)| value)
+    }
+
+    /// Writes it the one way it is said shortest, a map in the order it has.
+    fn write(&self, into: &mut Vec<u8>) {
+        fn head(kind: u8, of: u64, into: &mut Vec<u8>) {
+            let bytes = of.to_be_bytes();
+            let (info, most) = match of {
+                0..24 => return into.push((kind << 5) | bytes[7]),
+                24..=0xff => (24, 1),
+                0x100..=0xffff => (25, 2),
+                0x1_0000..=0xffff_ffff => (26, 4),
+                _ => (27, 8),
+            };
+            into.push((kind << 5) | info);
+            into.extend_from_slice(&bytes[8 - most..]);
+        }
+        match self {
+            Self::Number(number) if *number < 0 => head(1, number.unsigned_abs() - 1, into),
+            Self::Number(number) => head(0, number.unsigned_abs(), into),
+            Self::Bytes(bytes) => {
+                head(2, bytes.len() as u64, into);
+                into.extend_from_slice(bytes);
+            }
+            Self::Text(text) => {
+                head(3, text.len() as u64, into);
+                into.extend_from_slice(text.as_bytes());
+            }
+            Self::List(each) => {
+                head(4, each.len() as u64, into);
+                each.iter().for_each(|one| one.write(into));
+            }
+            Self::Map(entries) => {
+                head(5, entries.len() as u64, into);
+                for (key, value) in entries {
+                    key.write(into);
+                    value.write(into);
+                }
+            }
+            Self::Boolean(is) => into.push(if *is { 0xf5 } else { 0xf4 }),
+            Self::Null => into.push(0xf6),
+            Self::Undefined => into.push(0xf7),
+        }
+    }
+}
+
 /// The bytes a value is.
 pub fn bytes<'a>(value: Option<&Cbor<'a>>) -> Read<&'a [u8]> {
     match value {
@@ -143,4 +196,23 @@ pub fn read(bytes: &[u8]) -> Read<Cbor<'_>> {
         return Err(Unread("Bytes after the value"));
     }
     Ok(value)
+}
+
+/// The first value of `bytes`, and what stands after it.
+pub fn first(bytes: &[u8]) -> Read<(Cbor<'_>, &[u8])> {
+    let mut reader = Reader(bytes);
+    Ok((reader.value(0)?, reader.0))
+}
+
+/// The first value of `bytes`, the bytes that say it, and what stands after it; refused where it isn't said the one way it is
+/// shortest, as those bytes are kept and compared.
+pub fn first_as_said(bytes: &[u8]) -> Read<(Cbor<'_>, &[u8], &[u8])> {
+    let (value, rest) = first(bytes)?;
+    let said = &bytes[..bytes.len() - rest.len()];
+    let mut shortest = Vec::with_capacity(said.len());
+    value.write(&mut shortest);
+    if shortest != said {
+        return Err(Unread("A value said a longer way"));
+    }
+    Ok((value, said, rest))
 }

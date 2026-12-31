@@ -291,16 +291,15 @@ impl Core {
             return Ok(false);
         }
         if !idle {
-            // Its stop waits for this to be over: what is still being said goes to whoever has the thread next.
-            let said = async {
+            // A stop ends the wait: a message may be long in coming, as while its attachments are made ready.
+            let over = async {
                 tokio::select! {
-                    biased;
-                    () = self.batches.ready(thread_id) => true,
-                    _ = running.stop_recorded.wait() => false,
+                    () = self.batches.ready(thread_id) => {}
+                    () = running.stop_recorded.wait() => {}
                 }
             };
-            if !looping.outside(said).await {
-                running.now().stop_next = None;
+            looping.outside(over).await;
+            if running.now().stopping {
                 return Ok(false);
             }
         }

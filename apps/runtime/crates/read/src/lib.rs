@@ -75,6 +75,9 @@ const ASKS: usize = 12;
 pub use nulls::said_null;
 pub use rusqlite::Connection;
 
+/// Whether a connection's conversations take a picture, by its product, its API's address and its pages'.
+pub type TakesPictures = fn(product: &str, api_url: &str, web_url: &str) -> bool;
+
 /// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.
 #[derive(Clone)]
 pub struct Reading {
@@ -85,6 +88,8 @@ pub struct Reading {
     pub minding: Minding,
     /// What looking for tasks' conflicts found that the record doesn't say.
     pub looked_for: Arc<LookedFor>,
+    /// Which connections' conversations take a picture.
+    pub takes_pictures: TakesPictures,
     /// How far each card was worked out here.
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
@@ -103,6 +108,7 @@ impl Reading {
             clock,
             minding: Minding::default(),
             looked_for: Arc::default(),
+            takes_pictures: standing::pictures::by_product,
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
             showing: None,
@@ -126,7 +132,7 @@ impl Reading {
 /// A card a read showed: its task, its view, and how far the feed was.
 type Showing = (String, String, i64);
 
-/// What a card a read showed is to those who read it: [`Looked::shown`] to a window, else [`Looked::read_unseen`].
+/// What is done with a card a read showed: [`Looked::shown`], or nothing where no window shows it.
 type Shows = fn(&Looked, &str, &str, (i64, i64));
 
 /// Every screen's reads (`Queries`, packages/runtime/src/read/queries/queries.ts).
@@ -194,15 +200,15 @@ impl Queries {
         self.read_like(lane, like, Looked::shown, read).await
     }
 
-    /// The same, of what no window shows, as what is counted for the app's badge: its cards are looked at again, but nobody saw
-    /// them so, and a change that leaves one as it is here is still said.
+    /// The same, of what no window shows, as what is counted for the app's badge: its cards are as they were last kept, and are
+    /// neither looked at again for it nor shown to anyone.
     pub async fn read_cards_unseen<T: Send + 'static>(
         &self,
         lane: Lane,
         like: &str,
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
-        self.read_like(lane, like, Looked::read_unseen, read).await
+        self.read_like(lane, like, |_, _, _, _| (), read).await
     }
 
     async fn read_like<T: Send + 'static>(

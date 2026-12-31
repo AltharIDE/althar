@@ -11,6 +11,7 @@ use althar_record::{Cause, fields};
 use althar_rt_place::agents::accounts::limits::Ranking;
 use althar_rt_place::agents::models::preferences::is_agent_off;
 use althar_rt_place::agents::models::presets::{Preset, pick_of, presets_in};
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::worktrees::local::{Moved, To};
 use althar_rt_read::thread::end_of;
 use althar_rt_sessions::briefs::news::ModelNames;
@@ -413,6 +414,7 @@ impl Moves {
             return Ok((own, false));
         }
         let (project, task) = (of.project_id.to_owned(), of.task.id.clone());
+        self.changes.look_at_remotes(RemotesOf::Task(task.clone()));
         let end = (self.queries).read_cards(Lane::Interactive, move |connection, reading| {
             end_of(connection, reading, (&project, &task))
         });

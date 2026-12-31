@@ -119,6 +119,25 @@ async fn a_stop_asked_twice_is_done_for_both_whichever_comes_first() {
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
 }
 
+/// The clock stands still, so an agent's time to end its turn never passes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_doesnt_wait_for_a_message_still_being_made_ready() {
+    let runtime = Runtime::start().await;
+    let sessions = runtime.sessions().clone();
+    let preparing = sessions.clone();
+    let never = std::future::pending::<()>();
+    let mut preparing = async move { preparing.accepting(THREAD, never).await }.boxed();
+    assert!(poll!(&mut preparing).is_pending());
+    runtime.lead().await;
+    // Its first turn reaches its wait for the rest of what they say.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stop = sessions.stop(THREAD, TurnStopper::Person);
+    let stopped = tokio::time::timeout(Duration::from_secs(10), stop).await;
+    stopped.expect("it still stops").unwrap();
+    assert_eq!(runtime.rows(TURNS), "[]");
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+}
+
 /// Where agents may run: anywhere, but while it holds or refuses.
 #[derive(Default)]
 struct Place {
