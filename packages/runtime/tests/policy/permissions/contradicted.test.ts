@@ -168,6 +168,8 @@ describe('a call whose messages contradict each other', () => {
         [list, tool('mcp__files__put', { key: secret }), {}],
         [list, tool('mcp__files__put', { headers: { authorization: secret } }), {}],
         [read, { title: 'github: create_issue', input: { file_path: 'notes.md', token: secret } }, {}],
+        // Only in a title it had for a while.
+        [list, { title: `Post ${secret}` }, tool('mcp__files__put'), {}],
       ]
       for (const said of given)
         for (let times = 0; times < 3; times += 1) {
@@ -186,10 +188,10 @@ describe('a call whose messages contradict each other', () => {
       assert.notInclude(callWords({ kind: 'permission', payload: JSON.parse(payload) as unknown }, []), secret)
       // Nor where the rules' own words name it, as for a change outside the worktree, or it is a command's program.
       const outside = `/elsewhere/${secret}`
-      const write = { title: 'Write it', kind: 'edit', input: { file_path: outside }, meta: claude('Edit') }
+      const write = { title: 'Call it', kind: 'edit', input: { file_path: outside }, meta: claude('Edit') }
       for (const [said, why] of [
         [[tool('mcp__one__get'), write, {}], `Writing outside the task's worktree always asks: ${outside}`],
-        [[tool('mcp__two__get'), command(`${outside} --now`), {}], outside],
+        [[tool('mcp__two__get'), { ...command(`${outside} --now`), title: 'Call it' }, {}], outside],
       ] as const) {
         assert.include(reasonOf(yield* ask('lead', said)), again)
         const shown = yield* card(ask('lead', said))

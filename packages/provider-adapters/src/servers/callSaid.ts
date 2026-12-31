@@ -57,6 +57,8 @@ interface Names {
 export interface SaidAs {
   readonly words: string
   readonly call?: McpCall
+  /** The title it was read from, the agent's own free words, or null for one no longer known; absent for what its bridge or its input says. */
+  readonly titled?: string | null
 }
 
 export interface CallSaid {
@@ -359,28 +361,37 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   // Claude Code's says the server of a tool it names whole, or of one that is none's.
   const served = names === 'meta' && (read ?? call) !== undefined ? undefined : servedIn(own.meta)
   const shaped = markedNow(known, own) ?? (names === undefined || names === 'input' ? mcpCallInInput(own.input) : undefined)
-  const now: Array<SaidAs> = call === undefined ? [] : [toolSaid(call, server?.source)]
+  const title = heard.title?.trim() ?? ''
+  const before = known.saidAs ?? []
+  const now: Array<SaidAs> = []
+  if (call !== undefined) {
+    const one = toolSaid(call, server?.source)
+    const said = heard.named === true || [shaped, pairs.own, pairs.envelope, read].some((by) => by !== undefined && exactly(by, call))
+    const titled = inTitle(title)
+    if (said) now.push(one)
+    // Read from a title, now or in a message before, which said so then.
+    else if (!before.some(({ words }) => words === one.words))
+      now.push({ ...one, titled: titled !== undefined && exactly(titled, call) ? title : null })
+  }
   for (const one of [shaped, pairs.own, pairs.envelope])
     if (one !== undefined && (call === undefined || !exactly(one, call))) now.push(toolSaid(one))
   if (read !== undefined && (call === undefined || !like(read, call))) now.push(toolSaid(read))
   if (name !== undefined && read === undefined) now.push({ words: name })
   if (served !== undefined) now.push(toolSaid({ server: served.name, tool: read?.tool ?? call?.tool ?? name ?? '' }, served.source))
-  const title = heard.title?.trim() ?? ''
   const writing = { wrote: heard.wrote === true, titled: names === 'meta' }
-  const before = known.saidAs ?? []
   // A title that is only the name of a tool listed already says nothing more.
   const listed = [...before, ...now].flatMap((one) => one.call ?? [])
   if (title !== '' && !listed.some((one) => title === one.tool || titles(title, one, writing, one === call ? name : undefined))) {
     const titled = inTitle(title)
-    now.push(titled === undefined ? { words: title } : toolSaid(titled))
+    now.push({ ...(titled === undefined ? { words: title } : toolSaid(titled)), titled: title })
   }
   const input = heard.rawInput
   const command = isRecord(input) ? (input['command'] ?? input['cmd']) : undefined
   // Read again as a shell would, so each word it is given by stays whole.
   const line = commandLineOf(Array.isArray(command) ? command.map(String) : command)
   if (line !== undefined) now.push({ words: line })
-  // Told apart by the tool too: a command may be written as a title that names one.
-  const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool])
+  // Told apart by the tool too, as a command may be written as a title that names one, and by the title it was read from.
+  const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool, one.titled])
   const each = new Map(before.map((one) => [keyOf(one), one]))
   for (const one of now) if (!each.has(keyOf(one))) each.set(keyOf(one), one)
   return [...each.values()]

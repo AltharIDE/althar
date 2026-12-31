@@ -361,9 +361,10 @@ goes to the judge. How the judge works:
   and path it was said to have; a notification says none of it. A call that is
   more than a card can say, that was given what the store keeps of no call (a
   file's contents, a post's words, anything but its command, its paths and the
-  name of what it acts on), or that may be two things that can't be undone (two
-  commands, two tools, one tool given two inputs, or two places to delete), is
-  refused rather than shown in part. Filling in
+  name of what it acts on), that had an earlier title in the agent's own words, or
+  that may be two things that can't be undone (two commands, two tools, one tool
+  given two inputs, two places to delete, or a move), is refused rather than
+  shown in part. Filling in
   what was missing of a call here, or saying it more precisely, is no
   contradiction, and such a call is judged by what its request says. How many
   were refused, went clean on the retry or became a card is counted in the

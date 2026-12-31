@@ -1284,7 +1284,9 @@ const unlessEither = (request: PermissionRequest, verdict: Verdict, context: Rul
 
 /**
  * Whether a contradicted call may be more than one thing that can't be undone, where a yes to one could allow another: two
- * commands, two tools, one tool given two inputs, whichever of its names each came with, or a change to two places.
+ * commands, two tools, one tool given two inputs, whichever of its names each came with, a change to
+ * two places, or two kinds of change to one. A move is always two: it takes from one place and writes to another, and nothing in
+ * the places it names says which is which.
  */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
   const inputs = inputsOf(request)
@@ -1301,7 +1303,9 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
     const { mcp: _, ...here } = one
     return pathsOf(one).flatMap((path) => {
       const located = locate(places(context), context.worktree, path)
-      return lastingKept({ ...here, paths: [located], rawInput: undefined }, context)?.reason ?? []
+      const why = lastingKept({ ...here, paths: [located], rawInput: undefined }, context)?.reason
+      if (why === undefined) return []
+      return one.kind === 'move' ? [`from ${why}`, `to ${why}`] : [`${one.kind} ${why}`]
     })
   })
   return new Set(acts).size > 1

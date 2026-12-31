@@ -24,8 +24,13 @@ const writtenOut = (one: string) => `\\u{${one.codePointAt(0)!.toString(16)}}`
  */
 const plain = (words: string) => words.replace(/\\(?=u\{)|(?<=^| ) | $|(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}“”]/gu, writtenOut)
 
+/** Whether an input that is the call itself, `{ server, tool, arguments }`, says something beside them. */
+const saysBeside = (input: unknown) =>
+  mcpArgumentsOf(input) !== input && Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))
+
 const saysNothing = (input: unknown) => {
   const held = mcpArgumentsOf(input)
+  if (saysBeside(input)) return false
   return held === null || (typeof held === 'object' && Object.keys(held).length === 0)
 }
 
@@ -54,16 +59,30 @@ const namesIt = (key: string, value: unknown) =>
  */
 const showable = (input: unknown): boolean => {
   const held = mcpArgumentsOf(input)
-  if (typeof held !== 'object' || held === null || Array.isArray(held)) return false
-  // A call given as `{ server, tool, arguments }` says nothing beside them.
-  if (held !== input && Object.keys(input as object).some((key) => !['server', 'tool', 'arguments'].includes(key))) return false
+  if (saysBeside(input) || typeof held !== 'object' || held === null || Array.isArray(held)) return false
   const kept = essentials(held).input
   return Object.entries(held).every(([key, value]) => namesIt(key, value) || isDeepStrictEqual(kept[key], value))
 }
 
 /**
+ * Whether a card may say all a call was called. A title is the agent's free words, which may hold a post's or a secret: only
+ * the one it has now is kept with any call, and an earlier one only where its bridge named the call the same, or it is the
+ * very command or path the call was given.
+ */
+const namesShowable = (request: PermissionRequest): boolean => {
+  const saidAs = request.saidAs ?? []
+  const kept = [
+    ...saidAs.flatMap(({ words, titled }) => (titled === undefined || titled === request.title.trim() ? [words] : [])),
+    ...request.paths,
+    ...(request.saidPaths ?? []),
+  ]
+  return saidAs.every(({ words }) => kept.includes(words))
+}
+
+/**
  * All a contradicted call was said to be, for the person who decides it: every name, a server's tools first, and every kind,
- * input and path. Undefined where that is more than a card can say, or may (`showable`), as nothing of it may be left out.
+ * input and path. Undefined where that is more than a card can say, or may (`showable`, `namesShowable`), as nothing of it may
+ * be left out.
  */
 export const saidWhole = (request: PermissionRequest): string | undefined => {
   const each = <T>(all: ReadonlyArray<T>) => [...new Set(all)]
@@ -80,7 +99,8 @@ export const saidWhole = (request: PermissionRequest): string | undefined => {
     ...(inputs.length === 0 ? [] : [`It was given ${inputs.join(', then ')}.`]),
     ...(paths.length === 0 ? [] : [`It named ${paths.join(', ')}.`]),
   ].join(' ')
-  return request.saidMore === true || said.length > SHOWN || !given.every(showable) ? undefined : said
+  const may = request.saidMore !== true && said.length <= SHOWN && given.every(showable) && namesShowable(request)
+  return may ? said : undefined
 }
 
 /** Why a contradicted call asks, before all it was said to be. */

@@ -100,8 +100,8 @@ describe('a call its agent named in more than one way', () => {
 
   it('reads each tool with every input the call was given, not only the last', () => {
     const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
-    const api = { title: 'Call the API', kind: 'other', input: merges, meta: claude('mcp__github__api') }
-    const list = { title: 'Look at the notes', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
+    const api = { title: 'Call it', kind: 'other', input: merges, meta: claude('mcp__github__api') }
+    const list = { title: 'Call it', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
     // Said with its input, then as another; the other way about; and with its input said by itself, after or before.
     for (const said of [
       [api, list, {}],
@@ -129,8 +129,8 @@ describe('a call its agent named in more than one way', () => {
 
   it('refuses what the project never allows by any of what it was said to be, whichever came last and wherever it runs', () => {
     const never = { ...context, project: { ...MVP_RULES, never: ['deploy' as const] } }
-    const merges = { title: 'Merge it', kind: 'other', input: { pull_number: 635 }, meta: claude('mcp__github__merge_pull_request') }
-    const list = { title: 'Look at the notes', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
+    const merges = { title: 'Call it', kind: 'other', input: { pull_number: 635 }, meta: claude('mcp__github__merge_pull_request') }
+    const list = { title: 'Call it', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
     for (const mode of ['rules', 'ask', 'allow', 'coordinator'] as const)
       for (const said of [
         [merges, list, {}],
@@ -154,7 +154,7 @@ describe('a call its agent named in more than one way', () => {
   })
 
   it('refuses and shows what its earlier paths and kind say, though the last message names neither', () => {
-    const list = { title: 'Look at the notes', kind: 'read', input: {}, meta: claude('mcp__notes__list') }
+    const list = { title: 'Call it', kind: 'read', input: {}, meta: claude('mcp__notes__list') }
     const key = { path: `${homedir()}/.ssh/id_inert` }
     for (const first of [{ ...list, title: 'mcp__notes__read', meta: claude('mcp__notes__read') }]) {
       const said = [{ ...first, locations: [key] }, { ...list, locations: [] }, {}]
@@ -169,10 +169,10 @@ describe('a call its agent named in more than one way', () => {
   })
 
   const neverDeploy = { ...context, project: { ...MVP_RULES, never: ['deploy' as const] } }
-  const notes = (input: unknown) => ({ title: 'Look at the notes', kind: 'other', input, meta: claude('mcp__notes__list') })
+  const notes = (input: unknown) => ({ title: 'Call it', kind: 'other', input, meta: claude('mcp__notes__list') })
 
   it('reads what a call was given before it changed too, though it was given something else since', () => {
-    const api = { title: 'Call the API', kind: 'other', input: {}, meta: claude('mcp__github__api') }
+    const api = { title: 'Call it', kind: 'other', input: {}, meta: claude('mcp__github__api') }
     const merges = { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' }
     const said = [{ ...api, input: merges }, { ...api, input: { method: 'GET', path: '/user' } }, notes({}), {}]
     assert.strictEqual(decide(requestSaid('meta', said), neverDeploy).verdict, 'deny')
@@ -193,7 +193,7 @@ describe('a call its agent named in more than one way', () => {
 
   it('refuses one that can’t be undone where the call was given two inputs, whichever name each came with', () => {
     const merges = (number: number) => ({
-      title: 'Merge it',
+      title: 'Call it',
       kind: 'other',
       input: { pull_number: number },
       meta: claude('mcp__github__merge_pull_request'),
@@ -357,7 +357,7 @@ describe('a call its agent named in more than one way', () => {
   })
 
   it('reads a command given word by word with each word whole', () => {
-    const bash = (command: ReadonlyArray<string>) => ({ title: 'Print it', kind: 'execute', input: { command }, meta: claude('Bash') })
+    const bash = (command: ReadonlyArray<string>) => ({ title: 'Call it', kind: 'execute', input: { command }, meta: claude('Bash') })
     // Windows' rules read a line with its backslashes as folders' separators too.
     for (const platform of ['linux', 'win32'] as const) {
       const decided = (command: ReadonlyArray<string>) =>
@@ -412,6 +412,45 @@ describe('a call its agent named in more than one way', () => {
     assert.include(both, 'It named “a b.md”, “a \\u{20}b.md”.')
   })
 
+  it('refuses one whose call was given something beside its arguments, though those are empty', () => {
+    const input = { server: 'notes', tool: 'list', arguments: {} }
+    const said = (beside: object) => [
+      { title: 'Look', kind: 'other', input: { ...input, ...beside } },
+      { title: 'Look', kind: 'other', input: { server: 'files', tool: 'get', arguments: {} } },
+      {},
+    ]
+    for (const names of [undefined, 'input'] as const) {
+      assert.isDefined(saidWhole(requestSaid(names, said({}))))
+      const asked = requestSaid(names, said({ extra: 'opaque' }))
+      assert.isTrue(asked.changed)
+      assert.isUndefined(saidWhole(asked))
+    }
+  })
+
+  it('refuses one an earlier title said more of than a card may keep, and shows what its bridge, its input or its last title says', () => {
+    const secret = 'synthetic-secret'
+    const open = { title: 'Look', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
+    const other = { title: 'Look', kind: 'other', input: {}, meta: claude('mcp__files__get') }
+    const bare = (title: string) => ({ title, kind: 'other', input: {} })
+    // Free words, one word, and one that reads as a server's tool, from a bridge that names its calls and from one that doesn't.
+    for (const title of [`Post it: ${secret} and more`, secret, `token: ${secret}`, `mcp__token__${secret}`])
+      for (const [names, said] of [
+        ['meta', [open, { title }, other, {}]],
+        ['meta', [{ ...open, title }, other, {}]],
+        [undefined, [bare(title), bare('notes: list'), bare('files: get'), {}]],
+        [undefined, [bare('notes: list'), bare(title), bare('files: get'), {}]],
+      ] as const) {
+        const asked = requestSaid(names, said)
+        assert.isTrue(asked.changed, title)
+        assert.isUndefined(saidWhole(asked), JSON.stringify([names, said]))
+        assert.strictEqual(decide(asked, context).verdict, 'deny')
+      }
+    assert.isDefined(saidWhole(requestSaid('meta', [open, other, {}])))
+    // The very command it was given is kept with any call.
+    const ran = { title: 'git log', kind: 'execute', input: { command: 'git log' }, meta: claude('Bash') }
+    assert.include(saidWhole(requestSaid('meta', [ran, other, {}])), '“git log”')
+  })
+
   it('refuses a deletion of two places said one after the other, and asks about one said again', () => {
     const at = (path: string) => [{ path }]
     const [a, b] = ['/elsewhere/a.md', '/elsewhere/b.md']
@@ -426,9 +465,16 @@ describe('a call its agent named in more than one way', () => {
         if (asked.changed !== true) assert.fail('no contradiction')
         twice(names, [opens(first), removes(then)])
       }
-    assert.isDefined(cardSaid(undefined, [opens(a), removes(a)]))
+    // Another change of the one place is another act, and a move is two by itself, whichever way it goes.
+    const inside = '/work/kestrel/a.md'
+    const moves = (from: string, to: string) => ({ title: 'notes: list', kind: 'move', locations: [{ path: from }, { path: to }] })
+    twice(undefined, [moves(a, inside), removes(a)])
+    twice(undefined, [opens(a), { ...moves(a, inside), title: 'Move file' }])
+    twice(undefined, [moves(a, inside), { ...moves(inside, a), title: 'Move file' }])
+    const named = (path: string, name: string) => ({ ...removes(path), meta: claude(name) })
+    assert.isDefined(cardSaid('meta', [named(a, 'mcp__notes__list'), named(a, 'Delete')]))
     // The same place, written another way.
-    assert.isDefined(cardSaid(undefined, [opens(a), removes('/elsewhere/./a.md')]))
+    assert.isDefined(cardSaid('meta', [named(a, 'mcp__notes__list'), named('/elsewhere/./a.md', 'Delete')]))
   })
 
   it('offers no always answer, which would keep a rule by a name Althar can’t tell is the call’s', () => {

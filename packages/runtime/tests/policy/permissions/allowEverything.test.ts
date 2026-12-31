@@ -242,8 +242,8 @@ describe('allow everything on a task (ADR-043)', () => {
         // It began as a merge: what it is titled after takes nothing from what that asks.
         [scenarios.codexMergeThenTitledAsk, 'echo inert'],
         [scenarios.codexListThenMergeThenTitledAsk, 'echo inert'],
-        // A call no bridge's mark names, asked about as another tool by its title alone.
-        [scenarios.unmarkedListThenMergeAsk, 'mcp__github__merge_pull_request'],
+        // One no bridge's mark names, asked about by another title: a card can't keep the one it had before, so none is shown.
+        [scenarios.unmarkedListThenMergeAsk, undefined],
         // Another call as its input alone: one that only reads, and still not what it said before.
         [scenarios.titledThenOtherInputAsk, 'mcp__notes__list'],
         [scenarios.titledThenCommandInputAsk, 'git push --force origin main'],
@@ -256,6 +256,12 @@ describe('allow everything on a task (ADR-043)', () => {
         assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
         // Made again as a new call, and contradicting itself again, it is the person's.
         yield* say(created.threadId, scenario)
+        if (says === undefined) {
+          yield* ended(created.threadId, 2)
+          assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
+          assert.lengthOf(yield* calls(created.threadId), 0, scenario)
+          continue
+        }
         const call = yield* waitingCall(created.threadId)
         assert.include(JSON.stringify(call), says, scenario)
         yield* (yield* Permissions).answer({
