@@ -8,6 +8,7 @@ import type { Rpc, RpcGroup } from 'effect/rpc'
 import type { Enrolling } from '../process/approvals'
 import type { ByHand, Folder } from '../process/home'
 import type { Knock } from '../process/devices'
+import type { AppAsk } from '../process/processRuntime'
 import type { Seed } from '../process/seeds'
 import type { Changed, Put, Recorded, Refusing } from './tables'
 
@@ -96,6 +97,8 @@ export type Step =
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store, or changed, beside the runtime (`putBeside`): what an agent would have left there, their strings references too; or writes it turns down from here. */
   | { readonly beside: ReadonlyArray<Put | Changed | Refusing>; readonly during?: true }
+  /** The app's main process asks for itself what no window does, or takes what it was told since it last did: the answer. */
+  | { readonly app: AppAsk | 'told'; readonly keep?: string; readonly during?: true }
   /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
   | { readonly online: boolean; readonly during?: true }
   /** The app says whether the person's Althar account is on, as its feature flag does: off as each launch starts; then a settle. */
@@ -113,7 +116,7 @@ export interface Scenario {
   readonly repositories?: ReadonlyArray<string>
   /** Folders made for it, by name, in the order given: under a folder of the run's, or, one that starts with `~`, under its home. */
   readonly folders?: Readonly<Record<string, Folder>>
-  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept. */
+  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept, or a finding its turn's prompt names, `$found.0`. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true

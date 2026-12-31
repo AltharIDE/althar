@@ -77,9 +77,20 @@ pub fn find_bundle(named: Option<&Path>) -> io::Result<PathBuf> {
     ))
 }
 
-/// How the runtime is started: what Node is given before the bundle, and its whole environment.
+/// The runtime in Rust, in place of the bundle on Node: the one named, else, in development, `ALTHAR_RUNTIME_PROGRAM`
+/// (`target/debug/althar-runtime`). None is the TypeScript's, which every packaged app runs until the switch.
+pub fn find_program(named: Option<&Path>) -> Option<PathBuf> {
+    let said = || {
+        let said = std::env::var_os("ALTHAR_RUNTIME_PROGRAM")?;
+        (!crate::services::packaged() && !said.is_empty()).then(|| said.into())
+    };
+    named.map(Path::to_owned).or_else(said)
+}
+
+/// How the runtime is started: what it is run by, Node or itself, what that is given before the bundle before the bundle, and its whole environment.
 #[derive(Debug)]
 pub struct Launching {
+    pub program: PathBuf,
     pub args: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
 }
@@ -158,10 +169,19 @@ pub fn launching(
     options: &RuntimeOptions,
     node: &Path,
     bundle: &Path,
+    program: Option<&Path>,
     inherited: &[(OsString, OsString)],
     system: Option<System>,
 ) -> Launching {
-    launching_on(cfg!(windows), options, node, bundle, inherited, system)
+    launching_on(
+        cfg!(windows),
+        options,
+        node,
+        bundle,
+        program,
+        inherited,
+        system,
+    )
 }
 
 /// [`launching`], on Windows or not: there a variable's name is read whatever its case ([`same_name`]).
@@ -170,6 +190,7 @@ fn launching_on(
     options: &RuntimeOptions,
     node: &Path,
     bundle: &Path,
+    program: Option<&Path>,
     inherited: &[(OsString, OsString)],
     system: Option<System>,
 ) -> Launching {
@@ -234,6 +255,13 @@ fn launching_on(
     );
     // The Node the agents' adapters run on: the runtime's own.
     set("ALTHAR_NODE", Some(path(node)));
+    // What the runtime in Rust is told, as the bundle finds it by itself: the folder the adapters' packages are found
+    // from, the bundle's, and how the person writes a time, which an app a Mac's Finder opened has no `LANG` to say.
+    set("ALTHAR_PACKAGES", bundle.parent().map(path));
+    set(
+        "ALTHAR_LANGUAGE",
+        options.language.clone().map(OsString::from),
+    );
     let tuned = tunables(theirs("GLIBC_TUNABLES").as_deref());
     if let Some(tuned) = &tuned {
         set("GLIBC_TUNABLES", Some(tuned.into()));
@@ -269,6 +297,13 @@ fn launching_on(
         });
         env.push((name.clone(), value.clone()));
     }
+    if let Some(program) = program {
+        return Launching {
+            program: program.to_owned(),
+            args: Vec::new(),
+            env,
+        };
+    }
     // Trusting the certificates the system does, as Chromium's network did; following the proxy the system says, where
     // it says one (proxy.rs).
     let mut args: Vec<OsString> = vec!["--use-system-ca".into(), YOUNG.into()];
@@ -276,17 +311,17 @@ fn launching_on(
         args.push("--use-env-proxy".into());
     }
     args.push(bundle.as_os_str().to_owned());
-    Launching { args, env }
+    Launching {
+        program: node.to_owned(),
+        args,
+        env,
+    }
 }
 
 /// Starts the runtime as [`launching`] says: its stdout and stderr piped, for runtime.log; `control` as its fd 3, and
 /// nothing else the app has open.
 #[cfg(unix)]
-pub fn spawn(
-    node: &Path,
-    launching: Launching,
-    control: std::os::unix::net::UnixStream,
-) -> io::Result<Child> {
+pub fn spawn(launching: Launching, control: std::os::unix::net::UnixStream) -> io::Result<Child> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::os::unix::process::CommandExt as _;
 
@@ -301,7 +336,7 @@ pub fn spawn(
     // Where the loop that marks what the app has open stops, where the kernel can't mark them all at once: worked out
     // before the fork, as little as can be is done after it.
     let most = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(64, 1 << 20) as i32;
-    let mut command = Command::new(node);
+    let mut command = Command::new(&launching.program);
     command
         .args(&launching.args)
         .env_clear()
@@ -420,17 +455,17 @@ impl Process {
 /// Starts the runtime as [`launching`] says, on a control channel made for this launch alone: the app's end of it, and
 /// the process. The runtime's end is its fd 3, and the app keeps no copy of it, so the channel ends when the runtime
 /// does.
-pub fn start(node: &Path, launching: Launching) -> io::Result<(Pipe, Process)> {
+pub fn start(launching: Launching) -> io::Result<(Pipe, Process)> {
     #[cfg(unix)]
     {
         let (ours, theirs) = Pipe::pair()?;
-        let child = spawn(node, launching, theirs)?;
+        let child = spawn(launching, theirs)?;
         Ok((ours, Process { child }))
     }
     #[cfg(windows)]
     {
         let (ours, theirs) = control_pipe()?;
-        let spawned = spawn(node, launching, theirs)?;
+        let spawned = spawn(launching, theirs)?;
         Ok((ours, Process { spawned }))
     }
 }
@@ -460,6 +495,7 @@ mod tests {
         RuntimeOptions {
             node: None,
             bundle: None,
+            program: None,
             profile: "/p".into(),
             worktrees: "/w".into(),
             chosen_worktrees: None,
@@ -467,6 +503,7 @@ mod tests {
             compile_cache: "/c".into(),
             app_version: "0.12.0".into(),
             locale: "en".into(),
+            language: Some("en-GB".into()),
             accounts: false,
             env: vec![("ALTHAR_FAKE_AGENTS".into(), "1".into())],
         }
@@ -485,6 +522,7 @@ mod tests {
             &options(),
             Path::new("/n/node"),
             Path::new("/b/runtime.js"),
+            None,
             &inherited,
             system,
         )
@@ -526,6 +564,9 @@ mod tests {
         assert_eq!(said("ALTHAR_DEVELOPMENT").as_deref(), Some("1"));
         assert_eq!(said("ALTHAR_ACCOUNTS").as_deref(), Some("0"));
         assert_eq!(said("ALTHAR_NODE").as_deref(), Some("/n/node"));
+        assert_eq!(said("ALTHAR_PACKAGES").as_deref(), Some("/b"));
+        assert_eq!(said("ALTHAR_LANGUAGE").as_deref(), Some("en-GB"));
+        assert_eq!(launched.program, Path::new("/n/node"));
         assert_eq!(said("ALTHAR_FAKE_AGENTS").as_deref(), Some("1"));
         assert_eq!(said("ALTHAR_PARENT").as_deref(), Some("pipe"));
         let (given, expected) = given_back(&launched, serde_json::json!({}));
@@ -560,6 +601,7 @@ mod tests {
                 &options,
                 Path::new("/n/node"),
                 Path::new("/b/runtime.js"),
+                None,
                 &inherited,
                 None,
             )
@@ -713,6 +755,23 @@ mod tests {
             given,
             serde_json::json!({ "GLIBC_TUNABLES": "glibc.malloc.arena_max=2" })
         );
+    }
+
+    #[test]
+    fn runs_the_runtime_in_rust_by_itself_with_what_it_is_told_as_node_is() {
+        let launched = launching(
+            &options(),
+            Path::new("/n/node"),
+            Path::new("/b/runtime.js"),
+            Some(Path::new("/r/althar-runtime")),
+            &[("NODE_OPTIONS".into(), "--inspect".into())],
+            Some(System::Direct),
+        );
+        assert_eq!(launched.program, Path::new("/r/althar-runtime"));
+        assert!(launched.args.is_empty());
+        assert_eq!(said(&launched, "ALTHAR_NODE").as_deref(), Some("/n/node"));
+        assert_eq!(said(&launched, "ALTHAR_PACKAGES").as_deref(), Some("/b"));
+        assert_eq!(said(&launched, "NODE_OPTIONS"), None);
     }
 
     #[test]

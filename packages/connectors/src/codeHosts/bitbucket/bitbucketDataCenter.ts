@@ -166,6 +166,8 @@ const PullAnswer = Schema.Struct({
     }),
   ),
   updatedDate: Schema.Number,
+  // As it merged, too.
+  closedDate: Schema.optional(Schema.NullOr(Schema.Number)),
 })
 type PullAnswer = typeof PullAnswer.Type
 
@@ -543,6 +545,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
           ? 'approved'
           : null,
       checks: null,
+      ...(answer.closedDate == null ? {} : { endedAt: iso(answer.closedDate) }),
     }
   }
 

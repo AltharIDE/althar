@@ -38,6 +38,18 @@ impl Run {
         plan_of(&kept.unwrap_or_default())
     }
 
+    /// The folders a Ship's review reads: those it was admitted with, as ones added later wait for the next Ship. None for all of
+    /// its task's.
+    pub fn reviews_only(&self, connection: &Connection) -> Result<Option<Vec<String>>, ReadError> {
+        let Some(ship) = self.ship(connection)? else {
+            return Ok(None);
+        };
+        let admitted = ship.heads.as_ref();
+        let admitted =
+            admitted.map(|heads| heads.iter().map(|(folder, _)| folder.clone()).collect());
+        Ok(admitted.or(ship.only))
+    }
+
     /// The Ship it is, as it has it now; none where it is no Ship's.
     pub(super) fn ship(&self, connection: &Connection) -> Result<Option<Ship>, ReadError> {
         Ok(Ship::of(&self.plan(connection)?))

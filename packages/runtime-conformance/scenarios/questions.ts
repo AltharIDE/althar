@@ -1,5 +1,6 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, MADE, reports, tells, under } from './finishing'
+import { passes, under as reviewed, works } from './reviewing'
 import type { Step } from './turns'
 
 type With = Readonly<Record<string, unknown>>
@@ -27,6 +28,30 @@ const goesTo = (agentId: string, more: With = {}, step: With = {}): Step =>
 
 const RESETS = '2026-12-01T09:20:00.000Z'
 
+/** The person waits for the reset, which the agent's words didn't say: the step is held until then. */
+const waitsFor = (step: 'implement' | 'review', agentId: string): ReadonlyArray<Step> => [
+  {
+    beside: [
+      {
+        last: 'attention_requests',
+        set: {
+          payload: {
+            step,
+            why: 'usage_limit',
+            detail: null,
+            agentId,
+            round: 0,
+            open: 0,
+            limit: { accountId: null, resetsAt: RESETS, choices: [] },
+          },
+        },
+      },
+    ],
+  },
+  { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'wait' } } },
+  ...looked,
+]
+
 /**
  * Its lead out of usage in its first turn, and the person waits for the reset, which the agent's words didn't say: its step is
  * held until then.
@@ -38,26 +63,7 @@ const held: ReadonlyArray<Step> = [
   goesTo('codex', {}, { refused: true }),
   ...reads('Reading.'),
   ...goesOn(4),
-  {
-    beside: [
-      {
-        last: 'attention_requests',
-        set: {
-          payload: {
-            step: 'implement',
-            why: 'usage_limit',
-            detail: null,
-            agentId: 'claude-code',
-            round: 0,
-            open: 0,
-            limit: { accountId: null, resetsAt: RESETS, choices: [] },
-          },
-        },
-      },
-    ],
-  },
-  { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'wait' } } },
-  ...looked,
+  ...waitsFor('implement', 'claude-code'),
 ]
 
 const shelved = (shelf: 'scratch' | null, more: With = {}): Step =>
@@ -178,6 +184,23 @@ export const questions: ReadonlyArray<Scenario> = [
       goesTo('codex', {}, { refused: true }),
       ...reads('All of it is in.'),
       ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a review held for a usage limit, handed to another agent before the reset',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [works], reviewer: [[{ say: 'Reading it.' }, { fail: 'usage-limit' }], passes('It holds.')] },
+    steps: [
+      ...reviewed.slice(0, 2),
+      { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'ask' } },
+      ...reviewed.slice(2),
+      ...goesOn(8),
+      ...waitsFor('review', 'codex'),
+      goesTo('claude-code'),
+      ...goesOn(6),
       ...looked,
     ],
   },

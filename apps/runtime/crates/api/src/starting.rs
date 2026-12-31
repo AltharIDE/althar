@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use althar_kit::js;
 use althar_record::fields;
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::projects::tasks::{NewTask, Shelf};
 use althar_rt_read::tasks as listed;
 use althar_rt_read::thread::end_of;
@@ -109,6 +110,8 @@ pub async fn start_task(asked: Commanded<StartTaskPayload>) -> Answered<TaskSumm
         None
     } else {
         let (project, task) = (given.project_id.clone(), task_id.clone());
+        let its = RemotesOf::Project(project.clone());
+        services.changes.look_at_remotes(its);
         let end = (services.queries).read_cards(Lane::Interactive, move |connection, reading| {
             end_of(connection, reading, (&project, &task))
         });

@@ -27,6 +27,7 @@ pub(super) async fn on_branch(
         at: iso_of_millis(0),
         said,
         is_own,
+        by: None,
     };
     let sightings = if event.every == Every::BranchPushed {
         let is_known = at.is_first || at.seen.contains(&key);
@@ -43,5 +44,6 @@ pub(super) async fn on_branch(
     Ok(Found {
         sightings,
         is_whole: true,
+        ..Found::default()
     })
 }

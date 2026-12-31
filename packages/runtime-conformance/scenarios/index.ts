@@ -9,6 +9,7 @@ import { finishing } from './finishing'
 import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
+import { app } from './app'
 import { attaching } from './attaching'
 import { computerChats } from './chats'
 import { commands } from './commands'
@@ -33,12 +34,16 @@ import { models } from './models'
 import { plans } from './plans'
 import { presets } from './presets'
 import { projects } from './projects'
+import { pullRequestActs } from './pullRequestActs'
 import { pullRequestReads } from './pullRequestReads'
 import { pullRequests } from './pullRequests'
 import { pushes } from './pushes'
 import { questions } from './questions'
 import { reads } from './reads'
 import { resuming } from './resuming'
+import { reviewing } from './reviewing'
+import { reviewsCut } from './reviewsCut'
+import { shipReviews } from './shipReviews'
 import { rounds } from './rounds'
 import { rules } from './rules'
 import { runs } from './runs'
@@ -58,6 +63,7 @@ import { waiting } from './waiting'
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
   ...reads,
+  ...app,
   ...settings,
   ...rules,
   ...folders,
@@ -65,6 +71,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...made,
   ...projects,
   ...pullRequests,
+  ...pullRequestActs,
   ...pullRequestReads,
   ...pushes,
   ...conflicts,
@@ -91,6 +98,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...holds,
   ...computerChats,
   ...finishing,
+  ...reviewing,
+  ...reviewsCut,
+  ...shipReviews,
   ...handing,
   ...outside,
   ...stopping,

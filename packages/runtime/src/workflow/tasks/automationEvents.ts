@@ -27,23 +27,24 @@ import { labelled, ofChange, passes, passing as passingOf, PatternTooSlow, reads
 /** Pages of an open listing a look reads at most; a listing of merged or closed ones reads its newest page alone. */
 const PAGES = 3
 
+/**
+ * Pages its first look reads at most, a hundred each, of open pull requests as of issues: read to the end, so what was so
+ * before it was turned on isn't taken for new. Every look reads as many issues where no search finds the ones it is after:
+ * whose label contains or matches something.
+ */
+const FIRST_PAGES = 10
+
 /** Pull requests whose checks a look reads where their listing doesn't say how they stand. */
 const READ_CHECKS = 20
 
-/** Pull requests updated since the last look whose comments a look reads, the newest first. */
+/** Pull requests updated since their comments were last read whose comments a look reads, the newest first. */
 const READ_COMMENTS = 10
 
 /** The newest pull requests of an automation's own whose merge may be what moved the default branch. */
 const OWN_MERGES = 5
 
-/** Issues a look reads. */
+/** Issues a look reads, but its first, which reads them to the end. */
 const ISSUES = 50
-
-/**
- * Pages of issues a look reads at most, a hundred each, where no search finds the ones it is after: whose label
- * contains or matches something. Read to the end, so one labelled before it was turned on isn't taken for a new one.
- */
-const ISSUE_PAGES = 10
 
 /** Something that happened, as a look sights it. */
 export interface Sighting {
@@ -64,6 +65,17 @@ export interface Sighting {
   readonly pullRequest: boolean
   /** The automation's own run did it: seen, and never run on. */
   readonly own?: boolean
+  /**
+   * When it can have come to be so at the latest, where that is known: one so by the time the automation was turned on was so
+   * already, though its first look didn't read as far.
+   */
+  readonly by?: string
+}
+
+/** A pull request whose comments a look read, and what it found there: read, once all of it was seen or run on. */
+export interface ReadThrough {
+  readonly on: string
+  readonly found: ReadonlyArray<string>
 }
 
 /**
@@ -77,16 +89,18 @@ export type Sighted =
       readonly whole: boolean
       readonly failed: ReadonlyArray<string>
       readonly passing: boolean
+      readonly read: ReadonlyArray<ReadThrough>
     }
 
 /**
- * What a look goes by: when the automation was turned on, when it last looked, and how many a listing gives at once.
+ * What a look goes by: when the automation was turned on, when each pull request's comments were last read with all found
+ * there seen or run on (`ReadThrough.on`, in milliseconds), and how many a listing gives at once.
  * `first`, where what it sights is only kept as so already: what it can't read to be sure of is taken as so too.
  */
 export interface LookAt {
   readonly automationId: string
   readonly since: string
-  readonly last: string | null
+  readonly read?: ReadonlyMap<string, number>
   readonly listed: number
   readonly first?: boolean
   /** The keys it has seen: what it wouldn't run on costs no call to learn more of. */
@@ -130,7 +144,11 @@ const ownOf = (automationId: string): Effect.Effect<Own, unknown, SqlClient.SqlC
     return { changes, issues: new Map(issues) }
   })
 
-type Found = { readonly sightings: ReadonlyArray<Omit<Sighting, 'named'> & { readonly number?: number }>; readonly whole: boolean }
+interface Found {
+  readonly sightings: ReadonlyArray<Omit<Sighting, 'named'> & { readonly number?: number }>
+  readonly whole: boolean
+  readonly read?: ReadonlyArray<ReadThrough>
+}
 
 /** A time as its milliseconds: hosts and trackers write theirs each their own way, with an offset or none, with milliseconds or none. */
 const timeOf = (iso: string) => Date.parse(iso)
@@ -174,7 +192,7 @@ const pullRequestsOf = (
       ...(ready ? { draft: false } : {}),
       ...(every === 'reviewRequested' ? { reviewRequested: true } : {}),
     }
-    const list = yield* listed(place.host, repository, query, at.listed, ended ? 1 : PAGES)
+    const list = yield* listed(place.host, repository, query, at.listed, ended ? 1 : at.first === true ? FIRST_PAGES : PAGES)
     const prefix = place.host.words.prefix
     const titleOf = (one: ListedChange) => `${prefix}${one.number} ${one.title}`
     const sighting = (one: ListedChange, version: string | null, said: string, when = one.updatedAt) => ({
@@ -186,6 +204,8 @@ const pullRequestsOf = (
       at: when,
       said,
       pullRequest: true,
+      // Its checks, its conflicts and, on some hosts, its reviews come without its being updated.
+      ...(ended ? { by: one.endedAt ?? one.updatedAt } : ready || every === 'pullRequestPushed' ? { by: one.updatedAt } : {}),
     })
     // An open one Althar's own task opened is that task's to watch; one that ended is no news to the automation that opened it.
     const left = ended ? new Set(own.changes.map((one) => one.url)) : ours
@@ -278,10 +298,14 @@ const pullRequestsOf = (
         }
       case 'pullRequestCommented':
       case 'mentioned': {
-        // Only those updated since the last look can have new comments: the newest few of them.
-        const after = at.last ?? at.since
+        // Only those updated since they were last read can have new comments: the newest few of them, the others at the next look.
+        const on = (one: ListedChange) => `${place.connectionId}:${one.id}`
+        const due = theirs.filter((one) => timeOf(one.updatedAt) >= (at.read?.get(on(one)) ?? timeOf(at.since)))
         const sightings = []
-        for (const one of theirs.filter((one) => timeOf(one.updatedAt) >= timeOf(after)).slice(0, READ_COMMENTS)) {
+        const read = []
+        for (const one of due.slice(0, READ_COMMENTS)) {
+          const found: Array<string> = []
+          read.push({ on: on(one), found })
           const activity = yield* place.host.activity(repository, one.number, null)
           for (const comment of activity.comments) {
             if (timeOf(comment.at) <= timeOf(at.since) || comment.author.bot || comment.author.login.toLowerCase() === me) continue
@@ -294,11 +318,13 @@ const pullRequestsOf = (
                 `${comment.author.login} ${every === 'mentioned' ? 'mentioned the person' : 'commented'} on pull request ${quoted(one)}${comment.url === null ? '' : ` (${comment.url})`}.`,
                 comment.at,
               ),
-              key: `${place.connectionId}:${one.id}:${comment.id}`,
+              key: `${on(one)}:${comment.id}`,
+              by: comment.at,
             })
+            found.push(`${on(one)}:${comment.id}`)
           }
         }
-        return { sightings, whole: false }
+        return { sightings, whole: false, read }
       }
       default:
         return { sightings: [], whole: true }
@@ -365,6 +391,7 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
     const ours = new Set(links.map((link) => link.url))
     const own = yield* ownOf(at.automationId)
     const found: Array<Found['sightings'][number]> = []
+    const through: Array<ReadThrough> = []
     const failed: Array<string> = []
     let passing = true
     let whole = true
@@ -401,6 +428,7 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
         continue
       }
       found.push(...read.sightings)
+      through.push(...(read.read ?? []))
       if (!read.whole) whole = false
     }
     if (reached === 0) return { failed: 'None of the project’s repositories is on a connected code host.', passing: false }
@@ -410,6 +438,7 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
       whole,
       failed,
       passing,
+      read: through,
     }
   })
 
@@ -425,11 +454,13 @@ const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =
         : schedule.every === 'issueAssigned'
           ? { state: 'open', mine: true, limit: ISSUES }
           : { state: 'open', labels: exact ? [schedule.label.trim()] : [], limit: ISSUES }
-    const found = yield* exact || schedule.every !== 'issueLabeled'
+    // Opened ones are known by when they were made, so its first look needs no more of them than any.
+    const few = exact || schedule.every !== 'issueLabeled'
+    const found = yield* few && (at.first !== true || schedule.every === 'issueOpened')
       ? issues.find(projectId, search)
       : Effect.gen(function* () {
           let read = yield* issues.find(projectId, { ...search, limit: 100 })
-          for (let page = 1; page < ISSUE_PAGES && read.next !== null; page += 1) {
+          for (let page = 1; page < FIRST_PAGES && read.next !== null; page += 1) {
             const more = yield* issues.find(projectId, { ...search, limit: 100, cursor: read.next })
             read = { issues: [...read.issues, ...more.issues], failed: [...read.failed, ...more.failed], next: more.next }
           }
@@ -468,10 +499,13 @@ const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =
           at: issue.createdAt ?? issue.updatedAt,
           said: said(issue),
           pullRequest: false,
+          // Labelled or assigned, it was updated; asked only where there are more than a look reads.
+          ...(found.next === null ? {} : { by: issue.updatedAt }),
         })),
       whole: schedule.every !== 'issueOpened' && found.next === null && found.failed.length === 0,
       failed: found.failed,
       passing: true,
+      read: [],
     }
   }).pipe(
     Effect.catch((error) =>

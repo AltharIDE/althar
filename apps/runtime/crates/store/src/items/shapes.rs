@@ -265,6 +265,7 @@ const INSTRUCTIONS: Shape = Shape::Only(&[
 /// What a step reported: its summary, a review's verdict and findings, what a lead built and showed.
 pub(super) const STEP_RESULT: &[Field] = &[
     kept("step", TEXT),
+    kept("attemptId", TEXT),
     kept("round", COUNT),
     kept("summary", TEXT),
     kept("title", TEXT),

@@ -11,7 +11,7 @@ use althar_rt_place::connections::Resolved;
 use super::filters::PatternTooSlow;
 use super::hosts::Unread;
 use super::own::Own;
-use super::{Event, Every, Found, LookAt, Sighting, short, time_of};
+use super::{Event, Every, FIRST_PAGES, Found, LookAt, ReadThrough, Sighting, short, time_of};
 
 /// Pages of an open listing a look reads at most; a listing of merged or closed ones reads its newest page alone.
 const PAGES: usize = 3;
@@ -22,7 +22,7 @@ const LISTED: usize = 100;
 /// Pull requests whose checks a look reads where their listing doesn't say how they stand.
 const READ_CHECKS: usize = 20;
 
-/// Pull requests updated since the last look whose comments a look reads, the newest first.
+/// Pull requests updated since their comments were last read whose comments a look reads, the newest first.
 const READ_COMMENTS: usize = 10;
 
 /// How a commit is said, by its first characters.
@@ -101,14 +101,20 @@ impl Place<'_> {
     fn sighting(&self, one: &ListedChange, version: Option<&str>, said: String) -> Sighting {
         let version = version.map_or_else(String::new, |version| format!("@{version}"));
         Sighting {
-            key: format!("{}:{}{version}", self.on.connection_id, one.change.id),
+            key: format!("{}{version}", self.key_of(one)),
             url: one.change.url.clone(),
             title: format!("{} {}", self.called(one), one.change.title),
             head: one.change.head_sha.clone(),
             at: one.change.updated_at.clone(),
             said,
             is_own: false,
+            by: None,
         }
+    }
+
+    /// One, whatever its version, as what is read of it is kept by.
+    fn key_of(&self, one: &ListedChange) -> String {
+        format!("{}:{}", self.on.connection_id, one.change.id)
     }
 }
 
@@ -120,7 +126,11 @@ pub(super) async fn on_pull_requests(
 ) -> Result<Found, Unread> {
     let every = event.every;
     let has_ended = matches!(every, Every::PullRequestMerged | Every::PullRequestClosed);
-    let pages = if has_ended { 1 } else { PAGES };
+    let pages = match at.is_first {
+        _ if has_ended => 1,
+        true => FIRST_PAGES,
+        false => PAGES,
+    };
     let (changes, is_whole) = listed(place, query_of(every), pages).await?;
     // An open one Althar's own task opened is that task's to watch; one that ended is no news to the automation that opened it.
     let is_left = |one: &&ListedChange| match has_ended {
@@ -147,6 +157,7 @@ pub(super) async fn on_pull_requests(
             }
             _ => is_whole,
         },
+        ..Found::default()
     })
 }
 
@@ -192,7 +203,20 @@ fn sighted(place: &Place<'_>, every: Every, one: &ListedChange) -> Option<Sighti
         ),
         _ => return None,
     };
-    Some(place.sighting(one, version, said))
+    let updated = &one.change.updated_at;
+    Some(Sighting {
+        by: match every {
+            Every::PullRequestMerged | Every::PullRequestClosed => {
+                Some(one.ended_at.as_ref().unwrap_or(updated).clone())
+            }
+            Every::PullRequestOpened | Every::ReviewRequested | Every::PullRequestPushed => {
+                Some(updated.clone())
+            }
+            // Its checks, its conflicts and, on some hosts, its reviews come without its being updated.
+            _ => None,
+        },
+        ..place.sighting(one, version, said)
+    })
 }
 
 /// Those whose checks failed. Where the listing doesn't say how its checks stand, its head's checks are read, for so many at
@@ -233,6 +257,7 @@ async fn checks_failed(
     Ok(Found {
         sightings,
         is_whole,
+        ..Found::default()
     })
 }
 
@@ -251,21 +276,25 @@ pub(super) async fn failed_checks(
     Ok(if passes { names } else { Vec::new() })
 }
 
-/// What others wrote on them since it was turned on. Only those updated since the last look can have new comments: the newest
-/// few of them.
+/// What others wrote on them since it was turned on. Only those updated since they were last read can have new comments: the
+/// newest few of them, the others at the next look.
 async fn commented(
     place: &Place<'_>,
     event: &Event,
     at: &LookAt,
     theirs: &[&ListedChange],
 ) -> Result<Found, Unread> {
-    let after = time_of(at.last.as_ref().unwrap_or(&at.since));
     let since = time_of(&at.since);
     let is_mention = event.every == Every::Mentioned;
     let mut sightings = Vec::new();
-    let updated = theirs.iter();
-    let updated = updated.filter(|one| time_of(&one.change.updated_at) >= after);
-    for one in updated.take(READ_COMMENTS) {
+    let mut read = Vec::new();
+    let is_due = |one: &&&ListedChange| {
+        let after = at.read.get(&place.key_of(one)).copied();
+        time_of(&one.change.updated_at) >= after.unwrap_or(since)
+    };
+    for one in theirs.iter().filter(is_due).take(READ_COMMENTS) {
+        let on = place.key_of(one);
+        let mut found = Vec::new();
         let host = &place.on.host;
         let activity = host.activity(place.repository, one.change.number, None);
         for comment in activity.await?.comments {
@@ -291,19 +320,21 @@ async fn commented(
             let link = comment.url.map(|url| format!(" ({url})"));
             let link = link.unwrap_or_default();
             let said = format!("{login} {did} on pull request {}{link}.", place.quoted(one));
+            let key = format!("{on}:{}", comment.id);
+            found.push(key.clone());
             sightings.push(Sighting {
-                key: format!(
-                    "{}:{}:{}",
-                    place.on.connection_id, one.change.id, comment.id
-                ),
+                key,
+                by: Some(comment.at.clone()),
                 at: comment.at,
                 ..place.sighting(one, None, said)
             });
         }
+        read.push(ReadThrough { on, found });
     }
     Ok(Found {
         sightings,
         is_whole: false,
+        read,
     })
 }
 

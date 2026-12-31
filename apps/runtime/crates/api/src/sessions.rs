@@ -2,7 +2,7 @@
 //! (packages/runtime/src/api/sessions.ts): starting and stopping it, interrupting, trying again and compacting, and its
 //! requests and its questions answered.
 //!
-//! So far coordinators' and tasks' leads' sessions run here. A conflict a lead was resolving isn't handed over yet as it is
+//! So far coordinators' and tasks' leads' and reviewers' sessions run here. A conflict a lead was resolving isn't handed over yet as it is
 //! interrupted (apps/runtime/owedParts.json).
 
 use althar_agents::connection::{Decided, FieldAnswer};
@@ -13,6 +13,7 @@ use althar_rt_coordinator::saying::is_unavailable;
 use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
 use althar_rt_sessions::sessions::errors::SessionError;
+use althar_rt_sessions::sessions::ports::runs_here;
 use althar_rt_sessions::sessions::{Asked, NotStarted};
 use althar_rt_sessions::turns::checkpoints::UndoError;
 use althar_rt_store::decided_from::Sender;
@@ -72,13 +73,12 @@ async fn run_here(services: &Services, thread_id: &str) -> Result<(), ActError> 
     }
     let id = thread_id.to_owned();
     let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        let kind = "SELECT kind FROM threads WHERE id = ?1";
-        first(connection, kind, [&id], |row| row.get::<_, String>(0))
+        runs_here(connection, &id)
     });
-    match read.await?.as_deref() {
-        None | Some("coordinator" | "task") => Ok(()),
-        Some(_) => Err(ActError::owed(
-            "the sessions of a task's reviewers and helpers",
+    match read.await? {
+        None | Some(true) => Ok(()),
+        Some(false) => Err(ActError::owed(
+            "the sessions of a task's helpers and of its review after a merge",
         )),
     }
 }

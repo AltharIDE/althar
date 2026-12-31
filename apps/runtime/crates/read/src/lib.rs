@@ -24,6 +24,7 @@ pub mod feed;
 pub mod files;
 pub mod finder;
 pub mod home;
+pub mod host;
 pub mod items;
 mod json;
 pub mod links;
@@ -44,6 +45,7 @@ pub mod standing;
 pub mod tasks;
 pub mod thread;
 pub mod tools;
+pub mod usage_data;
 pub mod worktrees;
 
 use std::sync::{Arc, Mutex, PoisonError};

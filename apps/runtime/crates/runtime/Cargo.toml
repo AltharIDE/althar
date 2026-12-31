@@ -56,6 +56,9 @@ tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "std"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 tempfile.workspace = true
 

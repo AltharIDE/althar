@@ -264,6 +264,9 @@ pub struct ListedChange {
     pub review_decision: Option<ReviewDecision>,
     /// How its head's checks stand.
     pub checks: Option<ChecksOverall>,
+    /// When it merged or closed; none while it is open, and where the host doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
 }
 
 /// A list of changes, newest change first, and whether the host has more than it holds.

@@ -1,4 +1,4 @@
-import { truncateSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
@@ -6,12 +6,14 @@ import { SCREENSHOT_PNG } from '@althar/provider-adapters/testing'
 import { vectors } from '@althar/testing/vectors'
 import { describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { afterAll } from 'vitest'
 
 import {
   builtAsk,
   type EvidenceGiven,
   evidenceFiles,
+  evidenceForReview,
   findComputerCapture,
   keepEvidence,
   keepShown,
@@ -23,7 +25,7 @@ import {
 } from '../../../src/store/artifacts/evidence'
 import { PICTURE_KEPT } from '../../../src/store/artifacts/handed'
 import type { ToolRefused } from '../../../src/kit/errors/toolErrors'
-import { itemRow, idOf, overStore, placed, PROJECT, row, at, THREAD } from '../../support/storeVectors'
+import { BASE, itemRow, idOf, overStore, placed, PROJECT, row, at, THREAD } from '../../support/storeVectors'
 
 /*
  * What a lead shows of its work: what each piece is kept as, and what it is told of one that can't be, for the Rust that keeps
@@ -52,6 +54,7 @@ const FILES = {
 
 /** A picture of the computer's screen an agent took in this task, whose bytes the store has not, and one of no computer. */
 const SEED = [
+  ...BASE,
   itemRow(1, 'pictures', { source: 'computer', pictures: [] }),
   itemRow(2, 'pictures', { pictures: [] }),
   ...[1, 2].flatMap((n) => [
@@ -91,7 +94,7 @@ const EVIDENCE: Readonly<Record<string, ReadonlyArray<EvidenceGiven>>> = {
     { kind: 'command', caption: 'Built', command: ' bun run build ', exit_code: 0, output: '' },
     { kind: 'test_run', caption: 'Tests', command: 'bun test', exit_code: 1, output: 'one failed\n', view: 'A1', option: true },
     { kind: 'response', caption: 'It answered', text: '{"ok":true}' },
-    { kind: 'log', caption: 'It started', output: 'Listening\n', text: '' },
+    { kind: 'log', caption: 'It started', output: 'Listening\n', text: 'Listening\n' },
     { kind: 'note', caption: 'Why', text: 'As it was slow.' },
   ],
   'a name in the second folder': [shot('moves.gif', { kind: 'recording' }), shot('shots/After it.PNG')],
@@ -149,6 +152,36 @@ const SHOWN: Readonly<Record<string, { readonly pictures: ReadonlyArray<PictureG
   'no picture': { pictures: [{ path: 'words.png', caption: 'x' }] },
 }
 
+/** What a lead's reports showed, as its reviewer is given it: what it handed in each, or what an older Althar kept, as it is. */
+interface Reported {
+  readonly given?: ReadonlyArray<EvidenceGiven>
+  readonly kept?: ReadonlyArray<unknown>
+  readonly unverified?: ReadonlyArray<unknown>
+}
+
+const REPORTED: ReadonlyArray<Reported> = [
+  {
+    given: [
+      ...(EVIDENCE['each kind'] ?? []),
+      shot('shots/After it.PNG'),
+      shot('large.png', { caption: 'The whole page' }),
+      { kind: 'command', caption: 'Lines', command: 'x', exit_code: 2, output: '‹a line ``` of it\n×2000›the last' },
+    ],
+    unverified: ['Windows'],
+  },
+  { given: [{ kind: 'note', caption: 'Nothing else moved' }], unverified: ['', 'Not on Windows', 'Nor on macOS', 3] },
+  {
+    kept: [
+      { kind: 'screenshot', caption: 'Gone', picture: { sha256: 'f'.repeat(64), name: null } },
+      { kind: 'screenshot', caption: 'Too large', picture: { why: 'too_large', sha256: 'f'.repeat(64) }, text: 'said' },
+      { kind: 'dance', caption: 'What is it?' },
+      { kind: 'log', caption: '', text: 'x' },
+      { kind: 'log', caption: 'It said', text: 'x', exit: null, dropped: 3 },
+      'not a piece',
+    ],
+  },
+]
+
 const PLACE = { projectId: PROJECT as ProjectId, itemId: idOf('item', 9), folders: [] }
 
 /** What a call was told where it was refused, else what it gave. */
@@ -185,6 +218,38 @@ describe('what a lead shows of its work', () => {
       Effect.gen(function* () {
         const done = yield* over((folders) => Effect.flatMap(readShown(pictures, folders, where), (read) => keepShown(PLACE, read)))
         vector(`shown: ${name}`, { pictures, where: where ?? null }, done)
+      }),
+    )
+
+  for (const [name, reports, away] of [
+    ['none', [], false],
+    ['nothing shown', [{ unverified: [] }], false],
+    ['over its steps', REPORTED, false],
+    ['on a worker', REPORTED, true],
+  ] as const)
+    it.effect(`for a reviewer: ${name}`, () =>
+      Effect.gen(function* () {
+        const done = yield* over((folders, folder) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            for (const [index, report] of (reports as ReadonlyArray<Reported>).entries()) {
+              const given = placed(report.given ?? [], folder)
+              const read = yield* readEvidence(given, folders, (id) => findComputerCapture(THREAD, id))
+              const evidence = [...(yield* keepEvidence({ ...PLACE, itemId: idOf('item', 20 + index) }, read)), ...(report.kept ?? [])]
+              const content = {
+                summary: 'Did it.',
+                evidence,
+                ...(report.unverified === undefined ? {} : { unverified: report.unverified }),
+              }
+              yield* sql.unsafe(itemRow(20 + index, 'step_result', content, { step: 'implement' }))
+            }
+            const into = join(folder, 'evidence')
+            const said = yield* evidenceForReview(THREAD, into, away)
+            const files = existsSync(into) ? readdirSync(into).toSorted() : []
+            return { said, files: files.map((file) => [file, readFileSync(join(into, file)).toString('base64')]) }
+          }),
+        )
+        vector(`for a reviewer: ${name}`, { reports, away }, done)
       }),
     )
 

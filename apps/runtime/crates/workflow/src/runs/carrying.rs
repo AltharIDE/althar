@@ -1,20 +1,25 @@
 //! A step that stopped, carried on (`carryOn`, `firstLead` and `endAttempt`,
 //! packages/runtime/src/workflow/runs/recovery.ts): told what to do, handed to another agent, or given up, as the person
-//! answered its call or as Althar does itself. The lead's steps, so far: a review's comes with the reviews.
+//! answered its call or as Althar does itself. The lead's steps here; a review's in `reviewing::carrying`.
+
+use std::sync::Arc;
 
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, fields};
+use althar_rt_read::standing::line::queue::Order;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
 use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
+use futures_util::future::BoxFuture;
 
 use super::kept_answers::{accounts_there, as_picked, on_accounts_there};
 use super::leading::Onto;
 use super::placing::Placing;
 use super::record::{Planned, Run};
+use super::reviewing::{open_findings, settling};
 use super::service::Inner;
 use super::steps::is_open;
 use super::stuck_info::{StepKind, StuckInfo};
@@ -101,6 +106,10 @@ pub(super) struct Carrying {
     pub effort: Option<Option<String>>,
     /// Why it carries on so, where Althar says: in place of the thread's own line for a switch.
     pub said: Option<(String, HandedOn)>,
+    /// Whose doing it is, which says where a review stands among what waits for a place.
+    pub by: Order,
+    /// What the record keeps of an agent that ended without its report, with the end of a step it is handed on by.
+    pub missed: Option<Json>,
 }
 
 impl Carrying {
@@ -113,6 +122,8 @@ impl Carrying {
             model: None,
             effort: None,
             said: None,
+            by: Order::Underway,
+            missed: None,
         }
     }
 }
@@ -129,15 +140,6 @@ fn ever_led(connection: &Connection, execution: &str) -> Result<bool, ReadError>
     let led = "SELECT 1 FROM nodes n JOIN node_attempts a ON a.node_id = n.id
       WHERE n.execution_id = ?1 AND a.provider_session_id IS NOT NULL LIMIT 1";
     Ok(first(connection, led, [execution], |_| Ok(()))?.is_some())
-}
-
-/// What isn't carried on here yet, of a step and what it is answered.
-pub(super) fn not_carried(step: StepKind, gives_up: bool) -> Option<ActError> {
-    match (step, gives_up) {
-        (StepKind::Review, _) => Some(ActError::owed("carrying a review on")),
-        (StepKind::Settle, false) => Some(ActError::owed("settling what a review found")),
-        _ => None,
-    }
 }
 
 /// What the lead is told as its step goes on, where nobody told it anything.
@@ -267,9 +269,22 @@ impl Inner {
         Ok(placed)
     }
 
-    /// Carries a lead's step on that stopped: its agent, or the one picked, on the task's thread, told again what the step is,
-    /// or what the person said; or gives it up.
-    pub(super) async fn carries_on(
+    /// Carries a step on that stopped: its agent, or the one picked, on its thread, told again what the step is, or what the
+    /// person said; or gives it up.
+    pub(super) fn carries_on<'a>(
+        self: &'a Arc<Self>,
+        run: &'a Run,
+        attempt_id: Option<&'a str>,
+        info: &'a StuckInfo,
+        carrying: Carrying,
+    ) -> BoxFuture<'a, Result<(), SessionError>> {
+        match info.step() {
+            StepKind::Review => Box::pin(self.carries_review_on(run, attempt_id, info, carrying)),
+            _ => Box::pin(self.carries_lead_on(run, attempt_id, info, carrying)),
+        }
+    }
+
+    async fn carries_lead_on(
         &self,
         run: &Run,
         attempt_id: Option<&str>,
@@ -283,11 +298,7 @@ impl Inner {
         carrying.answer = answer;
         let info = &info;
         let step = info.step();
-        let gives_up = carrying.answer == StepAnswer::Abandon;
-        if let Some(owed) = not_carried(step, gives_up) {
-            return Err(owed.into());
-        }
-        if gives_up {
+        if carrying.answer == StepAnswer::Abandon {
             let actor = &carrying.envelope.actor_id;
             return Ok(self.gives_up(run, attempt_id, (step, actor)).await?);
         }
@@ -344,24 +355,33 @@ impl Inner {
             }
         }
         if !tells {
-            self.tells(run, carrying).await?;
+            let words = match step {
+                StepKind::Settle => {
+                    let its = run.clone();
+                    let open = self.read(move |connection| open_findings(connection, &its));
+                    settling(&open.await?)
+                }
+                _ => carries_on_words(run).to_owned(),
+            };
+            let message = Message {
+                quiet: true,
+                ..Message::of(carrying.envelope, &run.thread, &words)
+            };
+            self.sessions.send(message).await?;
         }
         self.sessions.wake(&run.thread);
         Ok(self.touched(run).await?)
     }
 
-    /// Tells the lead what the person said, or, where they said nothing, to carry on, quietly.
+    /// Tells the lead what the person said, where they said something.
     pub(super) async fn tells(&self, run: &Run, carrying: Carrying) -> Result<(), ActError> {
-        let message = match &carrying.answer {
-            StepAnswer::Tell { note, quiet } => Message {
-                sender: carrying.sender.unwrap_or(Sender::Internal),
-                quiet: *quiet,
-                ..Message::of(carrying.envelope, &run.thread, note)
-            },
-            _ => Message {
-                quiet: true,
-                ..Message::of(carrying.envelope, &run.thread, carries_on_words(run))
-            },
+        let StepAnswer::Tell { note, quiet } = &carrying.answer else {
+            return Ok(());
+        };
+        let message = Message {
+            sender: carrying.sender.unwrap_or(Sender::Internal),
+            quiet: *quiet,
+            ..Message::of(carrying.envelope, &run.thread, note)
         };
         self.sessions.send(message).await.map(drop)
     }

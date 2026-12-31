@@ -2,6 +2,8 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): on the agent, account and model it was held for, once it has a place among
 //! the agents at work here; until then it waits for one.
 
+use std::sync::Arc;
+
 use althar_domain::{AggregateType, NodeAttemptState};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -18,6 +20,7 @@ use super::carrying::{Carrying, Picked, StepAnswer};
 use super::connection::tries_of;
 use super::kept_answers::asked_again;
 use super::record::Run;
+use super::reviewing::review_thread;
 use super::service::Inner;
 use super::stuck_info::{On, StepKind, StuckInfo};
 use crate::busy::Entering;
@@ -72,7 +75,7 @@ fn stands(connection: &Connection, attempt: &str) -> Result<(String, Option<Stri
 impl Inner {
     /// Has a step go on again now what it was held for is over. `placed`, it waited for a place after that, and has one now.
     pub(super) async fn resumes(
-        &self,
+        self: &Arc<Self>,
         run: &Run,
         held: &Resuming,
         (failing, placed): (Option<Failing>, bool),
@@ -92,6 +95,7 @@ impl Inner {
         let tries = failing.map_or(0, |failing| failing.tries);
         let output = (tries > 0).then(|| fields! { "tries" => tries }.text());
         let (of, attempt, admits) = (run.clone(), held.attempt_id.clone(), self.own());
+        let review = held.step == StepKind::Review;
         let (system, busy) = (self.instance.system_id.clone(), self.busy.clone());
         let resumed = self.write(move |writing| {
             // Stopped meanwhile, it waits for the person to resume it, not for the reset; handed to another agent by them, it
@@ -107,6 +111,7 @@ impl Inner {
             }
             // The work of a task under way. One that waited for its place holds it as it starts.
             let asked = Entering {
+                review,
                 order: Order::Underway,
                 ..Entering::first(&of.task)
             };
@@ -177,6 +182,16 @@ impl Inner {
         Ok(())
     }
 
+    /// The thread a step's agent works on: a review's own, the task's for the rest.
+    pub(super) async fn thread_on(&self, run: &Run, step: StepKind) -> Result<String, ActError> {
+        if step != StepKind::Review {
+            return Ok(run.thread.clone());
+        }
+        let task = run.task.clone();
+        let thread = self.read(move |connection| review_thread(connection, &task));
+        Ok(thread.await?.unwrap_or_else(|| run.thread.clone()))
+    }
+
     /// Its turn again, in the session it was in, where that is still there on the agent it was on: whether it is.
     async fn goes_on_there(
         &self,
@@ -184,7 +199,8 @@ impl Inner {
         held: &Resuming,
         (failing, envelope): (Failing, &Envelope),
     ) -> Result<bool, ActError> {
-        let live = self.sessions.on(&run.thread);
+        let thread = self.thread_on(run, held.step).await?;
+        let live = self.sessions.on(&thread);
         if !live.is_some_and(|on| on.account.agent_id == held.agent_id && !on.summary().stopping) {
             return Ok(false);
         }
@@ -198,10 +214,10 @@ impl Inner {
         self.write(move |writing| of.say(writing, &said)).await?;
         let message = Message {
             quiet: true,
-            ..Message::of(envelope.clone(), &run.thread, words)
+            ..Message::of(envelope.clone(), &thread, words)
         };
         self.sessions.send(message).await?;
-        self.sessions.wake(&run.thread);
+        self.sessions.wake(&thread);
         self.touched(run).await?;
         Ok(true)
     }

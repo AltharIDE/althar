@@ -99,6 +99,7 @@ impl FakeService {
         ListedChange {
             fork_owner: fork.filter(|owner| !owner.is_empty()).cloned(),
             review_decision: about.decided.unwrap_or(decision),
+            ended_at: about.ended_at.clone(),
             checks: said.or_else(|| overall(about.checks.iter().map(|check| check.state))),
             change: ChangeRequest {
                 body: String::new(),

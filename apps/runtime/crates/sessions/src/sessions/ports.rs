@@ -11,11 +11,13 @@ use althar_agents::connection::{ConfigOption, McpServer, ServerNotice, Transport
 use althar_agents::registry::{Agent, NoLaunch};
 use althar_agents::system::Variables;
 use althar_agents::usage::UsageWindow;
+use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::agents::reaching::Start;
 use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
-use althar_rt_store::ActError;
+use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
 use althar_wire::generated::ToolRole;
 use futures_util::future::BoxFuture;
 
@@ -208,6 +210,15 @@ pub trait AgentsHere: Send + Sync {
 /// on those and nothing is said to them: each is refused, by the part it needs (`ReadError::Owed`), before anything is done.
 pub trait MayRun: Send + Sync {
     fn may_run<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<(), ActError>>;
+}
+
+/// Whether a thread is one this runtime runs agents on: a coordinator's, a task's own, where its lead works, or its review's;
+/// none where there is no such thread.
+pub fn runs_here(connection: &Connection, thread_id: &str) -> Result<Option<bool>, ReadError> {
+    let sql = "SELECT kind IN ('coordinator', 'task') OR (kind = 'step' AND node_key = 'review') FROM threads WHERE id = ?1";
+    first(connection, sql, [thread_id], |row| {
+        Ok(row.get::<_, Option<bool>>(0)?.unwrap_or(false))
+    })
 }
 
 /// Every thread.

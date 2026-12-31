@@ -137,6 +137,9 @@ pub struct Runtime {
     failures: Failures,
     /// The port its agents' tools are served on.
     tools_port: u16,
+    /// Woken as the store grows, for what tells the app of itself (`host_answers.rs`): the tasks that are over, and usage data.
+    settles: Queue<()>,
+    used: Queue<()>,
     /// Worktrees whose link to their repository broke, mended while it runs.
     _mends: Mends,
 }
@@ -192,11 +195,17 @@ impl Runtime {
         // And what follows the coordinators' drafts, while one could be discarded.
         let discards = Grown::default();
         let drafts_wake = discards.clone();
+        let settles = Queue::sliding(1);
+        let used = Queue::sliding(1);
+        let told_wake = [settles.clone(), used.clone()];
         let ledger = Ledger::new(store, making, move || {
             grown.send_modify(|grown| *grown += 1);
             card_wake.offer(());
             plans_wake.grew();
             drafts_wake.grew();
+            for wake in &told_wake {
+                wake.offer(());
+            }
         });
         let launch = Launch::begin(&ledger, &environment.app_version, &name()).await?;
         let identities = ClientIdentities::new(
@@ -577,6 +586,7 @@ impl Runtime {
             policies: policies.clone(),
             connections: connections.clone(),
             git: git.clone(),
+            artifacts: queries.reading.config.artifacts.clone(),
             services: agents_answer,
             out_of_usage: out_of_usage.clone(),
             checkouts: checkouts.clone(),
@@ -602,6 +612,7 @@ impl Runtime {
         pull_tools.stand_on(pull_requests::tools::Parts {
             changes: changes.clone(),
             drafts: drafts.clone(),
+            ledger: ledger.clone(),
             reads: reads.clone(),
             instance: launch.instance.clone(),
             connections: connections.clone(),
@@ -641,6 +652,7 @@ impl Runtime {
             plans: plans.clone(),
             course,
             changes: changes.clone(),
+            runs: runs.clone(),
             connections: connections.clone(),
             limits: agents.services.limits.clone(),
             live: live.clone(),
@@ -841,6 +853,8 @@ impl Runtime {
             sessions,
             failures,
             tools_port,
+            settles,
+            used,
             _mends: mends,
         })
     }
@@ -853,6 +867,34 @@ impl Runtime {
     /// What everything it writes goes through.
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
+    }
+
+    /// What its clients are served from.
+    pub(crate) fn services(&self) -> &Services {
+        &self.serving.api.0
+    }
+
+    /// The store's readers.
+    pub(crate) fn reads(&self) -> Reads {
+        Reads::new(self.ledger.store().clone())
+    }
+
+    /// Asks the store what the app is to know now.
+    pub(crate) async fn queried<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&althar_rt_read::Connection) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        self.reads().run(Lane::Interactive, read).await
+    }
+
+    /// Woken as the store grows, for telling the app what is over.
+    pub(crate) fn settles(&self) -> &Queue<()> {
+        &self.settles
+    }
+
+    /// Woken as the store grows, for telling it usage data.
+    pub(crate) fn used(&self) -> &Queue<()> {
+        &self.used
     }
 
     /// The projects of the workspace.
