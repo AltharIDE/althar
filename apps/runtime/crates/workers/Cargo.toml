@@ -12,20 +12,39 @@ license.workspace = true
 [lints]
 workspace = true
 
+[build-dependencies]
+prost-build.workspace = true
+protoc-bin-vendored.workspace = true
+
 [dependencies]
 althar-kit = { path = "../kit" }
 althar-rt-reach = { path = "../reach" }
 althar-rt-store = { path = "../store" }
+bytes.workspace = true
+futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "http2", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 if-addrs.workspace = true
+prost.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio-stream.workspace = true
+tonic = { workspace = true, features = ["codegen"] }
+tracing.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
+althar-worker = { path = "../../../worker" }
 tempfile.workspace = true
 rcgen.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
-x509-parser.workspace = true
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread"] }
+tonic = { workspace = true, features = ["channel", "tls-ring"] }

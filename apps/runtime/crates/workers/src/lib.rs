@@ -6,7 +6,11 @@
 pub mod addresses;
 pub mod authority;
 pub mod codes;
+pub mod exchange;
 pub mod ledger;
+pub mod listener;
+pub mod peer;
+pub mod protocol;
 
 /// Why the workspace's workers can't be as they are asked to be, in words for whoever asked.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
