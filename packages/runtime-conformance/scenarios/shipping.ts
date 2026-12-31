@@ -7,7 +7,7 @@ const task = { taskId: '$task.id' }
 const goes = (far: 'push' | 'ready' | 'merge') => ({ ...task, route: { review: false, far } })
 
 /** The run its lead made of the task, over, with a plan of its lead's step alone that ends in a draft. */
-const planned: ReadonlyArray<Put> = ran.map((put) => {
+export const planned: ReadonlyArray<Put> = ran.map((put) => {
   if (put.into !== 'runs') return put
   const steps = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
   return { ...put, row: { ...put.row, parameters: { steps, reason: null, end: 'draft' } } }
