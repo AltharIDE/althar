@@ -109,6 +109,18 @@ impl SteppedClock {
         self.lock().sleepers.len()
     }
 
+    /// Sets the clock back by `by`, as a person or the network may a computer's: what sleeps ends as long from now as it would
+    /// have, as time itself went on.
+    pub fn set_back(&self, by: Duration) {
+        let by = millis_of(by);
+        let mut state = self.lock();
+        state.now -= by;
+        let sleepers = std::mem::take(&mut state.sleepers).into_iter();
+        state.sleepers = sleepers
+            .map(|((end, made), tell)| ((end - by, made), tell))
+            .collect();
+    }
+
     /// Moves the clock on by `by`, waking each sleep that ends on the way at its own time and in the order the sleeps
     /// began, and giving what it woke turns of the scheduler to run on, so a loop woken sleeps again before the clock
     /// passes its next end, as Effect's `TestClock.adjust` does.

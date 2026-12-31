@@ -12,8 +12,9 @@ use althar_kit::clock::SteppedClock;
 use althar_record::rusqlite::Connection;
 use althar_record::{Ledger, Making, Options, Store, WriteError, set, sql};
 use althar_rt_store::follow_ups::{
-    AsideMade, CallClosed, ChangeClosed, Decision, End, EndKind, FollowUps, Given, HandedOnLate,
-    KEPT_DONE, Outcome, Owed, PersonSaid, SLOW_AGAIN, SessionEnd, SetAside, TurnEnd, TurnStart,
+    AsideMade, CallClosed, ChangeClosed, Decision, DraftAbout, DraftTold, End, EndKind, FollowUps,
+    Given, HandedOnLate, KEPT_DONE, Outcome, Owed, PersonSaid, SLOW_AGAIN, SessionEnd, SetAside,
+    TurnEnd, TurnStart,
 };
 use althar_rt_store::reads::rows;
 use althar_rt_store::redact::redact;
@@ -644,6 +645,16 @@ fn ends() -> Vec<(&'static str, End)> {
         (
             "an aside made a task, its call answered",
             aside(text("attn_1")),
+        ),
+        (
+            "what became of a lead’s draft",
+            End::DraftTold(DraftTold {
+                thread_id: "thr_1".to_owned(),
+                about: DraftAbout::IssueChanges,
+                draft_id: "ich_1".to_owned(),
+                command_id: "cmd_1".to_owned(),
+                words: "The person discarded “it”.".to_owned(),
+            }),
         ),
     ]
 }

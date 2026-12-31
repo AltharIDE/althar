@@ -30,5 +30,7 @@ pub fn listen_due(of: &Listened) -> bool {
         of.every
     };
     // Half a turn's slack, so a change asked every turn isn't skipped for a few milliseconds.
-    of.now - polled_at >= every - of.every / 2.0
+    let since = of.now - polled_at;
+    // Asked at a time yet to come, by a clock set back since: it is due, rather than quiet until that time comes again.
+    since < 0.0 || since >= every - of.every / 2.0
 }

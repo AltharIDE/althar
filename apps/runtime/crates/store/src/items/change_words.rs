@@ -153,6 +153,19 @@ pub struct Entry<'a> {
     pub one_assignee: bool,
 }
 
+impl<'a> Entry<'a> {
+    /// One as a card keeps it.
+    pub fn of(kept: &'a Json) -> Self {
+        Self {
+            key: kept.text_of("key").unwrap_or_default(),
+            change: kept.get("change").unwrap_or(&Json::Null),
+            comment: kept.text_of("comment"),
+            link: kept.get("link").and_then(|link| link.text_of("url")),
+            one_assignee: kept.text_of("assignees") == Some("one"),
+        }
+    }
+}
+
 /// The names of what is put on or taken off.
 fn names(among: &Json, side: &str) -> Vec<String> {
     match among.get(side) {
