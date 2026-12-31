@@ -14,7 +14,7 @@ use super::{
 use crate::code_hosts::releases::GateKind;
 use crate::errors::Reason;
 use crate::json::Num;
-use crate::model::{ChangeState, CheckState, ChecksOverall, LeftQueue, Verdict};
+use crate::model::{ChangeState, CheckState, ChecksOverall, ForkedFrom, LeftQueue, Verdict};
 
 /// A check, as an act gives it.
 #[derive(Deserialize)]
@@ -147,6 +147,11 @@ enum HostAct {
         labels: Vec<String>,
         #[serde(default)]
         assigned: bool,
+    },
+    Fork {
+        path: Vec<String>,
+        of: Vec<String>,
+        can_push: bool,
     },
     Queues {},
     Requires {
@@ -302,6 +307,15 @@ impl FakeService {
                     ..FakeIssue::new(reference, title)
                 };
                 self.add_issue_with(issue, |issue| issue.labels = labels);
+            }
+            HostAct::Fork { path, of, can_push } => {
+                let (path, of): (Vec<&str>, Vec<&str>) = (
+                    path.iter().map(String::as_str).collect(),
+                    of.iter().map(String::as_str).collect(),
+                );
+                self.add_repository(&of);
+                self.let_push(&of, can_push);
+                self.fork_from(&path, Some(ForkedFrom::at(&of)));
             }
             HostAct::Queues {} => self.merge_queue(),
             HostAct::Requires { checks } => self.requires(checks),

@@ -75,6 +75,9 @@ const ASKS: usize = 12;
 pub use nulls::said_null;
 pub use rusqlite::Connection;
 
+/// Whether a connection's conversations take a picture, by its product, its API's address and its pages'.
+pub type TakesPictures = fn(product: &str, api_url: &str, web_url: &str) -> bool;
+
 /// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.
 #[derive(Clone)]
 pub struct Reading {
@@ -85,6 +88,8 @@ pub struct Reading {
     pub minding: Minding,
     /// What looking for tasks' conflicts found that the record doesn't say.
     pub looked_for: Arc<LookedFor>,
+    /// Which connections' conversations take a picture.
+    pub takes_pictures: TakesPictures,
     /// How far each card was worked out here.
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
@@ -103,6 +108,7 @@ impl Reading {
             clock,
             minding: Minding::default(),
             looked_for: Arc::default(),
+            takes_pictures: standing::pictures::by_product,
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
             showing: None,

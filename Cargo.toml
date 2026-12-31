@@ -95,6 +95,9 @@ rmcp = { version = "=3.17.0", default-features = false }
 # The events `rmcp`'s HTTP client reads, by the crate it names them from.
 sse-stream = "=0.2.6"
 
+# Pictures made to fit what a code host takes: read, turned as they were taken, made smaller, written as JPEG.
+image = { version = "=0.25.10", default-features = false }
+
 # An agent's pinned archive, unpacked a file at a time (Antigravity's server), on the zlib written in Rust.
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

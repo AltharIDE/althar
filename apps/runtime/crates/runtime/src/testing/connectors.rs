@@ -27,6 +27,7 @@ use althar_kit::clock::{Clock as _, SystemClock};
 use althar_rt_place::connections::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, Connectors, Makes, Offered,
 };
+use althar_rt_read::TakesPictures;
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -167,6 +168,14 @@ impl FakeCodeHost {
             limited: is_set("ALTHAR_FAKE_LIMITED"),
             pulls: text("ALTHAR_FAKE_PULLS"),
         })
+    }
+
+    /// Whether its connection takes pictures, for the reads.
+    pub fn takes_pictures(&self) -> TakesPictures {
+        match self.pictures {
+            true => |_, _, _| true,
+            false => |_, _, _| false,
+        }
     }
 
     /// What a call waits for before it answers: the test's own file for its method, what is done on the host, and, where the

@@ -27,20 +27,6 @@
     },
     {
       "of": [
-        "Send"
-      ],
-      "part": "comments on a task's diff",
-      "waits": "A task's lead",
-      "what": "With comments on lines of a task's diff."
-    },
-    {
-      "of": [],
-      "part": "a task started on an open pull request",
-      "waits": "The code host’s tools (`attach_pull_request`)",
-      "what": "draft_task with a pull request: refused before anything is drafted."
-    },
-    {
-      "of": [
         "ChangeTeam"
       ],
       "part": "a review put on a task whose pull request is open",
@@ -48,34 +34,10 @@
       "what": "Put on once its run is over, or at its ending: refused before anything changes."
     },
     {
-      "of": [
-        "RenameTask"
-      ],
-      "part": "the pull request that takes the task's title",
-      "waits": "Writing a pull request's title on its host",
-      "what": "One with an open pull request, which takes its title."
-    },
-    {
-      "of": [
-        "SetProjectRules"
-      ],
-      "part": "sending to a pull request",
-      "waits": "Posting to a pull request",
-      "what": "Screenshots turned on where a pull request is open."
-    },
-    {
       "of": [],
       "part": "a pull request a task reviews",
       "waits": "Reviews of other people's pull requests",
       "what": "Nothing of a call: an agent's `add_part` and `change_part` of someone else's pull request for its task to review, as `add_review` is."
-    },
-    {
-      "of": [
-        "SetRepository"
-      ],
-      "part": "asking a code host who can push there",
-      "waits": "Asking a code host who can push there",
-      "what": "Branches sent upstream."
     },
     {
       "of": [
