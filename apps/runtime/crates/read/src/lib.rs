@@ -126,7 +126,7 @@ impl Reading {
 /// A card a read showed: its task, its view, and how far the feed was.
 type Showing = (String, String, i64);
 
-/// What a card a read showed is to those who read it: [`Looked::shown`] to a window, else [`Looked::read_unseen`].
+/// What is done with a card a read showed: [`Looked::shown`], or nothing where no window shows it.
 type Shows = fn(&Looked, &str, &str, (i64, i64));
 
 /// Every screen's reads (`Queries`, packages/runtime/src/read/queries/queries.ts).
@@ -194,15 +194,15 @@ impl Queries {
         self.read_like(lane, like, Looked::shown, read).await
     }
 
-    /// The same, of what no window shows, as what is counted for the app's badge: its cards are looked at again, but nobody saw
-    /// them so, and a change that leaves one as it is here is still said.
+    /// The same, of what no window shows, as what is counted for the app's badge: its cards are as they were last kept, and are
+    /// neither looked at again for it nor shown to anyone.
     pub async fn read_cards_unseen<T: Send + 'static>(
         &self,
         lane: Lane,
         like: &str,
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
-        self.read_like(lane, like, Looked::read_unseen, read).await
+        self.read_like(lane, like, |_, _, _, _| (), read).await
     }
 
     async fn read_like<T: Send + 'static>(

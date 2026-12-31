@@ -45,22 +45,8 @@ pub struct Look<'a> {
 #[derive(Default)]
 struct Held {
     out: HashMap<String, Out>,
-    /// Those a read showed, to be looked at, each with the views a window was shown: none where only the runtime read it.
+    /// Those a read showed, to be looked at, each with the views it showed.
     shown: BTreeMap<String, Views>,
-}
-
-impl Held {
-    /// Whether a card read so, the feed at `at` then, needs no other look: it was worked out so a moment ago, or was said
-    /// since.
-    fn is_known(&self, task_id: &str, view: &str, (at, now): (i64, i64)) -> bool {
-        self.out.get(task_id).is_some_and(|out| {
-            if *out.view == *view {
-                out.settled || now - out.at < KEPT_FOR
-            } else {
-                at <= out.said
-            }
-        })
-    }
 }
 
 #[derive(Default)]
@@ -137,8 +123,11 @@ impl Looked {
             return;
         };
         let mut held = self.held();
-        if held.is_known(task_id, view, (at, now)) {
-            return;
+        if let Some(out) = held.out.get(task_id) {
+            let is_so = *out.view == *view;
+            if is_so && (out.settled || now - out.at < KEPT_FOR) || !is_so && at <= out.said {
+                return;
+            }
         }
         let views = held.shown.entry(task_id.to_owned()).or_default();
         match views.iter_mut().find(|(one, _)| **one == *view) {
@@ -146,20 +135,6 @@ impl Looked {
             Some((_, before)) => *before = at,
             None => views.push((view.into(), at)),
         }
-        drop(held);
-        wake.offer(());
-    }
-
-    /// A read no window shows had a task's card so: it is looked at again as one shown is, but nobody saw it so.
-    pub fn read_unseen(&self, task_id: &str, view: &str, (at, now): (i64, i64)) {
-        let Some((_, wake)) = self.watched.get() else {
-            return;
-        };
-        let mut held = self.held();
-        if held.is_known(task_id, view, (at, now)) || held.shown.contains_key(task_id) {
-            return;
-        }
-        held.shown.insert(task_id.to_owned(), Views::new());
         drop(held);
         wake.offer(());
     }
@@ -233,21 +208,6 @@ mod tests {
         assert!(looked.to_look_at(4).0.is_empty());
         looked.shown("task_a", "[3]", (9, 100 + KEPT_FOR));
         assert_eq!(looked.to_look_at(4).0.len(), 1);
-    }
-
-    #[test]
-    fn a_card_no_window_was_shown_is_looked_at_and_shown_to_nobody() {
-        let looked = Looked::default();
-        looked.watched(7, Queue::unbounded());
-        looked.read_unseen("task_a", "[1]", (9, 0));
-        assert_eq!(looked.to_look_at(4).0, ["task_a"]);
-        assert!(looked.shown_of("task_a").is_empty());
-        looked.shown("task_a", "[1]", (9, 0));
-        looked.read_unseen("task_a", "[2]", (9, 0));
-        assert_eq!(looked.shown_of("task_a"), [("[1]".into(), 9)]);
-        looked.worked_out("task_a", so("[1]", 9, 0));
-        looked.read_unseen("task_a", "[1]", (9, 1));
-        assert!(looked.to_look_at(4).0.is_empty(), "worked out just now");
     }
 
     #[test]
