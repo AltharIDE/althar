@@ -3,16 +3,13 @@
   "calls": [
     "AddWorker",
     "BeginApproval",
-    "BringIn",
     "CancelCloudDeletion",
     "CancelCloudSignIn",
     "CancelWorkerUpdate",
     "ChangeCloudProfile",
-    "CloneRepository",
     "ConfirmApprover",
     "ConfirmCloudIdentity",
     "CreateApproverEnrollment",
-    "CreateBranch",
     "CreatePairingCode",
     "CreateWorkerCode",
     "EndCloudPlace",
@@ -33,13 +30,11 @@
     "LeaveAfterMerge",
     "ListApprovers",
     "ListProjectWorkers",
-    "LookElsewhere",
     "MakeItAFullTask",
     "MoveTaskTo",
     "NewRelayKey",
     "PostScreenshots",
     "PrepareWorkerSnapshot",
-    "PublishRepository",
     "PushFromWorker",
     "PutCloudEndingAside",
     "ReadWorkerFile",
@@ -67,7 +62,6 @@
     "TrustBot",
     "UnlinkCloudProvider",
     "UpdateWorker",
-    "WatchAttention",
-    "WorkToward"
+    "WatchAttention"
   ]
 }

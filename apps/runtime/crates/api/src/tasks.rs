@@ -13,19 +13,20 @@ use althar_rt_workflow::changes::lead_stopped::{Stopped, StoppedOf};
 use althar_rt_workflow::course::Done;
 use althar_rt_workflow::runs::checkouts;
 use althar_rt_workflow::runs::record::Planned;
+use althar_rt_workflow::runs::toward::Toward;
 use althar_rt_workflow::tasks;
 use althar_wire::generated::{
     AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
     MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
     MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, ResumeTaskPayload,
     SeeTaskPayload, SettledWithOnePressPayload, ShelveTaskPayload, StopTaskPayload,
-    StopWaitingPayload, TaskSummary, WorksIn,
+    StopWaitingPayload, TaskSummary, WorkTowardPayload, WorksIn,
 };
 use althar_wire::server::Answered;
 
 use crate::commanded::{Commanded, act};
 use crate::commands::cause;
-use crate::errors::{act_failed, read_failed};
+use crate::errors::{act_failed, change_failed, read_failed};
 
 /// The issues a task is made from, each once, in the order given: the first by itself, then the others.
 pub(crate) fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<String> {
@@ -201,6 +202,19 @@ pub async fn move_task(asked: Commanded<MoveTaskPayload>) -> Answered<MoveOutcom
     };
     let moved = asked.services.checkouts.move_task(&cause, moving).await;
     moved.map(outcome).map_err(act_failed("MoveTask"))
+}
+
+/// `WorkToward`: its change pointed at another branch, or back at its repository's default: what it says of it, in words.
+pub async fn work_toward(asked: Commanded<WorkTowardPayload>) -> Answered<Vec<String>> {
+    let (services, given) = (&asked.services, &asked.payload);
+    let pointing = services.runs.work_toward(Toward {
+        task_id: &given.task_id,
+        toward: given.toward.as_deref(),
+        change: None,
+        by_lead: false,
+        actor_id: &services.queries.reading.instance.person_id,
+    });
+    pointing.await.map_err(change_failed("WorkToward"))
 }
 
 /// `DropMove`.

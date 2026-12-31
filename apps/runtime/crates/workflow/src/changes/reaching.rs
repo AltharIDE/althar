@@ -10,11 +10,12 @@ use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_kit::js::patterns;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::code_hosts::push_failure::push_failure_of;
+use althar_rt_place::connections::git_target;
 use althar_rt_read::standing::Folder;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
-use super::pushed::{Pull, branch_repository_of, git_target, sent_to};
+use super::pushed::{Pull, branch_repository_of, sent_to};
 use super::records::{Link, Snapshot, links_of, same_path};
 use super::turns::Listening;
 use crate::failed::{Failed, PushRefused};

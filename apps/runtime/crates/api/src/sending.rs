@@ -28,6 +28,7 @@ use serde::Serialize;
 
 use crate::Services;
 use crate::commanded::Commanded;
+use crate::errors::still_open;
 use crate::goals::said_goal;
 use crate::sessions::session_failed;
 
@@ -141,6 +142,15 @@ pub async fn send(asked: Commanded<SendPayload>) -> Answered<()> {
     sessions.accepting(&thread_id, sending(asked)).await
 }
 
+/// Refused, before anything of it is kept, while another process has a conversation brought into the thread open: the window
+/// puts the message back in the composer, and the person sends it again once it is closed.
+async fn closed_elsewhere(services: &Services, thread_id: &str) -> Answered<()> {
+    match services.elsewhere.open_elsewhere(thread_id).await {
+        None => Ok(()),
+        Some(agent) => Err(still_open(agent)),
+    }
+}
+
 async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     let services = &asked.services;
     let given = &asked.payload;
@@ -148,6 +158,7 @@ async fn sending(asked: Commanded<SendPayload>) -> Answered<()> {
     if said_goal(&asked).await.map_err(asked.failed())? {
         return Ok(());
     }
+    closed_elsewhere(services, thread_id).await?;
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let words = Words {
@@ -264,6 +275,10 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
     let services = &asked.services;
     let given = &asked.payload;
     let thread_id = given.thread_id.as_str();
+    // Handed over with words, it waits as a send does.
+    if given.body.is_some() {
+        closed_elsewhere(services, thread_id).await?;
+    }
     // Asked before anything of it is kept.
     (services.sessions.may_run(thread_id).await).map_err(asked.failed())?;
     let message = match &given.body {

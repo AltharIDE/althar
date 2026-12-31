@@ -8,6 +8,7 @@ import { finishing } from './finishing'
 import { handing } from './handing'
 import { handedBack } from './handedBack'
 import { holds } from './holds'
+import { hosting } from './hosting'
 import { asked } from './asked'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
@@ -54,6 +55,8 @@ import { teams } from './team'
 import { terminals } from './terminals'
 import { tools } from './tools'
 import { turns } from './turns'
+import { towards } from './towards'
+import { elsewhere } from './elsewhere'
 import { waiting } from './waiting'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
@@ -62,6 +65,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...handedBack,
   ...canvases,
   ...editors,
+  ...hosting,
+  ...towards,
+  ...elsewhere,
   ...settings,
   ...rules,
   ...folders,

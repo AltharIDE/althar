@@ -13,6 +13,7 @@ mod connection_words;
 mod connections;
 mod devices;
 mod drafts;
+mod elsewhere;
 pub mod errors;
 mod folders;
 mod git_words;
@@ -88,6 +89,7 @@ use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::chats::Chats;
 use althar_rt_workflow::drafts::Drafts;
+use althar_rt_workflow::elsewhere::Elsewhere;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::plans::Plans;
@@ -180,6 +182,8 @@ pub struct Services {
     pub busy: Busy,
     /// The tasks' plans, until each begins.
     pub plans: Plans,
+    /// What other tools left on this computer, looked at and brought in.
+    pub elsewhere: Elsewhere,
     /// The automations, as they start work by themselves.
     pub automations: Automations,
     /// The runs of plans, as they go on.

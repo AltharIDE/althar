@@ -29,6 +29,7 @@ use althar_rt_coordinator::settings::{self, Settings};
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::connections::services::Services as AgentsAnswer;
+use althar_rt_place::elsewhere::places::Places as ToolPlaces;
 use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::launches::terminals::{self, Computers, Terminals};
 use althar_rt_place::launches::{self, Launches, LaunchesGo};
@@ -67,6 +68,7 @@ use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::chats::{self, Chats};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::{self, Drafts, settle_left};
+use althar_rt_workflow::elsewhere::{self, Elsewhere};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
@@ -627,6 +629,20 @@ impl Runtime {
         });
         plans.settle_left().await;
         plans.begin(background, scope);
+        let computer = &agents.services.base.computer;
+        let elsewhere = Elsewhere::new(elsewhere::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            projects: projects.clone(),
+            plans: plans.clone(),
+            changes: changes.clone(),
+            limits: agents.services.limits.clone(),
+            spawner: agents.services.base.spawner.clone(),
+            system: computer.system,
+            places: ToolPlaces::of(computer.home.as_ref(), &computer.env, computer.system),
+            worktree_root: environment.worktrees.clone(),
+        });
         let automations = Automations::new(running::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -757,6 +773,7 @@ impl Runtime {
             tasks,
             busy,
             plans,
+            elsewhere,
             automations,
             runs,
             moves,

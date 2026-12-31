@@ -21,10 +21,10 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, automations, changes, connections, devices, drafts, folders, goals, home,
-    keeps, launches, live_lane, marks, models, places, plans, presets, previews, projects,
-    repositories, rules as project_rules, runs, search, sending, sessions, settings, skills,
-    starting, stuck, task_folders, tasks, teams, terminals, threads, tools, workspace,
+    Services, accounts, automations, changes, connections, devices, drafts, elsewhere, folders,
+    goals, home, keeps, launches, live_lane, marks, models, places, plans, presets, previews,
+    projects, repositories, rules as project_rules, runs, search, sending, sessions, settings,
+    skills, starting, stuck, task_folders, tasks, teams, terminals, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -197,6 +197,11 @@ served! {
     command SetSendMidTurn => settings::set_send_mid_turn;
     command SetShipRoute => settings::set_ship_route;
     command SetRunOutside => settings::set_run_outside;
+    answer LookElsewhere => elsewhere::look;
+    command BringIn gives("tasks", "asides", "setups", "histories", "failed", "key", "why") => elsewhere::bring_in;
+    command CloneRepository gives("grant", "path") => folders::clone;
+    command PublishRepository gives("remote", "webUrl", "branch") => folders::publish;
+    command CreateBranch => repositories::create_branch;
     command PrepareFolder gives("did", "path", "branch", "files") => folders::prepare;
     command OpenProject gives(
         "id", "name", "slug", "ink", "lastWorkAt", "repository", "repositories", "worktrees", "tasks", "running", "yours",
@@ -227,6 +232,7 @@ served! {
     command ChangeTeam => teams::change_team;
     command SkipReview => teams::skip_review;
     command DeclineReview => teams::decline_review;
+    command WorkToward => tasks::work_toward;
     command MoveTask gives(
         "kind", "why", "ask", "seen", "repository", "holdup", "files", "branch", "base", "head"
     ) => tasks::move_task;

@@ -18,7 +18,7 @@ use althar_rt_read::{home, links};
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::{
     AddParentRemotePayload, AddRepositoriesPayload, ChangeTarget as WireTarget,
-    ConnectionSummaryState, FindProjectsPayload, GetRepositoriesPayload,
+    ConnectionSummaryState, CreateBranchPayload, FindProjectsPayload, GetRepositoriesPayload,
     GetRepositoryScriptsPayload, GetVocabularyPayload, KeptSetup, KeptSetupBy,
     ListRepositoryFoldersPayload, OpenProjectPayload, Product, ProjectInk,
     ProjectRepository as RepositoryView, ProjectRepositoryFork, ProjectRepositoryForkBy,
@@ -29,7 +29,7 @@ use althar_wire::server::Answered;
 
 use crate::commanded::Commanded;
 use crate::commands::cause;
-use crate::errors::{act_failed, read_failed};
+use crate::errors::{act_failed, connection_failed, read_failed};
 use crate::{Asked, Services, read};
 
 /// `FindProjects`.
@@ -321,10 +321,10 @@ async fn set(asked: &Commanded<SetRepositoryPayload>) -> Result<(), ActError> {
         work_toward: given.work_toward.clone(),
     };
     let cause = cause(&asked.caller.identity, &asked.command_id);
-    let set =
-        services
-            .projects
-            .set_repository(&cause, &given.project_id, &given.repository_id, change);
+    let said_by = Some(asked.command_id.as_str());
+    let (project_id, repository_id) = (&given.project_id, &given.repository_id);
+    let projects = &services.projects;
+    let set = projects.set_repository(&cause, said_by, project_id, repository_id, change);
     set.await
 }
 
@@ -335,6 +335,20 @@ pub async fn add_parent_remote(asked: Commanded<AddParentRemotePayload>) -> Answ
     let projects = &asked.services.projects;
     let added = projects.add_parent_remote(&cause, &given.project_id, &given.repository_id);
     added.await.map(drop).map_err(act_failed("AddParentRemote"))
+}
+
+/// `CreateBranch`: its name, as made.
+pub async fn create_branch(asked: Commanded<CreateBranchPayload>) -> Answered<String> {
+    let (services, given) = (&asked.services, &asked.payload);
+    let (project, repository) = (&given.project_id, &given.repository_id);
+    let made = services
+        .projects
+        .make_branch(&services.connections, project, repository, &given.branch)
+        .await;
+    let made = made.map_err(connection_failed("CreateBranch"))?;
+    // On the host now: the coordinator's copies list it from its next turn (DEV-324).
+    services.sessions.host_moved(project);
+    Ok(made)
 }
 
 /// `GetVocabulary`.

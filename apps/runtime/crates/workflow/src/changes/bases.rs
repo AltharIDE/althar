@@ -9,9 +9,9 @@ use std::sync::{Mutex, PoisonError};
 use althar_connectors::model::{CodeHost, Repository};
 use althar_git::GitFailed;
 use althar_git::remotes::Which;
+use althar_rt_place::connections::git_target;
 
 use super::conflicts::{BASE_TURNS, How};
-use super::pushed::git_target;
 use super::records::Link;
 use super::turns::Listening;
 use crate::failed::Failed;

@@ -15,12 +15,12 @@ use althar_rt_place::connections::{Connections, HostOf};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::redact::redact_credentials;
 use althar_rt_store::{ActError, ReadError};
-use althar_rt_workflow::changes::pushed::git_target;
 use althar_rt_workflow::failed::Failed;
 use regex::Regex;
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
 
 use althar_agents::processes::clean_up;
+use althar_rt_place::connections::git_target;
 
 use super::files::{CopyFile, within, write_copy};
 use super::{random_id, safe};

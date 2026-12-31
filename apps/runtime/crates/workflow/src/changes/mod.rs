@@ -54,7 +54,9 @@ mod pushing;
 mod reaching;
 pub mod records;
 mod redescribing;
+// A task's change moved to work toward another branch.
 mod reruns;
+mod retargeting;
 mod review_record;
 pub mod review_shown;
 mod rounds;
@@ -100,6 +102,7 @@ pub(crate) use self::over::Unshipped;
 use self::plan_ending::step_owes;
 pub use self::plan_ending::{Ended, Ending};
 pub(crate) use self::redescribing::{Anew, refusal_of};
+pub(crate) use self::retargeting::{MovesToward, Retargeted};
 use self::ship::Ships;
 use self::turns::{Listening, PaceKept};
 use crate::failed::Failed;
