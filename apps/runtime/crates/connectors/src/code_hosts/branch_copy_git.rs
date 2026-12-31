@@ -254,6 +254,10 @@ impl GitCopies {
             return Ok(CopyMerged::Updated(head));
         }
         let now = self.tip_of(copy, &merge.into).await;
+        // Where it is on the merge made here, the push landed and only its answer was lost.
+        if now.as_ref() == Some(&head) {
+            return Ok(CopyMerged::Updated(head));
+        }
         match now.filter(|now| *now != read) {
             Some(now) => Ok(CopyMerged::Moved(Some(now))),
             None => Err(pushed.refused()),
