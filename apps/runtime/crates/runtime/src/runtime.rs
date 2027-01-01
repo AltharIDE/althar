@@ -23,9 +23,11 @@ use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
+use althar_rt_coordinator::overlaps::{self, Overlaps};
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::situations::{self, Situations};
 use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
@@ -924,6 +926,16 @@ impl Runtime {
         });
         let helpers = helpers.await.map_err(StartError::Agents)?;
         helpers.follow(scope);
+        let overlaps = Overlaps::new(overlaps::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            sessions: sessions.clone(),
+            live: live.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -1001,6 +1013,15 @@ impl Runtime {
         automations.begin(scope);
         helpers.begin(scope);
         canvas_saves.begin();
+        let situations = Situations::new(situations::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            sessions: sessions.clone(),
+            permissions: permissions.clone(),
+        });
+        situations.begin(background, scope);
+        overlaps.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let verifier = attestations(environment, &web, background, scope);
