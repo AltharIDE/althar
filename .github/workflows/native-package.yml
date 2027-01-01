@@ -82,7 +82,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer || inputs.launch || inputs.rehearse) && github.run_id || '' }}
+  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer || inputs.launch || inputs.rehearse || inputs.systems) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -272,12 +272,13 @@ jobs:
         with:
           pattern: native-mac-runtime-*
           merge-multiple: true
-          path: apps/native/out/runtimes-apart
+          # Not in the package's `out`, which it empties as it starts.
+          path: ${{ runner.temp }}/runtimes-apart
       # The public ids of Althar's own apps, which the runtime in Rust keeps from its build as the bundle does (runtimes.ts), as
       # release.yml gives them: repository variables, and a build says which it lacks.
       - id: package
         env:
-          ALTHAR_RUNTIMES: ${{ runner.os == 'macOS' && format('{0}/apps/native/out/runtimes-apart', github.workspace) || '' }}
+          ALTHAR_RUNTIMES: ${{ runner.os == 'macOS' && format('{0}/runtimes-apart', runner.temp) || '' }}
           ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
           ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
           ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}

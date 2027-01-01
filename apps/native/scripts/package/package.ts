@@ -12,7 +12,7 @@ import { assertGlibc, needsOn } from './needs.ts'
 import { electronBuilder, nsisOf } from './nsis.ts'
 import { buildProgram, PROFILE, RUNTIME_PROGRAM } from './program.ts'
 import { runtimeEnv, runtimeIn, tripleFor } from './runtimeApart.ts'
-import { carriedIn, lacking } from './runtimes.ts'
+import { assertApart, carriedIn, lacking } from './runtimes.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
 import { assertNames, keepSymbols, stripped } from './symbols.ts'
@@ -65,6 +65,9 @@ if (ci && !unsigned && process.env.ALTHAR_MAC_NO_TEAM !== undefined)
 
 // Before the hour a release takes: a person must be able to go back to the Electron app.
 const lastElectron = ci && !unsigned ? assertStoreKnown() : undefined
+
+// And before anything is built or emptied: what was built apart is there to be taken.
+assertApart(process.env, arches, out)
 
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 

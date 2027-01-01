@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vite-plus/test'
 
-import { APP_IDS, carriedIn, idsIn, lacking, reached } from '../../../native/scripts/package/runtimes'
+import { APP_IDS, assertApart, builtApart, carriedIn, idsIn, lacking, reached } from '../../../native/scripts/package/runtimes'
 
 /* Which runtime the native app's packages carry, and what the one in Rust is built with (apps/native/scripts/package/runtimes.ts). */
 
@@ -12,6 +12,27 @@ test('a package carries the runtime in Rust unless its build is asked for anothe
   expect([{}, { ALTHAR_PACKAGE_RUNTIME: '' }].map(carriedIn)).toEqual(['rust', 'rust'])
   expect(['node', 'both', 'rust'].map((asked) => carriedIn({ ALTHAR_PACKAGE_RUNTIME: asked }))).toEqual(['node', 'both', 'rust'])
   expect(() => carriedIn({ ALTHAR_PACKAGE_RUNTIME: 'Rust' })).toThrow('ALTHAR_PACKAGE_RUNTIME is one of node, both, rust, not Rust.')
+})
+
+test('a package told its runtimes were built apart stops before it builds where one isn’t there, or is where it empties', () => {
+  const root = mkdtempSync(join(tmpdir(), 'althar-apart-'))
+  const [out, apart, inside] = [join(root, 'out'), join(root, 'out-of-it'), join(root, 'out', 'runtimes-apart')]
+  const both = ['arm64', 'x64']
+  try {
+    for (const folder of [apart, inside]) mkdirSync(folder, { recursive: true })
+    for (const arch of both) writeFileSync(builtApart(inside, arch), '')
+    writeFileSync(builtApart(apart, 'arm64'), '')
+    expect(() => assertApart({ ALTHAR_RUNTIMES: inside }, both, out)).toThrow('which a package empties as it starts')
+    expect(() => assertApart({ ALTHAR_RUNTIMES: out }, both, out)).toThrow('which a package empties as it starts')
+    expect(() => assertApart({ ALTHAR_RUNTIMES: apart }, both, out)).toThrow(`No runtime for x64 in ${apart}`)
+    // None was built apart, or the package carries none.
+    assertApart({ ALTHAR_RUNTIMES: '' }, both, out)
+    assertApart({ ALTHAR_RUNTIMES: apart, ALTHAR_PACKAGE_RUNTIME: 'node' }, both, out)
+    writeFileSync(builtApart(apart, 'x64'), '')
+    assertApart({ ALTHAR_RUNTIMES: apart }, both, out)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('a build says each id of Althar’s own apps it isn’t given', () => {

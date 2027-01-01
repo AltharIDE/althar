@@ -290,7 +290,8 @@ jobs:
         with:
           pattern: native-mac-runtime-*
           merge-multiple: true
-          path: apps/native/out/runtimes-apart
+          # Not in the package's `out`, which it empties as it starts.
+          path: ${{ runner.temp }}/runtimes-apart
       # The App Store Connect key is a secret's text; notarytool takes a file, kept only for this job.
       - name: The notary key, as a file
         env:
@@ -365,7 +366,7 @@ jobs:
           ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
           NATIVE: ${{ needs.check.outputs.native }}
           # Where the runtime in Rust is, which a package that carries it asks for (scripts/package/runtimeApart.ts).
-          ALTHAR_RUNTIMES: ${{ github.workspace }}/apps/native/out/runtimes-apart
+          ALTHAR_RUNTIMES: ${{ runner.temp }}/runtimes-apart
           # What the native app's package asks GitHub by (scripts/package/storeKnown.ts).
           GH_TOKEN: ${{ needs.check.outputs.native == 'true' && github.token || '' }}
         run: |

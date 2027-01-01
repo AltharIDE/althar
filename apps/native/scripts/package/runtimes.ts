@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 /*
  * Which runtime a package carries, by one input of its build, `ALTHAR_PACKAGE_RUNTIME`:
@@ -18,6 +18,23 @@ export const carriedIn = (env: Readonly<Record<string, string | undefined>>): Ca
   const carried = CARRIED.find((one) => one === (asked === '' ? 'rust' : asked))
   if (carried === undefined) throw new Error(`ALTHAR_PACKAGE_RUNTIME is one of ${CARRIED.join(', ')}, not ${asked}.`)
   return carried
+}
+
+/** Where the runtime for a Mac's processor is, of those built apart (runtimeApart.ts). */
+export const builtApart = (folder: string, arch: string) => join(folder, `${arch}.tar.gz`)
+
+/**
+ * Stops a package that would find no runtime only after all else is built: where it is told they were built apart (`ALTHAR_RUNTIMES`),
+ * each is there, and not in `emptied`, the folder a package empties as it starts.
+ */
+export const assertApart = (env: Readonly<Record<string, string | undefined>>, arches: ReadonlyArray<string>, emptied: string) => {
+  const folder = env.ALTHAR_RUNTIMES ?? ''
+  if (folder === '' || carriedIn(env) === 'node') return
+  const from = relative(emptied, folder)
+  if (from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from))
+    throw new Error(`The runtimes built apart are in ${folder}, which a package empties as it starts: put them outside ${emptied}.`)
+  const missing = arches.filter((arch) => !existsSync(builtApart(folder, arch)))
+  if (missing.length > 0) throw new Error(`No runtime for ${missing.join(' or ')} in ${folder}, where it was to be built apart.`)
 }
 
 /** What only the TypeScript runtime loads of the packages beside it: the runtime in Rust has terminals of its own. */
