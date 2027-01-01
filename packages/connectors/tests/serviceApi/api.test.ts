@@ -54,6 +54,21 @@ describe('authenticated service calls', () => {
     }),
   )
 
+  it.effect('reads a page whose next one has no address that can be read as the last', () =>
+    Effect.gen(function* () {
+      const { fetch } = stubFetch([
+        ['GET', 'https://api.github.com/repos/a/b/issues', { json: [1], headers: { link: '<https://>; rel="next"' } }],
+      ])
+      const api = makeServiceApi('github', {
+        fetch,
+        apiUrl: 'https://api.github.com',
+        webUrl: 'https://github.com',
+        credential: Effect.succeed({ kind: 'bearer', token: 'test-token' }),
+      })
+      assert.deepStrictEqual(yield* api.request({ path: '/repos/a/b/issues' }), { status: 200, body: [1], next: null })
+    }),
+  )
+
   it.effect('refuses URL escapes and protected API families before sending anything', () =>
     Effect.gen(function* () {
       for (const path of [

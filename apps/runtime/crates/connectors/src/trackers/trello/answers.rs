@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::dates::{date_parse, iso};
+use crate::dates::{date_parse, day_in, iso};
 use crate::json::Fields;
 use crate::model::{Account, Issue, Person, Status, StatusCategory};
 use crate::shape::{Misread, Shape, needed, shape};
@@ -122,10 +122,10 @@ pub fn category_of(list: &str) -> StatusCategory {
     }
 }
 
-/// The day a card is due, in UTC; none where it has no due date, or one that isn't a moment.
+/// The day a card is due, in UTC; none where it has no due date, one that isn't a moment, or one past the
+/// year 9999, which no day is written as.
 pub(super) fn day_of(due: Option<&str>) -> Option<String> {
-    let at = iso(date_parse(due?)?)?;
-    Some(althar_kit::js::slice_to(&at, 10))
+    day_in(&iso(date_parse(due?)?)?)
 }
 
 /// When a card was made: its id's first eight hex digits are the Unix seconds; none for an id that isn't one of Trello's.

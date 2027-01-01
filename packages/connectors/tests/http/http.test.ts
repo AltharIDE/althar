@@ -603,6 +603,18 @@ it.effect('caps streamed downloads even without content-length and preserves bin
   }),
 )
 
+it.effect('says so where a file is, or is sent on to, an address that can’t be read', () =>
+  Effect.gen(function* () {
+    const { fetch, sent } = stubFetch([['GET', 'https://api.test/log', { status: 302, headers: { location: 'https://' } }]])
+    const http = makeHttp({ product: 'github', fetch, authorization: Effect.succeed('Bearer t') })
+    for (const named of ['https://api.test/log', 'no address']) {
+      const error = yield* Effect.flip(http.bytes(named, 1024))
+      assert.deepStrictEqual([error.reason, error.message], ['invalid_response', 'The service named an address Althar can’t read'])
+    }
+    assert.lengthOf(sent, 1)
+  }),
+)
+
 describe('what a service lets an account ask of it', () => {
   const answers = (request: { readonly headers: Readonly<Record<string, string>> }) =>
     request.headers['if-none-match'] === '"v1"'

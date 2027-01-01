@@ -1,6 +1,7 @@
 import { ConnectorFailed, SignInEnded } from '@althar/connectors'
 import { vectors } from '@althar/testing/vectors'
-import { afterAll, describe, it } from '@effect/vitest'
+import { afterAll, assert, describe, it } from '@effect/vitest'
+import { Cause } from 'effect'
 
 import {
   CliElsewhere,
@@ -56,6 +57,12 @@ describe('a connection’s failure, as the window is told it, held for the Rust'
         { ...said, ...(code === undefined ? {} : { code }) },
       )
     }
+  })
+
+  it('says which service isn’t connected in a log, too', () => {
+    const logged = (product: string) => Cause.pretty(Cause.fail(new NotConnected({ product, what: 'MER-1' }))).split('\n')[0]
+    assert.strictEqual(logged('linear'), "NotConnected: Althar isn't connected to Linear. Connect it, then try again.")
+    assert.match(logged('a newer one') ?? '', /^NotConnected: \S/)
   })
 
   it('names this computer where a tool isn’t signed in', () => {

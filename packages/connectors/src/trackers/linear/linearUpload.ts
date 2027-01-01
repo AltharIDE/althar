@@ -52,7 +52,8 @@ export const uploadLinearAttachment = (
     for (const header of file.headers) {
       if (!/^(?:content-type|cache-control|content-disposition|x-amz-[a-z0-9-]+|x-goog-[a-z0-9-]+)$/i.test(header.key))
         return yield* failed('Linear returned an unsupported upload header.')
-      headers[header.key] = header.value
+      // By its name in one case: a media type Linear says itself replaces the one above, where two would be sent joined.
+      headers[header.key.toLowerCase()] = header.value
     }
     yield* Effect.tryPromise({
       try: async (signal) => {
