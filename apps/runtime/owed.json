@@ -1,7 +1,6 @@
 {
   "about": "The API's calls the Rust runtime doesn't serve yet, each answered with one \"not yet served\" error (crates/api/src/errors.rs). It only shrinks: crates/api/tests/owed.rs holds it to the router.",
   "calls": [
-    "FixWithCoordinator",
     "MoveTaskTo"
   ]
 }

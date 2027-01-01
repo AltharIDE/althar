@@ -69,6 +69,8 @@ struct Kept {
     clean: HashMap<String, Clean>,
     /// The looks the person asked for that are under way, by their task.
     asked: HashMap<String, usize>,
+    /// The rounds that wait for what their lead did on its worker, by their task, each with why.
+    waits_back: HashMap<String, (String, String)>,
 }
 
 impl Kept {
@@ -172,6 +174,26 @@ impl LookedFor {
                 false
             }
         }
+    }
+
+    /// Why a round waits for its lead's work on its worker to come in, where it does.
+    pub fn waits_back(&self, task_id: &str) -> Option<(String, String)> {
+        self.kept().waits_back.get(task_id).cloned()
+    }
+
+    /// Keeps that a round waits for that, and why; whether that is new.
+    pub fn wait_back(&self, task_id: &str, round_id: &str, why: String) -> bool {
+        let waits = (round_id.to_owned(), why);
+        let was = self
+            .kept()
+            .waits_back
+            .insert(task_id.to_owned(), waits.clone());
+        was != Some(waits)
+    }
+
+    /// It came in, or the round no longer waits for it.
+    pub fn came_back(&self, task_id: &str) {
+        self.kept().waits_back.remove(task_id);
     }
 
     /// Whether a look at the task that the person asked for is under way.

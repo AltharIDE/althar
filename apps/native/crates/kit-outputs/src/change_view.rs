@@ -78,6 +78,9 @@ use crate::{
 static STYLES: Module = Module::new("outputs/ChangeView/ChangeView.module.css");
 static FILE_CHANGES: Module = Module::new("primitives/FileChanges/FileChanges.module.css");
 
+/// How the files' rows come in: one is 32px at the least, a line of it in its padding.
+const FILES: css::Comes = css::Comes { low: 32., each: 20 };
+
 /// A comment the person wrote on lines of a file, to gather.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewComment {
@@ -1129,7 +1132,14 @@ impl ChangeView {
             }
             // A row is drawn again only where something of it changed, not for each line the code beside it scrolls.
             let picks = Latest::of(child("picks"), pick.clone(), window, cx);
-            for (index, file) in files.iter().enumerate() {
+            let shown = files
+                .iter()
+                .position(|file| Some(&file.path) == current.as_ref().map(|c| &c.path));
+            // The one shown is among the first, or all of them are there.
+            let first = (f32::from(window.viewport_size().height) / FILES.low) as usize;
+            let beyond = shown.is_some_and(|at| at >= first);
+            let came = FILES.of(child("files-came"), files.len(), beyond, window, cx);
+            for (index, file) in files.iter().enumerate().take(came) {
                 let folded = window
                     .use_keyed_state(child(&format!("folded-{}", file.path)), cx, |_, _| {
                         Rc::new(Cell::new(0))
@@ -1155,6 +1165,11 @@ impl ChangeView {
                     key,
                     move |window, cx| row.draw(&id, &t, folded.clone(), picks.clone(), window, cx),
                 ));
+            }
+            // The room of those still to come, so what scrolls has its length.
+            if let away @ 1.. = files.len() - came {
+                let room = away as f32 * FILES.low;
+                list = list.child(El::new().style("height", format!("{room}px")));
             }
             let nav = el(&STYLES, "files")
                 .tag("nav")
@@ -2105,16 +2120,17 @@ fn widest(
     }
     let font = gpui_kit::font(Family::Mono.name());
     let system = window.text_system();
-    let width = folded(lines, 3, &BTreeSet::new(), &kept)
+    let shown = folded(lines, 3, &BTreeSet::new(), &kept);
+    let shown = (shown.into_iter()).filter_map(|row| match row {
+        Row::Line { at } if !matches!(lines[at], ShownLine::Hunk { .. }) => {
+            Some(lines[at].text().replace('\t', "        "))
+        }
+        _ => None,
+    });
+    let width = may_be_widest(shown)
         .into_iter()
-        .filter_map(|row| match row {
-            Row::Line { at } if !matches!(lines[at], ShownLine::Hunk { .. }) => {
-                Some(lines[at].text())
-            }
-            _ => None,
-        })
         .map(|text| {
-            let text = SharedString::from(text.replace('\t', "        "));
+            let text = SharedString::from(text);
             let run = TextRun {
                 len: text.len(),
                 font: font.clone(),
@@ -2135,6 +2151,15 @@ fn widest(
         + 18.;
     known.update(cx, |known, _| *known = Some((lines.clone(), kept, width)));
     width
+}
+
+/// Those of `lines` one of which is the widest in a font whose letters are all as wide: of those in ASCII, the longest, and
+/// each that has others in it, which may be as wide as two or come from another font. To lay out every line of a long
+/// diff as it opens takes longer than a frame.
+fn may_be_widest(lines: impl Iterator<Item = String>) -> Vec<String> {
+    let (plain, mut others): (Vec<_>, Vec<_>) = lines.partition(|line| line.is_ascii());
+    others.extend(plain.into_iter().max_by_key(String::len));
+    others
 }
 
 fn side_of(side: CommentSide) -> &'static str {
@@ -2241,6 +2266,17 @@ mod tests {
         data: serde_json::Value,
         more: impl Fn(ChangeView, &Heard) -> ChangeView + 'static,
     ) -> Shown {
+        let shown = first_shown(data, more);
+        after(Duration::from_secs(1), shown.cx);
+        after(Duration::from_secs(1), shown.cx);
+        shown
+    }
+
+    /// As its first frame has it.
+    fn first_shown(
+        data: serde_json::Value,
+        more: impl Fn(ChangeView, &Heard) -> ChangeView + 'static,
+    ) -> Shown {
         let app = Box::leak(Box::new(app()));
         let (data, heard) = (Rc::new(RefCell::new(data)), Heard::default());
         let (read, told) = (data.clone(), heard.clone());
@@ -2259,8 +2295,6 @@ mod tests {
             );
             div().child(more(view, &told)).into_any_element()
         });
-        after(Duration::from_secs(1), cx);
-        after(Duration::from_secs(1), cx);
         Shown { cx, data, heard }
     }
 
@@ -2350,6 +2384,22 @@ mod tests {
 
     use accesskit::Role as R;
 
+    /// All of a diff's lines aren't laid out to know the widest: only those that may be it.
+    #[test]
+    fn the_widest_of_a_diffs_lines_is_looked_for_among_few() {
+        let lines = [
+            "let a = 1",
+            "let longer = 2",
+            "",
+            "日本語",
+            "let b = 3",
+            "“é”",
+        ];
+        let found = super::may_be_widest(lines.iter().map(|line| (*line).to_owned()));
+        assert_eq!(found, ["日本語", "“é”", "let longer = 2"]);
+        assert!(super::may_be_widest(std::iter::empty()).is_empty());
+    }
+
     #[test]
     fn names_the_branch_alone_and_counts_a_single_file() {
         let mut shown = show(props(json!({
@@ -2393,6 +2443,33 @@ mod tests {
         );
         shown.press(R::Button, "Try again");
         assert_eq!(shown.heard.last(), "retry");
+    }
+
+    /// A change of many files opens with those that show, and has the rest once it has: but all of them where the one on show
+    /// is further down.
+    #[test]
+    fn a_long_change_opens_with_the_files_that_show() {
+        let many: Vec<_> = (0..200)
+            .map(|at| json!({ "path": format!("src/part{at:03}.ts"), "status": "modified", "add": 1, "del": 1 }))
+            .collect();
+        let rows = |cx: &mut VisualTestContext| {
+            (nodes(cx).iter())
+                .filter(|one| one.node.label().is_some_and(|name| name.contains("part")))
+                .filter(|one| one.node.role() == Role::Button)
+                .count()
+        };
+        let opened = |selected: &str| {
+            let data = json!({ "files": many, "selected": selected });
+            first_shown(props(data), |view, _| view).cx
+        };
+        let cx = opened("src/part000.ts");
+        let first = rows(cx);
+        assert!((10..100).contains(&first), "{first}");
+        for _ in 0..20 {
+            after(Duration::from_millis(200), cx);
+        }
+        assert_eq!(rows(cx), 200);
+        assert_eq!(rows(opened("src/part150.ts")), 200);
     }
 
     #[test]

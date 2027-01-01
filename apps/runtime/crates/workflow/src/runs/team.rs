@@ -215,6 +215,30 @@ struct Written {
     /// Who its session is told leads it from its next turn.
     tells: Option<Planned>,
     review: Option<ReviewChanged>,
+    /// Its reviewer reads what is up in its open pull request, as no round is to come in it.
+    reads_head: bool,
+    /// Why nothing of it changed, said once its session is told.
+    refuses: Option<ActError>,
+}
+
+impl Written {
+    /// Refuses a change before anything of the team does, its session told first of a lead it was never told of.
+    fn refused(
+        why: impl Into<ActError>,
+        (thread, tells): (String, Option<Planned>),
+    ) -> Result<Option<Self>, ActError> {
+        match tells {
+            None => Err(why.into()),
+            tells => Ok(Some(Self {
+                thread,
+                lead: None,
+                tells,
+                review: None,
+                reads_head: false,
+                refuses: Some(why.into()),
+            })),
+        }
+    }
 }
 
 fn of_step(step: &PlanStep) -> Planned {
@@ -360,12 +384,15 @@ impl Inner {
                 lead: None,
                 tells: Some(lead),
                 review: None,
+                reads_head: false,
+                refuses: None,
             }));
         }
         let comes_off = review_changes && !reviews;
         if !asked.word && comes_off && review_off_takes_word(&before, plan.is_accepted, true) {
             let why = PersonRequiredWhy::Socket;
-            return Err(ErrorCode::PersonRequired { why }.into());
+            let why = ErrorCode::PersonRequired { why };
+            return Written::refused(why, (thread, tells.filter(|_| new_lead.is_none())));
         }
         // Merged, its change is in: the one it shows is the open one, else its latest. Its reviewer then reads what ships next.
         let is_open = pulls.iter().any(|one| one.is_open());
@@ -383,16 +410,12 @@ impl Inner {
         };
         // Put on where its run is over, or at its ending, it has no round to come in it: where its work is up in an open pull
         // request, it reads that now.
-        let reads_head = review_changes && reviews && !reviewed && when == Reviews::Now;
-        if reads_head
+        let put_on = review_changes && reviews && !reviewed && when == Reviews::Now;
+        let reads_head = put_on
             && !asked.at_ship
             && is_open
-            && writing.read(|connection| comes_late(connection, task_id).map_err(ActError::from))?
-        {
-            return Err(ActError::owed(
-                "a review put on a task whose pull request is open",
-            ));
-        }
+            && writing
+                .read(|connection| comes_late(connection, task_id).map_err(ActError::from))?;
         let review = wanted_review
             .filter(|_| review_changes)
             .map(|wanted| reviews.then(|| wanted.clone()));
@@ -416,6 +439,8 @@ impl Inner {
                 reviewer: review.as_ref().and_then(Planned::of),
                 when,
             }),
+            reads_head,
+            refuses: None,
         }))
     }
 
@@ -515,12 +540,19 @@ impl Runs {
             }
         };
         skipped?;
+        if let Some(why) = written.refuses {
+            return Err(why);
+        }
         if written.lead.is_none() && written.review.is_none() {
             return Ok(TeamChanged::default());
         }
         let lead = (written.lead).map(|(lead, was)| LeadChanged { lead, was, when });
         let task = asked.task_id;
-        (inner.write(move |writing| touch_card(writing, &task))).await?;
+        let of = task.clone();
+        (inner.write(move |writing| touch_card(writing, &of))).await?;
+        if written.reads_head {
+            inner.changes.reads_head(&task, &asked.actor_id);
+        }
         Ok(TeamChanged {
             lead,
             review: written.review,

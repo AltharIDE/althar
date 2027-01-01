@@ -71,6 +71,12 @@ export const looked: ReadonlyArray<Step> = [
   { call: 'GetHome', during: true },
 ]
 
+/**
+ * A lead's last words in the turn it waits from, still being said as its wait is first looked at, which is done as it is kept:
+ * the look is put off to a second after, and made as the clock next moves.
+ */
+export const stillSays = (words: string) => ({ writes: words, every: Math.ceil(6_000 / words.length) }) as const
+
 export const tells = (body: string): Step => ({
   call: 'Send',
   with: { threadId: '$task.threadId', body, disposition: 'after_current' },

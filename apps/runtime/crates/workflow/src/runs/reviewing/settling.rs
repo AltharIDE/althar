@@ -13,6 +13,7 @@ use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
+use futures_util::future::BoxFuture;
 
 use super::super::admission::Attempt;
 use super::super::capacity::out_step;
@@ -123,12 +124,16 @@ impl Inner {
             Steered::Stays => None,
             Steered::Onto(onto) => Some(onto),
         };
-        let session = self.lead_on(run, onto).await?;
         let payload = fields! { "threadId" => &run.thread, "round" => round, "settle" => true };
-        let envelope = self.sends_by(payload).await?;
-        let mut message = Message::of(envelope, &run.thread, &settling(found));
-        message.quiet = true;
-        self.sessions.send(message).await?;
+        let starting: BoxFuture<'_, Result<String, SessionError>> = Box::pin(async {
+            let session = self.lead_on(run, onto).await?;
+            let envelope = self.sends_by(payload).await?;
+            let mut message = Message::of(envelope, &run.thread, &settling(found));
+            message.quiet = true;
+            self.sessions.send(message).await?;
+            Ok(session)
+        });
+        let session = (self.sessions.starting_told(&run.thread, starting)).await?;
         let on = (session.as_str(), run.thread.as_str());
         self.begins(run, &attempt.id, on, false).await?;
         Ok(())

@@ -5,13 +5,14 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use althar_agents::connection::{
     ConnectOptions, Connection, Decides, McpServer, NewSessionOptions, ProcessInfo, Refusals,
     Session, SessionEvent, Spawned, Transport,
 };
 use althar_agents::failures::{AgentError, AgentRequestFailed, AgentStartFailed, Failure};
-use althar_agents::registry::{Agent, LaunchSpec, SkillsVia};
+use althar_agents::registry::{Agent, LaunchSpec, SessionOptions, SkillsVia};
 use althar_agents::system::Variables;
 use althar_kit::background::{Latch, Listening};
 use althar_rt_place::agents::accounts::Account;
@@ -19,9 +20,10 @@ use althar_rt_place::agents::reaching::Start;
 use althar_rt_place::policy::permissions::{Reach, RequestContext, Role};
 use althar_rt_place::policy::questions::AskContext;
 use althar_rt_store::ActError;
+use althar_rt_store::missing_mcp::LeftOut;
 use althar_tools::access::Access;
 use althar_tools::catalog;
-use althar_tools::server::Granted;
+use althar_tools::server::{Granted, Prepare};
 use althar_wire::generated::ToolRole;
 
 use super::calls::StartCall;
@@ -29,6 +31,7 @@ use super::errors::{SessionError, SessionFailed};
 use super::keeping::{Launching, process_runs};
 use super::laid_skills::LaidSkills;
 use super::loading::Loaded;
+use super::on_worker::{AtWorker, BringsBack, There, Unfinished, start_within};
 use super::outfitting::{FitFailed, Fitted, SkillsGiven};
 use super::ports::ForSession;
 use super::running::Holds;
@@ -87,7 +90,9 @@ pub(super) enum Unstarted {
     /// Its thread's stop came first.
     CalledOff,
     /// It took longer than a start may.
-    TimedOut,
+    TimedOut(Duration),
+    /// Another run took its worker first, as the worker says why.
+    Taken(String),
     Agent(AgentError),
     /// Every model its agent has is off (ADR-015).
     SwitchedOff(Box<SessionFailed>),
@@ -112,6 +117,8 @@ pub(super) struct Failed {
     pub launched: Variables,
     /// It drives the person's own copy, not the one Althar brings.
     pub own_copy: bool,
+    /// The worker it was to start on, as the person knows it.
+    pub worker: Option<String>,
 }
 
 fn start_failed(agent: &Agent, reason: impl Into<String>) -> Unstarted {
@@ -181,7 +188,7 @@ impl Core {
     }
 
     /// Althar's tools for the session's role: the coordinator's plan tasks; a lead's and a reviewer's report their step.
-    fn grant(&self, connecting: &Connecting) -> Result<Granted, String> {
+    fn grant(&self, connecting: &Connecting, prepare: Option<Prepare>) -> Result<Granted, String> {
         let thread = connecting.thread();
         let access = Access {
             role: match thread.tool_role() {
@@ -196,7 +203,7 @@ impl Core {
             turn: None,
         };
         self.tools
-            .grant(access, None)
+            .grant(access, prepare)
             .map_err(|error| error.to_string())
     }
 
@@ -227,7 +234,11 @@ impl Core {
         call: &StartCall,
     ) -> Result<Result<Connected, Failed>, SessionError> {
         let agent = &connecting.agent;
-        self.agents.prepare(&connecting.account).await;
+        let at = self.placed(connecting).await?;
+        // An agent here uses its account's home; a worker, its own sign-in.
+        if at.is_none() {
+            self.agents.prepare(&connecting.account).await;
+        }
         let given = self.skills_for(connecting).await;
         let laid = LaidSkills::of(self, given.skills.clone());
         let mut failed = Failed {
@@ -236,8 +247,9 @@ impl Core {
             program: None,
             launched: Variables::default(),
             own_copy: false,
+            worker: at.as_ref().map(|at| at.name.clone()),
         };
-        let fitted = match self.fit(connecting, &given).await {
+        let fitted = match self.fit(connecting, &given, at.as_ref()).await {
             Ok(fitted) => fitted,
             Err(FitFailed::Act(error)) => {
                 laid.away().await;
@@ -249,38 +261,52 @@ impl Core {
                 return Ok(Err(failed));
             }
         };
-        let start = Start {
-            cwd: connecting.thread().cwd().to_owned(),
-            env: fitted.env.clone(),
-            options: fitted.launch.clone(),
-            processes: self.natives_of(connecting),
-        };
-        let transport = match self.agents.reach(agent.clone(), start).await {
-            Ok(transport) => transport,
-            Err(none) => {
-                laid.away().await;
-                failed.why = start_failed(agent, none.to_string());
-                return Ok(Err(failed));
+        let transport = match &at {
+            Some(_) => None,
+            None => {
+                let start = Start {
+                    cwd: connecting.thread().cwd().to_owned(),
+                    env: fitted.env.clone(),
+                    options: fitted.launch.clone(),
+                    processes: self.natives_of(connecting),
+                };
+                match self.agents.reach(agent.clone(), start).await {
+                    Ok(transport) => Some(transport),
+                    Err(none) => {
+                        laid.away().await;
+                        failed.why = start_failed(agent, none.to_string());
+                        return Ok(Err(failed));
+                    }
+                }
             }
         };
-        if let Transport::Process { spec, .. } = &transport {
+        if let Some(Transport::Process { spec, .. }) = &transport {
             let launched = launch_env(spec, &self.environment);
             failed.own_copy = self.drives_own(agent, &launched);
             // The program Althar brings for it, there and of the version its adapter needs, before it is spawned.
             failed.program = self.program_problem(agent, &launched);
             failed.launched = launched;
         }
-        failed.process_id = match self.launching(connecting, launching_of(&transport)).await {
+        failed.process_id = match self
+            .launching(connecting, transport.as_ref().and_then(launching_of))
+            .await
+        {
             Ok(process) => process,
             Err(error) => {
                 laid.away().await;
                 return Err(error.into());
             }
         };
-        let up_front = self.up_front_for(connecting, &fitted).await;
+        let up_front = match &at {
+            Some(_) => None,
+            None => self.up_front_for(connecting, &fitted).await,
+        };
         let options = self.options_of(connecting, &fitted, up_front.as_ref());
         let mut request = fitted.request.clone();
-        request.sandbox = self.hold_of(connecting, &fitted, &options).await;
+        // What says how a sandbox holds describes the computer it runs on: this one, not a worker.
+        if at.is_none() {
+            request.sandbox = self.hold_of(connecting, &fitted, &options).await;
+        }
         if let Some(program) = &failed.program {
             failed.why = start_failed(agent, program.clone());
             laid.away().await;
@@ -289,6 +315,8 @@ impl Core {
         let decides = Late::of(self.permissions.decides(request.clone()));
         // The connection stays here while its session is set up, so a start cut short closes it before anything is said.
         let mut made = None;
+        let mut there = None;
+        let (unfinished, brings) = (Unfinished::default(), BringsBack::default());
         let spawned = Arc::new(ItsProcess::default());
         let on_spawn = failed.process_id.clone();
         let on_spawn = on_spawn.map(|id| self.keeps_process(id, spawned.clone()));
@@ -299,24 +327,55 @@ impl Core {
             if call.is_off() {
                 return Err(Unstarted::CalledOff);
             }
+            if fitted.holding.untrusted && agent.untrusted_repositories == Some(false) {
+                return Err(not_for_untrusted());
+            }
+            let prepare = at
+                .as_ref()
+                .and_then(|at| self.brings_back(connecting, at, &brings));
             let tools = self
-                .grant(connecting)
+                .grant(connecting, prepare)
                 .map_err(|error| start_failed(agent, error))?;
+            let transport = match (&at, transport) {
+                (None, Some(transport)) => transport,
+                (Some(at), _) => {
+                    let started = self.starts_there(connecting, at, &given, &unfinished);
+                    let (transport, started) = Box::pin(started).await?;
+                    there.insert(started).brings_by(&brings);
+                    transport
+                }
+                (None, None) => return Err(start_failed(agent, "There is no way to it.")),
+            };
+            let folder = given.skills.as_ref();
+            let folder = folder.map(|skills| skills.folder.to_string_lossy().into_owned());
+            let skills = match &there {
+                Some(there) => there.skills_path.clone(),
+                None => folder,
+            };
+            let options = SessionOptions {
+                skills: skills.clone(),
+                ..options.clone()
+            };
             let meta = agent.session_meta(fitted.holding.role(), &options);
             let start = SettingUp {
                 connecting,
                 fitted: &fitted,
-                skills: &given,
+                skills,
                 request: &request,
                 decides: &decides,
                 meta,
             };
-            let session = self
-                .set_up(start, transport, on_spawn, &tools, &mut made)
+            let on = at.as_ref().zip(there.as_mut());
+            let (session, lacks) = self
+                .set_up(start, transport, on_spawn, &tools, &mut made, on)
                 .await?;
-            Ok::<_, Unstarted>((session, tools))
+            Ok::<_, Unstarted>((session, tools, lacks))
         };
         let clock = self.background.clock();
+        let within = match &at {
+            Some(_) => start_within(connecting.thread()),
+            None => SESSION_START_TIMEOUT,
+        };
         // Cut only once its process is known, which it soon is: what it started is waited for as it stops.
         let off = async {
             call.off().await;
@@ -326,13 +385,19 @@ impl Core {
             biased;
             () = off => Err(Unstarted::CalledOff),
             started = setting_up => started,
-            () = clock.sleep(SESSION_START_TIMEOUT) => Err(Unstarted::TimedOut),
+            () = clock.sleep(within) => Err(Unstarted::TimedOut(within)),
         };
-        let ((session, events), tools, connection) = match (started, made) {
-            (Ok((session, tools)), Some(connection)) => (session, tools, connection),
+        let ((session, events), tools, lacks, connection) = match (started, made) {
+            (Ok((session, tools, lacks)), Some(connection)) => (session, tools, lacks, connection),
             (started, connection) => {
                 if let Some(connection) = connection {
                     connection.close().await;
+                }
+                drop(there);
+                // Its folder didn't open after all: a setup said to be under way there is said to have stopped.
+                let says = locked(&unfinished).take();
+                if let Some(says) = says {
+                    says.unfinished().await;
                 }
                 // Cut off as it connected, it is closed behind.
                 let process = locked(&spawned.process).take();
@@ -364,12 +429,24 @@ impl Core {
         self.know_its_places(connecting, &connection, &session, &mut request);
         // It asks nothing before its first turn, so the rules know all of this by then.
         decides.are(self.permissions.decides(request.clone()));
-        self.say_of_skills(connecting, &given).await;
+        let on = at.as_ref().zip(there.as_ref());
+        self.say_of_worker(connecting, on, lacks).await;
+        let without = (at.as_ref()).is_some_and(|at| at.is_without_skills(connecting, &given));
+        self.say_of_skills(connecting, &given, without).await;
+        // What its brief says it was given is what it has.
+        let laid = match without {
+            true => {
+                laid.away().await;
+                LaidSkills::of(self, None)
+            }
+            false => laid,
+        };
         Ok(Ok(Connected {
             connecting: connecting.clone(),
             holds: Holds {
                 connection,
                 skills: laid,
+                there,
             },
             session,
             events,
@@ -387,20 +464,10 @@ impl Core {
         on_spawn: Option<Spawned>,
         tools: &Granted,
         made: &mut Option<Connection>,
-    ) -> Result<(Session, Listening<SessionEvent>), Unstarted> {
+        on: Option<(&AtWorker, &mut There)>,
+    ) -> Result<((Session, Listening<SessionEvent>), Vec<LeftOut>), Unstarted> {
         let (connecting, holding) = (start.connecting, start.fitted.holding);
         let (agent, thread) = (&connecting.agent, connecting.thread());
-        if holding.untrusted && agent.untrusted_repositories == Some(false) {
-            return Err(Unstarted::Agent(AgentError::RequestFailed(
-                AgentRequestFailed {
-                    method: "session/new".to_owned(),
-                    failure: Failure::InvalidRequest,
-                    message: NOT_FOR_UNTRUSTED.to_owned(),
-                    resets_at: None,
-                    raw: None,
-                },
-            )));
-        }
         // A reviewer is given no way to ask the person, and decides for itself.
         let asks = (!matches!(thread, ThreadContext::Reviewer(_))).then(|| {
             self.questions.asks(AskContext {
@@ -412,8 +479,11 @@ impl Core {
         });
         let connecting_to = self.connector.connect(ConnectOptions {
             transport,
-            checkpoint: None,
-            on_permission: start.decides.now(),
+            checkpoint: on.as_ref().map(|(_, there)| there.checkpoint()),
+            on_permission: match &on {
+                Some((_, there)) => there.decides(start.decides.now()),
+                None => start.decides.now(),
+            },
             permissions: agent.permissions.clone(),
             fails_in_text: agent.fails_in_text.clone(),
             on_question: asks,
@@ -432,19 +502,34 @@ impl Core {
         let http = connection.info().mcp.http;
         let mut servers = vec![McpServer::Http {
             name: "althar".to_owned(),
-            url: tools.url().to_owned(),
+            url: match &on {
+                Some((_, there)) => there.tools_url(),
+                None => tools.url().to_owned(),
+            },
             headers: [("Authorization", tools.authorization())]
                 .into_iter()
                 .collect(),
         }];
-        servers.extend(self.outfit.servers(session, http, !holding.offline).await);
+        let persons = self.outfit.servers(session, http, !holding.offline).await;
+        let mut cwd = thread.cwd().to_owned();
+        let mut lacks = Vec::new();
+        match on {
+            None => servers.extend(persons),
+            Some((at, there)) => {
+                cwd.clone_from(&there.cwd);
+                let given = self.servers_there(at, there, persons).await;
+                let given = given.map_err(|error| start_failed(agent, error))?;
+                servers.extend(given.0);
+                lacks = given.1;
+            }
+        }
         // The coordinator only reads too, but in the mode that still lets it call Althar's tools.
         let reader = holding.reads && !matches!(thread, ThreadContext::Coordinator(_));
         let in_folder =
             (agent.skills.as_ref()).is_some_and(|skills| skills.via == SkillsVia::Directory);
-        let skills = start.skills.skills.as_ref().filter(|_| in_folder);
+        let skills = start.skills.filter(|_| in_folder);
         let session = connection.new_session(NewSessionOptions {
-            cwd: thread.cwd().to_owned(),
+            cwd,
             mode: if reader {
                 agent.modes.reader.clone()
             } else {
@@ -452,8 +537,7 @@ impl Core {
             },
             mode_option_id: Some(agent.options.mode.clone()),
             mcp_servers: servers,
-            additional_directories: skills
-                .map(|skills| vec![skills.folder.to_string_lossy().into_owned()]),
+            additional_directories: skills.map(|skills| vec![skills]),
             meta: start.meta.and_then(|meta| meta.as_object().cloned()),
             held: held_for(&agent.modes, &agent.options, reader),
             refusals: Refusals::default(),
@@ -462,7 +546,7 @@ impl Core {
         // Heard from here: what it says of its commands or its context before it takes its thread isn't lost.
         let events = session.events();
         self.put_on(connecting, &session).await?;
-        Ok((session, events))
+        Ok(((session, events), lacks))
     }
 
     /// Puts a session on the model asked for, or off one the person switched off, then on its effort.
@@ -567,11 +651,13 @@ impl Core {
 
     /// Says what of its skills a session was started without: a failure to lay them out, and one this agent can't use, shown
     /// as a difference from the others, not hidden.
-    async fn say_of_skills(&self, connecting: &Connecting, given: &SkillsGiven) {
+    /// `without` is on a worker, where an agent that takes its skills from its environment has none.
+    async fn say_of_skills(&self, connecting: &Connecting, given: &SkillsGiven, without: bool) {
         let name = &connecting.agent.name;
-        if let Some(failed) = &given.failed {
+        let failed = given.failed.clone();
+        if let Some(failed) = failed.or_else(|| without.then(|| NO_SKILLS_THERE.to_owned())) {
             let title = format!("{name} started without its skills.");
-            self.notice(connecting, "warning", title, Some(failed.clone()))
+            self.notice(connecting, "warning", title, Some(failed))
                 .await;
         }
         let omitted = given
@@ -620,11 +706,24 @@ impl Late {
 struct SettingUp<'a> {
     connecting: &'a Connecting,
     fitted: &'a Fitted,
-    skills: &'a SkillsGiven,
+    /// Where its skills are, on the computer it runs on.
+    skills: Option<String>,
     request: &'a RequestContext,
     decides: &'a Late,
     meta: Option<serde_json::Value>,
 }
+
+fn not_for_untrusted() -> Unstarted {
+    Unstarted::Agent(AgentError::RequestFailed(AgentRequestFailed {
+        method: "session/new".to_owned(),
+        failure: Failure::InvalidRequest,
+        message: NOT_FOR_UNTRUSTED.to_owned(),
+        resets_at: None,
+        raw: None,
+    }))
+}
+
+const NO_SKILLS_THERE: &str = "It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.";
 
 const NOT_FOR_UNTRUSTED: &str = "This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another \
     agent for this review.";

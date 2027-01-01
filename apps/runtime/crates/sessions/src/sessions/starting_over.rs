@@ -5,6 +5,7 @@
 //! fails again says why, as any does.
 
 use std::path::Path;
+use std::time::Duration;
 
 use althar_agents::failures::{AgentError, AgentRequestFailed};
 use althar_agents::system::Variables;
@@ -20,11 +21,11 @@ use super::calls::StartCall;
 use super::connecting::{Connected, Connecting, Failed, Unstarted};
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
 use super::keeping::{process_unknown, still_starting};
+use super::on_worker::taken;
 use super::start_words::{
     SIGN_IN_ENDED, agent_said, folder_gone, model_gone, model_missing, starts_again,
 };
 use super::starting::Asked;
-use crate::state::limits::SESSION_START_TIMEOUT;
 
 /// How much of what an exited agent wrote goes with why it didn't start, in UTF-16 units.
 const STDERR_KEPT: usize = 2_000;
@@ -68,15 +69,26 @@ fn answer_of(error: &AgentError) -> Option<String> {
     }
 }
 
+/// A while as Effect writes one: `2m`, `1h 16m`.
+fn span_words(span: Duration) -> String {
+    let minutes = span.as_secs() / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
 impl Unstarted {
     /// Everything that went wrong, for the log.
     fn reason(&self, agent: &str) -> String {
         match self {
             Self::CalledOff => STOPPED_STARTING.to_owned(),
-            Self::TimedOut => format!(
-                "Timed out after {}m waiting for {agent} to set up a session.",
-                SESSION_START_TIMEOUT.as_secs() / 60
+            Self::TimedOut(after) => format!(
+                "Timed out after {} waiting for {agent} to set up a session.",
+                span_words(*after)
             ),
+            Self::Taken(reason) => reason.clone(),
             Self::Agent(error) => error.to_string(),
             Self::SwitchedOff(failed) => failed.reason.clone(),
             Self::Fit(failed) => failed.to_string(),
@@ -308,6 +320,19 @@ impl Core {
             }
             return Ok(Next::Over(over.into()));
         }
+        // Its worker taken by another run between looking and asking: no failure to say, and what waits for it isn't unsent.
+        if let Unstarted::Taken(reason) = &failed.why {
+            tracing::info!(
+                agent = agent.id,
+                session,
+                thread = thread.thread_id(),
+                reason,
+                "The worker was taken before the agent could start there"
+            );
+            self.never_took(connecting, failed.process_id, taken(reason))
+                .await?;
+            return Ok(Next::Over(SessionFailed::worker_taken(reason).into()));
+        }
         let first = matches!(which, Try::First);
         // An error's words may quote a command: no credential in them reaches the log or the record.
         let why = redact(&failed.why.reason(&agent.name));
@@ -320,6 +345,7 @@ impl Core {
             agent = agent.id,
             session,
             thread = thread.thread_id(),
+            worker = failed.worker,
             answer,
             "{}",
             if first {
@@ -397,8 +423,7 @@ impl Core {
                 model_gone: model.clone().filter(|_| gone.is_some()),
                 // Refused its model, whether Althar knew it listed lately or not: handing on goes past it.
                 model_refused: model.filter(|_| !signed_out && refused),
-                stopped: false,
-                quit: false,
+                ..SessionFailed::default()
             }
             .into(),
         ))
@@ -533,7 +558,7 @@ impl Core {
 /// What a start that was made as often as it is says, should it still not say why.
 const NOT_STARTED: &str = "The agent couldn't start.";
 
-fn at_of(connecting: &Connecting) -> At {
+pub(super) fn at_of(connecting: &Connecting) -> At {
     let thread = connecting.thread();
     At {
         project_id: thread.project_id().to_owned(),

@@ -152,7 +152,7 @@ impl Runs {
                 on,
                 _place,
             } => {
-                let lead = (&ready.lead, said);
+                let lead = (&ready.lead, said, false);
                 let leading: BoxFuture<'_, _> =
                     Box::pin(inner.leads_again(run, &attempt, on, lead));
                 leading.await?;
@@ -414,14 +414,14 @@ impl Inner {
         }))
     }
 
-    /// The lead's step a resume carries on, on the lead given, told to carry on; one that can't start leaves it needing the
-    /// person, as when a plan starts.
+    /// The lead's step a resume carries on, on the lead given, told to carry on, by the person's press or by Althar `itself`;
+    /// one that can't start leaves it needing the person, as when a plan starts.
     pub(super) async fn leads_again(
         self: &Arc<Self>,
         run: &Run,
         attempt: &Attempt,
         (step, round): (StepKind, i64),
-        (lead, said): (&Planned, Envelope),
+        (lead, said, itself): (&Planned, Envelope, bool),
     ) -> Result<(), ActError> {
         let on = On {
             step,
@@ -436,6 +436,7 @@ impl Inner {
         let carrying = Carrying {
             model: Some(lead.model.clone()),
             effort: Some(lead.effort.clone()),
+            itself,
             ..Carrying::of(again, said, None)
         };
         let carried = self.carries_on(run, Some(&attempt.id), &info, carrying);
