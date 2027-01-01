@@ -368,7 +368,7 @@ impl Listening {
             false => None,
         };
         if earlier == Some(false) {
-            // The same as its own push: it isn't told that the person pushed, as the TypeScript tells it.
+            // The same as its own push: it isn't told that the person pushed.
             match self.push_own(task_id, &push.head, url).await {
                 Ok(true) => {
                     let said = format!(

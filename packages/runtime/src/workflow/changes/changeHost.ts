@@ -599,7 +599,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const asked of yield* askedOf(link.taskId, url)) {
         if (!(yield* behindAny(path, yield* asCredited(asked.content.head), pushed))) continue
         yield* settleAsked(asked, 'pushed')
-        // Pushed as the lead's turn ended (ADR-072): it isn't woken to hear it, and reads it on the pull request.
+        // Pushed as the lead's turn ended (ADR-072), or as it asked, a fix for failing checks: it isn't woken to hear it, nor told
+        // that the person did it, and reads it on the pull request.
         if (by === 'althar') continue
         told.push(
           asked.content.count === 1
@@ -802,7 +803,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         pushTaskTo(taskId, folder.path, target, folder.branch, head, undefined, onto),
       ).pipe(Effect.catchTag('GitFailed', (failed) => refusal(taskId, nameOf(snapshot), failed)))
       yield* settle
-      return yield* pushedTo(taskId, link, snapshot, folder.path, seen, head, by === 'althar' ? 'althar' : 'person')
+      return yield* pushedTo(taskId, link, snapshot, folder.path, seen, head, by === 'althar' || by === 'lead' ? 'althar' : 'person')
     })
 
   /**
