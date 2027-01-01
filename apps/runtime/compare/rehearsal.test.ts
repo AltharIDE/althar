@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { assert, beforeAll, describe, it } from '@effect/vitest'
+import { afterAll, assert, beforeAll, describe, it } from '@effect/vitest'
 import { Effect, type Scope } from 'effect'
 
 import { appNamed, copied, INSTALLED, onNode, packageIn, programOf, resourcesOf, unpacked } from '../../native/scripts/package/carried'
@@ -124,14 +124,21 @@ interface Opened {
   readonly client: Client
 }
 
+/** The runtimes that haven't ended: one a part left behind as it failed would hold the whole run open. */
+const going = new Set<number>()
+afterAll(() => going.forEach((pid) => process.kill(pid, 'SIGKILL')))
+
 const launched = (home: Home, kind: Kind) => {
   const { node, run } = runtimeOf(kind)
-  return started(
+  const runtime = started(
     home.profile,
     home.worktrees,
     { ...home.env, ALTHAR_NODE: node, ALTHAR_PACKAGES: join(resourcesOf(apps()[kind]), 'runtime') },
     run,
   )
+  going.add(runtime.pid)
+  void runtime.exited.then(() => going.delete(runtime.pid))
+  return runtime
 }
 
 /** One of them on the profile, as the app has it, until `does` is over; then it is quit, whatever is under way. */
@@ -331,8 +338,12 @@ const updated = async (home: Home, from: Kind, threadId: string) => {
       ...more,
     }
     for (const name of ['ALTHAR_NODE', 'ALTHAR_RUNTIME', 'ALTHAR_LOGS', 'ALTHAR_DEVELOPMENT', 'NODE_OPTIONS']) delete env[name]
-    return { child: spawn(program, [], { env, stdio: ['ignore', 'ignore', 'inherit'] }), from: log('main').length }
+    const since = log('main').length
+    const child = spawn(program, [], { env, stdio: ['ignore', 'ignore', 'inherit'] })
+    opened.push({ child, from: since })
+    return { child, from: since }
   }
+  const opened: Array<{ readonly child: ChildProcess; readonly from: number }> = []
   const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null
   const pidOf = (since: number) => Number(/message="Althar started".* pid=(\d+)/.exec(log('main').slice(since))?.[1])
   /** Quits it while a turn is under way: asked, and the person's yes, which a second Quit is (`quit/mod.rs`). */
@@ -367,6 +378,14 @@ const updated = async (home: Home, from: Kind, threadId: string) => {
     await quit(second)
   } catch (failed) {
     process.stderr.write(`main.log:\n${log('main').slice(-5000)}\nruntime.log:\n${log('runtime').slice(-5000)}\n`)
+    // One that never came to what was waited for is open still: an AppImage's own process by the log, as it runs the app as its child.
+    for (const { child, from: since } of opened)
+      for (const pid of ended(child) ? [] : [pidOf(since), child.pid ?? 0])
+        try {
+          if (pid > 1) process.kill(pid, 'SIGKILL')
+        } catch {
+          // Gone meanwhile.
+        }
     throw failed
   } finally {
     feed.close()
