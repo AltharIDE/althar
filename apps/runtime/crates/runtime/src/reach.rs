@@ -20,8 +20,13 @@ use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
 use althar_rt_reach::local::{LocalIn, LocalOut, ServesLocal};
-use althar_rt_reach::phones::PhonesGiven;
-use althar_rt_reach::relay::here::{CloudAnswer, CloudRefused, RelayCloud};
+use althar_rt_reach::network::Listens;
+use althar_rt_reach::phones::{Phones, PhonesGiven, PhonesTls};
+use althar_rt_reach::relay::here::{
+    CloudAnswer, CloudRefused, Parts as RelayParts, RelayCloud, RelayHere,
+};
+use althar_rt_reach::relay::reaches::RelayReaches;
+use althar_rt_workers::execution::Execution;
 use althar_web::Web;
 use althar_wire::generated::{ApiError, ClientIdentity};
 use futures_util::future::BoxFuture;
@@ -163,12 +168,12 @@ impl ServesLocal for Serving {
         identity: ClientIdentity,
         incoming: LocalIn,
         outgoing: LocalOut,
+        admin: bool,
     ) -> BoxFuture<'static, ()> {
-        // Anything running as the person reaches this socket: what is theirs alone stays in the window (ADR-048).
-        let served = Serving::serve(self, identity, incoming, outgoing, false);
+        let served = Serving::serve(self, identity, incoming, outgoing, admin);
         Box::pin(async move {
             if let Ended::Broken(why) = served.await {
-                tracing::warn!(why, "The command line's connection broke the protocol");
+                tracing::warn!(why, "A connection on the private socket broke the protocol");
             }
         })
     }
@@ -220,6 +225,36 @@ impl RelayCloud for Signed {
     fn changes(&self) -> Listening<()> {
         self.0.changes()
     }
+}
+
+/// What the person switches from a window of the app's: letting phones in, and reaching this computer from anywhere.
+pub async fn switched(
+    environment: &Environment,
+    on: Listens,
+    cloud: Arc<Signed>,
+    (workers, reaches): (Execution, RelayReaches),
+    scope: &Scope,
+) -> (Arc<Phones>, RelayHere) {
+    let given = environment.phones.clone();
+    let clock = on.background.clock().clone();
+    let tls = Arc::new(PhonesTls::new(&environment.profile, given, clock));
+    let version = environment.app_version.clone();
+    let relayed = RelayParts {
+        profile: environment.profile.clone(),
+        on: on.clone(),
+        cloud,
+        tls: tls.clone(),
+        software: format!("Althar {version}"),
+        workers: Some(Arc::new(workers)),
+        reaches,
+        over: Default::default(),
+        scope: scope.child(),
+    };
+    let phones = Phones::begin(on, tls, version, scope.child()).await;
+    let relay = RelayHere::begin(relayed).await;
+    phones.beside(relay.clone());
+    phones.keeps_its_certificate();
+    (phones, relay)
 }
 
 /// What checks a phone's approval key as it is enrolled: Althar's app, a development build's only where this one is too, and

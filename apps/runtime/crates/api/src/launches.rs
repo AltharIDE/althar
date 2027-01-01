@@ -109,7 +109,11 @@ fn file_manager() -> Editor {
 
 /// `ListEditors`: the editors on this computer, then its file manager.
 pub async fn list_editors((services, _, _): Asked<NoPayload>) -> Answered<Vec<ListEditorsItem>> {
-    let found = services.editors.found().await;
+    // Nobody is at a workspace's own computer to open one.
+    let Some(editors) = &services.editors else {
+        return Ok(Vec::new());
+    };
+    let found = editors.found().await;
     let said = |editor: Editor| ListEditorsItem {
         id: editor.id.to_owned(),
         name: editor.name.to_owned(),
@@ -125,13 +129,10 @@ async fn opens(
     place: Option<EditorPlace>,
     line: Option<f64>,
 ) -> bool {
-    let Some(EditorPlace { folder, file, .. }) = place else {
+    let (Some(editors), Some(EditorPlace { folder, file, .. })) = (&services.editors, place) else {
         return false;
     };
-    services
-        .editors
-        .open(editor, OpenAt { folder, file, line })
-        .await
+    editors.open(editor, OpenAt { folder, file, line }).await
 }
 
 /// `OpenInEditor`: a task's folder, then one of its files where a path is given, as [`place_in_task`] finds them.

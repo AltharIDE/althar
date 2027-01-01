@@ -14,6 +14,7 @@ use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use althar_rt_place::connections::connectivity::Connectivity;
 use althar_rt_place::projects::grants::GrantKind;
+use althar_rt_place::secrets::Sealed;
 use althar_rt_store::failures::Failure;
 use althar_web::Proxies;
 use serde_json::{Value, json};
@@ -90,11 +91,15 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let (after_open, opener) = AfterOpen::gate();
     let sealing = Arc::<Sealing>::default();
     let asking = Asking::new(control.clone(), ground.clock.clone());
+    let sealer = Arc::new(AppSealer {
+        sealing: sealing.clone(),
+        control: control.clone(),
+    });
+    let secrets = environment.profile.join("secrets");
     let app = App {
-        sealer: Arc::new(AppSealer {
-            sealing: sealing.clone(),
-            control: control.clone(),
-        }),
+        secrets: Arc::new(Sealed::new(secrets, sealer, ground.clock.clone())),
+        stderr: None,
+        permit: None,
         draws: Some(Arc::new(asking.clone())),
         agents: Some(Arc::new(asking.clone())),
     };
@@ -556,6 +561,7 @@ mod tests {
         )
         .unwrap();
         let environment = Environment {
+            run_for: Default::default(),
             profile: profile.path().to_owned(),
             worktrees: "/w".into(),
             app_version: "0.0.0".into(),

@@ -36,7 +36,9 @@ impl ServesLocal for Hears {
         identity: ClientIdentity,
         mut incoming: LocalIn,
         _outgoing: LocalOut,
+        admin: bool,
     ) -> BoxFuture<'static, ()> {
+        assert!(!admin);
         self.taken.lock().unwrap().push(identity);
         self.at_once.fetch_add(1, Ordering::SeqCst);
         let at_once = self.at_once.clone();
@@ -68,6 +70,7 @@ impl Here {
             identities: home.identities.clone(),
             serves: hears.clone(),
             background: Background::new(home.clock.shared()),
+            admin: false,
         };
         let line = CommandLine::new(on, scope.child());
         Self {

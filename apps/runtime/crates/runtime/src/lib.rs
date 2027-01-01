@@ -27,6 +27,7 @@ pub mod running;
 pub mod runtime;
 mod sealing;
 pub mod sessions;
+pub mod standalone;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod threads;

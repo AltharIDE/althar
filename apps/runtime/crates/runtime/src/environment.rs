@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use althar_kit::background::lag_logged;
 use althar_kit::files::TaskRoot;
+#[cfg(unix)]
+use althar_rt_host::config::options::HostOptions;
 use althar_rt_reach::phones::PhonesGiven;
 use althar_web::Proxies;
 use serde_json::Value;
@@ -16,9 +18,23 @@ use crate::reach::phones_given;
 #[cfg(feature = "testing")]
 use crate::testing::specs::Specs;
 
+/// What the runtime is started for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunFor {
+    /// Althar's app, whose person is in front of this computer.
+    #[default]
+    App,
+    /// A workspace's own service on a server ([`crate::standalone`]): its person is on another computer, so nothing opens on this
+    /// one, and it is reached as its operator set it up.
+    Service,
+    /// That workspace's operator setting it up: nothing reaches it yet.
+    SettingUp,
+}
+
 /// The environment as the runtime read it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Environment {
+    pub run_for: RunFor,
     /// The profile's folder.
     pub profile: PathBuf,
     /// Where new tasks' folders go: the place the person chose while it can be used, which the app says as they choose another.
@@ -63,6 +79,7 @@ impl Environment {
             .filter(|path| path.is_absolute());
         let worktrees = required("ALTHAR_WORKTREES")?;
         Ok(Self {
+            run_for: RunFor::App,
             profile: required("ALTHAR_PROFILE")?,
             worktrees: TaskRoot::new(worktrees, chosen),
             app_version: set("ALTHAR_APP_VERSION")
@@ -84,6 +101,48 @@ impl Environment {
             #[cfg(feature = "testing")]
             specs: Specs::read(&|name| set(name)?.into_string().ok()),
         })
+    }
+
+    /// A workspace's own service, as its operator's options have it. Its person's browser is on another computer, so no sign-in comes
+    /// back to this one's own address.
+    #[cfg(unix)]
+    pub fn of_service(
+        options: &HostOptions,
+        version: &str,
+        run_for: RunFor,
+        proxies: Proxies,
+        variable: impl Fn(&str) -> Option<OsString>,
+    ) -> Self {
+        let connections = ConnectionsGiven::read(|name| match name {
+            "ALTHAR_LOOPBACK_SIGN_IN" => Some("0".into()),
+            _ => variable(name),
+        });
+        Self {
+            run_for,
+            profile: PathBuf::from(&options.profile),
+            worktrees: TaskRoot::new(PathBuf::from(&options.worktrees), None),
+            app_version: version.to_owned(),
+            language: None,
+            agents: AgentsGiven {
+                logs: None,
+                home: None,
+                ..AgentsGiven::read(&variable)
+            },
+            connections,
+            proxies,
+            phones: PhonesGiven::default(),
+            accounts: false,
+            cloud_origin: None,
+            development: false,
+            says_late: false,
+            #[cfg(feature = "testing")]
+            specs: Specs::read(&|name| variable(name)?.into_string().ok()),
+        }
+    }
+
+    /// Whether Althar's app is at its side.
+    pub fn has_app(&self) -> bool {
+        self.run_for == RunFor::App
     }
 
     /// The profile's store: under its earlier name where only that is there (`databaseIn`).
