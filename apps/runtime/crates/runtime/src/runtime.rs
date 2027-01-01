@@ -117,10 +117,11 @@ use crate::agents::{self, Standing};
 use crate::connections;
 use crate::environment::worker_release;
 use crate::environment::{Environment, opened_by};
-use crate::going::{AllGo, SessionsGo};
+use crate::going::{self, AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
+use crate::left_behind::marked::Beside;
 use crate::reach::{Serving, Signed, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
@@ -591,12 +592,21 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let sessions_go = SessionsGo::new(going::Parts {
+            sessions: later,
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            beside: Beside::here(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        sessions_go.sweeps();
         let going: Arc<dyn Going> = Arc::new(AllGo {
             launches: LaunchesGo {
                 launches: launches.clone(),
                 terminals: terminals.clone(),
             },
-            sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
+            sessions: sessions_go,
         });
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),

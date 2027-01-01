@@ -7,14 +7,6 @@
       ],
       "waits": "Workers (R5)",
       "what": "A canvas a project's coordinator opens or publishes for a task on a worker isn't put in the task's folder there (`canvas_get`, `canvas_publish`)."
-    },
-    {
-      "of": [
-        "MarkTaskDone",
-        "AbandonTask"
-      ],
-      "waits": "Being done",
-      "what": "What a settled task's agents left running isn't stopped, nor looked for again every few minutes (workflow/tasks/leftBehind.ts): only its agents are."
     }
   ],
   "refused": [
