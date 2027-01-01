@@ -350,7 +350,7 @@ describe('the selection', () => {
     })
   })
 
-  it('splits the runtime’s tests into up to six parts on Windows, and four on Linux', () => {
+  it('splits the runtime’s tests into up to six parts, on Linux and Windows both', () => {
     const files: Record<string, string> = {
       ...FILES,
       ...Object.fromEntries(
@@ -360,7 +360,7 @@ describe('the selection', () => {
     const at = { files: Object.keys(files), read: (path: string) => files[path] ?? '' }
     const parts = (workflow: 'harness' | 'windows') =>
       plan(['packages/runtime/src/git.ts'], at, workflow).jobs.filter((job) => job.name.startsWith('packages/runtime')).length
-    expect(parts('harness')).toBe(4)
+    expect(parts('harness')).toBe(6)
     expect(parts('windows')).toBe(6)
   })
 
