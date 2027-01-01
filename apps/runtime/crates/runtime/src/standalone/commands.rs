@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::io::IsTerminal as _;
+use std::path::{Path, PathBuf};
 
 use althar_kit::clock::{Clock as _, SystemClock};
 use althar_record::OpenError;
@@ -15,6 +16,9 @@ use althar_rt_host::network::pairing;
 use althar_rt_host::network::stdio::{Bridged, serve_stdio};
 use althar_rt_host::service::status::host_status;
 use althar_rt_host::service::unit::{ServiceCommands, install_service, run_external};
+use althar_rt_host::updates::controller::{Purpose, assert_managed, commit_ready};
+use althar_rt_host::updates::info::ReleaseInfo;
+use althar_rt_host::updates::store::{ENTRY, load};
 use althar_rt_host::worker_port::configure_workers;
 use althar_web::Proxies;
 use serde::Serialize;
@@ -22,19 +26,35 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::workspace::{initialize, serve};
-use super::{say, version, workers};
+use super::{say, updating, version, workers};
 use crate::runtime::StartError;
 
 /// What a command has of the system it runs on.
 pub struct Io {
-    /// This program, by its whole path.
-    pub program: String,
+    /// The release this runs from, and this program of it.
+    pub running: PathBuf,
+    pub program: PathBuf,
     /// The `PATH` it runs with, which a unit it installs has too.
     pub path: String,
     /// Where systemd hears that the workspace is up, where it started it.
     pub notify_socket: Option<String>,
+    /// The installation whose lock the updater's service holds as it runs this.
+    pub update_locked: Option<String>,
     /// The proxies its own requests go by.
     pub proxies: Proxies,
+}
+
+impl Io {
+    /// What starts this program again, by a service above all: as every release is started, where this is one.
+    pub fn starts(&self) -> Vec<String> {
+        let (node, entry) = (self.running.join("node/bin/node"), self.running.join(ENTRY));
+        let words = match node.exists() && entry.exists() {
+            true => vec![node, entry],
+            false => vec![self.program.clone()],
+        };
+        let words = words.iter().map(|word| word.to_string_lossy().into_owned());
+        words.collect()
+    }
 }
 
 /// How a command ended that didn't fail.
@@ -111,7 +131,17 @@ pub async fn run(
             None => None,
         },
         Command::Serve => {
+            let info = ReleaseInfo::here(&version());
+            let managed = options.installation.as_ref().map(PathBuf::from);
+            let permit = match &managed {
+                None => None,
+                Some(root) => assert_managed(root, &io.running, &info, Purpose::Serve)?.permit()?,
+            };
             let ready = async |ready: super::workspace::Ready| {
+                if let Some(root) = &managed {
+                    let checked = host_status(&options.profile, false, None).await?;
+                    commit_ready(root, &checked.workspace_id, &info)?;
+                }
                 if let Some(socket) = &io.notify_socket {
                     let args = vec!["--ready".to_owned(), format!("--pid={}", ready.pid)];
                     let env = vec![("NOTIFY_SOCKET".to_owned(), socket.clone())];
@@ -123,7 +153,7 @@ pub async fn run(
                 out.say(&ready, &(words + &port.unwrap_or_default()));
                 Ok(())
             };
-            serve(options, io, stop, ready).await?
+            serve(options, (io, permit), stop, ready).await?
         }
         _ => {
             let done = stop.run_until_cancelled(finite(options, io, &out)).await;
@@ -145,6 +175,17 @@ impl Out {
     }
 }
 
+/// The service a workspace runs as: its managed installation's, where this profile is the one it runs, else the one named.
+fn service_of(options: &HostOptions) -> String {
+    let installed = load(Path::new(&options.update_root)).ok();
+    let profile = std::fs::canonicalize(&options.profile).unwrap_or_default();
+    let its = installed.filter(|one| Path::new(&one.config.profile) == profile);
+    its.map_or_else(
+        || options.service_name.clone(),
+        |one| one.config.service_name,
+    )
+}
+
 /// The commands that start no runtime.
 async fn finite(options: &HostOptions, io: &Io, out: &Out) -> Result<(), Failed> {
     match options.command {
@@ -158,8 +199,18 @@ async fn finite(options: &HostOptions, io: &Io, out: &Out) -> Result<(), Failed>
         }
         Command::InstallService => {
             let configured = configured_home(options, false).await?;
+            if let Some(root) = &options.installation {
+                let installed = load(Path::new(root))?.config;
+                let same = installed.profile == configured.profile
+                    && installed.worktrees == configured.worktrees
+                    && installed.service_name == configured.service_name;
+                if !same {
+                    let words = "This installation belongs to another workspace, worktree location or service.";
+                    return Err(HostError::new(Code::UpdateFailed, words).into());
+                }
+            }
             let commands = ServiceCommands {
-                program: vec![io.program.clone()],
+                program: io.starts(),
                 path: io.path.clone(),
                 run: &run_external,
             };
@@ -212,7 +263,7 @@ async fn finite(options: &HostOptions, io: &Io, out: &Out) -> Result<(), Failed>
             );
         }
         Command::ClaimOwner => {
-            let claimed = claim_owner(options, &options.service_name).await?;
+            let claimed = claim_owner(options, &service_of(options)).await?;
             let is = if claimed.enrolled { "is now" } else { "is" };
             let already = if claimed.enrolled { "" } else { " already" };
             let words = format!(
@@ -253,13 +304,7 @@ async fn finite(options: &HostOptions, io: &Io, out: &Out) -> Result<(), Failed>
             };
             serve_stdio(to, (tokio::io::stdin(), tokio::io::stdout())).await?;
         }
-        _ => {
-            let words = format!(
-                "This host ({}) doesn’t have this command yet. Use the one its release carries.",
-                version()
-            );
-            return Err(HostError::new(Code::UnsupportedPlatform, words).into());
-        }
+        command => updating::run(command, options, io, out).await?,
     }
     Ok(())
 }

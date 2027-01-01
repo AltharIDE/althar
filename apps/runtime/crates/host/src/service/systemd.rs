@@ -64,3 +64,9 @@ pub async fn start(name: &str) -> Hosted<()> {
     systemctl(&["reset-failed"], &unit).await?;
     systemctl(&["start"], &unit).await.map(drop)
 }
+
+/// Starts its updater, and waits for none of it.
+pub async fn kick(name: &str) -> Hosted<()> {
+    let unit = format!("{name}-update.service");
+    systemctl(&["start", "--no-block"], &unit).await.map(drop)
+}

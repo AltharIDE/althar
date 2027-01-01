@@ -16,6 +16,8 @@ mod setting_up;
 #[cfg(unix)]
 mod stops;
 #[cfg(unix)]
+mod updating;
+#[cfg(unix)]
 mod workers;
 #[cfg(unix)]
 mod workspace;
@@ -39,6 +41,13 @@ const CONTROLS: [&str; 7] = [
     "ALTHAR_HOST_UPDATE_LOCKED",
     "ALTHAR_HOST_RELEASE_SIGNING_KEY",
 ];
+
+/// What of it a command needs.
+#[cfg(unix)]
+struct Handed {
+    notify_socket: Option<String>,
+    update_locked: Option<String>,
+}
 
 /// The release this is.
 pub fn version() -> String {
@@ -87,7 +96,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
             );
             return failed(&error.message, error.exit_code());
         }
-        _ => return run(options, said("NOTIFY_SOCKET")),
+        _ => return run(options, said),
     }
     ExitCode::SUCCESS
 }
@@ -102,19 +111,23 @@ fn proxies() -> Proxies {
 }
 
 #[cfg(not(unix))]
-fn run(_: HostOptions, _: Option<String>) -> ExitCode {
+fn run(_: HostOptions, _: impl Fn(&str) -> Option<String>) -> ExitCode {
     ExitCode::FAILURE
 }
 
 #[cfg(unix)]
-fn run(options: HostOptions, notify_socket: Option<String>) -> ExitCode {
+fn run(options: HostOptions, said: impl Fn(&str) -> Option<String>) -> ExitCode {
+    let handed = Handed {
+        notify_socket: said("NOTIFY_SOCKET"),
+        update_locked: said("ALTHAR_HOST_UPDATE_LOCKED"),
+    };
     for control in CONTROLS {
         // SAFETY: no other thread runs yet, so none reads the environment while it changes.
         unsafe { std::env::remove_var(control) };
     }
     crate::log::to_journal();
     let serves = options.command == Command::Serve;
-    let ended = started(&options, serves, notify_socket);
+    let ended = started(&options, serves, handed);
     match ended {
         Ok(commands::Ended::Done) => ExitCode::SUCCESS,
         // Told to stop, a workspace that serves has done what it was to.
@@ -131,7 +144,7 @@ fn run(options: HostOptions, notify_socket: Option<String>) -> ExitCode {
 fn started(
     options: &HostOptions,
     serves: bool,
-    notify_socket: Option<String>,
+    handed: Handed,
 ) -> Result<commands::Ended, commands::Failed> {
     use commands::{Ended, Failed, Io};
 
@@ -164,11 +177,12 @@ fn started(
             unsafe { std::env::set_var(name, value) };
         }
     }
-    let program = std::env::current_exe().map_err(other)?;
     let io = Io {
-        program: program.to_string_lossy().into_owned(),
+        running: setting_up::running().map_err(other)?,
+        program: std::env::current_exe().map_err(other)?,
         path: std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_owned()),
-        notify_socket,
+        notify_socket: handed.notify_socket,
+        update_locked: handed.update_locked,
         proxies,
     };
     let runtime = crate::threads::threads().map_err(other)?;

@@ -333,7 +333,11 @@ impl Worker {
 }
 
 /// The agents as a release has them: their adapters, on its Node; `starts`, whether their sandbox is known to.
-fn registry(computer: &Computer, release: &Path, starts: Option<bool>) -> Result<Registry, Failed> {
+pub(crate) fn registry(
+    computer: &Computer,
+    release: &Path,
+    starts: Option<bool>,
+) -> Result<Registry, Failed> {
     let node = release.join("node").join("bin").join("node");
     let adapters = Adapters::new(node.to_string_lossy(), release);
     let sandbox = starts.map_or_else(Sandbox::default, Sandbox::found);
