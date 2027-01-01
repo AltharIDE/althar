@@ -29,11 +29,22 @@
       "rust": ["apps/runtime/crates/kit/tests/listeners.rs"]
     },
     "packages/runtime/tests/kit/background/startup.test.ts": {
-      "rust": ["apps/runtime/crates/kit/tests/startup.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
-      "owed": "Its first case builds the whole runtime on a store: it is held once the composition root (R1) is."
+      "rust": [
+        "apps/runtime/crates/kit/tests/startup.rs",
+        "apps/runtime/crates/git/tests/git/repositories.rs",
+        "apps/runtime/crates/runtime/tests/first_screen.rs"
+      ],
+      "owed": "Repository fetches held until the first screen while local git reads answer is held by the gate's own case alone."
     },
     "packages/runtime/tests/kit/errors/errorCodes.test.ts": {
-      "owed": "Its cases are codeOf and saidOf, which need the runtime's error types and @althar/words' words: they come with the protocol's ApiError (R1). The codes themselves are held already: the contract's ErrorCode read and written byte for byte (apps/runtime/crates/kit/tests/errors.rs, vectors/codes.json from tests/kit/errors/codeVectors.test.ts)."
+      "rust": [
+        "apps/runtime/crates/kit/tests/errors.rs",
+        "apps/runtime/crates/kit/src/errors/mod.rs",
+        "apps/runtime/crates/api/src/change_words.rs",
+        "apps/runtime/crates/api/src/connection_words.rs",
+        "apps/runtime/crates/api/src/git_words.rs"
+      ],
+      "owed": "That every code the runtime's errors say has words, and that a socket refused a call it may not make hears its code, are held only by the scenarios that meet one. The codes themselves are read and written byte for byte by the vectors of codeVectors.test.ts."
     },
     "packages/runtime/tests/kit/time/slots.test.ts": {
       "rust": ["apps/runtime/crates/kit/src/time/slots.rs"],
@@ -41,7 +52,8 @@
     },
     "packages/runtime/tests/kit/time/localTime.test.ts": {
       "rust": ["apps/runtime/crates/kit/src/time/local_time.rs"],
-      "owed": "Its cases of sessions and the coordinator telling the time come with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/meanwhile.ts"],
+      "owed": "Told again in its refreshed brief after a compaction, and where the turn that carried it never reached its agent, have no case of a session's."
     },
     "packages/runtime/tests/kit/machine/stopping.test.ts": {
       "rust": ["apps/runtime/crates/kit/tests/machine/stopping.rs"]
@@ -80,19 +92,19 @@
       "none": "Building the C reader with Xcode's compiler at first use is gone: the Rust reads libproc itself."
     },
     "packages/provider-adapters/tests/agents/network.test.ts": {
-      "owed": "The real agents are run against the Rust once a session can be started whole (R3)."
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
     },
     "packages/provider-adapters/tests/agents/permissionJudge.test.ts": {
-      "owed": "The real agents are run against the Rust once a session can be started whole (R3)."
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
     },
     "packages/provider-adapters/tests/agents/real.test.ts": {
-      "owed": "The real agents are run against the Rust once a session can be started whole (R3)."
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
     },
     "packages/provider-adapters/tests/agents/skills.test.ts": {
-      "owed": "The real agents are run against the Rust once a session can be started whole (R3)."
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
     },
     "packages/provider-adapters/tests/agents/web.test.ts": {
-      "owed": "The real agents are run against the Rust once a session can be started whole (R3)."
+      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
     },
     "packages/provider-adapters/tests/connection/activity.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
@@ -182,7 +194,7 @@
     "packages/provider-adapters/tests/native/nativeCopilotEdges.test.ts": {
       "rust": [
         "apps/runtime/crates/agents/tests/agents/vectors/native.rs",
-        "apps/runtime/crates/agents/src/native/decoder.rs",
+        "apps/runtime/crates/agents/src/native/copilot/events.rs",
         "apps/runtime/crates/agents/src/native/copilot/http.rs",
         "apps/runtime/crates/agents/examples/heard/native.rs"
       ],
@@ -384,14 +396,14 @@
       "rust": [
         "apps/runtime/crates/git/tests/git/repositories.rs",
         "apps/runtime/crates/git/tests/git/records.rs",
-        "apps/runtime/crates/git/tests/git/trust.rs"
+        "apps/runtime/crates/git/tests/git/trust.rs",
+        "apps/runtime/crates/api/src/git_words.rs"
       ],
       "vectors": [
         "apps/runtime/crates/git/tests/vectors/commands.json",
         "apps/runtime/crates/git/tests/vectors/answers.json",
         "apps/runtime/crates/git/tests/vectors/parsers.json"
-      ],
-      "owed": "What a window says of a computer with no git, or of a folder that is gone (errorWords), comes with the runtime's words of errors (R1). The failure and its code are held."
+      ]
     },
     "packages/runtime/tests/kit/git/gitByIds.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/by_ids.rs"]
@@ -400,18 +412,18 @@
       "rust": ["apps/runtime/crates/git/tests/git/deadline.rs"]
     },
     "packages/runtime/tests/kit/git/gitPrompts.test.ts": {
-      "rust": ["apps/runtime/crates/git/tests/git/prompts.rs"],
+      "rust": ["apps/runtime/crates/git/tests/git/prompts.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
       "vectors": ["apps/runtime/crates/git/tests/vectors/commands.json", "apps/runtime/crates/git/tests/vectors/parsers.json"],
-      "owed": "Its case of the coordinator's copy made from the last fetch where the remote doesn't answer in time is freshCopy's, which comes with worktrees (R2)."
+      "owed": "The coordinator's copy made from the last fetch where the remote doesn't answer in time has no case."
     },
     "packages/runtime/tests/kit/git/gitRecords.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/records.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
       "vectors": ["apps/runtime/crates/git/tests/vectors/commands.json", "apps/runtime/crates/git/tests/vectors/answers.json"]
     },
     "packages/runtime/tests/kit/git/gitSaid.test.ts": {
-      "rust": ["apps/runtime/crates/git/tests/git/said.rs"],
+      "rust": ["apps/runtime/crates/git/tests/git/said.rs", "apps/runtime/crates/api/src/git_words.rs"],
       "vectors": ["apps/runtime/crates/git/tests/vectors/answers.json", "apps/runtime/crates/git/tests/vectors/parsers.json"],
-      "owed": "What a cause comes to on a card (summarize) and in the window's words (errorWords) come with the runtime's words of errors (R1). The line of git's they are made of is held."
+      "owed": "What a cause comes to on a card is held only where a card says one (place/tests/agents/start_cause.rs, workflow/tests/changes)."
     },
     "packages/runtime/tests/kit/git/refStamps.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/refs.rs"]
@@ -443,14 +455,14 @@
         "apps/runtime/crates/git/tests/git/push_guard.rs",
         "apps/runtime/crates/rules/tests/kept.rs",
         "apps/runtime/crates/rules/tests/push_guard.rs",
-        "apps/runtime/crates/rules/tests/reach.rs"
+        "apps/runtime/crates/rules/tests/reach.rs",
+        "apps/runtime/crates/store/tests/tool_words.rs"
       ],
       "vectors": [
         "apps/runtime/crates/git/tests/vectors/parsers.json",
         "apps/runtime/crates/rules/tests/vectors/pushGuard.json",
         "apps/runtime/crates/rules/tests/vectors/reach.json"
-      ],
-      "owed": "The kind a stop is counted as (guardStopIn) comes with the store's tool calls (R3); the line it reads is held."
+      ]
     },
     "packages/runtime/tests/policy/rules/artifactChatFolder.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
@@ -492,24 +504,32 @@
       "vectors": ["apps/runtime/crates/rules/tests/vectors/trustedReader.json"]
     },
     "packages/runtime/tests/policy/rules/rules.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
-      "vectors": ["apps/runtime/crates/rules/tests/vectors/rules.json"],
-      "owed": "Its cases of what a call's record keeps (essentials) come with the store's tool calls (R3)."
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/rules.json"]
     },
     "packages/runtime/tests/policy/rules/sandboxBoundary.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "rust": [
+        "apps/runtime/crates/rules/tests/kept.rs",
+        "apps/runtime/crates/store/tests/tool_words.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs",
+        "apps/runtime/crates/sessions/tests/live/ways_out.rs"
+      ],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/sandboxBoundary.json"],
-      "owed": "Its cases of sessions and their sandbox come with sessions (R3)."
+      "owed": "The kinds of a stop are held; an ask and a refusal counted as worked around by a later call of the turn has no case."
     },
     "packages/runtime/tests/policy/rules/sandboxReach.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/kept.rs", "apps/runtime/crates/rules/tests/reach.rs"],
+      "rust": [
+        "apps/runtime/crates/rules/tests/kept.rs",
+        "apps/runtime/crates/rules/tests/reach.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/sandboxReach.json", "apps/runtime/crates/rules/tests/vectors/reach.json"],
-      "owed": "What a session is given of a project’s reach is worked out from the store (apps/runtime/crates/runtime/src/outfit.rs), which no test holds yet; its cases of a lead’s session come with the runs (R4), as does what a network request’s record keeps.",
-      "scenarios": ["packages/runtime-conformance/scenarios/rules.ts"]
+      "scenarios": ["packages/runtime-conformance/scenarios/rules.ts"],
+      "owed": "What a session is given of a project’s reach is worked out from the store (apps/runtime/crates/runtime/src/outfit.rs), which no test holds by itself; nor does one hold what a network request’s record keeps."
     },
     "packages/runtime/tests/policy/rules/repositoryGuard.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/push_guard.rs"],
-      "owed": "Pushing a task's branch comes with althar-git and changes (R2, R4)."
+      "rust": ["apps/runtime/crates/rules/tests/push_guard.rs", "apps/runtime/crates/git/tests/git/push_guard.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"]
     },
     "packages/runtime/tests/policy/rules/ruleVectors.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/corpus.rs"],
@@ -522,7 +542,7 @@
     "packages/runtime/tests/policy/permissions/callAccess.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/call_access.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/callAccess.json"],
-      "owed": "Finding a call's project in the store (projectOf's reads) comes with the reads a member's connection makes."
+      "owed": "A call's project is found in the store only for a member's connection, which nothing serves here yet: the rules alone are held."
     },
     "packages/runtime/tests/policy/permissions/allowAlways.test.ts": {
       "rust": [
@@ -531,13 +551,12 @@
         "apps/runtime/crates/place/tests/permission_edges.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "A change of the rules made by the window’s SetProjectRules while an agent works comes with changes (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/meanwhile.ts"]
     },
     "packages/runtime/tests/policy/permissions/allowEverything.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
-      "owed": "A task's agents at work meanwhile come with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/rules.ts", "packages/runtime-conformance/scenarios/meanwhile.ts"]
     },
     "packages/runtime/tests/policy/permissions/judgedEdits.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/judge.rs", "apps/runtime/crates/place/tests/agents/judging.rs"],
@@ -579,10 +598,13 @@
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/questions.ts"]
     },
     "packages/runtime/tests/policy/policies.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "rust": ["apps/runtime/crates/place/tests/policies.rs", "apps/runtime/crates/workflow/tests/changes/push_left.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/rules.ts"],
-      "owed": "A switch newly on that would act at once is refused: conflicts for a lead to resolve, commits to push, screenshots to post (R3, R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/rules.ts",
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/screenshots.ts"
+      ]
     },
     "packages/runtime/tests/policy/permissions/judgeVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/judge.rs"],
@@ -601,23 +623,22 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
     },
     "packages/runtime/tests/policy/reviewInstructions.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
-      "owed": "A reviewer's brief comes with the briefs (R3)."
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs", "apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"]
     },
     "packages/runtime/tests/policy/plansAndReviews.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "rust": ["apps/runtime/crates/place/tests/policies.rs", "apps/runtime/crates/runtime/tests/plans.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"],
-      "owed": "A plan started once its countdown is over comes with runs (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/plans.ts"]
     },
     "packages/runtime/tests/policy/instructions.test.ts": {
       "rust": ["apps/runtime/crates/place/src/instructions.rs", "apps/runtime/crates/place/tests/policies.rs"],
-      "owed": "A lead and a coordinator told them again as they change come with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/settings.ts", "packages/runtime-conformance/scenarios/meanwhile.ts"],
+      "owed": "That a reviewer is never given them has no case of its own."
     },
     "packages/runtime/tests/policy/conventions.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
-      "owed": "The names as a task's change keeps them, by its repository, come with changes (R4)."
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs", "apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"]
     },
     "packages/runtime/tests/agents/tools/toolListing.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/listing.rs"],
@@ -626,13 +647,23 @@
     "packages/runtime/tests/agents/tools/toolSchemas.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/listing.rs", "apps/runtime/crates/tools/tests/inputs.rs"],
       "vectors": ["packages/runtime/tools.json", "apps/runtime/crates/tools/tests/vectors/inputs.json"],
-      "owed": "Splitting a list of types into branches (singleTypes) stays the TypeScript's: tools.json is written after it. A tool written in Rust alone needs it (R4)."
+      "owed": "Splitting a list of types into branches (singleTypes) stays the TypeScript's: tools.json is written after it. A tool written in Rust alone needs it."
     },
     "packages/runtime/tests/agents/tools/quitting.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/server.rs"]
     },
     "packages/runtime/tests/agents/tools/personsWord.test.ts": {
-      "owed": "Only read_turn is held, by apps/runtime/compare/tools.test.ts: errands, their steps and the word an asked-for tool acts on come with the coordinator (R4)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/outward.rs",
+        "apps/runtime/crates/workflow/src/errands/watched.rs",
+        "apps/runtime/crates/workflow/tests/changes/release_watch.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/errands.ts",
+        "packages/runtime-conformance/scenarios/agentMerges.ts",
+        "packages/runtime-conformance/scenarios/releaseActs.ts"
+      ],
+      "owed": "An errand kept, its wait met, held for an objection, resumed on a fresh word, refused as it is kept, discarded and reminded of are held, as are answers lost and given once. What no case holds: two at once, a news turn's step, one an earlier Althar kept with a kind nothing watches, and a check missing for an hour."
     },
     "packages/runtime/tests/store/tools/toolDefinition.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/log.rs", "apps/runtime/crates/tools/tests/failures.rs"],
@@ -662,11 +693,16 @@
         "apps/runtime/crates/place/tests/setups/main.rs",
         "apps/runtime/crates/place/tests/setups/folders.rs",
         "apps/runtime/crates/place/tests/setups/words.rs",
-        "apps/runtime/crates/runtime/tests/setups.rs"
+        "apps/runtime/crates/runtime/tests/setups.rs",
+        "apps/runtime/crates/workers/tests/execution.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/setups.ts"],
-      "owed": "What sets a worktree up, once, how it ends and what its lead is told are held; a setup on a worker, with its words, comes with workers, and a lead stopped as it waits for one isn’t held by a case of its own."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/setups.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts"
+      ],
+      "owed": "What sets a worktree up, once, how it ends and what its lead is told are held, on a worker too; a lead stopped as it waits for one isn’t held by a case of its own."
     },
     "packages/runtime/tests/workspace/tasks/automationWords.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/kept.rs", "apps/runtime/crates/workflow/tests/automations.rs"],
@@ -674,15 +710,14 @@
         "apps/runtime/crates/rules/tests/vectors/automationWords.json",
         "apps/runtime/crates/workflow/tests/vectors/automations.json"
       ],
-      "owed": "What the rules decide, which change waits for the person and how a definition is kept are held: a run's signature comes with what an automation posts (R4)."
+      "owed": "The name an automation's run signs its pull request and its review with is ported (changes/describing.rs) with no case of its own."
     },
     "packages/persistence-sqlite/tests/writes/canonicalJson.test.ts": {
       "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
       "vectors": ["apps/runtime/crates/record/tests/vectors/json.json", "apps/runtime/crates/record/tests/vectors/payloadDigests.json"]
     },
     "packages/persistence-sqlite/tests/writes/commands.test.ts": {
-      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
-      "owed": "A receipt kept for each actor apart, and one of a command that returns nothing, have no Rust case of their own."
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"]
     },
     "packages/persistence-sqlite/tests/writes/ledger.test.ts": {
       "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
@@ -699,27 +734,29 @@
       "owed": "A refused move inside a reaction is kept as its failure here, and doesn't fail the test that made it; the lines the log says of a restart have no Rust case."
     },
     "packages/runtime/tests/store/records/records.test.ts": {
-      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
-      "owed": "The words the log says of a forbidden move made in a release have no Rust case."
+      "rust": [
+        "apps/runtime/crates/record/tests/ledger.rs",
+        "apps/runtime/crates/record/tests/states.rs",
+        "apps/runtime/crates/domain/tests/moves.rs"
+      ]
     },
     "packages/runtime/tests/store/records/taskStates.test.ts": {
-      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
-      "owed": "Only a task's moves along its lifecycle are held; its writes that fail come with the commands that move one (R4)."
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs", "apps/runtime/crates/record/tests/states.rs"]
     },
     "packages/runtime/tests/store/records/attentionRequests.test.ts": {
-      "owed": "Only a call answered by the person's words is held, by apps/runtime/compare/switch.test.ts: the rest come with permissions and runs (R3, R4)."
+      "rust": ["apps/runtime/crates/record/tests/states.rs"]
     },
     "packages/runtime/tests/store/records/nodeAttempts.test.ts": {
-      "owed": "Its module is written and moves along the shared lifecycles; its cases come with runs (R4)."
+      "rust": ["apps/runtime/crates/record/tests/states.rs"]
     },
     "packages/runtime/tests/store/records/runStates.test.ts": {
-      "owed": "Its module is written and moves along the shared lifecycles; its cases come with runs (R4)."
+      "rust": ["apps/runtime/crates/record/tests/states.rs"]
     },
     "packages/runtime/tests/store/records/planStates.test.ts": {
-      "owed": "Its module is written and moves along the shared lifecycles; its cases come with plans (R4)."
+      "rust": ["apps/runtime/crates/record/tests/states.rs"]
     },
     "packages/runtime/tests/store/records/linkSnapshots.test.ts": {
-      "owed": "Its module is written; its cases come with changes (R4)."
+      "rust": ["apps/runtime/crates/record/tests/states.rs"]
     },
     "packages/runtime/tests/agents/models/presetVectors.test.ts": {
       "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/src/preset_parts.rs"],
@@ -733,12 +770,12 @@
     "packages/runtime/tests/store/threads/recorderEdges.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
       "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
-      "owed": "What it says under a call to a server that was down is held; who tells it which were comes with sessions (R3)."
+      "owed": "Who tells it which servers were down, the session's own reading of them as it starts, has no case."
     },
     "packages/runtime/tests/store/threads/threads.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
       "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
-      "owed": "Its cases of streaming that end as a scope closes come with sessions, which close it (R3); those of the registry, the platform and the feed are held where those are (kit, agents, record)."
+      "owed": "What was said kept as its scope ends before or while the quiet close writes it has no case of its own; those of the registry, the platform and the feed are held where those are (kit, agents, record)."
     },
     "packages/runtime/tests/store/threads/threadTranscript.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/thread_store.rs"],
@@ -756,12 +793,12 @@
     "packages/runtime/tests/store/threads/issueChangeWords.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
       "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"],
-      "owed": "The answers the tools give of a proposed change (its card, what was left off) come with the tools that propose one (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts", "packages/runtime-conformance/scenarios/drafts.ts"]
     },
     "packages/runtime/tests/store/threads/lastMessage.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
       "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
-      "owed": "The turn that is told to say it again comes with turns (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts"]
     },
     "packages/runtime/tests/store/threads/missingMcpLine.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
@@ -804,15 +841,33 @@
       "owed": "What a screen reads of a kept call is the reads'."
     },
     "packages/runtime/tests/store/words/words.test.ts": {
-      "owed": "A pull request's words come with changes (R4)."
+      "rust": [
+        "apps/runtime/crates/place/tests/code_hosts/main.rs",
+        "apps/runtime/crates/place/tests/code_hosts/reading.rs",
+        "apps/runtime/crates/workflow/tests/changes/describing.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/pullRequestReads.ts"],
+      "owed": "A pull request's words are held as they are said, and what arrives from outside; a message's unfurled links read back and a step's call that couldn't reach its host have no case."
     },
     "packages/runtime/tests/store/words/pushFailure.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/code_hosts/credit.rs",
+        "apps/runtime/crates/coordinator/src/moving/words.rs",
+        "apps/runtime/crates/workflow/tests/changes/push_left.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"],
-      "owed": "Why a push failed is held; what the thread says of it comes with pushing (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts", "packages/runtime-conformance/scenarios/leadPushes.ts"]
     },
     "packages/runtime/tests/store/words/errorWords.test.ts": {
-      "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
+      "rust": [
+        "apps/runtime/crates/api/src/git_words.rs",
+        "apps/runtime/crates/api/src/change_words.rs",
+        "apps/runtime/crates/api/src/connection_words.rs",
+        "apps/runtime/crates/place/tests/agents/start_cause.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/failures.rs",
+        "apps/runtime/crates/coordinator/src/moving/plainly.rs"
+      ],
+      "owed": "What the runtime says of a git command, a change, a connection and an agent that won't start is held by vectors; the rest of its words are @althar/words', which each client says by its code."
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/forgetting.rs"],
@@ -836,14 +891,16 @@
         "apps/runtime/crates/sessions/tests/live/chats.rs",
         "apps/runtime/crates/sessions/tests/live/chats_switched.rs",
         "apps/runtime/crates/sessions/tests/live/meanwhile.rs",
-        "apps/runtime/crates/sessions/tests/briefs.rs"
+        "apps/runtime/crates/sessions/tests/briefs.rs",
+        "apps/runtime/crates/sessions/src/sessions/activating.rs",
+        "apps/runtime/crates/coordinator/tests/live/resting.rs"
       ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/openings.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
-      "owed": "What a chat's session starts with, however it came to, and what is left to go on with are held, and a chat switched to another agent, by the person or as its account runs out; one whose crashed agent Althar starts again by itself comes with the runs; one let go when idle with idle retirement; a request undone with undo; a goal left to be resumed with goals; and what its sandbox lets through said as its first turn is made, with artifacts' own chats running here (R3)."
+      "owed": "What a chat's session starts with, however it came to, and what is left to go on with are held, and a chat switched to another agent, by the person or as its account runs out, or after its agent crashed. What no case holds: one let go when idle, a request undone, a goal left to be resumed, and what its sandbox lets through said to an artifact's own chat."
     },
     "packages/runtime/tests/policy/permissions/answersOwed.test.ts": {
-      "rust": ["apps/runtime/crates/coordinator/tests/live/main.rs"],
-      "owed": "An answer a task's lead reads, started by its runs (`Runs.readOwed`), comes with them."
+      "rust": ["apps/runtime/crates/coordinator/tests/live/main.rs", "apps/runtime/crates/sessions/tests/live/meanwhile.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/questions.ts", "packages/runtime-conformance/scenarios/recovering.ts"]
     },
     "packages/runtime/tests/policy/permissions/queuedAnswers.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/queued_answers.rs"]
@@ -857,15 +914,31 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
     },
     "packages/runtime/tests/sessions/briefs/briefsCapacityGitEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/briefs.rs",
+        "apps/runtime/crates/git/tests/git/repositories.rs",
+        "apps/runtime/crates/place/tests/agents/models.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/git/tests/git/records.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
-      "owed": "Its cases of git beyond what the briefs read come with the reads that use them, and those of moving work to an agent with room with sessions (R3)."
+      "owed": "Work moved to an agent with room is held; an agent nearly out steered from, and no lighter model to go to, are held by what models.rs works out."
     },
     "packages/runtime/tests/sessions/briefs/compact.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/words.rs", "apps/runtime/crates/sessions/tests/live/turns.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/words.rs",
+        "apps/runtime/crates/sessions/tests/live/turns.rs",
+        "apps/runtime/crates/sessions/tests/state.rs",
+        "apps/runtime/crates/sessions/tests/live/at_rest.rs",
+        "apps/runtime/crates/coordinator/tests/live/resting.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "A compaction asked for on a running session is held; one the agent makes by itself in a turn, a first message of /compact, and one that waits for no place among those at work are owed (R3)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/turns.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
+        "packages/runtime-conformance/scenarios/meanwhile.ts"
+      ],
+      "owed": "One asked for on a running session or a task's lead, one at rest, and a first message of /compact are held; one the agent makes by itself in a turn is held by what it is heard as; one that waits for no place among those at work has no case."
     },
     "packages/runtime/tests/sessions/briefs/coordinatorBrief.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
@@ -878,16 +951,23 @@
     "packages/runtime/tests/sessions/briefs/coordinatorNews.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"],
-      "owed": "What it is told is held; that a turn takes it once, and what the coordinator's tools file, come with turns (R3) and trackers (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/issues.ts"],
+      "owed": "A tracker or a place named blank, and a list of places past the first twenty, have no case."
     },
     "packages/runtime/tests/sessions/briefs/coordinatorRecordedNews.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
     },
     "packages/runtime/tests/sessions/briefs/handover.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/briefs.rs",
+        "apps/runtime/crates/sessions/tests/words.rs",
+        "apps/runtime/crates/sessions/tests/live/at_rest.rs",
+        "apps/runtime/crates/coordinator/tests/live/resting.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "owed": "Its briefs and when a compaction is due are held; one compacted at rest is too (tests/live/at_rest.rs); the project's notes kept by its tools come with the coordinator (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/projects.ts"],
+      "owed": "Its briefs, when a compaction is due, one at rest and the notes its tools keep are held; late usage, and a message queued behind an interrupted full turn, have no case."
     },
     "packages/runtime/tests/sessions/briefs/handoverEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
@@ -905,7 +985,7 @@
     "packages/runtime/tests/sessions/briefs/takeoverEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
-      "owed": "What it is told is held; images sent with a switch go as any message's do, held by no test of their own; a full window answered comes with compacting at rest (R3)."
+      "owed": "What it is told is held; images sent with a switch go as any message's do, held by no test of their own, nor is a small full window answered."
     },
     "packages/runtime/tests/sessions/wordVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
@@ -934,8 +1014,12 @@
         "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"
       ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/steps.ts"],
-      "owed": "Standing in for a step that stalled comes with the runs (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/leads.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/ends.ts"
+      ],
+      "owed": "The stand-in, its giving back, and a choice made meanwhile are held; one standing in once its step is done has no case."
     },
     "packages/runtime/tests/sessions/teamLead.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
@@ -951,10 +1035,18 @@
       "rust": ["apps/runtime/crates/sessions/tests/batches.rs"]
     },
     "packages/runtime/tests/sessions/input/messageAdmission.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/words.rs", "apps/runtime/crates/sessions/tests/live/turns.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/words.rs",
+        "apps/runtime/crates/sessions/tests/live/turns.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "When a message is taken now is held, and one sent in a turn or between two; one during a compaction, on a task that waits for a place, and after its lead changed come with the runs and changing leads (R3, R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/turns.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/team.ts"
+      ],
+      "owed": "When a message is taken now is held, one sent in a turn or between two, while its task waits for a place, and after its lead changed; one during a compaction is held by the vectors alone."
     },
     "packages/runtime/tests/sessions/input/files.test.ts": {
       "rust": [
@@ -964,7 +1056,7 @@
       ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "Kept, copied, linked and sent to a coordinator is held; a task drafted or started from a message with some comes with plans and runs (R4)."
+      "owed": "Kept, copied, linked and sent to a coordinator, and said in a brief, are held; those a task is drafted or started with have no scenario."
     },
     "packages/runtime/tests/sessions/input/sentFiles.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
@@ -978,17 +1070,20 @@
       "rust": ["apps/runtime/crates/sessions/tests/inputs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "Sent to a coordinator, they are held; images sent as a task starts or its lead changes come with those (R3, R4)."
+      "owed": "Sent to a coordinator, they are held; images a task is started with, or sent with a switch, have no scenario."
     },
     "packages/runtime/tests/sessions/input/sessionImages.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "The words are held, and a picture given to a coordinator whose agent takes them; one kept no more, one its agent doesn’t take, and one sent with /compact are owed (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/meanwhile.ts"],
+      "owed": "The words are held, and a picture given to a coordinator whose agent takes them, and one sent with /compact; one kept no more, and one its agent doesn’t take, have no session's case."
     },
     "packages/runtime/tests/sessions/input/heldForPerson.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/retrying.rs", "apps/runtime/crates/sessions/tests/live/turns.rs"],
-      "owed": "What the person said is held where something else tries again, a coordinator's tool too, and let go at their word; a socket’s start or switch over it comes with the runs (R4).",
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/retrying.rs",
+        "apps/runtime/crates/sessions/tests/live/turns.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+      ],
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
     },
     "packages/runtime/tests/sessions/turns/steeringVectors.test.ts": {
@@ -1003,7 +1098,7 @@
     "packages/runtime/tests/sessions/turns/turnTimes.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
-      "owed": "What the tools of a turn took is held; keeping a turn's times and reading them come with turns (R3) and the reads."
+      "owed": "What the tools of a turn took is held, and its times as a thread and a task read them on the seeded stores (apps/runtime/compare/threads.test.ts); a start counted only in its first turn has no case."
     },
     "packages/runtime/tests/connections/connectionVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/connections.rs"],
@@ -1019,10 +1114,13 @@
         "apps/runtime/crates/place/tests/agents/connecting.rs",
         "apps/runtime/crates/place/src/agents/reaching.rs",
         "apps/runtime/crates/runtime/src/connections.rs",
-        "apps/runtime/crates/runtime/tests/testing.rs"
+        "apps/runtime/crates/runtime/tests/testing.rs",
+        "apps/runtime/crates/sessions/tests/live/ways_out.rs",
+        "apps/runtime/crates/place/tests/reaching.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"],
-      "owed": "What an agent is started with comes with sessions (R3), publishing with it (R4), and a workspace's own sign-ins, by code alone, with workspaces."
+      "scenarios": ["packages/runtime-conformance/scenarios/connections.ts"],
+      "owed": "An agent's own sign-ins and servers kept from it are held; publishing with gh's token, the same one, after it was refused has no case."
     },
     "packages/runtime/tests/connections/connecting.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/connections.rs", "apps/runtime/crates/place/tests/agents/connecting.rs"],
@@ -1037,8 +1135,13 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"]
     },
     "packages/runtime/tests/connections/issues/issues.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/connections_issues.rs"],
-      "owed": "The person's issues are listed; reading, attaching and changing them come with issues (R4)."
+      "rust": ["apps/runtime/crates/place/tests/agents/connections_issues.rs", "apps/runtime/crates/workflow/tests/changes/issue_ties.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/issues.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
+      ],
+      "owed": "Read, searched, attached, moved, changed, linked and commented on are held; one its tracker keeps no links for, one whose tracker has no In Progress, and two trackers sharing a key are held by what a tracker can alone."
     },
     "packages/runtime/tests/connections/issues/issuePace.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/issue_pace.rs"]
@@ -1046,7 +1149,8 @@
     "packages/runtime/tests/connections/issues/workspaces.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/connections.rs", "apps/runtime/crates/place/tests/agents/connections_issues.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"],
-      "owed": "Workspaces side by side and their issues are held; drafts and attached issues come with issues (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/issues.ts"],
+      "owed": "Workspaces side by side and their issues are held; a draft kept from going to another workspace than its project's has no case of its own."
     },
     "packages/runtime/tests/connections/errands/errandVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/errands.rs"],
@@ -1055,7 +1159,11 @@
     "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/errands.rs", "apps/runtime/crates/read/src/standing/vectors.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json", "apps/runtime/crates/read/tests/vectors/cardErrands.json"],
-      "owed": "What a card says of a step and the notes of a press's merge are held; other steps' notes come with agents' tools (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/errands.ts",
+        "packages/runtime-conformance/scenarios/releaseActs.ts",
+        "packages/runtime-conformance/scenarios/agentMerges.ts"
+      ]
     },
     "packages/runtime/tests/connections/errands/errandNotesHoles.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/errands.rs"],
@@ -1066,16 +1174,32 @@
       "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
     },
     "packages/runtime/tests/connections/errands/errandWaits.test.ts": {
-      "owed": "Which steps nothing watches comes with keeping errands (R4)."
+      "rust": ["apps/runtime/crates/workflow/src/errands/watched.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/errands.ts"]
     },
     "packages/runtime/tests/connections/errands/errandTaskWaits.test.ts": {
-      "owed": "Reading a step's waits for its task is held by crates/workflow; keeping an agent's errand with them comes with agents' tools (R4)."
+      "rust": ["apps/runtime/crates/workflow/src/errands/watched.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/errands.ts", "packages/runtime-conformance/scenarios/agentMerges.ts"]
     },
     "packages/runtime/tests/connections/errands/errandHeld.test.ts": {
-      "owed": "A press's errand is kept, held and ended (tests/changes/line.rs); an agent's comes with agents' tools (R4)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/line.rs",
+        "apps/runtime/crates/workflow/tests/changes/release_watch.rs",
+        "apps/runtime/crates/workflow/src/errands/watched.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/errands.ts"],
+      "owed": "Errands refused as they are kept, held, closed as their world moved and read once an hour are held in part: a tag of its name on another commit, and one that names none proved on the default branch's head, have no case."
     },
     "packages/runtime/tests/connections/errands/errandsUsageThreadsEdges.test.ts": {
-      "owed": "Keeping and doing errands comes with them (R4), its reads of threads and usage with the reads."
+      "rust": [
+        "apps/runtime/crates/place/src/agents/tools/command.rs",
+        "apps/runtime/crates/place/src/agents/tools/given.rs",
+        "apps/runtime/crates/place/tests/agents/fetches.rs",
+        "apps/runtime/crates/agents/src/usage/claude.rs",
+        "apps/runtime/crates/place/tests/agents/usage.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/errands.ts", "packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "Keeping, refusing and doing errands is held, and its reads of threads, agents' commands, branches and usage where those are; not case by case."
     },
     "packages/runtime/tests/kit/files/fileVectors.test.ts": {
       "rust": ["apps/runtime/crates/kit/tests/files.rs"],
@@ -1109,9 +1233,13 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
     },
     "packages/runtime/tests/sessions/turns/turnUndoSafety.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/undo.rs",
+        "apps/runtime/crates/sessions/tests/turn_files.rs",
+        "apps/runtime/crates/sessions/tests/live/undoing.rs"
+      ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
-      "owed": "The refusal in the command line's words comes with the command line (R5)."
+      "owed": "A Local checkout, a moving worktree and a folder shared with another task are refused as the vectors have it, not case by case."
     },
     "packages/runtime/tests/sessions/turns/turnSnapshots.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/turn_files.rs"]
@@ -1127,7 +1255,11 @@
         "apps/runtime/crates/sessions/tests/live/goals.rs"
       ],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"],
-      "owed": "What a session, a restart and the command make of one are held; report_goal as a lead calls it comes with a task's leads (R3)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/handing.ts",
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts"
+      ]
     },
     "packages/runtime/tests/sessions/stateVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/state.rs"],
@@ -1163,11 +1295,11 @@
     },
     "packages/runtime/tests/sessions/stalls/stalls.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"],
-      "owed": "A step's call for the person, and its budget, come with the runs (R3)."
+      "owed": "A step's stall, told, started afresh and then the person's, is held by the watcher's own cases; its call for the person has no scenario."
     },
     "packages/runtime/tests/sessions/stalls/stallEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"],
-      "owed": "What a step's stall needs of the person comes with the runs (R3)."
+      "owed": "A step's call for the person has no scenario."
     },
     "packages/connectors/tests/checks/access.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
@@ -1378,22 +1510,22 @@
       "owed": "What a review found is held, placed in its change, here and by apps/runtime/compare/code.test.ts; how a review's report is kept as findings, their titles with it, by packages/runtime-conformance/scenarios/reviewing.ts."
     },
     "packages/runtime/tests/workspace/worktrees/historyRewrite.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/workflow/tests/changes/moving.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/records.json"],
-      "owed": "Finding a base after a rewrite, and what records it, are held; Ship and merging that ask for it come with changes (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/taskWork.ts"],
+      "owed": "Found again before a Ship and a merge here is held; one on a fork's repository, and fetched and tracking refs that disagree, are held by the vectors alone."
     },
     "packages/runtime/tests/workspace/worktrees/unknownBase.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"],
-      "owed": "Where a review's change starts is held; what its lead and reviewer are told comes with briefs (R4)."
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
     },
     "packages/runtime/tests/read/queries/keptCards.test.ts": {
       "rust": ["apps/runtime/crates/read/src/looked.rs", "apps/runtime/crates/read/tests/kept_cards.rs"],
-      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there, and a card and its task’s row are read in one transaction; an agent at work moving a card comes with sessions (R3)."
+      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there, and a card and its task’s row are read in one transaction. One an agent at work moves is held as each scenario's feed is."
     },
     "packages/runtime/tests/read/queries/boardKeepsUp.test.ts": {
       "rust": ["apps/runtime/crates/read/src/looked.rs"],
-      "owed": "Cards come to what the TypeScript says, however far behind they are written, held by apps/runtime/compare/cards.test.ts; a card that fails and is tried again in a while isn't held by a test of its own, nor one an agent at work moves (R3)."
+      "owed": "Cards come to what the TypeScript says, however far behind they are written, held by apps/runtime/compare/cards.test.ts, and as agents work by each scenario's feed; a card that fails and is tried again in a while isn't held by a test of its own."
     },
     "packages/runtime/tests/workspace/worktrees/worktreeRepair.test.ts": {
       "rust": [
@@ -1410,22 +1542,28 @@
     "packages/runtime/tests/workspace/worktrees/local.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/stays.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/resuming.ts"],
-      "owed": "The checkout taken, asked about, given back and moved to and from is held, with a task stopped as it waits for one and carried on; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/resuming.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/made.ts"
+      ],
+      "owed": "The checkout taken, asked about, waited for, given back and moved to and from is held, by a card, the person and the coordinator. Two repositories asked about in turn, and a settled task's checkout kept while its lead is still in its turn, have no scenario."
     },
     "packages/runtime/tests/api/clients/ownerEnrollment.test.ts": {
       "rust": ["apps/runtime/crates/reach/tests/owner.rs"],
       "owed": "The calls a window enrolled so may make, and those its computer keeps, are held by its role alone; the host that enrolls it is still the TypeScript's."
     },
     "packages/runtime/tests/api/clients/workspaceFolders.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/projects.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
-      "owed": "What is found, granted, placed and made is held; cloning comes with the code hosts (R4), and what the machine is with the workspace's status."
+      "rust": ["apps/runtime/crates/place/tests/projects.rs", "apps/runtime/crates/place/src/projects/cloning.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts", "packages/runtime-conformance/scenarios/hosting.ts"],
+      "owed": "What is found, granted, placed, made and cloned is held; a clone and Start empty of one name at once has no case for the clone."
     },
     "packages/runtime/tests/kit/machine/runScripts.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/reach.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
-      "owed": "How a repository runs and is made ready, `runOf` and its installs, comes with launches and setups (R2)."
+      "rust": ["apps/runtime/crates/rules/tests/reach.rs", "apps/runtime/crates/place/tests/launches.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"]
     },
     "packages/runtime/tests/workspace/launches/recordedSetups.test.ts": {
       "rust": [
@@ -1441,9 +1579,10 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/openings.ts",
         "packages/runtime-conformance/scenarios/setups.ts",
-        "packages/runtime-conformance/scenarios/worktreeTools.ts"
+        "packages/runtime-conformance/scenarios/worktreeTools.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts"
       ],
-      "owed": "What a setup copies and keeps, the person’s edits of it, one replayed, and what a lead records are held: here it waits for the person on a card where it gives a folder more, or replaces theirs, so the question the TypeScript asks isn’t; one recorded on a worker comes with workers (R5)."
+      "owed": "What a setup copies and keeps, the person’s edits of it, one replayed, and what a lead records, here or on a worker, are held: here it waits for the person on a card where it gives a folder more, or replaces theirs, so the question the TypeScript asks isn’t."
     },
     "packages/runtime/tests/workspace/projects/folderSetup.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs", "apps/runtime/crates/place/src/projects/folder_setup.rs"],
@@ -1455,8 +1594,8 @@
       "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"]
     },
     "packages/runtime/tests/workspace/projects/projectEdges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
-      "owed": "A project's repositories, and what is set of them, are held; the commands its rules name come with the sandbox's reach."
+      "rust": ["apps/runtime/crates/rules/tests/reach.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"]
     },
     "packages/runtime/tests/workspace/projects/projects.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs"],
@@ -1464,8 +1603,13 @@
       "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"]
     },
     "packages/runtime/tests/workspace/projects/repositories.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
-      "owed": "Opening a folder with the repositories kept is held; reviews and pull requests of each come with changes (R4)."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/openings.ts",
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/pushes.ts",
+        "packages/runtime-conformance/scenarios/finishing.ts"
+      ]
     },
     "packages/runtime/tests/workspace/projects/repositoriesFound.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs"],
@@ -1533,14 +1677,17 @@
       "owed": "What is picked brought in once however often, what couldn't come in said, and a message waiting while its tool has the conversation open are held. A long conversation cut to its latest, a worktree its tool removed brought back in a folder of Althar's own, an aside carried on from where it stood, a folder another tool made never cleaned up, and Codex's lock held by a process have no Rust case yet."
     },
     "packages/runtime/tests/store/instance/instance.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "A folder a launch left being made is held. What it settles of processes, sessions, turns and requests is ported (store/src/launch.rs) with no test of its own yet: that comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs", "apps/runtime/crates/runtime/tests/program.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/recovering.ts"]
     },
     "packages/runtime/tests/coordinator/issueDrafts.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/drafts/left.rs", "apps/runtime/crates/workflow/tests/issue_pace.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
-      "owed": "A draft changed, filed, discarded, and one Althar closed while filing or waiting to, are held, with what its lead is told; drafting one comes with the agents' tools (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/drafts.ts",
+        "packages/runtime-conformance/scenarios/issues.ts"
+      ],
+      "owed": "Drafted, changed, filed, refused, filed again and discarded are held, and one Althar closed while filing; two connections of one tracker told apart, and a place named that one tracker alone has, have no case."
     },
     "packages/runtime/tests/workflow/reviews/runIt.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs", "apps/runtime/crates/place/tests/setups/safely.rs"],
@@ -1574,8 +1721,13 @@
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/rounds.ts"],
-      "owed": "A quick task's branch as its lead first writes, in one repository or several, is held, and one made a change by its lead, as its first run is under way, done or settled, on a host or none, and its round stopped. A planned task made one where it stands comes with changing its team and shape, a change with a review with reviews, and an aside carried on as a task with that (`carryOnAsTask`)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/rounds.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/reviewsPutOn.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/fullTasks.ts"
+      ]
     },
     "packages/runtime/tests/workflow/tasks/folderCleanup.test.ts": {
       "rust": [
@@ -1586,32 +1738,42 @@
         "apps/runtime/crates/place/tests/worktrees/main.rs",
         "apps/runtime/crates/place/tests/worktrees/mending.rs",
         "apps/runtime/crates/place/tests/worktrees/work_kept.rs",
-        "apps/runtime/crates/runtime/tests/setups.rs"
+        "apps/runtime/crates/runtime/tests/setups.rs",
+        "apps/runtime/crates/workers/tests/execution.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/setups.ts"],
-      "owed": "What holds a folder, its removal with its teardown first, its wait, it brought back and set up again, and what its lead kept to run are held; one of a task on a worker comes with workers."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/made.ts",
+        "packages/runtime-conformance/scenarios/setups.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts"
+      ]
     },
     "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"]
     },
     "packages/runtime/tests/workspace/worktrees/coordinatorCopiesTakeover.test.ts": {
-      "owed": "Refreshes of one copy at once are held by apps/runtime/crates/place/tests/worktrees/coordinator.rs; a session taking over as a turn ends comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/worktrees/coordinator.rs", "apps/runtime/crates/sessions/tests/live/hand_overs.rs"]
     },
     "packages/runtime/tests/workspace/worktrees/otherTasks.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/src/worktrees/other_tasks_words.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"],
-      "owed": "A task's change, its words and the paths two share are held; the tools that say them to a lead, and the heads-up of two that overlap, come with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/situations.ts", "packages/runtime-conformance/scenarios/coordinatorsTools.ts"]
     },
     "packages/runtime/tests/agents/accounts/accountVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
     },
     "packages/runtime/tests/agents/accounts/accounts.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/homes.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/accounts.rs",
+        "apps/runtime/crates/place/src/agents/accounts/homes.rs",
+        "apps/runtime/crates/sessions/tests/live/here.rs",
+        "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"],
-      "owed": "What needs a session under way comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/accounts.ts"],
+      "owed": "An account that runs out, one asked for, one picked and its home are held; two signed out and one that can is held by what models.rs works out."
     },
     "packages/runtime/tests/agents/accounts/signInEnding.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
@@ -1637,9 +1799,11 @@
       "rust": [
         "apps/runtime/crates/place/tests/agents/accounts.rs",
         "apps/runtime/crates/place/tests/agents/copilot.rs",
-        "apps/runtime/crates/place/tests/agents/signing_in.rs"
+        "apps/runtime/crates/place/tests/agents/signing_in.rs",
+        "apps/runtime/crates/agents/tests/agents/native.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/native.rs"
       ],
-      "owed": "Running a task on Althar's own Copilot comes with sessions (R3)."
+      "owed": "A task run whole on Althar's own Copilot has no scenario; its sessions, commands and how they stop are held."
     },
     "packages/runtime/tests/agents/accounts/planUsage.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
@@ -1654,37 +1818,54 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
     },
     "packages/runtime/tests/agents/accounts/limits.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/sessions/tests/live/here.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "holding a step until the reset, asking the person and handing on need sessions; which account, agent and model work goes to is here"
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/holds.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/questions.ts"
+      ],
+      "owed": "A step held until the reset, the person asked and one handed on are held; two projects that share an account have no case."
     },
     "packages/runtime/tests/agents/accounts/limitWords.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"],
-      "owed": "the words in a thread, with the sessions that say them"
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/leads.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts"
+      ]
     },
     "packages/runtime/tests/agents/accounts/limitsElsewhere.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/models.rs",
+        "apps/runtime/crates/coordinator/tests/live/out_of_usage.rs",
+        "apps/runtime/crates/sessions/tests/live/here.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "carrying a step on, with the sessions"
+      "scenarios": ["packages/runtime-conformance/scenarios/ends.ts", "packages/runtime-conformance/scenarios/holds.ts"]
     },
     "packages/runtime/tests/agents/accounts/limitsFreshReading.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/usage.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/plan-usage.json"],
-      "owed": "asking the plan again before a hand-on, with the sessions"
+      "owed": "The plan asked again before a hand-on is held by what usage.rs reads, with no session's case of its own."
     },
     "packages/runtime/tests/agents/accounts/steering.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "starting, waiting and asking, with the workflow; the room each account has is here"
+      "scenarios": ["packages/runtime-conformance/scenarios/steps.ts"],
+      "owed": "What is nearly out and where it goes are held; a step that waits for the reset, or asks the person, before it starts because its account is nearly out has no scenario."
     },
     "packages/runtime/tests/agents/accounts/accountStrategies.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/sessions/tests/live/here.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "keeping a conversation on its account as it starts, with the sessions"
+      "scenarios": ["packages/runtime-conformance/scenarios/rules.ts"]
     },
     "packages/runtime/tests/agents/accounts/signedOutStart.test.ts": {
-      "owed": "with the sessions, whose start it is"
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "owed": "A start that fails as its account's sign-in ended, told from one whose model is what failed by asking its usage, has no case."
     },
     "packages/runtime/tests/agents/models/modelVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
@@ -1695,23 +1876,27 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
     },
     "packages/runtime/tests/agents/models/accountModels.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/sessions/tests/live/here.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "running a step on an account that offers its model, with the sessions"
+      "owed": "A step run on an account that offers its model is held by what models.rs works out, and a lead in the home of the account asked for; the lists asked afresh of an account signed in again have no session's case."
     },
     "packages/runtime/tests/agents/models/modelChoice.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/model_names.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/model-names.json"],
-      "owed": "the agents' own tools that name a model, with the tools"
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"]
     },
     "packages/runtime/tests/agents/models/modelFactsList.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs", "apps/runtime/crates/place/src/agents/models/facts.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
     },
     "packages/runtime/tests/agents/models/modelGone.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/models.rs",
+        "apps/runtime/crates/sessions/tests/live/here.rs",
+        "apps/runtime/crates/sessions/tests/live/life.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "asking again and handing on as a start fails, with the sessions"
+      "owed": "One that goes on with another agent, or another model, is held; the tries while its agent's list is short, and a stop during one, have no case of their own."
     },
     "packages/runtime/tests/agents/models/modelMaker.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
@@ -1722,12 +1907,19 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
     },
     "packages/runtime/tests/agents/models/modelless.test.ts": {
-      "owed": "with the sessions, whose starts and restarts they are"
+      "rust": ["apps/runtime/crates/sessions/tests/live/stalls.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/holds.ts", "packages/runtime-conformance/scenarios/turns.ts"],
+      "owed": "One held for a limit, started again, or compacted on no model is held as any is: most scenarios' leads name none. One judged on the model it picks itself, and one put on an effort alone, have no case."
     },
     "packages/runtime/tests/agents/models/models.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/models.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/sessions/tests/live/here.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "a session's own model and effort as it starts and changes, with the sessions"
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/models.ts"],
+      "owed": "Set as a session starts and changed in it is held; what is asked of an agent while its session starts is held by what models.rs works out."
     },
     "packages/runtime/tests/agents/models/modelsUsable.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
@@ -1736,7 +1928,11 @@
     "packages/runtime/tests/agents/models/presetModels.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "applying a preset to a plan, with the plans"
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/plans.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
+      ]
     },
     "packages/runtime/tests/agents/models/presetWords.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
@@ -1769,7 +1965,7 @@
     "packages/runtime/tests/agents/installs/agentCatalog.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"],
-      "owed": "the check that passes, a scenario once the runtime serves it"
+      "scenarios": ["packages/runtime-conformance/scenarios/models.ts"]
     },
     "packages/runtime/tests/agents/installs/localCauseVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
@@ -1782,7 +1978,7 @@
     "packages/runtime/tests/agents/installs/localCause.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"],
-      "owed": "the steps held, told and carried on, and the coordinator asked to fix it, with the runs"
+      "scenarios": ["packages/runtime-conformance/scenarios/holds.ts", "packages/runtime-conformance/scenarios/askedReviews.ts"]
     },
     "packages/runtime/tests/read/finder/finderIndex.test.ts": {
       "rust": ["apps/runtime/crates/read/tests/finder.rs"],
@@ -1791,7 +1987,7 @@
     "packages/runtime/tests/read/finder/searchDocuments.test.ts": {
       "rust": ["apps/runtime/crates/read/tests/finder.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/reads.ts"],
-      "owed": "Its pages and what is found are held on the seeded stores (apps/runtime/compare/found.test.ts), not case by case; a review's findings and what arrived come with reviews and connections (R4)."
+      "owed": "Its pages and what is found, a review's findings and what arrived among them, are held on the seeded stores (apps/runtime/compare/found.test.ts), not case by case."
     },
     "packages/runtime/tests/read/finder/searchFiles.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/reads.ts"],
@@ -1812,9 +2008,9 @@
         "packages/runtime-conformance/scenarios/openings.ts",
         "packages/runtime-conformance/scenarios/keeps.ts",
         "packages/runtime-conformance/scenarios/runs.ts",
-        "packages/runtime-conformance/scenarios/worktreeTools.ts"
-      ],
-      "owed": "What the person runs, stops and clears, a setup run in a worktree first, what a cleaned-up task kept, and what an agent keeps, runs and stops with its tools are held; one on a worker comes with workers (R5)."
+        "packages/runtime-conformance/scenarios/worktreeTools.ts",
+        "packages/runtime-conformance/scenarios/workerRuns.ts"
+      ]
     },
     "packages/runtime/tests/workspace/launches/launchVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/launches.rs"],
@@ -1830,8 +2026,7 @@
         "apps/runtime/crates/place/tests/terminals.rs",
         "apps/runtime/crates/runtime/tests/runs.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/terminals.ts"],
-      "owed": "A terminal in a task’s folder on its worker comes with the workers; it is refused until then."
+      "scenarios": ["packages/runtime-conformance/scenarios/terminals.ts", "packages/runtime-conformance/scenarios/workerRuns.ts"]
     },
     "packages/runtime/tests/workspace/launches/launchPlaces.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
@@ -1844,8 +2039,7 @@
     },
     "packages/runtime/tests/workspace/launches/branchRuns.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs", "apps/runtime/crates/runtime/tests/runs.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/runs.ts", "packages/runtime-conformance/scenarios/worktreeTools.ts"],
-      "owed": "What the person asks for, a lead’s fetch, and the coordinator’s run are held; a lead’s branch comes with pushes (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/runs.ts", "packages/runtime-conformance/scenarios/worktreeTools.ts"]
     },
     "packages/runtime/tests/workspace/launches/branchRunsHosted.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs"],
@@ -1858,9 +2052,20 @@
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/waiting.ts"]
     },
     "packages/runtime/tests/workflow/reviews/fastLane.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/hand_overs.rs", "apps/runtime/crates/workflow/tests/model_moves.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts", "packages/runtime-conformance/scenarios/models.ts"],
-      "owed": "Only a model kept, its Undo and their refusals; that a kept model leads at work again is held at the sessions (hand_overs.rs) until leads run, and the fast lane comes with runs (R4)."
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
+        "apps/runtime/crates/workflow/tests/model_moves.rs",
+        "apps/runtime/crates/workflow/src/busy/quick_lane.rs",
+        "apps/runtime/crates/workflow/tests/busy/giving.rs",
+        "apps/runtime/crates/read/src/thread/vectors.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/models.ts",
+        "packages/runtime-conformance/scenarios/fullTasks.ts",
+        "packages/runtime-conformance/scenarios/shipReviews.ts"
+      ],
+      "owed": "A small change kept from its review, its card, a model kept and its Undo, and a small Ship's review are held; its steps with their times are held as the thread draws them."
     },
     "packages/runtime/tests/workflow/reviews/afterMergeReview.test.ts": {
       "scenarios": [
@@ -1891,23 +2096,30 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/waiting.ts",
         "packages/runtime-conformance/scenarios/drafts.ts",
-        "packages/runtime-conformance/scenarios/pullRequestReads.ts"
-      ],
-      "owed": "A card of changes applied, applied again and discarded, with what its lead is told, and one a lead links its pull requests with; making the others comes with the agents' tools (R4)."
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts",
+        "packages/runtime-conformance/scenarios/issues.ts"
+      ]
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
       "rust": [
         "apps/runtime/crates/kit/src/machine/at_once.rs",
         "apps/runtime/crates/workflow/tests/busy/giving.rs",
-        "apps/runtime/crates/workflow/tests/busy/turns.rs"
+        "apps/runtime/crates/workflow/tests/busy/turns.rs",
+        "apps/runtime/crates/workflow/tests/busy/moving.rs",
+        "apps/runtime/crates/workflow/src/busy/sampling.rs",
+        "apps/runtime/crates/runtime/tests/plans.rs"
       ],
       "scenarios": [
         "packages/runtime-conformance/scenarios/settings.ts",
         "packages/runtime-conformance/scenarios/reads.ts",
         "packages/runtime-conformance/scenarios/plans.ts",
-        "packages/runtime-conformance/scenarios/steps.ts"
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/recovering.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/holds.ts",
+        "packages/runtime-conformance/scenarios/stopping.ts"
       ],
-      "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4)."
+      "owed": "A place, its order, what was left running, an answer, a stop, a restart and a change of plan are held; a runner whose bursts are seen only now and then is held by what it counts."
     },
     "packages/runtime/tests/workflow/runs/noReport.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/ends.ts", "packages/runtime-conformance/scenarios/reviewsCut.ts"],
@@ -1936,12 +2148,12 @@
       ]
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
-      "owed": "A worker's own places (R5)."
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs", "apps/runtime/crates/workflow/tests/busy/on_workers.rs"]
     },
     "packages/runtime/tests/workflow/busy/busyPressure.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
-      "owed": "Reading how hard the computer works, and what waits placed on a worker (R5)."
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs", "apps/runtime/crates/workflow/tests/busy/on_workers.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"],
+      "owed": "A task held back for memory moved to a worker the person picks has no case."
     },
     "packages/runtime/tests/workflow/busy/quickLane.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/busy/quick_lane.rs"]
@@ -1958,8 +2170,13 @@
       "scenarios": ["packages/runtime-conformance/scenarios/plans.ts"]
     },
     "packages/runtime/tests/workflow/busy/sanitySlots.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs", "apps/runtime/crates/workflow/tests/busy/moving.rs"],
-      "owed": "What a usage limit holds, and the models that are off (R4)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/busy/giving.rs",
+        "apps/runtime/crates/workflow/tests/busy/moving.rs",
+        "apps/runtime/crates/sessions/tests/live/here.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/holds.ts", "packages/runtime-conformance/scenarios/steps.ts"]
     },
     "packages/runtime/tests/kit/machine/resourcePressure.test.ts": {
       "rust": ["apps/runtime/crates/kit/src/machine/pressure.rs"]
@@ -1988,14 +2205,14 @@
       "rust": [
         "apps/runtime/crates/coordinator/src/settings/widens.rs",
         "apps/runtime/crates/coordinator/src/settings/words.rs",
-        "apps/runtime/crates/runtime/tests/settings.rs"
+        "apps/runtime/crates/runtime/tests/settings.rs",
+        "apps/runtime/crates/coordinator/src/settings/tests.rs"
       ],
       "scenarios": [
         "packages/runtime-conformance/scenarios/settings.ts",
         "packages/runtime-conformance/scenarios/rules.ts",
         "packages/runtime-conformance/scenarios/coordinatorsSettings.ts"
-      ],
-      "owed": "Workers, as an agent reads and changes them, come with workers (R5)."
+      ]
     },
     "packages/runtime/tests/coordinator/tools/settingWords.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/settings/words.rs"],
@@ -2006,8 +2223,17 @@
       "vectors": ["apps/runtime/crates/coordinator/tests/vectors/settingWords.json"]
     },
     "packages/runtime/tests/workflow/conflicts/conflicts.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "Only the task's own word on them where nothing is to be resolved now; resolving comes with runs and code hosts (R4)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/resolving.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving_waits.rs",
+        "apps/runtime/crates/workflow/tests/changes/resolving_words.rs",
+        "apps/runtime/crates/workflow/tests/changes/conflicting.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/waiting.ts",
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/conflicts.ts"
+      ]
     },
     "packages/runtime/tests/agents/tools/syncVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/tool_sync.rs"],
@@ -2041,11 +2267,11 @@
       "rust": [
         "apps/runtime/crates/skills/tests/skills.rs",
         "apps/runtime/crates/skills/tests/store.rs",
-        "apps/runtime/crates/read/src/thread/commands.rs"
+        "apps/runtime/crates/read/src/thread/commands.rs",
+        "apps/runtime/crates/place/src/agents/tools/worker.rs"
       ],
       "vectors": ["apps/runtime/crates/skills/tests/vectors/skills.json", "apps/runtime/crates/skills/tests/vectors/store.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"],
-      "owed": "Skills sent to a worker come with workers."
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"]
     },
     "packages/runtime/tests/agents/tools/setupHealth.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/tool_setup.rs"],
@@ -2078,26 +2304,29 @@
       "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"]
     },
     "packages/runtime/tests/agents/tools/skillHolding.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/tool_reads.rs",
+        "apps/runtime/crates/sessions/tests/briefs.rs",
+        "apps/runtime/crates/sessions/src/sessions/activating.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"],
-      "owed": "A lead’s brief comes with its runs (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"]
     },
     "packages/runtime/tests/agents/tools/personsServers.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"],
-      "owed": "The servers are worked out for a role; a session started with them comes with sessions (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
     },
     "packages/runtime/tests/agents/tools/agentCommands.test.ts": {
       "owed": "The person’s real agents are written to by the TypeScript’s test alone, where they are installed."
     },
     "packages/runtime/tests/agents/tools/workerMcp.test.ts": {
-      "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
-      "owed": "The gateway a worker’s session reaches its servers through comes with workers."
+      "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs", "apps/runtime/crates/workers/tests/runs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
     },
     "packages/runtime/tests/agents/tools/workerSkills.test.ts": {
-      "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
-      "owed": "The transfer to a worker comes with workers."
+      "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs", "apps/runtime/crates/workers/src/runs/tests/runs.rs"],
+      "owed": "What of a skill goes is held, and that what a run needs goes with it; a skill read on its worker has no case."
     },
     "packages/runtime/tests/sessions/sessions.test.ts": {
       "rust": [
@@ -2106,10 +2335,12 @@
         "apps/runtime/crates/sessions/tests/live/ways_out.rs",
         "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
         "apps/runtime/crates/sessions/tests/live/hand_overs.rs",
-        "apps/runtime/crates/sessions/tests/live/left_commands.rs"
+        "apps/runtime/crates/sessions/tests/live/left_commands.rs",
+        "apps/runtime/crates/agents/tests/agents/connection.rs",
+        "apps/runtime/crates/sessions/tests/live/here.rs"
       ],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/leads.ts"],
-      "owed": "A turn, what waits for the next, a stop, a permission, a question, a lead changed or handed on, and what an agent leaves running are held, on a project’s coordinator as a process too. The limits of several accounts come with the runs (R3, R4)."
+      "owed": "A turn, what waits for the next, a stop, a permission, a question, a lead changed or handed on, and what an agent leaves running are held, on a project’s coordinator as a process too. An agent that hangs as it starts has no case of its own in a session: its connection's does."
     },
     "packages/runtime/tests/sessions/sessionEdges.test.ts": {
       "rust": [
@@ -2120,8 +2351,8 @@
     },
     "packages/runtime/tests/sessions/leadChoices.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/hand_overs.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"],
-      "owed": "What a choice says to another client as a turn runs is held as the feed of the scenarios; its cases of a task's own views come with a task's lead (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts", "packages/runtime-conformance/scenarios/team.ts"],
+      "owed": "What a choice says to another client as a turn runs is held as the feed of the scenarios, a task's own among them; choices merged while an earlier one is still being set have no case."
     },
     "packages/runtime/tests/sessions/usageTakeover.test.ts": {
       "rust": [
@@ -2158,8 +2389,12 @@
     },
     "packages/runtime/tests/coordinator/taskButtons.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/moving/words.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts", "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
-      "owed": "The person's answers to a card, tasks settled by the coordinator and by a review's lead, and the words of a merge or push refused are held; the Change card's buttons, conflicts and a review whose draft was posted come with those tools (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/asked.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts",
+        "packages/runtime-conformance/scenarios/taskWork.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts"
+      ]
     },
     "packages/runtime/tests/coordinator/taskActions.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
@@ -2175,23 +2410,31 @@
       "owed": "A task accepted and pushed on the person's word alone, at the head read, never on a paused errand's or once the turn is over, and a stuck step's refusals are held; a review that is out of rounds or never reports, answered by the coordinator, is held by no test of its own."
     },
     "packages/runtime/tests/coordinator/coordinator.test.ts": {
-      "rust": ["apps/runtime/crates/coordinator/src/tools/mod.rs"],
+      "rust": [
+        "apps/runtime/crates/coordinator/src/tools/mod.rs",
+        "apps/runtime/crates/coordinator/src/saying.rs",
+        "apps/runtime/crates/sessions/tests/live/stalls.rs"
+      ],
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
         "packages/runtime-conformance/scenarios/coordinatorsMoves.ts",
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
-        "packages/runtime-conformance/scenarios/turns.ts"
+        "packages/runtime-conformance/scenarios/turns.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/reviewing.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts",
+        "packages/runtime-conformance/scenarios/plans.ts"
       ],
-      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, tasks planned, started and steered, and their leads told things are held; what the coordinator hears of them comes with the runs (R4)."
+      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, tasks planned, started and steered, their leads told things, and how each ends, is reminded, goes, stalls or hands on are held; two rounds where the person set two, and a reviewer that stays on another model than its step's, have no scenario."
     },
     "packages/runtime/tests/connections/codeHosts/pullRequestStanding.test.ts": {
       "rust": ["apps/runtime/crates/read/src/tools/tasks/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/pullRequestWords.json"]
     },
     "packages/runtime/tests/coordinator/upNextWords.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/tools/tasks/waits/tests.rs"],
+      "rust": ["apps/runtime/crates/read/src/tools/tasks/waits/tests.rs", "apps/runtime/crates/workflow/tests/busy/on_workers.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/upNextWords.json"],
-      "owed": "What a task placed on a worker waits for there comes with the workers (R5)."
+      "owed": "Why a worker has no room is held as it is given (workflow/tests/busy/on_workers.rs), not in these words."
     },
     "packages/runtime/tests/coordinator/askedReviewVectors.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
@@ -2200,17 +2443,19 @@
     "packages/runtime/tests/coordinator/coordinatorPlanningEdges.test.ts": {
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
-        "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/issues.ts"
       ],
-      "owed": "What a lead may plan, a plan's blockers, a misspelled preset, quick tasks in the person's checkout and artifacts are held; a review offered too (reviewsRun.ts); tracker pages and an issue's parts come with those tools (R4)."
+      "owed": "A limited issue search gone on with from each tracker's own page has no case."
     },
     "packages/runtime/tests/coordinator/leadsStartTasks.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
-        "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/meanwhile.ts"
       ],
-      "owed": "What it drafts, plans and starts, how many in a turn, that a call repeated changes nothing, and a message to another's lead are held; the ten in all and a prototype's attachments aren't yet (R4)."
+      "owed": "A prototype's attachments, given to the task that builds it, have no case."
     },
     "packages/runtime/tests/workspace/tasks/waits.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/waits.rs"],
@@ -2224,13 +2469,16 @@
       "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
-        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts"
-      ],
-      "owed": "start_task and draft_task refused for a review asked for, and review_pull_request, are held; add_review comes with that tool (R4)."
+        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
+        "packages/runtime-conformance/scenarios/reviewsRun.ts"
+      ]
     },
     "packages/runtime/tests/coordinator/coordinatorTools.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "The notes, the tasks listed, found and read, and a thread read are held; the other tools' turns, come with those tools (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts"
+      ]
     },
     "packages/runtime/tests/coordinator/coordinatorIdle.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/resting.rs"],
@@ -2241,10 +2489,12 @@
       "rust": [
         "apps/runtime/crates/sessions/tests/live/turns.rs",
         "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
-        "apps/runtime/crates/sessions/tests/live/life.rs"
+        "apps/runtime/crates/sessions/tests/live/life.rs",
+        "apps/runtime/crates/sessions/tests/live/meanwhile.rs",
+        "apps/runtime/crates/coordinator/tests/live/main.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "What waits behind a compaction, a place among those at work, and an owner found again after another failed to take over come with the runs and changing leads (R3, R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/recovering.ts"],
+      "owed": "An owner found again after another failed to take over, and recovered work held behind a compaction that waits, have no case."
     },
     "packages/runtime/tests/sessions/turns/stoppedMeanwhile.test.ts": {
       "rust": [
@@ -2261,17 +2511,25 @@
         "apps/runtime/crates/sessions/tests/live/may_run.rs",
         "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "Tries by a socket are held as the coordinator’s calls (R3)."
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts", "packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
     },
     "packages/runtime/tests/sessions/turns/sanityTurns.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/turns.rs", "apps/runtime/crates/sessions/tests/live/going_wrong.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/turns.rs",
+        "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
+        "apps/runtime/crates/sessions/tests/live/retrying.rs",
+        "apps/runtime/crates/sessions/tests/live/hand_overs.rs"
+      ],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
-      "owed": "Its places among the agents at work, and a coordinator’s news told again, come with the runs (R3, R4)."
+      "owed": "News told again after the turn that carried it failed is held; after the person's own compaction it isn't."
     },
     "packages/runtime/tests/sessions/turns/fullDisk.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/ways_out.rs", "apps/runtime/crates/sessions/tests/live/going_wrong.rs"],
-      "owed": "A stop with no room, a turn whose end can’t be written and what waits given again are held; a full disk said at once in the room kept beside the store, and each write that met it, are owed (R3)."
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/ways_out.rs",
+        "apps/runtime/crates/sessions/tests/live/going_wrong.rs",
+        "apps/runtime/crates/store/src/reserve.rs"
+      ],
+      "owed": "A stop with no room, a turn whose end can’t be written, what waits given again and the room kept beside the store are held; the thread said to have met a full disk at once has no case."
     },
     "packages/runtime/tests/connections/codeHosts/readVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/reading.rs"],
@@ -2384,11 +2642,12 @@
         "apps/runtime/crates/place/tests/setups/main.rs",
         "apps/runtime/crates/place/tests/setups/folders.rs",
         "apps/runtime/crates/place/tests/worktrees/stays.rs",
-        "apps/runtime/crates/workflow/tests/folders.rs"
+        "apps/runtime/crates/workflow/tests/folders.rs",
+        "apps/runtime/crates/workflow/tests/changes/joining.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/setups.ts"],
-      "owed": "One run as a folder goes, or is moved to Local, with its setup still under way or Althar stopping meanwhile, and what is said of it are held; a terminal is told the stack; a change dropped or put together, a lead’s stack, and one a worker ran come with those."
+      "owed": "One run as a folder goes, or is moved to Local, with its setup still under way or Althar stopping meanwhile, and what is said of it are held; a terminal is told the stack; one of a change dropped or put together, and one a worker ran, have no case."
     },
     "packages/runtime/tests/workspace/launches/keptRuns.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/setups/main.rs", "apps/runtime/crates/place/tests/setups/words.rs"],
@@ -2399,8 +2658,8 @@
       "owed": "A clone where the disk can make one is held only on such a disk."
     },
     "packages/runtime/tests/workspace/workers/workerPreviewHttp.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/previews.rs"],
-      "owed": "Held whole; the way to a worker's own loopback comes with workers."
+      "rust": ["apps/runtime/crates/place/tests/previews.rs", "apps/runtime/crates/workers/tests/runs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts"]
     },
     "packages/runtime/tests/api/workerWorkspace/workerPreviewSockets.test.ts": {
       "rust": ["apps/runtime/crates/api/tests/previews.rs"],
@@ -2410,9 +2669,12 @@
       "rust": ["apps/runtime/crates/workflow/tests/changes/base_only.rs"]
     },
     "packages/runtime/tests/workflow/conflicts/conflictsUnsent.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/conflicting.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/conflicts.ts"],
-      "owed": "Why a lead isn't asked is held; the lead asked, and what it resolves, come with the round that resolves conflicts (R4)."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/conflicting.rs", "apps/runtime/crates/workflow/tests/changes/resolving.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/conflicts.ts",
+        "packages/runtime-conformance/scenarios/resolving.ts",
+        "packages/runtime-conformance/scenarios/taskWork.ts"
+      ]
     },
     "packages/runtime/tests/workflow/changes/changeWordVectors.test.ts": {
       "rust": ["apps/runtime/crates/api/src/change_words.rs"],
@@ -2424,12 +2686,19 @@
         "apps/runtime/crates/workflow/tests/changes/outward.rs",
         "apps/runtime/crates/workflow/tests/changes/ends.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/shipping.ts"],
-      "owed": "What a lead asks the person to push comes with its tools."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/pushes.ts",
+        "packages/runtime-conformance/scenarios/shipping.ts",
+        "packages/runtime-conformance/scenarios/leadPushes.ts"
+      ]
     },
     "packages/runtime/tests/workflow/changes/changeHostEdges.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs"],
-      "owed": "Editing a pull request and pushing a tag come with the tools of leads and releases."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/leadPushes.ts",
+        "packages/runtime-conformance/scenarios/onTheHost.ts",
+        "packages/runtime-conformance/scenarios/pullRequestActs.ts"
+      ]
     },
     "packages/runtime/tests/workflow/changes/describingVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs"],
@@ -2445,9 +2714,12 @@
       "owed": "A review read on a copy with uncommitted work, and one whose fixes nobody read, are held as words alone; the rounds themselves are held by packages/runtime-conformance/scenarios/reviewing.ts, with work that is committed."
     },
     "packages/runtime/tests/workflow/changes/nextPullRequest.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
-      "owed": "What Ship does of a next pull request, and what a read of what is after the last one keeps, come with Ship."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/opening.rs",
+        "apps/runtime/crates/workflow/tests/changes/next_branch.rs",
+        "apps/runtime/crates/workflow/tests/changes/shipping.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/shipping.ts"]
     },
     "packages/runtime/tests/workflow/changes/forkTargets.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/upstream.rs"],
@@ -2470,9 +2742,8 @@
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"]
     },
     "packages/runtime/tests/workflow/changes/mergeHereEdges.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/merging_here.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
-      "owed": "A lead asked to resolve what conflicts comes with sessions' part in pull requests."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/merging_here.rs", "apps/runtime/crates/workflow/tests/changes/resolving.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/resolving.ts"]
     },
     "packages/runtime/tests/workflow/tasks/automationVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/automations.rs"],
@@ -2504,9 +2775,8 @@
       "vectors": ["apps/runtime/crates/workflow/tests/vectors/stranded.json"]
     },
     "packages/runtime/tests/workflow/runs/strandedShip.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/stranded.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
-      "owed": "A Ship that goes on, and the next one pressed, come with Ship: until a runtime here carries a Ship's steps on, one that would go on is left as it is."
+      "rust": ["apps/runtime/crates/workflow/tests/stranded.rs", "apps/runtime/crates/workflow/tests/changes/shipping.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts", "packages/runtime-conformance/scenarios/shipping.ts"]
     },
     "packages/runtime/tests/workflow/changes/mergeHome.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/merging_home.rs"],
@@ -2517,12 +2787,17 @@
       "scenarios": ["packages/runtime-conformance/scenarios/mergeLine.ts"]
     },
     "packages/runtime/tests/coordinator/mergeLine.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs"],
-      "owed": "A press's merges are held; an agent's own errands, a task's merges bound as its results come, and what its thread is woken with come with agents' tools and sessions (R4)."
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/line.rs",
+        "apps/runtime/crates/workflow/tests/changes/line_waits.rs",
+        "apps/runtime/crates/workflow/tests/changes/lead_sends.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/agentMerges.ts", "packages/runtime-conformance/scenarios/mergeLine.ts"],
+      "owed": "A press's merges, a coordinator's, a lead's own, a host's queue and what a thread is woken with are held; each code host's way of bringing a branch up to date is held by its adapter."
     },
     "packages/runtime/tests/coordinator/sanityMergeLine.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs"],
-      "owed": "The line as a press takes it is held; the agent's part comes with agents' tools (R4)."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs", "apps/runtime/crates/workflow/tests/changes/line_waits.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/agentMerges.ts"]
     },
     "packages/runtime/tests/workflow/runs/ship.test.ts": {
       "rust": [
@@ -2534,8 +2809,9 @@
       "owed": "What goes up, how far and what a stop leaves of it are held; so is its review (packages/runtime-conformance/scenarios/shipReviews.ts); what a lead asks for in its turn and what a turn holds have no scenario; that a round opens no pull request from work the person stopped is held, a round stopped as it ends has no scenario until rounds open."
     },
     "packages/runtime/tests/workflow/runs/boundedShip.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs"],
-      "owed": "The commit pressed on bounds what goes, over a stop too; the tests of a review and of a person's turn beside it come with sessions (R4)."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/shipping.rs", "apps/runtime/crates/workflow/tests/changes/shipping_far.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/shipReviews.ts"],
+      "owed": "The commit pressed on bounds what goes, over a stop too; a review that read uncommitted files, and a person's turn that starts as it reads, have no scenario."
     },
     "packages/runtime/tests/workflow/runs/shipRebranchRecovery.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs", "apps/runtime/crates/workflow/tests/changes/shipping.rs"],
@@ -2545,20 +2821,30 @@
       "rust": [
         "apps/runtime/crates/workflow/tests/changes/shipping.rs",
         "apps/runtime/crates/workflow/tests/changes/merged.rs",
-        "apps/runtime/crates/workflow/tests/changes/merging_home.rs"
+        "apps/runtime/crates/workflow/tests/changes/merging_home.rs",
+        "apps/runtime/crates/workflow/tests/changes/joining.rs",
+        "apps/runtime/crates/workflow/tests/changes/holds.rs",
+        "apps/runtime/crates/workflow/tests/changes/settling.rs"
       ],
-      "scenarios": ["packages/runtime-conformance/scenarios/stacks.ts"],
-      "owed": "Each change shipped and a stack merged are held; starting a change, dropping one and following a branch its lead made come with JoinChanges, DropChange and agents' tools (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/stacks.ts", "packages/runtime-conformance/scenarios/taskParts.ts"]
     },
     "packages/runtime/tests/workflow/changes/attach.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts"],
-      "owed": "The coordinator's tools and tasks drafted for a pull request come with sessions (R4); two tasks at once, and a clone of the person's own fork, are not tried here."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs", "apps/runtime/crates/workflow/tests/changes/attached_own.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/attaching.ts",
+        "packages/runtime-conformance/scenarios/pullRequestReads.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/onTheHost.ts"
+      ],
+      "owed": "A clone of the person's own fork isn't tried here."
     },
     "packages/runtime/tests/workflow/changes/attaching.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/attaching.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/attaching.ts"],
-      "owed": "A task still a draft, and what the coordinator hears of what starting over keeps, come with sessions (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/attaching.ts",
+        "packages/runtime-conformance/scenarios/onTheHost.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts"
+      ]
     },
     "packages/runtime/tests/coordinator/startedAgain.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
@@ -2567,47 +2853,74 @@
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"]
     },
     "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts", "packages/runtime-conformance/scenarios/team.ts"],
-      "owed": "A task's lead told things, its failed turn tried again, its context compacted, its title given and its lead changed are held; a review offered is in reviewsRun.ts, and a held step handed over comes with HandOverHeld (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/reviewsRun.ts"
+      ]
     },
     "packages/runtime/tests/workflow/runs/shownPictures.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],
-      "owed": "The coordinator showing one from its copies comes with its tools."
+      "owed": "The coordinator showing one from its copies has no scenario."
     },
     "packages/runtime/tests/workflow/runs/waitForPerson.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],
-      "owed": "Its question answered as a question comes with a task's AnswerQuestion, and what it says of a review with reviews."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/handing.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/askedReviews.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts"
+      ],
+      "owed": "Its question, answered as a question or by the person's words, is held, and a review skipped as it reads; a review's turn its agent ended itself, and who is said to have stopped one, have no case."
     },
     "packages/runtime/tests/workflow/runs/finishStepEdges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"],
-      "owed": "A plan with a review comes with reviews."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/finishing.ts",
+        "packages/runtime-conformance/scenarios/tasks.ts",
+        "packages/runtime-conformance/scenarios/reviewing.ts"
+      ]
     },
     "packages/runtime/tests/workflow/runs/externalWaits.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/runs/outside/mod.rs", "apps/runtime/crates/store/src/external_waits.rs"]
     },
     "packages/runtime/tests/workflow/runs/waitFor.test.ts": {
-      "rust": ["apps/runtime/crates/store/tests/follow_ups.rs"],
+      "rust": [
+        "apps/runtime/crates/store/tests/follow_ups.rs",
+        "apps/runtime/crates/workers/src/runs/tests/workers.rs",
+        "apps/runtime/crates/workflow/tests/busy/on_workers.rs"
+      ],
       "scenarios": [
         "packages/runtime-conformance/scenarios/outside.ts",
         "packages/runtime-conformance/scenarios/stopping.ts",
         "packages/runtime-conformance/scenarios/recovering.ts"
       ],
-      "owed": "A session let go at rest for its worker's update comes with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
+      "owed": "A session let go at rest for its worker's update is held by what the worker's own says. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
     },
     "packages/runtime/tests/workflow/plans/teamWords.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/plans/team_words.rs"]
     },
     "packages/runtime/tests/coordinator/partsBothWays.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
-      "owed": "A task's parts changed by a preset, by make_it_a_change and by the person, with what a socket may not, are held; change_part and remove_part come with those tools, and a review stopped as it runs with the reviews (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/taskParts.ts",
+        "packages/runtime-conformance/scenarios/askedReviews.ts",
+        "packages/runtime-conformance/scenarios/reviewsCut.ts",
+        "packages/runtime-conformance/scenarios/reviewsPutOn.ts"
+      ]
     },
     "packages/runtime/tests/coordinator/shapeEdges.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
-      "owed": "A preset's parts put on a task are held; change_part's and remove_part's edges come with those tools (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/team.ts", "packages/runtime-conformance/scenarios/taskParts.ts"]
     },
     "packages/runtime/tests/workflow/runs/rounds.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
-      "owed": "The team changed before its review begins, as its lead works and once its work is done is held; a review round, one changed or stopped as it runs, and one put on a pull request that is open come with the reviews (R4)."
+      "rust": ["apps/runtime/crates/workflow/tests/changes/settling.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/team.ts",
+        "packages/runtime-conformance/scenarios/reviewing.ts",
+        "packages/runtime-conformance/scenarios/reviewsPutOn.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts",
+        "packages/runtime-conformance/scenarios/shipping.ts"
+      ],
+      "owed": "A round's review, one put on an open pull request, taken off, skipped and added back, and a merged task's next are held; a commit cherry-picked into the default branch is held where what waits is read."
     },
     "packages/runtime/tests/workflow/runs/restarts.test.ts": {
       "scenarios": [
@@ -2648,8 +2961,8 @@
     "packages/runtime/tests/coordinator/canvases/canvases.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/canvases/tests.rs"],
       "vectors": ["apps/runtime/crates/coordinator/tests/vectors/canvases.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/canvases.ts"],
-      "owed": "Publishing, reading, looking, opening, resolving, archiving and deleting are held, and saving straight to a branch, in a pull request and across a stop. Of the saves, a repository with no commits yet, a submodule, a file made executable, a pull request that didn’t open, a fetch that fails and a design folder past the first 5,000 have no Rust case; nor has a version the artifact store lost a file of. A canvas's own chat isn't held here, and a lead's folder on a worker comes with workers (R5)."
+      "scenarios": ["packages/runtime-conformance/scenarios/canvases.ts", "packages/runtime-conformance/scenarios/workerCanvases.ts"],
+      "owed": "Publishing, reading, looking, opening, resolving, archiving and deleting are held, and saving straight to a branch, in a pull request and across a stop, and a lead's folder on a worker. Of the saves, a repository with no commits yet, a submodule, a file made executable, a pull request that didn’t open, a fetch that fails and a design folder past the first 5,000 have no Rust case; nor has a version the artifact store lost a file of. A canvas's own chat is held only as its project's artifacts are."
     },
     "packages/runtime/tests/read/usage/storageSizes.test.ts": {
       "rust": ["apps/runtime/crates/read/src/storage_sizes.rs", "apps/runtime/crates/kit/src/files/usage.rs"],
