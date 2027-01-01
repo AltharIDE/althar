@@ -154,7 +154,8 @@ export const readTokenField = async (home: string, location: TokenLocation): Pro
     const path = join(root, file)
     // The file must really be inside the home, and not a link to somewhere else (another account's, say).
     if (!(await realpath(path)).startsWith(`${root}${sep}`)) return null
-    const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    // Without waiting: a pipe left there would hold a thread until something writes to it. It is turned away below.
+    const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
     try {
       if (!(await handle.stat()).isFile()) return null
       // One chunk at a time, stopped at the string: the rest of the file is never read.

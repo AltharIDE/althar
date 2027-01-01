@@ -300,7 +300,7 @@ jobs:
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -320,7 +320,7 @@ jobs:
           ALTHAR_SCENARIOS_PART: '1/2'
           ALTHAR_SCENARIOS_EACH_STEP: '1'
 
-  # Every scenario twice, for what differs only now and then, a fifth of them on each machine.
+  # Every scenario twice, for what differs only now and then, a seventh of them on each machine.
   again:
     name: Runtimes compared again (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -328,7 +328,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/5', '2/5', '3/5', '4/5', '5/5']
+        part: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -355,7 +355,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/5', '2/5', '3/5', '4/5', '5/5']
+        part: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7']
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2

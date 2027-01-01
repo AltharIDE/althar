@@ -102,6 +102,16 @@ const TWICE = {
 const PICTURE = { digest: 'a'.repeat(64), mediaType: 'image/png', bytes: 1, width: 1, height: null, name: 'screen.png', unkept: null }
 const SENT = { id: 'f1', name: 'a.txt', kind: 'file', mediaType: 'text/plain', bytes: 2, entries: null, path: '/sent/a.txt' }
 
+const COMMENT = {
+  id: 'c1',
+  path: 'src/total.ts',
+  side: 'new',
+  start: 1,
+  end: 1,
+  code: [{ kind: 'added', text: 'total' }],
+  note: 'Name it',
+}
+
 const CASES: Readonly<Record<string, Case>> = {
   'a turn, and asked again': {
     ...ONE,
@@ -154,7 +164,7 @@ const CASES: Readonly<Record<string, Case>> = {
     ...ONE,
     seed: [
       FOLDER,
-      ...said(1, { text: 'Look', links: [], pictures: [PICTURE], files: [SENT], comments: [] }),
+      ...said(1, { text: 'Look', links: [], pictures: [PICTURE], files: [SENT], comments: [COMMENT] }),
       ...said(2, { text: 'And', links: [] }),
     ],
     turns: [TOTAL, { n: 2, takes: [2] }],

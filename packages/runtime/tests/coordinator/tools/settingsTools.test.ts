@@ -1192,6 +1192,9 @@ describe('each worker’s Agents at once, as agents change it', () => {
       yield* turn(coordinator, 'news', false)
       const read = () => callTool(coordinator, 'read_settings', { section: 'althar/computers' })
       assert.include(yield* read(), `"${workerId}":null`)
+      // One the workspace doesn't have is refused in its own words, with nothing to try again.
+      const unknown = callTool(coordinator, 'change_settings', { section: 'althar/computers', change: { workersAtOnce: { wrk_none: 2 } } })
+      assert.strictEqual(yield* unknown, 'This workspace has no worker wrk_none.')
       // Set to four while it is connected.
       const four = yield* callTool(coordinator, 'change_settings', {
         section: 'althar/computers',

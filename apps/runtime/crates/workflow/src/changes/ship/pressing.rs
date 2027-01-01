@@ -384,14 +384,18 @@ impl Listening {
         // found again: what waits, and its push, are read from them. What is in a folder on another branch isn't its change's.
         self.take_up_in(task_id).await?;
         self.bases_found(task_id).await?;
-        self.on_its_branches(task_id).await?;
-        let unpushed = self.waits_on_open(task_id, None).await? > 0;
-        let after = self.unshipped_of(task_id).await?;
-        if !asked.review_only && !task.held && !unpushed && after.is_empty() {
-            return Err(nothing());
+        // A review put on once the work went up reads the branch as it stands, whatever waits for Ship with it.
+        let mut after = Vec::new();
+        if !asked.review_only {
+            self.on_its_branches(task_id).await?;
+            let unpushed = self.waits_on_open(task_id, None).await? > 0;
+            after = self.unshipped_of(task_id).await?;
+            if !task.held && !unpushed && after.is_empty() {
+                return Err(nothing());
+            }
         }
         let of = (task.project.clone(), task_id.to_owned());
-        // A review put on after the work went up sends nothing, so it has none.
+        // It sends nothing, so it has no route.
         let route = match &asked.route {
             _ if asked.review_only => None,
             Some(route) => Some(route.clone()),
@@ -431,6 +435,10 @@ impl Listening {
             }
         };
         let plan = plan_of(task.planned.as_deref().unwrap_or(&last.parameters))?;
+        // Taken off again before it could begin, a review put on once the work went up has no one to read it: none starts.
+        if asked.review_only && !reviews_before(&plan) {
+            return Err(nothing());
+        }
         let kept = route.map(|route| Route {
             review: route.review && !base_only && reviews_before(&plan),
             far: route.far,

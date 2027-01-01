@@ -1,6 +1,7 @@
 import type { ActorId, ProjectId } from '@althar/domain'
 import { type AccountStrategy, rotatesAccounts } from '@althar/contracts'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { Changes } from './changes'
 import { Permissions } from '../../policy/permissions/permissions'
@@ -32,21 +33,28 @@ export const applyRules = (projectId: string, sent: RulesSent, actorId: ActorId,
       sentRules.trustedBots == null
         ? sentRules
         : { ...sentRules, trustedBots: [...new Set(sentRules.trustedBots.map(botLogin).filter((login) => login !== ''))] }
-    const was = (yield* policies.current(projectId as ProjectId)).rules
-    const now = accountsOf(was)
-    const only = onlyAccounts === undefined ? now.only : onlyAccounts
-    const strategy = accountStrategy ?? now.strategy
-    const accounts =
-      rotateAccounts === undefined && onlyAccounts === undefined && accountStrategy === undefined
-        ? {}
-        : {
-            accounts: {
-              rotate: accountStrategy === undefined ? (rotateAccounts ?? now.rotate) : rotatesAccounts(accountStrategy),
-              ...(strategy === undefined ? {} : { strategy }),
-              ...(only == null ? {} : { only }),
-            },
-          }
-    yield* policies.set(projectId, { ...change, ...accounts }, actorId, expectedRevision)
+    const sql = yield* SqlClient.SqlClient
+    // Read and written together: of two changes made at once to one rule's parts, as its accounts', each keeps the other's.
+    const was = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const was = (yield* policies.current(projectId as ProjectId)).rules
+        const now = accountsOf(was)
+        const only = onlyAccounts === undefined ? now.only : onlyAccounts
+        const strategy = accountStrategy ?? now.strategy
+        const accounts =
+          rotateAccounts === undefined && onlyAccounts === undefined && accountStrategy === undefined
+            ? {}
+            : {
+                accounts: {
+                  rotate: accountStrategy === undefined ? (rotateAccounts ?? now.rotate) : rotatesAccounts(accountStrategy),
+                  ...(strategy === undefined ? {} : { strategy }),
+                  ...(only == null ? {} : { only }),
+                },
+              }
+        yield* policies.set(projectId, { ...change, ...accounts }, actorId, expectedRevision)
+        return was
+      }),
+    )
     yield* (yield* Permissions).reconsider(projectId)
     const kept = yield* policies.current(projectId as ProjectId)
     const pullRequests = yield* Changes

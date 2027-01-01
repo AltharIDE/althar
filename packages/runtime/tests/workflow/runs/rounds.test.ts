@@ -1690,6 +1690,32 @@ describe('changing the team of a task that has begun', () => {
     }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
   })
 
+  it.live('starts no round for a review added in its lead’s turn and taken off before that turn is over, nor says it was read', () => {
+    const { working, github } = onGitHub()
+    const slow = holds()
+    return Effect.gen(function* () {
+      const task = yield* start(working, '[lead:finish] [lead:edit] [review:pass]')
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex', null, true)])
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
+      const before = yield* runsOf(task.taskId)
+      yield* say(task.threadId, 'And the tests? [lead:slowly]')
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => busy)
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex')])
+      yield* changeTeam(task.taskId, [step('implement', 'claude-code'), step('review', 'codex', null, true)])
+      slow.open('[lead:slowly]')
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      // Another turn of its lead's after it, by whose end a round that was to start has.
+      yield* say(task.threadId, 'Thanks.')
+      yield* until(items(task.threadId), (all) => all.filter((item) => item.kind === 'agent_message').length > 2)
+      yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
+      assert.deepStrictEqual(yield* runsOf(task.taskId), before)
+      assert.notInclude(
+        (yield* results(task.threadId)).map((result) => result.summary),
+        'Reviewed.',
+      )
+    }).pipe(Effect.provide(runtimeWith(github, ':memory:', { holds: slow })))
+  })
+
   it.live('stops offering a review once it is added, and the review it adds reads the pushed head', () => {
     const { working, github } = onGitHub()
     const slow = holds()

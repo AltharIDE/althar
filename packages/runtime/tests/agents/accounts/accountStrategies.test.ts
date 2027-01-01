@@ -6,7 +6,7 @@ import type { AccountStrategy } from '@althar/contracts'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { isoAfter } from '@althar/testing'
 import { assert, it } from '@effect/vitest'
-import { Clock, Effect, Random } from 'effect'
+import { Clock, Deferred, Effect, Fiber, Random } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
@@ -179,5 +179,27 @@ it.live('starts a held task on another account before lowering its selected mode
     assert.deepStrictEqual(running, { accountId: work.id, model: 'large', effort: 'high' })
     const moves = yield* sql`SELECT id FROM thread_items WHERE thread_id = ${created.threadId} AND kind = 'model_move'`
     assert.lengthOf(moves, 0)
+  }).pipe(Effect.provide(runtime())),
+)
+
+it.live('keeps both of two changes to a project’s accounts made at once', () =>
+  Effect.gen(function* () {
+    const instance = yield* Instance
+    const sql = yield* SqlClient.SqlClient
+    const { projectId } = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+    yield* applyRules(projectId, { rotateAccounts: true }, instance.personId)
+    // Both wait on a write under way, and go on together as it is over.
+    const over = yield* Deferred.make<void>()
+    const writing = yield* Effect.forkChild(sql.withTransaction(Deferred.await(over)))
+    const meanwhile = Effect.repeat(Effect.yieldNow, { times: 50 })
+    yield* meanwhile
+    const one = yield* Effect.forkChild(applyRules(projectId, { rotateAccounts: false }, instance.personId))
+    yield* meanwhile
+    const two = yield* Effect.forkChild(applyRules(projectId, { onlyAccounts: { codex: ['acct_one'] } }, instance.personId))
+    yield* meanwhile
+    yield* Deferred.succeed(over, undefined)
+    for (const fiber of [writing, one, two]) yield* Fiber.await<unknown, unknown>(fiber)
+    const { rules } = yield* (yield* Policies).current(projectId as ProjectId)
+    assert.deepInclude(rules.accounts, { rotate: false, only: { codex: ['acct_one'] } })
   }).pipe(Effect.provide(runtime())),
 )

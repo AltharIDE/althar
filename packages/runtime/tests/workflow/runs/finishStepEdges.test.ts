@@ -8,6 +8,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -136,6 +137,45 @@ describe('the descriptions a lead gives as it finishes a task that ends in a pul
         SELECT a.state FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
         JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${one.taskId}`
       assert.strictEqual(step?.state, 'running')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('are asked for once its own pull request merged, though another task last saw that one open', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const opened = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: folderOf('api') })
+      const mine = yield* working(opened.projectId, ['api'])
+      const other = yield* working(opened.projectId, ['api'])
+      // One pull request held by two tasks, as where two projects have its repository: mine merged, the other's not read since.
+      const url = 'https://github.test/meridian/api/pull/1'
+      const at = new Date().toISOString()
+      const hex = (n: number) => n.toString(16).padStart(32, '0')
+      const links = [
+        [mine.taskId, 'merged'],
+        [other.taskId, 'open'],
+      ] as const
+      for (const [n, [taskId, state]] of links.entries())
+        yield* sql`INSERT INTO external_links ${sql.insert({
+          id: `xlink_${hex(n + 1)}`,
+          projectId: opened.projectId,
+          taskId,
+          product: 'github',
+          kind: 'change',
+          externalId: '1',
+          ref: 'meridian/api#1',
+          key: '#1',
+          url,
+          ...snapshotColumns({ state }),
+          createdAt: at,
+          updatedAt: at,
+        })}`
+      // Its change stands alone here, with no set it is in.
+      yield* sql`PRAGMA foreign_keys = OFF`
+      yield* sql`INSERT INTO repository_changes (id, project_id, change_set_id, binding_id, folder_id, branch, pull_request_url, created_at, updated_at)
+        SELECT ${`rchg_${hex(1)}`}, project_id, ${`cset_${hex(1)}`}, binding_id, id, coalesce(branch, 'retry'), ${url}, ${at}, ${at}
+        FROM folders WHERE task_id = ${mine.taskId}`
+      const asked = yield* callTool(mine.access, 'finish_step', { summary: 'Shared the retry.', built: 'The API retries once.' })
+      assert.match(asked, /^Write the description of the task's pull request/)
     }).pipe(Effect.provide(runtime())),
   )
 })

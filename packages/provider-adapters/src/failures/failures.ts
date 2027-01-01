@@ -270,14 +270,16 @@ const clockTime = (text: string, now: Date): number | undefined => {
 export const resetTime = (text: string, now: Date): string | undefined => {
   const epoch = /\|(\d{10})\b/.exec(text)
   if (epoch?.[1] !== undefined) return new Date(Number(epoch[1]) * 1000).toISOString()
+  // What isn't a time (a thirteenth month), or is past what one can be, says none.
+  const isoOf = (at: number) => (Number.isNaN(new Date(at).getTime()) ? undefined : new Date(at).toISOString())
   const iso = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))\b/.exec(text)
-  if (iso?.[1] !== undefined) return new Date(iso[1]).toISOString()
+  if (iso?.[1] !== undefined) return isoOf(Date.parse(iso[1]))
   if (/(?:try again|resets?|retry) in under a minute/i.test(text)) return new Date(now.getTime() + 60_000).toISOString()
   const relative = /(?:try again|resets?|retry) (?:in|after)\s+((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(text)
   const length = relative?.[1] === undefined ? undefined : lengthOf(relative[1])
-  if (length !== undefined) return new Date(now.getTime() + length).toISOString()
+  if (length !== undefined) return isoOf(now.getTime() + length)
   const at = clockTime(text, now)
-  return at === undefined || Number.isNaN(at) ? undefined : new Date(at).toISOString()
+  return at === undefined ? undefined : isoOf(at)
 }
 
 const withReset = (failure: FailureClass, message: string, text: string, now: Date): Classified => {

@@ -93,7 +93,8 @@ fn worded_by(fault: &Fault, failed: Option<&Failed>) -> String {
         return words(COULD_NOT);
     };
     if let Some(always) = &failed.always {
-        let own = fault.message.clone().filter(|_| failed.own);
+        let own = (fault.message.clone())
+            .filter(|said| failed.own && !althar_kit::js::trim(said).is_empty());
         return own.unwrap_or_else(|| always.clone());
     }
     let said = words(failed.did.as_deref().unwrap_or(COULD_NOT));

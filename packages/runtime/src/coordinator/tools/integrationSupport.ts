@@ -17,6 +17,9 @@ import type { ToolAccess } from '../../agents/tools/toolServer'
 export type Needs = Agents | Connections | Issues | Reviews | Errands | SqlClient.SqlClient | Instance | RuntimeConfig
 export const refused = (message: string) => new ToolRefused({ message })
 
+/** What went wrong, in its own words, or these where it says none: an agent is never answered with nothing. */
+const messageOr = (error: unknown, otherwise: string) => (error instanceof Error && error.message.trim() !== '' ? error.message : otherwise)
+
 /**
  * What every integration tool's definition says alike: it is the coordinator's and every lead's (ADR-097), an input it
  * can't read is said as not matching, and a call that fails says the service's own message.
@@ -24,7 +27,7 @@ export const refused = (message: string) => new ToolRefused({ message })
 export const integration = {
   roles: POOL,
   unreadable: () => 'The arguments do not match this tool’s input.',
-  failed: (error: unknown) => (error instanceof Error ? error.message : 'The integration call failed.'),
+  failed: (error: unknown) => messageOr(error, 'The integration call failed.'),
 }
 export const Record = Schema.Record(Schema.String, Schema.Unknown)
 export const Word = {
@@ -167,7 +170,7 @@ export const write = (
       request,
       read: read.pipe(
         Effect.provideContext(context),
-        Effect.mapError((error) => refused(error instanceof Error ? error.message : 'The target could not be read.')),
+        Effect.mapError((error) => refused(messageOr(error, 'The target could not be read.'))),
       ),
       readBack: Effect.succeed({
         state: 'unknown',
@@ -179,9 +182,10 @@ export const write = (
           Effect.mapError((error) =>
             error instanceof ActionNotPerformed
               ? error
-              : error instanceof ConnectorFailed && ['rejected', 'forbidden', 'unauthorized', 'not_found'].includes(error.reason)
-                ? new ActionNotPerformed({ message: error.message })
-                : refused(error instanceof Error ? error.message : 'The write’s answer is uncertain.'),
+              : error instanceof ConnectorFailed &&
+                  ['rejected', 'forbidden', 'unauthorized', 'not_found', 'rate_limited'].includes(error.reason)
+                ? new ActionNotPerformed({ message: messageOr(error, 'The service refused it.') })
+                : refused(messageOr(error, 'The write’s answer is uncertain.')),
           ),
         ),
     })
