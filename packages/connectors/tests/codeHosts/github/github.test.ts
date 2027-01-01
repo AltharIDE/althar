@@ -246,6 +246,35 @@ describe('GitHub as a code host', () => {
     }),
   )
 
+  it.effect('says it isn’t known where a pull request stands once it left its queue and the read after it is refused', () =>
+    Effect.gen(function* () {
+      let left = false
+      const { host } = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        [
+          'POST',
+          `${API}/graphql`,
+          (request) => {
+            if (left) return { status: 403, json: { message: 'Resource not accessible' } }
+            if (JSON.stringify(request.body).includes('dequeuePullRequest')) {
+              left = true
+              return { json: { data: { dequeuePullRequest: { mergeQueueEntry: { id: 'E' } } } } }
+            }
+            return {
+              json: {
+                data: { repository: { pullRequest: { isMergeQueueEnabled: true, isInMergeQueue: true, timelineItems: { nodes: [] } } } },
+              },
+            }
+          },
+        ],
+      ])
+      const open = yield* host.change(repository, 12)
+      const failed = yield* Effect.flip(host.leaveQueue(repository, open))
+      assert.strictEqual(failed.reason, 'invalid_response')
+      assert.include(failed.message, 'It left the merge queue')
+    }),
+  )
+
   it.effect('merges with GitHub’s own auto-merge where the repository allows it, as gh pr merge --auto does', () =>
     Effect.gen(function* () {
       let state = 'BLOCKED'
