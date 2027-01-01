@@ -1068,6 +1068,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // A turn that fails before its prompt reaches the agent never has one to stop: told either way, so an interrupt
       // waiting for it doesn't wait forever.
       let prevented = false
+      // When what it was to give is given again by itself, where its agent never had it.
+      let again: Duration.Duration | undefined
       // Nor is there anything of it to cancel: its stop leaves the agent alone.
       const prevent = () => {
         prevented = true
@@ -1140,7 +1142,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             const tries = (running.unrecorded ?? 0) + 1
             running.unrecorded = tries
             if (tries > RECORDED_TRIES) yield* Effect.logError('What waits can’t be recorded as delivered')
-            else yield* Effect.forkIn(Effect.delay(Queue.offer(running.wake, undefined), restAfter(tries - 1)), running.scope)
+            else again = restAfter(tries - 1)
           }
           if (admitted !== true) {
             prevent()
@@ -1460,10 +1462,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               WHERE thread_id = ${thread.threadId} AND state = 'queued'`.pipe(Effect.orElseSucceed(() => []))
         if (waiting.length > 0 && waiting.every((input) => running.blockedInputs?.has(input.id))) running.deliveryHeld = 'recovery'
       }
-      if (refused) {
-        // Tried again shortly, rather than straight away.
-        yield* Effect.forkIn(Effect.delay(Queue.offer(running.wake, undefined), Duration.seconds(1)), running.scope)
-      }
+      // Tried again shortly, rather than straight away.
+      if (refused) again = Duration.seconds(1)
+      if (again !== undefined) yield* Effect.forkIn(Effect.delay(Queue.offer(running.wake, undefined), again), running.scope)
       // A prompt the agent failed ends its turn with the agent's error, or the person waits on an answer that isn't coming:
       // thrown, or on the prompt's response, as Claude Code and Codex end a turn on a lost connection (ADR-060).
       // A usage limit is said by what carries the work on, as a step's lost connection is; a refused prompt is tried again.

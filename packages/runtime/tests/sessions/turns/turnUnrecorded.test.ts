@@ -1,6 +1,6 @@
 import { script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect } from 'effect'
+import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Sessions } from '../../../src/sessions/sessions'
@@ -65,7 +65,7 @@ describe('a turn whose record fails half-way', () => {
       const lets = yield* refusing(`BEFORE UPDATE ON turn_deliveries WHEN NEW.state = 'completed'`)
       yield* say(created.threadId, 'Check the refunds too.')
       yield* until(turns(created.threadId), (rows) => rows.length === 2 && rows[1]?.state === 'delivered')
-      yield* Effect.sleep(Duration.millis(300))
+      yield* until(sessions.busy(created.threadId), (busy) => !busy)
       yield* lets
       const rows = yield* until(turns(created.threadId), (all) => all.every(over))
       assert.deepStrictEqual(
