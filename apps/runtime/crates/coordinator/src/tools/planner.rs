@@ -22,6 +22,7 @@ use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
+use althar_rt_workers::execution::Execution;
 use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::failed::Failed;
@@ -91,13 +92,15 @@ pub struct Planner {
     pub fetches: Fetches,
     /// Tasks' work on their workers, and what is brought to it there.
     pub work_back: WorkBack,
-    /// The app, for pages and this computer's apps, and the turns that hold those.
-    pub app: Arc<dyn App>,
+    /// The task folders workers have open, for a canvas's files to go into.
+    pub workers: Execution,
+    /// The app, where one hosts the runtime, for pages and this computer's apps, and the turns that hold those.
+    pub app: Option<Arc<dyn App>>,
     pub computer: Holding,
     /// The canvases saved in repositories, told of each version published.
     pub saves: CanvasSaves,
     /// The app's window for screenshots.
-    pub draws: Arc<dyn Draws>,
+    pub draws: Option<Arc<dyn Draws>>,
     pub says_change: fn(Failed) -> Fault,
     /// A lead's discard of its own task waits for its turn to end.
     pub background: Background,
@@ -120,6 +123,12 @@ impl Planning {
         let starting = || Failure::Refused("Althar is still starting. Call it again.".to_owned());
         self.0.get().cloned().ok_or_else(starting)
     }
+}
+
+/// What only an app does, where there is one: refused at once, in these words, where there is none to ask.
+pub(super) fn there<'a, T: ?Sized>(app: &'a Option<Arc<T>>, none: &str) -> Result<&'a T, Failure> {
+    let refused = || Failure::Refused(none.to_owned());
+    app.as_deref().ok_or_else(refused)
 }
 
 /// How many tasks a task's lead started: in all, and in a turn.

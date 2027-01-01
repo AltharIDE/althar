@@ -25,11 +25,9 @@ const execution: Put = {
     id: `wexe_${'1'.repeat(32)}`,
     project_id: '$project.id',
     run_id: `run_${'1'.repeat(32)}`,
-    ...{
-      workflow_version_id: `wver_${'1'.repeat(32)}`,
-      state: 'succeeded',
-      created_at: at,
-    },
+    workflow_version_id: `wver_${'1'.repeat(32)}`,
+    state: 'succeeded',
+    created_at: at,
   },
 }
 const plan: Put = {
@@ -53,11 +51,9 @@ const plan: Put = {
     },
     proposed_by_actor_id: { lastOf: 'actors' },
     state: 'accepted',
-    ...{
-      proposed_at: at,
-      starts_at: at,
-      decided_at: at,
-    },
+    proposed_at: at,
+    starts_at: at,
+    decided_at: at,
   },
 }
 
@@ -297,11 +293,9 @@ export const taskParts: ReadonlyArray<Scenario> = [
           { call: 'attach_pull_request', input: { task: 'retry-checkout', pull_request: '#1', start_from_head: true } },
           { say: 'It follows it.' },
         ],
-        [
-          part('add_part', 'output', { pull_request: '#1' }, 'retry-checkout'),
-          part('remove_part', 'output', { pull_request: '#1' }, 'retry-checkout'),
-          { say: 'It follows it no more.' },
-        ],
+        [part('add_part', 'output', { pull_request: '#1' }, 'retry-checkout'), { say: 'It follows it still.' }],
+        // Apart: following it has it looked at beside what comes next, which is over before it is let go.
+        [part('remove_part', 'output', { pull_request: '#1' }, 'retry-checkout'), { say: 'It follows it no more.' }],
       ],
     },
     steps: [
@@ -311,6 +305,8 @@ export const taskParts: ReadonlyArray<Scenario> = [
       ...opens('sam/retry'),
       { byHand: commits('mine.txt', 'mine') },
       toCoordinator('Follow Sam’s pull request.'),
+      goesBy,
+      toCoordinator('Follow it still.'),
       goesBy,
       toCoordinator('Let it go.'),
       goesBy,

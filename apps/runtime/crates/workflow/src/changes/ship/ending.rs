@@ -34,6 +34,7 @@ use crate::changes::{Inner, cut_short};
 use crate::failed::Failed;
 
 /// What a Ship did, for its record and its thread, until it is over.
+#[derive(Clone)]
 pub(super) struct Over {
     said: Content,
     output: Json,
@@ -199,6 +200,17 @@ impl Inner {
         Ok(seen)
     }
 
+    /// Whether a review of it was read to its end: taken off as it waited, or stopped, it wasn't.
+    async fn is_read(&self, run: &Run) -> Result<bool, Failed> {
+        let execution = run.execution.clone();
+        let read = self.listening.read(move |connection| {
+            let read = "SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+                WHERE n.execution_id = ?1 AND n.node_key = 'review' AND a.state = 'succeeded' LIMIT 1";
+            first(connection, read, [execution], |_| Ok(()))
+        });
+        Ok(read.await?.is_some())
+    }
+
     async fn ending(
         self: &Arc<Self>,
         run: &Run,
@@ -242,7 +254,8 @@ impl Inner {
             false => ship,
         };
         self.say_shipped(run, &ship, &sent.went).await?;
-        let said = said_of(&ship, &kept, &sent);
+        let is_read = ship.review_only && self.is_read(run).await?;
+        let said = said_of(&ship, &kept, &sent, is_read);
         let output = fields! {
             "shipped" => Json::List(sent.went.iter().map(Went::json).collect()),
             "published" if sent.published.as_deref().map(published_json),
@@ -272,8 +285,7 @@ impl Inner {
                 }
             }
         }
-        self.ship_over(run, attempt, over).await;
-        Ok(())
+        self.ship_over(run, attempt, &over).await
     }
 
     /// Each commit it is to send, by the copies its review read where it had one, kept on its run once each is found.
@@ -576,19 +588,22 @@ impl Inner {
     }
 
     /// A Ship is over: its publish step and its run end, what went up said where it wasn't yet, its task back where its card
-    /// reads it; and the next change waiting ships now, in a Ship of its own, on the same route.
-    pub(super) async fn ship_over(self: &Arc<Self>, run: &Run, attempt: &Attempt, over: Over) {
+    /// reads it; and the next change waiting ships now, in a Ship of its own, on the same route. Where its end can't be kept it
+    /// isn't over, and what it sent is up.
+    pub(super) async fn ship_over(
+        self: &Arc<Self>,
+        run: &Run,
+        attempt: &Attempt,
+        over: &Over,
+    ) -> Result<(), Failed> {
         let listening = &self.listening;
-        let (its, attempt) = (run.clone(), attempt.clone());
+        let (its, attempt, over) = (run.clone(), attempt.clone(), over.clone());
         let system = listening.instance.system_id.clone();
         let ending = move |writing: &Writing<'_>| {
             let said = over.say.then_some(&over.said);
             its.succeeds(writing, &system, &attempt, &over.output, said)
         };
-        if let Err(error) = listening.ledger.write(None, ending).await {
-            tracing::warn!(%error, "Could not end a Ship");
-            return;
-        }
+        listening.ledger.write(None, ending).await?;
         listening.rest(&run.task).await;
         if let Err(error) = listening.settle_if_done(&run.task).await {
             tracing::warn!(%error, "Could not settle a task after its Ship");
@@ -609,11 +624,12 @@ impl Inner {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "Could not read what ships next"),
         }
+        Ok(())
     }
 }
 
 /// What a Ship says it did.
-fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
+fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent, is_read: bool) -> Content {
     let went = sent.went.iter();
     let went: Vec<String> = went
         .map(|one| format!("{} to {}", commits_word(one.count), one.to))
@@ -638,8 +654,10 @@ fn said_of(ship: &Ship, kept: &[Snapshot], sent: &Sent) -> Content {
             )
         } else if ship.stays {
             "Kept here: nothing went up.".to_owned()
-        } else if ship.review_only {
+        } else if ship.review_only && is_read {
             "Reviewed.".to_owned()
+        } else if ship.review_only {
+            "Not reviewed.".to_owned()
         } else {
             "Shipped.".to_owned()
         };

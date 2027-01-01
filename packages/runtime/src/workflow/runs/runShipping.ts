@@ -965,6 +965,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               SELECT p.parameters FROM task_plans p JOIN runs r ON r.plan_id = p.id
               WHERE r.task_id = ${taskId} ORDER BY r.created_at, r.rowid LIMIT 1`
         const plan = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(planned?.parameters ?? last.parameters)
+        // Taken off again before it could begin, a review added after the work went up has no one to read it: none starts.
+        if (reviewOnly && !reviewsBeforeShip(plan)) return yield* new ShipRefused({ taskId, why: 'nothing' })
         const marks = yield* reviewMarksOf(taskId)
         // Its own review reads only the change it ships, from where that change's last review left off.
         const shipping =
@@ -1222,6 +1224,12 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const only = shipping?.only
       // A review added after the work went up has nothing to send: it is over once settled.
       const reviewOnly = shipping?.reviewOnly === true
+      // Taken off as it waited, or stopped, it was never read: it doesn't say it was.
+      const [read] = reviewOnly
+        ? yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.execution_id = ${run.executionId} AND n.node_key = 'review' AND a.state = 'succeeded' LIMIT 1`
+        : []
       // Nor one whose task came to stay here as it shipped: what waited waits for the next Ship. Nor one that ends with its branch
       // while its pull request stands open (a change stepped back to prototyping): pushing the branch would send its work there,
       // so it waits on the branch until the task ends in a pull request again, and that one carries on.
@@ -1365,7 +1373,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               : stays
                 ? 'Kept here: nothing went up.'
                 : reviewOnly
-                  ? 'Reviewed.'
+                  ? read
+                    ? 'Reviewed.'
+                    : 'Not reviewed.'
                   : 'Shipped.'
             : summary,
         ...(published === undefined ? {} : openedOf(published)),

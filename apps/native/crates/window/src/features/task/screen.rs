@@ -23,7 +23,7 @@ use althar_contract::{
     AppSettings, AttentionRequestKind, ConnectionList, Launch, ProjectList, ThreadItem,
     ThreadSnapshot,
 };
-use althar_kit::css::{El, Module, el};
+use althar_kit::css::{Anew, El, Module, el};
 use althar_kit::text::Selection;
 use althar_kit_chrome::attach_pull_request::StartFrom;
 use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
@@ -1424,11 +1424,20 @@ impl Render for TaskScreen {
         self.outcomes.look(&head.task.id, &items);
         self.limits
             .look(&head, &self.model.agents().unwrap_or_default(), now);
-        let (run, ran) = match self.draw_runs(&head, &now.to_string(), cx) {
-            Some(drawn) => (Some(drawn.button), drawn.over),
-            None => (None, None),
-        };
-        let bar = self.bar(&head, &items, now, run, window, cx);
+        let ran = self.draw_runs(&head, &now.to_string(), cx);
+        let ran = ran.and_then(|drawn| drawn.over);
+        // A part of its own, drawn with the rest and by itself: a button of it that is pressed or pointed at eases its colour, a
+        // frame at a time, with nothing under it drawn.
+        let bar = parts::part_by("bar", Anew, cx, |this, window, cx| {
+            let Some(head) = this.model.head() else {
+                return div().into_any_element();
+            };
+            let (items, now) = (this.model.items(), althar_words::clock::now());
+            let run = this.draw_runs(&head, &now.to_string(), cx);
+            let run = run.map(|drawn| drawn.button);
+            this.bar(&head, &items, now, run, window, cx)
+                .into_any_element()
+        });
         let shown = match self.within {
             true => Face::Talk,
             false => self.shown_face(&head),

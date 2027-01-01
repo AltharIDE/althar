@@ -5,6 +5,7 @@ use althar_record::json::Json;
 use althar_rt_place::connections::State;
 use althar_rt_place::policy::worked_out::places;
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_read::workers::workspace_workers;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rules::system::Machine;
 use althar_skills::store::Listed;
@@ -141,6 +142,19 @@ impl Settings {
                         format!("{} as {} ({}){out}", one.name, one.login, one.id)
                     })
                     .collect();
+            }
+            "althar/computers" => {
+                let read = parts
+                    .queries
+                    .read(Lane::Interactive, |connection, reading| {
+                        let enrolled = reading.minding.workers().enrolled().unwrap_or_default();
+                        let enrolled = enrolled.into_iter().map(|one| one.worker_id);
+                        Ok((enrolled.collect(), workspace_workers(connection, reading)?))
+                    });
+                let (enrolled, listed) = read.await?;
+                ready.enrolled = enrolled;
+                ready.workers = (listed.enabled)
+                    .then(|| listed.workers.iter().map(reading::worker_said).collect());
             }
             "althar/this-mac" => {
                 let machine = parts
