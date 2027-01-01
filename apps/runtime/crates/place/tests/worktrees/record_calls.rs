@@ -103,6 +103,7 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
     let setups = Setups::new(setups::Parts {
         ledger: ledger.clone(),
         instance: instance.clone(),
+        workers: std::sync::Arc::new(althar_rt_workers::enrolled::NoWorkers),
         launch: "rt_00000000000000000000000000000001".into(),
         processes: Processes::new(&background, Variables::of_this_process()),
         shell: None,

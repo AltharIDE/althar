@@ -192,7 +192,14 @@ impl Inner {
             Vec::new()
         });
         for task_id in back {
-            let bringing = listening.work_back.from_worker(&task_id, None);
+            // A conflict that waited for it is looked at then, rather than at its pull request's next look.
+            let bringing = async {
+                let back = listening.work_back.from_worker(&task_id, None).await?;
+                match back {
+                    None => listening.look_back_again(&task_id).await,
+                    Some(_) => Ok::<_, Failed>(()),
+                }
+            };
             let bringing = listening.locks.with_lock(&task_id, bringing);
             if let Some(Err(error)) = contained(Box::pin(bringing)).await {
                 tracing::warn!(%error, "Could not bring a task's work back from its worker");

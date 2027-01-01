@@ -12,9 +12,9 @@ use althar_record::json::Json;
 use althar_rt_coordinator::saying::is_unavailable;
 use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
+use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::ports::runs_here;
-use althar_rt_sessions::sessions::{Asked, NotStarted};
 use althar_rt_sessions::turns::checkpoints::UndoError;
 use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
@@ -31,7 +31,7 @@ use althar_wire::server::{Answered, Failure};
 
 use crate::Services;
 use crate::commanded::Commanded;
-use crate::errors::{act_failed, coded};
+use crate::errors::{act_failed, coded, coded_with};
 
 /// What an agent's session that didn't start, or that couldn't do what was asked, says.
 pub fn session_failed(
@@ -96,26 +96,23 @@ pub async fn start_session(asked: Commanded<StartSessionPayload>) -> Answered<St
         effort: given.effort.clone(),
         account_id: None,
     };
-    let NotStarted { error, said } = match sessions.start(starts.clone()).await {
-        Ok(session_id) => return Ok(session_id),
-        Err(failed) => failed,
-    };
-    // Any refusal is said in the thread, a model no longer offered included, so Try again starts it so again; that one runs
-    // there already is none.
-    let running = matches!(&error, SessionError::Act(ActError::Refused(code)) if **code == Code::SessionRunning);
-    let summary = match &error {
-        SessionError::Failed(failed) => Some(failed.summary.clone()),
-        SessionError::Act(_) => None,
-    };
-    let failed = session_failed(&asked.services, asked.caller.rules.tag)(error);
-    if !said && !running {
-        let words = match &failed {
-            Failure::Fail(error) => summary.unwrap_or_else(|| error.message.clone()),
-            _ => summary.unwrap_or_default(),
-        };
-        sessions.say_unstarted(&starts, words).await;
+    let tag = asked.caller.rules.tag;
+    let started = sessions.start_aside(starts, start_said).await;
+    started.map_err(session_failed(&asked.services, tag))
+}
+
+/// What the thread says of the person's start that failed before its session was recorded: what the call that asked says.
+fn start_said(error: &SessionError) -> String {
+    match error {
+        SessionError::Failed(failed) => failed.summary.clone(),
+        SessionError::Act(ActError::Refused(code)) => coded(code).message.clone(),
+        SessionError::Act(ActError::Said { code, words }) => {
+            coded_with(code.tag(), code, Some(words.clone()))
+                .message
+                .clone()
+        }
+        SessionError::Act(_) => String::new(),
     }
-    Err(failed)
 }
 
 /// Lets go of a turn Althar asked of a task that waits for a place among the agents at work, where one does: it leaves Up next,

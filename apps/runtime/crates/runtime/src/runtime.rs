@@ -363,6 +363,7 @@ impl Runtime {
         );
         let given = &environment.connections;
         let web = agents.outside.web.clone();
+        let asks_over = web.clone();
         let accounts = Accounts::default();
         accounts.turn(environment.accounts);
         let cloud = CloudAccount::begin(cloud::Parts {
@@ -406,6 +407,7 @@ impl Runtime {
         let setups = Setups::open(setups::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
+            workers: Arc::new(workers.clone()),
             launch: launch.id.as_str().into(),
             processes: agents.processes.clone(),
             shell: std::env::var("SHELL").ok(),
@@ -474,6 +476,13 @@ impl Runtime {
         let tools_port = served.port();
         // What a turn begins on is the runs' to keep, which are made below.
         let begins = TurnsBegin::default();
+        let openings = Openings {
+            execution: workers.clone(),
+            setups: setups.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            tool_port: tools_port,
+        };
         let shared = sessions::Shared {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -495,6 +504,8 @@ impl Runtime {
             later: later.clone(),
             busy: busy.clone(),
             begins: begins.clone(),
+            openings: openings.clone(),
+            web: asks_over,
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
@@ -523,13 +534,6 @@ impl Runtime {
         let sources = Sources {
             git: queries.git.clone(),
             connections: connections.clone(),
-        };
-        let openings = Openings {
-            execution: workers.clone(),
-            setups: setups.clone(),
-            reads: reads.clone(),
-            instance: launch.instance.clone(),
-            tool_port: tools_port,
         };
         workers.task_folders(Arc::new(Tells::new(tells::Parts {
             ledger: ledger.clone(),

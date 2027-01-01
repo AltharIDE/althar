@@ -29,6 +29,7 @@ use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::items::{At, Content, add_item, update_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+use althar_rt_workers::enrolled::WorkersHere;
 use althar_rules::reach::{install_in, installed_in};
 use althar_rules::system::{Machine, Platform};
 use futures_util::future::join_all;
@@ -52,6 +53,8 @@ const TEARDOWN_WITHIN: Duration = Duration::from_secs(2 * 60);
 pub struct Parts {
     pub ledger: Ledger,
     pub instance: Instance,
+    /// The workers tasks run on, as the person names them.
+    pub workers: Arc<dyn WorkersHere>,
     /// This launch of the runtime.
     pub launch: Arc<str>,
     pub processes: Processes,
@@ -77,6 +80,7 @@ struct Inner {
     ledger: Ledger,
     reads: Reads,
     instance: Instance,
+    workers: Arc<dyn WorkersHere>,
     launch: Arc<str>,
     processes: Processes,
     shell: Option<String>,
@@ -207,6 +211,7 @@ impl Setups {
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
             instance: parts.instance,
+            workers: parts.workers,
             launch: parts.launch,
             processes: parts.processes,
             shell: parts.shell,

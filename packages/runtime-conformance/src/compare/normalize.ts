@@ -17,6 +17,8 @@ const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32}|[0-9a-f]{24}|(?<=\.althar\/attachme
 
 /** A temporary folder's own ending (`mkdtemp`), and the port a server of Althar's was given. */
 const TEMPORARY = /(<run>\/tmp\/[\w.-]*-)[A-Za-z0-9]{6}\b/g
+/** The folder the harness's worker keeps its tasks' in, wherever this computer has its temporary ones. */
+const WORKERS = /(?<=\/)(althar-worker-of-the-harness-)[A-Za-z0-9]{6}\b/g
 /** A certificate, whose key was made as the run began. */
 const CERTIFICATE = /-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/gs
 const PORT = /\b(127\.0\.0\.1|localhost|althar\.local):\d+/g
@@ -101,6 +103,7 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
       .replace(UUID, (id) => name(id, 'uuid'))
       .replace(RANDOM, (id) => name(id, 'random'))
       .replace(TEMPORARY, '$1*')
+      .replace(WORKERS, '$1*')
       .replace(CERTIFICATE, '<certificate>')
       .replace(PORT, '$1:*')
   }

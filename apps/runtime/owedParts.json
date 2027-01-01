@@ -172,12 +172,6 @@
       "what": "Branches sent upstream."
     },
     {
-      "of": [],
-      "part": "a setup recorded on a worker",
-      "waits": "Workers (R5)",
-      "what": "Nothing of a call: `record_setup` of the lead of a task on a worker, told it isn't done yet."
-    },
-    {
       "of": [
         "RunAutomationNow",
         "AnswerQuestion"

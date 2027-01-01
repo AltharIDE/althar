@@ -132,10 +132,15 @@ impl Listening {
     /// host is slow to answer: what is committed meanwhile is for their next. One that can't be read says so once it is the
     /// press's turn. None for a task whose lead works on a worker: its work comes back here only once the press asks for it.
     pub(super) async fn heads_at_press(&self, task_id: &str) -> Result<Heads, Failed> {
-        let mut heads = Heads::new();
         if self.work_back.worker_of(task_id).await?.is_some() {
-            return Ok(heads);
+            return Ok(Heads::new());
         }
+        self.heads_here(task_id).await
+    }
+
+    /// What each of the task's worktrees here is at; none of one that can't be read.
+    async fn heads_here(&self, task_id: &str) -> Result<Heads, Failed> {
+        let mut heads = Heads::new();
         for worktree in self.worktrees(task_id).await? {
             if let Ok(head) = self.git.commit_of(&worktree.path, "HEAD").await {
                 heads.push((worktree.id, head));
@@ -307,7 +312,7 @@ impl Changes {
 
     /// Where each of a task's worktrees is, by its id, as a turn begins; none of one that can't be read.
     pub(crate) async fn heads_now(&self, task_id: &str) -> Result<Json, Failed> {
-        Ok(texts(&self.0.listening.heads_at_press(task_id).await?))
+        Ok(texts(&self.0.listening.heads_here(task_id).await?))
     }
 }
 

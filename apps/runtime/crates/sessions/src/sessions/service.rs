@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use althar_agents::connection::{PermissionDecision, PermissionRequest};
-use althar_kit::background::{Exit, Scope};
+use althar_kit::background::{Exit, Loop, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::{Cause, Envelope};
 use althar_rt_place::policy::questions::Questions;
@@ -19,6 +19,7 @@ use super::recovering::Recovery;
 use super::running::{Held, Running, StopReason, StopRequest, Summary};
 use super::sending::{Accepted, Message};
 use super::starting::{Asked, Starts};
+use super::worker_waits::WAITS;
 use super::{Core, Parts};
 use crate::input::batches::InputBatches;
 use crate::lead_choice::LeadChoice;
@@ -294,6 +295,60 @@ impl Sessions {
         })
     }
 
+    /// The person's own start, answered without waiting for a worker another run holds: with its session's id once that is
+    /// recorded, or none in it once it waits for its worker, the thread saying for whom; it goes on behind. One that fails
+    /// before it made a session is said in the thread, in `words`, so what waits for it shows as unsent and Try again starts
+    /// it so again; and is the answer, where none was given yet.
+    pub async fn start_aside(
+        &self,
+        asked: Asked,
+        words: impl FnOnce(&SessionError) -> String + Send + 'static,
+    ) -> Result<String, SessionError> {
+        let agent_id = asked.agent_id.clone();
+        let (call, since) = self.0.calls.asked(&asked.thread_id);
+        let starts = Starts {
+            asked: asked.clone(),
+            since,
+            ..Starts::default()
+        };
+        let on_worker = self.0.is_on_worker(&asked.thread_id).await?;
+        let (core, aside) = (self.0.clone(), starts.clone());
+        // On a worker, it is answered from the moment it waits or its session is there: what follows is Althar's own.
+        let answered = aside.clone();
+        let still =
+            move || !on_worker || !(answered.recorded.is_open() || answered.waiting.is_open());
+        let starting = |looping: Loop| {
+            let starts = Starts {
+                looping: Some(looping.clone()),
+                ..starts
+            };
+            Cause::carried_while(still, async move {
+                let _call = call;
+                looping.round(core.starts_aside(&starts, words)).await
+            })
+        };
+        let starting = (self.0.background).run("Sessions.startAside", &self.0.closing, starting);
+        let started = async {
+            match starting.join().await {
+                Exit::Done(started) => started,
+                // Cut off as the runtime closes.
+                Exit::Interrupted => {
+                    Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into())
+                }
+                Exit::Panicked(said) => Err(panicked_starting(&agent_id, &said).into()),
+            }
+        };
+        if !on_worker {
+            return started.await;
+        }
+        tokio::select! {
+            biased;
+            started = started => started,
+            () = aside.recorded.wait() => Ok(aside.made.get().cloned().unwrap_or_default()),
+            () = aside.waiting.wait() => Ok(WAITS.to_owned()),
+        }
+    }
+
     /// The project's code host moved, as Althar saw: its coordinator's copies are made fresh again.
     pub fn host_moved(&self, project_id: &str) {
         let here = self.0.running().values().any(|running| {
@@ -360,6 +415,11 @@ impl Sessions {
         if let Some(running) = &on {
             running.now().leaving = true;
         }
+        let held = core.call_off_held(thread_id).await;
+        let held = held.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not call off a start waiting for its worker");
+            false
+        });
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
         let stop = async move {
             if with_goal {
@@ -379,7 +439,7 @@ impl Sessions {
                     .await;
                 true
             };
-            stopping.locks.with_lock(&thread, stop).await
+            stopping.locks.with_lock(&thread, stop).await || held
         };
         let stop = core.background.fork("Sessions.stop", &core.closing, stop);
         match stop.join().await.done() {

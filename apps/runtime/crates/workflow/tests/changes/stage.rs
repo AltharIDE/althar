@@ -598,6 +598,7 @@ async fn begin(
     let setups = Setups::new(setups::Parts {
         ledger: home.ledger.clone(),
         instance: instance.clone(),
+        workers: std::sync::Arc::new(althar_rt_workers::enrolled::NoWorkers),
         launch: id("rt", 1).as_str().into(),
         processes: Processes::new(&home.background, Variables::of_this_process()),
         shell: None,
