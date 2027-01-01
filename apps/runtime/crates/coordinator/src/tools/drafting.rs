@@ -255,10 +255,12 @@ impl Planner {
                 "Drafted {slug}{from}.{runs} Now propose its plan with propose_plan."
             )));
         };
-        // A new task has nothing of its own to lose: it starts on the pull request's head.
-        let why = match self.attaching(&created.task_id, pull_request, true).await {
+        // A new task has nothing of its own to lose: it starts on the pull request's head. One drafted before under the same
+        // title, and at work since, starts there only as the person says, which attach_pull_request asks.
+        let start = self.task_of(&access, &created.task_id).await?.state == "draft";
+        let why = match self.attaching(&created.task_id, pull_request, start).await {
             Ok(attached) if !attached.asks => None,
-            Ok(_) => Some("its branch could not start from its head".to_owned()),
+            Ok(_) => Some("its branch could not start from its head.".to_owned()),
             Err(Failure::Refused(why)) => Some(why),
             Err(error) => return Err(error),
         };
