@@ -1554,9 +1554,7 @@
       "rust": ["apps/runtime/crates/place/src/setups/lock_outside.rs"]
     },
     "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
-      "rust": [
-        "apps/runtime/crates/workflow/tests/drafts.rs"
-      ],
+      "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/waiting.ts",
         "packages/runtime-conformance/scenarios/drafts.ts",
@@ -1566,10 +1564,7 @@
       "owed": "One asked for, read on its copy, drafted, drafted again, posted by itself or by the person, settled, and opened again are held; one waiting in the line, a posted one written to again, and Bitbucket's have no scenario."
     },
     "packages/runtime/tests/workflow/reviews/reviewStartAndPost.test.ts": {
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/reviewsOfOthers.ts",
-        "packages/runtime-conformance/scenarios/drafts.ts"
-      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsOfOthers.ts", "packages/runtime-conformance/scenarios/drafts.ts"],
       "owed": "A review started and posted is held; one of a history that never meets its base, of a change that merged, and a copy that couldn't be made have no scenario."
     },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
@@ -1867,18 +1862,17 @@
       "scenarios": [
         "packages/runtime-conformance/scenarios/waiting.ts",
         "packages/runtime-conformance/scenarios/team.ts",
-        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
+        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts",
+        "packages/runtime-conformance/scenarios/askedReviews.ts"
       ],
-      "owed": "The task's own word and its project's rule, before a merge and after, and what each brings back are held; a lead's review_after_merge comes with that tool, and one chosen for an open pull request beside a merged one has no scenario."
+      "owed": "The task's own word and its project's rule, before a merge and after, and what each brings back are held, with one chosen for a pull request opened after a merge."
     },
     "packages/runtime/tests/workflow/reviews/mergeReviews.test.ts": {
       "rust": [
         "apps/runtime/crates/workflow/src/reviews/after_merge/record.rs",
         "apps/runtime/crates/workflow/src/reviews/after_merge/starting.rs"
       ],
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
-      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"],
       "owed": "What merged read, found, fixed or left, and what couldn't start tried again are held; a merge whose owing a stop cut short, and one whose reviewer changed with its lead, have no scenario."
     },
     "packages/runtime/tests/workflow/reviews/mergeReviewsEdges.test.ts": {
@@ -1886,9 +1880,7 @@
         "apps/runtime/crates/workflow/src/reviews/after_merge/answering.rs",
         "apps/runtime/crates/workflow/src/reviews/after_merge/starting.rs"
       ],
-      "scenarios": [
-        "packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"
-      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reviewsAfterMerge.ts"],
       "owed": "Each of its waits, reminders and refusals a scenario can bring about is held; a merged head fetched from its host, one rewritten there, and a task's worktree on another computer have none."
     },
     "packages/runtime/tests/workflow/tasks/issueChanges.test.ts": {
@@ -1932,8 +1924,12 @@
     },
     "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/runs/kept_answers.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/answers.ts", "packages/runtime-conformance/scenarios/holds.ts"],
-      "owed": "What a restart leaves waiting for a place, and HandOverHeld. They come with recovery and HandOverHeld."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/holds.ts",
+        "packages/runtime-conformance/scenarios/questions.ts",
+        "packages/runtime-conformance/scenarios/recovering.ts"
+      ]
     },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
@@ -2221,9 +2217,7 @@
       "owed": "What a task may wait for, what propose_plan says of it, wait_for_tasks and the person's Stop waiting are held; a plan that starts once they merge is workflow's (plans)."
     },
     "packages/runtime/tests/workflow/reviews/reviewRouting.test.ts": {
-      "rust": [
-        "apps/runtime/crates/coordinator/src/tools/words.rs"
-      ],
+      "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
         "packages/runtime-conformance/scenarios/reviewsOfOthers.ts"
@@ -2589,8 +2583,12 @@
     },
     "packages/runtime/tests/workflow/runs/waitFor.test.ts": {
       "rust": ["apps/runtime/crates/store/tests/follow_ups.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/outside.ts", "packages/runtime-conformance/scenarios/stopping.ts"],
-      "owed": "One kept over a restart comes with recovery, and a session let go at rest for its worker's update with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/outside.ts",
+        "packages/runtime-conformance/scenarios/stopping.ts",
+        "packages/runtime-conformance/scenarios/recovering.ts"
+      ],
+      "owed": "A session let go at rest for its worker's update comes with workers. A host's answer that comes after the stop has no scenario of its own. A goal that spends no round meanwhile, an instruction as the wait is recorded, a connection removed meanwhile and a merged pull request whose checks failed have no scenario of their own."
     },
     "packages/runtime/tests/workflow/plans/teamWords.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/plans/team_words.rs"]
@@ -2606,6 +2604,25 @@
     "packages/runtime/tests/workflow/runs/rounds.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/team.ts"],
       "owed": "The team changed before its review begins, as its lead works and once its work is done is held; a review round, one changed or stopped as it runs, and one put on a pull request that is open come with the reviews (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/restarts.test.ts": {
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/recovering.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/rounds.ts"
+      ],
+      "owed": "A turn that came while Althar waited to tell a lead to carry on, and one whose agent has a second account the project doesn't move work to, have no scenario of their own."
+    },
+    "packages/runtime/tests/workflow/runs/roundRestart.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/recovering.ts", "packages/runtime-conformance/scenarios/rounds.ts"],
+      "owed": "A turn the person's words began after its plan, over as Althar stopped, has no scenario of its own."
+    },
+    "packages/runtime/tests/workflow/runs/waitingOverRestart.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/leads.ts"]
+    },
+    "packages/runtime/tests/workflow/busy/heldKept.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/holds.ts", "packages/runtime-conformance/scenarios/questions.ts"],
+      "owed": "A review kept with no reviewer named, waiting for a place, has no scenario of its own."
     },
     "packages/runtime/tests/coordinator/tools/pageTools.test.ts": {
       "rust": ["apps/runtime/crates/runtime/src/asking.rs", "apps/runtime/crates/coordinator/src/tools/pages.rs"],

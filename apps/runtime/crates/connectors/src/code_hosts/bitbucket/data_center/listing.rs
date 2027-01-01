@@ -81,7 +81,7 @@ impl BitbucketDataCenter {
             start = page.next();
             found.extend(page.values.into_iter().filter(keeps));
         }
-        found.sort_by(|a, b| b.updated.0.total_cmp(&a.updated.0));
+        found.sort_by(|a, b| b.updated.millis.0.total_cmp(&a.updated.millis.0));
         let changes = found.iter().take(limit).map(|one| one.listed(repository));
         Ok(ChangeList {
             changes: changes.collect::<Result<_, _>>()?,

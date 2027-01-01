@@ -15,6 +15,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 
+use super::capacity::OnStep;
 use super::kept_answers::{accounts_there, as_picked, on_accounts_there};
 use super::leading::Onto;
 use super::placing::Placing;
@@ -108,6 +109,8 @@ pub(super) struct Carrying {
     pub said: Option<(String, HandedOn)>,
     /// Whose doing it is, which says where a review stands among what waits for a place.
     pub by: Order,
+    /// Althar's own doing, at no press of the person's: what it ends is ended by Althar.
+    pub itself: bool,
     /// What the record keeps of an agent that ended without its report, with the end of a step it is handed on by.
     pub missed: Option<Json>,
 }
@@ -123,6 +126,7 @@ impl Carrying {
             effort: None,
             said: None,
             by: Order::Underway,
+            itself: false,
             missed: None,
         }
     }
@@ -345,6 +349,24 @@ impl Inner {
             said: carrying.said.clone(),
             ..onto
         });
+        let starting = self.starts_told(run, (step, attempt_id), onto, carrying);
+        let starting: BoxFuture<'_, _> = Box::pin(starting);
+        if !(self.sessions.starting_told(&run.thread, starting)).await? {
+            return Ok(());
+        }
+        self.sessions.wake(&run.thread);
+        Ok(self.touched(run).await?)
+    }
+
+    /// The lead of a step carried on, started or kept, and told how: whether the step still goes on with it.
+    async fn starts_told(
+        &self,
+        run: &Run,
+        (step, attempt_id): (StepKind, Option<&str>),
+        onto: Option<Onto>,
+        carrying: Carrying,
+    ) -> Result<bool, SessionError> {
+        let tells = matches!(carrying.answer, StepAnswer::Tell { .. });
         let session = self.lead_on(run, onto).await?;
         // The words before the step says it runs, which is when it stops keeping them.
         if tells && self.still_open(run, attempt_id).await? {
@@ -355,7 +377,7 @@ impl Inner {
             if !self.begins(run, attempt_id, on, true).await?
                 || !self.still_open(run, Some(attempt_id)).await?
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         if !tells {
@@ -373,8 +395,28 @@ impl Inner {
             };
             self.sessions.send(message).await?;
         }
-        self.sessions.wake(&run.thread);
-        Ok(self.touched(run).await?)
+        Ok(true)
+    }
+
+    /// Tries a step again by itself on `lead`, on its model and effort, told to carry on by a command of this `payload`.
+    pub(super) async fn tried_again(
+        self: &Arc<Self>,
+        on: &OnStep,
+        asked: &StuckInfo,
+        (lead, payload): (Planned, Json),
+    ) -> Result<(), SessionError> {
+        let onto = Picked {
+            agent_id: lead.agent_id,
+            ..Picked::default()
+        };
+        let carrying = Carrying {
+            model: Some(lead.model),
+            effort: Some(lead.effort),
+            itself: true,
+            ..Carrying::of(StepAnswer::Retry(onto), self.sends_by(payload).await?, None)
+        };
+        self.carries_on(&on.run, Some(&on.attempt.id), asked, carrying)
+            .await
     }
 
     /// Tells the lead what the person said, where they said something.

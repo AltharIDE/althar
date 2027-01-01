@@ -193,6 +193,8 @@ the same measure, from inside:
 - **A trackpad's flick**, over a long thread and a full board. The fingers quicken for 240 ms to 2,400 px a second and let go,
   and what runs on slows as a Mac's does. The pad says so every 8 ms, up to 1.5 off its beat, and is heard 1 to 2.5 later, in
   step with no display. That is a pad's timing as it is taken to be, not as measured on one.
+  Settings, the automations page and a tree of files end before it does. Both apps are judged to there, by where Electron's frames
+  say the page stood; figures from before 1 January 2027 went on counting past it, in the native app.
 - **A motion**, as the finder opens and shuts, and words and marks as an agent answers: the time each frame's motion was drawn at,
   against when the frame is seen.
 
@@ -213,6 +215,7 @@ Chromium's trace's (`PipelineReporter`, its compositor's deltas): what the page'
 `--before` measures the native app as it moved before its frames were drawn for when they are seen, in the same program, in a column
 of its own. `motions` sweeps each overlay, menu, dialog, panel and change of place, and `screens` flicks through each screen that
 scrolls: what to read of them is the work of every frame, and how many took longer than one of 120 Hz has.
+`pages`, named by itself, is the few of `motions` that a page's first frame is in, for two builds taken by turns (`heads`).
 
 A Mac's runner has a display of 60 Hz. For another rate `display.m` makes a virtual one, says what a display link really ticks at
 there, and has the menu bar put on it, so both apps open on it (`rates` of `native-budget`). It is no real one: nothing says how a

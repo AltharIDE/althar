@@ -338,7 +338,7 @@ export const taskParts: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'a coordinator that has a task review someone’s pull request as a part of it, beside its own work, and then no more',
+    name: 'a coordinator that has a task review someone’s pull request as a part of it, beside its own work, then no more, and then once more',
     ...beside,
     turns: {
       coordinator: [
@@ -354,8 +354,13 @@ export const taskParts: ReadonlyArray<Scenario> = [
           part('remove_part', 'reviewing', {}, 'retry-checkout'),
           { say: 'It reads it no more.' },
         ],
+        [
+          part('add_part', 'reviewing', { pull_request: '#1' }, 'retry-checkout'),
+          own('add_review', { task: 'retry-checkout', pull_request: 1 }),
+          { say: 'It reads it again.' },
+        ],
       ],
-      lead: [ready, [{ say: 'I read it.' }]],
+      lead: [ready, [{ say: 'I read it.' }], [{ say: 'I read it again.' }]],
     },
     steps: [
       ...built,
@@ -372,6 +377,9 @@ export const taskParts: ReadonlyArray<Scenario> = [
       goesBy,
       goesBy,
       toCoordinator('No more.'),
+      goesBy,
+      toCoordinator('Or yes, once more.'),
+      goesBy,
       goesBy,
       ...looked,
     ],

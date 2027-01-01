@@ -12,6 +12,7 @@ use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::{Message, Sender};
 use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::{ActError, ReadError, content};
+use futures_util::future::BoxFuture;
 
 use super::super::admission::Attempt;
 use super::super::capacity::{About, Instead, out_said};
@@ -65,7 +66,10 @@ impl Inner {
             }
         };
         let (of, attempt) = (run.clone(), attempt_id.map(str::to_owned));
-        let actor = carrying.envelope.actor_id.clone();
+        let actor = match carrying.itself {
+            true => self.instance.system_id.clone(),
+            false => carrying.envelope.actor_id.clone(),
+        };
         let (system, missed) = (self.instance.system_id.clone(), carrying.missed);
         let ended = self.write(move |writing: &Writing<'_>| {
             let missed = missed.map(|missed| (system.as_str(), missed));
@@ -110,21 +114,30 @@ impl Inner {
             // As the person said, or as Althar carries it on: a place of its own, not the lead's.
             resumed: Some((self.last_lead(run).await?, carrying.by)),
         };
-        let started = self.reviews(run, round, reviewing).await?;
-        let StepAnswer::Tell { note, quiet } = carrying.answer else {
-            return Ok(());
-        };
         let task = run.task.clone();
-        let thread = self.read(move |connection| review_thread(connection, &task));
-        if let Some(thread) = thread.await?.filter(|_| started.is_some()) {
-            let message = Message {
-                sender: carrying.sender.unwrap_or(Sender::Internal),
-                quiet,
-                ..Message::of(carrying.envelope, &thread, &note)
+        let its = move |connection: &Connection| review_thread(connection, &task);
+        // Nothing to tell, its first turn waits for no words.
+        let tells = matches!(carrying.answer, StepAnswer::Tell { .. });
+        let on = self.read(its.clone()).await?.filter(|_| tells);
+        let starting: BoxFuture<'_, Result<(), SessionError>> = Box::pin(async {
+            let started = self.reviews(run, round, reviewing).await?;
+            let StepAnswer::Tell { note, quiet } = carrying.answer else {
+                return Ok(());
             };
-            self.sessions.send(message).await?;
+            if let Some(thread) = self.read(its).await?.filter(|_| started.is_some()) {
+                let message = Message {
+                    sender: carrying.sender.unwrap_or(Sender::Internal),
+                    quiet,
+                    ..Message::of(carrying.envelope, &thread, &note)
+                };
+                self.sessions.send(message).await?;
+            }
+            Ok(())
+        });
+        match on {
+            Some(thread) => self.sessions.starting_told(&thread, starting).await,
+            None => starting.await,
         }
-        Ok(())
     }
 
     /// The round of review a stop cut short, again: on the reviewer it ran on, with what the lead settled before it.

@@ -13,6 +13,7 @@ use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::switching::HandedOn;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
+use futures_util::future::BoxFuture;
 
 use super::super::admission::Attempt;
 use super::super::capacity::{Instead, out_step};
@@ -127,6 +128,7 @@ impl Inner {
     ) -> Result<(), SessionError> {
         // Nearly out, the lead goes on elsewhere, or the fixes wait or ask, as the project says.
         let mut tried = Vec::new();
+        let payload = fields! { "threadId" => &run.thread, "round" => round, "settle" => true };
         let session = loop {
             let (onto, instead) = match self.steers_settle(run, (round, attempt), &tried).await? {
                 Steered::Held => return Ok(()),
@@ -137,7 +139,16 @@ impl Inner {
                     (Some(onto), Some(instead))
                 }
             };
-            match (self.lead_on(run, onto).await, instead) {
+            let starting: BoxFuture<'_, Result<String, SessionError>> = Box::pin(async {
+                let session = self.lead_on(run, onto).await?;
+                let envelope = self.sends_by(payload.clone()).await?;
+                let mut message = Message::of(envelope, &run.thread, &settling(found));
+                message.quiet = true;
+                self.sessions.send(message).await?;
+                Ok(session)
+            });
+            let started = self.sessions.starting_told(&run.thread, starting).await;
+            match (started, instead) {
                 (Ok(session), _) => break session,
                 // On a worker, the next of what it has is tried.
                 (Err(SessionError::Failed(failed)), Some(instead))
@@ -154,11 +165,6 @@ impl Inner {
                 (Err(error), _) => return Err(error),
             }
         };
-        let payload = fields! { "threadId" => &run.thread, "round" => round, "settle" => true };
-        let envelope = self.sends_by(payload).await?;
-        let mut message = Message::of(envelope, &run.thread, &settling(found));
-        message.quiet = true;
-        self.sessions.send(message).await?;
         let on = (session.as_str(), run.thread.as_str());
         self.begins(run, &attempt.id, on, false).await?;
         Ok(())

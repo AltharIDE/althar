@@ -878,6 +878,66 @@ mod tests {
             .unwrap();
     }
 
+    /// A small box with round corners is one thing painted, so nothing of what is under it is kept as it fades and grows:
+    /// a grid of them, each with a copy of its own, had the graphics card start a frame over hundreds of times.
+    #[crate::test]
+    fn small_round_boxes_fade_as_they_grow_with_no_copy_of_what_is_under_them(
+        cx: &mut TestAppContext,
+    ) {
+        struct Grid(LoopMotion, Rc<std::cell::Cell<bool>>);
+        impl Render for Grid {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (motion, took) = (self.0.clone(), self.1.clone());
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.paint_quad(fill(
+                            Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.))),
+                            rgb(0xeeeeee),
+                        ));
+                        for at in [0., 13., 26.] {
+                            let bounds =
+                                Bounds::new(point(px(at), px(0.)), size(px(10.), px(10.)));
+                            let moved =
+                                window.paint_moving(&motion, bounds, bounds.center(), |window| {
+                                    window.paint_quad(
+                                        fill(bounds, rgb(0x00ff00)).corner_radii(px(3.)),
+                                    );
+                                });
+                            took.set(took.get() && moved);
+                        }
+                    },
+                )
+                .size_full()
+            }
+        }
+        let start = cx.executor().now();
+        let took = Rc::new(std::cell::Cell::new(true));
+        let motion = LoopMotion::once(Duration::from_secs(1), start, |at| LoopPose {
+            opacity: at,
+            scale: point(0.4 + 0.6 * at, 0.4 + 0.6 * at),
+            ..LoopPose::default()
+        });
+        let window = cx.add_window(|_, _| Grid(motion, took.clone()));
+        cx.run_until_parked();
+        assert!(took.get());
+        cx.executor().advance_clock(Duration::from_millis(500));
+        window
+            .update(cx, |_, window, cx| {
+                window.advance_scene(cx);
+                let scene = &window.rendered_frame.scene;
+                assert_eq!(scene.backdrops.len(), 0);
+                let green: Hsla = rgb(0x00ff00).into();
+                let boxes: Vec<_> = (scene.quads.iter())
+                    .filter_map(|quad| quad.background.as_solid())
+                    .filter(|ink| ink.h == green.h)
+                    .map(|ink| ink.a)
+                    .collect();
+                assert_eq!(boxes, [0.5; 3]);
+            })
+            .unwrap();
+    }
+
     /// What only fades can hold a shape, as a scrollbar's arrow, which is as opaque as the rest of it by then; and another
     /// shape, drawn over more and so after it, though painted before, is left as it is.
     #[crate::test]

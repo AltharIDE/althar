@@ -248,6 +248,11 @@ impl Selection {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.clears(cx);
+    }
+
+    /// [`Self::clear`], and whether anything was selected.
+    fn clears(&mut self, cx: &mut Context<Self>) -> bool {
         self.dragging = false;
         self.all = false;
         self.across = None;
@@ -255,7 +260,9 @@ impl Selection {
             self.runs.retain(|run| run.drawn);
             self.mark();
             cx.notify();
+            return true;
         }
+        false
     }
 
     /// Selects all there is.
@@ -1297,16 +1304,22 @@ impl Element for Selectable {
                     return;
                 }
                 let ours = hitbox.is_hovered(window);
-                selection.update(cx, |selection, cx| match ours {
-                    true => selection.press(
-                        event.position,
-                        event.click_count,
-                        event.modifiers.shift,
-                        cx,
-                    ),
-                    false => selection.clear(cx),
+                // A press elsewhere in the window, with nothing selected here, draws nothing of this.
+                let moved = selection.update(cx, |selection, cx| match ours {
+                    true => {
+                        selection.press(
+                            event.position,
+                            event.click_count,
+                            event.modifiers.shift,
+                            cx,
+                        );
+                        true
+                    }
+                    false => selection.clears(cx),
                 });
-                cx.notify(view);
+                if moved {
+                    cx.notify(view);
+                }
             }
         });
         let selection = self.selection.clone();

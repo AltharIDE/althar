@@ -118,6 +118,7 @@ impl Inner {
         let carrying = Carrying {
             model: Some(model),
             said,
+            itself: true,
             ..Carrying::of(StepAnswer::Retry(onto), self.sends_by(payload).await?, None)
         };
         let info = on.asks(Some(agent_id), "usage_limit", None);

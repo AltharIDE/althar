@@ -27,6 +27,16 @@ use crate::{
     theme::Theme,
 };
 
+/// The key of a part drawn anew with all it is in, and by itself as its own state moves: what slides or is dragged in it
+/// draws the part for each frame of that, and nothing around it. Never what it was.
+pub struct Anew;
+
+impl PartialEq for Anew {
+    fn eq(&self, _: &Anew) -> bool {
+        false
+    }
+}
+
 /// Has GPUI's kept parts, the window's own too, drawn by what the kit's elements read of what is around them.
 pub(crate) fn init(cx: &mut App) {
     cx.set_surroundings(Kit);
@@ -664,6 +674,45 @@ mod tests {
         assert_eq!(dragged(200.), (false, 0), "pressed far under them");
         let (dragging, moved) = dragged(10.);
         assert!(dragging && moved > 0, "pressed on them: {dragging} {moved}");
+    }
+
+    /// A press elsewhere, as on a button that opens a menu, draws the words only where some were selected and aren't now.
+    #[test]
+    fn a_press_elsewhere_draws_no_words_where_none_were_selected() {
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let selected = selection.clone();
+        let drawn = Rc::new(Cell::new(0));
+        let times = drawn.clone();
+        let (_, cx) = beside(&mut app, move |_, _| {
+            times.set(times.get() + 1);
+            let lines = El::new().id("page").style("height", "20px").text("one two");
+            El::new().element(selection::selectable(&selected, lines))
+        });
+        let press =
+            |at: gpui_kit::Point<gpui_kit::Pixels>, clicks: usize, cx: &mut VisualTestContext| {
+                cx.simulate_event(gpui_kit::MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    modifiers: Modifiers::none(),
+                    click_count: clicks,
+                    first_mouse: false,
+                });
+                cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+                draw(cx);
+            };
+        let (on, elsewhere) = (point(px(2.), px(10.)), point(px(2.), px(200.)));
+        draw(cx);
+        drawn.set(0);
+        press(elsewhere, 1, cx);
+        assert_eq!(drawn.get(), 0, "nothing was selected");
+        press(on, 2, cx);
+        assert_eq!(selection.read_with(cx, |it, _| it.text()), "one");
+        drawn.set(0);
+        press(elsewhere, 1, cx);
+        assert_eq!(selection.read_with(cx, |it, _| it.text()), "");
+        assert!(drawn.get() > 0, "it was");
+        nothing_is_stale(cx);
     }
 
     /// Rows of a conversation, each a part, one of them drawn alone by what it reads.

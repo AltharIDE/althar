@@ -179,9 +179,9 @@ mod tests {
         assert_eq!(says(&unknown), Says::Words);
         let why = ShipRefusal::Working;
         assert_eq!(says(&ErrorCode::ShipRefused { why }.into()), Says::AsItCame);
-        assert_eq!(
-            says(&ActError::owed("carrying on a step that waited for a place").into()),
-            Says::AsItCame
-        );
+        // By a name, as it is no part this runtime owes (crates/api/tests/owed_parts.rs).
+        let part = "a part of a call";
+        let owed = ActError::Read(ReadError::Owed(part));
+        assert_eq!(says(&owed.into()), Says::AsItCame);
     }
 }

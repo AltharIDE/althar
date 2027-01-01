@@ -358,9 +358,9 @@ impl Stage {
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
         let open = Arc::new(home.scope.child());
         let others = Arc::new(Others::default());
-        let workers = Arc::new(FakeWorkers::default());
         let kept = KeptShips::default();
-        let begun = begin((&home, 1), &open, &host, (&lead, &others, &workers, &kept)).await;
+        let workers = Arc::new(FakeWorkers::default());
+        let begun = begin((&home, 1), &open, &host, (&lead, &others, &kept, &workers)).await;
         let (busy, (changes, line, queries, follow_ups, tools, errands)) = begun;
         follow_ups.resume().await;
         Self {
@@ -404,7 +404,7 @@ impl Stage {
             (&self.home, self.launches),
             &self.open,
             &self.host,
-            (&self.lead, &self.others, &self.workers, &self.kept),
+            (&self.lead, &self.others, &self.kept, &self.workers),
         );
         (
             self.busy,
@@ -588,7 +588,7 @@ async fn begin(
     (home, launch): (&Home, u32),
     open: &Arc<Scope>,
     host: &Arc<FakeService>,
-    (lead, others, workers, kept): (&Arc<Recorder>, &Arc<Others>, &Arc<FakeWorkers>, &KeptShips),
+    (lead, others, kept, workers): (&Arc<Recorder>, &Arc<Others>, &KeptShips, &Arc<FakeWorkers>),
 ) -> (Busy, Begun) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
@@ -724,8 +724,8 @@ async fn begin(
         after_open: AfterOpen::immediate(),
         says: Arc::new(|failed| failed.says()),
         busy: busy.clone(),
-        work_back,
         kept_ships: kept.clone(),
+        work_back,
     });
     changes.reconcile().await;
     changes.begin();

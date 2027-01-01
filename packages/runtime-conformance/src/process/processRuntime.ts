@@ -291,7 +291,9 @@ export const processRuntime = ({
         }
       })
     const settled = settling(() => 0)
-    yield* settled
+    const under = settling(waiting)
+    // An agent the launch itself carries on may be waiting for words by now.
+    yield* under
     return {
       connect,
       ask,
@@ -307,7 +309,7 @@ export const processRuntime = ({
         return all
       }),
       settled,
-      under: settling(waiting),
+      under,
       online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),
       accounts: (on) => Effect.sync(() => channels.control.post({ type: 'accounts', on })),
       now: () => new Date(now).toISOString(),

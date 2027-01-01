@@ -1,7 +1,7 @@
 import { ok } from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { flick, movedUnevenly, scrolledUnevenly, type Shown } from './judder'
+import { flick, movedUnevenly, scrolledUnevenly, type Shown, shownTo } from './judder'
 
 const ticks = (every: number, lasts = 1500, from = 3) => Array.from({ length: Math.floor(lasts / every) }, (_, n) => from + n * every)
 
@@ -27,6 +27,18 @@ test('deltas added as they are heard are uneven at the same count of frames, and
     every,
   )
   ok(missed === 1)
+})
+
+test('a page that ends before its flick is judged to its end, and one that doesn’t to the last frame', () => {
+  const hand = flick()
+  const every = 1000 / 120
+  const frames = ticks(every)
+    .map((at): Shown => ({ at, stands: hand.stands(at - 21) }))
+    // At its end, it is drawn once more, for the next scroll.
+    .filter(({ at, stands }) => stands < 310 || at > 500)
+  ok(scrolledUnevenly(frames, hand, every).missed > 20)
+  ok(scrolledUnevenly(shownTo(frames, 310), hand, every).missed === 0)
+  ok(shownTo(frames, Number.POSITIVE_INFINITY).length === frames.length)
 })
 
 test('a motion drawn by the clock as each frame happens to begin is uneven by as much, and one drawn for the display is not', () => {

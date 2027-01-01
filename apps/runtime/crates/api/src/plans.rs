@@ -157,11 +157,10 @@ pub async fn set_task_resolve_conflicts(
 pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>) -> Answered<()> {
     let given = &asked.payload;
     let review = given.review.as_ref().map(|review| review.as_str());
-    let payload = fields! { "taskId" => given.task_id.as_str() };
-    let said = asked.envelope("task.skip_review", payload);
+    let by = &asked.caller.identity.actor_id;
     let runs = &asked.services.runs;
-    let chosen = runs.review_after_merge(&given.task_id, review, said);
-    chosen.await.map_err(asked.failed())
+    let chosen = runs.review_after_merge(&given.task_id, review, by);
+    chosen.await.map(drop).map_err(asked.failed())
 }
 
 /// `FixAfterMerge`: what a review after a merge found goes to the lead, and once its turn is over its fix ships as the next pull

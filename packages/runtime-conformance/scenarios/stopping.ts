@@ -1,5 +1,5 @@
 import type { Scenario } from '../src/index'
-import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
+import { goesOn, looked, MADE, onHost, reports, stillSays, tells, under } from './finishing'
 import { folders as hosted } from './pushes'
 import type { Step } from './turns'
 
@@ -62,11 +62,21 @@ export const stopping: ReadonlyArray<Scenario> = [
             call: 'wait_for',
             input: { reason: 'The release goes out', conditions: [{ kind: 'time', at: '2026-12-01T09:02:00.000Z' }] },
           },
-          { say: 'I wait for it.' },
+          stillSays('I wait for it.'),
         ],
       ],
     },
-    steps: [...under(['ledger']), ...goesOn(1), says('"lastCheck":"2026'), ...goesOn(5), stops(), ...looked, ...goesOn(24), ...looked],
+    steps: [
+      ...under(['ledger']),
+      says('Waiting: The release'),
+      ...goesOn(1),
+      says('"lastCheck":"2026'),
+      ...goesOn(5),
+      stops(),
+      ...looked,
+      ...goesOn(24),
+      ...looked,
+    ],
   },
   {
     name: 'a task stopped once its run is over: its lead at rest goes, and its run stands as it ended',

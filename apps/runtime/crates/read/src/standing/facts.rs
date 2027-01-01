@@ -23,9 +23,9 @@ pub struct Facts<'a> {
     pub minding: &'a Minding,
     /// What looking for conflicts found that the record doesn't say.
     pub looked_for: &'a LookedFor,
+    pub takes_pictures: TakesPictures,
     /// Which tasks' work on their workers didn't come back.
     pub not_back: &'a NotBack,
-    pub takes_pictures: TakesPictures,
     pub now: i64,
     pub asked: &'a Asked,
     /// Whether git says its part (`WorktreeDetails`).
@@ -47,8 +47,8 @@ impl<'a> Facts<'a> {
             instance: &reading.instance,
             minding: &reading.minding,
             looked_for: &reading.looked_for,
-            not_back: &reading.not_back,
             takes_pictures: reading.takes_pictures,
+            not_back: &reading.not_back,
             now,
             asked,
             details,

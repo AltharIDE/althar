@@ -72,6 +72,7 @@
     "firstWordMotion",
     "floating",
     "folders",
+    "forkOffer",
     "foundInConversation",
     "fromOtherApps",
     "goals",
@@ -100,6 +101,7 @@
     "leadSwitch",
     "lessMotion",
     "limits",
+    "line",
     "links",
     "local",
     "looseDictation",
@@ -114,6 +116,7 @@
     "newRepository",
     "news",
     "nothingBuilt",
+    "offered",
     "opening",
     "opens",
     "optionalChecks",
@@ -123,8 +126,10 @@
     "pagePrompt",
     "pageSettled",
     "panes",
+    "parts",
     "phoneApprovals",
     "phones",
+    "places",
     "planUsage",
     "presetTuning",
     "profileInUse",
@@ -134,12 +139,17 @@
     "pushFails",
     "questions",
     "queuedEdit",
+    "quit",
     "readAhead",
+    "readAloud",
     "realDesktop",
+    "refusedWords",
     "relay",
     "rename",
     "report",
+    "restarts",
     "rounds",
+    "rules",
     "run",
     "runOutput",
     "runningSettings",
@@ -163,6 +173,8 @@
     "stillThread",
     "stillThreadSeen",
     "stopped",
+    "strandedShip",
+    "suspended",
     "switching",
     "tables",
     "taskFolderPlace",
@@ -188,52 +200,25 @@
     "welcome",
     "window",
     "workspaceTools",
+    "workSteps",
     "zoom"
   ],
   "left": [
-    {
-      "specs": ["quit", "restarts", "suspended"],
-      "why": "What a run carries on after a restart isn't in Rust yet (runtime.md, (c) After a restart)."
-    },
-    {
-      "specs": ["strandedShip"],
-      "why": "Quitting puts a review under way to the person as stopped: what follows a turn's end still listens as the sessions stop, where the TypeScript's has gone by then, and leaves the review for the next launch."
-    },
     {
       "specs": ["commandLine", "movedByOthers"],
       "why": "The command line's socket isn't opened in Rust yet."
     },
     {
-      "specs": ["afterMergeQuiet"],
-      "why": "The review after a merge isn't in Rust yet (owedParts.json)."
+      "specs": ["afterMergeQuiet", "reviewOffer"],
+      "why": "A review put on a task whose pull request is open isn't in Rust yet (owedParts.json)."
     },
     {
-      "specs": ["line"],
-      "why": "The reviews of other people's pull requests aren't in Rust yet (owedParts.json)."
-    },
-    {
-      "specs": ["parts", "places", "refusedWords", "reviewOffer", "workSteps"],
-      "why": "A tool its lead calls isn't served yet (owedTools.json): `offer_review`, `start_change`, `ship_task`, those that reshape a task, or a helper's."
-    },
-    {
-      "specs": ["offered"],
-      "why": "Trusting a review bot isn't served yet (owed.json, `TrustBot`)."
-    },
-    {
-      "specs": ["forkOffer"],
-      "why": "Asking a code host who can push there isn't in Rust yet (owedParts.json, `SetRepository`)."
-    },
-    {
-      "specs": ["computers", "pairing", "readAloud", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],
-      "why": "Workers and workspaces on another computer aren't in Rust yet (R5, owed.json): `readAloud` reads the settings' list of them."
+      "specs": ["computers", "pairing", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],
+      "why": "Workers and workspaces on another computer aren't whole in Rust yet (R5, owed.json)."
     },
     {
       "specs": ["crashes"],
       "why": "The stand-in's: a status command that isn't there reads as unknown in Rust, so nothing fails to be reported, where the TypeScript's stand-in throws. That a check that does fail is reported is held by crates/runtime/tests/agent_checks.rs."
-    },
-    {
-      "specs": ["rules"],
-      "why": "The coordinator doesn't judge a permission yet: every one is the person's."
     },
     {
       "specs": [

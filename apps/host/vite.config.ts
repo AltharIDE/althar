@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
 import { releaseLicenses } from './scripts/releaseLicenses'
+import bundled from '../../packages/runtime/bundledApps.json' with { type: 'json' }
 
 /*
  * The public ids of Althar's own apps on code hosts, for a workspace's sign-in by a code the person types in any browser, from
@@ -14,7 +15,7 @@ const signIn = {
   gitlab: env.ALTHAR_GITLAB_CLIENT_ID ?? '',
   linear: '',
   trello: '',
-  copilot: env.ALTHAR_COPILOT_CLIENT_ID || 'Ov23liI3MfkqFXCKYuNh',
+  copilot: env.ALTHAR_COPILOT_CLIENT_ID || bundled.copilot,
 }
 
 export default defineConfig({

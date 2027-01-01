@@ -244,7 +244,10 @@ impl Inner {
             model: held.model.clone(),
             effort: None,
         });
-        let carrying = Carrying::of(again.clone(), envelope, None);
+        let carrying = Carrying {
+            itself: true,
+            ..Carrying::of(again.clone(), envelope, None)
+        };
         let carried = self.carries_on(run, Some(&held.attempt_id), &info, carrying);
         // One a worker is still to start stays held, and is tried again.
         if there {

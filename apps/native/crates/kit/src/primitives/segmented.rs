@@ -23,7 +23,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
     control::{Pointer, eased_number_over, focus_handle, own_ids},
-    css::{El, Module, el},
+    css::{Anew, El, Module, el, kept},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
     motion,
@@ -109,7 +109,7 @@ pub struct SegmentedProps {
 type OnChange = On<SharedString>;
 
 /// A few choices side by side, one of them on: `Segmented::new("view", options, Some("board".into()))`.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Segmented {
     id: ElementId,
     props: SegmentedProps,
@@ -251,7 +251,16 @@ impl SegmentedKept {
 }
 
 impl RenderOnce for Segmented {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    /// A part of its own: its selection slides, and its words change colour with it, with nothing around it drawn. Tabs at
+    /// the head of a page drew the page again for each frame, as it came in.
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let id = ElementId::from((self.id.clone(), "part"));
+        kept(id, Anew, move |window, cx| self.clone().drawn(window, cx))
+    }
+}
+
+impl Segmented {
+    fn drawn(self, window: &mut Window, cx: &mut App) -> El {
         let id = self.id.clone();
         let kept = window.use_keyed_state((id.clone(), "segmented"), cx, |_, _| {
             SegmentedKept::default()
@@ -791,5 +800,51 @@ mod tests {
         after(Duration::from_secs(1), cx);
         // The frame asked for here, and none of its own.
         assert!(draws.get() <= still + 1, "{still} and {}", draws.get());
+    }
+
+    /// What it is in is drawn as it is chosen, and not as the selection slides there.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_selection_slides_with_nothing_around_it_drawn() {
+        use std::{cell::RefCell, rc::Rc};
+
+        use gpui_kit::{IntoElement as _, SharedString};
+
+        use crate::harness::{after, app, click, nodes, open};
+
+        let mut app = app();
+        let draws = Rc::new(std::cell::Cell::new(0));
+        let value = Rc::new(RefCell::new(SharedString::from("tasks")));
+        let (counted, on) = (draws.clone(), value.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (counted, on) = (counted.clone(), on.clone());
+            super::kept("page", (), move |_, _| {
+                counted.set(counted.get() + 1);
+                let options = [("tasks", "Tasks"), ("settings", "Settings")]
+                    .map(|(value, words)| SegmentedOption::new(value, words));
+                let (now, on) = (on.borrow().clone(), on.clone());
+                super::Segmented::new("rooms", options.into(), Some(now))
+                    .on_change(move |to, _, _| *on.borrow_mut() = to)
+            })
+            .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        let settings = (nodes(cx).into_iter())
+            .find(|one| one.node.label() == Some("Settings"))
+            .expect("the last option");
+        click(settings.bounds.center(), cx);
+        assert_eq!(*value.borrow(), "settings");
+        let (chosen, parts) = (draws.get(), cx.update(|window, _| window.kept_counts().0));
+        for _ in 0..4 {
+            cx.executor().advance_clock(tokens::SLIDE / 8);
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        let slid = cx.update(|window, _| window.kept_counts().0) - parts;
+        assert!(slid >= 4, "it slides: drawn {slid} times");
+        assert_eq!(draws.get(), chosen, "and what it is in isn't drawn");
     }
 }

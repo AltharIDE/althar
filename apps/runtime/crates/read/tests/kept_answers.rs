@@ -2,7 +2,7 @@
 //! says the same, never where git couldn't tell, and worked out once however many ask meanwhile. That it is kept and let go
 //! of as the TypeScript's is, on real worktrees, is held by `compare/keptGit.test.ts`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -107,4 +107,28 @@ async fn those_who_ask_meanwhile_wait_for_the_one_answer() {
         assert!(futures_util::poll!(&mut leaves).is_pending());
     }
     assert_eq!(of.asks(true).await, 1);
+}
+
+#[tokio::test]
+async fn an_answer_under_way_as_its_remote_says_where_the_branch_is_is_not_kept_past_it() {
+    let (of, tree) = (Of::new(), Path::new("a worktree"));
+    let asks = async |meanwhile: &dyn Fn()| {
+        let question = Question::Checkout(tree.to_owned());
+        let work = async |git: &Git| {
+            let asked = (of.keeping.trees).remote_asked(git, tree, "althar/refunds", "a head");
+            meanwhile();
+            Answer::Checkout(asked.to_string())
+        };
+        let seen = Seen::default();
+        match of.keeping.answer(&of.git, &question, &seen, work).await {
+            Answer::Checkout(asked) => asked,
+            other => panic!("{other:?}"),
+        }
+    };
+    let said = || (of.keeping).remote_said(tree, "althar/refunds", "a head");
+    assert_eq!(asks(&said).await, "false");
+    assert_eq!(asks(&|| ()).await, "true");
+    // Said again of the same commit, it stays.
+    said();
+    assert_eq!(asks(&|| panic!("worked out again")).await, "true");
 }

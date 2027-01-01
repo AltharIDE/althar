@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed, nothingDone } from '../../http/errors'
+import { ConnectorFailed, nothingDone, onceDone } from '../../http/errors'
 import { tail } from '../github/github'
 import { CloudParticipants, CloudRestrictions, cloudRulesOf } from './bitbucketRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
@@ -56,6 +56,16 @@ import {
  * Every comment can be replied to, so each starts a thread. Bitbucket has
  * no issues here: Jira is a tracker of its own.
  */
+
+const timeOf = (at: string) => new Date(at.replace(/(\.\d{3})\d+/, '$1'))
+
+/** A time as the model keeps it: Bitbucket's carry microseconds and an offset. */
+export const iso = (at: string): string => timeOf(at).toISOString()
+
+/** A time of an answer that is kept or compared: one that is no time makes it an answer that can't be read. */
+const Moment = Schema.String.check(
+  Schema.makeFilter((at: string) => (Number.isNaN(timeOf(at).getTime()) ? 'Invalid time value' : undefined)),
+)
 
 const User = Schema.Struct({
   uuid: Schema.optional(Schema.String),
@@ -148,7 +158,7 @@ const PullAnswer = Schema.Struct({
   ),
   close_source_branch: Schema.optional(Schema.Boolean),
   links: Schema.Struct({ html: Schema.Struct({ href: Schema.String }) }),
-  updated_on: Schema.String,
+  updated_on: Moment,
 })
 type PullAnswer = typeof PullAnswer.Type
 
@@ -184,7 +194,7 @@ const CommentAnswer = Schema.Struct({
   id: Schema.Number,
   content: Schema.Struct({ raw: Schema.optional(Schema.NullOr(Schema.String)) }),
   user: Schema.optional(Schema.NullOr(User)),
-  updated_on: Schema.String,
+  updated_on: Moment,
   deleted: Schema.optional(Schema.Boolean),
   // A comment of a review not yet published, which only its author sees.
   pending: Schema.optional(Schema.Boolean),
@@ -202,14 +212,14 @@ const CommentAnswer = Schema.Struct({
 })
 type CommentAnswer = typeof CommentAnswer.Type
 
-const Said = Schema.Struct({ date: Schema.String, user: Schema.optional(Schema.NullOr(User)) })
+const Said = Schema.Struct({ date: Moment, user: Schema.optional(Schema.NullOr(User)) })
 
 /** An entry of a pull request's activity: an update, a comment, an approval or changes requested, newest first. */
 const ActivityAnswer = Schema.Struct({
   approval: Schema.optional(Said),
   changes_requested: Schema.optional(Said),
-  update: Schema.optional(Schema.Struct({ date: Schema.String })),
-  comment: Schema.optional(Schema.Struct({ created_on: Schema.String })),
+  update: Schema.optional(Schema.Struct({ date: Moment })),
+  comment: Schema.optional(Schema.Struct({ created_on: Moment })),
 })
 type ActivityAnswer = typeof ActivityAnswer.Type
 
@@ -268,9 +278,6 @@ export const statusState = (state: string): CheckState => {
       return 'neutral'
   }
 }
-
-/** A time as the model keeps it: Bitbucket's carry microseconds and an offset. */
-export const iso = (at: string): string => new Date(at.replace(/(\.\d{3})\d+/, '$1')).toISOString()
 
 /** Whether two names for a commit are one: Bitbucket gives twelve characters, git forty. */
 const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
@@ -750,7 +757,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
       Effect.gen(function* () {
         if (how?.auto === true) return yield* noAutoMerge
         yield* postMerge(repository, change, how)
-        return changeOf(repository, yield* http.json(PullAnswer, 'GET', pull(repository, change.number)))
+        return changeOf(repository, yield* onceDone(http.json(PullAnswer, 'GET', pull(repository, change.number))))
       }),
     // Bitbucket Cloud has no auto-merge. Its merge queue is read and left through its API, and entered by its merge.
     mergeWays: (repository, target) =>
@@ -765,8 +772,8 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
         const queue = yield* queueOn(repository, change.target)
         if (queue === null) return yield* noQueue
         yield* postMerge(repository, change, how)
-        const read = changeOf(repository, yield* http.json(PullAnswer, 'GET', pull(repository, change.number)))
-        return read.state === 'open' ? { ...read, queued: yield* inQueue(repository, queue, change.number) } : read
+        const read = changeOf(repository, yield* onceDone(http.json(PullAnswer, 'GET', pull(repository, change.number))))
+        return read.state === 'open' ? { ...read, queued: yield* onceDone(inQueue(repository, queue, change.number)) } : read
       }),
     // Taken out as Bitbucket does it, a moment later: one in no queue is left as it is.
     leaveQueue: (repository, change) =>

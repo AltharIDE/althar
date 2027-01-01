@@ -146,6 +146,8 @@ struct Shared {
     handle: Handle,
     followed_by: FollowedBy,
     reactions: Mutex<Vec<Arc<Reaction>>>,
+    /// The runtime is quitting: nothing follows from an end any more, one a reaction not here yet follows neither.
+    closed: AtomicBool,
     /// Open once what an earlier launch owed has been given again.
     resumed: Latch,
 }
@@ -197,6 +199,7 @@ impl FollowUps {
                 handle: Handle::current(),
                 followed_by,
                 reactions: Mutex::new(Vec::new()),
+                closed: AtomicBool::new(false),
                 resumed: Latch::default(),
             }),
         }
@@ -296,6 +299,16 @@ impl FollowUps {
             last_again: Mutex::new(over),
             said_slow: AtomicBool::new(false),
         }));
+    }
+
+    /// Ends every reaction, as the runtime quits: what one was at is left owed, for the next launch to give again, and nothing
+    /// follows from what ends from here on. Before its agents stop, so nothing takes the stop for theirs.
+    pub async fn close(&self) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+        let reactions = std::mem::take(&mut *locked(&self.shared.reactions));
+        for reaction in reactions {
+            reaction.scope.close().await;
+        }
     }
 
     /// Work a reaction hands to a task of its own, started by `name` in `scope`: what follows from the end `given` it is
@@ -454,10 +467,12 @@ impl FollowUps {
     /// Gives an end to every reaction listening now that takes it.
     fn give(&self, end: &End, id: Option<String>, after_restart: bool) {
         let takers = self.takers(end.kind());
+        let quits = takers.is_empty() && self.shared.closed.load(Ordering::SeqCst);
+        let given = takers.iter().map(|taker| taker.name).collect();
         let left = Arc::new(Left {
             id,
             end: end.clone(),
-            given: Some(takers.iter().map(|taker| taker.name).collect()),
+            given: (!quits).then_some(given),
             going: Mutex::new(Going {
                 count: takers.len(),
                 failed: Vec::new(),

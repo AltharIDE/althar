@@ -2968,7 +2968,8 @@ impl Window {
                 let shows = display.map(|display: DisplayTime| display.after(frame_began));
                 display_time.set(shows);
                 // All that moves in it is drawn for when it is seen.
-                let _frame_time = shows.map(|shows| FrameTime::begin(shows.at, frame_began));
+                let _frame_time =
+                    shows.map(|shows| FrameTime::begin(shows.at, shows.every, frame_began));
                 // What it asked for as it was drawn is for the frame after it.
                 let shows_it = unshown.take() && needs_present.get() && !force_render;
                 let pending_next_frame_callbacks = match shows_it {
@@ -3035,6 +3036,7 @@ impl Window {
                                 arena_clear_needed.clear(cx);
                                 steps.did("elements let go");
                                 steps.say("showing");
+                                FrameTime::ended(Instant::now());
                                 window.frame_took(frame_began);
                                 window.frame_showed(frame_began, timed, true);
                             })
@@ -4316,6 +4318,7 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
+        self.keeping.asked.set(self.keeping.asked.get() + 1);
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
@@ -4505,7 +4508,9 @@ impl Window {
         }
         // For the lines of text a test reads.
         #[cfg(any(test, feature = "test-support"))]
-        self.prepaint_moving(motion, bounds, origin, |window| window.paint_unmasked(paint));
+        self.prepaint_moving(motion, bounds, origin, |window| {
+            window.paint_unmasked(paint)
+        });
         #[cfg(not(any(test, feature = "test-support")))]
         self.paint_unmasked(paint);
         match takes {
@@ -7923,15 +7928,12 @@ impl Window {
     /// what is under it and costs what one does, and those round it, that it covers part of or that are at its corners,
     /// cut.
     fn insert_cut(&mut self, quad: Quad, cut: Quad) {
-        /// Less than this, in pixels, is drawn as quickly cut whole.
-        const WORTH_IT: f32 = 16. * 16.;
         let inside = match quad.corner_radii == Corners::default() {
             true => quad.bounds,
             false => Self::largest_border_interior(&quad),
         };
         let inside = whole_pixels_in(inside);
-        let (wide, tall) = (inside.size.width.0, inside.size.height.0);
-        if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
+        if !worth_splitting(inside.size) {
             self.next_frame.scene.insert_primitive(cut);
             return;
         }
@@ -8041,7 +8043,10 @@ impl Window {
             quad
         };
 
-        if inner_bounds.is_empty() {
+        // A small one costs more in five than whole, and in five its parts, as a loop moves them, are each over another:
+        // one that fades as it moves would have what is under it kept.
+        let small = !plain_border && !worth_splitting(inner_bounds.size);
+        if inner_bounds.is_empty() || small {
             self.next_frame.scene.insert_primitive(strip_quad);
             return;
         }
@@ -9380,6 +9385,16 @@ impl Window {
             PlatformInput::MouseUp(up) => self.settle_moving(up.position, cx),
             PlatformInput::Touch(touch) => self.settle_moving(touch.position, cx),
             _ => {}
+        }
+        if matches!(
+            event,
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::Touch(_)
+                | PlatformInput::KeyDown(_)
+                | PlatformInput::KeyUp(_)
+        ) {
+            crate::executor::pressed();
         }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {
@@ -12017,6 +12032,13 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         bounds.origin.map(|edge| whole(edge, f32::floor)),
         bounds.bottom_right().map(|edge| whole(edge, f32::ceil)),
     )
+}
+
+/// Whether the middle of a box, as large as `middle`, is worth a plain rectangle of its own: a smaller one is drawn as
+/// quickly with its edges.
+fn worth_splitting(middle: Size<ScaledPixels>) -> bool {
+    let (wide, tall) = (middle.width.0, middle.height.0);
+    wide > 0. && tall > 0. && wide * tall >= 16. * 16.
 }
 
 /// `bounds` less the pixels it covers only part of.

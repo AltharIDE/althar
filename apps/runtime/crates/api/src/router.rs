@@ -294,6 +294,7 @@ served! {
     command ShelveTask => tasks::shelve_task;
     command ShapeTask => teams::shape_task;
     command ChangeTeam => teams::change_team;
+    command MakeItAFullTask => teams::make_it_a_full_task;
     command SkipReview => teams::skip_review;
     command DeclineReview => teams::decline_review;
     command WorkToward => tasks::work_toward;
@@ -392,6 +393,7 @@ served! {
     command RouteShip => changes::route_ship;
     command AnswerCheckout => stuck::answer_checkout;
     command AnswerStuck => stuck::answer_stuck;
+    command FixWithCoordinator => stuck::fix_with_coordinator;
     command HandOverHeld => stuck::hand_over_held;
     command Merge => changes::merge;
     command MergeHere => changes::merge_here;

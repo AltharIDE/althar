@@ -2,6 +2,8 @@
 
 use althar_connectors::http::Http;
 use althar_connectors::shape::{Misread, Shape, needed};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
@@ -73,6 +75,11 @@ impl Play for Calls {
                 }
                 ("cached", _) => ended(self.0.cached(text(1)).await.map(named)),
                 ("text", _) => ended(self.0.text(text(0)).await),
+                ("bytes", _) => {
+                    let most = read(&input[1]);
+                    let kept = |bytes: Vec<u8>| json!({ "$bytes": STANDARD.encode(bytes) });
+                    ended(self.0.bytes(text(0), most).await.map(kept))
+                }
                 ("headers", _) => {
                     let said = self.0.headers(text(0)).await;
                     let fields = |headers: althar_connectors::http::Headers| {

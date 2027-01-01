@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, onHost, reports } from './finishing'
-import { commits, folders, instructed } from './pushes'
+import { commits, folders, instructed, models as known } from './pushes'
 import { finds, half, lead, passes, reviewer } from './reviewing'
 import { APART } from './reviewsCut'
 import { compared as shipped } from './shipping'
@@ -79,6 +79,26 @@ const fixes = [
 ] as const
 
 const compared = APART
+
+/** What a fix did and said: not how often its pull request was looked at on its host, which is each runtime's own. */
+const fixed = [
+  'answers',
+  'agents',
+  'disk',
+  ...['merge_reviews', 'mutation_receipts', 'runs', 'tasks', 'thread_items', 'user_inputs'].map((table) => `database › ${table} `),
+]
+
+const answers = (answer: 'fix' | 'leave', more: With = {}) => ({ call: 'answer_review_after_merge', input: { answer, ...more } }) as const
+const named = { task: 'round-the-amounts' }
+const refused = { refused: true } as const
+const toldTo = (threadId: string, body: string): Step => ({
+  call: 'Send',
+  with: { threadId, body, disposition: 'after_current' },
+  during: true,
+})
+/** Agents' models are known, as they are once anyone looked. */
+const models = { ...known, during: true } as Step
+const asks = (body: string) => toldTo('$project.coordinatorThreadId', body)
 
 /** A review of what merged with none, in the task itself, and what the person does of what it found. */
 export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
@@ -232,5 +252,86 @@ export const reviewsAfterMerge: ReadonlyArray<Scenario> = [
     compared,
     turns: { lead: [works], reviewer: [passes('It holds.')] },
     steps: [...under, ...goesOn(8), says('review'), ...looked, ...merges, ...goesOn(8), ...looked],
+  },
+  {
+    name: 'a coordinator that leaves what a review after a merge found, once, and answers none that waits for nobody',
+    seed: 'opened',
+    folders,
+    compared,
+    turns: {
+      lead: [works],
+      reviewer: [finds(half, small)],
+      coordinator: [
+        [
+          { ...answers('leave', named), ...refused },
+          { ...answers('fix', named), ...refused },
+          { ...answers('leave'), ...refused },
+          { say: 'Nothing was found yet.' },
+        ],
+        [
+          answers('leave', { ...named, why: 'the person asked.' }),
+          { ...answers('leave', named), ...refused },
+          { say: 'It stays as it is.' },
+        ],
+      ],
+    },
+    steps: [
+      ...opened,
+      models,
+      asks('Leave what it found.'),
+      ...goesOn(3),
+      ...merges,
+      ...goesOn(8),
+      asks('Leave it now.'),
+      ...goesOn(3),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a coordinator that has the lead fix what a review after a merge found: its fix ships, and that one’s review is its own say',
+    seed: 'opened',
+    folders,
+    compared: fixed,
+    looksInOwnTime: true,
+    turns: {
+      lead: [works, fixes],
+      reviewer: [finds(half)],
+      coordinator: [
+        [answers('fix', named), { say: 'Its lead has it.' }],
+        [{ call: 'review_after_merge', input: { ...named, review: 'none' } }, { say: 'Nobody reads the fix.' }],
+      ],
+    },
+    steps: [
+      ...opened,
+      models,
+      ...merges,
+      ...goesOn(8),
+      asks('Have it fixed.'),
+      ...goesOn(4),
+      ...looked,
+      asks('Don’t review the fix once it merged.'),
+      ...goesOn(3),
+      ...looked,
+      says('review'),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead that takes what the review after its merge found, on the person’s word: its next turn fixes it, and that ships',
+    seed: 'opened',
+    folders,
+    compared: fixed,
+    looksInOwnTime: true,
+    turns: { lead: [works, [answers('fix', { why: 'the person asked' }), { say: 'I fix it next.' }], fixes], reviewer: [finds(half)] },
+    steps: [
+      ...opened,
+      ...merges,
+      ...goesOn(8),
+      toldTo('$task.threadId', 'Fix it, please.'),
+      // Its agent went as the task settled.
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' }, during: true },
+      ...goesOn(8),
+      ...looked,
+    ],
   },
 ]
