@@ -20,6 +20,10 @@ pub type DrawnAt = Rc<dyn Fn(Instant) -> Instant>;
 thread_local! {
     /// When the display shows the frame that is made on this thread now, and the last that was ([`FrameTime`]).
     static FRAME_TIME: Cell<(Option<Instant>, Option<Instant>)> = const { Cell::new((None, None)) };
+    /// How many times the person pressed something ([`presses`]).
+    static PRESSES: Cell<u64> = const { Cell::new(0) };
+    /// How many of them there were as a window was last drawn.
+    static SHOWN: Cell<u64> = const { Cell::new(0) };
     /// How far what moves is behind the display, for a press whose frame took long ([`Held`]).
     static HELD: Cell<Held> = const { Cell::new(Held::NONE) };
     /// Whether what moves reads the clock all the same ([`BackgroundExecutor::draw_by_the_clock`]).
@@ -115,6 +119,26 @@ pub(crate) fn pressed() {
         pressed: true,
         ..HELD.get()
     });
+}
+
+/// The person pressed something: a button of the pointer, as it goes down and up, or a key.
+pub(crate) fn counts_a_press() {
+    PRESSES.set(PRESSES.get() + 1);
+}
+
+/// How many times the person pressed something in the windows of this thread, for what waits to tell whether they have since.
+pub fn presses() -> u64 {
+    PRESSES.get()
+}
+
+/// Whether what was pressed last is yet to show: no window was drawn since.
+pub fn press_is_to_show() -> bool {
+    SHOWN.get() != PRESSES.get()
+}
+
+/// A window is drawn: what was pressed until now shows in it.
+pub(crate) fn shows_what_was_pressed() {
+    SHOWN.set(PRESSES.get());
 }
 
 /// Whether what comes next begins so.
