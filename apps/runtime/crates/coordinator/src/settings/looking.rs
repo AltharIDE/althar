@@ -5,10 +5,14 @@ use althar_record::json::Json;
 use althar_rt_place::connections::State;
 use althar_rt_place::policy::worked_out::places;
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_read::workers::workspace_workers;
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rules::system::Machine;
 use althar_skills::store::Listed;
-use althar_wire::generated::{SettingChanged, SettingChanger, SettingChangerKind, ToolRow};
+use althar_wire::generated::{
+    SettingChanged, SettingChanger, SettingChangerKind, ToolRow, WorkspaceWorker,
+    WorkspaceWorkerTask,
+};
 
 use super::making::refused;
 use super::reading::{self, Ready, Skill};
@@ -50,6 +54,47 @@ fn described(section: &Section, values: &Json) -> String {
         lines.push("- Nothing to set.".to_owned());
     }
     lines.join("\n")
+}
+
+/// A worker of the workspace's in words: how busy it is, against its own number where it runs tasks side by side, and where it may work.
+fn at_worker(worker: &WorkspaceWorker) -> String {
+    let projects: Vec<&str> = (worker.projects.iter())
+        .map(|one| one.name.as_str())
+        .collect();
+    let projects = match projects.is_empty() {
+        true => "no projects".to_owned(),
+        false => projects.join(", "),
+    };
+    let stands = match worker.connected {
+        true => at_work(worker),
+        false => "offline".to_owned(),
+    };
+    format!("{}: {stands}; may work on {projects}", worker.worker_id)
+}
+
+fn at_work(worker: &WorkspaceWorker) -> String {
+    let tasks: Vec<String> = match &worker.tasks {
+        Some(tasks) => tasks.iter().map(titled).collect(),
+        None => worker.task.iter().map(titled).collect(),
+    };
+    let how = match (tasks.len(), worker.busy) {
+        (0, _) => "free",
+        (_, true) => "full",
+        _ => "at work",
+    };
+    let of = match &worker.at_once {
+        None => "one at a time".to_owned(),
+        Some(at_once) => format!("{} of {} at once", tasks.len(), at_once.count),
+    };
+    let named = match tasks.is_empty() {
+        true => String::new(),
+        false => format!(": {}", tasks.join(", ")),
+    };
+    format!("{how}, {of}{named}")
+}
+
+fn titled(task: &WorkspaceWorkerTask) -> String {
+    format!("{} ({})", task.title, task.project)
 }
 
 /// A section there is none of, the person's Althar account among those there are where `accounts` says so.
@@ -141,6 +186,19 @@ impl Settings {
                         format!("{} as {} ({}){out}", one.name, one.login, one.id)
                     })
                     .collect();
+            }
+            "althar/computers" => {
+                let workers = parts
+                    .queries
+                    .read(Lane::Interactive, |connection, reading| {
+                        let enrolled = reading.minding.workers().enrolled().unwrap_or_default();
+                        let known = enrolled.into_iter().map(|one| one.worker_id);
+                        Ok((known.collect(), workspace_workers(connection, reading)?))
+                    });
+                let (known, listed) = workers.await?;
+                ready.workers = known;
+                ready.at_workers =
+                    (listed.enabled).then(|| listed.workers.iter().map(at_worker).collect());
             }
             "althar/this-mac" => {
                 let machine = parts

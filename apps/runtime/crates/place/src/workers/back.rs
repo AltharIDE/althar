@@ -83,6 +83,17 @@ pub trait SendsWork: Send + Sync {
         None
     }
 
+    /// Puts files in the task's folder there where it is open, each beneath the folder's `.althar`: `above`, above the repositories of a
+    /// task that has several.
+    fn puts<'a>(
+        &'a self,
+        _at: At<'a>,
+        _files: Vec<(String, Vec<u8>)>,
+        _above: bool,
+    ) -> BoxFuture<'a, Result<(), Refused>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Brings refs to the task's folder there, now where it is open, else as it next opens.
     fn brings<'a>(&'a self, _at: At<'a>, _refs: &'a [Ref]) -> BoxFuture<'a, Result<(), Refused>> {
         Box::pin(async { Ok(()) })
@@ -123,6 +134,16 @@ impl SendsWork for Execution {
 
     fn away(&self, worktree: &str) -> Option<Away> {
         Self::away(self, worktree)
+    }
+
+    fn puts<'a>(
+        &'a self,
+        at: At<'a>,
+        files: Vec<(String, Vec<u8>)>,
+        above: bool,
+    ) -> BoxFuture<'a, Result<(), Refused>> {
+        let files = files.into_iter().map(|(path, bytes)| (path, bytes.into()));
+        Box::pin(self.puts_files(at, files.collect(), above))
     }
 
     fn brings<'a>(&'a self, at: At<'a>, refs: &'a [Ref]) -> BoxFuture<'a, Result<(), Refused>> {
@@ -425,6 +446,41 @@ impl WorkBack {
         };
         let brought = self.0.parts.sends.brings(at, refs).await;
         brought.map(|()| true).map_err(|error| error.message)
+    }
+
+    /// Puts files of a canvas in a task's folder on its worker, where it works on one and the folder is open there. Above its repositories
+    /// where it has several, which no checkout carries; else in `folder`, its worktree here. Fails with words to show.
+    pub async fn puts_canvas(
+        &self,
+        task_id: &str,
+        folder: &str,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), ActError> {
+        let Some((worker_id, project_id)) = self.placed(task_id).await? else {
+            return Ok(());
+        };
+        let task = task_id.to_owned();
+        let worktrees = move |connection: &Connection| {
+            let worktrees = "SELECT path FROM folders WHERE task_id = ?1 AND access = 'write' AND state = 'ready' ORDER BY rowid";
+            rows(connection, worktrees, [&task], |row| {
+                row.get::<_, String>(0)
+            })
+        };
+        let worktrees = self.0.parts.reads.run(Lane::Interactive, worktrees).await?;
+        let above = worktrees.len() > 1;
+        let worktree = worktrees.first().filter(|_| above);
+        let at = At {
+            worker_id: &worker_id,
+            project_id: &project_id,
+            worktree: worktree.map_or(folder, String::as_str),
+        };
+        let put = self.0.parts.sends.puts(at, files, above).await;
+        put.map_err(|error| {
+            ActError::from(ReadError::Refused {
+                by: "AgentRequestFailed",
+                words: error.message,
+            })
+        })
     }
 
     /// The tasks whose work waits for a worker that is connected again.

@@ -84,6 +84,7 @@ import { helpers } from './helpers'
 import { waiting } from './waiting'
 import { workerMoves } from './workerMoves'
 import { workerRuns } from './workerRuns'
+import { workerTools } from './workerTools'
 import { screenshots } from './screenshots'
 import { onTheHost } from './onTheHost'
 import { judging } from './judging'
@@ -143,6 +144,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...workers,
   ...workerRuns,
   ...workerMoves,
+  ...workerTools,
   ...waiting,
   ...plans,
   ...steps,

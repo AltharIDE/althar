@@ -133,6 +133,21 @@
       "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
     },
     {
+      "at": "agents › answered.coordinator.*.answer",
+      "scenario": "the workers as an agent reads them in the settings, and how many agents work at once on one, as it changes that",
+      "reason": "Each setting says when a change to it waits for the person's yes on a card, and more do than the TypeScript lets wait: all else the two say is the same, word for word."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "the workers as an agent reads them in the settings, and how many agents work at once on one, as it changes that",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "the workers as an agent reads them in the settings, and how many agents work at once on one, as it changes that",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
       "at": "feed › * advance.logs.home_*",
       "scenario": "a coordinator’s changes to every section that let agents do less, made at once",
       "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."

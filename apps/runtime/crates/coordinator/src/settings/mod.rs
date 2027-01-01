@@ -624,7 +624,9 @@ impl Settings {
         for (agent_id, _) in &after.agents {
             parts.sessions.agent_turned(agent_id);
         }
-        if after.places {
+        if after.workers {
+            parts.busy.says_again();
+        } else if after.places {
             parts.busy.wake();
         }
         if after.folders {

@@ -336,9 +336,44 @@ impl Planner {
         self.writes(move |writing| copied.keep(writing)).await
     }
 
-    /// Puts a version's files in the caller's folder, never over edits: at `<name>/` where nothing is there or what is there is
-    /// a version untouched; else beside it, at `<name>@<n>/`. What it did, in words.
+    /// Puts a version's files in the caller's folder ([`Self::place_canvas_here`]), and in its task's folder on its worker where that
+    /// works on one, with the `.gitignore` that keeps them out of the lead's commits: its lead changes them there, and they come back to
+    /// be published.
     async fn place_canvas(
+        &self,
+        access: &Access,
+        canvas: &Canvas,
+        version: &Version,
+    ) -> Result<Placed, Failure> {
+        let placed = self.place_canvas_here(access, canvas, version).await?;
+        let Some(task_id) = &access.task_id else {
+            return Ok(placed);
+        };
+        let (folder, _) = self.canvas_folder(access).await?;
+        let (artifacts, manifest) = (self.artifacts(), version.manifest.clone());
+        let files = on_the_disk(move || Ok(version_files(&artifacts, &manifest))).await?;
+        if let Some((_, files)) = files {
+            let at = |file: CopyFile| {
+                let path = format!("{FOLDER}/{}/{}", placed.path, file.path);
+                (path, file.bytes)
+            };
+            let ignores = (format!("{FOLDER}/.gitignore"), b"*\n".to_vec());
+            let files = std::iter::once(ignores).chain(files.into_iter().map(at));
+            let put = self
+                .work_back
+                .puts_canvas(task_id, &folder, files.collect());
+            put.await.map_err(|error| {
+                refuse(format!(
+                    "The version is on the workspace, but not in your folder on the worker: {error}"
+                ))
+            })?;
+        }
+        Ok(placed)
+    }
+
+    /// Puts a version's files in the caller's folder here, never over edits: at `<name>/` where nothing is there or what is there is
+    /// a version untouched; else beside it, at `<name>@<n>/`. What it did, in words.
+    async fn place_canvas_here(
         &self,
         access: &Access,
         canvas: &Canvas,

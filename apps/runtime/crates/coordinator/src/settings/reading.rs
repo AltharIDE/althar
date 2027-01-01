@@ -17,6 +17,7 @@ use althar_rt_place::projects::repositories::ProjectRepository;
 use althar_rt_place::projects::setup::recorded_of;
 use althar_rt_place::settings::{new_project_defaults, plans_and_reviews, switches};
 use althar_rt_read::project::tracker;
+use althar_rt_read::standing::line::on_workers::own_numbers;
 use althar_rt_store::notes::notes_of;
 use althar_rt_store::reads::{ReadError, first};
 use althar_rt_workflow::folders::wait_kept;
@@ -51,6 +52,9 @@ pub struct Ready {
     /// The person's own servers in words, and whether their agents are kept the same.
     pub servers: (Vec<String>, bool),
     pub connections: Vec<String>,
+    /// The workspace's workers by id, connected or not, and each in words; none where it takes no workers.
+    pub workers: Vec<String>,
+    pub at_workers: Option<Vec<String>>,
     /// This computer, which says how many agents work at once where the person doesn't.
     pub machine: Option<Size>,
 }
@@ -120,11 +124,7 @@ pub fn read(
             Ok(fields! { "instructions" => sets.everywhere })
         }
         "althar/code-hosts" => Ok(fields! { "connections" => ready.connections.clone() }),
-        // No worker is taken here yet.
-        "althar/computers" => Ok(fields! {
-            "workersAtOnce" => Json::Fields(Vec::new()),
-            "workers" => "This workspace takes no workers.",
-        }),
+        "althar/computers" => computers(connection, ready),
         "althar/this-mac" => {
             let own = match ready.machine {
                 Some(machine) => places::at_once(connection, machine)?.own,
@@ -140,6 +140,23 @@ pub fn read(
         "althar/pull-requests" => pull_requests(connection),
         _ => Ok(Json::Fields(Vec::new())),
     }
+}
+
+/// Every worker the workspace enrolled, connected or not, with its own number as kept, or null at its default: what a change takes, so
+/// its Undo puts back what it was, across a worker going offline and back too.
+fn computers(connection: &Connection, ready: &Ready) -> Result<Json, ReadError> {
+    let own = own_numbers(connection)?;
+    let at_once = ready.workers.iter().map(|worker| {
+        let number = own.get(worker).copied();
+        (worker.clone(), number.map_or(Json::Null, Json::from))
+    });
+    Ok(fields! {
+        "workersAtOnce" => Json::Fields(at_once.collect()),
+        "workers" => match &ready.at_workers {
+            Some(workers) => Json::from(workers.clone()),
+            None => "This workspace takes no workers.".into(),
+        },
+    })
 }
 
 fn general(connection: &Connection, project_id: &str) -> Result<Json, ReadError> {
