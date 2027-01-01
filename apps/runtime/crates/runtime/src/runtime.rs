@@ -61,6 +61,7 @@ use althar_rt_place::worktrees::room::Room;
 use althar_rt_reach::approvals::approvers::Approvers;
 use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::identities::ClientIdentities;
+use althar_rt_reach::local::{CommandLine, LocalGround};
 use althar_rt_reach::network::Listens;
 use althar_rt_reach::pairings::DevicePairings;
 use althar_rt_reach::phones::{Phones, PhonesTls};
@@ -200,6 +201,7 @@ pub struct App {
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
 pub struct Runtime {
     serving: Arc<Serving>,
+    command_line: CommandLine,
     /// The listener phones come in by, while they are let in.
     phones: Arc<Phones>,
     /// Its link to Althar's relay, while the person wants one.
@@ -1219,6 +1221,13 @@ impl Runtime {
             clock: background.clock().clone(),
             background: background.clone(),
         };
+        let reached = LocalGround {
+            profile: environment.profile.clone(),
+            identities: listens.identities.clone(),
+            serves: serving.clone(),
+            background: background.clone(),
+        };
+        let command_line = CommandLine::new(reached, scope.child());
         let given = environment.phones.clone();
         let tls = PhonesTls::new(&environment.profile, given, background.clock().clone());
         let version = environment.app_version.clone();
@@ -1240,6 +1249,7 @@ impl Runtime {
         phones.keeps_its_certificate();
         Ok(Self {
             serving,
+            command_line,
             phones,
             relay,
             launch,
@@ -1310,6 +1320,11 @@ impl Runtime {
         self.web.follow(proxies);
     }
 
+    /// The private socket the person's command line comes in by, and their switch for it.
+    pub(crate) fn command_line(&self) -> &CommandLine {
+        &self.command_line
+    }
+
     /// How hard the computer works, read on its own while the app says the meter is on.
     pub fn load(&self) -> &MachineLoad {
         &self.serving.api.0.load
@@ -1335,7 +1350,11 @@ impl Runtime {
     /// scope closes, which would leave them nothing to be recorded by.
     pub async fn quit(&self) {
         // No device comes in any more, nor asks anything.
-        tokio::join!(self.phones.end(), self.relay.end());
+        tokio::join!(
+            self.command_line.close(),
+            self.phones.end(),
+            self.relay.end()
+        );
         // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
         tokio::join!(self.follow_ups.close(), self.overlaps.close());

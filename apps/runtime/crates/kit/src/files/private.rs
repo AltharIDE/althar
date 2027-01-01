@@ -105,6 +105,16 @@ pub fn private_directory(path: &Path) -> Result<PathBuf, PrivateFileError> {
     Ok(std::fs::canonicalize(path)?)
 }
 
+/// A temporary folder that is this person's alone, as Node's `mkdtemp` makes one, named from `prefix` and gone with what is
+/// returned. Made so, never tightened after: by itself `tempfile` leaves a folder to everyone on the computer to read.
+pub fn private_temp(prefix: &str) -> io::Result<tempfile::TempDir> {
+    let mut made = tempfile::Builder::new();
+    made.prefix(prefix);
+    #[cfg(unix)]
+    made.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    made.tempdir()
+}
+
 /// Whether what is at a path is a file of this person's alone, by that one name; none where there is nothing.
 pub fn is_alone(path: &Path) -> io::Result<Option<bool>> {
     match std::fs::symlink_metadata(path) {
@@ -217,6 +227,18 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_folder_is_this_persons_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let made = private_temp("althar-test-").unwrap();
+        let mode = std::fs::metadata(made.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let path = made.path().to_owned();
+        drop(made);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn what_is_written_is_read_and_nothing_is_left_beside_it() {
