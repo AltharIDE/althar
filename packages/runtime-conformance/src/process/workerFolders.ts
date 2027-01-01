@@ -56,6 +56,11 @@ const asked = (at: string, ...args: ReadonlyArray<string>) =>
   git(at, ...args)
     .toString()
     .trimEnd()
+/** What a frame of the workspace's always carries, or names of what this worker has: a workspace that sent otherwise is at fault. */
+const given = <T>(value: T | undefined, what: string): T => {
+  if (value === undefined) throw new Error(`The workspace sent no ${what} this worker has`)
+  return value
+}
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest()
 
 interface Running {
@@ -86,8 +91,8 @@ interface Arriving {
   readonly bytes: Array<Uint8Array>
   readonly whole: (bytes: Buffer) => void
 }
-const arrived = (one: Arriving | undefined, bytes: Uint8Array) => {
-  if (one === undefined) throw new Error('The workspace sent bytes of nothing')
+const arrived = (arriving: Arriving | undefined, bytes: Uint8Array) => {
+  const one = given(arriving, 'file for these bytes')
   one.bytes.push(bytes)
   if (one.bytes.reduce((sum, part) => sum + part.length, 0) < one.size) return one
   one.whole(Buffer.concat(one.bytes))
@@ -151,8 +156,7 @@ export const workerFolders = (script: string) => {
     copy?: string,
     more: Readonly<Record<string, string>> = {},
   ) => {
-    const run = runs.get(managed.runId)
-    if (run === undefined) throw new Error('The workspace started something in no run of its')
+    const run = given(runs.get(managed.runId), 'run')
     const [file = '', ...args] = command
     const env = { ...process.env, PS1: '$ ', ENV: '', ALTHAR_WORKER: '1', ...more }
     const child = spawn(file, args, { cwd: at, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -192,12 +196,13 @@ export const workerFolders = (script: string) => {
 
   /** A repository's checkout of a run's, or a helper's own copy. */
   const checkoutOf = (runId: string, folderId: string) => {
-    const run = runs.get(runId)
-    if (run === undefined) throw new Error('The workspace asked of no run of its')
+    const run = given(runs.get(runId), 'run')
     return run.running.get(folderId)?.copy ?? join(run.folder, run.repositories.get(folderId) ?? '')
   }
-  const runningOf = (managed: Frame<'managedStop'> | undefined) =>
-    managed === undefined ? undefined : runs.get(managed.runId)?.running.get(managed.commandId)
+  const runningOf = (managed: Frame<'managedStop'> | undefined) => {
+    const { runId, commandId } = given(managed, 'command')
+    return runs.get(runId)?.running.get(commandId)
+  }
 
   const listingOf = (file: Said<'fileListing'>['file'], at: string): Said<'fileListing'> => {
     const files: Array<{ path: string; size: number }> = []
@@ -384,13 +389,14 @@ export const workerFolders = (script: string) => {
           return say({ case: 'exit', value: { runId, outcome: STOPPED } })
         }
         case 'managedStart': {
-          const { managed, directory, command } = said.value
-          if (managed !== undefined) starts(managed, join(checkoutOf(managed.runId, ''), directory), ['/bin/sh', '-c', command])
+          const { directory, command } = said.value
+          const managed = given(said.value.managed, 'command')
+          starts(managed, join(checkoutOf(managed.runId, ''), directory), ['/bin/sh', '-c', command])
           return
         }
         case 'terminalStart': {
-          const { managed, directory, cols, rows } = said.value
-          if (managed === undefined) return
+          const { directory, cols, rows } = said.value
+          const managed = given(said.value.managed, 'command')
           const at = join(checkoutOf(managed.runId, ''), directory)
           // The system's own pseudo-terminal, of the size asked.
           starts(managed, at, ['script', '-qec', `stty cols ${cols} rows ${rows}; exec /bin/sh`, '/dev/null'])
@@ -399,9 +405,9 @@ export const workerFolders = (script: string) => {
           return
         }
         case 'helperStart': {
-          const { managed, directory, checkout } = said.value
-          if (managed === undefined) return
-          const folder = runs.get(managed.runId)?.folder ?? ''
+          const { directory, checkout } = said.value
+          const managed = given(said.value.managed, 'command')
+          const { folder } = given(runs.get(managed.runId), 'run')
           if (checkout === undefined) return agent(managed, join(folder, directory))
           // Beside the task's folder, never in it, where its lead would commit it.
           const copy = join(root, `${managed.runId}-${managed.commandId}`)
@@ -430,7 +436,7 @@ export const workerFolders = (script: string) => {
         }
         case 'filePut': {
           const { file, workspaceId, relativePath, size } = said.value
-          const at = join(checkoutOf(file?.runId ?? '', workspaceId), relativePath)
+          const at = join(checkoutOf(given(file, 'file').runId, workspaceId), relativePath)
           const whole = (bytes: Buffer) => {
             mkdirSync(dirname(at), { recursive: true })
             writeFileSync(at, bytes)
@@ -445,15 +451,18 @@ export const workerFolders = (script: string) => {
           return
         case 'fileList': {
           const { file, workspaceId, relativePath } = said.value
-          return say({ case: 'fileListing', value: listingOf(file, join(checkoutOf(file?.runId ?? '', workspaceId), relativePath)) })
+          return say({
+            case: 'fileListing',
+            value: listingOf(file, join(checkoutOf(given(file, 'file').runId, workspaceId), relativePath)),
+          })
         }
         case 'fileRequest': {
           const { file, workspaceId, relativePath, part } = said.value
-          return sendsFile(say, file, join(checkoutOf(file?.runId ?? '', workspaceId), relativePath), part)
+          return sendsFile(say, file, join(checkoutOf(given(file, 'file').runId, workspaceId), relativePath), part)
         }
         case 'refsPut': {
           const { file, workspaceId, size, refs } = said.value
-          const at = checkoutOf(file?.runId ?? '', workspaceId)
+          const at = checkoutOf(given(file, 'file').runId, workspaceId)
           const whole = (bytes: Buffer) => {
             const bundle = join(at, '.git', 'refs.bundle')
             writeFileSync(bundle, bytes)
@@ -480,9 +489,9 @@ export const workerFolders = (script: string) => {
     }
   }
 
+  /** The checkout of the one task folder open there. */
   const oneCheckout = () => {
-    const [run, ...others] = runs.values()
-    if (run === undefined || others.length > 0) throw new Error('More than one task folder is open there, or none')
+    const run = given(runs.size === 1 ? [...runs.values()][0] : undefined, 'one task folder open')
     return join(run.folder, [...run.repositories.values()][0] ?? '')
   }
 
