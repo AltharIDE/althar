@@ -34,6 +34,7 @@ use crate::changes::{Inner, cut_short};
 use crate::failed::Failed;
 
 /// What a Ship did, for its record and its thread, until it is over.
+#[derive(Clone)]
 pub(super) struct Over {
     said: Content,
     output: Json,
@@ -284,8 +285,7 @@ impl Inner {
                 }
             }
         }
-        self.ship_over(run, attempt, over).await;
-        Ok(())
+        self.ship_over(run, attempt, &over).await
     }
 
     /// Each commit it is to send, by the copies its review read where it had one, kept on its run once each is found.
@@ -588,19 +588,22 @@ impl Inner {
     }
 
     /// A Ship is over: its publish step and its run end, what went up said where it wasn't yet, its task back where its card
-    /// reads it; and the next change waiting ships now, in a Ship of its own, on the same route.
-    pub(super) async fn ship_over(self: &Arc<Self>, run: &Run, attempt: &Attempt, over: Over) {
+    /// reads it; and the next change waiting ships now, in a Ship of its own, on the same route. Where its end can't be kept it
+    /// isn't over, and what it sent is up.
+    pub(super) async fn ship_over(
+        self: &Arc<Self>,
+        run: &Run,
+        attempt: &Attempt,
+        over: &Over,
+    ) -> Result<(), Failed> {
         let listening = &self.listening;
-        let (its, attempt) = (run.clone(), attempt.clone());
+        let (its, attempt, over) = (run.clone(), attempt.clone(), over.clone());
         let system = listening.instance.system_id.clone();
         let ending = move |writing: &Writing<'_>| {
             let said = over.say.then_some(&over.said);
             its.succeeds(writing, &system, &attempt, &over.output, said)
         };
-        if let Err(error) = listening.ledger.write(None, ending).await {
-            tracing::warn!(%error, "Could not end a Ship");
-            return;
-        }
+        listening.ledger.write(None, ending).await?;
         listening.rest(&run.task).await;
         if let Err(error) = listening.settle_if_done(&run.task).await {
             tracing::warn!(%error, "Could not settle a task after its Ship");
@@ -621,6 +624,7 @@ impl Inner {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "Could not read what ships next"),
         }
+        Ok(())
     }
 }
 
