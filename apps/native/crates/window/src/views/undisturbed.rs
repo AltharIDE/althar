@@ -4,10 +4,12 @@
 //! which is its answer as a rule, and may be what has something move at all.
 
 use std::cell::Cell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use althar_kit::motion::undisturbed_for;
+use althar_kit::motion::{undisturbed_at, undisturbed_for};
 use gpui_kit::AsyncApp;
+
+use crate::model;
 
 /// How long what came waits at the most: what moves one after another holds nothing for longer.
 const AT_MOST: Duration = Duration::from_millis(400);
@@ -44,8 +46,19 @@ impl Drop for Waits {
     }
 }
 
+/// Whether what changes now is told later: asked as it does, before it is ([`until`]).
+pub(super) fn holds() -> bool {
+    let answered = ANSWERED.get() == Some(gpui_kit::presses());
+    answered && !gpui_kit::press_is_to_show() && undisturbed_at(Instant::now())
+}
+
 /// Something changed that the views are to be told of: waits until they may be.
 pub(super) async fn until(cx: &mut AsyncApp) {
+    waits_until(cx).await;
+    model::let_go();
+}
+
+async fn waits_until(cx: &mut AsyncApp) {
     if gpui_kit::press_is_to_show() {
         return;
     }
@@ -73,9 +86,13 @@ mod tests {
     use std::time::Duration;
 
     use althar_kit::motion;
-    use gpui_kit::{Context, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window,
+        div,
+    };
 
     use super::until;
+    use crate::model::moved;
 
     struct Nothing;
     impl Render for Nothing {
@@ -158,5 +175,40 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(told.get(), 3);
+    }
+
+    /// A part goes by how many changes there were: drawn meanwhile for what moves, as the window is for each frame a view
+    /// asks for, it is as it was until they are told.
+    #[gpui_kit::test]
+    fn what_waits_has_no_part_drawn_again_meanwhile(cx: &mut TestAppContext) {
+        let runtime = althar_store::testing::TestRuntime::new();
+        let (_, cx) = cx.add_window_view(|_, _| Nothing);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        struct Screen(Option<(crate::model::Scope, gpui_kit::Task<()>)>);
+        let screen = cx.update(|_, cx| {
+            cx.new(|cx| Screen(Some(crate::views::live::hears(runtime.runtime(), cx))))
+        });
+        let scope = screen.read_with(cx, |screen, _| screen.0.as_ref().unwrap().0.clone());
+        scope.changed();
+        cx.run_until_parked();
+        moves(100, cx);
+        let was = moved();
+        scope.changed();
+        cx.run_until_parked();
+        scope.changed();
+        assert_eq!(moved(), was);
+        passes(120, cx);
+        assert_eq!(moved(), was + 2);
+        // Nor does a press wait for it, which shows with all that waits.
+        moves(5_000, cx);
+        let was = moved();
+        scope.changed();
+        cx.run_until_parked();
+        assert_eq!(moved(), was);
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse("b").unwrap(), cx);
+            scope.changed();
+            assert_eq!(moved(), was + 2);
+        });
     }
 }

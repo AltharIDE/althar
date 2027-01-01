@@ -36,6 +36,7 @@ const ROWS = [
   'evenness',
   'turns',
   'motions',
+  'flights',
   'screens',
   'typing',
   'flick',
@@ -361,7 +362,9 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   // Each overlay, menu, dialog, panel and change of place, as answersOf.ts names them: what each frame of the whole of it costs.
   // `pages` is those of them a page's first frame is in, few enough to be taken many times by turns.
   const pages = only.includes('pages')
-  if ((only.includes('motions') || pages) && inside) {
+  // The two of them what is read lands in the midst of, few enough to be taken by turns too.
+  const flights = only.includes('flights') && !only.includes('motions')
+  if ((only.includes('motions') || pages || flights) && inside) {
     // Where it is was asked of the tree, after which the native app draws whole pages for a while: that is waited out.
     const press = (name: RegExp) => async () => {
       const one = await found(name)
@@ -392,19 +395,19 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     await open({ project })
     await rest()
     const theirs = onProject.filter(([what]) => !pages || what.endsWith(' and back'))
-    for (const [what, ...acts] of theirs) await swept(what, acts)
+    for (const [what, ...acts] of flights ? [] : theirs) await swept(what, acts)
     await open({ thread: thread(long) })
     await rest()
-    if (!pages) {
+    if (!pages && !flights) {
       await swept('a task’s outputs and back', [press(/^Outputs/), press(/^Conversation/)])
       await swept('a task’s graph and back', [press(/^Graph/), press(/^Conversation/)])
       await swept('a task’s menu', [press(/^More for this task$/), 'key Escape'])
       await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
     }
     // The changes are its outputs' to open.
-    if (pages) await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
+    if (pages || flights) await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
     await swept('the changes', ['key ctrl+d', 'key Escape'])
-    if (!pages) {
+    if (!pages && !flights) {
       await swept(
         'another thread opening, from the finder',
         [other, long].map((title) => async () => {
