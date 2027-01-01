@@ -11,10 +11,10 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, ReadError};
 
 use super::holding::hold_unstarted;
-use super::placing::{On, begun, placement};
+use super::placing::{On, There, begun, placement};
 use super::record::Plan;
 use super::theirs::{Theirs, Which, theirs};
-use super::{Inner, Plans};
+use super::{Inner, Plans, Whose};
 use crate::runs::admission::Begun;
 
 /// A plan's first task still open that it waits for (workspace/tasks/waits.ts, `blockedIn`), over a row called `p`.
@@ -55,7 +55,7 @@ fn accept(
     writing: &Writing<'_>,
     (plan_id, actor_id): (&str, &str),
     word: Word<'_>,
-    instance: &Instance,
+    (instance, there): (&Instance, &There),
 ) -> Result<Stood, ActError> {
     let due = matches!(word, Word::Due);
     if due && writing.read(|connection| is_blocked(connection, plan_id).map_err(ActError::from))? {
@@ -88,7 +88,7 @@ fn accept(
         Word::Person(on) => on,
         Word::Due | Word::Tool | Word::Shown(_) => On::AsPlaced,
     };
-    let placed = match placement(writing, &plan, &plan.parameters, on) {
+    let placed = match placement(writing, &plan, &plan.parameters, (on, there)) {
         Ok(placed) => placed,
         Err(ActError::Called { .. }) if due => {
             plan.held(writing, actor_id)?;
@@ -176,6 +176,7 @@ impl Inner {
         let on_workspace = matches!(word, Word::Person(On::Workspace));
         let (tool, instance) = (matches!(word, Word::Tool), self.instance.clone());
         let (id, by, named) = (plan_id.to_owned(), actor_id.to_owned(), worker.clone());
+        let there = self.there(Whose::Plan(plan_id)).await?;
         let accepting = self.ledger.write(None, move |writing| {
             let on = match &named {
                 Some(worker) => On::Worker(worker),
@@ -188,7 +189,7 @@ impl Inner {
                 (.., Some(revision)) => Word::Shown(revision),
                 _ => Word::Person(on),
             };
-            accept(writing, (&id, &by), word, &instance)
+            accept(writing, (&id, &by), word, (&instance, &there))
         });
         let Accepted { accepted, plan } = match accepting.await? {
             Err(theirs) => return Ok(Err(theirs)),

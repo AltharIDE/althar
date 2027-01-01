@@ -161,9 +161,9 @@ impl Inner {
         });
         let mut instead: Option<Instead> = None;
         if let Some(planned) = &planned {
-            instead = (self.instead_of(run, planned, StepKind::Review, false)).await?;
+            instead = (self.instead_of(run, planned, StepKind::Review, (false, &[]))).await?;
             let at = (StepKind::Review, attempt, round);
-            if instead.is_none() && self.held_low(run, at, planned).await? {
+            if instead.is_none() && self.held_low(run, at, planned, false).await? {
                 return self.touched(run).await;
             }
         }

@@ -38,14 +38,18 @@ const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
     },
   }) as const
 
-/** The books' project with a task of it placed on a worker that does the work, as an accepted plan places it. */
-export const onWorker: Scenario['steps'] = [
+/** The books' project, and a worker that works on it, its agents and the models each has there as said: codex alone, on any, unless. */
+const withWorker = (runs: true | Readonly<Record<string, ReadonlyArray<string>>> = true): Scenario['steps'] => [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
   { call: 'AddWorker', with: { publicKey: '$worker.box', name: 'box' }, keep: 'added' },
   { worker: 'box', does: { granted: '$added' } },
   { call: 'SetWorkerProjects', with: { workerId: '$added.workerId', projectIds: [BOOKS] } },
-  { worker: 'box', does: { connects: {}, works: true } },
+  { worker: 'box', does: { connects: {}, works: runs } },
+]
+
+/** A task placed on it. */
+const placedThere: Scenario['steps'] = [
   { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories: ['ledger'] }, keep: 'task' },
   {
     beside: [
@@ -66,12 +70,46 @@ export const onWorker: Scenario['steps'] = [
   },
 ]
 
+/** The books' project with a task of it placed on a worker that does the work, as an accepted plan places it. */
+export const onWorker: Scenario['steps'] = [...withWorker(), ...placedThere]
+
 const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
 const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
 const RUN = { projectId: BOOKS, taskId: '$task.id', threadId: '$task.threadId' } as const
 const FIRST = 'term_first001'
 const TASK = { projectId: BOOKS, taskId: '$task.id' } as const
 const PIECE = { call: 'ReadFilePiece', with: { threadId: '$task.threadId', path: 'amount.txt', offset: 0, length: 100 } } as const
+const PLAN = '$last.plan'
+const leads = (agentId: 'codex' | 'claude-code', model: string | null = null) =>
+  ({ key: 'implement', agentId, model, skipped: false }) as const
+/** A task of the books started on the worker by its plan. */
+const startsThere = (agentId: 'codex' | 'claude-code', more: Readonly<Record<string, unknown>> = {}, model: string | null = null) =>
+  ({
+    call: 'StartTask',
+    with: {
+      projectId: BOOKS,
+      title: 'Round it',
+      steps: [leads(agentId, model)],
+      repositories: ['ledger'],
+      workerId: '$added.workerId',
+      ...more,
+    },
+  }) as const
+/** As `startsThere`, its lead at work from then on. */
+const startedThere = (agentId: 'codex' | 'claude-code') => ({ ...startsThere(agentId), keep: 'task', during: true }) as const
+/** The same on this computer. */
+const startsHere = {
+  call: 'StartTask',
+  with: { projectId: BOOKS, title: 'Round it', steps: [leads('codex')], repositories: ['ledger'] },
+  keep: 'task',
+} as const
+/** Time goes by a few seconds at a time, so what each end leads to is under way before the next. */
+const goesOn = Array.from({ length: 6 }, () => ({ do: 'advance', ms: 5_000, during: true }) as const)
+const lookedAt = [
+  { ...THREAD, during: true },
+  { call: 'GetBoard', with: { projectId: BOOKS }, during: true },
+  { call: 'GetHome', during: true },
+] as const
 const WORKTREE = '$worktrees/books/round-it/ledger'
 
 export const workerRuns: ReadonlyArray<Scenario> = [
@@ -314,6 +352,172 @@ export const workerRuns: ReadonlyArray<Scenario> = [
       { call: 'GetBoard', with: { projectId: BOOKS } },
       THREAD,
       { call: 'StopSession', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a lead its worker can’t start, asked for and picked, and one of the models it has there',
+    seed: 'opened',
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }], [{ say: 'And counting.' }]] },
+    steps: [
+      ...withWorker({ codex: ['small', 'medium'] }),
+      ...placedThere,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex', model: 'large' }, refused: true },
+      THREAD,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex', model: 'small' } },
+      { ...THREAD, until: 'Rounding.' },
+      { do: 'advance', ms: 60_000 },
+      { call: 'SetModel', with: { threadId: '$task.threadId', model: 'large' }, refused: true },
+      { call: 'SetAgent', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
+      { call: 'SwitchAgent', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
+      { call: 'SetEffort', with: { threadId: '$task.threadId', effort: 'high' } },
+      { do: 'advance', ms: 60_000 },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'And count them.', disposition: 'after_current' } },
+      { do: 'advance', ms: 60_000, during: true },
+      { ...THREAD, until: 'And counting.' },
+      { do: 'advance', ms: 60_000 },
+      THREAD,
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a lead out of usage on its worker: the other agent there takes its step',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: {
+      lead: [
+        [{ say: 'Reading.' }, { fail: 'usage-limit' }],
+        [{ say: 'Rounding.' }, { steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: [], 'claude-code': [] }),
+      startedThere('codex'),
+      { ...THREAD, until: 'takes the work over', during: true },
+      ...goesOn,
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a lead out of usage on a worker with no other agent: its step waits, is handed to nobody it lacks, and goes on at the reset',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: {
+      lead: [
+        [{ say: 'Reading.' }, { fail: 'usage-limit' }],
+        [{ say: 'Rounding.' }, { steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...withWorker(),
+      startedThere('codex'),
+      { ...THREAD, until: 'limit', during: true },
+      { do: 'advance', ms: 5_000, during: true },
+      ...lookedAt,
+      { call: 'HandOverHeld', with: { taskId: '$task.id', agentId: 'claude-code' }, refused: true, during: true },
+      { do: 'advance', ms: 61 * 60_000, during: true },
+      // Its agent there speaks in a time of its own, so the clock moves once alone.
+      { do: 'advance', ms: 30_000, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a task started on a worker whose one agent is out of usage already: its step waits for the reset, and then asks the person',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { coordinator: [[{ fail: 'usage-limit' }]], lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker(),
+      { call: 'StartSession', with: { threadId: '$books.coordinatorThreadId', agentId: 'codex' } },
+      { call: 'Send', with: { threadId: '$books.coordinatorThreadId', body: 'Are you there?', disposition: 'after_current' } },
+      { do: 'advance', ms: 60_000, during: true },
+      startedThere('codex'),
+      { do: 'advance', ms: 5_000, during: true },
+      ...lookedAt,
+      { do: 'advance', ms: 61 * 60_000, during: true },
+      // Its agent there speaks in a time of its own, so the clock moves once alone.
+      { do: 'advance', ms: 30_000, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'tasks started on a worker that can’t take them, and one it can, by any free one',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: ['small'] }),
+      { ...startsThere('claude-code'), refused: true },
+      { ...startsThere('claude-code', { workerId: 'auto' }), refused: true },
+      { ...startsThere('codex', { chat: true }), refused: true },
+      { ...startsThere('codex', { repositories: ['No such one'] }), refused: true },
+      // Made, and its plan held, as its model is looked at as it starts.
+      { ...startsThere('codex', {}, 'large'), refused: true },
+      { call: 'GetBoard', with: { projectId: BOOKS } },
+      { ...startedThere('codex'), with: { ...startsThere('codex').with, workerId: 'auto' } },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a plan placed on a worker while it is held, its latest place kept, and started there',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: ['small'] }),
+      { online: false },
+      startsHere,
+      { call: 'HoldPlan', with: { planId: PLAN } },
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: 'auto', chosenAt: 2 } },
+      ...lookedAt,
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: null, chosenAt: 1 } },
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: '$added.workerId', chosenAt: 3 } },
+      { call: 'ChangePlan', with: { planId: PLAN, steps: [leads('claude-code')] } },
+      ...lookedAt,
+      { call: 'StartPlan', with: { planId: PLAN }, refused: true },
+      { call: 'ChangePlan', with: { planId: PLAN, steps: [leads('codex')] } },
+      { call: 'StartPlan', with: { planId: PLAN }, during: true },
+      ...lookedAt,
+      { online: true, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: null }, refused: true, during: true },
+    ],
+  },
+  {
+    name: 'a task that waits here to start, placed on a worker, where it starts',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: ['small'] }),
+      { online: false },
+      startsHere,
+      ...lookedAt,
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: `wrk_${'0'.repeat(32)}` }, refused: true },
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: '$added.workerId' }, during: true },
+      ...lookedAt,
+      { online: true, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+      { call: 'GetWorkers', during: true },
     ],
   },
 ]

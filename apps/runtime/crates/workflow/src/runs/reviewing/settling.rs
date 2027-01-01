@@ -15,7 +15,7 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
 use super::super::admission::Attempt;
-use super::super::capacity::out_step;
+use super::super::capacity::{Instead, out_step};
 use super::super::leading::{Onto, session_on};
 use super::super::record::{Planned, Run};
 use super::super::service::Inner;
@@ -41,6 +41,8 @@ enum Steered {
     /// Where it is.
     Stays,
     Onto(Onto),
+    /// To what stands in for it, out of usage.
+    Instead(Instead),
     /// Held, or asked about, before it starts.
     Held,
 }
@@ -97,6 +99,12 @@ impl Inner {
                 return Ok(());
             }
             let implement = run.steps()?.implement;
+            if let Some(lead) = &implement {
+                let step = (StepKind::Settle, attempt, round);
+                if self.waits_unstarted(run, step, lead, &error).await? {
+                    return Ok(());
+                }
+            }
             let on = On {
                 step: StepKind::Settle,
                 round,
@@ -118,12 +126,34 @@ impl Inner {
         found: &[Found],
     ) -> Result<(), SessionError> {
         // Nearly out, the lead goes on elsewhere, or the fixes wait or ask, as the project says.
-        let onto = match self.steers_settle(run, round, attempt).await? {
-            Steered::Held => return Ok(()),
-            Steered::Stays => None,
-            Steered::Onto(onto) => Some(onto),
+        let mut tried = Vec::new();
+        let session = loop {
+            let (onto, instead) = match self.steers_settle(run, (round, attempt), &tried).await? {
+                Steered::Held => return Ok(()),
+                Steered::Stays => (None, None),
+                Steered::Onto(onto) => (Some(onto), None),
+                Steered::Instead(instead) => {
+                    let onto = instead.clone().onto();
+                    (Some(onto), Some(instead))
+                }
+            };
+            match (self.lead_on(run, onto).await, instead) {
+                (Ok(session), _) => break session,
+                // On a worker, the next of what it has is tried.
+                (Err(SessionError::Failed(failed)), Some(instead))
+                    if !failed.quit
+                        && self.worker_choice(run, StepKind::Settle).await?.is_some()
+                        && self.is_going(run).await? =>
+                {
+                    tried.push(Planned {
+                        agent_id: instead.agent_id,
+                        model: instead.model,
+                        effort: None,
+                    });
+                }
+                (Err(error), _) => return Err(error),
+            }
         };
-        let session = self.lead_on(run, onto).await?;
         let payload = fields! { "threadId" => &run.thread, "round" => round, "settle" => true };
         let envelope = self.sends_by(payload).await?;
         let mut message = Message::of(envelope, &run.thread, &settling(found));
@@ -142,17 +172,24 @@ impl Inner {
     async fn steers_settle(
         &self,
         run: &Run,
-        round: i64,
-        attempt: &Attempt,
+        (round, attempt): (i64, &Attempt),
+        tried: &[Planned],
     ) -> Result<Steered, ActError> {
         let implement = run.steps()?.implement;
+        let worker = self.worker_choice(run, StepKind::Settle).await?;
         let live = self.sessions.on(&run.thread);
         let live = live.filter(|live| !live.summary().stopping);
         let lead = match &live {
             None => implement,
             Some(live) => {
                 let (agent, session) = (live.agent.id.as_str(), live.session_id.as_str());
-                if let Some(plans) = implement.filter(|plans| plans.agent_id != agent)
+                let takes_back = |plans: &Planned| {
+                    let there = worker.as_ref();
+                    tried.is_empty()
+                        && plans.agent_id != agent
+                        && there.is_none_or(|worker| worker.accepts(plans.choice()))
+                };
+                if let Some(plans) = implement.filter(takes_back)
                     && self.is_back(run, session, &plans).await?
                 {
                     return Ok(Steered::Onto(Onto {
@@ -187,21 +224,17 @@ impl Inner {
         let Some(lead) = lead else {
             return Ok(Steered::Stays);
         };
-        let instead = self.instead_of(run, &lead, StepKind::Settle, true);
+        let instead = self.instead_of(run, &lead, StepKind::Settle, (true, tried));
         if let Some(instead) = instead.await? {
-            return Ok(Steered::Onto(Onto {
-                agent_id: instead.agent_id,
-                model: instead.model,
-                effort: None,
-                account_id: Some(instead.account_id),
-                said: Some((instead.said, HandedOn::Limit)),
-            }));
+            return Ok(Steered::Instead(instead));
         }
         let step = (StepKind::Settle, attempt, round);
-        Ok(match self.held_low(run, step, &lead).await? {
-            true => Steered::Held,
-            false => Steered::Stays,
-        })
+        Ok(
+            match self.held_low(run, step, &lead, !tried.is_empty()).await? {
+                true => Steered::Held,
+                false => Steered::Stays,
+            },
+        )
     }
 
     /// Whether the plan's lead has usage again, where a limit is why another leads.
@@ -229,6 +262,10 @@ impl Inner {
         (agent_id, account_id, model): (&str, &str, Option<&str>),
         thread_id: &str,
     ) -> Result<Option<(String, String)>, ActError> {
+        // A worker's agents run on accounts of its own.
+        if self.worker_choice(run, step).await?.is_some() {
+            return Ok(None);
+        }
         let limits = self.limits();
         let room = limits.room(account_id, model).await?;
         let Some(room) = room.filter(|room| room.low()) else {

@@ -25,11 +25,9 @@ const execution: Put = {
     id: `wexe_${'1'.repeat(32)}`,
     project_id: '$project.id',
     run_id: `run_${'1'.repeat(32)}`,
-    ...{
-      workflow_version_id: `wver_${'1'.repeat(32)}`,
-      state: 'succeeded',
-      created_at: at,
-    },
+    workflow_version_id: `wver_${'1'.repeat(32)}`,
+    state: 'succeeded',
+    created_at: at,
   },
 }
 const plan: Put = {
@@ -53,11 +51,9 @@ const plan: Put = {
     },
     proposed_by_actor_id: { lastOf: 'actors' },
     state: 'accepted',
-    ...{
-      proposed_at: at,
-      starts_at: at,
-      decided_at: at,
-    },
+    proposed_at: at,
+    starts_at: at,
+    decided_at: at,
   },
 }
 

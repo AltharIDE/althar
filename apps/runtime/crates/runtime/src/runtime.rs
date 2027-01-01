@@ -45,6 +45,7 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::workers::back::{self, WorkBack};
+use althar_rt_place::workers::choice::Choices;
 use althar_rt_place::workers::fetching::{Sources, WorkerFetches};
 use althar_rt_place::workers::opening::Openings;
 use althar_rt_place::workers::snapshots::{self, Snapshots};
@@ -523,12 +524,17 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let choices = Choices {
+            reads: reads.clone(),
+            workers: Arc::new(workers.clone()),
+        };
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),
             policies: policies.clone(),
             ledger: ledger.clone(),
             reads: reads.clone(),
+            workers: Some(choices.clone()),
         });
         out_of_usage.follow(&follow_ups, scope);
         let fetches = Fetches::new(
@@ -749,6 +755,7 @@ impl Runtime {
             checkouts: checkouts.clone(),
             changes: changes.clone(),
             merge_reviews: merge_reviews.clone(),
+            workers: Some(choices),
             says: Arc::new(change_said),
             follow_ups: follow_ups.clone(),
             background: background.clone(),
@@ -807,6 +814,8 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             busy: busy.clone(),
             runs: runs.clone(),
+            queries: queries.clone(),
+            execution: workers.clone(),
             reviews: reviews.clone(),
             failures: failures.clone(),
             grown: grows,

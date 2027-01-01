@@ -327,7 +327,7 @@ impl Runs {
             return Ok(());
         };
         let resuming = &held.resuming;
-        Ok(self.0.resumes(&run, resuming, (failing, false)).await?)
+        self.0.resumes(&run, resuming, (failing, false)).await
     }
 
     /// A step held for its service: where that answers, it carries on; where it doesn't yet, though the computer says it is

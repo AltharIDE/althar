@@ -14,6 +14,7 @@ use althar_record::states::Move;
 use althar_record::states::attention::move_attention;
 use althar_record::states::node_attempts::{move_attempt, reopen_attempt};
 use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_rt_place::agents::accounts::limits::Choice;
 use althar_rt_place::agents::accounts::limits::words::{capitalized, when_words};
 use althar_rt_read::standing::line::queue::Order;
 use althar_rt_sessions::sessions::errors::SessionError;
@@ -28,6 +29,7 @@ use super::carrying::{Carrying, Picked, StepAnswer};
 use super::record::{Run, current_run};
 use super::service::{Inner, Runs};
 use super::stuck_info::{StepKind, StuckInfo};
+use super::tools::refuses;
 use crate::busy::Entering;
 
 const BY: &str = "runRecovery.answerStuck";
@@ -158,6 +160,7 @@ fn answers(
         again,
         ..
     }: &Answering,
+    unfit: Option<&str>,
 ) -> Result<(Call, Option<Run>), ActError> {
     let call =
         writing.read(|connection| call_of(connection, attention_id).map_err(ActError::from))?;
@@ -196,6 +199,10 @@ fn answers(
         if owner.as_deref() != Some(agent_id) {
             return Err(ActError::not_found("account", account));
         }
+    }
+    // Nor does it close for an agent its worker can't start.
+    if let Some(why) = unfit {
+        return Err(refuses(why));
     }
     let at = writing.timestamp()?;
     let answered = Move {
@@ -265,17 +272,20 @@ impl Runs {
             actor_id: answering.envelope.actor_id.clone(),
             command_id: Some(answering.envelope.command_id.clone()),
         });
+        let mut unfit = None;
         if let StuckSaid::Goes(answer) = &answering.said {
             let id = answering.attention_id.clone();
             let call = inner.read(move |connection| call_of(connection, &id));
-            let publishes =
-                |call: &Call| call.state == "open" && call.info.step() == StepKind::Publish;
-            if let Some(call) = call.await?.filter(publishes) {
-                inner.while_lead_rests(&call.task, answer).await?;
+            if let Some(call) = call.await?.filter(|call| call.state == "open") {
+                if call.info.step() == StepKind::Publish {
+                    inner.while_lead_rests(&call.task, answer).await?;
+                }
+                let of = (call.project.as_str(), call.task.as_str());
+                unfit = inner.unfit_there(of, call.info.step(), answer).await?;
             }
         }
         let given = answering.clone();
-        let answered = move |writing: &Writing<'_>| answers(writing, &given);
+        let answered = move |writing: &Writing<'_>| answers(writing, &given, unfit.as_deref());
         let (call, run) = inner.ledger.write(Some(cause), answered).await?;
         let Some(run) = run else {
             return Ok(());
@@ -314,6 +324,28 @@ impl Runs {
 }
 
 impl Inner {
+    /// Why the worker a task's lead runs on can't start who a step of its is handed to; none where it can, or it runs here
+    /// (`checkWorkerRetry`, packages/runtime/src/workflow/runs/recovery.ts).
+    pub(super) async fn unfit_there(
+        &self,
+        (project_id, task_id): (&str, &str),
+        step: StepKind,
+        answer: &StepAnswer,
+    ) -> Result<Option<String>, ActError> {
+        let leads = matches!(step, StepKind::Implement | StepKind::Settle);
+        let (Some(picked), Some(choices)) = (answer.picked().filter(|_| leads), &self.workers)
+        else {
+            return Ok(None);
+        };
+        let worker = choices.of(project_id, task_id).await?;
+        Ok(worker.and_then(|worker| {
+            worker.refuses(Choice {
+                agent_id: &picked.agent_id,
+                model: picked.model.as_deref(),
+            })
+        }))
+    }
+
     /// A stuck call whose answer failed to carry on, open again with its step waiting on it: a review the hand-over had ended is
     /// waiting again. Left alone where the step is under way, or its run stopped.
     async fn reopens(

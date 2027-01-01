@@ -203,7 +203,10 @@ const take = ([does, given, more]: Step, on: Case, folder: string) =>
       case 'coordinator':
         return yield* suggestedCoordinator(text)
       case 'lighter': {
-        const moved = (yield* (yield* AutoModels).lighter(input)) ?? null
+        // What its worker has of the agent's models, where it runs on one.
+        const { there, ...asked } = input as Parameters<AutoModels['Service']['lighter']>[0] & { readonly there?: ReadonlyArray<string> }
+        const accepts = (choice: { readonly model: string | null }) => there?.includes(choice.model ?? '') === true
+        const moved = (yield* (yield* AutoModels).lighter({ ...asked, ...(there === undefined ? {} : { accepts }) })) ?? null
         const lines = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE kind = 'model_move' ORDER BY sequence`
         return { moved, said: lines.map((line) => JSON.parse(line.content) as unknown) }
       }
@@ -732,6 +735,17 @@ describe.skipIf(process.platform === 'win32')('the agents’ models, as vectors'
       ['sql', `INSERT INTO task_model_keeps (task_id, agent_id, model, kept_at) VALUES ('${TASK}', 'claude-code', 'opus', '${AT}')`],
       ['lighter', step('claude-code', OPUS.id)],
       ['lighter', step('codex', SOL.id)],
+    ],
+    { facts: FACTS },
+  )
+
+  case_(
+    'Auto moves a lead on a worker to a lighter model only where its worker has it, and says nothing otherwise',
+    [
+      ...OFFERS,
+      usage('$claude-code0', window(92.4)),
+      ['lighter', { ...step('claude-code', OPUS.id), there: [OPUS.id] }],
+      ['lighter', { ...step('claude-code', OPUS.id), there: [OPUS.id, SONNET.id] }],
     ],
     { facts: FACTS },
   )

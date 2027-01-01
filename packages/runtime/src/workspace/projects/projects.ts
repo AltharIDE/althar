@@ -1365,8 +1365,9 @@ export class Projects extends Context.Service<
           }
           // Found by the branches it has now: a repository's docs may have named them otherwise.
           yield* indexTask(created.taskId)
-          // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts.
-          yield* (yield* Setups).begin(created.taskId)
+          // Set up now, without waiting, so a draft's worktree is ready by the time its plan starts. One to run on a worker is set up
+          // there: set up here too, its lead would be told of this one.
+          if (input.workerRepositoryLimit === undefined) yield* (yield* Setups).begin(created.taskId)
           const [made] = ready
           return made === undefined ? created : { ...created, worktree: made.worktree, branch: made.branch }
         })

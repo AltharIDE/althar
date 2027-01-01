@@ -19,6 +19,7 @@ use althar_rt_place::agents::accounts::limits::words::{Now, Taker, Then, Waits, 
 use althar_rt_place::agents::accounts::limits::{Choice, Limits, Out, Pick, Ranking, Takeover};
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::workers::choice::{Choices, WorkerChoice};
 use althar_rt_store::backoff::Backoff;
 use althar_rt_store::follow_ups::{End, EndKind, FollowUps, TurnEnd};
 use althar_rt_store::items::{At, add_item};
@@ -34,6 +35,8 @@ pub struct Parts {
     pub policies: Policies,
     pub ledger: Ledger,
     pub reads: Reads,
+    /// What each task's worker can start; none where this runtime has no workers.
+    pub workers: Option<Choices>,
 }
 
 /// What an agent's account having nothing left leads to, outside a step. Cloning it shares it.
@@ -54,12 +57,13 @@ struct RanOut {
     account_id: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    task_id: Option<String>,
 }
 
 fn ran_out(connection: &Connection, turn_id: &str) -> Result<Option<RanOut>, ReadError> {
     first(
         connection,
-        "SELECT t.project_id, t.kind = 'coordinator', s.id, s.agent_id, s.account_id, s.model, s.effort FROM turn_deliveries d
+        "SELECT t.project_id, t.kind = 'coordinator', s.id, s.agent_id, s.account_id, s.model, s.effort, t.task_id FROM turn_deliveries d
         JOIN threads t ON t.id = d.thread_id AND t.kind IN ('coordinator', 'task')
         JOIN provider_sessions s ON s.id = d.provider_session_id
         WHERE d.id = ?1",
@@ -73,6 +77,7 @@ fn ran_out(connection: &Connection, turn_id: &str) -> Result<Option<RanOut>, Rea
                 account_id: row.get(4)?,
                 model: row.get(5)?,
                 effort: row.get(6)?,
+                task_id: row.get(7)?,
             })
         },
     )
@@ -285,8 +290,21 @@ impl OutOfUsage {
                 agent_id,
                 model: model.as_deref(),
             };
-            let next = self.next(thread_id, project_id, given, off).await?;
-            if let Some(next) = next {
+            // What its worker couldn't start, where the task runs on one: the next is tried there.
+            let mut tried: Vec<(String, Option<String>)> = Vec::new();
+            loop {
+                let worker = match (&self.parts.workers, &ran.task_id) {
+                    (Some(choices), Some(task)) => choices.of(project_id, task).await?,
+                    _ => None,
+                };
+                let there = (worker.as_ref(), tried.as_slice());
+                let next = self
+                    .next((thread_id, project_id), given, off, there)
+                    .await?;
+                let Some(next) = next else {
+                    break;
+                };
+                let onto = (next.agent_id.clone(), next.model.clone());
                 let to_account = (next.agent_id == agent_id).then_some(next.account_id.as_str());
                 let to = limits.named(&next.agent_id, next.model.as_deref(), to_account);
                 let to = to.await?;
@@ -331,6 +349,11 @@ impl OutOfUsage {
                         if !self.holds(thread_id, ran) {
                             return Ok(());
                         }
+                        let failed = matches!(error, SessionError::Failed(_));
+                        if worker.is_none() || !failed {
+                            break;
+                        }
+                        tried.push(onto);
                     }
                 }
             }
@@ -375,19 +398,28 @@ impl OutOfUsage {
     /// then the next free agent.
     async fn next(
         &self,
-        thread_id: &str,
-        project_id: &str,
+        (thread_id, project_id): (&str, &str),
         from: Choice<'_>,
         off: bool,
+        (worker, tried): (Option<&WorkerChoice>, &[(String, Option<String>)]),
     ) -> Result<Option<Takeover>, ActError> {
         let limits = self.limits();
+        // A worker's agents run on accounts of its own.
         let rotates = !off
+            && worker.is_none()
             && limits.rotates(project_id).await?
             && limits.out(from.agent_id, Some(project_id)).await?.is_none();
         if !rotates {
             let besides = [from.agent_id.to_owned()];
+            let accepts = |choice: Choice<'_>| {
+                let was_tried = (tried.iter()).any(|(agent, model)| {
+                    agent == choice.agent_id && model.as_deref() == choice.model
+                });
+                !was_tried && worker.is_none_or(|worker| worker.accepts(choice))
+            };
             let ranking = Ranking {
                 besides: &besides,
+                accepts: worker.is_some().then_some(&accepts),
                 project_id: Some(project_id),
                 from: Some(from),
                 ..Ranking::default()

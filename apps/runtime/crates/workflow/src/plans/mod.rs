@@ -31,8 +31,13 @@ use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::usage::PlanUsage;
 use althar_rt_place::worktrees::local::Local;
+use althar_rt_read::workers::available;
+use althar_rt_read::{Queries, Reading};
 use althar_rt_store::failures::Failures;
+use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, Lane, Reads};
+use althar_rt_workers::execution::Execution;
+use althar_wire::generated::ProjectWorker;
 
 use crate::busy::Busy;
 use crate::reviews::of_others::Reviews;
@@ -42,7 +47,8 @@ use crate::runs::checkouts::Checkouts;
 pub use crate::runs::admission::Begun;
 pub use changing::Reshaped;
 pub use countdown::Grown;
-pub use placing::{Choice, On, unplaced};
+use placing::Placed;
+pub use placing::{Choice, On, lead_in};
 pub use proposing::{AsPreset, Proposal};
 use theirs::Which;
 pub use theirs::{Theirs, held_for_them};
@@ -59,6 +65,9 @@ pub struct Parts {
     /// Up next, which the person orders.
     pub busy: Busy,
     pub runs: Runs,
+    /// Where the workers a plan may run on are read, and told where a task's folders go.
+    pub queries: Queries,
+    pub execution: Execution,
     /// Whose lead a plan that is one starts in its thread, rather than a run.
     pub reviews: Reviews,
     /// Told of one that couldn't start as its time came.
@@ -81,6 +90,8 @@ struct Inner {
     plan_usage: PlanUsage,
     busy: Busy,
     runs: Runs,
+    queries: Queries,
+    execution: Execution,
     reviews: Reviews,
     failures: Failures,
     grown: Grown,
@@ -98,6 +109,8 @@ impl Plans {
             plan_usage: parts.plan_usage,
             busy: parts.busy,
             runs: parts.runs,
+            queries: parts.queries,
+            execution: parts.execution,
             reviews: parts.reviews,
             failures: parts.failures,
             grown: parts.grown,
@@ -115,9 +128,11 @@ impl Plans {
     /// leave them told of it before its lead is on it.
     pub async fn propose_to_start(&self, proposal: Proposal) -> Result<String, ActError> {
         let preset = self.0.preset_of(&proposal).await?;
+        let there = self.0.there(Whose::Project(&proposal.project_id)).await?;
         let instance = self.0.instance.clone();
         let write = move |writing: &althar_record::Writing<'_>| {
-            proposing::propose(writing, &proposal, preset.as_ref(), &instance)
+            let on = (&instance, there.as_slice());
+            proposing::propose(writing, &proposal, preset.as_ref(), on)
         };
         self.0.ledger.write(None, write).await
     }
@@ -129,13 +144,15 @@ impl Plans {
         proposal: Proposal,
     ) -> Result<Result<String, Theirs>, ActError> {
         let preset = self.0.preset_of(&proposal).await?;
+        let there = self.0.there(Whose::Project(&proposal.project_id)).await?;
         let instance = self.0.instance.clone();
         let write = move |writing: &althar_record::Writing<'_>| {
             let task = Which::OfTask(&proposal.task_id);
             if let Some(theirs) = theirs::theirs(writing, task, &instance)? {
                 return Ok(Err(theirs));
             }
-            proposing::propose(writing, &proposal, preset.as_ref(), &instance).map(Ok)
+            let on = (&instance, there.as_slice());
+            proposing::propose(writing, &proposal, preset.as_ref(), on).map(Ok)
         };
         let proposed: Result<_, ActError> = self.0.ledger.write(None, write).await;
         self.0.wake();
@@ -159,8 +176,10 @@ impl Plans {
     /// What keeps a plan not yet begun from starting where it is placed, as its card says it; none where nothing does.
     pub async fn problem(&self, plan_id: &str) -> Result<Option<ActError>, ActError> {
         let id = plan_id.to_owned();
-        let read = move |connection: &Connection| placing::problem(connection, &id);
-        Ok(self.0.reads.run(Lane::Background, read).await?)
+        let read = move |connection: &Connection, reading: &Reading| {
+            placing::problem(connection, reading, &id)
+        };
+        Ok(self.0.queries.read(Lane::Background, read).await?)
     }
 
     /// Where a plan not yet begun runs (ADR-103): its countdown starts it there, as Start does without a worker of its own.
@@ -173,20 +192,60 @@ impl Plans {
     ) -> Result<bool, ActError> {
         let (id, by) = (plan_id.to_owned(), actor_id.to_owned());
         let (runs_on, chosen_at) = (choice.runs_on.map(str::to_owned), choice.chosen_at);
+        let there = self.0.there(Whose::Plan(plan_id)).await?;
         let place = move |writing: &althar_record::Writing<'_>| {
             let choice = Choice {
                 runs_on: runs_on.as_deref(),
                 chosen_at,
             };
-            placing::place(writing, &by, &id, choice)
+            placing::place(writing, (&by, &id), choice, &there)
         };
-        let held = self.0.ledger.write(None, place).await?;
+        let held = match self.0.ledger.write(None, place).await? {
+            Placed::Kept { held } => held,
+            Placed::Out {
+                worker_id,
+                worktrees,
+            } => {
+                (self.0.execution).places(&worktrees, Some(&worker_id));
+                self.0.busy.wake();
+                false
+            }
+        };
         self.0.wake();
         Ok(held)
     }
 }
 
+/// Whose project's workers are read: a plan's, or the project itself.
+#[derive(Clone, Copy)]
+enum Whose<'a> {
+    Plan(&'a str),
+    Project(&'a str),
+}
+
 impl Inner {
+    /// The workers a project has now, as a place on one is judged by them.
+    async fn there(&self, whose: Whose<'_>) -> Result<Vec<ProjectWorker>, ActError> {
+        let (is_plan, id) = match whose {
+            Whose::Plan(id) => (true, id.to_owned()),
+            Whose::Project(id) => (false, id.to_owned()),
+        };
+        let read = self
+            .queries
+            .read(Lane::Interactive, move |connection, reading| {
+                if !is_plan {
+                    return available(connection, reading, &id);
+                }
+                let project = "SELECT project_id FROM task_plans WHERE id = ?1";
+                let project: Option<String> = first(connection, project, [&id], |row| row.get(0))?;
+                match project {
+                    Some(project) => available(connection, reading, &project),
+                    None => Ok(Vec::new()),
+                }
+            });
+        Ok(read.await?)
+    }
+
     /// The preset a plan is proposed from, found before anything is written: a small change may start at once.
     async fn preset_of(
         &self,
