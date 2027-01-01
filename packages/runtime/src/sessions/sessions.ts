@@ -2903,7 +2903,8 @@ export class Sessions extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${threadId}`
           if (thread === undefined) return
-          yield* addItem({ projectId: thread.projectId, threadId, sessionId }, 'notice', {
+          // One that waits for its worker has no session yet.
+          yield* addItem({ projectId: thread.projectId, threadId, ...(sessionId === '' ? {} : { sessionId }) }, 'notice', {
             source: 'runtime',
             severity: said.includes('a different model') || said.includes('no other agent') ? 'warning' : 'info',
             title: said,
@@ -2928,7 +2929,12 @@ export class Sessions extends Context.Service<
             WHERE s.thread_id = ${threadId}
             ORDER BY (SELECT max(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id) DESC,
               s.started_at DESC, s.rowid DESC LIMIT 1`
-          if (last === undefined) return false
+          // A start that waited for its worker starts with the agent it was asked for, the first on its thread too, unless its
+          // lead was changed since.
+          const kept = yield* keptOf(threadId)
+          const again = { seen: kept }
+          const asked = askedOf(kept)
+          if (last === undefined && asked === undefined) return false
           // Start on the same effective team every view shows, including a pick made after a prior change to its plan.
           const [changed] = yield* sql<{ at: string | null; agentId: string | null; model: string | null; effort: string | null }>`
             SELECT coalesce(json_extract(p.parameters, '$.leadChanged'), p.proposed_at) AS at, json_extract(s.value, '$.agentId') AS agent_id,
@@ -2937,11 +2943,11 @@ export class Sessions extends Context.Service<
               json_each(p.parameters, '$.steps') s
             WHERE t.id = ${threadId} AND t.kind = 'task' AND json_extract(s.value, '$.key') = 'implement'
             ORDER BY p.proposed_at DESC LIMIT 1`
-          // A start that waited for its worker starts with the agent it was asked for, unless its lead was changed since.
-          const kept = yield* keptOf(threadId)
-          const again = { seen: kept }
-          const asked = askedOf(kept)
-          if (asked !== undefined && asked.at >= last.startedAt && (changed?.at == null || asked.at >= changed.at)) {
+          if (
+            asked !== undefined &&
+            (last === undefined || asked.at >= last.startedAt) &&
+            (changed?.at == null || asked.at >= changed.at)
+          ) {
             if (
               (yield* start({
                 threadId,
@@ -2959,6 +2965,7 @@ export class Sessions extends Context.Service<
               return PICK_CHANGED
             return true
           }
+          if (last === undefined) return false
           const live = threads.get(threadId)
           const planned = changed?.agentId != null
           // With no plan to name one, the last on the thread, on what was picked of it that it never took: a session that ended

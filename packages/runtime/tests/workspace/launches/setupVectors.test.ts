@@ -145,6 +145,8 @@ describe.skipIf(process.platform === 'win32')('setups, as vectors', () => {
         { recorded: false, checkout: '/code/web' },
         { recorded: true, byPerson: false, checkout: null },
         { recorded: true, byPerson: true, checkout: null },
+        { recorded: false, checkout: '/code/web', worker: 'Studio' },
+        { recorded: true, checkout: null, worker: 'Studio' },
       ].map((one) => ({ name: 'web', setUp: { at, ...setUp }, ...one })),
     )
     vector(

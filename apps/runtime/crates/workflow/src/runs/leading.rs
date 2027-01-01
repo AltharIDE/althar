@@ -22,7 +22,8 @@ use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
 use super::after_stop::{RESUME, lead_kept};
-use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
+use super::capacity::{About, OnStep, UNKNOWN_RESET, last_on, out_said};
+use super::kept_answers::KeptAnswer;
 use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
 use super::resuming::{Failing, Resuming};
@@ -443,9 +444,6 @@ impl Inner {
             let Some(step) = still else {
                 return Ok(None);
             };
-            if !can_start(step.waiting.how()) {
-                return Err(ActError::owed("carrying on a step that waited for a place"));
-            }
             // What the person answered stays with it until its agent has started: a start that fails loses none of it.
             let forgets = !step.waiting.is_answered();
             let admitted = Move {
@@ -483,7 +481,16 @@ impl Inner {
         }
         if step.waiting.is_answered() {
             drop(turn);
-            let waited = (&step.waiting.place, step.waiting.since.as_str());
+            // Kept through a stop before its agent had started with it.
+            if step.waiting.place.get("restarted") == Some(&Json::Bool(true)) {
+                self.says_restarted(&step.run, &step.attempt.node).await?;
+            }
+            // One whose answer can't be read any more goes on as any a restart stopped.
+            let Some(kept) = KeptAnswer::read(&step.waiting.place) else {
+                let ran_on = step.ran_on.clone();
+                return self.carries_on_restarted(&step.on(), ran_on).await;
+            };
+            let waited = (kept, step.waiting.since.as_str());
             let carried = self.carries_on_answered(&step.run, &step.attempt.id, waited);
             return carried.await;
         }
@@ -508,7 +515,13 @@ impl Inner {
                 let at = (step.iteration, &step.attempt);
                 return self.settle_on(&step.run, at, &open.await?).await;
             }
-            _ => {}
+            "start" => {}
+            // What a stop cut short, or waits as nobody here can read.
+            _ => {
+                drop(turn);
+                let ran_on = step.ran_on.clone();
+                return self.carries_on_restarted(&step.on(), ran_on).await;
+            }
         }
         // Where its worktree is made or set up may take a while, and it is no other's: nobody waits for that.
         let turn = step.run.is_local().then_some(turn);
@@ -519,14 +532,6 @@ impl Inner {
         drop(turn);
         self.leads_first(&step.run, &step.attempt, picked).await
     }
-}
-
-/// Whether a step that starts so is started here yet.
-fn can_start(how: &str) -> bool {
-    matches!(
-        how,
-        "start" | "next" | "answered" | "handed" | "reset" | RESUME
-    )
 }
 
 impl Inner {
@@ -558,7 +563,7 @@ impl Inner {
         let about = fields! { "threadId" => &step.run.thread, "placed" => &step.attempt.id };
         let said = self.sends_by(about).await?;
         let on = (kind, step.iteration);
-        self.leads_again(&step.run, &step.attempt, on, (&lead, said))
+        self.leads_again(&step.run, &step.attempt, on, (&lead, said, true))
             .await?;
         self.touched(&step.run).await
     }
@@ -571,7 +576,22 @@ struct Placed {
     key: String,
     iteration: i64,
     config: String,
+    /// The agent it ran on, on its model; for one not started yet, the plan's for the step.
+    ran_on: Option<Planned>,
     waiting: Waiting,
+}
+
+impl Placed {
+    fn on(&self) -> OnStep {
+        OnStep {
+            run: self.run.clone(),
+            step: StepKind::of(&self.key).unwrap_or(StepKind::Implement),
+            attempt: self.attempt.clone(),
+            output: None,
+            input: "{}".to_owned(),
+            round: self.iteration,
+        }
+    }
 }
 
 fn still_waits(
@@ -579,19 +599,29 @@ fn still_waits(
     task: &str,
     attempt: &str,
 ) -> Result<Option<Placed>, ActError> {
-    type Row = (Option<String>, String, String, i64, String);
-    let still = "SELECT a.output, a.node_id, n.node_key, n.iteration, n.config FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+    type Row = (Option<String>, String, String, i64, String, Option<Planned>);
+    let still = "SELECT a.output, a.node_id, n.node_key, n.iteration, n.config,
+            coalesce(s.agent_id, json_extract(n.config, '$.agentId')) AS ran_on,
+            CASE WHEN s.id IS NULL THEN json_extract(n.config, '$.model') ELSE s.model END AS ran_model
+        FROM node_attempts a JOIN nodes n ON n.id = a.node_id LEFT JOIN provider_sessions s ON s.id = a.provider_session_id
         WHERE a.id = ?1 AND a.state = 'held' AND a.hold_reason = 'machine_busy'";
     let still: Option<Row> = first(connection, still, [attempt], |row| {
+        let model = row.get(6)?;
+        let ran_on = row.get::<_, Option<String>>(5)?.map(|agent_id| Planned {
+            agent_id,
+            model,
+            effort: None,
+        });
         Ok((
             row.get(0)?,
             row.get(1)?,
             row.get(2)?,
             row.get(3)?,
             row.get(4)?,
+            ran_on,
         ))
     })?;
-    let Some(((output, node, key, iteration, config), run)) =
+    let Some(((output, node, key, iteration, config, ran_on), run)) =
         still.zip(current_run(connection, task)?)
     else {
         return Ok(None);
@@ -606,16 +636,12 @@ fn still_waits(
         key,
         iteration,
         config,
+        ran_on,
         waiting,
     }))
 }
 
 impl Starts for Called {
-    /// A step that waits as it was to start: carrying on one a restart left comes with recovery.
-    fn takes(&self, waiter: &Waiter) -> bool {
-        waiter.how.as_deref().is_some_and(can_start)
-    }
-
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {
         let runs = self.runs().map(|runs| {
             let turn = runs.0.placing.turn();

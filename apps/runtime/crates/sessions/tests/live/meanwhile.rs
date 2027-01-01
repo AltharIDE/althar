@@ -584,3 +584,52 @@ async fn a_turn_they_interrupted_that_its_agent_never_answered_is_stopped_by_the
     let said = "SELECT payload FROM record_events WHERE type = 'turn_delivery.interrupted'";
     assert_eq!(runtime.rows(said), r#"[["{\"stoppedBy\":\"person\"}"]]"#);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_started_to_be_told_something_reads_it_in_its_first_turn() {
+    let runtime = Runtime::start().await;
+    let sessions = runtime.sessions().clone();
+    let starting = async {
+        let session = runtime.lead().await;
+        // Its turn would go on its brief alone in this time.
+        runtime.home.clock.advance(INPUT_QUIET * 10).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(runtime.script.played().prompts.len(), 0);
+        let told = message(THREAD, "Carry on with it");
+        sessions.send(told).await.unwrap();
+        session
+    };
+    let session = sessions.starting_told(THREAD, starting).await;
+    assert_eq!(sessions.on(THREAD).unwrap().session_id, session);
+    assert_eq!(runtime.turns(1).await, ["completed"]);
+    let prompts = runtime.script.played().prompts.clone();
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    for part in ["Fix the total", "Carry on with it"] {
+        assert!(prompts[0].contains(part), "{part} is in {prompts:?}");
+    }
+}
+
+/// The clock stands still, so a stop that waited out its grace would never be over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_replaced_as_another_is_started_to_be_told_something_is_not_waited_for() {
+    let runtime = led(&Arc::default()).await;
+    let sessions = runtime.sessions().clone();
+    let starting = async {
+        let told = message(THREAD, "Carry on with it");
+        sessions.send(told).await.unwrap();
+        // The one at rest is woken meanwhile, and waits for all that is said.
+        sessions.wake(THREAD);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let stopping = sessions.stop(THREAD, TurnStopper::Connection);
+        let stopped = tokio::time::timeout(Duration::from_secs(20), stopping);
+        stopped.await.expect("it stops at once").unwrap();
+        assert_eq!(runtime.rows(INPUTS), r#"[["Carry on with it","queued",0]]"#);
+        runtime.lead().await
+    };
+    sessions.starting_told(THREAD, starting).await;
+    assert_eq!(runtime.turns(2).await, ["completed", "completed"]);
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Carry on with it","delivered",0]]"#
+    );
+}

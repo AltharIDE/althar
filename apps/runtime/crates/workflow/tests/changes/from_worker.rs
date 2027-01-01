@@ -12,13 +12,11 @@ use althar_rt_workers::execution::NotPushed;
 use althar_rt_workflow::failed::Failed;
 use serde_json::Value;
 
-use crate::merged::id;
 use crate::push_left::{by_lead, turn};
 use crate::pushing::{Pushed, code, head};
 use crate::stage::{TASK, person};
 use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
-use crate::workers::WORKER;
 
 const LEFT: &str = "refs/althar/left/althar/round-up";
 const TOOK: &str = "refs/remotes/althar-worker/althar/round-up";
@@ -33,18 +31,7 @@ async fn on_worker() -> (Pushed, PathBuf) {
 async fn placed(on: &Pushed) -> PathBuf {
     on.stage.look().await;
     turn(&on.stage);
-    on.stage.run(&format!(
-        "INSERT INTO workflow_definitions (id, name, created_at) VALUES ('{definition}', 'by hand', '2026-11-02T08:00:00.000Z');
-         INSERT INTO workflow_versions (id, definition_id, version, content_hash, definition, created_at)
-           VALUES ('{version}', '{definition}', 1, '{hash}', '{{}}', '2026-11-02T08:00:00.000Z');
-         INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, state, parameters, proposed_by_actor_id, proposed_at, decided_at)
-           SELECT '{plan}', project_id, id, '{version}', 'accepted', '{{\"workerId\":\"{WORKER}\"}}', created_by_actor_id, created_at, created_at
-           FROM tasks WHERE id = '{TASK}'",
-        hash = "5".repeat(64),
-        definition = id("wdef", 7),
-        version = id("wver", 7),
-        plan = id("plan", 7),
-    ));
+    on.stage.places_on_worker();
     on.stage.workers.checks_out(&on.work)
 }
 

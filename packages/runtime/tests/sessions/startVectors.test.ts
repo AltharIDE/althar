@@ -4,7 +4,7 @@ import { afterAll, describe, it } from '@effect/vitest'
 import { Cause, Duration } from 'effect'
 
 import { startsAgain } from '../../src/agents/installs/startAgain'
-import { agentSaid } from '../../src/store/words/words'
+import { agentSaid, sentWords } from '../../src/store/words/words'
 import {
   commandOfCall,
   exitCodeIn,
@@ -47,6 +47,17 @@ const errorOf = ({ of = '', ...fields }: Failed) => {
       })
   }
 }
+
+describe('what went to a worker as a task started there', () => {
+  it('says how much, and what it carried', () => {
+    for (const sent of [
+      { bytes: 0, thin: true, keeps: true },
+      { bytes: 3_565_158, thin: false, keeps: true },
+      { bytes: 850_000, thin: false, keeps: false },
+    ])
+      vector(`sent: ${sent.bytes} bytes`, sent, sentWords(sent, 'Studio'))
+  })
+})
 
 describe('a start that failed', () => {
   const says = (name: string, failed: Failed) =>

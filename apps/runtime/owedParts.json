@@ -18,20 +18,6 @@
   ],
   "refused": [
     {
-      "of": [],
-      "part": "a setup recorded on a worker",
-      "waits": "Workers (R5)",
-      "what": "Nothing of a call: `record_setup` of the lead of a task on a worker, told it isn't done yet."
-    },
-    {
-      "of": [
-        "AnswerStuck"
-      ],
-      "part": "carrying on a step that waited for a place",
-      "waits": "The runs",
-      "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as a restart had it carried on."
-    },
-    {
       "of": [
         "ChangeTeam"
       ],

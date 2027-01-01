@@ -59,7 +59,7 @@ interface Ran {
 }
 
 const git = (cwd: string, args: ReadonlyArray<string>, env: Record<string, string> = {}): Promise<Ran> =>
-  new Promise((resolve) => {
+  new Promise<Ran>((resolve) => {
     execFile(
       'git',
       [
@@ -99,6 +99,8 @@ const git = (cwd: string, args: ReadonlyArray<string>, env: Record<string, strin
         }),
     )
   })
+    // What can't be a program's argument (a name with a NUL in it) is thrown, not called back: git did not run.
+    .catch(() => ({ code: 128, stdout: '', stderr: '' }))
 
 const said = (ran: Ran) => ran.stderr.split('\n').find((line) => line.trim() !== '') ?? 'git failed'
 
@@ -164,6 +166,8 @@ const merging = async (dir: string, merge: CopyMerge): Promise<CopyMerged> => {
   )
   if (pushed.code === 0) return { outcome: 'updated', head }
   const now = await tipOf(dir, merge.into)
+  // The push landed and only its answer was lost: the branch is on the merge made here, not on someone else's.
+  if (now === head) return { outcome: 'updated', head }
   if (now !== null && now !== read) return { outcome: 'moved', head: now }
   return { outcome: 'refused', message: said(pushed) }
 }
@@ -171,7 +175,15 @@ const merging = async (dir: string, merge: CopyMerge): Promise<CopyMerged> => {
 /** The real merge in a copy: a temporary clone, removed after. */
 export const mergeInCopy: MergeInCopy = (merge) =>
   Effect.acquireUseRelease(
-    Effect.promise(() => mkdtemp(join(tmpdir(), 'althar-update-'))),
+    Effect.tryPromise({
+      try: () => mkdtemp(join(tmpdir(), 'althar-update-')),
+      catch: (error) => (error instanceof Error ? error.message : String(error)),
+    }),
     (dir) => Effect.promise(() => merging(dir, merge)),
-    (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    // One that can't be removed is left for the computer to clean up: what the merge came to is said all the same.
+    (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }).catch(() => undefined)),
+  ).pipe(
+    Effect.catch((why) =>
+      Effect.succeed<CopyMerged>({ outcome: 'refused', message: `Althar could not make a folder to merge in: ${why}` }),
+    ),
   )

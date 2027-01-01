@@ -26,6 +26,7 @@ use super::delivering::Unended;
 use super::interrupting::StopNext;
 use super::laid_skills::LaidSkills;
 use super::left_running::{InHand, LeftRunning, still_busy};
+use super::on_worker::There;
 use super::ports::{Place, Times};
 use super::readings::Reading;
 use crate::briefs::compact::ContextUsed;
@@ -293,6 +294,8 @@ pub struct Running {
 pub(super) struct Holds {
     pub connection: Connection,
     pub skills: LaidSkills,
+    /// Its agent on its task's worker, where it runs there: kept until its connection is closed.
+    pub there: Option<There>,
 }
 
 /// A session as it stands, for what reads its thread (`RunningSummary`, packages/runtime/src/sessions/state.ts).
@@ -494,9 +497,14 @@ impl Core {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .take();
-                let Holds { connection, skills } = held?;
+                let Holds {
+                    connection,
+                    skills,
+                    there,
+                } = held?;
                 going.revoke_tools();
                 let report = connection.close().await;
+                drop(there);
                 skills.away().await;
                 report
             });

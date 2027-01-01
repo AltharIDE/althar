@@ -156,8 +156,8 @@ export const commentOnIssue = (
     if (product === 'github') {
       const [repository = '', number = ''] = issue.ref.split('#')
       const target = yield* api.request({ path: `/repos/${repository}/issues/comments/${encodeURIComponent(comment)}` })
-      const parsed = yield* decode(product, Schema.Struct({ issue_url: Schema.String }), target.body)
-      return new URL(parsed.issue_url).pathname.toLowerCase().endsWith(`/repos/${repository}/issues/${number}`.toLowerCase())
+      const parsed = yield* decode(product, Schema.Struct({ issue_url: Schema.URLFromString }), target.body)
+      return parsed.issue_url.pathname.toLowerCase().endsWith(`/repos/${repository}/issues/${number}`.toLowerCase())
     }
     return true
   })

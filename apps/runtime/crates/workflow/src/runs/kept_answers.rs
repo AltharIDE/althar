@@ -21,20 +21,33 @@ use super::stuck_info::StuckInfo;
 use super::waiting::Waiting;
 
 /// The answer a step waits for its place with, or was let into it with and hasn't started on yet.
-struct KeptAnswer {
+pub(super) struct KeptAnswer {
     info: StuckInfo,
     answer: StepAnswer,
     sender: Option<Sender>,
+    /// Whose doing it is that the step carries on: the person's answer, or a step under way they handed on.
+    by: Order,
 }
 
 impl KeptAnswer {
-    fn read(place: &Json) -> Option<Self> {
+    pub(super) fn read(place: &Json) -> Option<Self> {
         Some(Self {
             info: StuckInfo::read(place.get("info")?.clone()),
             answer: StepAnswer::read(place.get("answer")?)?,
             sender: place.get("sender").and_then(Sender::read),
+            by: match place.text_of("how") {
+                Some("answered") => Order::Person,
+                _ => Order::Underway,
+            },
         })
     }
+}
+
+/// How a step let into its place with the person's answer started, and since when it had waited; none where it had none.
+pub(super) fn kept_in(output: Option<&str>) -> Option<(Json, String)> {
+    let waited = Waiting::read(output, "");
+    let answered = waited.is_answered() && KeptAnswer::read(&waited.place).is_some();
+    answered.then_some((waited.place, waited.since))
 }
 
 /// The answer on what was picked before it, where the agent picked then couldn't start and is tried again with nothing else
@@ -157,6 +170,7 @@ impl Inner {
             info,
             answer,
             sender,
+            ..
         } = KeptAnswer::read(&waited.place).filter(|_| waited.is_answered())?;
         if matches!(answer, StepAnswer::Tell { .. }) {
             let envelope = self.answered_by(attempt_id, &waited.since);
@@ -176,27 +190,41 @@ impl Inner {
         })
     }
 
+    /// Asks the person again about a step they answered for that Althar crashed on twice, before its agent had started: what
+    /// they told it is kept in its thread, and the call is of who they picked.
+    pub(super) async fn asks_what_was_answered(
+        &self,
+        run: &Run,
+        attempt_id: &str,
+        output: Option<&str>,
+    ) -> Result<(), ActError> {
+        self.keeps_words(run, attempt_id, output).await;
+        let Some(KeptAnswer { info, answer, .. }) =
+            KeptAnswer::read(&Waiting::read(output, "").place)
+        else {
+            return Ok(());
+        };
+        let asks = asked_again(&info, &answer, ("restarted", None));
+        self.stuck(run, Some(attempt_id), asks).await.map(drop)
+    }
+
     /// Carries on a step the person answered for, now it has the place it waited for.
     pub(super) async fn carries_on_answered(
         self: &Arc<Self>,
         run: &Run,
         attempt_id: &str,
-        (place, since): (&Json, &str),
+        (kept, since): (KeptAnswer, &str),
     ) -> Result<(), ActError> {
-        let Some(kept) = KeptAnswer::read(place) else {
-            return Err(ActError::owed("carrying on a step that waited for a place"));
-        };
         let KeptAnswer {
             info,
             answer,
             sender,
+            by,
         } = kept;
         let envelope = self.answered_by(attempt_id, since);
         let carrying = Carrying {
-            by: match place.text_of("how") {
-                Some("answered") => Order::Person,
-                _ => Order::Underway,
-            },
+            by,
+            itself: by != Order::Person,
             ..Carrying::of(answer.clone(), envelope, sender)
         };
         let carried = self.carries_on(run, Some(attempt_id), &info, carrying.clone());

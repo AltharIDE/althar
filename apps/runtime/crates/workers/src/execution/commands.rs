@@ -13,6 +13,7 @@ use super::opening::{LOOKS_EVERY, TAKING_UP_FOR};
 use crate::folder::copy::home_copy_file;
 use crate::runs::commands::{Fronts, Hears, Kind, Managed, Starts};
 use crate::runs::files::{FileRead, Ref};
+use crate::runs::said::ServerProgram;
 use crate::runs::settled::Refused;
 
 /// As many refs as the workspace keeps bringing to a task's folder, the latest: as many as one bring sets.
@@ -73,6 +74,15 @@ impl Execution {
         listed.any(|one| {
             one.worker_id == worker_id && one.capabilities.iter().any(|can| can.managed_preview)
         })
+    }
+
+    /// Where a connected worker has each program the person's MCP servers start, as [`Pool::server_programs`] says.
+    #[allow(
+        clippy::option_option,
+        reason = "the three are told apart by whoever asks"
+    )]
+    pub fn server_programs(&self, worker_id: &str) -> Option<Option<Vec<ServerProgram>>> {
+        self.pool().ok()?.server_programs(worker_id)
     }
 
     /// Whether a task's folder is open on its worker.

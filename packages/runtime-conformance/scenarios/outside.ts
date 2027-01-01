@@ -1,5 +1,5 @@
 import type { Scenario } from '../src/index'
-import { goesOn, looked, MADE, onHost, reports, tells, under } from './finishing'
+import { goesOn, looked, MADE, onHost, reports, stillSays, tells, under } from './finishing'
 import { folders as hosted } from './pushes'
 import type { Step } from './turns'
 
@@ -42,7 +42,7 @@ const reads = (words: string): ReadonlyArray<Step> => [...goesOn(1), says(words)
  * Its wait looked at for the first time, a second after its turn, which goes by on the computer's own clock (`SHORT_SLEEP`): the
  * clock here is moved on no further before that, or how far it had come by then would be a matter of how fast the harness is.
  */
-const begins: ReadonlyArray<Step> = [...goesOn(1), says('"lastCheck":"2026')]
+const begins: ReadonlyArray<Step> = [says('Waiting: '), ...goesOn(1), says('"lastCheck":"2026')]
 
 /** All but the feed: which step hears that first look is a matter of time too. */
 const APART = ['answers ›', 'database ›', 'disk ›']
@@ -80,7 +80,7 @@ export const outside: ReadonlyArray<Scenario> = [
           waits(' The  release\n goes out ', [time('09:02:00'), time('09:20:00')]),
           waits('Something else', [time('09:03:00')]),
           { call: 'finish_step', input: { summary: 'Done.' }, refused: true },
-          { say: 'I wait for it.' },
+          stillSays('I wait for it.'),
         ],
         ends,
       ],
@@ -94,7 +94,7 @@ export const outside: ReadonlyArray<Scenario> = [
     folders: MADE,
     turns: {
       lead: [
-        [waits('The release', [time('09:03:00')]), { say: 'I wait.' }],
+        [waits('The release', [time('09:03:00')]), stillSays('I wait.')],
         [{ say: 'I look at the tax first.' }, { steered: 'takes' }],
       ],
     },
@@ -117,7 +117,7 @@ export const outside: ReadonlyArray<Scenario> = [
     compared: TOLD,
     folders: MADE,
     turns: {
-      lead: [[waits('The release', [time('09:01:00')]), { say: 'I wait.' }], [{ say: 'Noted.' }], ends],
+      lead: [[waits('The release', [time('09:01:00')]), stillSays('I wait.')], [{ say: 'Noted.' }], ends],
     },
     steps: [
       ...under(['ledger']),
@@ -137,7 +137,7 @@ export const outside: ReadonlyArray<Scenario> = [
     compared: APART,
     folders: hosted,
     turns: {
-      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), { say: 'I wait for it.' }], ends],
+      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), stillSays('I wait for it.')], ends],
     },
     steps: [
       ...onHost(true).slice(0, -1),
@@ -157,7 +157,7 @@ export const outside: ReadonlyArray<Scenario> = [
     compared: APART,
     folders: hosted,
     turns: {
-      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), { say: 'I wait for it.' }], ends],
+      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), stillSays('I wait for it.')], ends],
     },
     steps: [
       ...onHost(true).slice(0, -1),
@@ -182,7 +182,7 @@ export const outside: ReadonlyArray<Scenario> = [
     compared: APART,
     folders: hosted,
     turns: {
-      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), { say: 'I wait for it.' }]],
+      lead: [[waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }), stillSays('I wait for it.')]],
     },
     steps: [
       ...onHost(true).slice(0, -1),
@@ -205,7 +205,7 @@ export const outside: ReadonlyArray<Scenario> = [
         [
           refused('The fix', [{ ...pull(1, 'merged'), repository: 'ledger' }]),
           waits('The fix is merged', [pull(1, 'merged')], { timeout_seconds: 60 }),
-          { say: 'I wait for it.' },
+          stillSays('I wait for it.'),
         ],
         ends,
       ],
@@ -236,7 +236,7 @@ export const outside: ReadonlyArray<Scenario> = [
           waits('Both are through', [pull(1, 'changed'), pull(2, 'checks_complete'), checks('main', 'checks_passed'), time('09:01:00')], {
             mode: 'all',
           }),
-          { say: 'I wait for them.' },
+          stillSays('I wait for them.'),
         ],
         ends,
       ],
@@ -266,8 +266,8 @@ export const outside: ReadonlyArray<Scenario> = [
     folders: hosted,
     turns: {
       lead: [
-        [waits('The fix is merged', [pull(1, 'merged')]), { say: 'I wait for it.' }],
-        [refused('Another', [pull(9, 'changed')]), waits('Another', [pull(9, 'merged')]), { say: 'I wait for another.' }],
+        [waits('The fix is merged', [pull(1, 'merged')]), stillSays('I wait for it.')],
+        [refused('Another', [pull(9, 'changed')]), waits('Another', [pull(9, 'merged')]), stillSays('I wait for another.')],
       ],
     },
     steps: [
@@ -293,7 +293,7 @@ export const outside: ReadonlyArray<Scenario> = [
     compared: APART,
     folders: hosted,
     turns: {
-      lead: [[waits('The fix is merged', [pull(1, 'merged')]), { say: 'I wait for it.' }], ends],
+      lead: [[waits('The fix is merged', [pull(1, 'merged')]), stillSays('I wait for it.')], ends],
     },
     steps: [
       ...onHost(true).slice(0, -1),
