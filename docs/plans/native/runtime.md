@@ -443,13 +443,26 @@ bundle in its place (`apps/native/scripts/package/launchTimes.ts`; by hand, `nat
 | Windows, x64 | 151 (118–310) | 691 (508–760) | **228** (211–377) | 920 (774–1012) |
 | macOS, Apple silicon | 412 (321–648) | 983 (777–1260) | **802** (697–1163) | 1326 (1020–1532) |
 
-Ready is the app's word that the runtime is, from the app's own start; a Mac takes some 320 ms of it before the app starts either. The launch not counted, the first
-of each copy on that machine, took 1.3 to 4.3 s on either runtime. There is one of each, the Rust's always the first, so it compares nothing. On the Mac the Rust was ready
-only after 3.0 s then, against 1.8 s: to be looked at, as it is what a person's first launch of a version is.
+Ready is the app's word that the runtime is, from the app's own start; a Mac takes some 300 ms of it before the app starts either.
 
-**What the build costs there.** Fat LTO of the runtime took 21 min on Linux, 43 on Windows, and 85 and 75 on a Mac, once for each processor: with the rest, a Mac's job was 3 h 45 min,
-unsigned. `release.yml` gives it 5 hours, with notarizing to come on top. Should that be too slow, thin LTO of the same mix is the first thing to try:
-32 MB more, at 10 min against 18 where both were measured. Or each of a Mac's processors on a runner of its own.
+**The first launch on a Mac** was slower still, and it is one command. On a new profile the runtime makes the repository of the place for chats with no project
+before it says it is ready (`Chats::begin`, `computerChats.ts`), and `/usr/bin/git` is Apple's stand-in there, which first finds the developer tools: watched on
+a fresh runner, that `git init` took 2.0 s with the Rust opened first (ready after 4.1 s), and 3.6 s with the TypeScript opened first (6.4 s). Whichever is opened
+second pays none of it. It is the first launch of a new person, not of a new version, and the same in both runtimes. It isn't the system's check of a new program:
+signed anew, the Rust's of 107 MB starts alone in 12 ms against 6 the next time, one of 144 MB in 12 to 14, and Node in 32 against 17. In the app, a copy signed
+anew was ready in some 570 ms on the Rust and 1,060 to 1,240 on the TypeScript (medians of four, in three runs). So neither a smaller program nor an earlier start of it gains
+anything to speak of. What would is to say ready first and make the place after: not done, as the window would then have to show Home before the place is there.
+
+**A Mac's is built with thin LTO** (`apps/native/scripts/package/program.ts`). Fat took 85 and 75 min there, once for each processor, 74 of the 85 putting the program together on
+one thread, and a Mac's whole job 3 h 45 min, unsigned. Thin takes 23 min. Side by side on Apple silicon (run 53081888762, 30 launches each):
+
+| Build | Program | Ready | First screen | At rest |
+|---|---:|---:|---:|---:|
+| Fat | 107 MB | 369 (269–677) | 740 (406–1250) | 23 MB |
+| Thin | 144 MB | 376 (276–699) | 639 (394–1607) | 23 MB |
+| The TypeScript, on Node | | 863 (593–1550) | 1234 (807–2340) | 136 MB |
+
+At rest is what the system counts as the process's own, 30 s after the first screen. Linux and Windows keep fat LTO, at 21 and 43 min.
 
 For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
 
