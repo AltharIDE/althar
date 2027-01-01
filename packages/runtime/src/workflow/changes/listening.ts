@@ -433,11 +433,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
     const unfinished = (link: LinkRow, kind: string, id: string) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const [left] = yield* sql<{ one: number }>`
-          SELECT 1 AS one FROM observations o JOIN external_links l ON l.id = o.subject_id
+        const since = yield* sql<{ payload: string }>`
+          SELECT o.payload FROM observations o JOIN external_links l ON l.id = o.subject_id
           WHERE o.subject_type = 'external_link' AND o.subject_id = ${link.id} AND o.kind = ${kind}
-            AND json_extract(o.payload, '$.id') = ${id} AND (l.polled_at IS NULL OR o.observed_at > l.polled_at) LIMIT 1`
-        return left !== undefined
+            AND (l.polled_at IS NULL OR o.observed_at > l.polled_at)`
+        return since.some((one) => (JSON.parse(one.payload) as { readonly id?: string }).id === id)
       })
 
     /** Records something heard once; whether it was new. */

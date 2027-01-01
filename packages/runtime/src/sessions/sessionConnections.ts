@@ -25,6 +25,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
 import { heldSkillsFor, serversFor } from '../agents/tools/agentTools'
 import { touchCard } from '../store/threads/cards'
+import { contentOf } from '../store/threads/itemContent'
 import { type AgentEntry, RuntimeConfig, type RuntimeOptions, SIGNED_OUT_GIT_CONFIG } from '../store/instance/config'
 import { redact } from '../store/artifacts/diagnostics'
 import { SessionFailed } from '../kit/errors/errors'
@@ -482,14 +483,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     Effect.gen(function* () {
       if (thread.role === 'coordinator') return false
       const sql = yield* SqlClient.SqlClient
-      const [last] = yield* sql<{ title: string; description: string | null }>`
-        SELECT json_extract(i.content, '$.title') AS title, json_extract(i.content, '$.description') AS description FROM thread_items i
-        WHERE i.thread_id = ${thread.threadId} AND i.kind = 'notice' AND json_extract(i.content, '$.startFailed') IS NOT NULL
+      const since = yield* sql<{ content: string }>`
+        SELECT i.content FROM thread_items i WHERE i.thread_id = ${thread.threadId} AND i.kind = 'notice'
           AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = i.thread_id AND d.requested_at > i.created_at)
           AND EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
             JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${thread.taskId} AND r.state = 'running' AND a.state = 'held')
-        ORDER BY i.sequence DESC LIMIT 1`
-      return last !== undefined && last.title === notice.title && last.description === (notice.description ?? null)
+        ORDER BY i.sequence DESC`
+      const last = since.map(({ content }) => contentOf('notice', content)).find((said) => said?.startFailed !== undefined)
+      return last !== undefined && last.title === notice.title && last.description === notice.description
     })
 
   /**
