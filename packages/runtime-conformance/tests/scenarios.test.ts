@@ -63,11 +63,17 @@ const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
           : [name, ...(name === 'does' ? [`does ${String(given)}`] : [])],
       )
 
-/** The first scenario to take each kind of step, and to start from each profile; and each a worker does its work in, as what it does is the harness's. */
+/** The first scenario to take each kind of step, to say each thing of itself, and to start from each profile; and each a worker does its work in, as what it does is the harness's. */
 const firstOfEach = (ours: ReadonlyArray<Scenario>): ReadonlySet<unknown> => {
   const firsts = new Map<string, Scenario>()
   for (const scenario of ours)
-    for (const kind of [`seed ${scenario.seed ?? ''}`, ...scenario.steps.flatMap(kindsOf)])
+    for (const kind of [
+      `seed ${scenario.seed ?? ''}`,
+      ...Object.keys(scenario).map((name) => `scenario.${name}`),
+      // What is done by hand isn't settled where the step after it waits for what comes of it.
+      ...(scenario.steps.some((step, at) => 'byHand' in step && 'until' in (scenario.steps[at + 1] ?? {})) ? ['byHand, waited for'] : []),
+      ...scenario.steps.flatMap(kindsOf),
+    ])
       if (!firsts.has(kind)) firsts.set(kind, scenario)
   return new Set([...firsts.values(), ...ours.filter(({ steps }) => steps.some((step) => 'worker' in step))])
 }
