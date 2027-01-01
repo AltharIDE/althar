@@ -299,6 +299,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-rt-host"
+version = "0.0.0"
+dependencies = [
+ "althar-git",
+ "althar-kit",
+ "althar-rt-place",
+ "althar-web",
+ "base64 0.22.1",
+ "futures-util",
+ "getrandom 0.4.3",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "althar-rt-place"
 version = "0.0.0"
 dependencies = [
