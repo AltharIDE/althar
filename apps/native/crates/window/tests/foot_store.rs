@@ -17,6 +17,7 @@ use althar_window::features::foot::shown::FootShown;
 use althar_window::features::foot::store::{
     Attach, Choice, FootStore, HEIGHT, TerminalKey, terminal_names,
 };
+use althar_window::model::moved;
 use althar_window::state::Saved;
 use serde_json::json;
 
@@ -183,6 +184,27 @@ fn shows_a_terminal_at_once_raised_and_sends_what_is_typed_to_its_shell_in_order
         .map(|one| (one.id.clone(), one.opening))
         .collect();
     assert_eq!(shown, [(id, false)]);
+}
+
+/// A view asks for its session each time it draws, and every view goes by how often anything changed: said to have, each frame
+/// would bring the next.
+#[test]
+fn a_terminal_drawn_typed_in_or_sized_has_nothing_else_drawn_again() {
+    let opened = opened();
+    answering(&opened);
+    let (store, _) = store_of(&opened, &Saved::in_memory());
+    opened.runtime.run();
+    let id = store.open_terminal(None, None, "A task");
+    let session = store.session_of(&id);
+    opened.runtime.adjust(400);
+    opened.runtime.run();
+    let was = moved();
+    assert_eq!(store.session_of(&id), session);
+    store.typed(&id, "ls\r");
+    store.resized(&id, 100, 30);
+    opened.runtime.run();
+    assert_eq!(opened.calls.made_of("WriteTerminal").len(), 1);
+    assert_eq!(moved(), was);
 }
 
 #[test]

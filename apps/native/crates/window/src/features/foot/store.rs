@@ -431,8 +431,10 @@ impl FootStore {
 
     /// A terminal's session as it stands: a number, new each time the terminal is attached afresh. Made as it is first
     /// shown; one the runtime already has attaches its output at once.
+    ///
+    /// Asked each time the terminal is drawn, so it tells no view: told, they would all be drawn again for it, without end.
     pub fn session_of(&self, id: &str) -> u64 {
-        let (session, ready) = self.core.held.update(|held| {
+        let (session, ready) = self.core.held.quietly(|held| {
             if let Some(there) = held.attached.get(id) {
                 return (there.session, false);
             }
@@ -480,7 +482,7 @@ impl FootStore {
     /// Has what the terminal's shell prints go to what draws it: what it printed so far first, then each piece as it
     /// comes, kept here no longer.
     pub fn draw_on(&self, id: &str, draws: Draws) {
-        let so_far = self.core.held.update(|held| {
+        let so_far = self.core.held.quietly(|held| {
             let one = held.attached.get_mut(id)?;
             one.draws = Some(draws.clone());
             Some(std::mem::take(&mut one.printed))
@@ -495,7 +497,7 @@ impl FootStore {
         let known = self
             .core
             .held
-            .update(|held| match held.attached.get_mut(id) {
+            .quietly(|held| match held.attached.get_mut(id) {
                 Some(one) => {
                     one.waiting.push_str(data);
                     true
@@ -512,7 +514,7 @@ impl FootStore {
         let ready = self
             .core
             .held
-            .update(|held| match held.attached.get_mut(id) {
+            .quietly(|held| match held.attached.get_mut(id) {
                 Some(one) => {
                     one.cols = cols;
                     one.rows = rows;
@@ -831,9 +833,9 @@ impl FootStore {
         });
     }
 
-    /// Sends what waits to be written, one write at a time, in order.
+    /// Sends what waits to be written, one write at a time, in order. No view shows what waits, or that it goes.
     fn pump(&self, id: &str) {
-        let data = self.core.held.update(|held| {
+        let data = self.core.held.quietly(|held| {
             let one = held.attached.get_mut(id)?;
             if !one.ready || one.writing || one.waiting.is_empty() {
                 return None;
@@ -854,7 +856,7 @@ impl FootStore {
                     extra: Default::default(),
                 })
                 .await;
-            store.core.held.update(|held| {
+            store.core.held.quietly(|held| {
                 if let Some(one) = held.attached.get_mut(&id) {
                     one.writing = false;
                 }
@@ -886,7 +888,7 @@ impl FootStore {
             }
         });
         let guard = (self.core.attach)(id.to_owned(), on);
-        self.core.held.update(|held| {
+        self.core.held.quietly(|held| {
             if let Some(one) = held.attached.get_mut(id) {
                 one.listening = Some(guard);
             }

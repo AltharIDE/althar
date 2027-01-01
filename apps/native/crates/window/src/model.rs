@@ -50,6 +50,39 @@ pub(crate) fn let_go() {
     HELD.set(None);
 }
 
+/// What lands on the window's thread, a line each in the log where how long frames took is asked for (`GPUI_MEASUREMENTS`): what a
+/// late frame was late for (conformance/budget/feel.ts, `busy`). All at one clock, which starts as it is first read.
+#[cfg(feature = "test-hooks")]
+pub mod landed {
+    use std::panic::Location;
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    /// Whether it is asked for.
+    pub fn said() -> bool {
+        static SAID: OnceLock<bool> = OnceLock::new();
+        *SAID.get_or_init(|| std::env::var("GPUI_MEASUREMENTS").is_ok_and(|said| said == "1"))
+    }
+
+    /// Now by that clock, in ms.
+    pub fn now() -> f64 {
+        static SINCE: OnceLock<Instant> = OnceLock::new();
+        SINCE.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+    }
+
+    pub fn say(what: &str) {
+        if said() {
+            eprintln!("landed at {:.1} ms: {what}", now());
+        }
+    }
+
+    pub(super) fn changed(by: &Location) {
+        if said() {
+            say(&format!("changed by {}:{}", by.file(), by.line()));
+        }
+    }
+}
+
 /// How long the count is held at the most, should nothing let it go: what was to, went.
 const AT_MOST: Duration = Duration::from_millis(500);
 
@@ -173,7 +206,10 @@ impl Scope {
     }
 
     /// Tells the view a model on it changed.
+    #[cfg_attr(feature = "test-hooks", track_caller)]
     pub fn changed(&self) {
+        #[cfg(feature = "test-hooks")]
+        landed::changed(std::panic::Location::caller());
         if !self.apart {
             self.may_hold();
             MOVED.set(MOVED.get() + 1);
@@ -315,6 +351,7 @@ impl<T: 'static> State<T> {
     }
 
     /// Changes it, and tells the view.
+    #[cfg_attr(feature = "test-hooks", track_caller)]
     pub fn update<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
         let made = change(&mut self.inner.value.borrow_mut());
         self.inner.scope.changed();
@@ -327,6 +364,7 @@ impl<T: 'static> State<T> {
     }
 
     /// Changes it where `change` says it did, telling the view only then.
+    #[cfg_attr(feature = "test-hooks", track_caller)]
     pub fn update_if(&self, change: impl FnOnce(&mut T) -> bool) -> bool {
         let changed = change(&mut self.inner.value.borrow_mut());
         if changed {
@@ -335,6 +373,7 @@ impl<T: 'static> State<T> {
         changed
     }
 
+    #[cfg_attr(feature = "test-hooks", track_caller)]
     pub fn set(&self, value: T) {
         self.update(|was| *was = value);
     }
@@ -350,6 +389,7 @@ impl<T: 'static> State<T> {
 impl<T: 'static> State<Option<T>> {
     /// What it holds, taken from it, telling the view only where it held something: one that takes as it draws would
     /// otherwise be drawn again for ever.
+    #[cfg_attr(feature = "test-hooks", track_caller)]
     pub fn take(&self) -> Option<T> {
         let taken = self.inner.value.borrow_mut().take();
         if taken.is_some() {

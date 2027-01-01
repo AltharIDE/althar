@@ -47,6 +47,7 @@ const ROWS = [
   'resizing',
   'streaming',
   'working',
+  'busy',
 ] as const
 
 const native = resolve(import.meta.dir, '../..')
@@ -134,6 +135,8 @@ interface Hand {
   readonly act: (what: string) => Promise<Seen>
   /** Has the native app move as it did before its frames were drawn for when they are seen, or as it does. */
   readonly before: (on: boolean) => Promise<void>
+  /** Has each act answered after so many ms at the most, though what goes on by itself has frames come on. */
+  readonly within: (ms: number) => Promise<void>
   /** Watches the window's first pixels alone, so many across and down. */
   readonly watch: (width: number, height: number) => void
 }
@@ -264,7 +267,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   const keep = (what: string, seen: ReadonlyArray<Seen>) =>
     writeFileSync(
       join(out, `feel-frames-${app}-${what.replace(/[^a-z]+/gi, '-')}.json`),
-      JSON.stringify(seen.map(({ showed, late }) => ({ showed, late }))),
+      JSON.stringify(seen.map(({ showed, late, clock }) => ({ showed, late, clock }))),
     )
   const row = (what: string, figures: Figures) => {
     const all = app === 'electron' ? figures : { ...figures, ...work(log) }
@@ -682,6 +685,110 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     row('a board with an agent at work in two, left alone', evenness([seen]))
   }
 
+  // As it is used, which none of the others is: the same acts with nothing going on, and then with an agent's answer coming in the
+  // thread on show, two more at work in tasks on the board, and a terminal printing.
+  if (only.includes('busy') && inside) {
+    const late = (seen: ReadonlyArray<Seen>, from: number, to: number): Figures => {
+      const steps = seen.flatMap((one) => {
+        const shown = (one.showed ?? []).filter(({ at: when }) => when >= from && when <= to)
+        return shown.slice(1).map((next, i) => Math.max(1, Math.round((next.at - (shown[i]?.at ?? next.at)) / every(one))))
+      })
+      const of = (least: number) => round((steps.filter((one) => one >= least).length / steps.length) * 100)
+      const whole = steps.reduce((sum, one) => sum + one, 0)
+      return {
+        'display, Hz': round(1000 / every(seen[0] ?? { first: null, whole: null, over: false, frames: [], letters: [] })),
+        frames: steps.length,
+        'late, %': of(2),
+        'late by more than one step, %': of(3),
+        'steps with nothing new, %': round(((whole - steps.length) / whole) * 100),
+        'worst, ms': round(worst(steps) * every(seen[0] ?? { first: null, whole: null, over: false, frames: [], letters: [] })),
+      }
+    }
+    /** A flick one way and the other, while what is scrolled moves: judged from under way until it creeps. */
+    const scrolls = async (what: string, x: number, y: number, first: 1 | -1 = 1) => {
+      const seen: Seen[] = []
+      begins()
+      for (let n = 0; n < rounds * 2; n++) {
+        const hand = flick({ seed: n + 1 })
+        const turn = n % 2 === 0 ? first : -first
+        const deltas = hand.deltas.map(({ felt, heard, by }) => [round(felt), round(heard), by * turn])
+        seen.push(await act(`flick ${Math.round(x)} ${Math.round(y)} ${JSON.stringify(deltas)}`))
+      }
+      keep(what, seen)
+      row(what, late(seen, 60, 1100))
+    }
+    /** What an act has move, from its first frame until `lasts` ms after it: what goes on by itself meanwhile is no part of it. */
+    const moves = async (what: string, lasts: number, acts: ReadonlyArray<string | (() => Promise<Seen>)>) => {
+      const seen: Seen[] = []
+      begins()
+      try {
+        for (let n = 0; n < rounds; n++) for (const one of acts) seen.push(await (typeof one === 'string' ? act(one) : one()))
+      } catch (why) {
+        say(`  ${what}: left out, ${why instanceof Error ? why.message : String(why)}`)
+        return
+      }
+      keep(what, seen)
+      row(what, late(seen, 0, lasts))
+    }
+    const press = (name: RegExp) => async () => {
+      const one = await found(name)
+      return act(`click ${one.x} ${one.y}`)
+    }
+    const all = async (how: string) => {
+      await open({ thread: thread(long) })
+      await rest()
+      await shot(`busy-thread-${how}`)
+      await scrolls(`${how}: back through the thread`, width / 2, height / 2, -1)
+      await moves(`${how}: the finder`, 400, ['key ctrl+k', 'key Escape'])
+      await click(/^Outputs/)
+      await rest()
+      await moves(`${how}: the changes`, 600, ['key ctrl+d', 'key Escape'])
+      await act('key ctrl+d')
+      await rest()
+      await shot(`busy-diff-${how}`)
+      await scrolls(`${how}: a diff`, width * 0.65, height / 2)
+      await act('key Escape')
+      await hand.go(`#/projects/${project}?room=board`)
+      await rest()
+      await shot(`busy-board-${how}`)
+      await scrolls(`${how}: the board`, width * 0.15, height * 0.5)
+      // Each is there no more for the next.
+      await moves(`${how}: a card moving to another lane`, 600, [press(/^Done$/)])
+    }
+    await hand.within(3000)
+    await all('calm')
+    for (const title of [other, unopened[0] ?? other, long]) {
+      await open({ thread: thread(title) })
+      await rest()
+      await click(/^Tell /)
+      // Some ten minutes of it, more than all that follows takes.
+      await act('key w o r k space bracketleft w o r k s colon 9 0 bracketright')
+      await act('send Return')
+      await act('watch 1500')
+    }
+    // And a shell printing ten lines a second, its drawer put away: a press on what it stands over would be the drawer's.
+    const prints = '/tmp/prints'
+    writeFileSync(prints, 'n=0; while :; do n=$((n+1)); echo "built in $n ms, and watching for changes"; sleep 0.1; done\n')
+    await act('key control+grave')
+    await act('wait 2500')
+    await act('key s h space slash t m p slash p r i n t s')
+    await act('send Return')
+    await act('wait 1000')
+    await act('key control+grave')
+    await act('wait 1000')
+    await all('at work')
+    // And its drawer up, over the foot of what is scrolled.
+    await open({ thread: thread(long) })
+    await act('key control+grave')
+    await rest()
+    await shot('busy-terminal')
+    await scrolls('at work, a terminal up: back through the thread', width / 2, height * 0.35, -1)
+    await hand.go(`#/projects/${project}?room=board`)
+    await rest()
+    await scrolls('at work, a terminal up: the board', width * 0.15, height * 0.35)
+    await hand.within(15_000)
+  }
+
   row('memory held at the end', {
     MB: round(
       tree(hand.driver.root())
@@ -751,6 +858,9 @@ const on = async (app: string) => {
       },
       before: async (on) => {
         await driven.ask(`felt before ${on ? 'on' : 'off'}`)
+      },
+      within: async (ms) => {
+        if (electron === undefined) await driven.ask(`felt longest ${ms}`)
       },
       go: async (address) => {
         if (electron === undefined) await driven.ask(`go ${address}`)
