@@ -1799,12 +1799,7 @@ export class Sessions extends Context.Service<
           return yield* Effect.gen(function* () {
             let said: string | undefined
             for (;;) {
-              if (yield* Deferred.isDone(calledOff))
-                return yield* new SessionFailed({
-                  agentId,
-                  reason: 'Stopped while it waited for its worker.',
-                  summary: 'Stopped while it waited for its worker.',
-                })
+              if (yield* Deferred.isDone(calledOff)) return yield* stoppedStart(agentId, 'Stopped while it waited for its worker.')
               yield* notAbandoned(threadId)
               const hold = holdOn(platform, row.projectId, workerId, folder?.id)
               const waited = (yield* Clock.currentTimeMillis) - since

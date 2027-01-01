@@ -343,7 +343,7 @@ impl Core {
             return Err(call.failure(agent_id, STOPPED_WAITING).into());
         }
         if call.is_off() {
-            return Err(SessionFailed::said(agent_id, STOPPED_WAITING).into());
+            return Err(SessionFailed::stopped(agent_id, STOPPED_WAITING).into());
         }
         let thread = starts.asked.thread_id.clone();
         let read = self.reads.run(Lane::Interactive, move |connection| {
