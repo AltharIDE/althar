@@ -71,6 +71,8 @@ export interface Starting {
   readonly attestationRoot?: Uint8Array
   /** Where Althar Cloud is, faked (cloud.ts); nowhere unless said. */
   readonly cloud?: string
+  /** How the computer it is on is pressed; not at all unless said. */
+  readonly pressure?: 'memory' | 'cpu'
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -145,6 +147,7 @@ export const processRuntime = ({
   phones,
   attestationRoot,
   cloud = 'http://127.0.0.1:9',
+  pressure,
 }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
@@ -168,6 +171,7 @@ export const processRuntime = ({
             ALTHAR_FAKE_AGENTS: '1',
             ALTHAR_FAKE_AGENT: FAKE_AGENT,
             ...(script === undefined ? {} : { [FAKE_SCRIPT]: script }),
+            ...(pressure === undefined ? {} : { ALTHAR_FAKE_PRESSURE: pressure }),
             ...(phones === undefined ? {} : { ALTHAR_PHONE_HOST: phones.host, ALTHAR_PHONE_PORT: String(phones.port) }),
             ...(attestationRoot === undefined ? {} : { ALTHAR_FAKE_ATTESTATION_ROOT: Buffer.from(attestationRoot).toString('base64') }),
             [TEST_CONTROL]: JSON.stringify(start),

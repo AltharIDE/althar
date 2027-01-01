@@ -173,6 +173,18 @@ impl Control {
         self.0.ended.cancelled().await;
     }
 
+    /// Holds this thread until what was said so far has gone to the app, or the pipe has ended, no longer than `within`: for a
+    /// panic, whose unwinding takes the pipe down. Others must be moving the pipe meanwhile.
+    pub fn held_until_flushed(&self, within: std::time::Duration) {
+        let began = std::time::Instant::now();
+        while !self.ended()
+            && self.0.waiting.load(Ordering::Acquire) > 0
+            && began.elapsed() < within
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// Over once what was said so far has gone to the app, or the pipe has ended.
     pub async fn flushed(&self) {
         while !self.ended() && self.0.waiting.load(Ordering::Acquire) > 0 {

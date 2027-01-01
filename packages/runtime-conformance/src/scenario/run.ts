@@ -276,6 +276,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             phones: { host: PHONE_HOST, port },
             attestationRoot: approvals.root,
             ...(cloud === undefined ? {} : { cloud: cloud.origin }),
+            ...(scenario.pressure === undefined ? {} : { pressure: scenario.pressure }),
           }
           return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
         })

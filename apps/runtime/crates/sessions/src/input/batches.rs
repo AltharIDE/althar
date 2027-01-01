@@ -43,12 +43,12 @@ impl Batch {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// How long of its quiet is left at `now`; none while something is being prepared.
-    fn left(&self, now: i64) -> Option<i64> {
+    /// When its quiet is over; none while something is being prepared.
+    fn quiet_at(&self) -> Option<i64> {
         let state = self.state();
         (state.pending == 0).then(|| match state.said {
-            true => state.last + INPUT_QUIET.as_millis() as i64 - now,
-            false => 0,
+            true => state.last + INPUT_QUIET.as_millis() as i64,
+            false => i64::MIN,
         })
     }
 }
@@ -181,13 +181,9 @@ impl InputBatches {
 /// Waits out a burst: quiet since its last message, and quiet still once what is done as it ends was.
 async fn over(looping: Loop, shared: Arc<Shared>, thread_id: String, batch: Arc<Batch>) {
     loop {
-        match batch.left(shared.now()) {
+        match batch.quiet_at() {
             None => batch.idle.notified().await,
-            Some(left) if left > 0 => {
-                looping
-                    .sleep(Duration::from_millis(left.unsigned_abs()))
-                    .await;
-            }
+            Some(at) if at > shared.now() => looping.sleep_until(at).await,
             Some(_) => {
                 let ending = async {
                     if batch.state().said {
@@ -195,7 +191,7 @@ async fn over(looping: Loop, shared: Arc<Shared>, thread_id: String, batch: Arc<
                     }
                     // Another message can arrive while the interruption is being acknowledged.
                     let mut batches = shared.batches();
-                    let over = batch.left(shared.now()).is_some_and(|left| left <= 0);
+                    let over = batch.quiet_at().is_some_and(|at| at <= shared.now());
                     if over {
                         batches.remove(&thread_id);
                     }

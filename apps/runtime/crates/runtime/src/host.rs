@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_connectors::model::Product;
-use althar_kit::background::{AfterOpen, Background, Opener, Scope};
+use althar_kit::background::{AfterOpen, Background, LagOptions, Opener, Scope, watch_lag};
 use althar_kit::files::TaskRoot;
 use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
@@ -277,6 +277,9 @@ impl Host {
                     .await;
             }
         });
+        if environment.says_late {
+            watch_lag(background, scope, LagOptions::default());
+        }
         // What the harness asked while it started is answered from here on, after the app has heard it is ready.
         #[cfg(feature = "testing")]
         if let Some(testing) = &self.testing {
@@ -329,6 +332,16 @@ impl Host {
             return Heard::GoesOn;
         }
         let request = message["requestId"].as_str();
+        // A test has it panic, where it hosts the runtime or in background work.
+        #[cfg(feature = "testing")]
+        if message["type"] == "test-panic" {
+            if message["in"] == "host" {
+                panic!("a made-up panic");
+            }
+            self.background
+                .fork("Test.panics", scope, async { panic!("a made-up panic") });
+            return Heard::GoesOn;
+        }
         let on = |key: &str| message[key].as_bool();
         match message["type"].as_str() {
             Some("shutdown") => return Heard::Stop,
@@ -554,6 +567,7 @@ mod tests {
             accounts: Default::default(),
             cloud_origin: None,
             development: Default::default(),
+            says_late: Default::default(),
             #[cfg(feature = "testing")]
             specs: Default::default(),
         };

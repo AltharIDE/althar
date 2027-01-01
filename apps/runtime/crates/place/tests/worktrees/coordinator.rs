@@ -112,8 +112,8 @@ async fn the_folder_holds_a_copy_of_each_repository_the_project_has_here() {
     }
 }
 
-/// The TypeScript makes the copies inside whatever a link in the folder's place names, and a copy's git folder is removed
-/// first: a repository of the person's by the same name beside theirs would lose its history.
+/// Copies made inside whatever a link in the folder's place names would be made over what is there, a copy's git folder
+/// removed first: a repository of the person's by the same name beside theirs would lose its history.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_in_the_folders_place_never_leads_to_the_persons_repositories() {
     let stage = Stage::new();

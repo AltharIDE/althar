@@ -78,8 +78,7 @@ impl Models {
         let made = off_thread(move || {
             let root = root.map_or_else(std::env::temp_dir, std::path::PathBuf::from);
             std::fs::create_dir_all(&root)?;
-            let mut making = tempfile::Builder::new();
-            making.prefix("althar-models-").tempdir_in(root)
+            althar_kit::files::private_temp_in(&root, "althar-models-")
         });
         let folder = made.await?;
         let cwd = folder.path().to_string_lossy().into_owned();

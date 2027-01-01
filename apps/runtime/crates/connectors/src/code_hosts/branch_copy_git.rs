@@ -268,7 +268,7 @@ impl GitCopies {
 impl MergeInCopy for GitCopies {
     fn merge(&self, merge: CopyMerge) -> BoxFuture<'_, CopyMerged> {
         Box::pin(async move {
-            let made = || tempfile::Builder::new().prefix("althar-update-").tempdir();
+            let made = || althar_kit::files::private_temp("althar-update-");
             let made = tokio::task::spawn_blocking(made).await;
             let made = made.map_err(std::io::Error::other).flatten();
             let made = match made {

@@ -18,7 +18,8 @@ export type Needs = Agents | Connections | Issues | Reviews | Errands | SqlClien
 export const refused = (message: string) => new ToolRefused({ message })
 
 /** What went wrong, in its own words, or these where it says none: an agent is never answered with nothing. */
-const messageOr = (error: unknown, otherwise: string) => (error instanceof Error && error.message.trim() !== '' ? error.message : otherwise)
+export const messageOr = (error: unknown, otherwise: string) =>
+  error instanceof Error && error.message.trim() !== '' ? error.message : otherwise
 
 /**
  * What every integration tool's definition says alike: it is the coordinator's and every lead's (ADR-097), an input it

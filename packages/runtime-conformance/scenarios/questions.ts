@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 import { goesOn, looked, MADE, reports, tells, under } from './finishing'
-import { passes, under as reviewed, works } from './reviewing'
+import { finds, fixed, half, passes, settles, under as reviewed, works } from './reviewing'
 import type { Step } from './turns'
 
 type With = Readonly<Record<string, unknown>>
@@ -29,7 +29,7 @@ const goesTo = (agentId: string, more: With = {}, step: With = {}): Step =>
 const RESETS = '2026-12-01T09:20:00.000Z'
 
 /** The person waits for the reset, which the agent's words didn't say: the step is held until then. */
-const waitsFor = (step: 'implement' | 'review', agentId: string): ReadonlyArray<Step> => [
+const waitsFor = (step: 'implement' | 'review' | 'settle', agentId: string): ReadonlyArray<Step> => [
   {
     beside: [
       {
@@ -188,6 +188,69 @@ export const questions: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a review held for a usage limit goes on at the reset, on its reviewer',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [works], reviewer: [[{ say: 'Reading it.' }, { fail: 'usage-limit' }], passes('It holds.')] },
+    steps: [
+      ...reviewed.slice(0, 2),
+      { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'ask' } },
+      ...reviewed.slice(2),
+      ...goesOn(8),
+      ...waitsFor('review', 'codex'),
+      ...looked,
+      { do: 'advance', ms: 65 * 60_000, during: true },
+      // Read before the clock moves further, which starting its reviewer takes its own time for.
+      ...reads('It holds.'),
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a lead settling what its reviewer found, held for a usage limit, goes on at the reset',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      lead: [works, [{ say: 'Reading them.' }, { fail: 'usage-limit' }], settles('one.ts', [fixed])],
+      reviewer: [finds(half)],
+    },
+    steps: [
+      ...reviewed.slice(0, 2),
+      { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'ask' } },
+      ...reviewed.slice(2),
+      ...reads('Reading them.'),
+      ...goesOn(4),
+      ...waitsFor('settle', 'claude-code'),
+      { do: 'advance', ms: 65 * 60_000, during: true },
+      ...reads('Settled.'),
+      ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task’s lead told something after its plan, out of usage where the project waits: it goes to it at the reset',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [ends, [{ fail: 'usage-limit' }], [{ say: 'To a whole cent.' }]] },
+    steps: [
+      ...under(['ledger']).slice(0, 2),
+      { call: 'SetUsageLimit', with: { projectId: '$project.id', policy: 'wait' } },
+      ...under(['ledger']).slice(2),
+      ...reads('All of it is in.'),
+      ...goesOn(2),
+      tells('What does it round to?'),
+      ...goesOn(4),
+      ...looked,
+      { do: 'advance', ms: 65 * 60_000, during: true },
+      ...reads('To a whole cent.'),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
     name: 'a review held for a usage limit, handed to another agent before the reset',
     seed: 'opened',
     compared: APART,
@@ -332,6 +395,31 @@ export const questions: ReadonlyArray<Scenario> = [
       ...goesOn(1),
       shelved(null),
       ...reads('Going on with it.'),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task moved to Local and back between its lead’s turns: what is said next starts its lead afresh where it is',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: {
+      lead: [ends, [{ commit: 'two.ts', message: 'Round the tax too' }, { say: 'Two is in, here.' }], [{ say: 'Back in my own.' }]],
+    },
+    steps: [
+      ...under(['ledger']),
+      ...reads('All of it is in.'),
+      ...goesOn(2),
+      { call: 'MoveTask', with: { taskId: '$task.id', to: 'checkout' }, during: true },
+      ...goesOn(1),
+      tells('And the tax?'),
+      ...reads('Two is in, here.'),
+      ...goesOn(2),
+      { call: 'MoveTask', with: { taskId: '$task.id', to: 'worktree' }, during: true },
+      ...goesOn(1),
+      tells('Is it all there?'),
+      ...reads('Back in my own.'),
       ...goesOn(2),
       ...looked,
     ],

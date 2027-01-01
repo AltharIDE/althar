@@ -47,7 +47,9 @@ export const buildRuntime = (triple: string | undefined, env: NodeJS.ProcessEnv 
   execFileSync('cargo', ['build', '--locked', '--profile', PROFILE, '-p', 'althar-runtime', ...processor], {
     cwd: root,
     stdio: 'inherit',
-    env,
+    // A Mac's with thin LTO: fat's, on GitHub's Mac runner, takes an hour longer for each processor, and the program starts and
+    // holds the same (docs/plans/native/runtime.md, 2).
+    env: process.platform === 'darwin' ? { CARGO_PROFILE_DIST_LTO: 'thin', ...env } : env,
   })
   return join(env.CARGO_TARGET_DIR ?? join(root, 'target'), ...(triple === undefined ? [] : [triple]), PROFILE)
 }

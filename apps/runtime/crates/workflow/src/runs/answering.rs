@@ -291,19 +291,16 @@ impl Runs {
             return Ok(());
         };
         let attempt = call.attempt.as_deref();
-        let answer = match answering.said.clone() {
-            StuckSaid::Waits => {
+        let carried = match (answering.said.clone(), call.info.step()) {
+            (StuckSaid::Waits, _) => {
                 let waits = inner.waits_for_reset(&run, attempt, &call.info, answering.envelope);
-                return waits.await;
+                waits.await
             }
-            StuckSaid::Goes(answer) => answer,
-        };
-        let carried = match call.info.step() {
-            StepKind::Publish => {
+            (StuckSaid::Goes(answer), StepKind::Publish) => {
                 let answered = self.publishing_answered(&run, attempt, &answering, &answer);
                 answered.await.map_err(SessionError::from)
             }
-            _ => {
+            (StuckSaid::Goes(answer), _) => {
                 let carrying = Carrying::of(answer, answering.envelope, answering.sender);
                 let carried = inner.carries_on_placed(&run, attempt, &call.info, carrying);
                 carried.await

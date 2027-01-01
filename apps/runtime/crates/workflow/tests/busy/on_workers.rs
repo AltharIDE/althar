@@ -1,6 +1,7 @@
 //! Tasks their plans placed on the workspace's workers (busyWorkerSideBySide.test.ts and busyWorkerUpdate.test.ts there): each takes a
 //! place there, by the worker's own number, and none here.
 
+use althar_kit::machine::pressure::MemoryLevel;
 use althar_rt_read::standing::line::minding::Minding;
 use althar_rt_read::standing::line::on_workers::{Load, loads};
 use althar_rt_read::standing::line::{places, queued};
@@ -118,6 +119,23 @@ async fn a_worker_takes_as_many_as_its_number_and_none_of_the_places_here() {
     stage.number(None).await;
     assert_eq!(stage.started(), [task(4)]);
     assert_eq!(stage.load().at_once.own, None);
+}
+
+#[tokio::test]
+async fn work_on_a_worker_starts_though_this_computer_is_short_of_memory() {
+    let stage = Stage::of(3).await;
+    stage.worker_is(worker(Some(capacity(8, 12, Some(16)))));
+    stage.number(Some(2)).await;
+    *stage.level.lock().unwrap() = Some(MemoryLevel::Critical);
+    stage.at_work(1);
+    stage.look().await;
+    stage.later(5).await;
+    stage.waits(2);
+    stage.waits_there(3);
+    stage.look().await;
+    assert_eq!(stage.started(), [task(3)]);
+    assert_eq!(stage.held_back(), [task(2)]);
+    stage.closes().await;
 }
 
 #[tokio::test]

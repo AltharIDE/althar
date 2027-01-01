@@ -50,13 +50,11 @@ impl Inner {
                     })
                     .await;
                 let Ok(rests) = rests;
+                // A wake is only for one that rests: another asks again anyway. What woke it starts by what was known before.
                 if rests && looping.take(&pressed).await.is_err() {
                     return;
                 }
-                if !rests {
-                    // A wake is only for one that rests: this one asks again anyway.
-                    looping.rest(PRESSED).await;
-                }
+                looping.rest(PRESSED).await;
             }
         });
     }

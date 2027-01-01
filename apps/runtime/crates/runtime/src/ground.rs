@@ -15,7 +15,7 @@ use althar_rt_workflow::busy::ReadsPressure;
 #[cfg(feature = "testing")]
 use crate::testing::{
     TEST_CONTROL, is_faked,
-    specs::pressure_in,
+    specs::{PRESSURE, pressure_in},
     stand::{MACHINE, Stand, StandError, machine_in},
 };
 
@@ -36,7 +36,7 @@ pub struct Ground {
     pub random: Box<dyn Random + Send>,
     /// The computer it is on, as how many agents work at once is worked out from it.
     pub machine: Size,
-    /// How that computer says how hard it works, as fewer agents start while it is short: none on a harness's, which is never
+    /// How that computer says how hard it works, as fewer agents start while it is short: on a harness's, what it names, which is never
     /// the one running it.
     pub pressure: Option<ReadsPressure>,
     /// Whether it is online, as the app says.
@@ -67,23 +67,23 @@ impl Ground {
     #[cfg_attr(not(feature = "testing"), allow(unused_variables))]
     pub fn read(variable: impl Fn(&str) -> Option<OsString>) -> Result<Self, GroundError> {
         #[cfg(feature = "testing")]
+        let text = |name: &str| variable(name).and_then(|value| value.into_string().ok());
+        #[cfg(feature = "testing")]
         if let Some(start) = variable(TEST_CONTROL).filter(|start| !start.is_empty()) {
-            let machine = variable(MACHINE).map(|named| named.to_string_lossy().into_owned());
+            let stood = Stand::of(&start.to_string_lossy())?;
             return Ok(Ground {
-                machine: machine_in(machine.as_deref()),
-                ..Stand::of(&start.to_string_lossy())?
+                machine: machine_in(text(MACHINE).as_deref()),
+                pressure: pressure_in(text(PRESSURE).as_deref(), stood.clock.clone()),
+                ..stood
             });
         }
         #[cfg(feature = "testing")]
-        {
-            let text = |name: &str| variable(name).and_then(|value| value.into_string().ok());
-            if is_faked(&text) {
-                return Ok(Ground {
-                    machine: machine_in(text(MACHINE).as_deref()),
-                    pressure: pressure_in(text("ALTHAR_FAKE_PRESSURE").as_deref()),
-                    ..Self::computer()
-                });
-            }
+        if is_faked(&text) {
+            return Ok(Ground {
+                machine: machine_in(text(MACHINE).as_deref()),
+                pressure: pressure_in(text(PRESSURE).as_deref(), SystemClock::shared()),
+                ..Self::computer()
+            });
         }
         Ok(Self::computer())
     }

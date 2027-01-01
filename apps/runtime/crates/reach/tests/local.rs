@@ -295,7 +295,11 @@ async fn a_device_comes_in_by_its_key_once_for_each_challenge() {
         client.says(&said).await;
         assert!(client.is_over().await);
     }
-    here.home.identities.revoke(&device.device_id).await.unwrap();
+    here.home
+        .identities
+        .revoke(&device.device_id)
+        .await
+        .unwrap();
     let mut client = reach(&here.said()).await;
     client.says(&hello).await;
     assert!(client.is_over().await);

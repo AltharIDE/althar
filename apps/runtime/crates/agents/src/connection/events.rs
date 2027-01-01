@@ -3,9 +3,8 @@
 //!
 //! Each is written as JSON as the TypeScript writes it, its fields in the same order.
 
-/// How a tool call stands.
-pub use agent_client_protocol_schema::v1::ToolCallStatus;
-use agent_client_protocol_schema::v1::ToolKind;
+/// How a tool call stands, and what kind of thing it does.
+pub use agent_client_protocol_schema::v1::{ToolCallStatus, ToolKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 

@@ -17,8 +17,9 @@ use althar_rt_store::{ActError, Lane, ReadError, content};
 
 use super::Changes;
 use super::opening::{IssueLink, issues_of};
-use super::records::json_of;
+use super::records::{Snapshot, json_of};
 use super::turns::Listening;
+use crate::drafts::{Came, Pulled};
 use crate::failed::Failed;
 use crate::outward::Action;
 
@@ -162,6 +163,26 @@ impl Changes {
 }
 
 impl Listening {
+    /// Moves a task's issues on with its pull request, as `seen` has it, which opened or merged: apart, as nothing it meets
+    /// holds the pull request up.
+    pub(super) fn issues_follow(&self, task_id: &str, came: Came, seen: &Snapshot) {
+        let Some(drafts) = self.drafts.get().cloned() else {
+            return;
+        };
+        let (policies, task_id) = (self.policies.clone(), task_id.to_owned());
+        let pulled = Pulled {
+            name: seen.name(),
+            url: seen.url().to_owned(),
+        };
+        let following = async move {
+            let moving = drafts.follow_pull_request(&policies, &task_id, (came, &pulled));
+            if let Err(error) = moving.await {
+                tracing::warn!(%error, "Could not move a task’s issues with its pull request");
+            }
+        };
+        drop((self.background).fork("Changes.issuesFollow", &self.scope, following));
+    }
+
     async fn start_issues(&self, task_id: &str) -> Result<(), Failed> {
         let task = task_id.to_owned();
         let links = self.read(move |connection| issues_of(connection, &task));

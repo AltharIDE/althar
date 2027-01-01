@@ -23,9 +23,11 @@ use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
+use althar_rt_coordinator::overlaps::{self, Overlaps};
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::situations::{self, Situations};
 use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
@@ -81,6 +83,7 @@ use althar_rt_store::artifacts::handed::Keeper;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
+use althar_rt_store::search_rows::fill_index;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
@@ -116,10 +119,11 @@ use crate::agents::{self, Standing};
 use crate::connections;
 use crate::environment::worker_release;
 use crate::environment::{Environment, opened_by};
-use crate::going::{AllGo, SessionsGo};
+use crate::going::{self, AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
+use crate::left_behind::marked::Beside;
 use crate::reach::{Serving, Signed, attestations};
 use crate::running::LEADS_RUN;
 use crate::sessions;
@@ -205,6 +209,8 @@ pub struct Runtime {
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
+    /// What looks at whether leads' work meets, which goes before its leads do.
+    overlaps: Overlaps,
     sessions: Sessions,
     failures: Failures,
     /// The network its own requests go over.
@@ -631,12 +637,21 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let sessions_go = SessionsGo::new(going::Parts {
+            sessions: later,
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            beside: Beside::here(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        sessions_go.sweeps();
         let going: Arc<dyn Going> = Arc::new(AllGo {
             launches: LaunchesGo {
                 launches: launches.clone(),
                 terminals: terminals.clone(),
             },
-            sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
+            sessions: sessions_go,
         });
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),
@@ -769,6 +784,7 @@ impl Runtime {
         });
         merge_reviews.follow(&follow_ups, scope);
         changes.reviewed_after(merge_reviews.clone());
+        changes.moves_issues_with(drafts.clone());
         changes.reconcile().await;
         changes.begin();
         changes.follow_ends();
@@ -971,6 +987,16 @@ impl Runtime {
         });
         let helpers = helpers.await.map_err(StartError::Agents)?;
         helpers.follow(scope);
+        let overlaps = Overlaps::new(overlaps::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: queries.git.clone(),
+            sessions: sessions.clone(),
+            live: live.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         planner.is(Planner {
             parts: doing,
             queries: queries.clone(),
@@ -1050,8 +1076,23 @@ impl Runtime {
         automations.begin(scope);
         helpers.begin(scope);
         canvas_saves.begin();
+        let situations = Situations::new(situations::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            sessions: sessions.clone(),
+            permissions: permissions.clone(),
+        });
+        situations.begin(background, scope);
+        overlaps.begin();
         sessions.recover_goals();
         out_of_usage.begin(background, scope);
+        fill_index(
+            (ledger.clone(), reads.clone()),
+            after_open.clone(),
+            background,
+            scope,
+        );
         let verifier = attestations(environment, &web, background, scope);
         let approvers = Approvers::new(
             ledger.clone(),
@@ -1090,6 +1131,8 @@ impl Runtime {
             installed.iter().map(|agent| agent.id.clone()).collect()
         });
         let services = Services {
+            failures: failures.clone(),
+            says_late: environment.says_late,
             queries,
             workers: workers.clone(),
             worker_lists,
@@ -1212,6 +1255,7 @@ impl Runtime {
             launch,
             ledger,
             follow_ups,
+            overlaps,
             sessions,
             failures,
             web,
@@ -1313,7 +1357,7 @@ impl Runtime {
         );
         // First, so what they free starts nothing, and nothing takes their end for one of its own: it is the next launch's.
         self.serving.api.0.busy.closes();
-        self.follow_ups.close().await;
+        tokio::join!(self.follow_ups.close(), self.overlaps.close());
         self.sessions.stop_all().await;
         self.services().workers.close().await;
     }
