@@ -852,13 +852,12 @@ export class MergeReviews extends Context.Service<
           if (threadId === undefined) return yield* MergeReviewRefused.of('no_lead')
           yield* setState(row.url, { state: 'fixing' })
           const body = fixBrief(wordsOf(row), listed(findings))
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId, afterMerge: row.url }),
-            threadId,
-            body,
-            sender: { kind: 'window' },
-            disposition: 'after_current',
-          })
+          yield* Effect.flatMap(envelope('thread.send', { threadId, afterMerge: row.url }), (said) =>
+            sessions.send({ envelope: said, threadId, body, sender: { kind: 'window' }, disposition: 'after_current' }),
+          ).pipe(
+            // What its lead never had still waits on the person.
+            Effect.onError(() => Effect.ignore(setState(row.url, { state: 'found' }))),
+          )
           // A settled task's lead has gone: it starts again for this, as it would for anything the person says.
           if (Option.isNone(yield* sessions.running(threadId))) yield* Effect.ignore(sessions.startLast(threadId))
           const sql = yield* SqlClient.SqlClient
@@ -962,18 +961,23 @@ export class MergeReviews extends Context.Service<
           yield* reconcileMerged(taskId)
           if ((yield* rowsOf(taskId)).some((row) => row.head === null && (row.state === 'owed' || row.state === 'running')))
             return yield* MergeReviewRefused.of('saved_waiting')
-          if (prepare !== undefined) yield* prepare
-          const was = yield* afterMergeNow(taskId)
-          if (was.task !== review)
-            yield* fact({
-              projectId: task.projectId,
-              aggregateType: 'task',
-              aggregateId: taskId,
-              revision: task.revision,
-              type: TASK_AFTER_MERGE_SET,
-              payload: { review },
-              actorId,
-            })
+          // The plan's timing and the choice together: a plan is never left reviewed after its merge by a choice that wasn't kept.
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              if (prepare !== undefined) yield* prepare
+              const was = yield* afterMergeNow(taskId)
+              if (was.task !== review)
+                yield* fact({
+                  projectId: task.projectId,
+                  aggregateType: 'task',
+                  aggregateId: taskId,
+                  revision: task.revision,
+                  type: TASK_AFTER_MERGE_SET,
+                  payload: { review },
+                  actorId,
+                })
+            }),
+          )
           yield* touchTask(taskId)
           return yield* afterMergeNow(taskId)
         })
