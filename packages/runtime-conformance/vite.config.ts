@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     ...testing('large'),
     include: ['tests/**/*.test.ts'],
+    // By hand, with the real agents (vite.real.config.ts).
+    exclude: ['tests/real/**'],
     environment: 'node',
     // Built once for the run, from the sources as they are: the TypeScript runtime and the fake agent.
     globalSetup: ['tests/programs.ts'],
