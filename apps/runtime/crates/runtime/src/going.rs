@@ -300,9 +300,10 @@ impl Going for SessionsGo {
         self.0.sessions.in_turn(thread_id)
     }
 
-    /// Nothing yet: a lead's fresh start in its new folder comes with handing its work over, and no lead runs here until
-    /// then, so none is left in the old one.
-    fn moved(&self, _: String) -> BoxFuture<'static, ()> {
+    fn moved(&self, thread_id: String) -> BoxFuture<'static, ()> {
+        if let Some(sessions) = self.0.sessions.sessions() {
+            sessions.moved(&thread_id, None);
+        }
         Box::pin(async {})
     }
 
