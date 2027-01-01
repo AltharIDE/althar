@@ -508,8 +508,9 @@ impl OutOfUsage {
         let key = due.key().to_owned();
         let done = match &due {
             Due::Message(waiting) => {
-                tried.given.insert(waiting.turn_id.clone());
-                self.gives(waiting).await.map(|()| true)
+                let gives = self.gives(waiting).await;
+                // Only once it went: an agent that couldn't start is tried again a while later.
+                gives.map(|()| tried.given.insert(waiting.turn_id.clone()))
             }
             Due::Back {
                 thread_id,

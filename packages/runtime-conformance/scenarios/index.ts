@@ -20,6 +20,7 @@ import { hosting } from './hosting'
 import { asked } from './asked'
 import { app } from './app'
 import { appTools } from './appTools'
+import { around } from './around'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
@@ -37,6 +38,7 @@ import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { integrations } from './integrations'
 import { issues } from './issues'
+import { issuesFollow } from './issuesFollow'
 import { keeps } from './keeps'
 import { leadPushes } from './leadPushes'
 import { leads } from './leads'
@@ -119,10 +121,12 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...conflicts,
   ...resolving,
   ...attaching,
+  ...around,
   ...shipping,
   ...drafts,
   ...errands,
   ...issues,
+  ...issuesFollow,
   ...integrations,
   ...stacks,
   ...mergeLine,

@@ -74,21 +74,6 @@
       "reason": "A check run again is asked of its host through the outward record, so a stop as it is asked asks it no second time: the TypeScript asks it with no receipt."
     },
     {
-      "at": "database › work_items › *",
-      "scenario": "chats with no project: never on a board, put away once quiet a week but for one pinned, and back when written to",
-      "reason": "What followed a turn is kept a week once done: the TypeScript has let the first ones go by the end, and the Rust still owes them something it doesn't do yet."
-    },
-    {
-      "at": "database › work_items › * › attempts",
-      "scenario": "a lead’s question, its answer kept for a place as Althar closed: told as it is back",
-      "reason": "What is looked at two seconds after a turn was cut short by the quit itself: the Rust has quit by then and looks as it is back, once more in the count; the TypeScript takes longer to quit and has looked."
-    },
-    {
-      "at": "database › work_items › * › attempts",
-      "scenario": "a lead’s question after its plan, answered once Althar was quit and is back: a lead starts to read it",
-      "reason": "What is looked at two seconds after a turn was cut short by the quit itself: the Rust has quit by then and looks as it is back, once more in the count; the TypeScript takes longer to quit and has looked."
-    },
-    {
       "at": "database › automation_occurrences › * › ended_at",
       "scenario": "an automation on each comment, a few a run: those said while all was paused, and those left over",
       "reason": "A run's end is heard as its turn is over, which may come while the look that started it still starts the others, or at the next: a matter of time in each."
@@ -240,14 +225,6 @@
       "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
     },
     {
-      "owed": "turn_ended",
-      "reason": "What a task's changes, its helpers and the reviews after its merges do once a turn of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
-    },
-    {
-      "owed": "session_ended",
-      "reason": "What a task's changes and its helpers do once a session of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
-    },
-    {
       "at": "database › record_events › * › occurred_at",
       "scenario": "a lead that stops, holds and restarts nothing of its own, holds another’s plan, and discards its own as its turn ends",
       "one": "\"2026-12-01T09:01:05.000Z\"",
@@ -369,6 +346,13 @@
       "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
       "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
       "reason": "A review Althar hands on by itself, its reviewer gone or ended without its report, is ended by Althar: the TypeScript has the person end it, who did nothing."
+    },
+    {
+      "at": "database › * › actor_id",
+      "scenario": "a review held for a usage limit goes on at the reset, on its reviewer",
+      "one": "\"act_01a22baeb68075e9b0589ad630009ca2\"",
+      "other": "\"act_01a22baeb68075e9b0589ad87e609797\"",
+      "reason": "A review Althar has go on by itself, its reset come, is read by a new session, and the attempt before is ended by Althar: the TypeScript has the person end it, who did nothing."
     },
     {
       "at": "database › change_log › proj#1, 44 › actor_id",

@@ -194,6 +194,24 @@ async fn what_waits_with_no_session_on_its_thread_starts_one_at_the_reset() {
     assert!(!runtime.rows(INPUTS).contains("queued"));
 }
 
+/// Its agent couldn't start just then: the same launch tries it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_waits_whose_agent_couldnt_start_at_the_reset_goes_a_while_later() {
+    let runtime = left_waiting().await;
+    runtime.settled().await;
+    let beside = &runtime.home.beside;
+    let refuses = "CREATE TRIGGER no_session BEFORE INSERT ON provider_sessions BEGIN SELECT RAISE(ABORT, 'no'); END";
+    beside.execute_batch(refuses).unwrap();
+    an_hour_goes(&runtime).await;
+    runtime.settled().await;
+    let inputs = runtime.rows(INPUTS);
+    assert!(inputs.contains(r#"["And rates?","queued"]"#), "{inputs}");
+    beside.execute_batch("DROP TRIGGER no_session").unwrap();
+    runtime.home.clock.advance(Duration::from_secs(10)).await;
+    runtime.turns(3).await;
+    assert!(!runtime.rows(INPUTS).contains("queued"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn its_agents_next_account_goes_on_at_the_effort_picked() {
     let runtime = led().await;
