@@ -176,4 +176,23 @@ export const resolving: ReadonlyArray<Scenario> = [
       ]),
     ],
   },
+  {
+    name: 'a conflict put to its lead but for one write: nothing is said of it until it can be, and it is asked once',
+    seed: 'fresh',
+    folders,
+    compared,
+    turns: { lead: [ready, [{ merge: 'main' }, { say: 'Merged.' }]] },
+    steps: [
+      ...atRest,
+      mainSays('# api, limited'),
+      { beside: [{ refuses: 'INSERT', of: 'thread_items', when: `NEW.content LIKE '%conflicts with%'` }] },
+      resolves(true),
+      { call: 'ResolveConflictsNow', with: task },
+      ...looked,
+      { beside: [{ takes: 'thread_items' }] },
+      { call: 'ResolveConflictsNow', with: task },
+      goesBy,
+      ...looked,
+    ],
+  },
 ]

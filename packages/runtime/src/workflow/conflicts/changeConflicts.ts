@@ -617,26 +617,27 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
                   },
                   actorId: instance.systemId,
                 })
+                // In the same write: a round nothing says, whose lead was never asked, would stand as though it were at it.
+                yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+                  source: 'runtime',
+                  severity: 'info',
+                  title: `${place.change ?? 'It'} conflicts with ${whereLine(conflicts)}${alsoFailed === null ? '' : `, and ${checksFailed(alsoFailed.failing)}`}.`,
+                  description:
+                    alsoFailed === null
+                      ? room
+                        ? 'The lead is resolving it.'
+                        : 'The lead resolves it once an agent is free.'
+                      : room
+                        ? 'The lead is resolving both.'
+                        : 'The lead resolves both once an agent is free.',
+                })
+                yield* touchCard(task.taskId)
                 return room
               }),
             ),
           // A conflict put to the lead: the work of a task under way.
           { order: 'underway' },
         )
-        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: `${place.change ?? 'It'} conflicts with ${whereLine(conflicts)}${alsoFailed === null ? '' : `, and ${checksFailed(alsoFailed.failing)}`}.`,
-          description:
-            alsoFailed === null
-              ? room
-                ? 'The lead is resolving it.'
-                : 'The lead resolves it once an agent is free.'
-              : room
-                ? 'The lead is resolving both.'
-                : 'The lead resolves both once an agent is free.',
-        })
-        yield* touchCard(task.taskId)
         if (room) yield* askLead({ id, ...task }, 'at once', 1, body)
       })
 

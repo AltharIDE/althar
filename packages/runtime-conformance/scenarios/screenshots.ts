@@ -184,4 +184,20 @@ export const screenshots: ReadonlyArray<Scenario> = [
       { call: 'GetProjectRules', with: { projectId: '$project.id' } },
     ],
   },
+  {
+    name: 'a task’s screenshots posted whose comment couldn’t be kept: posted again, it is the same comment, its pictures sent once',
+    seed: 'fresh',
+    folders,
+    compared: ['answers', ...sent.filter((table) => !table.includes('mutation_receipts')), 'database › pull_request_pictures ', 'disk ›'],
+    steps: [
+      ...opened,
+      { beside: [reported(1, [shot('A1 · The ledger', PNG_SHOWN), shot('The rounded <total>', GIF_SHOWN)])] },
+      { beside: [{ refuses: 'UPDATE', of: 'pull_request_pictures', when: 'NEW.comment_id IS NOT NULL' }] },
+      { ...posts([]), refused: true },
+      ...looked,
+      { beside: [{ takes: 'pull_request_pictures' }] },
+      posts([]),
+      ...looked,
+    ],
+  },
 ]

@@ -1,11 +1,12 @@
 import type { Scenario } from '../src/index'
+import type { Put } from '../src/scenario/tables'
 import type { ByHand } from '../src/process/home'
 import { listed, make, of } from './automations'
 import { type Cut, cut, FACTS } from './cutElsewhere'
 import { goesOn, looked, MADE, under } from './finishing'
 import { BOOKS, opened as books, pair } from './made'
 import { CHANGES, changes } from './drafts'
-import { atWork, commits, folders } from './pushes'
+import { at, atWork, commits, folders, models, ran, reached, started } from './pushes'
 import { finds, half, passes } from './reviewing'
 import { merges, opened as afterMerge, press, works as merging } from './reviewsAfterMerge'
 import { coordinator, goesBy, opened, said, type Step, works } from './turns'
@@ -31,6 +32,27 @@ const followed = (remote: string, repository: string): ReadonlyArray<ByHand> => 
   { git: ['push', '-q', '--force', '--set-upstream', 'origin', 'main'], at: `$made.books/${repository}` },
 ]
 const factOf = (type: string): Cut => ({ ...FACTS, when: `NEW.type = '${type}'` })
+
+/** Another change of the task, which waits for its first to merge: its folder is gone, so what merged can't be brought into it. */
+const waitsForIt: Put = {
+  into: 'folders',
+  row: {
+    id: `ws_${'2'.repeat(32)}`,
+    project_id: '$project.id',
+    task_id: '$task.id',
+    binding_id: { lastOf: 'repository_bindings' },
+    device_id: { lastOf: 'devices' },
+    access: 'read',
+    path: '/nowhere',
+    name: 'Receipts',
+    base_ref: 'origin/main',
+    branch: 'althar/receipts',
+    toward: 'main',
+    waits_for: { lastOf: 'folders' },
+    state: 'away',
+    created_at: at,
+  },
+}
 
 /** What settles, goes and carries on beside the rest, each but for one write, and pressed again. */
 export const cutLater: ReadonlyArray<Scenario> = [
@@ -215,6 +237,42 @@ export const cutLater: ReadonlyArray<Scenario> = [
       { relaunch: 'quit' },
       { recorded: { last: 'issue_changes', says: { state: 'failed' } } },
       reads,
+    ],
+  },
+  {
+    name: 'a change that waited for one that merged, which couldn’t be told so at first: it waits until its thread says so',
+    seed: 'fresh',
+    folders,
+    compared: ['answers ›', 'database › folders ', 'database › thread_items '],
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { call: 'OpenChange', with: its },
+      { beside: [waitsForIt] },
+      { beside: [{ refuses: 'INSERT', of: 'thread_items', when: `NEW.content LIKE '%waits no more%'` }] },
+      { host: [{ act: 'merge', number: 1 }] },
+      { call: 'RefreshTask', with: its },
+      reads,
+      { beside: [{ takes: 'thread_items' }] },
+      { do: 'advance', ms: 120_000 },
+      { call: 'RefreshTask', with: its },
+      reads,
+    ],
+  },
+  {
+    name: 'a task’s work merged here, which its thread couldn’t be told: it is answered as merged',
+    seed: 'fresh',
+    folders,
+    // The Rust keeps the merge marked, and says and settles it at its next start; the TypeScript settles it with no line.
+    compared: ['answers ›'],
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      { commitAt: '$worktrees/api/retry-checkout/api', keep: 'one' },
+      { beside: [{ refuses: 'INSERT', of: 'thread_items', when: `NEW.content LIKE '%Merged into%'` }] },
+      { call: 'MergeHere', with: { ...its, heads: [{ repository: 'api', head: '$one' }] } },
     ],
   },
 ]
