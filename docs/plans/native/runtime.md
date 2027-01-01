@@ -463,7 +463,8 @@ anew was ready in 510 to 580 ms on the Rust and 1,060 to 1,240 on the TypeScript
 anything to speak of. What would is to say ready first and make the place after: not done, as the window would then have to show Home before the place is there.
 
 **A Mac's is built with thin LTO** (`apps/native/scripts/package/program.ts`). Fat took 85 and 75 min there, once for each processor, 74 of the 85 putting the program together on
-one thread, and a Mac's whole job 3 h 45 min, unsigned. Thin takes 23 min. Side by side on Apple silicon (run 53081888762, 30 launches each):
+one thread, and a Mac's whole job 3 h 45 min, unsigned. Thin takes 23 min built by itself, and 41 in a package, which keeps its symbols: the whole job then took 2 h 27 min (run
+53091203871). Side by side on Apple silicon (run 53081888762, 30 launches each):
 
 | Build | Program | Ready | First screen | At rest |
 |---|---:|---:|---:|---:|
@@ -687,7 +688,7 @@ nothing of the app, the runtime or the store changes: only what a package carrie
 | `apps/native/scripts/package/runtimes.ts` | `carriedIn`: a build that is asked for nothing carries `rust`, not `node`. This is the switch. Its comment with it, and `package.ts`'s |
 | `apps/desktop/tests/scripts/nativeRuntimes.test.ts` | The first test: nothing asked is `rust` |
 | `.github/workflows/native-package.yml` | `inputs.runtime`'s default, and `rust` for `node` in the six places that ask whether a run is the release's own (`order`, `package`'s minutes, its environment and its artifact's name, `installer`, `whole`): else no run counts as evidence for `release.yml`. The weekly run then makes them too |
-| `.github/workflows/release.yml` | Nothing but its minutes, if at all: it asks for no runtime, so it takes the default. It gives the ids already. Linux has 90 and Windows 120, where a check's whole job took %LIN% and %WIN% with the Rust |
+| `.github/workflows/release.yml` | Nothing but its minutes, if at all: it asks for no runtime, so it takes the default. It gives the ids already. with the Rust a check's whole job took 46 min on Linux, which has 90, 90 on Windows, which has 120, and 147 on a Mac, which has 300 |
 | `apps/native/scripts/package/smoke.ts` | Its `OWED` check goes, once the Rust listens on the profile's private socket: then `althar` on the command line is asked as the bundle is |
 
 **What goes with it, and can come after:** `native.yml`'s specs and the memory budget run on the TypeScript unless told (`inputs.rust`; `conformance/budget/native.ts` finds the
@@ -701,7 +702,8 @@ repository's ids.
 choose between the two in one release: `both` packages carry the Rust but run the TypeScript, and a setting to choose would be a few lines in `find_program`, and some 110 to
 145 MB more in each app.
 
-**Rehearsed** with the programs as they are packaged, on each system (`apps/runtime/compare/rehearsal.test.ts`; `native-package.yml` runs it after packages made with
+**Rehearsed** on 1 January 2027 with the programs as they are packaged, and all of it passes on Linux, macOS and Windows (the packages of run 53091203871;
+`apps/runtime/compare/rehearsal.test.ts`; `native-package.yml` runs it after packages made with
 `rust`, or alone with `-f 'inputs[rehearse]=<their run>'`). An agent of the person's stands on the PATH, scripted:
 
 - A profile used on the TypeScript runtime, with a project, a coordinator's chat, a task at work in its worktree, one held whole while offline, an automation that is on and a
