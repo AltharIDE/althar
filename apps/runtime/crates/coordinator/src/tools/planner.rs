@@ -25,6 +25,7 @@ use althar_rt_workflow::automations::running::Automations;
 use althar_rt_workflow::busy::Busy;
 use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::plans::Plans;
+use althar_rt_workflow::reviews::after_merge::MergeReviews;
 use althar_rt_workflow::reviews::of_others::Reviews;
 use althar_rt_workflow::runs::Runs;
 use althar_rules::json::Json;
@@ -68,6 +69,8 @@ pub struct Planner {
     pub drafting: Drafting,
     pub picks: Picks,
     pub runs: Runs,
+    /// The reviews of its tasks' merges, in the tasks themselves.
+    pub merge_reviews: MergeReviews,
     /// The reviews of others' pull requests.
     pub reviews: Reviews,
     pub goals: GoalsAsked,
