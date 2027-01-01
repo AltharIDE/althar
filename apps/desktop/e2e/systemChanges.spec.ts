@@ -69,6 +69,8 @@ test('says how long ago by the clock as it is now, put on and put back', async (
   const { window: page } = app
   try {
     await say(page, 'Hello there.')
+    // Answered, so it is on record by this clock: shown before that, it would be said at the one put on.
+    await expect(shown(page, /^echo: /).first()).toBeVisible()
     await expect(shown(page, 'just now', { exact: true }).first()).toBeVisible()
     const later = page.getByText('3h ago', { exact: true }).filter({ visible: true })
     const back = MAC ? clockHeld(3) : (clockMoves(3), () => clockMoves(-3))
