@@ -28,6 +28,7 @@ use althar_record::rusqlite::{Connection, Row};
 use althar_record::{Envelope, Ledger, Writing, fields};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::usage::PlanUsage;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::cards::touch_task;
@@ -73,6 +74,8 @@ pub struct Parts {
     pub sessions: Sessions,
     pub limits: Limits,
     pub plan_usage: PlanUsage,
+    /// Tasks' work on their workers, brought back before a copy of it is made.
+    pub work_back: WorkBack,
     pub follow_ups: FollowUps,
     pub background: Background,
     pub scope: Arc<Scope>,

@@ -307,6 +307,7 @@ pub(super) fn has_room(
         how: None,
         since: LAST.to_owned(),
         session_id: None,
+        worker: None,
     });
     let queue = queue::rank(connection, &places.asides, &ground.standings, all)?;
     let Some(mine) = queue.iter().find(|one| one.waiter.id.is_empty()) else {

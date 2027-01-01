@@ -117,7 +117,7 @@ impl Planner {
         let lead = lead.await?;
         self.parts.not_a_review(&access).await?;
         // Where it runs, found first too.
-        let placing = Self::placing_of(&given)?;
+        let placing = self.placing_of(&access, &given).await?;
         let by_lead = parent_of(&access).is_some();
         let kind = Kind {
             plain: true,

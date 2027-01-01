@@ -15,6 +15,7 @@ use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::agents::reaching::Start;
 use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
+use althar_rt_place::workers::choice::WorkerChoice;
 use althar_rt_store::ActError;
 use althar_rt_store::worker_wait::WorkerHold;
 use althar_wire::generated::ToolRole;
@@ -53,6 +54,8 @@ pub struct Routing {
     pub project_id: String,
     /// The lead a review reviews, which it never goes to.
     pub reviewing: Option<LeadChoice>,
+    /// What its worker can start, where it runs on one: it goes nowhere else.
+    pub worker: Option<WorkerChoice>,
 }
 
 /// Where work goes instead.
@@ -85,6 +88,7 @@ pub struct Gone {
     pub model: String,
     pub project_id: String,
     pub reviewing: Option<LeadChoice>,
+    pub worker: Option<WorkerChoice>,
     /// The agents that turned out not to list it either.
     pub besides: Vec<String>,
 }

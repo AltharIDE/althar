@@ -38,6 +38,7 @@ async fn follows(runtime: &Runtime) {
         policies: policies(runtime),
         ledger: home.ledger.clone(),
         reads: Reads::new(home.ledger.store().clone()),
+        workers: None,
     });
     let follow_ups = &runtime.now.follow_ups;
     coordinators(runtime).follow(follow_ups, &home.scope);

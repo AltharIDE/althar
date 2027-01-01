@@ -73,8 +73,14 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   }
   let kept: AgentKeptRuns | undefined
   let counter = 0
-  /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped; repositories with work not committed. */
-  const failing = { reads: new Set<string>(), stops: false, dirtyIn: new Set<string>(), push: undefined as string | undefined }
+  /** A canvas file it lists, it can't send, and one it is sent, it can't keep; what runs in a folder it can't confirm stopped; repositories with work not committed. */
+  const failing = {
+    reads: new Set<string>(),
+    writes: new Set<string>(),
+    stops: false,
+    dirtyIn: new Set<string>(),
+    push: undefined as string | undefined,
+  }
   /** How the teardowns it runs as it next lets task folders go go. */
   const tearing: WorkerTorn[] = []
   /** The worker's canvases above a set's repositories, by path. */
@@ -132,6 +138,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         : {}),
       readPatch: async () => assert.fail('Nothing of a task’s work comes back as a patch.'),
       writeFile: async (path, bytes, folderId = '') => {
+        if (failing.writes.has(path)) throw new Error('The worker did not keep the file.')
         asked.written.push({ path, folderId, text: Buffer.from(bytes).toString() })
         if (folderId === '') rootFiles.set(path, Buffer.from(bytes).toString())
       },
@@ -1432,6 +1439,55 @@ it.live(
         }),
       )
     }),
+)
+
+/** A task of one repository with two canvases, its folder opened there, where `unkept` names one the worker can't keep. */
+const oneWithCanvases = (unkept?: string) => {
+  const worker = newerWorker()
+  const { ledger } = ledgerOf()
+  const worktree = mkdtempSync(join(tmpdir(), 'althar-one-'))
+  cpSync(repository(), worktree, { recursive: true })
+  const canvas = (name: string) => `.althar/canvases/${name}/index.html`
+  for (const name of ['flow', 'chart']) {
+    mkdirSync(join(worktree, '.althar/canvases', name), { recursive: true })
+    writeFileSync(join(worktree, canvas(name)), '<p>workspace</p>')
+  }
+  if (unkept !== undefined) worker.failing.writes.add(canvas(unkept))
+  const service = workerExecution(
+    () => worker.pool,
+    () => ledger,
+  )
+  const opens = service.open({
+    workerId,
+    projectId,
+    folderId: 'ws_' + '7'.repeat(32),
+    providerId: 'codex',
+    worktree,
+    toolPort: 3200,
+  })
+  const here = (name: string) => (existsSync(join(worktree, canvas(name))) ? readFileSync(join(worktree, canvas(name)), 'utf8') : undefined)
+  return { there: worker.rootFiles, canvas, here, opens }
+}
+
+it.live('brings the canvases of a task of one repository back from its checkout, which git ignores', () =>
+  Effect.gen(function* () {
+    const { there, canvas, here, opens } = oneWithCanvases()
+    const lead = yield* opens
+    there.set(canvas('flow'), '<p>worker</p>')
+    there.delete(canvas('chart'))
+    yield* lead.checkpoint
+    assert.deepStrictEqual([here('flow'), here('chart')], ['<p>worker</p>', undefined])
+  }).pipe(Effect.scoped),
+)
+
+it.live('keeps a canvas its worker never got, though the worker has none of it', () =>
+  Effect.gen(function* () {
+    const { there, canvas, here, opens } = oneWithCanvases('chart')
+    const lead = yield* opens
+    there.set(canvas('flow'), '<p>worker</p>')
+    yield* lead.checkpoint
+    assert.deepStrictEqual([here('flow'), here('chart')], ['<p>worker</p>', '<p>workspace</p>'])
+  }).pipe(Effect.scoped),
 )
 
 it.live('makes the workspace’s canvases the worker’s, and never through a link', () =>

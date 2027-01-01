@@ -40,6 +40,7 @@ pub mod nudges;
 mod nulls;
 pub mod objects;
 pub mod output;
+pub mod placement;
 pub mod presets;
 pub mod project;
 pub mod projects;

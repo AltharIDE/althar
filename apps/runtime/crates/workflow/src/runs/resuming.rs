@@ -2,7 +2,8 @@
 //! packages/runtime/src/workflow/runs/recovery.ts): on the agent, account and model it was held for, once it has a place among
 //! the agents at work here; until then it waits for one.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_domain::{AggregateType, NodeAttemptState};
 use althar_record::json::Json;
@@ -10,7 +11,9 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::node_attempts::move_attempt;
 use althar_record::{Envelope, fields, set};
+use althar_rt_place::agents::accounts::limits::Choice;
 use althar_rt_read::standing::line::queue::Order;
+use althar_rt_sessions::sessions::errors::{SessionError, SessionFailed};
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
@@ -42,6 +45,15 @@ pub(super) struct Resuming {
     pub model: Option<String>,
 }
 
+impl Resuming {
+    fn choice(&self) -> Choice<'_> {
+        Choice {
+            agent_id: &self.agent_id,
+            model: self.model.as_deref(),
+        }
+    }
+}
+
 /// What it was held for, where that wasn't a usage limit: its service, which had failed `tries` times in a row, or a cause on
 /// this computer that is gone now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,13 +75,46 @@ impl Failing {
     }
 }
 
+/// A step's state, what it is held for, and what it keeps.
+type Stands = (String, Option<String>, Option<String>);
+
 /// Where a step stands as it is about to go on.
-fn stands(connection: &Connection, attempt: &str) -> Result<(String, Option<String>), ReadError> {
-    let stands = "SELECT state, hold_reason FROM node_attempts WHERE id = ?1";
+fn stands(connection: &Connection, attempt: &str) -> Result<Stands, ReadError> {
+    let stands = "SELECT state, hold_reason, output FROM node_attempts WHERE id = ?1";
     let stands = first(connection, stands, [attempt], |row| {
-        Ok((row.get(0)?, row.get(1)?))
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
     })?;
     Ok(stands.unwrap_or_default())
+}
+
+/// The steps held for a reset whose agents are being started on their workers now: each stays held until its agent is there, so a
+/// start that fails is tried again, and only one start has it meanwhile. Cloning it shares it.
+#[derive(Clone, Default)]
+pub(super) struct ResumingThere(Arc<Mutex<HashSet<String>>>);
+
+impl ResumingThere {
+    fn all(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn is_resuming(&self, attempt: &str) -> bool {
+        self.all().contains(attempt)
+    }
+
+    /// Has a step's start for as long as it is held; none where another has it.
+    fn begin(&self, attempt: &str) -> Option<Begun> {
+        let begun = self.all().insert(attempt.to_owned());
+        begun.then(|| Begun(self.clone(), attempt.to_owned()))
+    }
+}
+
+/// A held step's start on its worker, until it is let go of.
+struct Begun(ResumingThere, String);
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        self.0.all().remove(&self.1);
+    }
 }
 
 impl Inner {
@@ -79,17 +124,35 @@ impl Inner {
         run: &Run,
         held: &Resuming,
         (failing, placed): (Option<Failing>, bool),
-    ) -> Result<(), ActError> {
+    ) -> Result<(), SessionError> {
+        let worker = match failing.is_none() && !placed {
+            true => self.worker_choice(run, held.step).await?,
+            false => None,
+        };
+        // Held still while its worker starts its agent: one start has it, and the loop that looks at what is held finds it busy.
+        let begun = match &worker {
+            Some(_) => self.resuming_there.begin(&held.attempt_id),
+            None => None,
+        };
+        if worker.is_some() && begun.is_none() {
+            return Ok(());
+        }
         let reason = match failing {
             None => "usage_limit",
             Some(_) => "agent_unavailable",
         };
-        let place = fields! {
-            "how" => "reset",
-            "agentId" => &held.agent_id,
-            "accountId" => held.account_id.clone(),
-            "model" => held.model.clone(),
-            "connection" if failing.map(Failing::json),
+        let place = {
+            let held = held.clone();
+            move |usage_hold: Option<Json>| {
+                fields! {
+                    "how" => "reset",
+                    "agentId" => held.agent_id,
+                    "accountId" => held.account_id,
+                    "model" => held.model,
+                    "connection" if failing.map(Failing::json),
+                    "usageHold" if usage_hold,
+                }
+            }
         };
         // Back from the connection, it keeps how often its service failed, so one that keeps failing comes to the person.
         let tries = failing.map_or(0, |failing| failing.tries);
@@ -97,10 +160,11 @@ impl Inner {
         let (of, attempt, admits) = (run.clone(), held.attempt_id.clone(), self.own());
         let review = held.step == StepKind::Review;
         let (system, busy) = (self.instance.system_id.clone(), self.busy.clone());
+        let there = worker.is_some();
         let resumed = self.write(move |writing| {
             // Stopped meanwhile, it waits for the person to resume it, not for the reset; handed to another agent by them, it
             // isn't held for the reset any more, though it may wait for a place.
-            let (state, held_for) =
+            let (state, held_for, kept) =
                 writing.read(|connection| stands(connection, &attempt).map_err(ActError::from))?;
             let waits = match placed {
                 true => state == "admitted",
@@ -120,11 +184,17 @@ impl Inner {
                 false => admits.enter(writing, &asked)?,
             };
             if !placed && room.is_none() {
-                (admits.admitting()).wait_for_place(writing, &of, &attempt, place, None)?;
+                let kept = kept
+                    .filter(|_| there)
+                    .and_then(|kept| Json::parse(&kept).ok());
+                (admits.admitting()).wait_for_place(writing, &of, &attempt, place(kept), None)?;
                 touch_card(writing, &of.task)?;
                 let busy = busy.clone();
                 writing.once_kept(move || busy.wake());
                 return Ok(None);
+            }
+            if there {
+                return Ok(Some(room));
             }
             let runs = Move {
                 to: NodeAttemptState::Running,
@@ -144,8 +214,15 @@ impl Inner {
         let Some(_place) = resumed.await? else {
             return Ok(());
         };
+        if let Some(worker) = &worker
+            && !self.limits().agent_off(&held.agent_id).await?
+            && let Some(why) = worker.refuses(held.choice())
+        {
+            return Err(SessionFailed::said(&held.agent_id, why).into());
+        }
         let resumed = fields! { "threadId" => &run.thread, "resumed" => &held.attempt_id };
         let envelope = self.sends_by(resumed).await?;
+        let there = worker.is_some();
         if let Some(failing) = failing
             && self.goes_on_there(run, held, (failing, &envelope)).await?
         {
@@ -172,6 +249,10 @@ impl Inner {
             ..Carrying::of(again.clone(), envelope, None)
         };
         let carried = self.carries_on(run, Some(&held.attempt_id), &info, carrying);
+        // One a worker is still to start stays held, and is tried again.
+        if there {
+            return carried.await;
+        }
         let Err(error) = carried.await else {
             return Ok(());
         };

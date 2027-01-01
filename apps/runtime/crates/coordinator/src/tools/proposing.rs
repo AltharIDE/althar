@@ -232,14 +232,15 @@ impl Planner {
     }
 
     /// Where a plan runs that kept the place of the one it replaced, where it has one.
-    fn kept_placing(parameters: &Kept) -> Option<Placing> {
+    async fn kept_placing(&self, project_id: &str, parameters: &Kept) -> Option<Placing> {
         let worker = parameters.text_of("runsOn")?;
         // A worker gone since keeps its id on the plan, and its card says so.
         let gone = || Placing {
             runs_on: Some(worker.to_owned()),
             name: worker_name(worker, Default::default()),
         };
-        Some(Placing::of(worker).unwrap_or_else(|_| gone()))
+        let placing = self.placing_in(project_id, worker).await;
+        Some(placing.unwrap_or_else(|_| gone()))
     }
 
     /// What a task planned Local is told of its checkout: who works there now, which it waits for.
@@ -296,7 +297,7 @@ impl Planner {
         // Where it runs: as said now, else as it was drafted; found before anything changes, so a worker that can't be used
         // plans nothing.
         let placing = match runs_on {
-            Some(said) => Some(Placing::of(said)?),
+            Some(said) => Some(self.placing_in(project_id, said).await?),
             None => self.draft_placing(&task.id).await?,
         };
         // A lead plans the tasks it drafted; the coordinator any.
@@ -382,7 +383,10 @@ impl Planner {
             _ => String::new(),
         };
         // Where it runs: as asked, or where the plan it replaced was placed, which it keeps.
-        let placed = placing.or_else(|| Self::kept_placing(&parameters));
+        let placed = match placing {
+            Some(placing) => Some(placing),
+            None => self.kept_placing(project_id, &parameters).await,
+        };
         let problem = self.placed_problem(&plan_id, placed.as_ref()).await?;
         let runs = match (&placed, &problem) {
             (None, _) => String::new(),
