@@ -1494,8 +1494,14 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         running.handover = 'under_way'
         yield* Effect.forkIn(run(dependencies.handOver(running, { lost: typeof said === 'string' ? said : '' })), sessionsScope)
       }
-      // Out of usage, its queue is looked at once more, so its card says it waits for the reset whoever wakes it next.
-      if (running.deliveryHeld === 'usage_limit' && !running.stopping) yield* Queue.offer(running.wake, undefined)
+      // Out of usage outside a run, its queue is looked at once more, so its card says it waits for the reset whoever wakes it
+      // next. In a run, its step says what it waits for, and carries it on.
+      if (
+        running.deliveryHeld === 'usage_limit' &&
+        !running.stopping &&
+        (thread.role === 'coordinator' || !(yield* run(Effect.orElseSucceed(inRun(thread.taskId), () => true))))
+      )
+        yield* Queue.offer(running.wake, undefined)
       // Out of usage, or out of reach, nothing more goes to it until what carries the work on says so.
       return (!prevented || autoCompact) && (!refused || autoCompact) && !held && !lost && running.deliveryHeld !== 'recovery'
     }).pipe(
@@ -1583,6 +1589,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         return one !== undefined
       }),
     ).pipe(Effect.orElseSucceed(() => true))
+
+  /** Whether a run of the task's is under way or held, whose steps then say what they wait for. */
+  const inRun = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return (yield* sql`SELECT id FROM runs WHERE task_id = ${taskId} AND state IN ('running', 'suspended') LIMIT 1`).length > 0
+    })
 
   /** Its queued turn waits for its account's reset, until `out.until`: its card says so once it begins to, and then each time the reset moves. */
   const heldForUsage = (running: Running, out: { readonly agentId: string; readonly accountId: string; readonly until: string }) =>
@@ -1703,14 +1716,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         // waited for (its card would say "Waiting", the agents busy, with places free), and
         // which only Busy keeps and lets go. After a restart its queued input starts its agent
         // again (`recoverQueued`), and the wait is found again here.
-        const inWorkflow = yield* run(
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient
-            return (
-              (yield* sql`SELECT id FROM runs WHERE task_id = ${thread.taskId} AND state IN ('running', 'suspended') LIMIT 1`).length > 0
-            )
-          }),
-        )
+        const inWorkflow = yield* run(inRun(thread.taskId))
         const out =
           inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
             ? Option.none()
