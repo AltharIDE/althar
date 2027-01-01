@@ -385,7 +385,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - id: held
-        run: echo "specs=$(jq -r '.held | join(" ")' apps/runtime/specs.json)" >> "$GITHUB_OUTPUT"
+        # Pairing runs apart from the others, on a keyring (native-specs.yml).
+        run: echo "specs=$(jq -r '.held - ["pairing"] | join(" ")' apps/runtime/specs.json)" >> "$GITHUB_OUTPUT"
 
   specs:
     name: The app's specs on it
@@ -398,5 +399,4 @@ jobs:
       web: true
       electron: true
       rust: true
-      # Pairing isn't held yet: specs.json says why.
-      apart: all but pairing
+      apart: all
