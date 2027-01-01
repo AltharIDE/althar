@@ -293,6 +293,19 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
       pull_request: Schema.optional(Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))),
     })
 
+    /** One of the task's pull requests, as the lead names it, or its only one; refused where the name is none of them, and said where it has none yet. */
+    const namedIn = (taskId: string, pullRequest: string | number | null | undefined) =>
+      Effect.gen(function* () {
+        const named = pullRequest == null ? null : String(pullRequest).trim().toLowerCase()
+        const seen = yield* urlsOf(taskId)
+        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
+        if (named !== null && chosen === undefined && seen.length > 0)
+          return yield* new ToolRefused({
+            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
+          })
+        return yield* current(taskId, chosen?.url)
+      })
+
     /**
      * A check's whole log on the task's pull request, a page at a time
      * (ADR-041): the lead reads from where it asks, the last page without,
@@ -301,14 +314,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
      */
     const readCheckLog = (taskId: string, asked: typeof LogAsked.Type) =>
       Effect.gen(function* () {
-        const named = asked.pull_request == null ? null : String(asked.pull_request).trim().toLowerCase()
-        const seen = yield* urlsOf(taskId)
-        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
-        if (named !== null && chosen === undefined)
-          return yield* new ToolRefused({
-            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
-          })
-        const { snapshot, host, repository } = yield* current(taskId, chosen?.url)
+        const { snapshot, host, repository } = yield* namedIn(taskId, asked.pull_request)
         const now = yield* host.change(repository, snapshot.number, { queue: asked.queue === true })
         const ref = asked.queue === true ? now.queueSha : now.headSha
         if (ref === null || ref === undefined)
@@ -330,19 +336,6 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
         // A log its host keeps but wouldn't give is refused, with why; a check it keeps none of is said, with what it reported.
         if (read.log === null) return read.kept ? yield* new ToolRefused({ message: logForLead(read) }) : `${on}: ${logForLead(read)}`
         return logPage(read.log, asked.from_line, check.name, on)
-      })
-
-    /** One of the task's pull requests, as the lead names it, or its only one; refused where the name is none of them. */
-    const namedIn = (taskId: string, pullRequest: string | number | null | undefined) =>
-      Effect.gen(function* () {
-        const named = pullRequest == null ? null : String(pullRequest).trim().toLowerCase()
-        const seen = yield* urlsOf(taskId)
-        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
-        if (named !== null && chosen === undefined)
-          return yield* new ToolRefused({
-            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
-          })
-        return yield* current(taskId, chosen?.url)
       })
 
     const readChecks = (taskId: string, asked: typeof ChecksAsked.Type) =>
@@ -478,14 +471,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
      */
     const rerunCheck = (taskId: string, asked: typeof RerunAsked.Type) =>
       Effect.gen(function* () {
-        const named = asked.pull_request == null ? null : String(asked.pull_request).trim().toLowerCase()
-        const seen = yield* urlsOf(taskId)
-        const chosen = named === null ? undefined : seen.find((candidate) => isNamed(candidate, named))
-        if (named !== null && chosen === undefined)
-          return yield* new ToolRefused({
-            message: `This task's pull requests are ${seen.map(shortNameOf).join(', ')}. Name one of those.`,
-          })
-        const { link, snapshot, host, repository } = yield* current(taskId, chosen?.url)
+        const { link, snapshot, host, repository } = yield* namedIn(taskId, asked.pull_request)
         const now = yield* host.change(repository, snapshot.number)
         const name = nameOf(snapshot)
         if (now.state !== 'open') return yield* new ToolRefused({ message: `${name} is ${now.state}, so its checks don't run again.` })
@@ -810,7 +796,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                   personsWordOf(errands, access),
                 )
               // A name of the task's kind (web#3) must be one of its own, with one pull request as with several.
-              if ((named !== null || seen.length > 1) && (one === undefined || matching.length > 1))
+              if (seen.length > 0 && (named !== null || seen.length > 1) && (one === undefined || matching.length > 1))
                 return yield* new ToolRefused({
                   message:
                     seen.length > 1
