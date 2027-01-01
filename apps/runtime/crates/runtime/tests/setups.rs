@@ -294,8 +294,12 @@ fn a_yes_to_a_setup_a_lead_asked_for_records_it_and_brings_its_files_to_that_lea
     let answer = json!({ "itemId": ones("item"), "yes": true });
     app.call("AnswerSettingChange", answer).unwrap();
     assert_eq!(shop.all("SELECT state FROM setting_changes"), ["done"]);
-    let brought = until("the files came", || std::fs::read_to_string(&env).ok());
-    assert_eq!(brought, "NAME=made-up-for-a-test\n");
+    // A copy is there a moment before what it holds is.
+    until("the files came", || {
+        std::fs::read_to_string(&env)
+            .ok()
+            .filter(|brought| brought == "NAME=made-up-for-a-test\n")
+    });
     let kept = shop.all("SELECT recorded_setup FROM repository_bindings");
     let kept: Value = serde_json::from_str(kept[0].as_str().unwrap()).unwrap();
     assert_eq!(kept["commands"], json!(["make"]));
