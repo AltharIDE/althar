@@ -7,6 +7,12 @@ name: host
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      lto:
+        description: How the runtime is linked; fat is how it ships on x64, and more than the arm64 runner bears
+        type: choice
+        options: [thin, fat]
+        default: thin
   push:
     branches: [main, 'release/**']
     paths:
@@ -152,10 +158,11 @@ jobs:
         with:
           binary: 'false'
       - uses: ./.github/actions/linker
-      # As it ships but for thin LTO, which answers the same and links in a few minutes (docs/plans/native/runtime.md, 2).
+      # As it ships but for thin LTO, which answers the same and links in a few minutes (docs/plans/native/runtime.md, 2);
+      # by hand it can be linked whole, as host-release.yml does on x64.
       - name: Build the runtime, and hold it to the C library the README names
         env:
-          CARGO_PROFILE_DIST_LTO: thin
+          CARGO_PROFILE_DIST_LTO: ${{ inputs.lto || 'thin' }}
         run: |
           cargo build --locked --profile dist -p althar-runtime
           node apps/host/scripts/runtimeRelease.ts target/dist/althar-runtime "$ALTHAR_HOST_RUNTIME"

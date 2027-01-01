@@ -88,7 +88,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # The runtime built as it ships, whose whole-program linking takes most of it.
+    # The runtime built as it ships, which takes a quarter of an hour, and the releases tried.
     timeout-minutes: 120
     environment: release
     defaults:
@@ -127,6 +127,8 @@ jobs:
       - name: Build the runtime with Althar's app ids
         working-directory: .
         env:
+          # Linked whole, the arm64 runner is shut down on the way, each time; by thin LTO host.yml builds and tries it.
+          CARGO_PROFILE_DIST_LTO: ${{ matrix.arch == 'arm64' && 'thin' || 'fat' }}
           ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
           ALTHAR_GITHUB_APP: ${{ vars.ALTHAR_GITHUB_APP }}
           ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
