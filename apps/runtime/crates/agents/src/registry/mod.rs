@@ -152,6 +152,11 @@ impl Registry {
         })
     }
 
+    /// What bubblewrap is asked to do where only trying says whether it starts.
+    pub fn bwrap_try(&self) -> &[String] {
+        &self.here.bwrap_try
+    }
+
     /// Every agent, in the order the person sees them.
     pub fn agents(&self) -> &[Agent] {
         &self.agents

@@ -158,11 +158,14 @@ pub fn configure(
 
 /// The fingerprint a worker's certificate is enrolled by (`workerCertificate`). It blocks on the disk.
 pub fn certificate(path: &Path) -> Result<String, WorkersError> {
+    let read = read_alone(path, MOST_PEM).map_err(private)?;
     let fingerprint = || {
-        let read = read_alone(path, MOST_PEM).ok()??;
-        let der = CertificateDer::from_pem_slice(&read).ok()?;
-        let (_, certificate) = X509Certificate::from_der(&der).ok()?;
-        (!certificate.is_ca()).then(|| Peer::of(&der).fingerprint())
+        let read = read?;
+        let der = CertificateDer::from_pem_slice(&read);
+        let der = der.unwrap_or_else(|_| CertificateDer::from(read));
+        let (rest, certificate) = X509Certificate::from_der(&der).ok()?;
+        let is_worker = rest.is_empty() && !certificate.is_ca();
+        is_worker.then(|| Peer::of(&der).fingerprint())
     };
     let why = "Choose the worker client certificate in PEM format";
     fingerprint().ok_or_else(|| WorkersError::invalid(why))

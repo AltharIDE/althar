@@ -19,6 +19,7 @@ use ring::digest::{SHA256, digest};
 use ring::rand::SystemRandom;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::sign::CertifiedKey;
 use sha1::{Digest, Sha1};
 use time::OffsetDateTime;
 use x509_parser::extensions::ParsedExtension;
@@ -141,6 +142,16 @@ fn for_server(
 /// PEM with a line's end the same on every computer.
 fn plain(pem: &str) -> String {
     pem.replace("\r\n", "\n")
+}
+
+/// A new P-256 private key: PKCS #8, PEM.
+pub fn new_key() -> Result<String, CertificateError> {
+    Ok(plain(&key_pair(None)?.serialize_pem()))
+}
+
+/// The public key of a private one, as SPKI in DER.
+pub fn public_key_of(key: &str) -> Result<Vec<u8>, CertificateError> {
+    Ok(key_pair(Some(key))?.subject_public_key_info())
 }
 
 /// A new authority of the workspace's own, into 2049: what phones and other clients take as their only root. The workers' is
@@ -275,6 +286,15 @@ impl Served {
         Ok((chain, key))
     }
 
+    /// Whether its key is its certificate's.
+    pub fn is_whole(&self) -> bool {
+        let Ok((chain, key)) = self.read() else {
+            return false;
+        };
+        let signs = rustls::crypto::ring::sign::any_supported_type(&key);
+        signs.is_ok_and(|signs| CertifiedKey::new(chain, signs).keys_match().is_ok())
+    }
+
     /// How a pairing code has clients trust it. An authority that didn't sign it is refused, never carried: a client would turn
     /// the code away.
     pub fn trust(&self) -> Result<Trust, CertificateError> {
@@ -310,6 +330,22 @@ fn read(der: &[u8]) -> Result<X509Certificate<'_>, CertificateError> {
 pub fn key_pin(der: &[u8]) -> Result<String, CertificateError> {
     let certificate = read(der)?;
     Ok(hex(digest(&SHA256, certificate.public_key().raw).as_ref()))
+}
+
+/// Whether a certificate's key is one every client takes: RSA's, or one on an elliptic curve.
+pub fn is_widely_taken(der: &[u8]) -> Result<bool, CertificateError> {
+    const TAKEN: [&str; 3] = [
+        "1.2.840.113549.1.1.1",
+        "1.2.840.113549.1.1.10",
+        "1.2.840.10045.2.1",
+    ];
+    let of = read(der)?.public_key().algorithm.algorithm.to_id_string();
+    Ok(TAKEN.contains(&of.as_str()))
+}
+
+/// Whether a certificate is an authority's.
+pub fn is_authority(der: &[u8]) -> Result<bool, CertificateError> {
+    Ok(read(der)?.is_ca())
 }
 
 /// From when to when a certificate holds, in milliseconds since the epoch.

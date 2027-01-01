@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::commands::{Failed, Io};
 use super::journal::journal;
-use super::version;
+use super::{network, version};
 use crate::environment::{Environment, RunFor};
 use crate::ground::Ground;
 use crate::runtime::{App, Runtime, StartError, UnderWay};
@@ -49,10 +49,16 @@ pub struct Ready {
 async fn run<T>(
     (options, vault): (&HostOptions, &Vault),
     run_for: RunFor,
-    (io, stop): (&Io, &CancellationToken),
+    (io, permit, stop): (&Io, Option<String>, &CancellationToken),
     work: impl AsyncFnOnce(&Runtime) -> Result<T, Failed>,
 ) -> Result<Option<T>, Failed> {
-    let variable = |name: &str| std::env::var_os(name);
+    // Its agents' adapters run on the Node its release carries.
+    let node = io.running.join("node").join("bin").join("node");
+    let node = node.exists().then(|| node.into_os_string());
+    let variable = |name: &str| match name {
+        "ALTHAR_NODE" => std::env::var_os(name).or_else(|| node.clone()),
+        _ => std::env::var_os(name),
+    };
     let environment =
         Environment::of_service(options, &version(), run_for, io.proxies.clone(), variable);
     let ground = Ground::read(variable).map_err(|error| Failed::Other(error.to_string()))?;
@@ -61,7 +67,7 @@ async fn run<T>(
     let app = App {
         secrets: Arc::new(vault.clone()),
         stderr: Some(journal(&background, &scope)),
-        permit: None,
+        permit,
         draws: None,
         agents: None,
     };
@@ -107,7 +113,7 @@ pub async fn initialize(
     let made = run(
         (&options, &vault),
         RunFor::SettingUp,
-        (io, stop),
+        (io, None, stop),
         async |runtime| {
             let mut projects = Vec::new();
             for path in &options.projects {
@@ -128,10 +134,11 @@ pub async fn initialize(
     made
 }
 
-/// Serves a workspace until it is told to stop, saying once it is `ready`.
+/// Serves a workspace until it is told to stop, saying once it is `ready`. `permit` opens its store while an update of its
+/// installation has it reserved.
 pub async fn serve(
     options: &HostOptions,
-    io: &Io,
+    (io, permit): (&Io, Option<String>),
     stop: &CancellationToken,
     ready: impl AsyncFnOnce(Ready) -> Result<(), Failed>,
 ) -> Result<Option<()>, Failed> {
@@ -140,10 +147,13 @@ pub async fn serve(
     let served = run(
         (&options, &vault),
         RunFor::Service,
-        (io, stop),
+        (io, permit, stop),
         async |runtime| {
+            let fingerprint = network::serve(runtime, &options).await?;
             // Its operator and a window over SSH pair devices and add workers through it, as a workspace's service lets them.
-            let listening = runtime.command_line().listen(None).await;
+            let listening = (runtime.command_line())
+                .listen(fingerprint.as_deref())
+                .await;
             listening.map_err(|error| Failed::Other(error.to_string()))?;
             let instance = runtime.instance();
             ready(Ready {

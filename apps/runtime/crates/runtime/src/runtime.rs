@@ -127,7 +127,7 @@ use crate::ground::Ground;
 use crate::hearing::Threads;
 use crate::leads::Leads;
 use crate::left_behind::marked::Beside;
-use crate::reach::{Serving, Signed, attestations, switched};
+use crate::reach::{OwnNetwork, Serving, Signed, attestations, switched};
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -215,6 +215,8 @@ pub struct Runtime {
     /// Where the app's person is, what they switch from a window of its: the listener phones come in by, and its link to
     /// Althar's relay.
     switched: Option<(Arc<Phones>, RelayHere)>,
+    /// What a service reaches its devices by, as its operator set it up.
+    own_network: OwnNetwork,
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
@@ -1260,7 +1262,7 @@ impl Runtime {
         let switched = if has_app {
             let cloud = Arc::new(Signed(cloud));
             let relays = (workers, reaches);
-            Some(switched(environment, listens, cloud, relays, scope).await)
+            Some(switched(environment, listens.clone(), cloud, relays, scope).await)
         } else {
             None
         };
@@ -1268,6 +1270,7 @@ impl Runtime {
             serving,
             command_line,
             switched,
+            own_network: OwnNetwork::new(listens.clone(), scope.child()),
             launch,
             ledger,
             follow_ups,
@@ -1382,6 +1385,11 @@ impl Runtime {
         &self.failures
     }
 
+    /// What a service reaches its devices by.
+    pub fn own_network(&self) -> &OwnNetwork {
+        &self.own_network
+    }
+
     /// The port its workers connect to, while it takes any.
     pub fn worker_port(&self) -> Option<u16> {
         self.services().workers.port()
@@ -1399,6 +1407,7 @@ impl Runtime {
         // No device comes in any more, nor asks anything.
         tokio::join!(
             self.command_line.close(),
+            self.own_network.close(),
             OptionFuture::from(
                 (self.switched.as_ref())
                     .map(|(phones, relay)| future::join(phones.end(), relay.end()))
