@@ -624,14 +624,14 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
           yield* waitMove(taskId, change, to, why)
           return { kind: 'waits', why } as Moved
         }
-        // One that failed may have given the checkout back: its lead starts afresh too, where its folder is made again first.
-        const moved =
-          to === 'checkout'
-            ? yield* moveToLocal(taskId, change, consent)
-            : yield* moveToWorktree(taskId, change).pipe(Effect.tapCause(() => sessions.moved(thread.id)))
+        // One that failed may have moved a folder, or given the checkout back: its lead starts afresh too, where its folder is
+        // made again first. Told as soon as it moved, before its plan says so, as that may fail with the folder moved already.
+        const moved = yield* (to === 'checkout' ? moveToLocal(taskId, change, consent) : moveToWorktree(taskId, change)).pipe(
+          Effect.tapCause(() => sessions.moved(thread.id)),
+        )
         if (moved.kind === 'moved') {
-          yield* sql.withTransaction(moveTo(taskId, to, actorId))
           yield* sessions.moved(thread.id)
+          yield* sql.withTransaction(moveTo(taskId, to, actorId))
         }
         // A new worktree is set up; so is one torn down to move, which stays after all.
         const undone = yield* sql<{ setup: string | null }>`

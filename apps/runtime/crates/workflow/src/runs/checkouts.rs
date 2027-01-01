@@ -366,22 +366,20 @@ impl Inner {
             return Ok(Moved::Waits(why.to_owned()));
         }
         let moved = match to {
-            To::Checkout => self.local.move_to_local(task_id, change, consent).await?,
-            To::Worktree => match self.local.move_to_worktree(task_id, change).await {
-                Ok(moved) => moved,
-                Err(error) => {
-                    // It may have given the checkout back: its lead starts afresh too, where its folder is made again first.
-                    self.going.moved(thread_id).await;
-                    return Err(error);
-                }
-            },
+            To::Checkout => self.local.move_to_local(task_id, change, consent).await,
+            To::Worktree => self.local.move_to_worktree(task_id, change).await,
         };
+        // One that failed may have moved a folder, or given the checkout back: its lead starts afresh too, where its folder is
+        // made again first. Told as soon as it moved, before its plan says so, as that may fail with the folder moved already.
+        if !matches!(moved, Ok(Moved::Waits(_) | Moved::Asks { .. })) {
+            self.going.moved(thread_id).await;
+        }
+        let moved = moved?;
         if moved == Moved::Moved {
             let (id, actor_id) = (task_id.to_owned(), actor_id.to_owned());
             self.ledger
                 .write(None, move |writing| works_in(writing, &id, to, &actor_id))
                 .await?;
-            self.going.moved(thread_id).await;
         }
         // A new worktree is set up; so is one torn down to move, which stays after all.
         let again = match (&moved, to) {
