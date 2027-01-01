@@ -8,6 +8,7 @@ use althar_record::Writing;
 use althar_rt_store::device::this_device;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rules::system::Platform;
 use rusqlite::Connection;
 
 use super::launch::{Launch, ShownLaunch, locked};
@@ -19,6 +20,7 @@ use super::running::ToRun;
 use super::{Asked, Launches, RUN_COPIES, on_disk, place_key, places};
 use crate::scratch::{BuildsAs, become_task, builds_as};
 use crate::starts_from::start_of;
+use crate::workers::opening::worker_of;
 use crate::worktrees::copies::CopyOf;
 
 /// The runnable chosen, its repository, and the root it is in now.
@@ -29,26 +31,18 @@ struct Chosen {
 }
 
 /// The one asked for, else the first of those here that says how it runs, as the place's copy is now. It waits on the disk.
-fn chosen(kept: Vec<Kept>, places: Vec<places::Place>) -> Option<Chosen> {
+fn chosen(kept: Vec<Kept>, places: Vec<places::Place>, on: Platform) -> Option<Chosen> {
     kept.into_iter().find_map(|kept| {
         let place = places
             .iter()
             .find(|one| one.binding.id == kept.binding_id)?;
-        run_of_kept(&kept, &place.binding, &place.root)?;
+        run_of_kept(&kept, &place.binding, &place.root, on)?;
         Some(Chosen {
             kept,
             binding: place.binding.clone(),
             root: place.root.clone(),
         })
     })
-}
-
-/// A task's worker, where its plan puts it on one.
-pub(super) fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
-    let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE state = 'accepted' AND task_id = ?1
-      ORDER BY decided_at DESC, rowid DESC LIMIT 1";
-    let worker: Option<Option<String>> = first(connection, plan, [task_id], |row| row.get(0))?;
-    Ok(worker.flatten().is_some())
 }
 
 /// Nothing of the project to run on this computer.
@@ -104,11 +98,6 @@ impl Launches {
             let Some(task_id) = &asked.task_id else {
                 return self.started(asked).await;
             };
-            let id = task_id.clone();
-            let read = move |connection: &Connection| on_worker(connection, &id);
-            if self.0.parts.reads.run(Lane::Interactive, read).await? {
-                return Err(ActError::owed("a run on a worker"));
-            }
             let parts = &self.0.parts;
             let marked = async { Ok(self.0.runs.starting_from(task_id)) };
             let person = &parts.instance.person_id;
@@ -119,6 +108,18 @@ impl Launches {
             self.started(asked).await
         };
         self.0.starting.with_lock(&key, starting).await
+    }
+
+    /// The worker a task works on; none for one that works here, or no task.
+    pub(super) async fn worker_of(
+        &self,
+        task_id: Option<String>,
+    ) -> Result<Option<String>, ReadError> {
+        let Some(task_id) = task_id else {
+            return Ok(None);
+        };
+        let read = move |connection: &Connection| worker_of(connection, &task_id);
+        self.0.parts.reads.run(Lane::Interactive, read).await
     }
 
     async fn stands_as(&self, task_id: Option<&str>) -> Result<BuildsAs, ReadError> {
@@ -138,7 +139,12 @@ impl Launches {
             return Err(refused(LaunchRefusedWhy::Aside));
         }
         // A task's folder is set up before anything runs from it, however it came back: here, or as it opened, or before.
-        if let Some(task_id) = task_id {
+        let worker = self.worker_of(asked.task_id.clone()).await?;
+        let on = match &worker {
+            Some(_) => Platform::Linux,
+            None => Platform::here(),
+        };
+        if let Some(task_id) = task_id.filter(|_| worker.is_none()) {
             parts.setups.ready(task_id).await;
         }
         let project = self.project(&asked.project_id, task_id).await?;
@@ -160,7 +166,7 @@ impl Launches {
         }
         let kept = one.map_or_else(|| project.kept.clone(), |one| vec![one.clone()]);
         let names = names_of(&places);
-        let Some(chosen) = on_disk(move || chosen(kept, places)).await? else {
+        let Some(chosen) = on_disk(move || chosen(kept, places, on)).await? else {
             return Err(no_way_to_run(names, None));
         };
         let its = |launch: &Launch| {
@@ -186,7 +192,7 @@ impl Launches {
         };
         let at = root.clone();
         let (kept, binding, run) = on_disk(move || {
-            let run = run_of_kept(&kept, &binding, &at);
+            let run = run_of_kept(&kept, &binding, &at, on);
             (kept, binding, run)
         })
         .await?;
@@ -196,7 +202,9 @@ impl Launches {
             let (instance, id) = (parts.instance.clone(), task_id.clone());
             let becomes = move |writing: &Writing<'_>| become_task(writing, &instance, &id);
             parts.ledger.write(None, becomes).await?;
-            parts.setups.ready(task_id).await;
+            if worker.is_none() {
+                parts.setups.ready(task_id).await;
+            }
         }
         let title = self.title_of(asked.task_id.clone()).await?;
         // Where it runs, in words: what the task is, or the branch its copy is of, which may be the one before Work toward
@@ -215,6 +223,7 @@ impl Launches {
             run,
             at,
             copy: None,
+            worker: worker.map(|worker_id| (worker_id, root)),
         })
         .await
     }

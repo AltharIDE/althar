@@ -59,7 +59,7 @@ async fn a_colleague_s_branch_checked_out_to_look_at_it_never_goes_up_as_the_tas
     let heads = vec![("api".to_owned(), head(&on.work, "HEAD"))];
     let changes = &on.stage.changes;
     let push = changes.push_branch(person(), TASK.to_owned(), heads);
-    assert_eq!(elsewhere(code(push.await), BRANCH), "fix-login");
+    assert_eq!(elsewhere(code(push.await.map(drop)), BRANCH), "fix-login");
     git(&on.work, &["switch", "-q", "--detach"]);
     assert_eq!(elsewhere(on.refused().await, BRANCH), "");
     assert_eq!(git(&on.remote, &["branch", "--list", "althar/*"]), "");
@@ -81,6 +81,7 @@ async fn changes_push(on: &Pushed, seen: &str) -> Result<(), Failed> {
     changes
         .push(person(), TASK.to_owned(), seen.to_owned(), None)
         .await
+        .map(drop)
 }
 
 #[tokio::test]
@@ -158,7 +159,7 @@ async fn of_several_branches_the_one_that_went_up_is_said_though_the_next_is_ref
     // One that is seen to have moved on since goes nowhere.
     let heads = vec![("web".to_owned(), "0".repeat(40))];
     let push = changes.push_branch(person(), TASK.to_owned(), heads);
-    let refused = code(push.await);
+    let refused = code(push.await.map(drop));
     let why = MergeRefusal::Changed;
     assert!(matches!(refused, ErrorCode::CantMerge { why: said, .. } if said == why));
 

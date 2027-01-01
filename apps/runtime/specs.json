@@ -5,11 +5,13 @@
     "abandonMerged",
     "abandonUpNext",
     "about",
+    "account",
     "accounts",
     "afterMergeReview",
     "agents",
     "allowAlways",
     "allowEverything",
+    "app",
     "appearance",
     "artifactKept",
     "artifactThreads",
@@ -26,6 +28,7 @@
     "boards",
     "bringIn",
     "broken",
+    "browser",
     "canvasArrives",
     "canvasProxy",
     "canvases",
@@ -37,6 +40,8 @@
     "commentAsItChanges",
     "compaction",
     "composerPicks",
+    "computerUse",
+    "conflicts",
     "connection",
     "contrast",
     "conversationDay",
@@ -57,6 +62,7 @@
     "evidence",
     "evidencePictures",
     "externalWait",
+    "featureFlags",
     "files",
     "finder",
     "finderFile",
@@ -82,11 +88,14 @@
     "homeWork",
     "homesManage",
     "images",
+    "inTray",
+    "issueDrafts",
     "keptHeld",
     "keyboardReaches",
     "kinds",
     "lanes",
     "language",
+    "leadDrivesPage",
     "leadPicker",
     "leadSwitch",
     "lessMotion",
@@ -100,6 +109,7 @@
     "middleScroll",
     "modelBrowser",
     "movesFromElectron",
+    "mustWork",
     "newProject",
     "newRepository",
     "news",
@@ -110,6 +120,8 @@
     "otherWords",
     "outputs",
     "pageLink",
+    "pagePrompt",
+    "pageSettled",
     "panes",
     "phoneApprovals",
     "phones",
@@ -123,6 +135,8 @@
     "questions",
     "queuedEdit",
     "readAhead",
+    "realDesktop",
+    "relay",
     "rename",
     "report",
     "rounds",
@@ -136,8 +150,10 @@
     "search",
     "sendMidTurn",
     "sentPictures",
+    "settingsSections",
     "setupProject",
     "setups",
+    "shipRoute",
     "shownPictures",
     "signedOut",
     "smallChangeTeam",
@@ -149,8 +165,11 @@
     "stopped",
     "switching",
     "tables",
+    "taskFolderPlace",
+    "taskMerge",
     "terminal",
     "terminalBar",
+    "thisComputer",
     "threadNavigator",
     "threadPlace",
     "threadStreams",
@@ -164,6 +183,7 @@
     "viewer",
     "waiting",
     "waitingForPerson",
+    "wayland",
     "webReach",
     "welcome",
     "window",
@@ -180,24 +200,8 @@
       "why": "Quitting puts a review under way to the person as stopped: what follows a turn's end still listens as the sessions stop, where the TypeScript's has gone by then, and leaves the review for the next launch."
     },
     {
-      "specs": ["account", "featureFlags", "readAloud", "relay", "settingsSections"],
-      "why": "The person's Althar account isn't in Rust yet (owed.json, the Cloud calls), nor the relay it signs in to."
-    },
-    {
       "specs": ["commandLine", "movedByOthers"],
       "why": "The command line's socket isn't opened in Rust yet."
-    },
-    {
-      "specs": ["browser", "computerUse", "inTray", "leadDrivesPage", "mustWork", "pagePrompt", "pageSettled"],
-      "why": "The page and the computer an agent asks the app for aren't reached from Rust yet."
-    },
-    {
-      "specs": ["app", "realDesktop"],
-      "why": "What waits on the person isn't told to the app yet, for its notifications (owed.json, `WatchAttention`)."
-    },
-    {
-      "specs": ["conflicts"],
-      "why": "The round that resolves conflicts isn't in Rust yet (owedParts.json)."
     },
     {
       "specs": ["afterMergeQuiet"],
@@ -208,8 +212,8 @@
       "why": "The reviews of other people's pull requests aren't in Rust yet (owedParts.json)."
     },
     {
-      "specs": ["issueDrafts", "parts", "places", "refusedWords", "reviewOffer", "taskMerge", "workSteps"],
-      "why": "A tool its lead calls isn't served yet (owedTools.json): `draft_issues`, `offer_review`, `start_change`, `ship_task`, those that reshape a task, or a helper's."
+      "specs": ["parts", "places", "refusedWords", "reviewOffer", "workSteps"],
+      "why": "A tool its lead calls isn't served yet (owedTools.json): `offer_review`, `start_change`, `ship_task`, those that reshape a task, or a helper's."
     },
     {
       "specs": ["offered"],
@@ -220,16 +224,8 @@
       "why": "Asking a code host who can push there isn't in Rust yet (owedParts.json, `SetRepository`)."
     },
     {
-      "specs": ["computers", "pairing", "workspaceSetup", "workspaceTerminal", "workspaceWork", "workspaces"],
-      "why": "Workers and workspaces on another computer aren't in Rust yet (R5)."
-    },
-    {
-      "specs": ["taskFolderPlace"],
-      "why": "Another place chosen for new tasks' folders counts only after a restart: the app's `task-root` isn't heard."
-    },
-    {
-      "specs": ["thisComputer"],
-      "why": "A change of the system's proxy while Althar runs isn't followed: the app's `proxy` isn't heard."
+      "specs": ["computers", "pairing", "readAloud", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],
+      "why": "Workers and workspaces on another computer aren't in Rust yet (R5, owed.json): `readAloud` reads the settings' list of them."
     },
     {
       "specs": ["crashes"],
@@ -238,10 +234,6 @@
     {
       "specs": ["rules"],
       "why": "The coordinator doesn't judge a permission yet: every one is the person's."
-    },
-    {
-      "specs": ["shipRoute"],
-      "why": "The fake code host's: it never learns of a push and says `head-1` for good, so a Ship to merged goes on only where a look at the pull request lands between its push and its merge, which the Rust runtime is too quick for. Mended by a fake that follows pushes, in both languages."
     },
     {
       "specs": [
@@ -257,8 +249,7 @@
         "realEdge",
         "realOutside",
         "systemChanges",
-        "systemReads",
-        "wayland"
+        "systemReads"
       ],
       "why": "Skips itself on Linux: it needs a Mac, a Windows computer, or a desktop of its own."
     },

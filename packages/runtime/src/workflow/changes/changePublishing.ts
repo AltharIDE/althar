@@ -82,6 +82,7 @@ import {
   patchIdsOf,
   remoteTip,
   uncommittedFiles,
+  namesOf,
 } from '../../kit/git/git'
 import { commitsInSubmodules, uncommittedInSubmodules } from '../../kit/git/submodules'
 import { there } from '../../kit/git/standsOn'
@@ -2411,9 +2412,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           // stops it there, for the lead to finish; anything else puts it back as it was.
           const rebased = yield* gitOutcomeWith(yield* committerIn(row.path, row), row.path, 'rebase', '--onto', baseCommit, from)
           if (rebased.code !== 0) {
-            stopped = (yield* gitOutcome(row.path, 'diff', '--name-only', '--diff-filter=U')).stdout
-              .split('\n')
-              .filter((file) => file !== '')
+            stopped = namesOf((yield* gitOutcome(row.path, 'diff', '--name-only', '--diff-filter=U', '-z')).stdout)
             if (stopped.length === 0) {
               yield* gitOutcome(row.path, 'rebase', '--abort')
               return yield* new ToolRefused({

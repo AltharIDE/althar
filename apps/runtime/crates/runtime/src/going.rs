@@ -150,13 +150,15 @@ impl Drop for Stopping {
     }
 }
 
-/// Whether a task is over now: not one opened again since, or written to already, as by the person, whose agent stays. In a
-/// removed project it always is.
+/// Whether a task's agent on a thread is over with it now: not one of a task opened again since, or written to already, as by the
+/// person, whose agent stays, nor the reviewer of what it merged, who goes once it reports. In a removed project it always is.
 fn over(connection: &Connection, task_id: &str, thread_id: &str) -> Result<bool, ReadError> {
     let found = first(
         connection,
         "SELECT p.archived_at IS NOT NULL
-          OR NOT EXISTS (SELECT 1 FROM user_inputs WHERE thread_id = ?2 AND state = 'queued')
+          OR NOT (EXISTS (SELECT 1 FROM user_inputs WHERE thread_id = ?2 AND state = 'queued')
+            OR EXISTS (SELECT 1 FROM threads t JOIN merge_reviews r ON r.task_id = t.task_id
+              WHERE t.id = ?2 AND t.kind = 'step' AND t.node_key = 'merge_review' AND r.state IN ('owed', 'running')))
         FROM tasks k JOIN projects p ON p.id = k.project_id
         WHERE k.id = ?1 AND (k.state IN ('done', 'abandoned') OR p.archived_at IS NOT NULL)",
         [task_id, thread_id],

@@ -9,17 +9,9 @@ use althar_protocol::pipe::pipe;
 use althar_runtime::environment::{Environment, given_back};
 use althar_runtime::ground::Ground;
 use althar_runtime::host::{Ending, STOPS_WITHIN, run};
+use althar_runtime::threads::threads;
 use althar_runtime::{log, parent};
-
-/// Threads that answer: they only pass on what others work out, so few do whatever the computer has.
-const ANSWERING: (usize, usize) = (2, 4);
-/// Threads for what blocks: opening the store, and the places `Cpu` has, with some to spare. They go when idle.
-const BLOCKING: usize = 8;
-
-/// The stack each of its threads may use, as a program's first thread has on Linux. A tool that starts a task is polled
-/// from the server down to git in one go, over a hundred calls deep, and went past the 2 MB a thread has otherwise in a
-/// build without optimizations. Only what a thread has used takes memory.
-const STACK: usize = 8 * 1024 * 1024;
+use althar_web::Proxies;
 
 fn main() -> ExitCode {
     let began = Instant::now();
@@ -39,6 +31,9 @@ fn failed(error: &dyn std::error::Error) -> ExitCode {
 fn started(began: Instant) -> Result<Ending, Box<dyn std::error::Error>> {
     let said = |name: &str| std::env::var(name).ok();
     let (by, given) = (said("ALTHAR_PARENT"), said("ALTHAR_GIVE_BACK"));
+    // The proxy the app found in the computer's settings, for the runtime's own requests: read before what it starts is given
+    // the person's own back.
+    let proxies = Proxies::of(said);
     let mut changes = vec![
         ("ALTHAR_PARENT".to_owned(), None),
         ("ALTHAR_GIVE_BACK".to_owned(), None),
@@ -56,18 +51,14 @@ fn started(began: Instant) -> Result<Ending, Box<dyn std::error::Error>> {
     }
     parent::started_by_app(by.as_deref())?;
     let taken = parent::take()?;
-    let environment = Environment::read(|name| std::env::var_os(name))?;
+    let environment = Environment {
+        proxies,
+        ..Environment::read(|name| std::env::var_os(name))?
+    };
     let ground = Ground::read(|name| std::env::var_os(name))?;
     log::to_stdout();
 
-    let cores = std::thread::available_parallelism().map_or(ANSWERING.0, usize::from);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(cores.clamp(ANSWERING.0, ANSWERING.1))
-        .max_blocking_threads(BLOCKING)
-        .thread_name("althar-runtime")
-        .thread_stack_size(STACK)
-        .enable_all()
-        .build()?;
+    let runtime = threads()?;
     let ending = runtime.block_on(async {
         let (reader, writer) = tokio::io::split(parent::open(taken)?);
         let (pipe, moving) = pipe(reader, writer);

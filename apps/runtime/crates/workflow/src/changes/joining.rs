@@ -5,6 +5,8 @@
 //! Unlike the TypeScript's, one whose folder is the person's own checkout is refused, and commits carried onto a change whose
 //! other folder then won't go are taken off it again, as the words that refuse it say.
 
+mod leaving;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

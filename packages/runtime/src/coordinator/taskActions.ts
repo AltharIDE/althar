@@ -1828,7 +1828,7 @@ export class TaskActions extends Context.Service<
                 ? `${task.slug} works ${asked.to === 'checkout' ? 'Local, in the person’s checkout' : 'in a worktree of its own'} now; its lead starts afresh there.`
                 : moved.kind === 'waits'
                   ? `${task.slug} moves once it can: ${moved.why}`
-                  : `The person’s checkout is on ${moved.ask.branch}, a branch of theirs: they answer from the task's header whether to switch it.`
+                  : `The person’s checkout is on ${moved.ask.branch === null ? 'a commit of theirs, on no branch' : `${moved.ask.branch}, a branch of theirs`}: they answer from the task's header whether to switch it.`
             }
             case 'shelf': {
               const shelf = asked.shelf === 'scratch' ? 'scratch' : null

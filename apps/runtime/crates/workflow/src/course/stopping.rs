@@ -12,6 +12,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::letting_go::{LettingGo, Why};
 use super::{Course, cause_of, standing};
+use crate::changes::ship::kept::says_let_go;
 
 /// Whether an agent is on the task, on whichever of its threads.
 struct OnIt(bool);
@@ -66,6 +67,7 @@ impl Course {
         let turn = async {
             let on_it = OnIt(self.going.at_work().contains(task_id));
             let (id, cause) = (task_id.to_owned(), cause_of(&said));
+            let kept = self.kept_ships.clone();
             let suspended = self.ledger.write(Some(cause.clone()), move |writing| {
                 let (project_id, runs) = writing.read(|connection| {
                     let of = standing(connection, &id)?;
@@ -73,6 +75,10 @@ impl Course {
                     Ok::<_, ActError>((of.project_id, runs))
                 })?;
                 pause_task_goal(writing, &id)?;
+                // What its lead asked to ship once its turn ended starts no more; one admitted just before stops with the rest.
+                if kept.let_go(&id) {
+                    says_let_go(writing, &id)?;
+                }
                 if runs {
                     let going = LettingGo {
                         writing,

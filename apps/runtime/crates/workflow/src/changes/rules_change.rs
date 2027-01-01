@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use althar_record::Writing;
-use althar_rt_place::policy::bots::kept_bots;
+use althar_rt_place::policy::bots::{bot_login, kept_bots};
 use althar_rt_place::policy::permissions::Permissions as Asking;
 use althar_rt_place::policy::revisions::{Reviser, Revision, RulesChange, Said, latest};
 use althar_rt_place::policy::rules::{
@@ -120,33 +120,13 @@ fn change_of(given: &SetProjectRulesPayload) -> RulesChange {
     }
 }
 
-/// Refuses a switch newly on that has something to act on now: screenshots to send to an open task's pull request. That isn't
-/// done here yet, and rules that said it was would lie.
-fn acts_on_nothing(
-    writing: &Writing<'_>,
-    project_id: &str,
-    was: &ProjectRules,
-    now: &ProjectRules,
-) -> Result<(), ActError> {
-    if was.posts_screenshots() || !now.posts_screenshots() {
-        return Ok(());
-    }
-    let open = "SELECT 1 FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.kind = 'change' AND l.state = 'open'
-          WHERE k.project_id = ?1 AND k.state = 'open' LIMIT 1";
-    let any = writing.read(|connection| {
-        Ok::<_, ActError>(first(connection, open, [project_id], |_| Ok(()))?.is_some())
-    })?;
-    match any {
-        true => Err(ActError::owed("sending to a pull request")),
-        false => Ok(()),
-    }
-}
-
 /// What a change to the rules sets going once it is kept.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SetGoing {
     /// What their leads left while every push was the person's goes up now.
     pushes: bool,
+    /// Its tasks' screenshots go on their open pull requests now.
+    screenshots: bool,
     /// What conflicts now is looked for.
     conflicts: bool,
 }
@@ -160,6 +140,9 @@ impl SetGoing {
         }
         if self.pushes {
             changes.push_now(project_id);
+        }
+        if self.screenshots {
+            changes.sync_screenshots(project_id);
         }
     }
 }
@@ -191,13 +174,41 @@ pub fn change_rules(
             _ => -1,
         });
     let now = reviser.set(writing, project_id, change, expected)?;
-    acts_on_nothing(writing, project_id, &was, &now)?;
     let kept = writing
         .read(|connection| Ok::<_, ActError>(latest(connection, project_id)?))?
         .ok_or_else(|| ActError::not_found("project", project_id))?;
     let set_going = SetGoing {
         pushes: !was.pushes_commits() && now.pushes_commits(),
+        screenshots: !was.posts_screenshots() && now.posts_screenshots(),
         conflicts: !was.resolves_conflicts() && now.resolves_conflicts(),
     };
     Ok(RulesChanged { kept, set_going })
+}
+
+/// Trusts a review bot in the project of a task whose pull request it spoke on, beside those it trusts already: its project,
+/// and the rules as they are then; none where it trusts that one already.
+pub fn trust_bot(
+    writing: &Writing<'_>,
+    reviser: &Reviser<'_>,
+    task_id: &str,
+    login: &str,
+) -> Result<Option<(String, RulesChanged)>, ActError> {
+    let project_id: Option<String> = writing.read(|connection| {
+        let of = "SELECT project_id FROM tasks WHERE id = ?1";
+        first(connection, of, [task_id], |row| row.get(0)).map_err(ActError::from)
+    })?;
+    let project_id = project_id.ok_or_else(|| ActError::not_found("task", task_id))?;
+    let rules = reviser.current(writing, &project_id)?.rules;
+    let trusted = rules.trusted_bots();
+    if (trusted.iter()).any(|trusted| bot_login(trusted) == bot_login(login)) {
+        return Ok(None);
+    }
+    let bots = trusted.iter().cloned().chain([login.to_owned()]);
+    let given = SetProjectRulesPayload {
+        project_id: project_id.clone(),
+        trusted_bots: Some(bots.collect()),
+        ..SetProjectRulesPayload::default()
+    };
+    let changed = change_rules(writing, reviser, &given)?;
+    Ok(Some((project_id, changed)))
 }

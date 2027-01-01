@@ -17,6 +17,7 @@ pub mod host;
 mod host_answers;
 pub mod leads;
 pub mod log;
+mod on_device;
 pub mod outfit;
 pub mod parent;
 mod reach;
@@ -26,4 +27,5 @@ mod sealing;
 pub mod sessions;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod threads;
 pub mod tools;

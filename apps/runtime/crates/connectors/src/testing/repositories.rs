@@ -81,6 +81,12 @@ impl Repositories {
         self.kept.iter().map(|kept| &kept.repository)
     }
 
+    /// The path of the one of an id.
+    pub fn path_of(&self, id: &str) -> Option<Vec<String>> {
+        let found = self.all().find(|repository| repository.id == id);
+        found.map(|repository| repository.path.clone())
+    }
+
     fn keyed_mut(&mut self, path: &[impl AsRef<str>]) -> Option<&mut Repository> {
         let key = key_of(path);
         let kept = self.kept.iter_mut().find(|kept| kept.key == key);

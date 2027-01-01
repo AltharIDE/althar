@@ -39,6 +39,27 @@ export const devices: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    // Nobody installs security keys on a computer of the person's own, so nothing there confirms by one.
+    name: 'a computer with no security keys installed confirms no permission by one',
+    steps: [
+      { call: 'SetPhoneAccess', with: { on: true } },
+      { call: 'CreatePairingCode', keep: 'made' },
+      { pair: 'Phone', code: '$made.code' },
+      { knock: { path: '/approve-permission' } },
+      { knock: { path: '/enroll-approval-key' } },
+      {
+        knock: {
+          path: '/v1/permission-approvals',
+          sends: { commandId: `cmd_${'0'.repeat(32)}`, attentionId: 'ask_a', decision: 'allow' },
+          provedBy: 'Phone',
+        },
+      },
+      { knock: { path: '/v1/permission-approvals/result', sends: { code: 'a'.repeat(43) } } },
+      { knock: { path: '/v1/approval-keys', sends: {}, provedBy: 'Phone' } },
+      { knock: { path: '/v1/approval-keys/view', sends: { code: 'a'.repeat(43) } } },
+    ],
+  },
+  {
     name: 'what the listener for devices turns away',
     steps: [
       { call: 'SetPhoneAccess', with: { on: true } },

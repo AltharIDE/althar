@@ -1,18 +1,19 @@
 //! Shipping (packages/runtime/src/workflow/runs/runShipping.ts): what waits on a task's branches goes up as the person says,
 //! past the hold, in a run of its own, which keeps the commits it was asked with and how far it goes.
 //!
-//! The review Merge now owes after it is refused as owed, before anything begins. What an agent's own turn leads to, a Ship
-//! asked for by its tool, comes with the sessions.
+//! The review Merge now owes after it is refused as owed, before anything begins. One its lead asks for in its own turn is
+//! kept until that turn is over ([`kept`]).
 
 mod again;
 mod ending;
+pub mod kept;
 mod marks;
 pub(crate) mod parameters;
 pub mod pressing;
 mod queue;
 mod records;
 pub mod recovery;
-mod rerouting;
+pub mod rerouting;
 pub(crate) mod reviewing;
 pub mod skipping;
 mod standing;
@@ -30,6 +31,7 @@ use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
 use tokio::sync::oneshot;
 
+use self::kept::KeptShips;
 pub(super) use self::marks::Worktree;
 use self::parameters::owes_review;
 use self::pressing::{Asked, Pressed};
@@ -51,9 +53,18 @@ pub(super) struct Ships {
     unanswered: Mutex<HashMap<String, i64>>,
     /// Those, by the same, that couldn't be looked at: since when, and the checks seen red on them.
     unseen: Mutex<HashMap<String, (i64, Vec<String>)>>,
+    /// Those not under way yet, kept for after their lead's turn.
+    kept: KeptShips,
 }
 
 impl Ships {
+    pub(super) fn with(kept: KeptShips) -> Self {
+        Self {
+            kept,
+            ..Self::default()
+        }
+    }
+
     fn wakes(&self) -> MutexGuard<'_, HashMap<String, Arc<Queue<()>>>> {
         self.wakes.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -201,6 +212,8 @@ impl Inner {
         asked: Asked,
     ) -> Result<(), Failed> {
         let inner = self.clone();
+        // One pressed is part of the answer to that; one that follows a lead's turn answers nothing.
+        let answering = Cause::answered();
         let (tell, told) = oneshot::channel();
         let shipping = async move {
             let task = task_id.clone();
@@ -212,7 +225,7 @@ impl Inner {
                 }
                 let actor = cause.actor_id.clone();
                 let admitting = its.listening.admits(&task, &actor, &asked);
-                let pressed = match cause.clone().over(admitting).await {
+                let pressed = match Cause::over_where(answering.clone(), admitting).await {
                     Ok(pressed) => pressed,
                     Err(failed) => {
                         let _ = tell.send(Err(failed));
@@ -221,7 +234,8 @@ impl Inner {
                 };
                 match pressed {
                     Pressed::Sent(far) => {
-                        let _ = tell.send(cause.over(its.goes_on(&task, &far)).await);
+                        let going = its.goes_on(&task, &far);
+                        let _ = tell.send(Cause::over_where(answering, going).await);
                         None
                     }
                     Pressed::Admitted(run) => {
@@ -300,10 +314,6 @@ impl Inner {
         let urls: Vec<String> = open.iter().map(|one| one.url().to_owned()).collect();
         let (stacks, folders) = listening.stacks_of(task_id, &urls).await?;
         let waits = listening.waits_there(task_id, &stacks, &folders).await?;
-        // What no review read is owed one after its merge, where the task has a reviewer.
-        if waits && reviewed {
-            return Err(ActError::owed("the review after Merge now").into());
-        }
         // The one pressed on moved on since the person saw it: they look again.
         if let ([one], false) = (open.as_slice(), head.is_empty())
             && one.head_sha() != Some(head)
@@ -311,6 +321,13 @@ impl Inner {
             return Err(ErrorCode::ChangedSinceSeen { what: None }.into());
         }
         if waits {
+            // What no review read is owed one after its merge, where the task has a reviewer, kept before anything goes up.
+            if reviewed && let Some(reviews) = listening.merge_reviews.get() {
+                let marks = listening.review_marks(task_id, None).await?;
+                for url in open.iter().map(Snapshot::url) {
+                    reviews.owes(task_id, url, marks.clone()).await?;
+                }
+            }
             let heads = listening.ship_heads(task_id, Some(&folders)).await?;
             let heads = listening.up_to_press(task_id, &at, heads).await?;
             let sending = Sending {

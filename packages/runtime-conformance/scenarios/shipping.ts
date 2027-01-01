@@ -7,7 +7,7 @@ const task = { taskId: '$task.id' }
 const goes = (far: 'push' | 'ready' | 'merge') => ({ ...task, route: { review: false, far } })
 
 /** The run its lead made of the task, over, with a plan of its lead's step alone that ends in a draft. */
-const planned: ReadonlyArray<Put> = ran.map((put) => {
+export const planned: ReadonlyArray<Put> = ran.map((put) => {
   if (put.into !== 'runs') return put
   const steps = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
   return { ...put, row: { ...put.row, parameters: { steps, reason: null, end: 'draft' } } }
@@ -215,9 +215,10 @@ export const shipping: ReadonlyArray<Scenario> = [
     compared,
     steps: [
       ...opened,
+      { commitAt: worktree, keep: 'one' },
       { byHand: commits('b.txt', 'two') },
       { commitAt: worktree, keep: 'two' },
-      { call: 'Merge', with: { ...task, head: 'head-1', how: 'now', bypassQueue: true }, refused: true },
+      { call: 'Merge', with: { ...task, head: '$one', how: 'now', bypassQueue: true }, refused: true },
       { host: [{ act: 'push', number: 1, head: '$two' }] },
       { call: 'RefreshTask', with: task },
       { call: 'Merge', with: { ...task, head: '$two', how: 'now' } },

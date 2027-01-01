@@ -6,6 +6,7 @@
 
 pub mod canvases;
 pub mod drafting;
+pub mod helpers;
 pub mod moving;
 pub mod picks;
 pub mod saying;

@@ -66,16 +66,22 @@ impl Busy {
                 review: follows == Follows::Review,
                 ..agent.clone()
             });
-            if let Some(before) = before.filter(|before| *before != agent)
-                && Taken::of(&places.holders).has_place(&mind.kept(), &before)
-            {
-                return Ok(true);
+            if let Some(before) = before.filter(|before| *before != agent) {
+                let mut taken = Taken::of(&places, mind.claims());
+                taken.place(connection, std::iter::once(&agent))?;
+                // Only where both run: a lead's place on a worker is no place here for its reviewer.
+                let is_beside = taken.worker_of(&before) == taken.worker_of(&agent);
+                if is_beside && taken.has_place(&mind.kept(), &before) {
+                    return Ok(true);
+                }
             }
             let mut waiting = queue::waiters(connection, &**mind, None)?;
             waiting.retain(|one| one.agent != agent && inner.starters.starts(one));
             let ground = Ground {
                 connection,
                 places: &places,
+                minding: &inner.minding,
+                is_live: false,
                 standings: mind.standings(),
                 waiting,
             };

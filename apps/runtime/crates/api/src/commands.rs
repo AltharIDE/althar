@@ -32,7 +32,9 @@ pub struct Request {
     pub identity: ClientIdentity,
     /// Its name in the contract.
     pub method: &'static str,
-    /// Its payload as it came, its id in it.
+    /// Its own id.
+    pub command_id: String,
+    /// What it is told apart by from another of its id: its payload as it came, its id in it.
     pub payload: Value,
     /// What its answer is, as its receipt keeps it.
     pub gives: Gives,
@@ -188,12 +190,12 @@ impl ApiCommands {
         let Request {
             identity,
             method,
+            command_id,
             payload,
             gives,
             approval,
             work,
         } = request;
-        let command_id = payload["commandId"].as_str().unwrap_or_default().to_owned();
         if !is_command_id(&command_id) {
             return Err(refused(CommandRefusedWhy::BadId, "InvalidCommand"));
         }

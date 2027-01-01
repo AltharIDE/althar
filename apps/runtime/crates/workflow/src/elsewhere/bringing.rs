@@ -557,7 +557,7 @@ impl Bringing<'_> {
             request: None,
             actor_id: self.cause.actor_id.clone(),
             device_id: parts.instance.device_id.clone(),
-            folder: Folder::Copy(parts.worktree_root.clone()),
+            folder: Folder::Copy(parts.worktree_root.now()),
             base_commit: commit(base_commit),
         };
         let key = conversation.key.clone();

@@ -143,6 +143,7 @@ impl Inner {
             line: &line_of(&one.commands, Platform::here()),
             within: self.teardown_within,
             task_folder: one.worktree.parent(),
+            env: &[],
         };
         self.undoing(one).await?;
         let Some(ran) = self.run_line(asked, &self.scope).await? else {

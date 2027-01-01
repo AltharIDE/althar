@@ -17,6 +17,9 @@ pub type Said<T> = Arc<dyn Fn(u64) -> T + Send + Sync>;
 /// Where a push to a repository goes, by its path.
 pub type PushUrl = Arc<dyn Fn(&[String]) -> String + Send + Sync>;
 
+/// The commit a branch is at in the repository a push goes to, by where that is and the branch's name.
+pub type BranchAt = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+
 /// The checks of a change's commit, by its number and the commit; none leaves it to those `set_checks` gave.
 pub type ChecksFor = Arc<dyn Fn(u64, &str) -> Option<Vec<FakeCheck>> + Send + Sync>;
 
@@ -90,6 +93,10 @@ pub struct FakeServiceOptions {
     pub web_url: Option<String>,
     /// Where a push to a repository goes. Without it, a push target that fails.
     pub push_url: Option<PushUrl>,
+    /// The commit a branch is at where pushes to its repository go (`push_url`), as the host has it once pushed; none where it
+    /// can't be read or isn't there. An open change's head follows its branch there, from a name of the fake's own on, until a
+    /// test or a call puts it at another. Without it, no push moves one.
+    pub branch_at: Option<BranchAt>,
     /// The header that signs a push or a fetch there in, as a host's sign-in does.
     pub push_header: Option<Secret>,
     /// The commit a change's branch is at on the host, as the host reads it now; without it, a name of the fake's own.
@@ -147,6 +154,7 @@ impl FakeServiceOptions {
             account: None,
             web_url: None,
             push_url: None,
+            branch_at: None,
             push_header: None,
             head_of: None,
             conflicts_of: None,

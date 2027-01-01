@@ -154,6 +154,8 @@ impl Inner {
             let ground = Ground {
                 connection,
                 places: &places,
+                minding: &self.minding,
+                is_live: true,
                 standings: mind.standings(),
                 waiting,
             };
