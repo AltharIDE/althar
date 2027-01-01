@@ -320,8 +320,8 @@ jobs:
           - { os: macos-15, scenario: ten-tasks }
           - { os: windows-2025, scenario: ten-tasks }
     runs-on: ${{ matrix.os }}
-    # The runtime in Rust is a build more, 50 minutes on Windows.
-    timeout-minutes: ${{ inputs.runtime == 'node' && 60 || 130 }}
+    # The runtime in Rust is a build more, 50 to 75 minutes on Windows.
+    timeout-minutes: ${{ inputs.runtime == 'node' && 60 || 180 }}
     defaults:
       run:
         working-directory: apps/native
