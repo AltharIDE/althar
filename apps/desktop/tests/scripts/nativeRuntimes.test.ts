@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vite-plus/test'
 
-import { APP_IDS, carriedIn, lacking, reached } from '../../../native/scripts/package/runtimes'
+import { APP_IDS, carriedIn, idsIn, lacking, reached } from '../../../native/scripts/package/runtimes'
 
 /* Which runtime the native app's packages carry, and what the one in Rust is built with (apps/native/scripts/package/runtimes.ts). */
 
@@ -20,7 +20,14 @@ test('a build says each id of Althar’s own apps it isn’t given', () => {
   expect(lacking({ ...all, ALTHAR_LINEAR_CLIENT_ID: '' })).toEqual([
     'The runtime in Rust is built without ALTHAR_LINEAR_CLIENT_ID: it has no Linear’s sign-in in the browser.'.replace('’', "'"),
   ])
-  expect(lacking({})).toHaveLength(6)
+  expect(lacking({})).toHaveLength(5)
+})
+
+test('the runtime in Rust is built with the ids of Althar’s own apps, and nothing else it was near', () => {
+  const given = { ALTHAR_GITHUB_APP: 'made-up-for-a-test', ALTHAR_COPILOT_CLIENT_ID: 'another', ALTHAR_POSTHOG_KEY: 'not-its' }
+  const kept = idsIn(given)
+  expect(kept).toMatchObject({ ALTHAR_GITHUB_APP: 'made-up-for-a-test', ALTHAR_COPILOT_CLIENT_ID: 'another', ALTHAR_LINEAR_CLIENT_ID: '' })
+  expect(Object.keys(kept)).toHaveLength(6)
 })
 
 test('what ships without the bundle is what the other processes load, however they name it', () => {

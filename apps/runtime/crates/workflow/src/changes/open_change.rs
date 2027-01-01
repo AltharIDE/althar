@@ -202,7 +202,7 @@ impl Listening {
         if task.state == TaskState::Abandoned.as_str() {
             return Err(refused(OpenRefusal::Settled));
         }
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         // A plain task that hasn't changed the repository has no branch: there is nothing to open one for.
         if task.unbranched {
             return Err(refused(OpenRefusal::Nothing));

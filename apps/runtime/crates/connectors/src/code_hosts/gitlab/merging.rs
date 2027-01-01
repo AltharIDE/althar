@@ -264,7 +264,8 @@ impl GitLab {
         );
         let taken = self.http.json::<Value>("POST", &at, Some(&body)).await;
         self.may_not(taken).await?;
-        let now = self.read(repository, change.number).await?;
+        let now = self.read(repository, change.number).await;
+        let now = now.map_err(ConnectorFailed::once_done)?;
         Ok(ChangeRequest {
             queued: Some(true),
             ..now.change()

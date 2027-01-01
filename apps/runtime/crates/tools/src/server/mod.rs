@@ -9,6 +9,7 @@
 mod calls;
 mod edge;
 mod grants;
+mod mounts;
 mod params;
 mod rpc;
 mod stream;
@@ -21,6 +22,7 @@ use std::time::Duration;
 
 use althar_kit::background::{Background, Scope};
 use althar_rules::json::Json;
+use althar_web::Web;
 use futures_util::future::BoxFuture;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -32,8 +34,9 @@ use crate::failure::Failure;
 use crate::guards::Situation;
 use crate::registry::Registry;
 
-use grants::Grants;
+use grants::{Grant, Grants};
 pub use grants::{Granted, Prepare};
+use mounts::Mount;
 
 /// How long a request's head may take to come, on a connection new or kept: an agent's next call can come minutes after
 /// its last, once a model has thought it through, and a connection closed just as it is sent is an error to the agent.
@@ -79,7 +82,8 @@ pub struct Called {
 struct Shared<H: Host> {
     host: H,
     registry: Registry<H::Action>,
-    grants: Arc<Grants>,
+    grants: Arc<Grants<Grant>>,
+    mounts: Arc<Grants<Mount>>,
     background: Background,
     /// Where the calls run: past the connection each came on, and until the server ends.
     calls: Scope,
@@ -88,7 +92,8 @@ struct Shared<H: Host> {
 /// The server, until its scope closes: then it takes nothing more, each connection is cut, and a call still under way is
 /// stopped and waited for.
 pub struct ToolServer {
-    grants: Arc<Grants>,
+    grants: Arc<Grants<Grant>>,
+    mounts: Arc<Grants<Mount>>,
     port: u16,
 }
 
@@ -103,10 +108,12 @@ impl ToolServer {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let grants = Arc::new(Grants::default());
+        let mounts = Arc::new(Grants::default());
         let shared = Arc::new(Shared {
             host,
             registry,
             grants: grants.clone(),
+            mounts: mounts.clone(),
             background: background.clone(),
             calls: scope.child(),
         });
@@ -129,7 +136,11 @@ impl ToolServer {
                 }
             }
         });
-        Ok(Self { grants, port })
+        Ok(Self {
+            grants,
+            mounts,
+            port,
+        })
     }
 
     /// The port it is on.
@@ -144,7 +155,23 @@ impl ToolServer {
         prepare: Option<Prepare>,
     ) -> Result<Granted, getrandom::Error> {
         let url = format!("http://127.0.0.1:{}/mcp", self.port);
-        Grants::add(&self.grants, url, access, prepare)
+        Grants::add(&self.grants, url, Grant { access, prepare })
+    }
+
+    /// A way for an agent on a worker, whose own computer reaches this server at `port`, to one of the person's MCP
+    /// servers at an address: the agent gets a token of its own, and what signs the person in stays here. Until what is
+    /// given is dropped, which cuts what is under way too; none where the address or its headers can't be asked.
+    pub fn mount(
+        &self,
+        web: &Web,
+        address: &str,
+        headers: impl IntoIterator<Item = (String, String)>,
+        port: u16,
+    ) -> Result<Option<Granted>, getrandom::Error> {
+        let mount = Mount::to(web, address, headers).filter(|_| port != 0);
+        let url = format!("http://127.0.0.1:{port}{}", mounts::PATH);
+        let mounted = mount.map(|mount| Grants::add(&self.mounts, url, mount));
+        mounted.transpose()
     }
 }
 

@@ -325,7 +325,9 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   }
 
   // Each overlay, menu, dialog, panel and change of place, as answersOf.ts names them: what each frame of the whole of it costs.
-  if (only.includes('motions') && inside) {
+  // `pages` is those of them a page's first frame is in, few enough to be taken many times by turns.
+  const pages = only.includes('pages')
+  if ((only.includes('motions') || pages) && inside) {
     // Where it is was asked of the tree, after which the native app draws whole pages for a while: that is waited out.
     const press = (name: RegExp) => async () => {
       const one = await found(name)
@@ -355,22 +357,29 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     ] as const
     await open({ project })
     await rest()
-    for (const [what, ...acts] of onProject) await swept(what, acts)
+    const theirs = onProject.filter(([what]) => !pages || what.endsWith(' and back'))
+    for (const [what, ...acts] of theirs) await swept(what, acts)
     await open({ thread: thread(long) })
     await rest()
-    await swept('a task’s outputs and back', [press(/^Outputs/), press(/^Conversation/)])
-    await swept('a task’s graph and back', [press(/^Graph/), press(/^Conversation/)])
-    await swept('a task’s menu', [press(/^More for this task$/), 'key Escape'])
-    await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
+    if (!pages) {
+      await swept('a task’s outputs and back', [press(/^Outputs/), press(/^Conversation/)])
+      await swept('a task’s graph and back', [press(/^Graph/), press(/^Conversation/)])
+      await swept('a task’s menu', [press(/^More for this task$/), 'key Escape'])
+      await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
+    }
+    // The changes are its outputs' to open.
+    if (pages) await swept('a task’s outputs, from its conversation', [press(/^Outputs/)])
     await swept('the changes', ['key ctrl+d', 'key Escape'])
-    await swept(
-      'another thread opening, from the finder',
-      [other, long].map((title) => async () => {
-        await act('key ctrl+k')
-        await act(`key ${[...title].map((letter) => (letter === ' ' ? 'space' : letter)).join(' ')}`)
-        return act('key Return')
-      }),
-    )
+    if (!pages) {
+      await swept(
+        'another thread opening, from the finder',
+        [other, long].map((title) => async () => {
+          await act('key ctrl+k')
+          await act(`key ${[...title].map((letter) => (letter === ' ' ? 'space' : letter)).join(' ')}`)
+          return act('key Return')
+        }),
+      )
+    }
     // Each is there no more for the next: last, and one of those that are done with by a press.
     await hand.go(`#/projects/${project}?room=board`)
     await rest()

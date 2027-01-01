@@ -12,7 +12,6 @@ use althar_record::json::sha256_hex;
 use althar_record::{Envelope, Writing, fields};
 use althar_rt_place::reviewing::Trust;
 use althar_rt_store::ActError;
-use althar_rt_store::cards::touch_task;
 use althar_rt_store::reads::first;
 use althar_rt_workflow::plans::Proposal;
 use althar_rt_workflow::reviews::of_others::{
@@ -25,7 +24,7 @@ use althar_tools::json::written;
 use althar_tools::registry::{Answer, Call};
 
 use super::drafting::said_in;
-use super::planner::{Child, NotStarted, Planner, Planning, text};
+use super::planner::{Child, Named, NotStarted, Planner, Planning, text};
 use super::words::persons_words;
 use crate::picks::{Asked as Picking, Pick, Step};
 
@@ -209,30 +208,30 @@ impl Planner {
         self.unstarted(NotStarted::Act(error))
     }
 
-    async fn adds_review(self, call: Call) -> Result<Answer, Failure> {
-        let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
-        let task = self.named(&access, text(&given, "task")).await?;
-        let mut named = pull_request_of(&given);
-        if given.field("pull_request").and_then(Json::text).is_none() {
-            named.insert(0, '#');
-        }
-        let actor_id = self.actor_of(&access);
+    /// A review of someone's pull request for a task to take on beside its own work.
+    pub(super) async fn adds_review(
+        &self,
+        access: &Access,
+        task: &Named,
+        pull_request: &str,
+    ) -> Result<String, Failure> {
+        let slug = &task.slug;
+        let actor_id = self.actor_of(access);
         let added = self.reviews.review_in(Beside {
             task_id: &task.id,
-            pull_request: &named,
+            pull_request,
             actor_id: &actor_id,
         });
         let added = Box::pin(added).await;
-        let added = added.map_err(|error| self.unchanged(&task.slug, error))?;
-        let (id, slug) = (task.id, task.slug);
-        self.write(move |writing| touch_task(writing, &id)).await?;
+        let added = added.map_err(|error| self.unchanged(slug, error))?;
+        self.touches(task).await?;
         let (name, path) = (added.name, added.path);
-        Ok(Answer::Text(match added.already {
+        Ok(match added.already {
             true => format!("{slug} reviews {name} already: its copy is in {path}."),
             false => format!(
                 "{slug} reviews {name} now, beside its own work: a read-only copy of its head is in {path}. Its lead reads it and drafts the review with draft_review; nothing is posted until the person posts it."
             ),
-        }))
+        })
     }
 
     /// Runs what the lead reviews, in a turn a message of the person's started, and no further than they said themselves: the
@@ -262,7 +261,14 @@ impl Planner {
 
 /// `add_review`.
 pub(super) async fn add_review(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    Box::pin(planning.get()?.adds_review(call)).await
+    let (planner, given) = (planning.get()?, call.input.unwrap_or(Json::Null));
+    let task = planner.named(&call.access, text(&given, "task")).await?;
+    let mut named = pull_request_of(&given);
+    if given.field("pull_request").and_then(Json::text).is_none() {
+        named.insert(0, '#');
+    }
+    let said = planner.adds_review(&call.access, &task, &named).await;
+    said.map(Answer::Text)
 }
 
 /// `run_it`.

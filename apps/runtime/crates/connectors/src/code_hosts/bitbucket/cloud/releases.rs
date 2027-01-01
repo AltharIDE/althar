@@ -283,7 +283,8 @@ impl BitbucketCloud {
             let kind = format!("multipart/form-data; boundary={boundary}");
             self.http.upload::<Value>(&at, &form, &kind).await?;
         }
-        let after = self.release(repository, name).await?;
+        let after = self.release(repository, name).await;
+        let after = after.map_err(ConnectorFailed::once_done)?;
         Ok(after.unwrap_or_else(|| release_of(repository, name, Vec::new())))
     }
 

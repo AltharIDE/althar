@@ -281,7 +281,7 @@ impl Listening {
             return Err(cant(MergeRefusal::Settled).into());
         }
         // What its lead did on its worker comes back first: merged without it, the default branch would leave it out unseen.
-        self.is_here(task_id).await?;
+        self.back_first(task_id).await?;
         // One a stop kept from the record was this one, or is put back before it is made.
         let made = self.take_up_merge(task_id, &all).await?;
         let asked = |slug: &str| heads.iter().find(|(one, _)| one == slug);

@@ -10,6 +10,7 @@ import { editors } from './editors'
 import { ends } from './ends'
 import { errands } from './errands'
 import { finishing } from './finishing'
+import { fullTasks } from './fullTasks'
 import { handing } from './handing'
 import { handedBack } from './handedBack'
 import { holds } from './holds'
@@ -177,6 +178,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...automations,
   ...automationEvents,
   ...automationRuns,
+  ...fullTasks,
   ...reviewsAfterMerge,
   ...reviewsOfOthers,
   ...reviewsRun,

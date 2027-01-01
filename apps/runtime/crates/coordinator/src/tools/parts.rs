@@ -300,7 +300,7 @@ impl Planner {
             }
             "reviewing" => match pull_request_of(given) {
                 None => Err(refused("Name the pull request it reviews: pull_request.")),
-                Some(_) => Err(self.failed(ActError::owed("a pull request a task reviews"))),
+                Some(named) => self.adds_review(access, &task, &named).await,
             },
             "output" => {
                 let pull_request = pull_request_of(given)

@@ -130,9 +130,12 @@ impl Listening {
 
     /// What each of the task's worktrees is at as the person presses, read before the press waits for its turn, behind a look whose
     /// host is slow to answer: what is committed meanwhile is for their next. One that can't be read says so once it is the
-    /// press's turn.
+    /// press's turn. None for a task whose lead works on a worker: its work comes back here only once the press asks for it.
     pub(super) async fn heads_at_press(&self, task_id: &str) -> Result<Heads, Failed> {
         let mut heads = Heads::new();
+        if self.work_back.worker_of(task_id).await?.is_some() {
+            return Ok(heads);
+        }
         for worktree in self.worktrees(task_id).await? {
             if let Ok(head) = self.git.commit_of(&worktree.path, "HEAD").await {
                 heads.push((worktree.id, head));

@@ -11,7 +11,8 @@ use althar_kit::errors::ReviewRefusedWhy as Why;
 use althar_kit::js::slice_to;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::states::links::seen;
+use althar_record::rusqlite::types::Null;
+use althar_record::states::links::{Seen, keep_snapshot, seen};
 use althar_record::{Fact, Set, Writing, fields, set};
 use althar_rt_place::policy::review_instructions::{in_brief, instructions_of, of_pull_request};
 use althar_rt_place::worktrees::on_disk;
@@ -70,10 +71,32 @@ fn read_in(connection: &Connection, task_id: &str, url: &str) -> Result<Option<S
     first(connection, copy, [task_id, url], |row| row.get(0))
 }
 
+/// What is kept of a review the task had before and let go: its copy's folder, and its link.
+type Before = (String, Option<String>);
+
+fn let_go(
+    connection: &Connection,
+    (task_id, url): (&str, &str),
+    (binding_id, device_id): (&str, &str),
+) -> Result<Option<Before>, ReadError> {
+    let before = "SELECT w.id, (SELECT l.id FROM external_links l WHERE l.task_id = w.task_id AND l.kind = 'review'
+          AND l.url = w.reviewing ORDER BY l.created_at LIMIT 1)
+      FROM folders w WHERE w.task_id = ?1 AND w.reviewing = ?2 AND w.binding_id = ?3 AND w.device_id = ?4
+        AND w.state = 'cleaned'";
+    let of = [task_id, url, binding_id, device_id];
+    first(connection, before, of, |row| Ok((row.get(0)?, row.get(1)?)))
+}
+
 /// The rows of a review a task takes on.
 struct Made {
+    url: String,
+    binding_id: String,
+    device_id: String,
+    connection_id: String,
     folder: Set,
     link: Set,
+    /// What was seen of the pull request.
+    snapshot: Json,
     /// The line of its thread that says so.
     title: String,
     payload: Json,
@@ -88,21 +111,53 @@ impl Made {
         if !task.is_some_and(|task| task.is_open) {
             return Err(Refusal::of(Why::Settled).into());
         }
-        let (now, folder_id) = (writing.timestamp()?, writing.id::<kinds::Folder>()?);
-        let folder = (self.folder)
-            .with("id", folder_id.clone())
-            .with("created_at", now.clone());
-        writing.insert(&folder)?;
-        let link = (self.link)
-            .with("id", writing.id::<kinds::ExternalLink>()?)
-            .with("created_at", now.clone())
-            .with("updated_at", now);
-        writing.insert(&link)?;
+        let before = writing.read(|connection| {
+            let place = (self.binding_id.as_str(), self.device_id.as_str());
+            let_go(connection, (task_id, &self.url), place).map_err(ActError::from)
+        })?;
+        let now = writing.timestamp()?;
+        let (folder_id, revision, link_id) = match before {
+            // Taken up again, at the head it has now: how far its code ran, and what was set up in the copy that went, were
+            // said of that one.
+            Some((folder_id, link_id)) => {
+                let folder = (self.folder)
+                    .with("cleaned_at", Null)
+                    .with("trust", Null)
+                    .with("setup", Null);
+                let revision = writing.change(&folder_id, &folder)?;
+                (folder_id, revision, link_id)
+            }
+            None => {
+                let folder_id = writing.id::<kinds::Folder>()?.to_string();
+                let folder = (self.folder)
+                    .with("id", folder_id.clone())
+                    .with("created_at", now.clone());
+                writing.insert(&folder)?;
+                (folder_id, 1, None)
+            }
+        };
+        match link_id {
+            Some(link_id) => {
+                let kept = Seen {
+                    snapshot: self.snapshot,
+                    set: set!("external_links"; "connection_id" => self.connection_id),
+                    by: "Reviews.reviewIn",
+                };
+                keep_snapshot(writing, &link_id, kept)?;
+            }
+            None => {
+                let link = seen(self.link, &self.snapshot)
+                    .with("id", writing.id::<kinds::ExternalLink>()?)
+                    .with("created_at", now.clone())
+                    .with("updated_at", now);
+                writing.insert(&link)?;
+            }
+        }
         writing.record(&Fact {
             project_id: Some(&at.project_id),
             aggregate_type: AggregateType::Folder,
             aggregate_id: &folder_id,
-            revision: 1,
+            revision,
             kind: "folder.reviewing",
             payload: self.payload,
             actor_id: &self.actor_id,
@@ -214,8 +269,13 @@ impl Inner {
             "head" => fetched.head.as_str(),
         };
         let made = Made {
+            url: change.url.clone(),
+            binding_id: place.binding.id.clone(),
+            device_id: self.instance.device_id.clone(),
+            connection_id: place.connection_id.clone(),
             folder,
-            link: seen(link, &snapshot),
+            link,
+            snapshot,
             title,
             payload,
             actor_id: asked.actor_id.to_owned(),

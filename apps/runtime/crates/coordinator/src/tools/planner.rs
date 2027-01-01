@@ -13,6 +13,7 @@ use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::launches::Launches;
 use althar_rt_place::projects::tasks::{CreatedTask, Tasks};
 use althar_rt_place::setups::Setups;
+use althar_rt_place::workers::back::WorkBack;
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::thread::end_of;
@@ -85,6 +86,8 @@ pub struct Planner {
     pub setups: Setups,
     pub launches: Launches,
     pub fetches: Fetches,
+    /// Tasks' work on their workers, and what is brought to it there.
+    pub work_back: WorkBack,
     /// The app, for pages and this computer's apps, and the turns that hold those.
     pub app: Arc<dyn App>,
     pub computer: Holding,
