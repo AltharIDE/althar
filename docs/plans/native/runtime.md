@@ -152,7 +152,10 @@ new; and one Althar crashed on twice, soon after it was carried on, asks. A run'
 as a Ship's does (`changes/ship/recovery.rs`). As Althar quits, what follows from ends stops first (`FollowUps::close`), so nothing takes
 its own stop of an agent for one of the agent's; what a reaction was cut off in is given again by the next launch. What a step waits for
 otherwise (a limit, the connection, a cause here, something outside) is read from the store by its own loop, and needs no marking. Held by
-`scenarios/recovering.ts`, which quits and crashes in each.
+`scenarios/recovering.ts`, which quits and crashes in each. What Althar carries on
+by itself is ended by Althar in the record, where the TypeScript names the person, who did nothing (`Carrying::itself`; `accepted.json`).
+An agent started to be told something takes no turn before it is (`Sessions::starting_told`): beside other work, its first turn could go
+on its brief alone.
 
 Owed before R6, beside what the parts below say:
 
