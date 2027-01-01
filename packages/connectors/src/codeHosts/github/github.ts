@@ -2058,8 +2058,23 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         const queue = yield* queueOf(repository, change.number, change.target)
         if (queue.isInMergeQueue) yield* http.graphql(Schema.Unknown, graphqlUrl, DEQUEUE, { id: change.id })
         // Auto-merge on, as Althar's line or anyone turned it on: off, so it doesn't merge.
-        if ((yield* mergeStateOf(repository, change.number)).autoMergeRequest != null)
-          yield* http.graphql(Schema.Unknown, graphqlUrl, DISABLE_AUTO_MERGE, { id: change.id })
+        const autoMergeOff = Effect.gen(function* () {
+          if ((yield* mergeStateOf(repository, change.number)).autoMergeRequest != null)
+            yield* http.graphql(Schema.Unknown, graphqlUrl, DISABLE_AUTO_MERGE, { id: change.id })
+        })
+        // Out of the queue already, a refusal here isn't one of what was asked: where it stands now isn't known.
+        yield* queue.isInMergeQueue
+          ? autoMergeOff.pipe(
+              Effect.mapError(
+                (error) =>
+                  new ConnectorFailed({
+                    product,
+                    reason: 'invalid_response',
+                    message: `It left the merge queue, but whether its auto-merge is off couldn’t be read: ${error.message}`,
+                  }),
+              ),
+            )
+          : autoMergeOff
         return { ...change, queued: false, autoMerge: false }
       }),
     branchHead: (repository, branch) =>
