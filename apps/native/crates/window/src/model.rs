@@ -19,6 +19,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use althar_store::sync::Runtime;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -28,18 +29,56 @@ thread_local! {
     static MOVED: Cell<u64> = const { Cell::new(0) };
     /// How many of those were the clock's alone ([`Scope::ticked`]).
     static TICKED: Cell<u64> = const { Cell::new(0) };
+    /// What the count stood at as what changed since was held back, and when ([`hold`]).
+    static HELD: Cell<Option<Counts>> = const { Cell::new(None) };
+}
+
+/// Something changed, or is about to, that the views are told of later ([`crate::views`]'s `undisturbed`): the count stands as it
+/// is until it is [`let_go`], or each part would be drawn again for it in the next frame of what moves.
+pub(crate) fn hold() {
+    if HELD.get().is_none() {
+        HELD.set(Some(Counts {
+            moved: MOVED.get(),
+            ticked: TICKED.get(),
+            since: Instant::now(),
+        }));
+    }
+}
+
+/// What changed is told: the count is what it is.
+pub(crate) fn let_go() {
+    HELD.set(None);
+}
+
+/// How long the count is held at the most, should nothing let it go: what was to, went.
+const AT_MOST: Duration = Duration::from_millis(500);
+
+#[derive(Clone, Copy)]
+struct Counts {
+    moved: u64,
+    ticked: u64,
+    since: Instant,
+}
+
+/// The counts as they are, or as they are held.
+fn counts() -> (u64, u64) {
+    match HELD.get() {
+        Some(held) if held.since.elapsed() < AT_MOST => (held.moved, held.ticked),
+        _ => (MOVED.get(), TICKED.get()),
+    }
 }
 
 /// How many times any model said it changed ([`Scope::changed`]), but for what its own view alone draws: a part of a view drawn at one count is as its models
 /// have it for as long as the count stands (`views::parts`).
 pub fn moved() -> u64 {
-    MOVED.get()
+    counts().0
 }
 
 /// The same but for the clock's: a part drawn at one count is as its models have it, and tells for itself what it says of
 /// the time.
 pub fn moved_but_the_clock() -> u64 {
-    MOVED.get() - TICKED.get()
+    let (moved, ticked) = counts();
+    moved - ticked
 }
 
 /// What a view model runs on: the app's executor and clock (a test's in a test), and how it tells its view it changed.
@@ -52,6 +91,8 @@ pub struct Scope {
     apart: bool,
     /// How what streams on a thread is told, where its view hears it apart ([`Scope::streaming_to`]).
     streamed: Option<Rc<dyn Fn()>>,
+    /// Asked as it changes, whether what it tells is held back.
+    holds: Option<fn() -> bool>,
 }
 
 impl Scope {
@@ -63,6 +104,15 @@ impl Scope {
             changed: Rc::new(changed),
             apart: false,
             streamed: None,
+            holds: None,
+        }
+    }
+
+    /// The same, whose views are told later where `holds` says so as it changes.
+    pub(crate) fn held_where(self, holds: fn() -> bool) -> Scope {
+        Scope {
+            holds: Some(holds),
+            ..self
         }
     }
 
@@ -124,13 +174,24 @@ impl Scope {
     /// Tells the view a model on it changed.
     pub fn changed(&self) {
         if !self.apart {
+            self.may_hold();
             MOVED.set(MOVED.get() + 1);
         }
         (self.changed)();
     }
 
+    fn may_hold(&self) {
+        match self.holds.map(|holds| holds()) {
+            Some(true) => hold(),
+            // A press's, which shows with all there is.
+            Some(false) => let_go(),
+            None => {}
+        }
+    }
+
     /// Tells every view that only the time moved: what says how long ago something was says it again.
     pub fn ticked(&self) {
+        self.may_hold();
         MOVED.set(MOVED.get() + 1);
         TICKED.set(TICKED.get() + 1);
         (self.changed)();

@@ -96,7 +96,7 @@ pub fn scope<V: 'static>(workspace: &Workspace, cx: &mut Context<V>) -> (Scope, 
 /// As [`scope`], on `runtime`: for what is drawn with no workspace open.
 pub fn hears<V: 'static>(runtime: Runtime, cx: &mut Context<V>) -> (Scope, Task<()>) {
     let (telling, told) = once_drawn();
-    let scope = Scope::new(runtime, telling);
+    let scope = Scope::new(runtime, telling).held_where(undisturbed::holds);
     let hearing = cx.spawn(async move |this, cx| {
         while told.next().await {
             undisturbed::until(cx).await;

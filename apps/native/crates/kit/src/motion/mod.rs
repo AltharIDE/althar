@@ -150,6 +150,11 @@ pub fn undisturbed(since: Instant, length: Duration) {
     UNDISTURBED.set(Some(UNDISTURBED.get().map_or(end, |was| was.max(end))));
 }
 
+/// Whether something that asked to be [`undisturbed`] moves yet `at` a time.
+pub fn undisturbed_at(at: Instant) -> bool {
+    UNDISTURBED.get().is_some_and(|end| at < end)
+}
+
 /// How long something that asked to be [`undisturbed`] moves yet; `None` where nothing does.
 pub fn undisturbed_for(cx: &App) -> Option<Duration> {
     let end = UNDISTURBED.get()?;

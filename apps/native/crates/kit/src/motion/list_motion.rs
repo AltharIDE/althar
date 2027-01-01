@@ -612,7 +612,8 @@ impl State {
                     {
                         self.furthest = Some((key.clone(), far));
                     }
-                    if travel {
+                    // A board's cards, which make way for it too.
+                    if travel || self.steady {
                         undisturbed(now, MOVE.duration);
                     }
                     journey = Some(Journey {
