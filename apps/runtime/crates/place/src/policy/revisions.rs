@@ -539,7 +539,7 @@ impl Reviser<'_> {
         self.revise(writing, project_id, |now| {
             let stood = now.rules.accounts();
             let accounts = AccountRule {
-                strategy: accounts.strategy.or_else(|| stood.strategy),
+                strategy: accounts.strategy.or(stood.strategy),
                 ..accounts
             };
             Ok((stood != accounts).then(|| ProjectRules {
