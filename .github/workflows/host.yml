@@ -180,7 +180,9 @@ jobs:
         run: >-
           bunx vp test run --config ../../apps/runtime/compare/vite.config.ts --reporter=verbose
           host.test worker.test updates.test
+      # Each says what it found, though the comparison before it failed.
       - name: Move between them on the runner's own systemd
+        if: ${{ !cancelled() }}
         working-directory: packages/runtime
         env:
           ALTHAR_RUNTIME: ${{ github.workspace }}/target/dist/althar-runtime
@@ -194,5 +196,5 @@ jobs:
         if: failure()
         run: XDG_RUNTIME_DIR="/run/user/$(id -u)" journalctl --user --no-pager -n 200 || true
       - name: Set up a signed release over SSH on the isolated runner
-        if: matrix.arch == 'x64'
+        if: ${{ !cancelled() && matrix.arch == 'x64' }}
         run: bash apps/host/scripts/ssh-setup-systemd.sh "$RUNNER_TEMP/host-bootstrap"
