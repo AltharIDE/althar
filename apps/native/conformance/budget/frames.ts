@@ -148,9 +148,19 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed, after = 
   // What an entrance or a read left is over, and the caret of a field the screen opens on has come to rest (main.rs,
   // `CARET_RESTS`): until ten seconds after the person last wrote, it blinks, twice a second.
   await Bun.sleep(after)
-  const said = await app.ask(`idle ${seconds * 1000}`)
-  const each = (field: string) => Number(said[field]) / seconds
-  const row = { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed }
+  const counted = async (within: number) => {
+    const said = await app.ask(`idle ${within * 1000}`)
+    const each = (field: string) => Number(said[field]) / within
+    return { said, within, row: { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed } }
+  }
+  let taken = await counted(seconds)
+  // One frame, as what is on show is told of a change, is a whole screen where the processor draws it: over a few seconds that alone is
+  // past the limit, which is for a frame now and then. So it is counted over as long as the rest are, and held to the same.
+  if (seconds < idle && Number(taken.said.drawn) === 1 && taken.row.cpu > allowed.cpu) {
+    say(`     ${name.slice(0, 44).padEnd(44)} drew once in ${seconds} s, ${taken.row.cpu.toFixed(1)} ms a second: counted over ${idle}`)
+    taken = await counted(idle)
+  }
+  const { said, within, row } = taken
   rows.push(row)
   const over = (['drawn', 'shown', 'cpu'] as const).filter((what) => !(row[what] <= allowed[what]))
   const stands = row.shown < (allowed.moves ?? 0)
@@ -168,7 +178,7 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed, after = 
     for (const at of ['a', 'b'])
       await app.shot(join(out, `frames-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${at}.png`)).catch(() => undefined)
   // What a window past its budget was told meanwhile.
-  if (over.length > 0) say(`       read in ${seconds} s: ${reads.length === 0 ? 'nothing' : reads.join(', ')}`)
+  if (over.length > 0) say(`       read in ${within} s: ${reads.length === 0 ? 'nothing' : reads.join(', ')}`)
 }
 
 /** Whether a report can go with a picture of the window: Linux has none here, with nothing compositing the run's display. */

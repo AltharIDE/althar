@@ -39,25 +39,25 @@ changed only in rare faults of its updater, and in how it hears the runtime star
 
 ### Memory
 
-On GitHub's runners, 1 January, in MiB, the median of three samples ([run 53110733691](https://github.com/AltharIDE/althar/actions/runs/53110733691)). Native is on the
-runtime in Rust as it ships, Electron on the TypeScript's. The limit, 45% of Electron's, is on what was rewritten: the app without its runtime.
+On GitHub's runners, 1 January, in MiB, the median of three samples, with the functions' order recorded anew ([run 53146702595](https://github.com/AltharIDE/althar/actions/runs/53146702595),
+macOS and Windows by its second try). Native is on the runtime in Rust as it ships, Electron on the TypeScript's. The limit, 45% of Electron's, is on what was rewritten: the app without its runtime.
 
 | | Electron | Native | | With the runtime: Electron | Native |
 | --- | --- | --- | --- | --- | --- |
-| Ten tasks open, macOS | 202 | 71 | 35% | 312 | 89 |
-| Ten tasks open, Windows | 162 | 62 | 38% | 264 | 81 |
-| Ten tasks open, Linux | 352 | 146 | 42% | 469 | 290 |
-| A conversation of 282 items, Linux | 348 | 138 | 40% | 486 | 280 |
-| The same, scrolled through, Linux | 383 | 159 | 41% | 508 | 299 |
+| Ten tasks open, macOS | 203 | 68 | 33% | 316 | 89 |
+| Ten tasks open, Windows | 160 | 61 | 38% | 262 | 82 |
+| Ten tasks open, Linux | 356 | 125 | 35% | 470 | 269 |
+| A conversation of 282 items, Linux | 343 | 120 | 35% | 456 | 263 |
+| The same, scrolled through, Linux | 378 | 142 | 38% | 501 | 288 |
 
-- **The runtime is now the smaller part.** With ten tasks it holds 18 on a Mac, 19 on Windows and 72 on Linux, against Electron's 111, 102 and 142. On the TypeScript's, on
+- **The runtime is now the smaller part.** With ten tasks it holds 21 on a Mac, 20 on Windows and 73 on Linux, against Electron's 113, 102 and 140. On the TypeScript's, on
   27 December, native with its runtime held 200, 200 and 415.
+- **The functions' order is worth its while on Linux:** with one 67 changes old, hours before, native without its runtime held 146 with ten tasks and 138 with the conversation.
 - **Each system counts its own way,** so compare across a row, never down a column. Linux leaves out the software graphics driver, which only a
   computer with no graphics card needs; the figures with the runtime have it in.
 - **With a web page open native is the heavier,** by a Chromium of its own, which goes 30 seconds after the page is closed.
-- **Over a day** (`longDay.spec.ts`), that run's step failed: native's window seemed to hold 979 and then 1,451 after one and two hours, as the spec took the Rust
-  and the agents it starts for the window's. It knows them now. Played for two hours on a Linux container, without its web pages, the window alone held 219 as the day began, and 277 and
-  286 at rest after each hour; the runtime and its 23 stand-in agents, a process of some 100 each, made up the rest. Not run again on GitHub's runners yet, nor for more than two hours.
+- **Over a day** (`longDay.spec.ts`), two hours of it on Linux, without its web pages, at rest: native without its runtime holds 187 as the day begins, 244 after an hour and 253 after two,
+  Electron 385, 471 and 486. Not played for longer.
 
 ### How it feels
 

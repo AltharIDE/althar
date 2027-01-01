@@ -472,19 +472,20 @@ one thread, and a Mac's whole job 3 h 45 min, unsigned. Thin takes 23 min built 
 
 At rest is what the system counts as the process's own, 30 s after the first screen. Linux and Windows keep fat LTO, at 21 and 43 min.
 
-**Both apps as they ship**, native on the Rust and Electron on the TypeScript's, on GitHub's runners on 1 January (run 53110733691): medians in ms from the app's start, warm, to the first
+**Both apps as they ship**, native on the Rust and Electron on the TypeScript's, on GitHub's runners on 1 January (run 53146702595): medians in ms from the app's start, warm, to the first
 screen and to a press answered.
 
 | | Electron, screen | Native, screen | Electron, press | Native, press |
 |---|---:|---:|---:|---:|
-| Home, macOS | 2263 | 1856 | 3099 | 2075 |
-| Home, Windows | 1877 | 535 | 2813 | 1045 |
-| Home, Linux | 1466 | 368 | 2183 | 681 |
-| A project, macOS | 3245 | 1666 | 3286 | 1831 |
-| A project, Windows | 2465 | 472 | 2663 | 891 |
-| A project, Linux | 1998 | 449 | 2041 | 780 |
+| Home, macOS | 2023 | 1369 | 3010 | 1581 |
+| Home, Windows | 1917 | 540 | 2839 | 1067 |
+| Home, Linux | 1741 | 397 | 2549 | 687 |
+| A project, macOS | 2778 | 1254 | 2848 | 1422 |
+| A project, Windows | 2551 | 495 | 2756 | 887 |
+| A project, Linux | 2299 | 455 | 2370 | 811 |
 
-Cold, Home's first screen took 2750 and 1686 on macOS, 2290 and 514 on Windows, and 1780 and 841 on Linux. What both hold in memory is in [the handoff](handoff.md#memory).
+A runner's times move: hours before, native's Home came in 1856 on macOS, 535 on Windows and 368 on Linux. Cold, Home's first screen took 2120 and 1234 on macOS, 2439 and 548 on Windows,
+and 2252 and 919 on Linux. What both hold in memory is in [the handoff](handoff.md#memory).
 
 For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
 
