@@ -216,12 +216,23 @@ fn held(port: u16) -> std::io::Result<Socket> {
     })
 }
 
+/// As `held`, once the tests beside this one that open their workers there have let it go; none where a program of this
+/// computer's keeps it, which holds it as well.
+async fn held_at_last(port: u16) -> Option<Socket> {
+    for _ in 0..300 {
+        if let Ok(listener) = held(port) {
+            return Some(listener);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_something_else_holds_is_another_kept_for_next_time_and_a_kept_one_taken_is_for_this_run()
  {
     let here = Here::new();
-    // Held, where nothing holds it already.
-    let _holder = held(WORKER_PORT);
+    let _holder = held_at_last(WORKER_PORT).await;
     let workers = here.open().await;
     let port = workers.port();
     assert_ne!(port, WORKER_PORT);
