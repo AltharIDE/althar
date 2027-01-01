@@ -23,7 +23,8 @@ on:
   # is what a release goes by.
   # Or -f 'inputs[launch]=<the run that made packages with rust>', which times their app from its start to its first screen, on
   # that runtime and on the TypeScript's (apps/native/scripts/package/launchTimes.ts), and makes no package; -f 'inputs[against]=thin'
-  # builds the runtime with that LTO too, and times it beside.
+  # builds the runtime with that LTO too, and times it beside. Or -f 'inputs[rehearse]=<such a run>', which rehearses the switch
+  # to that runtime on them alone (apps/runtime/compare/rehearsal.test.ts), as every run that makes them does after.
   workflow_dispatch:
     inputs:
       move:
@@ -63,6 +64,10 @@ on:
         description: For the launches, an LTO to build the runtime in Rust with and time beside the packages' own.
         type: string
         default: ''
+      rehearse:
+        description: The run whose packages, made with rust, to rehearse the switch of runtimes on alone.
+        type: string
+        default: ''
       first:
         description: For the launches, the runtime (Rust or TypeScript) opened first on the computer, looked at as it starts on a Mac.
         type: string
@@ -76,7 +81,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer || inputs.launch) && github.run_id || '' }}
+  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer || inputs.launch || inputs.rehearse) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -86,7 +91,7 @@ jobs:
   order:
     name: The functions' order
     # A try of another runtime, or of some systems, takes the repository's.
-    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
+    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -150,7 +155,7 @@ jobs:
     name: Native package (${{ matrix.os }})
     needs: order
     # Whatever became of the order.
-    if: ${{ !cancelled() && !inputs.move && !inputs.installer && !inputs.launch }}
+    if: ${{ !cancelled() && !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse }}
     strategy:
       fail-fast: false
       matrix:
@@ -293,7 +298,7 @@ jobs:
   # no Althar, so with nothing to build.
   installer:
     name: Windows' installer, cut short
-    if: ${{ !inputs.move && !inputs.launch && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
+    if: ${{ !inputs.move && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -320,7 +325,7 @@ jobs:
   whole:
     name: The native packages, whole
     needs: [package, installer]
-    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
+    if: ${{ !inputs.move && !inputs.installer && !inputs.launch && !inputs.rehearse && !inputs.systems && (inputs.runtime || 'node') == 'node' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -352,7 +357,7 @@ jobs:
         run: |
           made="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MADE_BY" --jq .head_sha)"
           git checkout --quiet "$made"
-          git checkout --quiet "$GITHUB_SHA" -- scripts/package/launchTimes.ts
+          git checkout --quiet "$GITHUB_SHA" -- scripts/package/{launchTimes,carried}.ts
       # One with `node:sqlite`, which the store is filled through.
       - uses: oven-sh/setup-bun@v2
         with:
@@ -397,6 +402,44 @@ jobs:
           path: ${{ runner.temp }}/looked
           if-no-files-found: ignore
           retention-days: 7
+
+  # The switch of runtimes, with the programs as they are packaged: a used profile on one and then the other, one of each on a profile
+  # at once, and the app updated while a turn is under way.
+  rehearsal:
+    name: The switch rehearsed (${{ matrix.os }})
+    needs: package
+    if: ${{ !cancelled() && (inputs.rehearse || inputs.runtime == 'rust' && !inputs.move && !inputs.installer && !inputs.launch) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - uses: ./.github/actions/native
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-${{ matrix.os }}-rust
+          path: ${{ runner.temp }}/packages
+          run-id: ${{ inputs.rehearse || github.run_id }}
+          github-token: ${{ github.token }}
+      - working-directory: packages/runtime
+        env:
+          ALTHAR_REHEARSED: ${{ runner.temp }}/packages
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24 -noreset" ' || '' }}bunx vp test run --config ../../apps/runtime/compare/vite.config.ts rehearsal
 
   # Both apps as people get them, and a native one that fails its trial, for the move.
   move-packages:

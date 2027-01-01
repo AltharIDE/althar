@@ -1,24 +1,14 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import {
-  appendFileSync,
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { startupProfile } from '../../../desktop/e2e/startupProfile'
+import { appNamed, copied, onNode, programOf, resourcesOf, unpacked } from './carried.ts'
 import { signApp, signer } from './mac.ts'
 import { RUNTIME_PROGRAM } from './program.ts'
 import { endSession } from './session.ts'
-import { buildBundles, desktop } from './stage.ts'
+import { buildBundles } from './stage.ts'
 
 /*
  * How long a packaged Althar takes from its start to its first screen, on the runtime in Rust and on the TypeScript's, on the
@@ -60,42 +50,6 @@ const until = async (holds: () => boolean, seconds: number) => {
   return holds()
 }
 const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
-const made = (end: string) => {
-  const name = readdirSync(packages).find((one) => one.endsWith(end))
-  if (name === undefined) throw new Error(`No ${end} in ${packages}`)
-  return join(packages, name)
-}
-
-/** The app in `folder`, out of its package. */
-const unpacked = (folder: string) => {
-  if (windows) {
-    execFileSync(made('-setup.exe'), ['/S'], { stdio: 'inherit' })
-    cpSync(join(process.env.LOCALAPPDATA ?? '', 'Programs', 'althar'), folder, { recursive: true })
-  } else if (mac) {
-    const volume = join(home, 'volume')
-    execFileSync('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', volume, made(`${process.arch}.dmg`)], { stdio: 'inherit' })
-    execFileSync('ditto', [join(volume, 'Althar.app'), folder])
-    execFileSync('hdiutil', ['detach', volume], { stdio: 'inherit' })
-  } else {
-    execFileSync('dpkg-deb', ['-x', made('.deb'), join(home, 'deb')])
-    cpSync(join(home, 'deb', 'opt', 'Althar'), folder, { recursive: true })
-  }
-}
-const programOf = (folder: string) => join(folder, ...(mac ? ['Contents', 'MacOS', 'Althar'] : [windows ? 'Althar.exe' : 'althar']))
-const resourcesOf = (folder: string) => join(folder, ...(mac ? ['Contents', 'Resources'] : ['resources']))
-
-/** Puts the bundle, and what it alone loads, where the Rust was. */
-const onNode = (folder: string) => {
-  const resources = resourcesOf(folder)
-  rmSync(join(resources, 'runtime', RUNTIME_PROGRAM))
-  buildBundles()
-  for (const name of ['runtime', 'assets'])
-    cpSync(join(desktop, 'dist', name), join(resources, name), { recursive: true, filter: (path) => !path.endsWith('.map') })
-  const pty = join('node_modules', 'node-pty')
-  cpSync(realpathSync(join(desktop, pty)), join(resources, pty), { recursive: true, dereference: true })
-  if (mac) signApp(folder, signer(), process.arch)
-}
-
 /** Opens it until its first screen, and closes it: how long each step took, from before its process was made. */
 const launch = async (folder: string, profile: string, stays: number, rested?: (runtime: number) => void): Promise<Times> => {
   const main = join(profile, 'logs', 'main.log')
@@ -136,15 +90,8 @@ const launch = async (folder: string, profile: string, stays: number, rested?: (
   }
 }
 
-const at = (name: string) => join(home, `${name}${mac ? '.app' : ''}`)
-const copied = (from: string, to: string) => {
-  // A Mac's bundle with all it has on it.
-  if (mac) execFileSync('ditto', [from, to])
-  else cpSync(from, to, { recursive: true })
-}
-unpacked(at('Rust'))
-const packaged = join(resourcesOf(at('Rust')), 'runtime', RUNTIME_PROGRAM)
-if (!existsSync(packaged)) throw new Error('The packages carry no runtime in Rust')
+const at = (name: string) => join(home, appNamed(name))
+unpacked(packages, at('Rust'), home)
 const others = (process.env.ALTHAR_BUILDS ?? '').split(',').filter((one) => one !== '')
 const NAMES = ['Rust']
 for (const other of others) {
@@ -155,6 +102,7 @@ for (const other of others) {
   NAMES.push(name)
 }
 copied(at('Rust'), at('TypeScript'))
+buildBundles()
 onNode(at('TypeScript'))
 NAMES.push('TypeScript')
 for (const name of NAMES.slice(0, -1))
