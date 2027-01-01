@@ -359,6 +359,11 @@ export class Errands extends Context.Service<
     ): Effect.Effect<void, ToolRefused>
     execute(tool: string, access: ToolAccess, action: AskedAction): Effect.Effect<string, ToolRefused>
     /**
+     * The host was read as no longer set to do what was asked of it at `target`, so what it had only taken didn't land: asked
+     * for again, it is asked anew rather than waited for.
+     */
+    letGo(projectId: string, tool: string, target: string): Effect.Effect<void, ToolRefused>
+    /**
      * Whether the person's word for an action still stands, as execute checks
      * it before acting and again after its read: the turn is live, the message
      * is theirs in it, and no paused or called-off errand of that word holds
@@ -981,6 +986,20 @@ export class Errands extends Context.Service<
               yield* set(row, 'paused', reason)
               return 'Paused the errand.'
             }),
+          ),
+        letGo: (projectId, tool, target) =>
+          provide(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const taken = yield* sql<{ id: string; workItemId: string }>`
+                  SELECT id, work_item_id FROM mutation_receipts WHERE project_id = ${projectId} AND operation = ${tool}
+                    AND lower(target) = ${target.toLowerCase()} AND state = 'uncertain' AND json_extract(response, '$.pending') = 1`
+                for (const one of taken) {
+                  yield* change('mutation_receipts', one.id, { state: 'failed', saidAt: null, response: null })
+                  yield* change('work_items', one.workItemId, { state: 'failed', updatedAt: yield* timestamp })
+                }
+              }),
+            ),
           ),
         resume: (access, id, messageId) =>
           provide(

@@ -2,6 +2,7 @@
 //! out of its branch's queue or train, and its auto-merge turned off, before it merges. It can be undone, on the person's word.
 
 use althar_connectors::model::{CodeHost, MergeWays, Repository};
+use althar_record::fields;
 use althar_rt_place::code_hosts::check_logs::host_name;
 use althar_rt_place::code_hosts::said_words::name_of;
 
@@ -47,7 +48,7 @@ impl Line {
         let change = host.change(&repository, place.number, true).await;
         let change = change.map_err(says)?;
         let url = change.url.to_lowercase();
-        let mut said = Vec::new();
+        let (mut said, mut mine) = (Vec::new(), Vec::new());
         for entry in self.entries(project_id).await? {
             let is_it = entry.target.to_lowercase() == url;
             if !is_it || entry.thread_id != thread_id || !entry.open {
@@ -58,12 +59,12 @@ impl Line {
                 "Took {name} out of Althar’s line for {}: resume_errand puts it back on the person’s word.",
                 entry.branch
             ));
+            mine.push(entry);
         }
         if is_held(&change) {
             let (its, target) = (host_name(host), &change.target);
             let queue = self.queue_said(host, &repository, target).await;
             said.push(match host.leave_queue(&repository, &change).await {
-                // The TypeScript says it wasn't taken out, which isn't known.
                 Err(failed) if lost(&failed) => format!(
                     "{its} didn’t say whether it took {name} out: the person looks on {}",
                     change.url
@@ -77,8 +78,16 @@ impl Line {
                     change.url
                 ),
                 Ok(_) => {
-                    // A merge it had only taken isn't waited for: asked for again, it is asked anew.
+                    // A merge it had only taken isn't waited for, nor taken for one someone else called off: asked for again, it is
+                    // asked anew.
                     self.errands.let_go(project_id, &change.url).await?;
+                    for entry in &mine {
+                        let head = change.head_sha.as_deref().unwrap_or("null");
+                        let id = format!("left:{head}:{}", self.timestamp());
+                        let settled = fields! { "reason" => TAKEN_OUT, "merged" => false };
+                        self.note(project_id, entry.step(), "flight_settled", id, settled)
+                            .await?;
+                    }
                     match change.queued {
                         Some(true) => format!("Took {name} out of {target}’s {queue}."),
                         _ => format!("Turned auto-merge off for {name}."),
