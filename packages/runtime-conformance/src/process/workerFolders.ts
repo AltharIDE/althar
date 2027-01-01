@@ -76,7 +76,6 @@ interface Run {
   readonly folder: string
   /** Its repositories' folders, by the id of each. */
   readonly repositories: ReadonlyMap<string, string>
-  readonly isTaskFolder: boolean
   readonly running: Map<string, Running>
   /** The stream that has it now. */
   on: Say | undefined
@@ -207,9 +206,9 @@ export const workerFolders = (script: string) => {
   const listingOf = (file: Said<'fileListing'>['file'], at: string): Said<'fileListing'> => {
     const files: Array<{ path: string; size: number }> = []
     const walk = (folder: string) => {
-      for (const entry of readdirSync(folder, { withFileTypes: true }).toSorted((a, b) => (a.name < b.name ? -1 : 1))) {
-        const path = join(folder, entry.name)
-        if (entry.isDirectory()) walk(path)
+      for (const name of readdirSync(folder).toSorted()) {
+        const path = join(folder, name)
+        if (statSync(path).isDirectory()) walk(path)
         else files.push({ path: relative(at, path), size: statSync(path).size })
       }
     }
@@ -233,8 +232,7 @@ export const workerFolders = (script: string) => {
     if (!existsSync(join(at, '.git'))) return say({ case: 'snapshot', value: { ...of, unavailable: true } })
     git(at, 'add', '-A')
     const [head, tree] = [asked(at, 'rev-parse', 'HEAD'), asked(at, 'write-tree')]
-    const from = base.patchFromHead ? `${head}^{tree}` : base.baseTree
-    const patch = git(at, 'diff', '--binary', '--full-index', '--no-renames', from, tree)
+    const patch = git(at, 'diff', '--binary', '--full-index', '--no-renames', `${head}^{tree}`, tree)
     let commits: Buffer = Buffer.alloc(0)
     if (head !== base.baseHead) {
       const bundle = join(at, '.git', 'back.bundle')
@@ -243,7 +241,7 @@ export const workerFolders = (script: string) => {
       commits = readFileSync(bundle)
     }
     const sizes = { size: patch.length, sha256: sha(patch), commitsSize: commits.length, commitsSha256: sha(commits) }
-    say({ case: 'snapshot', value: { ...of, tree, head, ...sizes, patchFromHead: base.patchFromHead } })
+    say({ case: 'snapshot', value: { ...of, tree, head, ...sizes, patchFromHead: true } })
     for (const data of chunks(patch)) say({ case: 'patch', value: { runId, data } })
     for (const data of chunks(commits)) say({ case: 'commits', value: { runId, data } })
   }
@@ -261,21 +259,18 @@ export const workerFolders = (script: string) => {
       runs.delete(runId)
       for (const one of run?.running.values() ?? []) kills(one.pid)
       run?.tools.close()
-      return run
     }
     const opens = (start: Frame<'start'>, bytes: Buffer) => {
-      const folder = join(root, start.taskFolder ? start.workspaceId : start.runId)
+      const folder = join(root, start.workspaceId)
       const setAside: Array<{ workspaceId: string; runId: string; commit: string }> = []
       let from = 0
       const takes = (workspaceId: string, directory: string, source: Source) => {
         const at = join(folder, directory)
         made(at, source, bytes.subarray(from, from + source.size), start.runId)
         from += source.size
-        const kept = asked(at, 'for-each-ref', '--format=%(refname:lstrip=3) %(objectname)', 'refs/althar/set-aside/')
-        for (const line of kept.split('\n').filter((one) => one !== '')) {
-          const [runId = '', commit = ''] = line.split(' ')
-          setAside.push({ workspaceId, runId, commit })
-        }
+        const kept = asked(at, 'for-each-ref', '--format=%(refname:lstrip=3)', 'refs/althar/set-aside/')
+        for (const runId of kept.split('\n').filter((one) => one !== ''))
+          setAside.push({ workspaceId, runId, commit: asked(at, 'rev-parse', `refs/althar/set-aside/${runId}`) })
       }
       if (start.source !== undefined) takes('', '', start.source)
       for (const { workspaceId, directory, source } of start.repositories) if (source !== undefined) takes(workspaceId, directory, source)
@@ -307,12 +302,12 @@ export const workerFolders = (script: string) => {
         waiting.push(socket)
         carries()
       })
-      const run: Run = { folder, repositories, isTaskFolder: start.taskFolder, running: new Map(), on: say, tools, asks }
+      const run: Run = { folder, repositories, running: new Map(), on: say, tools, asks }
       runs.set(start.runId, run)
       const setup = start.setup === undefined ? {} : { setup: { outputTail: Buffer.from('set up there\n') } }
       tools.listen(0, '127.0.0.1', () => {
-        const toolsPort = start.tools ? (tools.address() as AddressInfo).port : 0
-        say({ case: 'ready', value: { runId: start.runId, workspacePath: folder, toolsPort, setAside, ...setup } })
+        const { port } = tools.address() as AddressInfo
+        say({ case: 'ready', value: { runId: start.runId, workspacePath: folder, toolsPort: port, setAside, ...setup } })
       })
     }
     return (said: HomeSaid) => {
@@ -379,8 +374,8 @@ export const workerFolders = (script: string) => {
           return
         }
         case 'stop': {
-          const run = stops(said.value.runId)
-          if (run?.isTaskFolder === false) rmSync(run.folder, { recursive: true, force: true })
+          // Its folder is the task's, and stays.
+          stops(said.value.runId)
           return say({ case: 'exit', value: { runId: said.value.runId, outcome: STOPPED } })
         }
         case 'reconcile': {
@@ -486,10 +481,11 @@ export const workerFolders = (script: string) => {
           return
         case 'foldersKeep': {
           const { keepId, projectIds, folders } = said.value
+          const projectId = String(projectIds[0])
           const gone = readdirSync(root).filter((name) => name.startsWith('ws_') && !folders.some((one) => one.workspaceId === name))
           const free = gone.filter((name) => ![...runs.values()].some((run) => run.folder === join(root, name)))
           for (const name of free) rmSync(join(root, name), { recursive: true, force: true })
-          const dropped = free.map((workspaceId) => ({ projectId: projectIds[0] ?? '', workspaceId }))
+          const dropped = free.map((workspaceId) => ({ projectId, workspaceId }))
           return say({ case: 'foldersKept', value: { keepId, dropped } })
         }
         default:

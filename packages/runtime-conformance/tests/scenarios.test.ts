@@ -51,10 +51,10 @@ const part = () => {
 /** What of a call the harness acts on itself, rather than what is asked. */
 const ASKING = ['approval', 'by', 'over', 'unanswered', 'until'] as const
 
-/** What a step is, by what it is given: a call is one kind, whichever it is, but for how it is asked, and a knock with a proof another than one without. */
+/** What a step is, by what it is given: a call is one kind, whichever it is, but for how it is asked, one not waited for by its name as a stream goes another way, and a knock with a proof another than one without. */
 const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
   'call' in step
-    ? ['call', ...ASKING.filter((name) => name in step)]
+    ? ['call', ...ASKING.filter((name) => name in step), ...('unanswered' in step ? [`${step.call} unanswered`] : [])]
     : Object.entries(step).flatMap(([name, given]) =>
         typeof given === 'object' && given !== null
           ? (Array.isArray(given) ? given : [given]).flatMap((one: unknown) =>
