@@ -332,10 +332,7 @@ export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string =>
     : undefined
   if (said !== undefined) return said
   const first = lastLine(Cause.pretty(cause).split('\n')[0] ?? '').replace(/^\w*Error: /, '')
-  // An error with words of its own is said in them, never by its name before them.
-  const named = Option.isSome(error) ? `${tagOf(error.value)}: ` : undefined
-  const own = named !== undefined && first.startsWith(named) ? first.slice(named.length) : first
-  return own === '' ? '' : sentence(own)
+  return first === '' ? '' : sentence(first)
 }
 
 /** What went wrong, for the window: the error's tag as its reason, and words for the person. */
