@@ -38,15 +38,15 @@ const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
     },
   }) as const
 
-/** The books' project with a task of it placed on a worker that does the work, as an accepted plan places it. */
-export const onWorker: Scenario['steps'] = [
+/** The books' project with a task in these repositories placed on a worker that does the work, as an accepted plan places it. */
+export const placedIn = (repositories: ReadonlyArray<string>): Scenario['steps'] => [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
   { call: 'AddWorker', with: { publicKey: '$worker.box', name: 'box' }, keep: 'added' },
   { worker: 'box', does: { granted: '$added' } },
   { call: 'SetWorkerProjects', with: { workerId: '$added.workerId', projectIds: [BOOKS] } },
   { worker: 'box', does: { connects: {}, works: true } },
-  { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories: ['ledger'] }, keep: 'task' },
+  { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories }, keep: 'task' },
   {
     beside: [
       { into: 'workflow_definitions', row: { id: `wdef_${'5'.repeat(32)}`, name: 'by hand', created_at: AT } },
@@ -65,6 +65,9 @@ export const onWorker: Scenario['steps'] = [
     ],
   },
 ]
+
+/** With the task in the one repository. */
+export const onWorker = placedIn(['ledger'])
 
 const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
 const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const

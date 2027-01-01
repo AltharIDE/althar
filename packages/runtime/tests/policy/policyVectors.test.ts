@@ -206,6 +206,7 @@ const STEPS: Readonly<
       remember({ kind: 'deploy', decision: 'allow' }),
       remember({ kind: 'deploy', decision: 'never' }),
       remember({ kind: 'deploy', decision: 'never' }),
+      remember({ kind: 'deploy', decision: 'allow' }),
       remember({ kind: 'speak', decision: 'never' }),
       remember({ pattern: 'npm test', match: 'prefix', decision: 'allow' }),
       remember({ pattern: 'npm test', match: 'prefix', decision: 'allow' }),
@@ -228,6 +229,9 @@ const STEPS: Readonly<
       { do: 'accounts', accounts: { rotate: true, only: { codex: ['b', 'a'] } } },
       { do: 'accounts', accounts: { rotate: true, only: { codex: ['b', 'a'] } } },
       { do: 'accounts', accounts: { rotate: false } },
+      { do: 'set', change: { accounts: { rotate: true, strategy: 'random' } } },
+      { do: 'accounts', accounts: { rotate: true, only: { codex: ['b'] } } },
+      { do: 'accounts', accounts: { rotate: true, only: { codex: ['b'] } } },
     ],
   },
   'no such project': {

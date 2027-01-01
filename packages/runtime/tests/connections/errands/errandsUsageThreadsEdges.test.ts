@@ -866,6 +866,28 @@ describe('an errand’s step asked for, read fresh and acted on', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('asks for nothing where the errand is called off as its step is about to be asked for', () =>
+    Effect.gen(function* () {
+      const s = yield* speaking
+      const id = yield* s.errands.keep(s.access, yield* s.say('Do it'), [asked])
+      const not = Effect.fail(new ActionNotPerformed({ message: 'Not yet.' }))
+      yield* Effect.flip(s.errands.execute('test_asked', s.access, doing(asked, id, ready, not)))
+      // Called off once its word was looked at for the last time before it is asked: as the receipt of the time before is settled.
+      yield* s.sql.unsafe(`CREATE TEMP TRIGGER called_off AFTER UPDATE ON mutation_receipts BEGIN
+        UPDATE errands SET state = 'cancelled', reason = 'Called off.' WHERE id = '${id}'; END`)
+      let acted = 0
+      const acting = Effect.sync(() => {
+        acted += 1
+        return 'Done it.'
+      })
+      const refused = yield* Effect.flip(s.errands.execute('test_asked', s.access, doing(asked, id, ready, acting)))
+      assert.include(refused.message, 'This errand is cancelled')
+      assert.strictEqual(acted, 0)
+      const [asks] = yield* s.sql<{ n: number }>`SELECT count(*) AS n FROM mutation_receipts`
+      assert.strictEqual(asks?.n, 1)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('acts for a word with no errand, and refuses one with no message or a message that is not the person’s turn', () =>
     Effect.gen(function* () {
       const s = yield* speaking

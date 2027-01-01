@@ -44,7 +44,7 @@ bun run budget --compare
 bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board,busy] [--app /path/to/althar-native]
 
 # How both feel to use, side by side (How it feels, below); the native app is its release build with test hooks
-bun run budget:feel [--app native,electron] [--only evenness,typing,flick,opening,finder,dragging,resizing,streaming] [--inside]
+bun run budget:feel [--app native,electron] [--only evenness,typing,flick,opening,finder,dragging,resizing,streaming,working] [--inside]
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app

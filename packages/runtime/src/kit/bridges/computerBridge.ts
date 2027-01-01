@@ -117,7 +117,7 @@ export const computerCallProblem = (value: unknown): string => {
     const top = String(keys[0] ?? '')
     const name = keys.map((one, index) => (typeof one === 'number' ? `[${one}]` : index === 0 ? one : `.${one}`)).join('')
     // A place is an element or a point: one line for it, rather than one for each it could have been.
-    const place = op === 'scroll' && top === 'at' ? POINT : PLACES[top]
+    const place = op === 'scroll' && top === 'at' ? POINT : Object.hasOwn(PLACES, top) ? PLACES[top] : undefined
     if (place !== undefined && fields[top] !== undefined) {
       problems.set(top, `${top}: ${place}, got ${JSON.stringify(fields[top]).slice(0, 80)}`)
       continue

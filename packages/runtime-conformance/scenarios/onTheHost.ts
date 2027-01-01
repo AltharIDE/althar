@@ -101,6 +101,36 @@ export const onTheHost: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task drafted again for a pull request once it is at work: its branch stays where it is, as nobody said to start it over',
+    seed: 'fresh',
+    compared: ['answers', 'agents', 'disk', 'database'],
+    folders,
+    turns: {
+      coordinator: [
+        [
+          { call: 'draft_task', input: { title: 'Answer its review', description: 'As its review asks.' } },
+          { call: 'propose_plan', input: { task: 'answer-its-review', lead: { agent: 'codex' } } },
+          { say: 'Planned.' },
+        ],
+        [drafts('Answer its review', '#1'), { say: 'It works on already.' }],
+      ],
+      lead: [[{ say: 'Answering.' }, { steered: 'takes' }]],
+    },
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...theirs('sam/retry')] },
+      ...opens('sam/retry'),
+      says('Do what the review asks.'),
+      { do: 'advance', ms: 5_000 },
+      // Its plan's countdown ends, and its lead begins.
+      { do: 'advance', ms: 30_000, during: true },
+      { ...says('On its pull request.'), during: true } as Step,
+      { do: 'advance', ms: 5_000, during: true },
+      { call: 'GetBoard', with: { projectId: '$project.id' }, during: true },
+    ],
+    leftAtWork: true,
+  },
+  {
     name: 'comments on lines of a task’s diff sent with a message, carried as its files change, and addressed once a commit changes them',
     seed: 'fresh',
     folders,

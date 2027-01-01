@@ -92,11 +92,13 @@ impl BenchWidth {
     /// `window` is the window's width as far as it is known: it starts by the first it is told ([`Self::resized`]).
     pub fn new(saved: Saved, bench: Bench, window: f64, scope: &Scope) -> BenchWidth {
         let kept = kept_of(&saved, bench);
+        // The screen it is on alone is laid out by it: nothing else in the window is drawn again as it is dragged.
+        let scope = scope.clone().apart();
         BenchWidth {
             bench,
             saved,
-            width: State::new(kept.unwrap_or_else(|| start_of(bench, window)), scope),
-            window: State::new(window, scope),
+            width: State::new(kept.unwrap_or_else(|| start_of(bench, window)), &scope),
+            window: State::new(window, &scope),
             unmeasured: Rc::default(),
         }
     }

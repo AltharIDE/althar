@@ -11,6 +11,9 @@ use althar_rt_place::projects::setup::{Recorded, Tidy};
 use althar_rt_place::settings::set_review_seal_style;
 use althar_wire::SealStyle;
 
+use althar_wire::generated::{AgentsAtOnce, WorkspaceWorker, WorkspaceWorkerTask};
+
+use super::reading::worker_said;
 use super::*;
 use home::{Home, PERSON, PROJECT};
 
@@ -105,4 +108,60 @@ fn a_setup_waits_where_it_gives_a_folder_more_or_takes_the_place_of_the_persons(
     ] {
         assert_eq!(setup_waits(before, &after), waits, "{after:?}");
     }
+}
+
+#[test]
+fn a_worker_is_said_by_what_it_does_against_its_number() {
+    let task = |title: &str| WorkspaceWorkerTask {
+        title: title.to_owned(),
+        project: "Ledger".to_owned(),
+        ..Default::default()
+    };
+    let at_once = Some(AgentsAtOnce {
+        count: 2,
+        ..Default::default()
+    });
+    let box_ = WorkspaceWorker {
+        worker_id: "wrk_1".to_owned(),
+        connected: true,
+        at_once,
+        ..Default::default()
+    };
+    let said = |worker: &WorkspaceWorker, is: &str| {
+        assert_eq!(worker_said(worker), format!("wrk_1: {is}"));
+    };
+    said(&box_, "free, 0 of 2 at once; may work on no projects");
+    let at_work = WorkspaceWorker {
+        tasks: Some(vec![task("Round it")]),
+        ..box_.clone()
+    };
+    said(
+        &at_work,
+        "at work, 1 of 2 at once: Round it (Ledger); may work on no projects",
+    );
+    let full = WorkspaceWorker {
+        tasks: Some(vec![task("Round it"), task("Count it")]),
+        busy: true,
+        ..box_.clone()
+    };
+    said(
+        &full,
+        "full, 2 of 2 at once: Round it (Ledger), Count it (Ledger); may work on no projects",
+    );
+    // One of an older release runs one at a time.
+    let older = WorkspaceWorker {
+        at_once: None,
+        busy: true,
+        task: Some(task("Round it")),
+        ..box_.clone()
+    };
+    said(
+        &older,
+        "full, one at a time: Round it (Ledger); may work on no projects",
+    );
+    let away = WorkspaceWorker {
+        connected: false,
+        ..box_
+    };
+    said(&away, "offline; may work on no projects");
 }
