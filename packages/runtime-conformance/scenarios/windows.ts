@@ -27,6 +27,12 @@ const named = {
   },
 } as const
 
+const drafts = { call: 'draft_task', input: { title: 'Name the months', repositories: ['ledger'] } } as const
+const boards: ReadonlyArray<Step> = [
+  { call: 'GetBoard', with: { projectId: '$books.id' } },
+  { call: 'GetCoordinator', with: { projectId: '$books.id' } },
+]
+
 const NAMES = ['src/RefundLedger.ts', 'RefundLedger.ts', 'charges-api.ts:1', 'notes.md', 'RefundLedger', 'nowhere.ts', '../notes.md', '']
 
 /** The code its words name, and the files of it a window opens: now, and as they were. */
@@ -196,6 +202,43 @@ export const windows: ReadonlyArray<Scenario> = [
       board,
       ...['0', '1'].map((at) => ({ call: 'GetThread', with: { threadId: `$board.tasks.${at}.threadId` }, during: true }) as Step),
       { call: 'GetWorkers', during: true },
+    ],
+  },
+  {
+    name: 'a task drafted whose plan never comes: drafting while the turn that made it goes on, and the person’s once it was stopped and its moment is over',
+    seed: 'opened',
+    folders: plain,
+    turns: {
+      coordinator: [[drafts, { say: 'Drafted.' }, { steered: 'takes' }]],
+    },
+    steps: [
+      ...open,
+      { watch: [THREAD] },
+      says('Draft the months.'),
+      { do: 'advance', ms: 60_000, during: true },
+      { call: 'GetBoard', with: { projectId: '$books.id' }, during: true },
+      { call: 'Interrupt', with: { threadId: THREAD } },
+      goesBy,
+      ...boards,
+      { do: 'advance', ms: 5 * 60_000 },
+      ...boards,
+    ],
+  },
+  {
+    name: 'a task drafted with no plan as Althar crashes, which the next launch says is the person’s as its moment is over',
+    seed: 'opened',
+    folders: plain,
+    turns: { coordinator: [[drafts, { say: 'Drafted.' }], [{ say: 'I have no plan for it yet.' }]] },
+    steps: [
+      ...open,
+      { watch: [THREAD] },
+      says('Draft the months.'),
+      goesBy,
+      { relaunch: 'crash' },
+      { watch: [THREAD] },
+      ...boards,
+      { do: 'advance', ms: 5 * 60_000 },
+      ...boards,
     ],
   },
 ]

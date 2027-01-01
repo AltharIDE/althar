@@ -126,6 +126,15 @@ pub fn in_thousands(number: usize) -> String {
     written
 }
 
+/// `number.toFixed(1)`, of none below nothing: one just between two tenths goes up, where `{:.1}` goes to the even one.
+pub fn to_tenth(number: f64) -> String {
+    // Only an odd quarter lies exactly between two tenths in binary; anything else rounds the same everywhere.
+    if (number * 4.0) % 2.0 == 1.0 {
+        return format!("{:.1}", number + 0.01);
+    }
+    format!("{number:.1}")
+}
+
 /// `encodeURIComponent(text)`.
 pub fn encode_uri_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -208,6 +217,22 @@ mod tests {
         assert_eq!(trim("\u{FEFF}\u{A0} said \u{3000}\n"), "said");
         // NEL is space to Rust, not to JavaScript.
         assert_eq!(trim("\u{85}x"), "\u{85}x");
+    }
+
+    #[test]
+    fn says_a_tenth_as_to_fixed_says_it() {
+        for (number, said) in [
+            (0.25, "0.3"),
+            (0.75, "0.8"),
+            (1.25, "1.3"),
+            (2.0, "2.0"),
+            (2.5, "2.5"),
+            (1.05, "1.1"),
+            (1.15, "1.1"),
+            (9.96, "10.0"),
+        ] {
+            assert_eq!(to_tenth(number), said);
+        }
     }
 
     #[test]

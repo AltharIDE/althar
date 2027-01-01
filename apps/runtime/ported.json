@@ -4063,6 +4063,175 @@
     "packages/runtime/tests/workspace/worktrees/worktreeReads.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/reading.rs", "apps/runtime/crates/place/tests/code_hosts/reading.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/windows.ts"]
+    },
+    "packages/runtime/tests/read/host/nudges.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/nudge_vectors.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/attention.ts", "packages/runtime-conformance/scenarios/questions.ts"]
+    },
+    "packages/runtime/tests/read/host/nudgesAndModels.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/nudge_vectors.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/attention.ts", "packages/runtime-conformance/scenarios/questions.ts"],
+      "owed": "A settled task's card as it is opened again is held on copies of kept stores (apps/runtime/compare/cards.test.ts), not by its own case."
+    },
+    "packages/runtime/tests/read/host/sanityCounting.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs", "apps/runtime/compare/tools.test.ts"],
+      "scenarios": ["packages/runtime-conformance/scenarios/asides.ts", "packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "A send-back's logs and an issue's description cut in a prompt are held where each is made, not together."
+    },
+    "packages/runtime/tests/read/host/sanityStatus.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs", "apps/runtime/compare/cards.test.ts"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/readyWords.json", "apps/runtime/crates/read/tests/vectors/mergeNeeds.json"]
+    },
+    "packages/runtime/tests/read/queries/files.test.ts": {
+      "rust": ["apps/runtime/compare/code.test.ts"],
+      "scenarios": ["packages/runtime-conformance/scenarios/windows.ts", "packages/runtime-conformance/scenarios/canvases.ts"]
+    },
+    "packages/runtime/tests/read/queries/gitReadsEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/folders.rs",
+        "apps/runtime/compare/keptGit.test.ts",
+        "apps/runtime/compare/cards.test.ts"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/windows.ts",
+        "packages/runtime-conformance/scenarios/pushes.ts",
+        "packages/runtime-conformance/scenarios/outside.ts"
+      ],
+      "owed": "A branch started over on a history of its own, and a default branch the person renamed, have no case of a card's."
+    },
+    "packages/runtime/tests/read/queries/home.test.ts": {
+      "rust": ["apps/runtime/compare/reads.test.ts", "apps/runtime/compare/cards.test.ts", "apps/runtime/compare/threadPlans.test.ts"]
+    },
+    "packages/runtime/tests/read/queries/keyReads.test.ts": {
+      "rust": ["apps/runtime/compare/threadPlans.test.ts"]
+    },
+    "packages/runtime/tests/read/queries/links.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/links.rs", "apps/runtime/compare/reads.test.ts"]
+    },
+    "packages/runtime/tests/read/queries/openBenchMerged.test.ts": {
+      "none": "It is a benchmark run by hand; the Rust's own is apps/runtime/compare/measure.test.ts."
+    },
+    "packages/runtime/tests/read/queries/openingRead.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/looked.rs", "apps/runtime/crates/read/tests/kept_cards.rs"]
+    },
+    "packages/runtime/tests/read/queries/projectSettings.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/project.rs", "apps/runtime/compare/reads.test.ts"],
+      "scenarios": ["packages/runtime-conformance/scenarios/missing.ts"]
+    },
+    "packages/runtime/tests/read/queries/readHomeCards.test.ts": {
+      "none": "It yields Node's one event loop while a large home is made; the Rust reads off the threads that answer."
+    },
+    "packages/runtime/tests/read/queries/reads.test.ts": {
+      "rust": [
+        "apps/runtime/crates/read/tests/kept_answers.rs",
+        "apps/runtime/crates/read/tests/kept_cards.rs",
+        "apps/runtime/compare/keptGit.test.ts",
+        "apps/runtime/compare/reads.test.ts"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/reads.ts"],
+      "owed": "When git is read again is the Rust's own: a card shown is looked at again within ten seconds of a read, however it changed."
+    },
+    "packages/runtime/tests/read/queries/screenReads.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/lanes.rs", "apps/runtime/compare/reads.test.ts"],
+      "owed": "The Rust keeps readers apart from the writer by its lanes; that each read of a screen takes one is not held call by call."
+    },
+    "packages/runtime/tests/read/queries/startingUp.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs", "apps/runtime/compare/cards.test.ts"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/windows.ts",
+        "packages/runtime-conformance/scenarios/steps.ts",
+        "packages/runtime-conformance/scenarios/plans.ts"
+      ]
+    },
+    "packages/runtime/tests/read/queries/workerNeeds.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/workers/needs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/workers.ts"],
+      "owed": "Reading the files again behind a list once old has no case."
+    },
+    "packages/runtime/tests/read/usage/usageData.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/usage_data.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/app.ts",
+        "packages/runtime-conformance/scenarios/approvals.ts",
+        "packages/runtime-conformance/scenarios/attention.ts",
+        "packages/runtime-conformance/scenarios/automationEvents.ts",
+        "packages/runtime-conformance/scenarios/automationRuns.ts",
+        "packages/runtime-conformance/scenarios/ends.ts",
+        "packages/runtime-conformance/scenarios/questions.ts"
+      ],
+      "owed": "A task settled on sight, an ask the coordinator or the rules answered, and a task started by writing to its lead have no case: the Rust asks the TypeScript's own statements."
+    },
+    "packages/runtime/tests/kit/bridges/computerBridge.test.ts": {
+      "vectors": ["apps/runtime/crates/tools/tests/vectors/inputs.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/appTools.ts"]
+    },
+    "packages/runtime/tests/kit/errors/codeVectors.test.ts": {
+      "none": "It writes the vectors the Rust's codes are held to (crates/kit/tests/errors.rs)."
+    },
+    "packages/runtime/tests/kit/files/clones.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/copies.rs"],
+      "owed": "Whether a copy was a clone is the disk's: no case here runs on one that clones."
+    },
+    "packages/runtime/tests/kit/files/diskUsage.test.ts": {
+      "rust": ["apps/runtime/crates/kit/src/files/usage.rs", "apps/runtime/crates/kit/tests/files.rs"]
+    },
+    "packages/runtime/tests/kit/files/findingPaths.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/changes/ship/reviewing.rs"]
+    },
+    "packages/runtime/tests/kit/files/homeCopyFile.test.ts": {
+      "rust": ["apps/runtime/crates/workers/src/folder/copy.rs", "apps/runtime/crates/workers/src/folder/canvases.rs"]
+    },
+    "packages/runtime/tests/kit/files/locations.test.ts": {
+      "rust": ["apps/runtime/crates/kit/src/files/task_root.rs", "apps/runtime/crates/runtime/src/environment.rs"]
+    },
+    "packages/runtime/tests/kit/files/logFile.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/src/log.rs", "apps/runtime/crates/runtime/src/agents_log.rs"],
+      "none": "The app keeps runtime.log itself, from the lines the Rust says, so the batches a tick holds back and what an exit writes are gone."
+    },
+    "packages/runtime/tests/kit/files/logLine.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/said.rs"]
+    },
+    "packages/runtime/tests/kit/files/openBeneath.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs", "apps/runtime/crates/kit/src/files/beneath.rs"]
+    },
+    "packages/runtime/tests/kit/files/privateFiles.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs", "apps/runtime/crates/kit/src/files/private.rs"]
+    },
+    "packages/runtime/tests/kit/git/vectors/answerVectors.test.ts": {
+      "none": "It writes the vectors the Rust's git is held to (crates/git/tests/git)."
+    },
+    "packages/runtime/tests/kit/git/vectors/commandVectors.test.ts": {
+      "none": "It writes the vectors the Rust's git is held to (crates/git/tests/git)."
+    },
+    "packages/runtime/tests/kit/git/vectors/parserVectors.test.ts": {
+      "none": "It writes the vectors the Rust's git is held to (crates/git/tests/git)."
+    },
+    "packages/runtime/tests/kit/machine/smallModulesEdges.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/src/machine/reading/mod.rs",
+        "apps/runtime/crates/kit/src/machine/owners.rs",
+        "apps/runtime/crates/kit/src/machine/work.rs",
+        "apps/runtime/crates/place/src/worktrees/other_tasks_words.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs",
+        "apps/runtime/crates/rules/tests/hostile.rs",
+        "apps/runtime/crates/workflow/src/folders/words.rs",
+        "apps/runtime/crates/workflow/tests/folders.rs",
+        "apps/runtime/crates/workflow/tests/busy/giving.rs",
+        "apps/runtime/crates/read/tests/placement.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/workerMoves.ts",
+        "packages/runtime-conformance/scenarios/missing.ts",
+        "packages/runtime-conformance/scenarios/windows.ts",
+        "packages/runtime-conformance/scenarios/made.ts"
+      ]
+    },
+    "packages/runtime/tests/kit/time/slotVectors.test.ts": {
+      "none": "It writes the vectors the Rust's slots are held to (crates/kit/tests/slots.rs)."
+    },
+    "packages/runtime/tests/kit/time/wallWait.test.ts": {
+      "rust": ["apps/runtime/crates/kit/src/background/until.rs"]
     }
   }
 }
