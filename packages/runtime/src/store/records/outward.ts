@@ -61,7 +61,7 @@ export interface Outward<A, E, R, ES = never, RS = never> {
  * the request, was lost, or came back in a shape Althar couldn't read, which
  * a service that did it may send as well as one that didn't.
  */
-const lost = (error: unknown) =>
+export const answerLost = (error: unknown) =>
   error instanceof ConnectorFailed && error.undone !== true && (error.reason === 'unreachable' || error.reason === 'invalid_response')
 
 export const outward = <A, E, R, ES = never, RS = never>(action: Outward<A, E, R, ES, RS>) =>
@@ -133,7 +133,7 @@ export const outward = <A, E, R, ES = never, RS = never>(action: Outward<A, E, R
           // Cut short as it was asked, by a stop or a fault of Althar's own, nobody knows either whether its service did it.
           const cut = exit._tag === 'Failure' && failure === undefined
           const confirmed = Exit.isSuccess(exit) && (action.confirmed?.(exit.value) ?? true)
-          const state = Exit.isSuccess(exit) ? (confirmed ? 'confirmed' : 'uncertain') : cut || lost(failure) ? 'uncertain' : 'failed'
+          const state = Exit.isSuccess(exit) ? (confirmed ? 'confirmed' : 'uncertain') : cut || answerLost(failure) ? 'uncertain' : 'failed'
           const revision = yield* change('mutation_receipts', begun.receiptId, {
             state,
             response: Exit.isSuccess(exit) ? JSON.stringify(action.encode(exit.value)) : null,

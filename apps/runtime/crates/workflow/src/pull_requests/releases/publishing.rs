@@ -42,8 +42,8 @@ fn media_type(name: &str) -> &'static str {
     }
 }
 
-/// What a file is called in Downloads: as it was asked for, so the next read finds it there. The TypeScript names one asked for
-/// by a link after what the link goes to, and then never finds it.
+/// What a file is called in Downloads: as it was asked for, so the next read finds it there, and never
+/// after what a link goes to.
 fn name_of(path: &str) -> String {
     let last = Path::new(path).file_name();
     last.map_or_else(
