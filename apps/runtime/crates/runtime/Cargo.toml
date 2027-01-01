@@ -23,6 +23,7 @@ testing = [
   "althar-connectors/testing",
   "althar-protocol/testing",
   "althar-record/heard",
+  "althar-rt-place/testing",
   "althar-rt-sessions/testing",
   "dep:jiff",
   "dep:ring",

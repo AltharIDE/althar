@@ -95,7 +95,7 @@ impl Changes {
         match listening.locks.with_lock(task_id, following).await {
             Ok(Followed { said, kept }) => said.into_iter().chain(kept).collect(),
             Err(error) => {
-                tracing::warn!(%error, "A task’s pull request did not follow its title");
+                tracing::warn!(place = "Changes.followTitle", %error, "A task’s pull request did not follow its title");
                 Vec::new()
             }
         }
@@ -108,7 +108,7 @@ impl Changes {
         let listening = &self.0.listening;
         let following = async move {
             if let Err(error) = inner.listening.says_kept(task_id).await {
-                tracing::warn!(%error, "A task’s pull request did not follow its title");
+                tracing::warn!(place = "Changes.followTitle", %error, "A task’s pull request did not follow its title");
             }
         };
         (listening.background).fork("Changes.followTitle", &listening.scope, following);

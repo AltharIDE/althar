@@ -16,6 +16,8 @@ From `packages/runtime-conformance`:
 
 `ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times, and `ALTHAR_SCENARIOS_PART=2/3` the second of three parts of them. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that says what it `owes`. The TypeScript runtime and the fake agent are built from the sources before the tests.
 
+`bun run test:agents` plays both with the real agents on the `PATH`, signed in to nothing: what each says it offers, and how a lead on one is refused (`ALTHAR_AGENTS=codex,grok`). It is run by hand, with no network so that no one's account can be asked anything: `unshare -rn bun run test:agents`.
+
 ## What a runtime needs
 
 It is started as the native app starts it, its parent's channel on fd 3 (`ALTHAR_PARENT=pipe`), and answers the test control on that channel: [`control.ts`](../contracts/src/testing/control.ts) is its wire form. It starts the fake agent as a process, from `ALTHAR_FAKE_AGENT`, and passes `ALTHAR_FAKE_SCRIPT` on to it.

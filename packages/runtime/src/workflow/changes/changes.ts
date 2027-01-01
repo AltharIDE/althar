@@ -11,7 +11,7 @@ import { type HowLooked, makeBases } from '../conflicts/bases'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from '../conflicts/changeConflicts'
 import { type ChangeHostDependencies, makeChangeHost } from './changeHost'
 import { makeChangeLeadTools } from './changeLeadTools'
-import { type ChangeListeningDependencies, makeChangeListening, type RunAgain, toldOf } from './listening'
+import { type ChangeListeningDependencies, inTurns, makeChangeListening, type RunAgain, toldOf } from './listening'
 import { type ChangePublishingDependencies, makeChangePublishing } from './changePublishing'
 import {
   type AttachInput,
@@ -1911,17 +1911,12 @@ export class Changes extends Context.Service<
 
       yield* background.run('Changes.listen', (loop) =>
         provide(
-          Effect.forever(
+          inTurns(loop, wake, every, (only) =>
             Effect.gen(function* () {
-              const only = Option.getOrNull(yield* loop.take(wake, every))
-              yield* loop.round(
-                Effect.gen(function* () {
-                  // A review after a merge that didn't start goes again, before the news of the turn.
-                  yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
-                  // A round that failed is kept to that round: the next one listens again.
-                  yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
-                }),
-              )
+              // A review after a merge that didn't start goes again, before the news of the turn.
+              yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
+              // A round that failed is kept to that round: the next one listens again.
+              yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
             }),
           ),
         ),

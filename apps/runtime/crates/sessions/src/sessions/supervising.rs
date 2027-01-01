@@ -139,9 +139,9 @@ impl Core {
         if lost && cut_short {
             // By its agent and how its process ended: never what it wrote.
             self.failures.report(Failure {
-                place: "agent",
+                place: "agent".into(),
                 agent: Some(running.agent.id.clone()),
-                name: "AgentLost",
+                name: "AgentLost".into(),
                 message: lost_words(&running.agent.id, went.exit.as_ref()),
             });
         }

@@ -194,7 +194,7 @@ impl Inner {
         let listening = &self.listening;
         let back = listening.work_back.comes_back().await;
         let back = back.unwrap_or_else(|error| {
-            tracing::warn!(%error, "Could not tell whose work comes back from its worker");
+            tracing::warn!(place = "Changes.workComesBack", %error, "Could not tell whose work comes back from its worker");
             Vec::new()
         });
         for task_id in back {
@@ -208,7 +208,7 @@ impl Inner {
             };
             let bringing = listening.locks.with_lock(&task_id, bringing);
             if let Some(Err(error)) = contained(Box::pin(bringing)).await {
-                tracing::warn!(%error, "Could not bring a task's work back from its worker");
+                tracing::warn!(place = "Changes.workComesBack", %error, "Could not bring a task's work back from its worker");
             }
         }
     }
@@ -905,17 +905,17 @@ impl Inner {
     async fn listen_once(&self, only: Option<String>) {
         let turn = contained(self.listening.turn(only.as_deref())).await;
         if let Some(Err(error)) = turn {
-            tracing::warn!(error = %error, "Could not listen to tasks’ pull requests");
+            tracing::warn!(place = "Changes.listen", error = %error, "Could not listen to tasks’ pull requests");
         }
         if only.is_some() {
             return;
         }
         let left = contained(self.listening.bring_in_left()).await;
         if let Some(Err(error)) = left {
-            tracing::warn!(error = %error, "Could not read what waits for a merged change");
+            tracing::warn!(place = "Changes.listen", error = %error, "Could not read what waits for a merged change");
         }
         if let Some(Err(error)) = contained(self.following.tick()).await {
-            tracing::warn!(error = %error, "Could not follow the projects’ pull requests");
+            tracing::warn!(place = "Changes.follow", error = %error, "Could not follow the projects’ pull requests");
         }
     }
 }

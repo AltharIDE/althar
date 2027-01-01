@@ -65,6 +65,13 @@ export const onHost = (takes: boolean): ReadonlyArray<Step> => [
   starts(['api']),
 ]
 
+/** The same, with nothing connected to it yet. */
+const offHost: ReadonlyArray<Step> = onHost(true).filter((step) => !('call' in step) || step.call !== 'ConnectToken')
+const connects: Step = during({ call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' } })
+const opens = (more: { readonly refused?: true } = {}): Step =>
+  during({ call: 'OpenChange', with: { taskId: '$task.id' }, ...more } as Step)
+const project: Step = during({ call: 'GetCoordinator', with: { projectId: '$project.id' } })
+
 export const looked: ReadonlyArray<Step> = [
   { call: 'GetThread', with: { threadId: '$task.threadId' }, keep: 'shown', during: true },
   { call: 'GetBoard', with: { projectId: '$project.id' }, during: true },
@@ -502,6 +509,44 @@ export const finishing: ReadonlyArray<Scenario> = [
       { call: 'Interrupt', with: { threadId: '$task.threadId' } },
       ...goesOn(2),
       answers({ kind: 'abandon' }),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task that ends on its branch, as its host isn’t connected, whose pull request the person opens once it is, once',
+    seed: 'opened',
+    folders: hosted,
+    turns: { lead: [ships] },
+    steps: [
+      ...offHost,
+      ...goesOn(4),
+      ...looked,
+      project,
+      opens({ refused: true }),
+      connects,
+      project,
+      opens(),
+      ...goesOn(2),
+      opens({ refused: true }),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task stopped before its work is done, whose host is connected since: what it has goes up as a draft',
+    seed: 'opened',
+    folders: hosted,
+    turns: { lead: [[{ commit: 'one.txt', message: 'Round the amounts' }, { say: 'Half of it is in.' }, { steered: 'takes' }]] },
+    steps: [
+      ...offHost,
+      said('Half of it is in.'),
+      opens({ refused: true }),
+      connects,
+      // Its lead is at work on it still.
+      opens({ refused: true }),
+      { call: 'StopSession', with: { threadId: '$task.threadId' }, during: true },
+      ...goesOn(1),
+      opens(),
       ...goesOn(2),
       ...looked,
     ],

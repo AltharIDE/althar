@@ -177,7 +177,7 @@ impl Inner {
         match contained(work).await? {
             Ok(done) => Some(done),
             Err(error) => {
-                tracing::warn!(part, error = %error, "An automation's part failed");
+                tracing::warn!(place = part, error = %error, "An automation's part failed");
                 None
             }
         }

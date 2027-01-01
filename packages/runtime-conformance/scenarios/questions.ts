@@ -314,6 +314,23 @@ export const questions: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a step held for a usage limit, whose hold can’t be read as it is looked at again: it is left as it is, and the app told where that failed',
+    seed: 'opened',
+    compared: APART,
+    folders: MADE,
+    turns: { lead: [[{ say: 'Reading.' }, { fail: 'usage-limit' }]] },
+    steps: [
+      ...held,
+      { beside: [{ last: 'node_attempts', set: { output: {} } }], during: true },
+      // What is held is looked at as the connection is back.
+      { online: false, during: true },
+      { online: true, during: true },
+      ...goesOn(2),
+      { app: 'told', during: true },
+      ...looked,
+    ],
+  },
+  {
     name: 'a step held for a usage limit, handed by the project’s coordinator to the lead it names',
     seed: 'opened',
     compared: APART,

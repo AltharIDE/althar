@@ -656,7 +656,7 @@ impl Inner {
 
     async fn sweep_logged(&self) {
         if let Err(error) = self.sweep().await {
-            tracing::warn!(error = %error, "Could not sweep finished tasks' folders");
+            tracing::warn!(place = "Folders.sweep", error = %error, "Could not sweep finished tasks' folders");
         }
     }
 

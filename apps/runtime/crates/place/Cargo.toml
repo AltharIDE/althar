@@ -13,6 +13,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The harness's: the hosts its stand-in connectors are on.
+testing = []
+
 [dependencies]
 althar-agents = { path = "../agents" }
 althar-connectors = { path = "../connectors" }

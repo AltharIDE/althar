@@ -122,9 +122,9 @@ impl AgentServices {
     /// Kept to the agent whose it is, the others are shown as they are; and the app hears of it, for a crash report.
     fn reports(&self, place: &'static str, agent_id: &str, error: &ActError) {
         self.base.failures.report(Failure {
-            place,
+            place: place.into(),
             agent: Some(agent_id.to_owned()),
-            name: "StoreFailed",
+            name: "StoreFailed".into(),
             message: error.to_string(),
         });
     }

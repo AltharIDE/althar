@@ -45,9 +45,9 @@ impl Outfit for Own {
                 SkillError::Refused(why) => why,
                 SkillError::Store(failed) => {
                     self.failures.report(Failure {
-                        place: "skills",
+                        place: "skills".into(),
                         agent: Some(agent.id.clone()),
-                        name: "StoreFailed",
+                        name: "StoreFailed".into(),
                         message: failed.to_string(),
                     });
                     NOT_LAID_OUT.to_owned()

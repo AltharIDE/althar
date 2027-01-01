@@ -105,12 +105,12 @@ impl SessionsGo {
             let stopped = tokio::select! {
                 stopped = on.stop_task(&looping, &task_id) => stopped,
                 () = clock.sleep(WITHIN) => {
-                    tracing::warn!(task = task_id, "What a settled task left running took too long to stop");
+                    tracing::warn!(place = "LeftBehind.stop", task = task_id, "What a settled task left running took too long to stop");
                     return;
                 }
             };
             if let Err(error) = stopped {
-                tracing::error!(%error, task = task_id, "What a settled task left running couldn't all be stopped");
+                tracing::error!(place = "LeftBehind.stop", %error, task = task_id, "What a settled task left running couldn't all be stopped");
             }
         });
     }
@@ -195,7 +195,7 @@ impl SessionsGo {
             Ok(true) => {}
             Ok(false) => return Vec::new(),
             Err(error) => {
-                tracing::warn!(%error, "A settled task couldn't be read, so its agent goes on");
+                tracing::warn!(place = "LeftBehind.stop", %error, "A settled task couldn't be read, so its agent goes on");
                 return Vec::new();
             }
         }
@@ -249,7 +249,7 @@ impl SessionsGo {
             let on = on.clone();
             async move {
                 if let Err(error) = on.sweep().await {
-                    tracing::error!(%error, "What settled work left running couldn't be looked for");
+                    tracing::error!(place = "LeftBehind.sweep", %error, "What settled work left running couldn't be looked for");
                 }
             }
         });

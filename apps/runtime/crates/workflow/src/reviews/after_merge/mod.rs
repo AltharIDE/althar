@@ -126,7 +126,7 @@ impl MergeReviews {
         let missed = match self.0.missed().await {
             Ok(missed) => missed,
             Err(error) => {
-                tracing::warn!(%error, "Could not read the merges with no review decided");
+                tracing::warn!(place = "Changes.reviewsAfterMerge", %error, "Could not read the merges with no review decided");
                 Vec::new()
             }
         };
@@ -134,7 +134,7 @@ impl MergeReviews {
             self.merged(&task_id, &url).await;
         }
         if let Err(error) = self.0.retry().await {
-            tracing::warn!(%error, "Could not start reviews after a merge");
+            tracing::warn!(place = "Changes.reviewsAfterMerge", %error, "Could not start reviews after a merge");
         }
     }
 }
