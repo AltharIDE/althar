@@ -72,6 +72,7 @@ import { runs } from './runs'
 import { setups } from './setups'
 import { settings } from './settings'
 import { shipping } from './shipping'
+import { situations } from './situations'
 import { stacks } from './stacks'
 import { steps } from './steps'
 import { stopping } from './stopping'
@@ -147,6 +148,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...workers,
   ...workerRuns,
   ...workerCanvases,
+  ...situations,
   ...waiting,
   ...plans,
   ...steps,

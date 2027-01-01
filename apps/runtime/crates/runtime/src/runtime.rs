@@ -23,9 +23,11 @@ use althar_rt_coordinator::canvases::saves::{self, CanvasSaves};
 use althar_rt_coordinator::drafting::{self, Drafting};
 use althar_rt_coordinator::helpers::{self, Helpers};
 use althar_rt_coordinator::moving::Moves;
+use althar_rt_coordinator::overlaps::{self, Overlaps};
 use althar_rt_coordinator::picks::Picks;
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_coordinator::settings::{self, Settings};
+use althar_rt_coordinator::situations::{self, Situations};
 use althar_rt_coordinator::tools::app::App as AgentsApp;
 use althar_rt_coordinator::tools::computer::Holding;
 use althar_rt_coordinator::tools::planner::{Planner, Planning};
@@ -1024,6 +1026,19 @@ impl Runtime {
             says: tools::change_worded,
         });
         merge_line.begin();
+        // It listens before any turn of this launch's.
+        Overlaps::begin(
+            overlaps::Parts {
+                ledger: ledger.clone(),
+                reads: reads.clone(),
+                instance: launch.instance.clone(),
+                sessions: sessions.clone(),
+                git: git.clone(),
+                background: background.clone(),
+                scope: Arc::new(scope.child()),
+            },
+            &live,
+        );
         // A Ship whose work is going up carries on.
         changes.carry_ships_on(launch.after_crash);
         busy.launched();
@@ -1037,6 +1052,15 @@ impl Runtime {
         helpers.begin(scope);
         canvas_saves.begin();
         sessions.recover_goals();
+        let situations = Situations::new(situations::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            sessions: sessions.clone(),
+            permissions: permissions.clone(),
+            clock: background.clock().clone(),
+        });
+        situations.begin(background, scope);
         out_of_usage.begin(background, scope);
         let verifier = attestations(environment, &web, background, scope);
         let approvers = Approvers::new(
