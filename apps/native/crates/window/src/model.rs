@@ -109,6 +109,7 @@ impl Scope {
     }
 
     /// The same, whose views are told later where `holds` says so as it changes.
+    #[cfg(feature = "views")]
     pub(crate) fn held_where(self, holds: fn() -> bool) -> Scope {
         Scope {
             holds: Some(holds),
