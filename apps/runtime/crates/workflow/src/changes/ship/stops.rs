@@ -594,8 +594,16 @@ impl Inner {
                 let ending = {
                     let inner = inner.clone();
                     async move {
-                        let over = inner.ship_over(&run, &attempt, over);
-                        inner.listening.locks.with_lock(&run.task, over).await;
+                        let ending = async {
+                            let ended = inner.ship_over(&run, &attempt, &over).await;
+                            let Err(error) = ended else { return };
+                            // What it waited for is done: its end is kept a moment later, or as Althar starts again.
+                            tracing::warn!(%error, "Could not end a Ship that merged");
+                            if let Err(error) = inner.ship_over(&run, &attempt, &over).await {
+                                tracing::warn!(%error, "Could not end a Ship that merged, tried again");
+                            }
+                        };
+                        inner.listening.locks.with_lock(&run.task, ending).await;
                     }
                 };
                 let background = &inner.listening.background;
