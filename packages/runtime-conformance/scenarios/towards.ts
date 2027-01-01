@@ -39,6 +39,18 @@ const pulled: Scenario['steps'] = [
   { call: 'RefreshTask', with: { taskId: '$task.id' } },
 ]
 
+/** A file of a name git quotes where it lists it plainly, which the release branch and the task's both make. */
+const CAFE = 'café “menu”.md'
+const both: ReadonlyArray<ByHand> = [
+  { git: ['switch', '-q', RELEASE], at: '$made.api' },
+  { write: `$made.api/${CAFE}`, text: 'theirs\n' },
+  { git: ['add', '-A'], at: '$made.api' },
+  { git: ['commit', '-q', '-m', 'The menu'], at: '$made.api' },
+  { git: ['push', '-q', '$made.kestrel', RELEASE], at: '$made.api' },
+  { git: ['switch', '-q', 'main'], at: '$made.api' },
+  ...commits(CAFE, 'ours'),
+]
+
 /** A task pointed at another branch once it is at work: its own commits go with it. */
 export const towards: ReadonlyArray<Scenario> = [
   {
@@ -99,5 +111,17 @@ export const towards: ReadonlyArray<Scenario> = [
       points('other'),
       ...looked,
     ],
+  },
+  {
+    name: 'a task’s file of an accented name that conflicts where it is moved to, rebased: said by its name',
+    seed: 'fresh',
+    folders,
+    steps: [...atWork, { byHand: [...release('# api, 0.8\n'), ...both] }, points(RELEASE), ...looked],
+  },
+  {
+    name: 'a pull request’s file of an accented name that conflicts where its task is moved to: said by its name',
+    seed: 'fresh',
+    folders,
+    steps: [...pulled, { byHand: both }, points(RELEASE), ...looked],
   },
 ]

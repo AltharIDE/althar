@@ -371,6 +371,21 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a pull request taken on but for its line: the task follows none until it is asked again, and then once',
+    seed: 'fresh',
+    folders,
+    compared: [...HOST, 'database › external_links '],
+    looksInOwnTime: true,
+    steps: [
+      ...atWork,
+      { byHand: [...started, ...theirs('sam/retry')] },
+      ...opens('sam/retry'),
+      ...twice('AttachPullRequest', { ...its, pullRequest: pull, start: true }, { of: 'thread_items', when: notice('Following') }),
+      soon,
+      ...hosted,
+    ],
+  },
+  {
     name: 'work merged here, cut short as its task settles, and accepted again',
     seed: 'fresh',
     folders,
@@ -508,6 +523,20 @@ export const cutHalfWay: ReadonlyArray<Scenario> = [
       },
       ...changing('folders', { call: 'JoinChanges', with: { ...its, change: 'docs' }, refused: true }),
       ...changing('folders', { call: 'DropChange', with: { ...its, change: 'althar/sizes' }, refused: true }),
+    ],
+  },
+  {
+    name: 'a task that works Local, its first change asked to be kept together with another: refused before any of it goes',
+    seed: 'fresh',
+    folders,
+    compared: ['disk', ...kept('folders', 'tasks', 'thread_items')],
+    steps: [
+      ...atWork,
+      { beside: [{ last: 'folders', set: { kind: 'checkout' } }] },
+      { byHand: [...started, ...commits('a.txt', 'one'), ...change('docs')] },
+      { beside: [changeRow('2', 'Docs')] },
+      { call: 'JoinChanges', with: { ...its, change: 'althar/retry-checkout', into: 'docs' }, refused: true },
+      ...hosted,
     ],
   },
   {
