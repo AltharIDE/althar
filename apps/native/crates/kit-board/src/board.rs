@@ -34,7 +34,8 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas_again, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -422,7 +423,7 @@ impl RenderOnce for Board {
         // Its width, measured as it is drawn: a new one draws it again where it changes its rails.
         let measure = {
             let (kept, lanes) = (kept.clone(), self.lanes.clone());
-            canvas(
+            canvas_again(
                 move |bounds: Bounds<Pixels>, window, cx| {
                     let width = f32::from(bounds.size.width);
                     let was = kept.read(cx).width.get();

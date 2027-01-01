@@ -75,7 +75,7 @@ use gpui_kit::{
     Refineable as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
     StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, MotionStatus, Transition as Policy, transition_with_status},
-    canvas, div, point, px,
+    canvas_again, div, point, px,
 };
 
 use super::{
@@ -750,6 +750,10 @@ impl Element for Scoped {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         (self.within(|child| child.request_layout(window, cx)), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(
@@ -3944,7 +3948,7 @@ impl Build {
             let block = css.extra.container_block == Some(true);
             let classes = self.tree.node(part.node).classes.clone();
             held.push(
-                canvas(
+                canvas_again(
                     move |bounds, window, cx| {
                         let size = content_box(
                             (f32::from(bounds.size.width), f32::from(bounds.size.height)),
@@ -3969,7 +3973,7 @@ impl Build {
                             was.size.set(size);
                             was.known = true;
                         });
-                        CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
+                        CONTAINERS.with_borrow_mut(|all| all.insert(classes.clone(), size));
                         match (stands, steps) {
                             (true, _) => {}
                             (_, true) => window.refresh(),
@@ -4509,6 +4513,10 @@ impl Element for Stacked {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -4563,6 +4571,10 @@ impl Element for Filled {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(
@@ -4625,6 +4637,10 @@ impl Element for Drained {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -4678,6 +4694,10 @@ impl Element for Masked {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(
@@ -4831,6 +4851,10 @@ impl Element for Clipped {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         (self.child.request_layout(window, cx), ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(

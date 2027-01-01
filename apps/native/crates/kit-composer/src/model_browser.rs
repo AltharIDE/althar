@@ -49,7 +49,7 @@ use gpui_kit::{
     MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakFocusHandle, Window, accesskit,
     base::input::{InputEditorStyle, InputEvent, InputState},
-    canvas, div,
+    canvas_again, div,
     prelude::FluentBuilder as _,
     px,
 };
@@ -1056,7 +1056,7 @@ impl Row {
         let cut = room.get().is_some_and(|room| whole + beside > room + 0.5);
         let measure = {
             let (room, model) = (room.clone(), m.id.clone());
-            canvas(
+            canvas_again(
                 move |bounds: Bounds<Pixels>, window, _| {
                     drawn.borrow_mut().insert(model.clone(), bounds);
                     // The row is drawn by it, and as it was until it says so.

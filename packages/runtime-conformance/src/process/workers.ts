@@ -135,11 +135,10 @@ interface Code {
 
 const PEM = 'CERTIFICATE'
 const pemOf = (der: string) => {
-  const lines =
-    Buffer.from(der, 'base64url')
-      .toString('base64')
-      .match(/.{1,64}/gu) ?? []
-  return `-----BEGIN ${PEM}-----\n${lines.join('\n')}\n-----END ${PEM}-----\n`
+  const lines = Buffer.from(der, 'base64url')
+    .toString('base64')
+    .replaceAll(/.{64}(?=.)/gu, '$&\n')
+  return `-----BEGIN ${PEM}-----\n${lines}\n-----END ${PEM}-----\n`
 }
 
 /** The name every workspace's worker certificate carries. */
@@ -171,7 +170,7 @@ const enrolls = (code: Code, publicKey: string, name: string | undefined) =>
 
 /** What the workspace said, but for what a frame holds nothing of. */
 const saidOf = (said: HomeSaid) => {
-  const { $typeName: _type, ...value } = (said.value ?? { $typeName: '' }) as { readonly $typeName: string }
+  const { $typeName: _type, ...value } = { $typeName: '', ...said.value }
   return { says: said.case, ...value }
 }
 

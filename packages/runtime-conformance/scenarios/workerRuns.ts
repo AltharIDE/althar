@@ -240,6 +240,38 @@ export const workerRuns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task’s folder on a worker set up as its repository says, whose run ends while the worker is away',
+    seed: 'opened',
+    // When its worker's end of it is heard, and so the step it is heard in, is a matter of time.
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    steps: [
+      ...onWorker,
+      { call: 'GetRepositories', with: { projectId: BOOKS }, keep: 'listed' },
+      {
+        call: 'SetRepository',
+        with: {
+          projectId: BOOKS,
+          repositoryId: '$listed.0.id',
+          setup: { copy: [], commands: ['echo up'], teardown: ['echo down'] },
+        },
+      },
+      { call: 'RunProject', with: RUN, keep: 'run' },
+      { ...LAUNCHES, until: 'althar-preview' },
+      THREAD,
+      { worker: 'box', does: 'leaves' },
+      { call: 'GetWorkers', until: '"connected":false' },
+      { worker: 'box', does: { commits: { go: '', 'amount.txt': 'rounded\n' }, words: 'Round each amount' } },
+      { worker: 'box', does: { connects: {}, works: true } },
+      // Told to end while nobody heard: how it ended is said as its worker is back.
+      { ...LAUNCHES, until: '"code":3' },
+      { call: 'ReadLaunchOutput', with: { id: '$run.id' }, until: 'told to end' },
+      THREAD,
+      { call: 'AbandonTask', with: { taskId: '$task.id' } },
+      THREAD,
+    ],
+  },
+  {
     name: 'a terminal in a task’s folder on its worker',
     seed: 'opened',
     folders: books,

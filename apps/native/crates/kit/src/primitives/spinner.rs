@@ -5,7 +5,7 @@ use std::{f32::consts::TAU, time::Duration};
 use gpui_kit::{
     App, Bounds, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
     Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, canvas, div, px,
+    Styled, Window, canvas_again, div, px,
 };
 use serde::Deserialize;
 
@@ -204,7 +204,7 @@ impl RenderOnce for Spinner {
                     .collect();
                 Flipped::new(self.id.clone(), turns, TURN, window, cx).into_any_element()
             }
-            false => canvas(
+            false => canvas_again(
                 |_, _, _| {},
                 move |bounds, _, window, _| wheel(bounds, ring, track, head, turn, window),
             )

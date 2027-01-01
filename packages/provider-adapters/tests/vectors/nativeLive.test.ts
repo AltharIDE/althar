@@ -400,13 +400,12 @@ describe.skipIf(program === undefined)('the Rust client and the TypeScript one, 
     assert.deepInclude(left, { 'to-file': { link: 'a.txt' }, 'a.txt': { text: 'through a link', mode: '600' } })
   })
 
-  it('leave what isn’t text as it is, which the TypeScript would write back as something else', async () => {
-    const [typescript, rust] = await each({
+  it('leave what isn’t text as it is', async () => {
+    const { left } = await same({
       answers: [models(model('chat')), says('', [call('edit_file', { path: 'latin.txt', old_text: 'a', new_text: 'b' })]), DONE],
       tree: { 'latin.txt': { bytes: '6WE=' } },
     })
-    assert.deepInclude(typescript.left, { 'latin.txt': { text: '\uFFFDb', mode: '644' } })
-    assert.deepInclude(rust.left, { 'latin.txt': { bytes: '6WE=', mode: '644' } })
+    assert.deepInclude(left, { 'latin.txt': { bytes: '6WE=', mode: '644' } })
   })
 
   const commands: Record<string, string> = {

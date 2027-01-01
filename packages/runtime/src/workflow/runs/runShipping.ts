@@ -51,6 +51,7 @@ import { taskWorker } from '../../store/plans/workerExecution'
 import { backFirst } from '../../workspace/workers/workerPush'
 import { newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
+import { askWhereNone } from './askWhereNone'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
 import { reopenedToShip, retireRun } from './strandedShips'
 import { moveTask } from '../../store/records/taskStates'
@@ -1088,7 +1089,10 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         // Nothing to read, or no one to read it before it ships: it goes up at once.
         if (reviewer === undefined || (yield* changes.nothingBuilt(taskId).pipe(Effect.orElseSucceed(() => false))))
           yield* conclude(current)
-        else yield* review(current, 0)
+        else
+          yield* review(current, 0).pipe(
+            Effect.catchCause((cause) => askWhereNone({ stepsOf, stuck }, current, { round: 0, open: 0 }, cause)),
+          )
         return current
       })
     const pressedAt = reviewOnly ? Effect.succeed({}) : options.at === undefined ? headsAtPress(taskId) : Effect.succeed(options.at)

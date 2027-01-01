@@ -4,7 +4,7 @@ import { at, atWork, commits, folders, models, ran, reached, started } from './p
 
 const worktree = '$worktrees/api/retry-checkout/api'
 const task = { taskId: '$task.id' }
-const goes = (far: 'push' | 'ready' | 'merge') => ({ ...task, route: { review: false, far } })
+export const goes = (far: 'push' | 'ready' | 'merge') => ({ ...task, route: { review: false, far } })
 
 /** The run its lead made of the task, over, with a plan of its lead's step alone that ends in a draft. */
 export const planned: ReadonlyArray<Put> = ran.map((put) => {
@@ -13,7 +13,7 @@ export const planned: ReadonlyArray<Put> = ran.map((put) => {
   return { ...put, row: { ...put.row, parameters: { steps, reason: null, end: 'draft' } } }
 })
 /** A task with its pull request open, #1, and nothing that waits. */
-const opened: Scenario['steps'] = [
+export const opened: Scenario['steps'] = [
   // Its commits go up as they were made, so the host can be told of one before Althar pushes it.
   { call: 'SetCoAuthor', with: { on: false } },
   ...atWork,
@@ -23,7 +23,7 @@ const opened: Scenario['steps'] = [
   { call: 'OpenChange', with: task },
 ]
 /** A commit that waits for Ship, which the host says #`number` is at from now on, as it is once it is pushed. */
-const waits = (file: string, text: string, number: number): Scenario['steps'] => [
+export const waits = (file: string, text: string, number: number): Scenario['steps'] => [
   { byHand: commits(file, text) },
   { commitAt: worktree, keep: text },
   { host: [{ act: 'push', number, head: `$${text}` }] },
@@ -35,7 +35,7 @@ const merged = (number: number): Scenario['steps'] => [
   { call: 'RefreshTask', with: task },
 ]
 /** How its check stands at the commit kept as `to`: said of the head a pull request opened with, so its head comes after. */
-const checks = (number: number, state: 'running' | 'passed', to: string) =>
+export const checks = (number: number, state: 'running' | 'passed', to: string) =>
   ({
     host: [
       { act: 'checks', number, checks: [{ name: 'build', state }] },

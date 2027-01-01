@@ -1493,6 +1493,10 @@ mod recording {
             (self.0.request_layout(window, cx), ())
         }
 
+        fn again(&mut self, _: &mut (), (): ()) -> bool {
+            self.0.again()
+        }
+
         fn prepaint(
             &mut self,
             _: Option<&GlobalElementId>,
@@ -1749,6 +1753,14 @@ mod recording {
             cx: &mut App,
         ) -> (LayoutId, Self::RequestLayoutState) {
             self.inner.request_layout(id, inspector, window, cx)
+        }
+
+        fn again(
+            &mut self,
+            layout: &mut Self::RequestLayoutState,
+            (prepaint, _): Self::PrepaintState,
+        ) -> bool {
+            self.inner.again(layout, prepaint)
         }
 
         fn prepaint(

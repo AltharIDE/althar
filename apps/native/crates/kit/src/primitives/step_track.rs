@@ -6,7 +6,7 @@ use althar_tokens as tokens;
 use gpui_kit::{
     App, Bounds, ElementId, Hsla, InteractiveElement, IntoElement, LoopPose, ParentElement,
     PathBuilder, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    StyleRefinement, Styled, Window, canvas_again, div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _, px, relative,
 };
 use serde::Deserialize;
@@ -195,7 +195,7 @@ impl RenderOnce for StepTrack {
                     bar.style("background-color", "var(--n-3)")
                 })
                 .element(
-                    canvas(
+                    canvas_again(
                         |_, _, _| {},
                         move |bounds, _, window, _| {
                             if striped {

@@ -29,7 +29,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div,
+    Role, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas_again, div,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -352,7 +352,7 @@ impl RenderOnce for RingButton {
             .child(
                 El::new().tag("svg").attr("aria-hidden", "true").element(
                     div().size(px(SIDE)).child(
-                        canvas(
+                        canvas_again(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
                                 let centre = bounds.center();
