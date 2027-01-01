@@ -25,19 +25,24 @@ althar-rt-workers = { path = "../workers" }
 althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
+flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 regex.workspace = true
+reqwest.workspace = true
 ring.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "rt", "sync", "time"] }
 tracing.workspace = true
+url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "process", "std"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
