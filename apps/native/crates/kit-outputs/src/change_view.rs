@@ -2105,16 +2105,17 @@ fn widest(
     }
     let font = gpui_kit::font(Family::Mono.name());
     let system = window.text_system();
-    let width = folded(lines, 3, &BTreeSet::new(), &kept)
+    let shown = folded(lines, 3, &BTreeSet::new(), &kept);
+    let shown = (shown.into_iter()).filter_map(|row| match row {
+        Row::Line { at } if !matches!(lines[at], ShownLine::Hunk { .. }) => {
+            Some(lines[at].text().replace('\t', "        "))
+        }
+        _ => None,
+    });
+    let width = may_be_widest(shown)
         .into_iter()
-        .filter_map(|row| match row {
-            Row::Line { at } if !matches!(lines[at], ShownLine::Hunk { .. }) => {
-                Some(lines[at].text())
-            }
-            _ => None,
-        })
         .map(|text| {
-            let text = SharedString::from(text.replace('\t', "        "));
+            let text = SharedString::from(text);
             let run = TextRun {
                 len: text.len(),
                 font: font.clone(),
@@ -2135,6 +2136,15 @@ fn widest(
         + 18.;
     known.update(cx, |known, _| *known = Some((lines.clone(), kept, width)));
     width
+}
+
+/// Those of `lines` one of which is the widest in a font whose letters are all as wide: of those in ASCII, the longest, and
+/// each that has others in it, which may be as wide as two or come from another font. To lay out every line of a long
+/// diff as it opens takes longer than a frame.
+fn may_be_widest(lines: impl Iterator<Item = String>) -> Vec<String> {
+    let (plain, mut others): (Vec<_>, Vec<_>) = lines.partition(|line| line.is_ascii());
+    others.extend(plain.into_iter().max_by_key(String::len));
+    others
 }
 
 fn side_of(side: CommentSide) -> &'static str {
@@ -2349,6 +2359,22 @@ mod tests {
     }
 
     use accesskit::Role as R;
+
+    /// All of a diff's lines aren't laid out to know the widest: only those that may be it.
+    #[test]
+    fn the_widest_of_a_diffs_lines_is_looked_for_among_few() {
+        let lines = [
+            "let a = 1",
+            "let longer = 2",
+            "",
+            "日本語",
+            "let b = 3",
+            "“é”",
+        ];
+        let found = super::may_be_widest(lines.iter().map(|line| (*line).to_owned()));
+        assert_eq!(found, ["日本語", "“é”", "let longer = 2"]);
+        assert!(super::may_be_widest(std::iter::empty()).is_empty());
+    }
 
     #[test]
     fn names_the_branch_alone_and_counts_a_single_file() {
