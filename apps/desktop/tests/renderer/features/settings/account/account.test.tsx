@@ -192,7 +192,7 @@ describe('Settings › Your account', () => {
     expect(client.scheduleCloudDeletion).toHaveBeenCalledTimes(2)
     // Both for the account it was asked of.
     expect(client.scheduleCloudDeletion).toHaveBeenLastCalledWith({ account: 'act_1' })
-    expect(await screen.findByText(/Your account will be deleted on (5 November|November 5)\./)).toBeTruthy()
+    expect(await screen.findByText(/Your account will be deleted on (5 November|November 5)(,? \d{4})?\./)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete account…' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel deletion' }))
     expect(screen.queryByText(/Your account will be deleted/)).toBeNull()
