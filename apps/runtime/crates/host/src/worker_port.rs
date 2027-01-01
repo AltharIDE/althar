@@ -7,7 +7,6 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use althar_kit::clock::SystemClock;
-use althar_kit::files::read_alone;
 use althar_record::rusqlite::{Connection, OpenFlags, OptionalExtension as _};
 use althar_rt_workers::ledger::{Ledger, LedgerError};
 use althar_rt_workers::{WorkersError, WorkersErrorCode, operator};
@@ -41,9 +40,19 @@ pub async fn configure_workers(options: &HostOptions) -> Hosted<bool> {
         PathBuf::from(&options.worktrees),
     );
     let given = options.worker_configuration.as_ref();
-    let given = given.map(serde_json::to_string).transpose();
-    let given = given.map_err(|_| HostError::storage())?;
-    on_disk(move || Ok(operator::configure(&profile, &worktrees, given.as_deref())?)).await
+    let named = given.map(|given| operator::Named {
+        address: given.address.clone(),
+        port: given.port,
+        ca: PathBuf::from(&given.ca),
+        certificate: PathBuf::from(&given.certificate),
+        key: PathBuf::from(&given.key),
+        relay: given.relay.as_ref().map(PathBuf::from),
+    });
+    on_disk(move || {
+        operator::configure(&profile, &worktrees, named.as_ref())?;
+        Ok(named.is_some())
+    })
+    .await
 }
 
 /// The workspace a stopped profile's store holds.
@@ -78,8 +87,7 @@ pub async fn enroll_worker(options: &HostOptions) -> Hosted<String> {
     let path = PathBuf::from(options.worker_certificate.clone().unwrap_or_default());
     let project = options.worker_project_id.clone();
     worker_operation(options, project.clone().as_deref(), move |ledger| {
-        let kept = read_alone(&path, 65_536).map_err(LedgerError::Private)?;
-        let fingerprint = operator::certificate_fingerprint(&kept.unwrap_or_default())?;
+        let fingerprint = operator::certificate(&path)?;
         ledger.enroll(&fingerprint, project.as_deref())
     })
     .await

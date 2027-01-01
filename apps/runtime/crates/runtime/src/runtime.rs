@@ -128,7 +128,6 @@ use crate::hearing::Threads;
 use crate::leads::Leads;
 use crate::left_behind::marked::Beside;
 use crate::reach::{OwnNetwork, Serving, Signed, attestations, switched};
-use crate::running::LEADS_RUN;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -379,7 +378,7 @@ impl Runtime {
             connectivity: connectivity.clone(),
             minding: reading.minding.clone(),
             agents: Arc::new(later.clone()),
-            gives: LEADS_RUN,
+            gives: true,
             pressure,
         });
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
@@ -1451,6 +1450,17 @@ impl Runtime {
         outgoing: impl Outgoing,
     ) -> impl Future<Output = Ended> {
         self.serving.serve(identity, incoming, outgoing, true)
+    }
+
+    /// The same over the connection of the command line's own task, where that is what hosts the runtime.
+    pub(crate) fn serve_command_line<I: Incoming, O: Outgoing>(
+        &self,
+        identity: ClientIdentity,
+        incoming: I,
+        outgoing: O,
+    ) -> impl Future<Output = Ended> + use<I, O> {
+        self.serving
+            .serve_command_line(identity, incoming, outgoing)
     }
 }
 

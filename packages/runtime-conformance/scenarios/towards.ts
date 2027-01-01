@@ -5,7 +5,7 @@ import { atWork, commits, folders, models, ran, reached, started } from './pushe
 const worktree = '$worktrees/api/retry-checkout/api'
 const RELEASE = 'release/0.8'
 
-const points = (toward: string | null, taskId = '$task.id') => ({ call: 'WorkToward', with: { taskId, toward } }) as const
+export const points = (toward: string | null, taskId = '$task.id') => ({ call: 'WorkToward', with: { taskId, toward } }) as const
 /** How the thread and the board say it went. */
 const looked: Scenario['steps'] = [
   { call: 'GetThread', with: { threadId: '$task.threadId' } },
@@ -13,7 +13,7 @@ const looked: Scenario['steps'] = [
 ]
 
 /** A release branch in the person's clone, further than main by a commit that says `text` in the README. */
-const release = (text: string): ReadonlyArray<ByHand> => [
+export const release = (text: string): ReadonlyArray<ByHand> => [
   { git: ['switch', '-q', '-c', RELEASE], at: '$made.api' },
   { write: '$made.api/README.md', text },
   { git: ['commit', '-q', '-am', 'Start the release'], at: '$made.api' },

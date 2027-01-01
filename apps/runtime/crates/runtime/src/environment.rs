@@ -140,6 +140,34 @@ impl Environment {
         }
     }
 
+    /// The command line's own runtime ([`crate::within`]), for a task its person types to: on this computer, as the app's is, and with
+    /// no phones and no account of its own.
+    pub fn of_command_line(
+        profile: PathBuf,
+        worktrees: PathBuf,
+        agents: AgentsGiven,
+        proxies: Proxies,
+        variable: impl Fn(&str) -> Option<OsString>,
+    ) -> Self {
+        Self {
+            run_for: RunFor::App,
+            profile,
+            worktrees: TaskRoot::new(worktrees, None),
+            app_version: "0.0.0".to_owned(),
+            language: None,
+            agents,
+            connections: ConnectionsGiven::read(variable),
+            proxies,
+            phones: PhonesGiven::default(),
+            accounts: false,
+            cloud_origin: None,
+            development: false,
+            says_late: false,
+            #[cfg(feature = "testing")]
+            specs: Specs::default(),
+        }
+    }
+
     /// Whether Althar's app is at its side.
     pub fn has_app(&self) -> bool {
         self.run_for == RunFor::App

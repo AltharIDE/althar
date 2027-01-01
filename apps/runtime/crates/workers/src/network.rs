@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use althar_kit::background::{Background, Scope};
 use althar_kit::clock::SharedClock;
-use althar_kit::files::{PrivateFileError, TaskRoot, read_alone, write_private};
+use althar_kit::files::{TaskRoot, read_alone, write_private};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -19,7 +19,7 @@ use crate::codes::{Codes, Grant, Made};
 use crate::enrolling::Enrolling;
 use crate::ledger::{EnrolledWorker, Ledger, LedgerError};
 use crate::listener::{Listener, Listens, Serves};
-use crate::operator::{Kept, Named, invalid};
+use crate::operator::{CONFIGURATION, Kept, Named, invalid, private};
 use crate::relay::HomeRelay;
 use crate::runs::pool::{Connects, Options, Pool};
 use crate::{WorkersError, WorkersErrorCode};
@@ -39,7 +39,7 @@ enum Configuration {
 }
 
 fn configured(profile: &Path) -> Result<Option<Configuration>, WorkersError> {
-    let read = read_alone(&profile.join("workers.json"), MOST).map_err(private)?;
+    let read = read_alone(&profile.join(CONFIGURATION), MOST).map_err(private)?;
     let Some(read) = read else {
         return Ok(None);
     };
@@ -57,14 +57,6 @@ fn configured(profile: &Path) -> Result<Option<Configuration>, WorkersError> {
         }
         (Some(2), Some(port @ 1..)) => Ok(Some(Configuration::Managed { port })),
         _ => Err(invalid()),
-    }
-}
-
-/// Why a file the operator named isn't taken: one others may read says so.
-pub(crate) fn private(error: PrivateFileError) -> WorkersError {
-    match error {
-        PrivateFileError::System(_) => invalid(),
-        error => WorkersError::new(WorkersErrorCode::UnsafePermissions, error.to_string()),
     }
 }
 
@@ -231,7 +223,7 @@ impl Workers {
         }
         let configuration = Configuration::Managed { port: WORKER_PORT };
         let open = Self::start(on, configuration, scope).await?;
-        let path = on.profile.join("workers.json");
+        let path = on.profile.join(CONFIGURATION);
         let kept = json!({ "version": 2, "port": open.port() }).to_string();
         aside(move || write_private(&path, kept.as_bytes()).map_err(|_| invalid())).await?;
         Ok(open)

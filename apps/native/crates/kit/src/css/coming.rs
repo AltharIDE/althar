@@ -41,7 +41,7 @@ impl Comes {
         cx: &mut App,
     ) -> usize {
         let whole = whole || window.is_read_whole() || selection::copying_all(cx);
-        let view = f32::from(window.viewport_size().height);
+        let view = f32::from(window.viewport_size_unasked().height);
         // Drawn larger or smaller, it is all drawn anew, and has its first rows first too.
         let large = (window.scale_factor(), window.rem_size());
         let coming = window.use_passing_state(id, cx, |_, _| Coming {
@@ -61,6 +61,10 @@ impl Comes {
             kept.all = kept.came == count;
             kept.came
         });
+        if came < count {
+            // As many come first as show, by how high the window is: once all have, they are there however high it is.
+            window.viewport_size();
+        }
         if came < count && !coming.read(cx).waits {
             coming.update(cx, |kept, _| kept.waits = true);
             // Under what shows, so nothing misses them: what the list is in is still coming in, which they would hold up.

@@ -160,11 +160,71 @@ struct State {
 }
 
 impl State {
+    fn open(names: &[String]) -> Self {
+        Self {
+            open: true,
+            names: lower(names),
+            held: BTreeMap::new(),
+            taken: 0,
+            clients: Known::default(),
+            networks: Known::default(),
+        }
+    }
+
     fn seen(&mut self, client: &str, network: &str) -> impl Iterator<Item = &mut Seen> {
         let client = self.clients.seen.get_mut(client);
         client
             .into_iter()
             .chain(self.networks.seen.get_mut(network))
+    }
+
+    /// Takes a stream from this address, making room for it where the door is full: its number, and what cuts it. Turned away
+    /// where the address holds too many or asks too often, and where every stream held is past the device proof.
+    fn take(&mut self, address: IpAddr, now: i64) -> Result<(u64, CancellationToken), StatusCode> {
+        let full = StatusCode::SERVICE_UNAVAILABLE;
+        let (client, network) = (client_key(address), network_key(address));
+        let by_client = self.clients.of(&client, now).ok_or(full)?;
+        let too_many = by_client.count >= PER_MINUTE || by_client.open >= PER_CLIENT;
+        self.networks.of(&network, now).ok_or(full)?;
+        if too_many {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        // Full only when every stream it holds is past the device proof.
+        if self.held.len() >= MAX_RELAYED && !self.make_room() {
+            return Err(full);
+        }
+        if let Some(by_client) = self.clients.seen.get_mut(&client) {
+            by_client.count += 1;
+        }
+        for seen in self.seen(&client, &network) {
+            seen.open += 1;
+            seen.waiting += 1;
+        }
+        self.taken += 1;
+        let (id, cut) = (self.taken, CancellationToken::new());
+        let stream = Relayed {
+            client,
+            network,
+            at: now,
+            secure: false,
+            through: false,
+            cut: cut.clone(),
+        };
+        self.held.insert(id, stream);
+        Ok((id, cut))
+    }
+
+    /// Lets go of each stream that takes too long.
+    fn sweep(&mut self, now: i64) {
+        let late = self.held.iter().filter(|(_, stream)| {
+            let for_long = now - stream.at;
+            !stream.through
+                && (for_long >= THROUGH_WITHIN || (!stream.secure && for_long >= HANDSHAKE_WITHIN))
+        });
+        let late: Vec<u64> = late.map(|(id, _)| *id).collect();
+        for id in late {
+            self.release(id);
+        }
     }
 
     /// Forgets a stream, once, and lets it go.
@@ -311,14 +371,7 @@ impl RelayedDoor {
         let door = Self(Arc::new(Shared {
             doorway: Arc::new(Doorway::new(own, ground)),
             pairings: on.pairings.clone(),
-            state: Mutex::new(State {
-                open: true,
-                names: lower(&names),
-                held: BTreeMap::new(),
-                taken: 0,
-                clients: Known::default(),
-                networks: Known::default(),
-            }),
+            state: Mutex::new(State::open(&names)),
             config: RwLock::new(tls_config(served)?),
             pin: served.trust()?.key_pin,
             workers,
@@ -340,16 +393,7 @@ impl RelayedDoor {
     /// Lets go of each stream that takes too long.
     fn sweep(&self) {
         let now = self.0.clock.now_millis();
-        let mut state = self.0.state();
-        let late = state.held.iter().filter(|(_, stream)| {
-            let for_long = now - stream.at;
-            !stream.through
-                && (for_long >= THROUGH_WITHIN || (!stream.secure && for_long >= HANDSHAKE_WITHIN))
-        });
-        let late: Vec<u64> = late.map(|(id, _)| *id).collect();
-        for id in late {
-            state.release(id);
-        }
+        self.0.state().sweep(now);
     }
 
     /// A renewed pass named other regions: phones may use these names from now on.
@@ -392,47 +436,19 @@ fn lower(names: &[String]) -> HashSet<String> {
 
 impl AnswersRelay for RelayedDoor {
     fn answer(&self, client: &RelayClient) -> Result<Takes, StatusCode> {
-        let full = StatusCode::SERVICE_UNAVAILABLE;
         // A workspace that takes no workers has no door for them. Asked with nothing held: it is another's to answer.
         let workers = client.door == DoorAsked::Workers;
         let takes_workers = workers && self.0.takes_workers();
         let now = self.0.clock.now_millis();
-        let (key, network) = (client_key(client.address), network_key(client.address));
+        let key = client_key(client.address);
         let mut state = self.0.state();
         if !state.open {
-            return Err(full);
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         if workers && !takes_workers {
             return Err(StatusCode::NOT_FOUND);
         }
-        let by_client = state.clients.of(&key, now).ok_or(full)?;
-        let too_many = by_client.count >= PER_MINUTE || by_client.open >= PER_CLIENT;
-        state.networks.of(&network, now).ok_or(full)?;
-        if too_many {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
-        }
-        // Full only when every stream it holds is past the device proof.
-        if state.held.len() >= MAX_RELAYED && !state.make_room() {
-            return Err(full);
-        }
-        if let Some(by_client) = state.clients.seen.get_mut(&key) {
-            by_client.count += 1;
-        }
-        for seen in state.seen(&key, &network) {
-            seen.open += 1;
-            seen.waiting += 1;
-        }
-        state.taken += 1;
-        let (id, cut) = (state.taken, CancellationToken::new());
-        let stream = Relayed {
-            client: key.clone(),
-            network,
-            at: now,
-            secure: false,
-            through: false,
-            cut: cut.clone(),
-        };
-        state.held.insert(id, stream);
+        let (id, cut) = state.take(client.address, now)?;
         drop(state);
         let place = Place {
             door: self.0.clone(),
@@ -544,5 +560,109 @@ mod tests {
             assert_eq!(client_key(address), client);
             assert_eq!(network_key(address), network);
         }
+    }
+    const NOW: i64 = 1_796_115_600_000;
+
+    fn at(address: &str) -> IpAddr {
+        address.parse().unwrap()
+    }
+
+    /// Takes one from this address: its number.
+    fn took(door: &mut State, address: &str) -> u64 {
+        door.take(at(address), NOW).unwrap().0
+    }
+
+    fn turned(door: &mut State, address: &str) -> StatusCode {
+        door.take(at(address), NOW).unwrap_err()
+    }
+
+    /// A stranger's address, eight to a /64 of one /48.
+    fn strangers(nth: usize) -> String {
+        format!("2001:db8:1:{}::1", nth / 8)
+    }
+
+    #[test]
+    fn takes_eight_streams_from_one_address_at_once() {
+        let mut door = State::open(&[]);
+        let held: Vec<u64> = (0..8).map(|_| took(&mut door, "198.51.100.1")).collect();
+        let too_many = StatusCode::TOO_MANY_REQUESTS;
+        assert_eq!(turned(&mut door, "198.51.100.1"), too_many);
+        // An IPv6 one by its network's /64, whichever address of it.
+        for last in 0..8 {
+            took(&mut door, &format!("2001:db8:1:2::{last}"));
+        }
+        assert_eq!(turned(&mut door, "2001:db8:1:2::9"), too_many);
+        took(&mut door, "2001:db8:1:3::1");
+        // One that closes makes way for another, but thirty a minute are all it may open.
+        door.release(held[0]);
+        for _ in 8..30 {
+            let next = took(&mut door, "198.51.100.1");
+            door.release(next);
+        }
+        assert_eq!(turned(&mut door, "198.51.100.1"), too_many);
+        door.take(at("198.51.100.1"), NOW + MINUTE).unwrap();
+    }
+
+    #[test]
+    fn makes_room_from_the_network_holding_most_and_never_from_a_phone_through_the_proof() {
+        let mut door = State::open(&[]);
+        let phone = took(&mut door, "203.0.113.50");
+        let first = took(&mut door, &strangers(0));
+        for stranger in 1..63 {
+            took(&mut door, &strangers(stranger));
+        }
+        assert_eq!(door.held.len(), 64);
+        // Full: the oldest of the strangers goes, and its stream is cut, not the phone's, though it came before.
+        let cut = door.held[&first].cut.clone();
+        took(&mut door, &strangers(63));
+        assert!(cut.is_cancelled());
+        for stranger in 64..140 {
+            took(&mut door, &strangers(stranger));
+        }
+        let another = took(&mut door, "198.51.100.9");
+        assert_eq!(door.held.len(), 64);
+        assert!(door.held.contains_key(&phone) && door.held.contains_key(&another));
+        // Once every stream is past the proof, a new one waits for a place.
+        for id in door.held.keys().copied().collect::<Vec<_>>() {
+            door.through(id);
+        }
+        assert_eq!(
+            turned(&mut door, "192.0.2.1"),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        door.release(phone);
+        took(&mut door, "192.0.2.1");
+    }
+
+    #[test]
+    fn lets_go_of_one_whose_tls_or_proof_takes_too_long() {
+        let mut door = State::open(&[]);
+        let [silent, greeted, through] =
+            ["198.51.100.3", "198.51.100.4", "198.51.100.5"].map(|from| took(&mut door, from));
+        door.held.get_mut(&greeted).unwrap().secure = true;
+        door.through(through);
+        let held = |door: &State| door.held.keys().copied().collect::<Vec<_>>();
+        door.sweep(NOW + 9_999);
+        assert_eq!(held(&door), [silent, greeted, through]);
+        door.sweep(NOW + 10_000);
+        assert_eq!(held(&door), [greeted, through]);
+        door.sweep(NOW + 20_000);
+        assert_eq!(held(&door), [through]);
+    }
+
+    #[test]
+    fn forgets_the_address_least_recently_seen_rather_than_turn_a_new_one_away() {
+        let mut door = State::open(&[]);
+        let staying = took(&mut door, "203.0.113.1");
+        for address in 0..300 {
+            let from = format!("198.51.{}.{}", 100 + address / 200, address % 200);
+            let id = took(&mut door, &from);
+            door.release(id);
+        }
+        assert_eq!(door.clients.seen.len(), 256);
+        // One with a stream open is never forgotten, however long ago it was seen.
+        assert!(door.clients.seen.contains_key("203.0.113.1"));
+        assert!(!door.clients.seen.contains_key("198.51.100.0"));
+        door.release(staying);
     }
 }

@@ -509,6 +509,7 @@ mod tests {
             },
             rules: &calls::GetSignIn::RULES,
             admin_listener: true,
+            command_line: false,
             headers: Headers::default(),
             background: false,
             approval: Default::default(),

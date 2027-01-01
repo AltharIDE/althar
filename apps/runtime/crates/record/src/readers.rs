@@ -103,9 +103,7 @@ impl Reader {
             #[cfg_attr(not(feature = "heard"), expect(unused_mut))]
             let mut connection = Connection::open_with_flags(&self.readers.filename, flags)?;
             #[cfg(feature = "heard")]
-            if self.lane == Lane::Interactive {
-                crate::heard::hear(&mut connection)?;
-            }
+            crate::heard::hear(self.lane, &mut connection)?;
             connection.busy_timeout(self.readers.busy_timeout)?;
             connection.execute_batch("PRAGMA query_only = ON")?;
             connection.set_prepared_statement_cache_capacity(self.readers.keep);

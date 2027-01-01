@@ -9,6 +9,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../agents/accounts/accounts'
+import { redact } from '../../store/artifacts/diagnostics'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { suggestedCoordinator } from '../../agents/models/coordinatorChoice'
 import { Instance } from '../../store/instance/instance'
@@ -170,7 +171,7 @@ export class PermissionJudge extends Context.Service<
                       runtimeInstanceId: instance.id,
                       purpose: 'agent',
                       executable: transport.spec.command,
-                      argsRedacted: JSON.stringify(transport.spec.args),
+                      argsRedacted: JSON.stringify(transport.spec.args.map(redact)),
                       controllerGeneration: 1,
                       state: 'launching',
                       launchedAt: yield* timestamp,

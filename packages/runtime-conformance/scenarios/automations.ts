@@ -12,7 +12,7 @@ const read: ReadonlyArray<Step> = [
   { call: 'GetAutomations', with: { projectId }, keep: 'all' },
   { call: 'GetAutomation', with: { automationId: '$all.automations.0.id' } },
 ]
-const listed: Step = { call: 'GetAutomations', with: { projectId }, keep: 'all' }
+export const listed: Step = { call: 'GetAutomations', with: { projectId }, keep: 'all' }
 
 /** Release notes on a Friday evening, which no scenario here comes to: nothing leaves this computer. */
 const definition = {
@@ -26,11 +26,11 @@ const definition = {
   minutes: 45,
   late: 'once',
 }
-const make = (more: Input = {}, step: Input = {}): Step =>
+export const make = (more: Input = {}, step: Input = {}): Step =>
   ({ call: 'MakeAutomation', with: { projectId, definition: { ...definition, ...more } }, ...step }) as Step
-const of = (call: string, more: Input = {}, step: Input = {}, id = '$all.automations.0.id'): Step =>
+export const of = (call: string, more: Input = {}, step: Input = {}, id = '$all.automations.0.id'): Step =>
   ({ call, with: { automationId: id, ...more }, ...step }) as Step
-const change = (more: Input, step: Input = {}) => of('ChangeAutomation', { definition: { ...definition, ...more } }, step)
+export const change = (more: Input, step: Input = {}) => of('ChangeAutomation', { definition: { ...definition, ...more } }, step)
 /** Where one a coordinator makes here is made. */
 const there = { zone: 'UTC' }
 /** What the person presses on an agent's card. */

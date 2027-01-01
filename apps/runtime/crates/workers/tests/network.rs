@@ -444,7 +444,6 @@ async fn what_isnt_an_operators_own_private_certificates_is_refused() {
         ("key", json!(here.opens.profile.join("none.pem"))),
         ("key", json!(checkout)),
         ("key", json!(other)),
-        ("key", json!(linked)),
         ("version", json!(3)),
     ] {
         let mut configuration = operator.configuration();
@@ -457,6 +456,15 @@ async fn what_isnt_an_operators_own_private_certificates_is_refused() {
             "{refused}"
         );
     }
+    // One that may be changed by another name is said to be, as the TypeScript says it.
+    let mut configuration = operator.configuration();
+    configuration["key"] = json!(linked);
+    here.configured(&configuration);
+    let refused = here.kept().await.err().unwrap();
+    assert!(
+        refused.starts_with("Host files must be owned by this user"),
+        "{refused}"
+    );
     write_private(&here.opens.profile.join("workers.json"), b"{").unwrap();
     assert!(here.kept().await.is_err());
 }

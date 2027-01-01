@@ -46,9 +46,10 @@ impl Near {
         cx: &mut App,
     ) -> Near {
         let tall = row + gap;
-        // As it is first drawn, where it is isn't known: a window of them from the first.
+        // As it is first drawn, where it is isn't known: a window of them from the first. Then it goes by where it is, whatever
+        // the window comes to be.
         let first = || {
-            let view = f32::from(window.viewport_size().height);
+            let view = f32::from(window.viewport_size_unasked().height);
             RefCell::new(between(0., view, tall, usize::MAX))
         };
         let first = first();

@@ -26,6 +26,7 @@ on:
       - 'apps/runtime/**'
       - 'apps/host/src/**'
       - 'apps/host/tests/**/*Vectors.test.ts'
+      - 'apps/cli/src/**'
       - 'packages/contracts/**'
       - 'packages/domain/**'
       - 'packages/connectors/src/**'
@@ -204,7 +205,7 @@ jobs:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Built from nothing on each system, on macOS' few cores the slowest.
-    timeout-minutes: 75
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -212,7 +213,7 @@ jobs:
     env:
       # A failure's lines, not all a debugger reads: that is much of what a build writes and links.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-reach -p althar-rt-workers -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-reach -p althar-rt-workers -p althar-rt-api -p althar-rt-host -p althar-runtime -p althar-cli
     defaults:
       run:
         shell: bash
@@ -244,7 +245,7 @@ jobs:
   together:
     name: Runtime in Rust, with the TypeScript
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
@@ -302,7 +303,7 @@ jobs:
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2

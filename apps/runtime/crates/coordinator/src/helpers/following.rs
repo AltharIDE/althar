@@ -215,7 +215,7 @@ impl Helpers {
                 "it worked for its hour, its most, and was stopped. What it said is on its thread.";
             Box::pin(self.failed_for_good(&helper, why)).await?;
         }
-        Ok(())
+        Box::pin(self.tell_untold(self.before(HOUR)?)).await
     }
 
     /// A writing helper's kept commit goes once its task settles: nothing is left to bring it into.

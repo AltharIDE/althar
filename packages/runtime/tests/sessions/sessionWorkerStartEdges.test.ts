@@ -150,6 +150,16 @@ describe('reopening a lead on its worker', () => {
     return Effect.gen(function* () {
       const { threadId } = yield* placed
       const sessions = yield* Sessions
+      // Asked for by what waits for it to start, a stop is told from a failure of its own.
+      const asked = yield* Effect.forkChild(Effect.flip(sessions.start({ threadId, agentId: 'codex' })))
+      yield* until(
+        Effect.sync(() => inspected),
+        (n) => n > 0,
+      )
+      yield* sessions.stop(threadId)
+      const stopped = yield* Fiber.join(asked)
+      assert.isTrue(stopped instanceof SessionFailed && stopped.stopped === true)
+      inspected = 0
       const waiting = yield* sessions.start({ threadId, agentId: 'codex', model: 'large', effort: 'high', waitsAside: true })
       assert.strictEqual(waiting, '')
       assert.strictEqual(opened, 0)

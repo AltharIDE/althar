@@ -130,7 +130,12 @@ impl Changes {
         let bound = listening.reads.run(Lane::Background, move |connection| {
             project::tracker(connection, &project)
         });
-        let bound = bound.await?.map(|bound| bound.connection_id);
+        let bound = match bound.await {
+            Ok(bound) => bound.map(|bound| bound.connection_id),
+            // A project that isn't there has no tracker of its own, as one that says none.
+            Err(ReadError::NotFound { .. }) => None,
+            Err(error) => return Err(error.into()),
+        };
         let read = (listening.connections).read_issue(named, project_id, bound.as_deref());
         read.await
     }

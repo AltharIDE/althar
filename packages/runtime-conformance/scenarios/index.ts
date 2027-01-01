@@ -5,6 +5,7 @@ import { answers } from './answers'
 import { approvals } from './approvals'
 import { askedReviews } from './askedReviews'
 import { attention } from './attention'
+import { cutElsewhere } from './cutElsewhere'
 import { cutHalfWay } from './cutHalfWay'
 import { commandLine } from './commandLine'
 import { devices } from './devices'
@@ -49,6 +50,7 @@ import { openings } from './openings'
 import { outside } from './outside'
 import { meanwhile } from './meanwhile'
 import { mergeLine } from './mergeLine'
+import { missing } from './missing'
 import { models } from './models'
 import { plans } from './plans'
 import { presets } from './presets'
@@ -94,6 +96,7 @@ import { helpers } from './helpers'
 import { waiting } from './waiting'
 import { workerCrews } from './workerCrews'
 import { workerMoves } from './workerMoves'
+import { windows } from './windows'
 import { workerCanvases } from './workerCanvases'
 import { workerRuns } from './workerRuns'
 import { workerTools } from './workerTools'
@@ -174,6 +177,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...reviewing,
   ...reviewsCut,
   ...askedReviews,
+  ...cutElsewhere,
   ...cutHalfWay,
   ...shipReviews,
   ...handing,
@@ -186,6 +190,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...questions,
   ...turns,
   ...meanwhile,
+  ...missing,
+  ...windows,
   ...leads,
   ...runs,
   ...setups,
