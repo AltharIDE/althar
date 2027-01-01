@@ -203,6 +203,12 @@ impl LoopMotion {
         (self.0.once.as_ref()).is_some_and(|once| !once.told.get() && !once.settled.get())
     }
 
+    /// How long the scene moves what moves once yet.
+    pub(crate) fn goes_for(&self, now: Instant) -> Option<Duration> {
+        let ran = now.saturating_duration_since(self.0.since);
+        (self.goes() && ran < self.0.round).then(|| self.0.round - ran)
+    }
+
     /// `view` painted it, and is told once it is over.
     pub(crate) fn painted_by(&self, view: EntityId) {
         if let Some(once) = &self.0.once {

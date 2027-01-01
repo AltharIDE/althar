@@ -596,6 +596,15 @@ impl RenderOnce for ChangeView {
     }
 }
 
+/// Where the first lines a view shows are, as it opens.
+#[derive(Clone, Copy, PartialEq)]
+enum Lines {
+    ToCome,
+    /// Read, and waiting for the view to have come in.
+    Wait,
+    Came,
+}
+
 /// What the keys go by, as the view was last drawn.
 struct Keys {
     files: Vec<ViewedFile>,
@@ -611,7 +620,7 @@ impl ChangeView {
     fn draw(self, window: &mut Window, cx: &mut App) -> WithOverlay {
         let ChangeView {
             id,
-            props,
+            mut props,
             on_select,
             on_close,
             on_retry,
@@ -629,6 +638,30 @@ impl ChangeView {
         let child = |what: &str| {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
         };
+        // Lines that arrive as the view is still coming in take several of its frames to draw: they show as it has. Those there
+        // at once, and those of another file gone to, come as they do.
+        let first = window.use_keyed_state(child("first-lines"), cx, |_, _| None::<Lines>);
+        let read = matches!(props.view, Some(FileView::Ready { .. }));
+        if first.read(cx).is_none() {
+            let now = if read { Lines::Came } else { Lines::ToCome };
+            first.update(cx, |lines, _| *lines = Some(now));
+        }
+        if read {
+            if *first.read(cx) == Some(Lines::ToCome) {
+                let shows = first.clone();
+                let waits = window.once_moved(cx, move |_, cx| {
+                    shows.update(cx, |lines, cx| {
+                        *lines = Some(Lines::Came);
+                        cx.notify();
+                    });
+                });
+                let now = if waits { Lines::Wait } else { Lines::Came };
+                first.update(cx, |lines, _| *lines = Some(now));
+            }
+            if *first.read(cx) == Some(Lines::Wait) {
+                props.view = Some(FileView::Loading);
+            }
+        }
         let kept =
             window.use_keyed_state(child("kept"), cx, |_, _| Kept::left(props.memory.as_ref()));
         let scroll = window
@@ -2443,6 +2476,29 @@ mod tests {
         );
         shown.press(R::Button, "Try again");
         assert_eq!(shown.heard.last(), "retry");
+    }
+
+    /// Lines read while the view still comes in would take frames of that to draw.
+    #[test]
+    fn lines_that_arrive_as_it_opens_show_once_it_has() {
+        let lines = |cx: &mut VisualTestContext| {
+            let drawn = cx.update(|window, _| observe::dom(window));
+            drawn
+                .iter()
+                .any(|one| one.classes.iter().any(|class| class == "line"))
+        };
+        let ready = json!({ "state": "ready", "lines": readme() });
+        let data = props(json!({ "view": { "state": "loading" } }));
+        let Shown { cx, data, .. } = first_shown(data, |view, _| view);
+        after(Duration::from_millis(50), cx);
+        data.borrow_mut()["view"] = ready.clone();
+        after(Duration::from_millis(50), cx);
+        assert!(!lines(cx), "it comes in yet");
+        after(Duration::from_millis(150), cx);
+        assert!(lines(cx), "it has");
+        // Those there as it opens show in its first frame.
+        let Shown { cx, .. } = first_shown(props(json!({ "view": ready })), |view, _| view);
+        assert!(lines(cx));
     }
 
     /// A change of many files opens with those that show, and has the rest once it has: but all of them where the one on show

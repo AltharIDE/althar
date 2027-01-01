@@ -1800,6 +1800,42 @@ impl Window {
         self.once_still_after(RESTS, cx, then);
     }
 
+    /// Where the scene moves something once, as a dialog that opens, runs `then` as that ends, and says so; else runs nothing.
+    /// For what comes in the midst of it and takes longer to draw than one of its frames: nothing waits where nothing moves.
+    pub fn once_moved(
+        &self,
+        cx: &App,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+    ) -> bool {
+        let now = cx.background_executor().now();
+        let Some(mut wait) = self.rendered_frame.scene.moves_for(now) else {
+            return false;
+        };
+        let window = self.handle;
+        cx.spawn(async move |cx| {
+            let mut then = Some(then);
+            loop {
+                cx.background_executor().timer(wait).await;
+                let done = window.update(cx, |_, window, cx| {
+                    let now = cx.background_executor().now();
+                    if let Some(yet) = window.rendered_frame.scene.moves_for(now) {
+                        wait = yet;
+                        return false;
+                    }
+                    if let Some(then) = then.take() {
+                        then(window, cx);
+                    }
+                    true
+                });
+                if done.unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
+        true
+    }
+
     fn once_still_after(
         &self,
         first: Duration,
@@ -4821,6 +4857,51 @@ mod tests {
         cx.executor().advance_clock(READY);
         cx.run_until_parked();
         assert_eq!(drawn.get(), 1, "it has opened");
+    }
+
+    #[gpui::test]
+    fn what_comes_as_something_moves_once_runs_as_that_ends(cx: &mut TestAppContext) {
+        struct Opens(crate::LoopMotion);
+        impl Render for Opens {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let motion = self.0.clone();
+                crate::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        window.paint_moving(&motion, bounds, bounds.center(), |window| {
+                            window.paint_quad(crate::fill(bounds, rgb(0x00ff00)));
+                        });
+                    },
+                )
+                .size(px(20.))
+            }
+        }
+        let since = cx.executor().now();
+        let ms = Duration::from_millis;
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Opens(crate::LoopMotion::once(ms(200), since, |at| crate::LoopPose {
+                opacity: at,
+                ..Default::default()
+            }))
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(ms(100));
+        let ran = Rc::<Cell<bool>>::default();
+        let asks = |cx: &mut VisualTestContext| {
+            let ran = ran.clone();
+            cx.update(|window, cx| window.once_moved(cx, move |_, _| ran.set(true)))
+        };
+        assert!(asks(cx));
+        cx.executor().advance_clock(ms(90));
+        cx.run_until_parked();
+        assert!(!ran.get(), "it moves yet");
+        cx.executor().advance_clock(ms(20));
+        cx.run_until_parked();
+        assert!(ran.take(), "it is over");
+        assert!(!asks(cx), "nothing moves");
+        cx.executor().advance_clock(ms(500));
+        cx.run_until_parked();
+        assert!(!ran.get());
     }
 
     /// Nor in the midst of what a view moves itself, asking for each next frame: but one that never ends isn't waited out.

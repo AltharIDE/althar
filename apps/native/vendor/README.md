@@ -1105,6 +1105,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     does from there, as a browser starts an animation once it can show it. It is the display's again once nothing moves, or is
     made up for by a twentieth where something always does. What stalls on its way isn't waited for, and neither a scroll nor a
     timer goes by it.
+256. **What comes as something moves once can wait for its end** (`gpui`). `Window::once_moved` runs something as what the scene
+    moves once ends, and says whether anything does: a diff that arrives as its dialog opens takes three or four of that
+    opening's frames to draw.
 
 ### What the patches don't do yet
 
