@@ -588,9 +588,10 @@ export class Changes extends Context.Service<
     /**
      * What a task's lead left waiting goes up now, as its turn's end would send it, where the project's rules push it and
      * nothing holds it: for what came back from its worker just before a merge. Run within the task's own lock, as a merge
-     * holds it; it fails for nothing, what couldn't go saying so on its card.
+     * holds it: whether the pull request at `url` lacked any of it, and has it now (`sent`) or still doesn't (`unsent`), its
+     * card saying why. Merged then, it would leave it out, or take in what nobody saw.
      */
-    publishLeft(taskId: string): Effect.Effect<void>
+    sendLeft(taskId: string, url: string): Effect.Effect<'nothing' | 'sent' | 'unsent', unknown>
     /** Does something with a task's pull request as one action: one at a time with replying, pushing, marking ready and merging. */
     exclusive<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -1235,6 +1236,7 @@ export class Changes extends Context.Service<
         attachedOf,
         theirsOf,
         waitingChanges,
+        sendLeft,
         waitsForShip,
       } = makeChangeShipping({
         acceptedHead,
@@ -2313,7 +2315,7 @@ export class Changes extends Context.Service<
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushNow: (where) => Effect.asVoid(background.fork('Changes.pushNow', provide(pushNow(where)), scope)),
-        publishLeft: (taskId) => provide(pushLeft(taskId, 'asked')).pipe(Effect.ignore),
+        sendLeft: (taskId, url) => provide(sendLeft(taskId, url)),
       })
     }),
   )

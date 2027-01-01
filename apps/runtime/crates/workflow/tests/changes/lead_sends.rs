@@ -78,6 +78,30 @@ async fn a_merge_an_agent_asks_for_never_leaves_what_the_lead_committed_behind()
     assert!(on.stage.host.merged().is_empty());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_merge_an_agent_asks_for_waits_where_what_the_lead_committed_cant_be_sent() {
+    use std::os::unix::fs::PermissionsExt;
+    let on = Pushed::new().await;
+    on.stage.look().await;
+    turn(&on.stage);
+    by_lead(&on.work, "c.txt", "three");
+    on.stage.run(
+        r#"UPDATE repository_bindings SET remote_fingerprints = '["https://github.com/meridian/api.git"]';
+           UPDATE connections SET state = 'ready';"#,
+    );
+    let hook = on.remote.join("hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\necho 'Not now' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    on.stage.word();
+    let merges = json!({ "pull_request": "#1", "head": on.first, "message": WORD });
+    let merges = on.stage.calls("merge_pull_request", merges);
+    let said = merges.await.unwrap_err();
+    assert!(said.contains("aren’t on PR #1 yet"), "{said}");
+    assert_eq!(on.there(), on.first);
+    assert!(on.stage.host.merged().is_empty());
+}
+
 #[tokio::test]
 async fn a_tag_the_person_allows_late_is_told_to_its_lead_and_is_the_one_they_allowed() {
     let on = tagged().await;

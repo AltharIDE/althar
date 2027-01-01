@@ -2010,6 +2010,60 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       return here.kind !== 'ahead' || here.count > 0
     })
 
+  /** The latest reason kept for what waits for the person's push to a pull request since anything last went up, and its head. */
+  const heldPush = (linkId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [held] = yield* sql<{ payload: string }>`
+        SELECT h.payload FROM observations h WHERE h.subject_type = 'external_link' AND h.subject_id = ${linkId} AND h.kind = 'push_held'
+          AND h.observed_at >= coalesce((SELECT max(p.observed_at) FROM observations p WHERE p.subject_type = 'external_link'
+            AND p.subject_id = ${linkId} AND p.kind = 'pushed'), '')
+        ORDER BY h.observed_at DESC, h.rowid DESC LIMIT 1`
+      return held === undefined ? undefined : (JSON.parse(held.payload) as { readonly head: string | null; readonly why: string })
+    })
+
+  /**
+   * The commit at the head of a task's pull request's branch here, where merging the pull request as it stands would leave out
+   * commits the project's rules have Althar send, which its lead's turn left; else null. Where the rules leave a push to the
+   * person, their merge is their word for it without them, as it is once their card said why what is there now waits for
+   * their push. What waits for Ship is `waitsForShip`'s.
+   */
+  const lacks = (taskId: string, link: LinkRow) =>
+    Effect.gen(function* () {
+      const seen = yield* decodeSnapshot(link.snapshot)
+      if (seen.state !== 'open' || link.listening !== 1) return null
+      const folder = yield* worktreeOf(taskId, seen.url)
+      if (folder === undefined || folder.heldAt !== null || !existsSync(folder.path)) return null
+      const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
+      if (here.kind !== 'ahead' || here.count === 0 || !(yield* isOnItsBranch(folder))) return null
+      if (!(yield* pushesFor(taskId)) || (yield* keptOpenOf(taskId))) return null
+      if ((yield* publishing(taskId)) || (yield* roundUnderWay(taskId)) || (yield* leadInTurn(taskId)) !== false) return null
+      return (yield* heldPush(link.id))?.head === here.head ? null : here.head
+    })
+
+  /**
+   * Sends what the task's lead left before its pull request at `url` merges, as its turn's end would: `sent` where the pull
+   * request lacked it and has it now, so its head is past what whoever merges read; `unsent` where it lacks it still, its card
+   * saying why; `nothing` where it lacked nothing.
+   */
+  const sendLeft = (taskId: string, url: string) =>
+    Effect.gen(function* () {
+      const linked = Effect.gen(function* () {
+        for (const link of yield* linksOf(taskId)) if ((yield* decodeSnapshot(link.snapshot)).url === url) return link
+        return undefined
+      })
+      const before = yield* linked
+      const lacked = before !== undefined && (yield* lacks(taskId, before)) !== null
+      yield* pushLeft(taskId, 'asked').pipe(Effect.ignore)
+      if (!lacked) return 'nothing' as const
+      const after = yield* linked
+      // The person's own work, held for Ship as it was looked at.
+      if (after !== undefined && (yield* worktreeOf(taskId, url))?.heldAt != null) return 'nothing' as const
+      const headOf = (link: LinkRow | undefined) =>
+        link === undefined ? Effect.succeed(null) : Effect.map(decodeSnapshot(link.snapshot), (seen) => seen.headSha)
+      return (yield* headOf(after)) === (yield* headOf(before)) ? ('unsent' as const) : ('sent' as const)
+    })
+
   /**
    * How each of a task's pull requests stands for its lead's commits
    * (ADR-072), read from the record: going up as its turn ends while its
@@ -2044,14 +2098,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       for (const link of yield* linksOf(taskId)) {
         const snapshot = yield* decodeSnapshot(link.snapshot)
         if (forShip.has(snapshot.url)) continue
-        const [held] = atWork
-          ? []
-          : yield* sql<{ why: string }>`
-                  SELECT json_extract(h.payload, '$.why') AS why FROM observations h
-                  WHERE h.subject_type = 'external_link' AND h.subject_id = ${link.id} AND h.kind = 'push_held'
-                    AND h.observed_at >= coalesce((SELECT max(p.observed_at) FROM observations p WHERE p.subject_type = 'external_link'
-                      AND p.subject_id = ${link.id} AND p.kind = 'pushed'), '')
-                  ORDER BY h.observed_at DESC, h.rowid DESC LIMIT 1`
+        const held = atWork ? undefined : yield* heldPush(link.id)
         if (held !== undefined) shown.set(snapshot.url, { held: held.why })
         else if (going) shown.set(snapshot.url, { held: null })
       }
@@ -2090,6 +2137,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     waitingTheirs,
     attachedOf,
     theirsOf,
+    sendLeft,
     waitsForShip,
   }
 }

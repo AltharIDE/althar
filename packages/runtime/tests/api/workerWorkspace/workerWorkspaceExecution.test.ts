@@ -161,7 +161,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
               let ended!: (result: AgentManagedExit) => void
               const exit = new Promise<AgentManagedExit>((resolve, reject) => {
                 ended = resolve
-                if (helperMode === 'loses') setTimeout(() => reject(new Error('The worker connection was lost.')), 10)
+                if (helperMode === 'loses') queueMicrotask(() => reject(new Error('The worker connection was lost.')))
               })
               return {
                 exit,

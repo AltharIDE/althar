@@ -280,6 +280,8 @@ export const sentBack = {
   conflict: (branch: string) => `Not merged: it conflicts with ${branch}.`,
   stuck: (branch: string) => `Not merged: it can’t be brought up to date with ${branch}.`,
   held: 'Not merged: commits wait for Ship.',
+  /** Its lead's turn left commits Althar was to send, which wait for the person's push instead. */
+  unsent: 'Not merged: commits here aren’t on it yet. Push them, then press Merge when checks pass again.',
   refused: (host: string) => `Not merged: ${host} refused it`,
 } as const
 
@@ -1189,7 +1191,17 @@ export class MergeLine extends Context.Service<
                       // request has all of it: nor while it can't. Gone up, the head read moved, and the host says so.
                       const unpushed = yield* provide(fromWorker(entry.taskId!))
                       if (unpushed !== null) return yield* new ActionNotPerformed({ message: refusalWords(unpushed) })
-                      yield* changes.publishLeft(entry.taskId!)
+                      const left = yield* changes.sendLeft(entry.taskId!, entry.target)
+                      if (left !== 'nothing') {
+                        if (entry.pressed) yield* sendBack(projectId, entry, left === 'sent' ? sentBack.pushed : sentBack.unsent)
+                        const { name } = seen.current!
+                        return yield* new ActionNotPerformed({
+                          message:
+                            left === 'sent'
+                              ? `Commits on its task’s branch weren’t on ${name} yet: Althar pushed them now, so it wasn’t merged. Read it again before merging what nobody saw.`
+                              : `Commits on its task’s branch aren’t on ${name} yet: they go up before it merges, with its lead’s push_to_pull_request.`,
+                        })
+                      }
                       if (yield* changes.waitsForShip(entry.taskId!, entry.target))
                         return yield* new ActionNotPerformed({ message: 'Commits wait for Ship: ship them before merging.' })
                       // A press is the person's word only while it stands: Don't merge may have come while this waited on the
@@ -1459,7 +1471,8 @@ export class MergeLine extends Context.Service<
             // Its lead's last work on its worker comes back first, and goes up as its turn's end would send it: what merges is all
             // of it, or the press comes back saying so.
             yield* provide(backFirst(input.taskId))
-            yield* changes.publishLeft(input.taskId)
+            const left = yield* changes.sendLeft(input.taskId, input.url)
+            if (left !== 'nothing') return yield* refused(left === 'sent' ? sentBack.pushed : sentBack.unsent)
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.
             const joined = (yield* provide(entriesOf(input.projectId))).find(
