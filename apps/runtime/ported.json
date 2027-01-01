@@ -92,19 +92,19 @@
       "none": "Building the C reader with Xcode's compiler at first use is gone: the Rust reads libproc itself."
     },
     "packages/provider-adapters/tests/agents/network.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/provider-adapters/tests/agents/permissionJudge.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/provider-adapters/tests/agents/real.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/provider-adapters/tests/agents/skills.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/provider-adapters/tests/agents/web.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/provider-adapters/tests/connection/activity.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
@@ -1629,8 +1629,7 @@
       "rust": ["apps/runtime/crates/api/tests/security_keys.rs"]
     },
     "apps/host/tests/network/approvalKeys.test.ts": {
-      "rust": ["apps/runtime/crates/reach/src/approvals/security_keys/installed.rs"],
-      "owed": "The file is read, and refused, as it is here; the host that is given it is still the TypeScript's."
+      "rust": ["apps/runtime/crates/reach/src/approvals/security_keys/installed.rs", "apps/runtime/compare/host.test.ts"]
     },
     "packages/runtime/tests/coordinator/helpers.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/helpers.ts"],
@@ -2343,7 +2342,7 @@
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
     },
     "packages/runtime/tests/agents/tools/agentCommands.test.ts": {
-      "owed": "The person’s real agents are written to by the TypeScript’s test alone, where they are installed."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/agents/tools/workerMcp.test.ts": {
       "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs", "apps/runtime/crates/workers/tests/runs.rs"],
@@ -4319,7 +4318,7 @@
         "apps/runtime/crates/record/tests/ledger.rs",
         "apps/runtime/crates/record/tests/open.rs"
       ],
-      "owed": "A read given up while it waits or runs, and a long wait for room said in the log, have no case."
+      "owed": "A long wait for room said in the log has no case."
     },
     "packages/persistence-sqlite/tests/database/rustMade.test.ts": {
       "none": "It opens in each what the other made: the Rust's own side of it."
@@ -4488,42 +4487,41 @@
         "packages/runtime-conformance/scenarios/finishing.ts",
         "packages/runtime-conformance/scenarios/leadPushes.ts",
         "packages/runtime-conformance/scenarios/integrations.ts"
-      ],
-      "owed": "A task stopped before its pull request, opened once its host is connected, has no case."
+      ]
     },
     "packages/runtime/tests/host.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/program.rs", "apps/runtime/crates/runtime/src/host_answers.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/app.ts"]
     },
     "packages/runtime/tests/real/agents/asideToTask.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/boundary.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/codexModels.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/drafting.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/loop.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/modelChange.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/prototypeToChange.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/reader.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/review.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/agents/reviewPullRequest.test.ts": {
-      "owed": "It runs the person's real agents, where they are installed and signed in: the Rust has no such run of its own yet."
+      "owed": "It takes the person’s agents signed in. What they offer, and how they refuse unsigned, are compared by hand (bothClients.test.ts, runtime-conformance tests/real)."
     },
     "packages/runtime/tests/real/bigStore.test.ts": {
       "none": "It times the TypeScript on this computer, run by hand; the two are timed side by side by apps/runtime/compare/measure.test.ts."
@@ -4564,8 +4562,7 @@
       "scenarios": ["packages/runtime-conformance/scenarios/missing.ts", "packages/runtime-conformance/scenarios/steps.ts"]
     },
     "packages/runtime/tests/sessions/reviewOnWorker.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workerCrews.ts"],
-      "owed": "A review that runs on the workspace because its agent can't run on the task's worker, and says why, has no case."
+      "scenarios": ["packages/runtime-conformance/scenarios/workerRuns.ts", "packages/runtime-conformance/scenarios/workerCrews.ts"]
     },
     "packages/runtime/tests/sessions/sessionWorkerStartEdges.test.ts": {
       "rust": ["apps/runtime/crates/workers/src/runs/tests/runs.rs"],
@@ -4607,8 +4604,12 @@
       "none": "It names Node's errors for a report; the Rust's log says each error's own words."
     },
     "packages/runtime/tests/store/instance/failures.test.ts": {
-      "rust": ["apps/runtime/crates/store/src/backoff.rs", "apps/runtime/crates/kit/tests/background.rs"],
-      "owed": "A failure reported to the app as it is logged has no case."
+      "rust": [
+        "apps/runtime/crates/store/src/backoff.rs",
+        "apps/runtime/crates/kit/tests/background.rs",
+        "apps/runtime/crates/runtime/src/kept_failures.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/questions.ts"]
     },
     "packages/runtime/tests/store/instance/preparedStatements.test.ts": {
       "none": "It counts the TypeScript's statements against its driver's cache."
@@ -4669,8 +4670,7 @@
       "rust": ["apps/runtime/crates/runtime/src/standalone/commands.rs", "apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/edges.test.ts": {
-      "rust": ["apps/runtime/crates/host/src/config/error.rs"],
-      "owed": "What a worker says of the workspace it can't join is held on claude/native-p3-rt-reach."
+      "rust": ["apps/runtime/crates/host/src/config/error.rs", "apps/runtime/compare/worker.test.ts"]
     },
     "apps/host/tests/process.test.ts": {
       "rust": ["apps/runtime/compare/host.test.ts"]
@@ -4695,97 +4695,114 @@
       "rust": ["apps/runtime/crates/runtime/src/standalone/workspace.rs", "apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/network/network.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+      "rust": ["apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/network/owner.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+      "rust": ["apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/network/relay.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+      "rust": ["apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/network/stdioBridge.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+      "rust": ["apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/network/stdioVersion.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+      "rust": ["apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/workerPort/workers.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/host.test.ts."
+      "rust": ["apps/runtime/crates/host/src/worker_port.rs", "apps/runtime/compare/host.test.ts"]
     },
     "apps/host/tests/commands/updateCommands.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "A reservation left committed, mended as the service starts, has no case."
     },
     "apps/host/tests/setup/sshSetup.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "A release swapped before its unit starts, and a user manager that is gone, have no case."
     },
     "apps/host/tests/network/ssh.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/host.test.ts"],
+      "owed": "The bridge is compared as a window speaks over it; through OpenSSH itself it has no case."
     },
     "apps/host/tests/updates/controller.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "An updater that dies midway, and a release that changes what an older one can read, have no case."
     },
     "apps/host/tests/updates/updateExecute.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"]
     },
     "apps/host/tests/updates/updateProcess.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/crates/host/src/updates/lock.rs", "apps/runtime/compare/updates.test.ts"]
     },
     "apps/host/tests/updates/updateSetup.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"]
     },
     "apps/host/tests/updates/updateStore.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "Records damaged or swapped by another have no case."
     },
     "apps/host/tests/updates/prepareUpdate.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "A call out of its turn has no case."
     },
     "apps/host/tests/updates/preflight.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "A release without its parts, or for another system, has no case."
     },
     "apps/host/tests/updates/reservation.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "A foreign or corrupt reservation has no case."
     },
     "apps/host/tests/updates/retention.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/compare/updates.test.ts"],
+      "owed": "What is kept after many releases, or for a request left midway, has no case."
     },
     "apps/host/tests/updates/stage.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/updates.test.ts."
+      "rust": ["apps/runtime/crates/host/tests/releases.rs", "apps/runtime/compare/updates.test.ts"],
+      "owed": "A folder left between a release published and noted has no case."
     },
     "apps/host/tests/updates/archive.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+      "rust": ["apps/runtime/crates/host/tests/releases.rs", "apps/runtime/compare/updates.test.ts"]
     },
     "apps/host/tests/updates/bundle.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+      "none": "It puts a release together, which stays the repository’s scripts."
     },
     "apps/host/tests/updates/download.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+      "rust": ["apps/runtime/crates/host/tests/releases.rs"]
     },
     "apps/host/tests/updates/release.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/releases.rs and compare/updates.test.ts."
+      "rust": ["apps/runtime/crates/host/tests/releases.rs", "apps/runtime/compare/updates.test.ts"]
     },
     "apps/host/tests/updates/publish.test.ts": {
       "none": "It publishes a release, which stays the TypeScript's scripts."
     },
     "apps/host/tests/worker/workerTools.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: crates/host/tests/tools.rs."
+      "rust": ["apps/runtime/crates/host/tests/tools.rs"]
     },
     "apps/host/tests/setup/workerSetup.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+      "rust": ["apps/runtime/compare/worker.test.ts"]
     },
     "apps/host/tests/worker/workerAgents.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+      "rust": ["apps/runtime/compare/worker.test.ts"],
+      "owed": "An agent’s program taken from a release that carries it has no case."
     },
     "apps/host/tests/worker/workerCheck.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+      "rust": ["apps/runtime/crates/host/src/worker/check.rs", "apps/runtime/compare/worker.test.ts"]
     },
     "apps/host/tests/worker/workerReach.test.ts": {
-      "owed": "Held by the Rust on claude/native-p3-rt-reach, not joined here yet: compare/worker.test.ts."
+      "rust": ["apps/runtime/compare/worker.test.ts"]
     },
     "apps/host/tests/vectors/optionsVectors.test.ts": {
       "none": "It writes the vectors the Rust host's options are held to (crates/host/tests/options.rs)."
     },
     "apps/host/tests/vectors/vaultVectors.test.ts": {
       "none": "It writes the vectors the Rust host's vault is held to (crates/host/tests/vault.rs)."
+    },
+    "packages/runtime/tests/workflow/changes/listeningTurns.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/finishing.ts"]
+    },
+    "packages/provider-adapters/tests/agents/bothClients.test.ts": {
+      "rust": ["apps/runtime/crates/agents/examples/heard/main.rs"]
     }
   }
 }
