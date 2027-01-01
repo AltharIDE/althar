@@ -48,7 +48,7 @@ enum Ask {
     Ids {
         seed: String,
     },
-    /// The statements the screens' reader ran since last asked, a JSON list: only this runtime is asked it, by
+    /// The statements the store's readers ran since last asked, a JSON list of each one's lane and words: only this runtime is asked it, by
     /// apps/runtime/compare/threadPlans.test.ts.
     Statements,
 }

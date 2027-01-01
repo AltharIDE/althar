@@ -135,6 +135,8 @@ export const isApart = (field: string, value: unknown, of: object) =>
   // A challenge's digest of its payload, which is beside it and compared: it may hold an id made in another order.
   (field === 'payloadDigest' && 'facts' in of) ||
   field === 'disk' ||
+  // Which bytes a file a piece is read of has, told by where the disk has it and when it was written.
+  (field === 'version' && 'bodyBase64' in of) ||
   // What a place takes differs by what each writes of its own: that it takes something, or nothing, is compared.
   (field === 'bytes' && 'approximate' in of && value !== 0) ||
   (field === 'port' && 'why' in of && of.why === 'preview_unreached') ||

@@ -45,9 +45,10 @@ export type Act =
   /**
    * Runs this shell command, asking first as Codex 0.169 asks through codex-acp 2.13.0 for a command it proposes a rule
    * for: allow, allow by that rule, or `cancel`, which ends its turn, and no `decline`, which Althar's patch of codex-acp
-   * takes all the same and carries on past. `refused` where Althar is to refuse it.
+   * takes all the same and carries on past. `refused` where Althar is to refuse it. `prints` is what it then prints, a line at a
+   * time, as Codex streams it on the command's own call; nothing unless said.
    */
-  | { readonly run: string; readonly refused?: true }
+  | { readonly run: string; readonly refused?: true; readonly prints?: string }
   /**
    * Leaves `bun dev` running in the background, as Claude Code reports a command it sends there, saying where it serves: stopping it ends it.
    * `quietly`, a real server whose output says nothing; `exits`, it fails by itself a moment later; `apart`, a real server
