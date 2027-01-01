@@ -991,10 +991,13 @@ export class Errands extends Context.Service<
           provide(
             sql.withTransaction(
               Effect.gen(function* () {
-                const taken = yield* sql<{ id: string; workItemId: string }>`
-                  SELECT id, work_item_id FROM mutation_receipts WHERE project_id = ${projectId} AND operation = ${tool}
-                    AND lower(target) = ${target.toLowerCase()} AND state = 'uncertain' AND json_extract(response, '$.pending') = 1`
+                const taken = yield* sql<{ id: string; workItemId: string; response: string | null }>`
+                  SELECT id, work_item_id, response FROM mutation_receipts WHERE project_id = ${projectId} AND operation = ${tool}
+                    AND lower(target) = ${target.toLowerCase()} AND state = 'uncertain'`
                 for (const one of taken) {
+                  // One whose answer was lost says nothing of having been taken: it is still to be read back.
+                  const answered = JSON.parse(one.response ?? 'null') as { readonly pending?: unknown } | null
+                  if (answered?.pending !== true) continue
                   yield* change('mutation_receipts', one.id, { state: 'failed', saidAt: null, response: null })
                   yield* change('work_items', one.workItemId, { state: 'failed', updatedAt: yield* timestamp })
                 }
