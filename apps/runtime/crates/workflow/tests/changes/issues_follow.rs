@@ -103,9 +103,9 @@ async fn one_done_in_part_is_told_what_landed_though_issues_move_by_hand() {
     let body = format!("Part of this landed in [PR #2]({url}), merged:\n\nRound up");
     let told = on.stage.tracker.issue_comments("MER-13");
     assert_eq!(told, [body.as_str()]);
-    // The one it does whole moved on only while issues still did.
+    // Each went to review while issues still moved; the one it does whole isn't closed once they don't.
     let review = "1 applied 1 PR #2 opened In Review".to_owned();
-    let said = [review, format!("9 applied 1  {body}")];
+    let said = [review.clone(), review, format!("9 applied 1  {body}")];
     assert_eq!(on.stage.column::<String>(CARDS), said);
     let status = "SELECT count(*) FROM issue_changes WHERE changes ->> '$[0].change.close'";
     assert_eq!(on.stage.one::<i64>(status), 0);
