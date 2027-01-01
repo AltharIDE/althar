@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { assert, afterAll, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { vi } from 'vitest'
 
 import { mergeInCopy } from '../../src/codeHosts/branchCopy'
 import { updateInCopy } from '../../src/codeHosts/branchUpdate'
@@ -320,14 +321,11 @@ describe('The merge in a copy', () => {
         outcome: 'refused',
         message: 'Althar could not read the branch refu\0nds: git failed',
       })
-      const where = process.env.TMPDIR
-      process.env.TMPDIR = join(root, 'nowhere')
+      // Windows reads another of them than the rest.
+      for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, join(root, 'nowhere'))
       const refused = yield* Effect.ensuring(
         merge('refunds'),
-        Effect.sync(() => {
-          if (where === undefined) delete process.env.TMPDIR
-          else process.env.TMPDIR = where
-        }),
+        Effect.sync(() => vi.unstubAllEnvs()),
       )
       assert.strictEqual(refused.outcome, 'refused')
       assert.match(refused.outcome === 'refused' ? refused.message : '', /^Althar could not make a folder to merge in: /)

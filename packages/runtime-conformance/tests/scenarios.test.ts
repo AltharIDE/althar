@@ -23,7 +23,7 @@ import {
  * to. ALTHAR_SCENARIO_TIMES runs each so many times, and ALTHAR_SCENARIOS_SERVED=1 only those whose calls the Rust
  * runtime serves (apps/runtime/owed.json): the others, and one that says what it owes, say it doesn't yet, and nothing of the two.
  * ALTHAR_SCENARIOS_PART=2/3 runs the second of three parts of them, so several machines share them, and with
- * ALTHAR_SCENARIOS_EACH_STEP=1 the first to take each kind of step as well, so a part reaches the whole harness.
+ * ALTHAR_SCENARIOS_EACH_STEP=1 those that between them reach the whole harness as well (`firstOfEach`).
  */
 
 const pair = [reference(), underTest()] as const
@@ -53,14 +53,18 @@ const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
   'call' in step
     ? ['call']
     : Object.entries(step).flatMap(([name, given]) =>
-        typeof given === 'object' && given !== null && !Array.isArray(given) ? Object.keys(given).map((key) => `${name}.${key}`) : [name],
+        typeof given === 'object' && given !== null && !Array.isArray(given)
+          ? Object.keys(given).map((key) => `${name}.${key}`)
+          : [name, ...(name === 'does' ? [`does ${String(given)}`] : [])],
       )
 
-/** The first scenario to take each kind of step. */
+/** The first scenario to take each kind of step, and to start from each profile; and each a worker does its work in, as what it does is the harness's. */
 const firstOfEach = (ours: ReadonlyArray<Scenario>): ReadonlySet<unknown> => {
   const firsts = new Map<string, Scenario>()
-  for (const scenario of ours) for (const kind of scenario.steps.flatMap(kindsOf)) if (!firsts.has(kind)) firsts.set(kind, scenario)
-  return new Set(firsts.values())
+  for (const scenario of ours)
+    for (const kind of [`seed ${scenario.seed ?? ''}`, ...scenario.steps.flatMap(kindsOf)])
+      if (!firsts.has(kind)) firsts.set(kind, scenario)
+  return new Set([...firsts.values(), ...ours.filter(({ steps }) => steps.some((step) => 'worker' in step))])
 }
 
 describe(`${pair[0].name} and ${pair[1].name}`, () => {
