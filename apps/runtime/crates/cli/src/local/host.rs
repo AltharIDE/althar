@@ -13,7 +13,6 @@ use althar_contract::{Client, Connection, Handshake};
 use althar_kit::clock::{Clock as _, SystemClock, iso_of_millis};
 use althar_kit::machine::spawner::Lanes;
 use althar_runtime::agents::AgentsGiven;
-use althar_runtime::connections::ConnectionsGiven;
 use althar_runtime::environment::Environment;
 use althar_runtime::ground::Ground;
 use althar_runtime::log::{Said, warnings_to};
@@ -96,22 +95,13 @@ async fn task(
         () = over(stopped.clone()) => return Ok(()),
         checked = signing.signed_in(&options.agent) => checked?,
     }
-    let environment = Environment {
-        profile: profile.to_owned(),
-        worktrees: worktrees.into(),
-        app_version: "0.0.0".to_owned(),
-        language: None,
+    let environment = Environment::of_command_line(
+        profile.to_owned(),
+        worktrees.to_owned(),
         agents,
-        connections: ConnectionsGiven::read(|name| std::env::var_os(name)),
-        proxies: althar_web::Proxies::of(variable),
-        phones: Default::default(),
-        accounts: false,
-        cloud_origin: None,
-        development: false,
-        says_late: false,
-        #[cfg(feature = "testing")]
-        specs: Default::default(),
-    };
+        althar_web::Proxies::of(variable),
+        |name| std::env::var_os(name),
+    );
     let ground = Ground::read(|name| std::env::var_os(name));
     let ground = ground.map_err(|error| Failure::said(error.to_string()))?;
     let until = over(stopped.clone());
