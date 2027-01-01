@@ -468,7 +468,12 @@ pub(crate) fn spawn(
     arguments: &[String],
     unavailable: impl Fn() -> Box<ApiError>,
 ) -> Result<Spawned, Box<ApiError>> {
-    let mut command = async_process::Command::new(program);
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "its process group is Unix's"))]
+    let mut command = std::process::Command::new(program);
+    // A group of its own: Ctrl-C in a terminal is its client's to hear, which lets go of the workspace itself.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut command = async_process::Command::from(command);
     command
         .args(arguments)
         .env_clear()
