@@ -204,6 +204,12 @@ impl Rpc {
         }
     }
 
+    /// Has what writes to the agent let go of its input, which ends: an agent whose input ends has nobody to work for, and
+    /// goes. Nothing more is written.
+    pub fn hangs_up(&self) {
+        self.0.out.close();
+    }
+
     /// Says something to the agent.
     pub fn notify(&self, method: &str, params: Value) -> Result<(), Value> {
         if let Some(why) = &self.state().closed {

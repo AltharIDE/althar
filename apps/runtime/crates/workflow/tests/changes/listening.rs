@@ -1,5 +1,6 @@
 //! What a task's lead is told of its pull request, and what a look cut short leaves for the next.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -434,6 +435,14 @@ impl Minds for AtWork {
 
     fn capacity(&self, count: i64) -> Capacity {
         Capacity { count, why: None }
+    }
+
+    fn claims(&self) -> HashMap<String, HashSet<String>> {
+        HashMap::new()
+    }
+
+    fn waits_for_worker(&self, _: &str) -> Option<String> {
+        None
     }
 
     fn held_back(&self, _: &str) -> Option<PlacesWhy> {

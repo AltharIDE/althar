@@ -13,7 +13,6 @@ use althar_rt_coordinator::saying::is_unavailable;
 use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
 use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_sessions::sessions::ports::runs_here;
 use althar_rt_sessions::sessions::{Asked, NotStarted};
 use althar_rt_sessions::turns::checkpoints::UndoError;
 use althar_rt_store::decided_from::Sender;
@@ -63,23 +62,6 @@ pub(crate) fn sender(role: &ClientRole) -> Sender {
         ClientRole::PairedDevice => Sender::PairedDevice,
         ClientRole::Internal => Sender::Internal,
         ClientRole::Socket => Sender::Socket,
-    }
-}
-
-/// Refuses what is asked of a thread whose agents this runtime doesn't run.
-async fn run_here(services: &Services, thread_id: &str) -> Result<(), ActError> {
-    if services.sessions.on(thread_id).is_some() {
-        return Ok(());
-    }
-    let id = thread_id.to_owned();
-    let read = (services.queries).read(Lane::Interactive, move |connection, _| {
-        runs_here(connection, &id)
-    });
-    match read.await? {
-        None | Some(true) => Ok(()),
-        Some(false) => Err(ActError::owed(
-            "the sessions of a task's helpers and of its review after a merge",
-        )),
     }
 }
 
@@ -140,7 +122,6 @@ async fn lets_go(services: &Services, thread_id: &str) -> Result<bool, ActError>
 pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
     let services = &asked.services;
-    (run_here(services, thread_id).await).map_err(asked.failed())?;
     let lead = services.sessions.summary(thread_id);
     if lead.is_none_or(|lead| lead.turn_started_at.is_none())
         && (lets_go(services, thread_id).await).map_err(asked.failed())?
@@ -158,7 +139,6 @@ pub async fn interrupt(asked: Commanded<InterruptPayload>) -> Answered<()> {
 /// `StopSession`.
 pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
-    (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let stopped = asked.services.sessions.stop(thread_id, TurnStopper::Person);
     stopped.await.map_err(asked.failed())?;
     let changes = &asked.services.changes;
@@ -223,7 +203,6 @@ pub async fn try_again(asked: Commanded<TryAgainPayload>) -> Answered<()> {
 pub async fn compact_context(asked: Commanded<CompactContextPayload>) -> Answered<()> {
     let thread_id = asked.payload.thread_id.as_str();
     let said = asked.envelope("thread.compact", fields! { "threadId" => thread_id });
-    (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let compacted = asked.services.sessions.compact(said, thread_id);
     compacted.await.map_err(asked.failed())
 }

@@ -132,6 +132,39 @@ fn worktree_of<'a>(
     (!slug.is_empty()).then_some((found, inside))
 }
 
+/// What a worktree's files were as a comment was made on one: their tree, and the commit its branch was on, each none where it
+/// couldn't be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MadeOn {
+    pub tree: Option<String>,
+    pub head: Option<String>,
+}
+
+/// What each of the files named was as it is now (`keepLineComments`): read once a worktree, however many are in it.
+pub async fn made_on(git: &Git, worktrees: &[CommentedWorktree], paths: &[&str]) -> Vec<MadeOn> {
+    let mut read: HashMap<&Path, MadeOn> = HashMap::new();
+    let mut made = Vec::new();
+    for path in paths {
+        let Some((worktree, _)) = worktree_of(worktrees, path) else {
+            made.push(MadeOn::default());
+            continue;
+        };
+        let cwd = worktree.path.as_path();
+        if !read.contains_key(cwd) {
+            let tree = git.tree_of(cwd).await;
+            let head = git.exactly(cwd, ["rev-parse", "--verify", "HEAD"]).await;
+            let said = |text: String| text.trim().to_owned();
+            let at = MadeOn {
+                tree: tree.ok().map(said),
+                head: head.ok().map(said),
+            };
+            read.insert(cwd, at);
+        }
+        made.push(read.get(cwd).cloned().unwrap_or_default());
+    }
+    made
+}
+
 /// Whether the hunks between two versions of a file change any of the old one's lines `start` to `end`: replace or take out
 /// one of them, or put something in between two of them.
 fn touches(hunks: &[Hunk], start: i64, end: i64) -> bool {

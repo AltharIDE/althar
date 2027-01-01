@@ -40,6 +40,8 @@ pub struct Task {
     pub lead_effort: Option<String>,
     pub first_session: Option<String>,
     pub last_ended: Option<String>,
+    /// The thread its plan's reviewer is on.
+    pub review: Option<String>,
     pub turns: i64,
     /// Its folder is being set up: by the setup kept for its repository (1), or the install its lockfile names (0).
     pub setting_up: Option<i64>,
@@ -98,6 +100,7 @@ impl Task {
             lead_effort: row.get("lead_effort")?,
             first_session: row.get("first_session")?,
             last_ended: row.get("last_ended")?,
+            review: row.get("review")?,
             turns: row.get("turns")?,
             setting_up: row.get("setting_up")?,
             starting: row.get("starting")?,

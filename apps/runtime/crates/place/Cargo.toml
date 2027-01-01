@@ -21,6 +21,7 @@ althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
 althar-rules = { path = "../rules" }
 althar-skills = { path = "../skills" }
 althar-web = { path = "../web" }

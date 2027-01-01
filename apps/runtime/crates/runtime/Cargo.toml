@@ -27,7 +27,6 @@ testing = [
   "dep:base64",
   "dep:jiff",
   "dep:ring",
-  "dep:serde",
 ]
 
 [dependencies]
@@ -45,6 +44,7 @@ althar-rt-reach = { path = "../reach" }
 althar-rt-read = { path = "../read" }
 althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
 althar-skills = { path = "../skills" }
@@ -55,7 +55,7 @@ base64 = { workspace = true, optional = true }
 futures-util.workspace = true
 jiff = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
@@ -63,7 +63,7 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs", "std"] }
+rustix = { workspace = true, features = ["fs", "process", "std"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
@@ -74,4 +74,4 @@ tempfile.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "process", "test-util"] }

@@ -52,6 +52,7 @@ pub mod tasks;
 pub mod thread;
 pub mod tools;
 pub mod usage_data;
+pub mod workers;
 pub mod worktrees;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -74,6 +75,9 @@ const ASKS: usize = 12;
 pub use nulls::said_null;
 pub use rusqlite::Connection;
 
+/// Whether a connection's conversations take a picture, by its product, its API's address and its pages'.
+pub type TakesPictures = fn(product: &str, api_url: &str, web_url: &str) -> bool;
+
 /// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.
 #[derive(Clone)]
 pub struct Reading {
@@ -84,6 +88,8 @@ pub struct Reading {
     pub minding: Minding,
     /// What looking for tasks' conflicts found that the record doesn't say.
     pub looked_for: Arc<LookedFor>,
+    /// Which connections' conversations take a picture.
+    pub takes_pictures: TakesPictures,
     /// How far each card was worked out here.
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
@@ -102,6 +108,7 @@ impl Reading {
             clock,
             minding: Minding::default(),
             looked_for: Arc::default(),
+            takes_pictures: standing::pictures::by_product,
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
             showing: None,
@@ -124,6 +131,9 @@ impl Reading {
 
 /// A card a read showed: its task, its view, and how far the feed was.
 type Showing = (String, String, i64);
+
+/// What is done with a card a read showed: [`Looked::shown`], or nothing where no window shows it.
+type Shows = fn(&Looked, &str, &str, (i64, i64));
 
 /// Every screen's reads (`Queries`, packages/runtime/src/read/queries/queries.ts).
 #[derive(Clone)]
@@ -176,7 +186,7 @@ impl Queries {
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
         let asked = Arc::new(Asked::kept(self.reading.keeping.clone()));
-        self.read_asking(lane, asked, read).await
+        self.read_asking(lane, asked, Looked::shown, read).await
     }
 
     /// The same, of a screen read again and again, known by `like`: what it asked the last time and is still kept is given it
@@ -187,12 +197,33 @@ impl Queries {
         like: &str,
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
+        self.read_like(lane, like, Looked::shown, read).await
+    }
+
+    /// The same, of what no window shows, as what is counted for the app's badge: its cards are as they were last kept, and are
+    /// neither looked at again for it nor shown to anyone.
+    pub async fn read_cards_unseen<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        like: &str,
+        read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
+    ) -> Result<T, ReadError> {
+        self.read_like(lane, like, |_, _, _, _| (), read).await
+    }
+
+    async fn read_like<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        like: &str,
+        shows: Shows,
+        read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
+    ) -> Result<T, ReadError> {
         let keeping = &self.reading.keeping;
         let asked = Arc::new(Asked::kept(keeping.clone()));
         asked.recall(&self.git, keeping.asked_by(like)).await;
-        let shown = self.read_asking(lane, asked.clone(), read).await?;
+        let read = self.read_asking(lane, asked.clone(), shows, read).await?;
         keeping.now_asks(like, asked.asked());
-        Ok(shown)
+        Ok(read)
     }
 
     /// The same, for what acts on what it reads: git is asked all of it now, whatever is kept.
@@ -201,13 +232,15 @@ impl Queries {
         lane: Lane,
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
-        self.read_asking(lane, Arc::default(), read).await
+        self.read_asking(lane, Arc::default(), Looked::shown, read)
+            .await
     }
 
     async fn read_asking<T: Send + 'static>(
         &self,
         lane: Lane,
         asked: Arc<Asked>,
+        shows: Shows,
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
         let read = Arc::new(read);
@@ -227,8 +260,9 @@ impl Queries {
             let wanted = asked.wanted();
             if wanted.is_empty() || left == 0 {
                 let mut showing = showing.lock().unwrap_or_else(PoisonError::into_inner);
+                let now = self.reading.clock.now_millis();
                 for (task_id, view, at) in std::mem::take(&mut *showing) {
-                    self.reading.shows(&task_id, &view, at);
+                    shows(&self.reading.looked, &task_id, &view, (at, now));
                 }
                 return Ok(shown);
             }

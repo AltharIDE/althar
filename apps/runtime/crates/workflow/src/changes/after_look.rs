@@ -85,7 +85,9 @@ impl Look<'_> {
         }
         if after.state() == ChangeState::Merged {
             // Listened to still, one that had merged already is one whose look never ended.
-            self.of.merge_follows(self.link, after).await?;
+            self.of
+                .merge_follows(self.link, after, looked.landed)
+                .await?;
         }
         // Checks on what Althar pushed to resolve a conflict are the round's; what fails there isn't told the lead twice.
         let checking = self.checked(now, after.url(), checks.each.as_deref());

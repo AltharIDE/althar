@@ -1,8 +1,9 @@
 //! What the person says of work before it goes out, of the `plans`, `reviews`, `changes`, `models` and `tasks` areas
 //! (packages/runtime/src/api): a plan held, and one task's own say over its project's rules.
 
-use althar_record::fields;
 use althar_record::json::Json;
+use althar_record::{Cause, fields};
+use althar_rt_place::code_hosts::recorded_remotes::RemotesOf;
 use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_read::thread::end_of;
 use althar_rt_store::Lane;
@@ -10,9 +11,9 @@ use althar_rt_store::reads::first;
 use althar_rt_workflow::choices;
 use althar_rt_workflow::plans::{Choice, On, Reshaped};
 use althar_wire::generated::{
-    ApplyPresetPayload, ChangePlanPayload, HoldDraftPayload, HoldPlanPayload, PlacePlanPayload,
-    PlanStep, SetReviewAfterMergePayload, SetTaskResolveConflictsPayload, StartPlanPayload,
-    TaskEnd, WorkerSelection,
+    ApplyPresetPayload, ChangePlanPayload, FixAfterMergePayload, HoldDraftPayload, HoldPlanPayload,
+    LeaveAfterMergePayload, PlacePlanPayload, PlanStep, SetReviewAfterMergePayload,
+    SetTaskResolveConflictsPayload, StartPlanPayload, TaskEnd, WorkerSelection,
 };
 use althar_wire::server::Answered;
 
@@ -70,18 +71,27 @@ pub async fn apply_preset(asked: Commanded<ApplyPresetPayload>) -> Answered<Stri
     let given = &asked.payload;
     let (services, by) = (&asked.services, &asked.caller.identity.actor_id);
     let plan_id = given.plan_id.clone();
-    // As the project says a task there ends, where the plan is one.
-    let end = services
+    let of = services
         .queries
-        .read_cards(Lane::Interactive, move |connection, reading| {
+        .read(Lane::Interactive, move |connection, _| {
             let of = "SELECT project_id, task_id FROM task_plans WHERE id = ?1";
-            let of: Option<(String, String)> = first(connection, of, [&plan_id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?;
-            of.map(|(project, task)| end_of(connection, reading, (&project, &task)))
-                .transpose()
+            first(connection, of, [&plan_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
         });
-    let end = end.await.map_err(read_failed("ApplyPreset"))?;
+    // As the project says a task there ends, where the plan is one.
+    let end = match of.await.map_err(read_failed("ApplyPreset"))? {
+        None => None,
+        Some((project, task)) => {
+            let its = RemotesOf::Task(task.clone());
+            services.changes.look_at_remotes(its);
+            let queries = &services.queries;
+            let end = queries.read_cards(Lane::Interactive, move |connection, reading| {
+                end_of(connection, reading, (&project, &task))
+            });
+            Some(end.await.map_err(read_failed("ApplyPreset"))?)
+        }
+    };
     let applied = (services.plans).apply_preset(&given.plan_id, by, &given.preset, end);
     applied.await.map_err(asked.failed())
 }
@@ -145,8 +155,36 @@ pub async fn set_task_resolve_conflicts(
 /// `SetReviewAfterMerge`.
 pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>) -> Answered<()> {
     let given = &asked.payload;
-    let by = &asked.caller.identity.actor_id;
     let review = given.review.as_ref().map(|review| review.as_str());
-    let set = (asked.services.runs).set_review_after_merge(&given.task_id, review, by);
-    set.await.map(drop).map_err(asked.failed())
+    let by = &asked.caller.identity.actor_id;
+    let runs = &asked.services.runs;
+    let chosen = runs.review_after_merge(&given.task_id, review, by);
+    chosen.await.map(drop).map_err(asked.failed())
+}
+
+/// `FixAfterMerge`: what a review after a merge found goes to the lead, and once its turn is over its fix ships as the next pull
+/// request.
+pub async fn fix_after_merge(asked: Commanded<FixAfterMergePayload>) -> Answered<()> {
+    let (services, given) = (&asked.services, &asked.payload);
+    let (changes, task_id) = (services.changes.clone(), given.task_id.clone());
+    // The person's, and no part of answering them: it ships long after this is over.
+    let theirs = Cause {
+        command_id: None,
+        ..asked.cause()
+    };
+    let ships = async move {
+        if let Err(error) = Box::pin(changes.ship(theirs, task_id, None, None)).await {
+            tracing::warn!(%error, "Could not ship a fix after a merge");
+        }
+    };
+    let fixing =
+        (services.merge_reviews).fix(&given.task_id, given.url.as_deref(), Box::pin(ships));
+    Box::pin(fixing).await.map_err(asked.failed())
+}
+
+/// `LeaveAfterMerge`: what it found stays as it is.
+pub async fn leave_after_merge(asked: Commanded<LeaveAfterMergePayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let left = (asked.services.merge_reviews).leave(&given.task_id, given.url.as_deref());
+    left.await.map_err(asked.failed())
 }

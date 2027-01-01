@@ -6,14 +6,17 @@
 pub mod addresses;
 pub mod authority;
 pub mod codes;
+pub mod enrolled;
 pub mod enrolling;
 pub mod exchange;
+pub mod execution;
 pub mod folder;
 pub mod ledger;
 pub mod listener;
 pub mod network;
 pub mod operator;
 pub mod peer;
+pub mod placement;
 pub mod port;
 pub mod protocol;
 pub mod relay;

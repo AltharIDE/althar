@@ -80,7 +80,7 @@ impl Launches {
             let each = project.kept.iter().filter_map(|kept| {
                 let mut places = project.places.iter();
                 let place = places.find(|place| place.binding.id == kept.binding_id)?;
-                let run = run_of_kept(kept, &place.binding, &place.root)?;
+                let run = run_of_kept(kept, &place.binding, &place.root, Platform::here())?;
                 Some(Runnable {
                     id: kept.id.clone(),
                     name: kept.name.clone(),

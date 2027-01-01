@@ -5,7 +5,7 @@
 mod after_end;
 mod after_look;
 mod ahead;
-mod aside;
+pub(crate) mod aside;
 mod askable;
 mod asking_remotes;
 mod attach;
@@ -69,6 +69,7 @@ pub mod review_shown;
 mod rounds;
 pub mod rules_change;
 mod said;
+mod screenshots;
 mod settled;
 mod settling;
 pub mod ship;
@@ -101,7 +102,7 @@ use futures_util::future::BoxFuture;
 
 use self::after_end::Ends;
 pub use self::attach::Attached;
-use self::attach::Attaches;
+use self::attach::{Asker, Attaches};
 use self::conflicts::Looks;
 use self::lead::Lead;
 use self::look_here::sweeps_every;
@@ -115,12 +116,14 @@ pub(crate) use self::redescribing::{Anew, refusal_of};
 use self::resolving::Rounds;
 pub(crate) use self::retargeting::{MovesToward, Retargeted};
 use self::ship::Ships;
+use self::ship::kept::KeptShips;
 use self::ship::reviewing::Reviews;
 use self::turns::{Listening, PaceKept};
 use crate::busy::Busy;
 use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
+use crate::reviews::after_merge::MergeReviews;
 
 /// How often what Althar listens to is asked about.
 const EVERY: Duration = Duration::from_secs(30);
@@ -160,6 +163,8 @@ pub struct Parts {
     pub says: Says,
     /// The places among the agents at work.
     pub busy: Busy,
+    /// The Ships kept for after their leads' turns, which a task's stop lets go of.
+    pub kept_ships: KeptShips,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -228,20 +233,27 @@ impl Changes {
             ends: Ends::default(),
             pace: PaceKept::default(),
             looks: Looks::default(),
+            merge_reviews: Arc::default(),
             busy: parts.busy,
             rounds: Rounds::default(),
             itself: itself.clone(),
         };
+        let kept_ships = parts.kept_ships.clone();
         let changes = Self(Arc::new_cyclic(|itself| Inner {
             listening: listening(itself),
             following,
             wake: Queue::sliding(16),
-            ships: Ships::default(),
+            ships: Ships::with(kept_ships),
             asking: Default::default(),
             reviews: OnceLock::new(),
         }));
         changes.starts_rounds();
         changes
+    }
+
+    /// What reads the work that merged with no review of it. Said again, the first stands.
+    pub fn reviewed_after(&self, reviews: MergeReviews) {
+        drop(self.0.listening.merge_reviews.set(reviews));
     }
 
     /// Listens, a turn every half minute, and sooner for a task that asks: which takes none of the rest's time, so tasks
@@ -269,7 +281,14 @@ impl Changes {
                     }
                 };
                 let all = asked.is_none();
-                turns.round(Box::pin(inner.listen_once(asked))).await;
+                let listening = async {
+                    // A review after a merge that didn't start goes again, before the news of the turn.
+                    if let Some(reviews) = inner.listening.merge_reviews.get() {
+                        contained(reviews.retries()).await;
+                    }
+                    inner.listen_once(asked).await;
+                };
+                turns.round(Box::pin(listening)).await;
                 if all {
                     due = inner.listening.now() + every;
                 }
@@ -304,8 +323,8 @@ impl Changes {
         self.read_again();
     }
 
-    /// At launch, once the first screen is there: how the pull requests settled tasks left open stand now, and each repository's
-    /// remotes as its clone has them, so one added since is known.
+    /// At launch, once the first screen is there: how the pull requests settled tasks left open stand now, each repository's
+    /// remotes as its clone has them, so one added since is known, and the reviews merges are owed, started.
     fn read_again(&self) {
         let listening = &self.0.listening;
         let (background, scope) = (&listening.background, &listening.scope);
@@ -332,6 +351,14 @@ impl Changes {
         };
         let gate = listening.after_open.clone();
         background.after_open("Changes.remotes", scope, gate, read);
+        let (clock, reviews) = (listening.clock.clone(), listening.merge_reviews.clone());
+        let retried = async move {
+            if let Some(reviews) = reviews.get() {
+                startup(&clock, "reviews-after-merge", reviews.retries()).await;
+            }
+        };
+        let gate = listening.after_open.clone();
+        background.after_open("Changes.reviewsAfterMerge", scope, gate, retried);
     }
 
     /// Repositories' remotes read again from their clones, apart: one added while Althar runs is found on the next read, and
@@ -428,7 +455,13 @@ impl Changes {
         self.asked(cause, "Runs.publish", task_id, opens).await
     }
 
-    /// The same as a run ends with commits past its last, by itself.
+    /// The same as a tool nobody asked does, by itself: only as its work ended, and nothing began since.
+    pub async fn open_ended(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
+        self.asked(cause, "Runs.publish", task_id, opens).await
+    }
+
+    /// And as a run ends with commits past its last.
     pub async fn open_next(&self, task_id: String) -> Result<(), Failed> {
         let opens = |of: Arc<Inner>, task_id| of.opens_change(task_id, Asks::Itself);
         self.in_turn("Runs.publish", task_id, opens).await
@@ -476,41 +509,57 @@ impl Changes {
         pull_request: String,
         start: bool,
     ) -> Result<Attached, Failed> {
-        self.asked(
-            cause,
-            "Changes.attach",
-            task_id,
-            move |of, task_id| async move {
-                let listening = &of.listening;
-                let attaching =
-                    Box::pin(listening.attach(&task_id, &pull_request, Attaches::Asked { start }));
+        let attaching = Self::attaching(pull_request, start, Asker::Person);
+        (self.asked(cause, "Changes.attach", task_id, attaching)).await
+    }
+
+    /// The same, as the coordinator does it.
+    pub async fn attach_as_coordinator(
+        &self,
+        task_id: String,
+        pull_request: String,
+        start: bool,
+    ) -> Result<Attached, Failed> {
+        let attaching = Self::attaching(pull_request, start, Asker::Coordinator);
+        (self.in_turn("Changes.attach", task_id, attaching)).await
+    }
+
+    fn attaching(
+        pull_request: String,
+        start: bool,
+        by: Asker,
+    ) -> impl FnOnce(Arc<Inner>, String) -> BoxFuture<'static, Result<Attached, Failed>> + Send + 'static
+    {
+        move |of, task_id| {
+            Box::pin(async move {
+                let (listening, on) = (&of.listening, Attaches::Asked { start, by });
+                let attaching = Box::pin(listening.attach(&task_id, &pull_request, on));
                 let attached = listening.attaching.with_lock("", attaching).await?;
                 if !attached.asks {
                     of.wake.offer(Some(task_id));
                 }
                 Ok(attached)
-            },
-        )
-        .await
+            })
+        }
     }
 
-    /// Pushes the task's branch to its pull request, up to the commit the person saw.
+    /// Pushes the task's branch to its pull request, up to the commit the person saw: the pull request's address.
     pub async fn push(
         &self,
         cause: Cause,
         task_id: String,
         head: String,
         url: Option<String>,
-    ) -> Result<(), Failed> {
+    ) -> Result<String, Failed> {
         self.asked(
             cause,
             "Changes.push",
             task_id,
             move |of, task_id| async move {
                 let pushing = of.listening.push(&task_id, &head, url.as_deref());
-                pushing.await?;
+                let url = pushing.await?;
                 of.wake.offer(Some(task_id));
-                Ok(())
+                Ok(url)
             },
         )
         .await
@@ -553,13 +602,14 @@ impl Changes {
         .await
     }
 
-    /// Pushes the task's branches with no pull request, each up to the commit the person saw, by its repository's slug.
+    /// Pushes the task's branches with no pull request, each up to the commit the person saw, by its repository's slug: each
+    /// branch that went, and its remote.
     pub async fn push_branch(
         &self,
         cause: Cause,
         task_id: String,
         heads: Vec<(String, String)>,
-    ) -> Result<(), Failed> {
+    ) -> Result<Vec<(String, String)>, Failed> {
         self.asked(
             cause,
             "Changes.pushBranch",

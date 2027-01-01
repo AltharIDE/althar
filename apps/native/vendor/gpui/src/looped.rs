@@ -25,8 +25,8 @@ use smallvec::SmallVec;
 use gpui_scheduler::Instant;
 
 use crate::{
-    Bounds, EntityId, Pixels, Point, Primitive, Radians, RoundedClip, Rounding, ScaledPixels, Size,
-    TransformationMatrix, point,
+    Bounds, EntityId, Hsla, Pixels, Point, Primitive, Radians, RoundedClip, Rounding, ScaledPixels,
+    Size, TransformationMatrix, point,
 };
 
 /// How what loops stands at a moment, against how it rests.
@@ -73,6 +73,8 @@ struct Motion {
     once: Option<Once>,
     /// Whether nothing of it shows while it rests.
     hidden: bool,
+    /// What the ink of the letters in it is at each share of it, from what it is at rest.
+    ink: Option<Box<dyn Fn(Hsla, f32) -> Hsla>>,
 }
 
 /// How far one that moves once has come.
@@ -121,6 +123,7 @@ impl LoopMotion {
             pose: Box::new(pose),
             once: None,
             hidden: false,
+            ink: None,
         }))
     }
 
@@ -143,6 +146,31 @@ impl LoopMotion {
             once: Some(once),
             ..motion
         }))
+    }
+
+    /// The same, with the letters painted in it, and the lines under them, in the ink `ink` gives for theirs, as if it were
+    /// opaque, at each share of it: as CSS eases a `color` that all of them have from the same one.
+    pub fn inked(self, ink: impl Fn(Hsla, f32) -> Hsla + 'static) -> Self {
+        let motion =
+            Rc::try_unwrap(self.0).unwrap_or_else(|_| unreachable!("not shared as it is made"));
+        Self(Rc::new(Motion {
+            ink: Some(Box::new(ink)),
+            ..motion
+        }))
+    }
+
+    /// `primitive` in the ink it has so far on its way.
+    fn ink(&self, mut primitive: Primitive, passed: f32) -> Primitive {
+        let color = match &mut primitive {
+            Primitive::MonochromeSprite(sprite) => &mut sprite.color,
+            Primitive::SubpixelSprite(sprite) => &mut sprite.color,
+            Primitive::Underline(line) => &mut line.color,
+            _ => return primitive,
+        };
+        if let Some(ink) = &self.0.ink {
+            *color = ink(Hsla { a: 1., ..*color }, passed).opacity(color.a);
+        }
+        primitive
     }
 
     /// Whether what moves once is where it ends by `now`.
@@ -256,6 +284,17 @@ impl LoopMotion {
         self.0.poses.iter().any(|pose| pose.opacity != 1.)
     }
 
+    /// Whether it only fades: all of it is where it rests.
+    fn stands(&self) -> bool {
+        let rest = LoopPose::default();
+        self.0.poses.iter().all(|pose| {
+            LoopPose {
+                opacity: rest.opacity,
+                ..*pose
+            } == rest
+        })
+    }
+
     pub(crate) fn turns(&self) -> bool {
         self.0.poses.iter().any(|pose| pose.turn.0 != 0.)
     }
@@ -296,8 +335,20 @@ impl Carried {
         };
         let (origin, size) = (self.origin, self.size);
         let by = point(
-            along(origin.x, size.width, pose.shift.x, pose.share.x, pose.scale.x),
-            along(origin.y, size.height, pose.shift.y, pose.share.y, pose.scale.y),
+            along(
+                origin.x,
+                size.width,
+                pose.shift.x,
+                pose.share.x,
+                pose.scale.x,
+            ),
+            along(
+                origin.y,
+                size.height,
+                pose.shift.y,
+                pose.share.y,
+                pose.scale.y,
+            ),
         );
         (pose.scale, by)
     }
@@ -428,6 +479,8 @@ pub(crate) struct Placed {
     shift: Point<f32>,
     matrix: TransformationMatrix,
     opacity: f32,
+    /// How far on its way that is.
+    passed: f32,
 }
 
 impl SceneLoop {
@@ -436,7 +489,10 @@ impl SceneLoop {
         if self.as_one && pose.opacity > 0. {
             pose.opacity = 1.;
         }
-        self.place.placed(&pose)
+        Placed {
+            passed: self.motion.progress(now),
+            ..self.place.placed(&pose)
+        }
     }
 
     /// Whether the scene can move it.
@@ -447,6 +503,8 @@ impl SceneLoop {
             | Primitive::Shadow(_)
             | Primitive::Underline(_)
             | Primitive::PolychromeSprite(_) => !self.motion.turns(),
+            // As opaque as it is by then, where it stands.
+            Primitive::Path(_) => self.motion.stands(),
             _ => false,
         }
     }
@@ -476,6 +534,7 @@ impl PaintedLoop {
                 translation: [moved.x + x - xx * x - xy * y, moved.y + y - yx * x - yy * y],
             },
             opacity: pose.opacity,
+            passed: 1.,
         }
     }
 }
@@ -537,7 +596,7 @@ pub(crate) fn posed(loops: &[SceneLoop], poses: &[Placed], looped: &Looped) -> P
     let mut clip = looped.clip;
     for (index, one) in around(loops, looped) {
         if let Some(placed) = poses.get(index) {
-            primitive = placed.pose(primitive);
+            primitive = one.motion.ink(placed.pose(primitive), placed.passed);
             mask = placed.matrix.transform_bounds(mask);
             // A round clip painted in this loop goes with it.
             if let Some(clip) = clip.as_mut().filter(|clip| clip.depth >= depth) {
@@ -628,8 +687,8 @@ impl Placed {
 mod tests {
     use super::*;
     use crate::{
-        Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-        Styled as _, TestAppContext, Window, canvas, div, fill, px, rgb, size,
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, canvas, div, fill, px, rgb, size,
     };
 
     /// A box that moves right by its own width over half a round and rests there for the other half, in a wider box that
@@ -817,6 +876,135 @@ mod tests {
                 assert_eq!(window.advance_scene(cx), None);
             })
             .unwrap();
+    }
+
+    /// What only fades can hold a shape, as a scrollbar's arrow, which is as opaque as the rest of it by then; and another
+    /// shape, drawn over more and so after it, though painted before, is left as it is.
+    #[crate::test]
+    fn the_scene_fades_a_shape(cx: &mut TestAppContext) {
+        struct Shapes(LoopMotion, Rc<std::cell::Cell<bool>>);
+        impl Render for Shapes {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (motion, took) = (self.0.clone(), self.1.clone());
+                let shape = |bounds: Bounds<Pixels>, ink: u32, window: &mut Window| {
+                    let mut path = crate::PathBuilder::fill();
+                    path.move_to(bounds.origin);
+                    path.line_to(bounds.top_right());
+                    path.line_to(bounds.bottom_right());
+                    window.paint_path(path.build().unwrap(), rgb(ink));
+                };
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let at = |y| Bounds::new(point(px(0.), px(y)), size(px(20.), px(20.)));
+                        // One over a box over one: it is drawn after both, and after the one that fades.
+                        shape(at(0.), 0xff0000, window);
+                        window.paint_quad(fill(at(0.), rgb(0x111111)));
+                        shape(at(0.), 0xff0000, window);
+                        took.set(window.paint_looped(
+                            &motion,
+                            at(50.),
+                            at(50.).center(),
+                            |window| {
+                                shape(at(50.), 0x00ff00, window);
+                            },
+                        ));
+                    },
+                )
+                .size_full()
+            }
+        }
+        let start = cx.executor().now();
+        let took = Rc::new(std::cell::Cell::new(false));
+        let motion = LoopMotion::new(Duration::from_secs(1), start, |at| LoopPose {
+            opacity: at,
+            ..LoopPose::default()
+        });
+        let window = cx.add_window(|_, _| Shapes(motion, took.clone()));
+        cx.run_until_parked();
+        assert!(took.get());
+        cx.executor().advance_clock(Duration::from_millis(250));
+        window
+            .update(cx, |_, window, cx| {
+                window.advance_scene(cx);
+                let paths = window.rendered_frame.scene.paths.iter();
+                let mut drawn: Vec<_> = paths
+                    .map(|path| {
+                        (
+                            path.paint.bounds.origin.y.0,
+                            path.paint.color.as_solid().unwrap().a,
+                        )
+                    })
+                    .collect();
+                drawn.sort_by(|one, other| one.0.total_cmp(&other.0));
+                assert_eq!(
+                    drawn.iter().map(|it| it.1).collect::<Vec<_>>(),
+                    [1., 1., 0.25]
+                );
+                assert!(drawn[1].0 < drawn[2].0, "each where it was");
+            })
+            .unwrap();
+    }
+
+    /// The ink of what is painted in it eases from another to its own with nothing drawn, and stands there.
+    #[crate::test]
+    fn the_scene_eases_an_ink(cx: &mut TestAppContext) {
+        struct Inks(LoopMotion, Rc<std::cell::Cell<usize>>);
+        impl Render for Inks {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.set(self.1.get() + 1);
+                let motion = self.0.clone();
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        window.paint_moving(&motion, bounds, bounds.origin, |window| {
+                            window.paint_quad(fill(bounds, rgb(0x0000ff)));
+                            let style = crate::UnderlineStyle {
+                                thickness: px(1.),
+                                color: Some(Hsla::from(rgb(0xffffff)).opacity(0.5)),
+                                ..Default::default()
+                            };
+                            window.paint_underline(bounds.origin, px(20.), &style);
+                        });
+                    },
+                )
+                .size(px(20.))
+            }
+        }
+        let start = cx.executor().now();
+        let motion =
+            LoopMotion::once(LASTS, start, |_| LoopPose::default()).inked(|own, passed| Hsla {
+                l: own.l * passed,
+                ..own
+            });
+        let drawn = Rc::<std::cell::Cell<usize>>::default();
+        let window = cx.add_window(|_, _| Inks(motion, drawn.clone()));
+        cx.run_until_parked();
+        let ink = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.advance_scene(cx);
+                    let scene = &window.rendered_frame.scene;
+                    let blue = scene
+                        .quads
+                        .iter()
+                        .filter_map(|quad| quad.background.as_solid());
+                    assert!(blue.into_iter().any(|ink| ink == rgb(0x0000ff).into()));
+                    let line = scene.underlines[0].color;
+                    (line.l, line.a)
+                })
+                .unwrap()
+        };
+        let before = drawn.get();
+        assert_eq!(ink(cx), (0., 0.5));
+        for (at, light) in [(50, 0.25), (100, 0.5), (150, 0.75)] {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            let (now, opaque) = ink(cx);
+            assert!((now - light).abs() < 0.01 && opaque == 0.5, "{now} at {at}");
+        }
+        assert_eq!(drawn.get(), before, "nothing is drawn for it");
+        cx.executor().advance_clock(Duration::from_millis(60));
+        assert_eq!(ink(cx), (1., 0.5));
     }
 
     /// A panel that opens over a page, by the scene or drawn anew for each frame: what it is on, a box in it that is over it,

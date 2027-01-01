@@ -21,6 +21,7 @@ althar-kit = { path = "../kit" }
 althar-git = { path = "../git" }
 althar-rt-reach = { path = "../reach" }
 althar-rt-store = { path = "../store" }
+base64.workspace = true
 bytes.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 getrandom.workspace = true
@@ -49,7 +50,6 @@ url.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 althar-worker = { path = "../../../worker" }
 rcgen.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

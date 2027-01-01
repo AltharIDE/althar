@@ -5,7 +5,7 @@ use althar_connectors::products::info_of;
 use althar_git::redact::redacted;
 use althar_kit::errors::{
     AttachRefusedWhy, ChangeRefusedWhy, ErrorCode as Code, MergeRefusal, OpenRefusal, PushRefusal,
-    ShipRefusal,
+    ScreenshotsRefusedWhy, ShipRefusal,
 };
 use althar_kit::js::patterns;
 use althar_rt_workflow::failed::{PushRefused, RefusedBy, SignInRefused};
@@ -193,6 +193,23 @@ pub fn code_words(code: &Code) -> Option<String> {
                     table.elsewhere(&said(branch), &said(on))
                 }
                 OpenRefusal::Unknown => return None,
+            }
+        }
+        Code::ScreenshotsRefused {
+            why,
+            caption,
+            service,
+            noun,
+        } => {
+            use ScreenshotsRefusedWhy as Why;
+            let table = &errors.work.screenshots_refused;
+            let text = |of: &Option<String>| of.clone().unwrap_or_default();
+            match why {
+                Why::Unkept => table.unkept(&text(caption)),
+                Why::NoPictures => table.no_pictures(&text(service), &text(noun)),
+                Why::AllLeftOut => table.all_left_out.to_owned(),
+                Why::None => table.none.to_owned(),
+                Why::Unknown => return None,
             }
         }
         Code::AttachRefused {

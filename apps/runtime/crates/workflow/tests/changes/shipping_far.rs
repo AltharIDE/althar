@@ -77,7 +77,7 @@ impl Ready {
     pub async fn reroutes(&self, far: &str) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         let routed = changes
-            .route_ship(person(), TASK.to_owned(), route(far).unwrap())
+            .route_ship(person(), TASK.to_owned(), route(far).unwrap().into())
             .await;
         self.stage.home.background.settled().await;
         routed.map(drop)
@@ -549,10 +549,10 @@ async fn a_review_taken_out_as_it_reads_is_to_stop_and_skipped_leaves_how_far_as
         };
         on.stage
             .changes
-            .route_ship(person(), TASK.to_owned(), route)
+            .route_ship(person(), TASK.to_owned(), route.into())
     };
     // It stays, as far as the push, which a skip that read its plan before then must leave so.
-    assert!(!goes(true).await.unwrap());
+    assert!(!goes(true).await.unwrap().1);
     let run: String = on.stage.one("SELECT id FROM runs WHERE state = 'running'");
     let heads = Json::parse(r#"{"one":"two"}"#).unwrap();
     let skips = move |writing: &Writing<'_>| without_review(writing, &run, Some(heads));
@@ -564,7 +564,7 @@ async fn a_review_taken_out_as_it_reads_is_to_stop_and_skipped_leaves_how_far_as
     assert_eq!(plan["ships"]["heads"], json!({ "one": "two" }));
     assert_eq!(plan["steps"][1]["skipped"], true);
     // Taken out of the route, whoever has the reviewer stops it.
-    assert!(goes(false).await.unwrap());
+    assert!(goes(false).await.unwrap().1);
 }
 
 #[tokio::test]

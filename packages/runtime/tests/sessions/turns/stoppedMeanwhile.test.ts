@@ -124,6 +124,24 @@ describe('what the person says as an agent stops', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
   )
 
+  it.live('doesn’t wait for a message still being made ready, as its attachments are', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const { threadId } = created
+      const asked = yield* Deferred.make<void>()
+      yield* sessions.gateTurns((_lead, work) => Effect.as(Effect.andThen(Deferred.succeed(asked, undefined), work(Effect.void)), true))
+      yield* Effect.forkScoped(sessions.accepting(threadId, Effect.never), { startImmediately: true })
+      yield* sessions.start({ threadId, agentId: 'codex' })
+      // Its first turn, let in, goes on to its wait for the rest of what they say: what comes before is the store's, at hand.
+      yield* Deferred.await(asked)
+      yield* Effect.repeat(Effect.yieldNow, { times: 200 })
+      // Far sooner than an agent is given to end its turn.
+      assert.isTrue(Option.isSome(yield* sessions.stop(threadId).pipe(Effect.timeoutOption(Duration.seconds(10)))), 'it still stops')
+      assert.lengthOf(yield* turns(threadId), 0)
+    }).pipe(Effect.scoped, Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
+  )
+
   it.live('starts none where they stop it again after, nor does the next launch', () =>
     Effect.gen(function* () {
       const snapshot = database()

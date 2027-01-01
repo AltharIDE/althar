@@ -3,6 +3,7 @@
 //! and a pull request it follows.
 
 use althar_kit::js;
+use althar_record::ledger::Cause;
 use althar_rt_place::projects::waits::{Came, Waited, blockers_of, stop_waiting, wait_for};
 use althar_rt_store::ActError;
 use althar_rt_store::items::{At, add_item};
@@ -17,7 +18,7 @@ use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call};
 use serde_json::Value;
 
-use super::acting::{Asked, because_of, line as notice, threads_saying};
+use super::acting::{Asked, because_of, line as notice};
 use super::planner::{Named, Planner, Planning, text};
 use crate::moving::{Given, Stuck, TaskMove, stuck_of};
 use crate::picks::{self, Pick};
@@ -37,20 +38,6 @@ fn number_of(reference: &str) -> Option<u64> {
     let digits = reference.strip_prefix('#').unwrap_or(reference);
     let all = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
     all.then(|| digits.parse().ok()).flatten()
-}
-
-/// What a task's review after its merge comes to, by what holds for it: of its own say, or of its project's rule.
-fn after_merge_words(is_its_own: bool, holds: &str) -> String {
-    let rule = match holds {
-        "none" if is_its_own => return "it isn’t reviewed after it merges".to_owned(),
-        "none" => return "the project’s rule requests no review after the merge".to_owned(),
-        "all" => "any finding comes back",
-        _ => "only blocking and major findings come back",
-    };
-    match is_its_own {
-        true => format!("it is reviewed after it merges, and {rule}"),
-        false => format!("requested after-merge reviews follow the project’s rule: {rule}"),
-    }
 }
 
 impl Planner {
@@ -298,58 +285,13 @@ impl Planner {
         ))
     }
 
-    /// Skips the review of a task's work under way, as its menu does.
-    async fn skips_review(&self, access: &Access, given: &Json) -> Result<String, Failure> {
-        let task = self.named(access, text(given, "task")).await?;
-        let of = (&task, access.project_id.as_str());
-        let skipped = Box::pin(self.moves.skip_review(&self.cause_of(access), of)).await;
-        skipped.map_err(|error| self.not_moved(error))?;
-        let what = format!("Skipped the review of “{}”", task.title);
-        let said = (what, "skipped this task’s review");
-        self.said_on(access, given, &task, said).await?;
-        Ok(format!(
-            "Skipped {}'s review: it is ready once its lead is done, with no review. {}.",
-            task.slug,
-            threads_saying(access, &task)
-        ))
-    }
-
-    /// Whether a task is reviewed after it merges, or by its project's rule.
-    async fn reviews_after_merge(&self, access: &Access, given: &Json) -> Result<String, Failure> {
-        let task = self.named(access, text(given, "task")).await?;
-        let review = text(given, "review").filter(|review| *review != "project");
-        let of = (&task, access.project_id.as_str());
-        let by = self.cause_of(access);
-        let set = self.moves.set_review_after_merge(&by, of, review);
-        let holds = Box::pin(set).await.map_err(|error| self.not_moved(error))?;
-        let title = &task.title;
-        let said = match review {
-            Some("none") => (
-                format!("No review after “{title}” merges"),
-                "dropped its review after the merge",
-            ),
-            Some(_) => (
-                format!("A review after “{title}” merges"),
-                "kept a review after the merge",
-            ),
-            None => (
-                format!("“{title}”’s review after its merge goes by the project’s rule"),
-                "left its review after the merge to the project’s rule",
-            ),
-        };
-        self.said_on(access, given, &task, said).await?;
-        Ok(format!(
-            "{}: {}. {}.",
-            task.slug,
-            after_merge_words(review.is_some(), &holds),
-            threads_saying(access, &task)
-        ))
-    }
-
-    async fn stops_following(&self, access: &Access, given: &Json) -> Result<String, Failure> {
-        let task = self.named(access, text(given, "task")).await?;
+    pub(super) async fn stops_following(
+        &self,
+        access: &Access,
+        given: &Json,
+        (task, asked): (&Named, &str),
+    ) -> Result<String, Failure> {
         let slug = &task.slug;
-        let asked = text(given, "pull_request").unwrap_or_default();
         // By its link, or its number: one the task doesn't follow is said, and nothing changes.
         let (link, number) = (js::trim(asked).to_owned(), number_of(js::trim(asked)));
         let id = task.id.clone();
@@ -369,7 +311,10 @@ impl Planner {
                 "{slug} doesn't follow {asked}: nothing changed."
             )));
         };
-        let cause = self.cause_of(access);
+        let cause = Cause {
+            actor_id: self.actor_of(access),
+            command_id: None,
+        };
         let stopped = self
             .moves
             .changes
@@ -378,7 +323,7 @@ impl Planner {
         stopped.map_err(|error| self.failed(error))?;
         let what = format!("“{}” no longer follows {asked}", task.title);
         let here = format!("stopped following {asked}");
-        self.said_on(access, given, &task, (what, &here)).await?;
+        self.said_on(access, given, task, (what, &here)).await?;
         Ok(format!(
             "{slug} no longer follows {asked}: its reviews, comments and checks aren't heard any more. attach_pull_request follows it again."
         ))
@@ -416,45 +361,11 @@ pub(super) async fn start_anyway(planning: Planning, call: Call) -> Result<Answe
 /// `stop_following`.
 pub(super) async fn stop_following(planning: Planning, call: Call) -> Result<Answer, Failure> {
     let (planner, given) = (planning.get()?, call.input.unwrap_or(Json::Null));
-    let said = planner.stops_following(&call.access, &given).await;
+    let access = &call.access;
+    let task = planner.named(access, text(&given, "task")).await?;
+    let asked = text(&given, "pull_request").unwrap_or_default();
+    let said = planner
+        .stops_following(access, &given, (&task, asked))
+        .await;
     said.map(Answer::Text)
-}
-
-/// `skip_review`.
-pub(super) async fn skip_review(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    let (planner, given) = (planning.get()?, call.input.unwrap_or(Json::Null));
-    let said = planner.skips_review(&call.access, &given).await;
-    said.map(Answer::Text)
-}
-
-/// `review_after_merge`.
-pub(super) async fn review_after_merge(planning: Planning, call: Call) -> Result<Answer, Failure> {
-    let (planner, given) = (planning.get()?, call.input.unwrap_or(Json::Null));
-    let said = planner.reviews_after_merge(&call.access, &given).await;
-    said.map(Answer::Text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::after_merge_words;
-
-    #[test]
-    fn a_review_after_the_merge_is_said_by_whose_word_it_goes() {
-        assert_eq!(
-            after_merge_words(true, "major"),
-            "it is reviewed after it merges, and only blocking and major findings come back"
-        );
-        assert_eq!(
-            after_merge_words(true, "none"),
-            "it isn’t reviewed after it merges"
-        );
-        assert_eq!(
-            after_merge_words(false, "all"),
-            "requested after-merge reviews follow the project’s rule: any finding comes back"
-        );
-        assert_eq!(
-            after_merge_words(false, "none"),
-            "the project’s rule requests no review after the merge"
-        );
-    }
 }

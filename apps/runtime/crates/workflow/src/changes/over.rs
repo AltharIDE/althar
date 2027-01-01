@@ -50,12 +50,16 @@ impl Changes {
         &self.0.listening.git
     }
 
-    /// How a task ends where its plan doesn't say ([`Listening::end_for`]).
+    /// How a task ends where its plan doesn't say ([`Listening::end_for`]): its repositories' remotes read again first, or,
+    /// where it isn't asked `afresh`, apart, for the next that asks.
     pub(crate) async fn end_for(
         &self,
         of: (&str, &str),
         afresh: bool,
     ) -> Result<Option<String>, ReadError> {
+        if !afresh {
+            self.look_at_remotes(RemotesOf::Task(of.1.to_owned()));
+        }
         self.0.listening.end_for(of, afresh).await
     }
 
@@ -77,6 +81,12 @@ impl Changes {
             opened_at: one.opened_at,
         });
         Ok(after.collect())
+    }
+
+    /// How many commits of a task's no pull request open or merged has: what its next Ship sends in one of their own.
+    pub async fn commits_waiting(&self, task_id: &str) -> Result<usize, Failed> {
+        let after = self.0.listening.unshipped_of(task_id).await?;
+        Ok(after.iter().map(|one| one.commits.len()).sum())
     }
 
     /// Whether a task has a pull request, in any of its repositories, whatever became of it.

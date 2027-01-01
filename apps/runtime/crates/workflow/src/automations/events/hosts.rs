@@ -38,7 +38,7 @@ impl From<ReadError> for Unread {
 
 impl Unread {
     /// Whether it passes by itself: the network's failure, or the host's limit.
-    fn is_passing(&self) -> bool {
+    pub(super) fn is_passing(&self) -> bool {
         let passes = |failed: &ConnectorFailed| {
             matches!(failed.reason, Reason::Unreachable | Reason::RateLimited)
         };
@@ -66,15 +66,23 @@ struct Kept {
     own: Own,
 }
 
-fn kept(connection: &Connection, project_id: &str, automation_id: &str) -> Result<Kept, ReadError> {
+/// Each of a project's repositories, its name and its remotes, as the project keeps them.
+pub(super) fn bindings_of(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<Vec<(String, String)>, ReadError> {
     let bindings = "SELECT display_name, remote_fingerprints FROM repository_bindings
         WHERE project_id = ?1 AND detached_at IS NULL ORDER BY created_at, rowid";
+    rows(connection, bindings, [project_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })
+}
+
+fn kept(connection: &Connection, project_id: &str, automation_id: &str) -> Result<Kept, ReadError> {
     let ours = "SELECT lower(url) FROM external_links WHERE project_id = ?1 AND kind = 'change'";
     let ours: Vec<String> = rows(connection, ours, [project_id], |row| row.get(0))?;
     Ok(Kept {
-        bindings: rows(connection, bindings, [project_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?,
+        bindings: bindings_of(connection, project_id)?,
         ours: ours.into_iter().collect(),
         own: Own::of(connection, automation_id)?,
     })
@@ -113,14 +121,14 @@ pub(super) async fn on_hosts(
         is_passing: true,
         ..Sighted::default()
     };
-    let mut has_reached = false;
+    let mut reached = 0;
     for (name, remotes) in &kept.bindings {
         let remotes: Vec<String> = serde_json::from_str(remotes).unwrap_or_default();
         let place = around.connections.host_of(&remotes, HostOf::default());
         let Some(on) = place.await? else {
             continue;
         };
-        has_reached = true;
+        reached += 1;
         match read(around, &on, &kept, (event, at)).await {
             Ok(found) => {
                 sighted.sightings.extend(found.sightings);
@@ -135,7 +143,13 @@ pub(super) async fn on_hosts(
             }
         }
     }
-    Ok(if !has_reached {
+    // By its number where only one of its repositories can have it, else by its link.
+    if reached > 1 {
+        for one in &mut sighted.sightings {
+            one.named.clone_from(&one.url);
+        }
+    }
+    Ok(if reached == 0 {
         Err(Unsighted {
             why: NONE_REACHED.to_owned(),
             is_passing: false,

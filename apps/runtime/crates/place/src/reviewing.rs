@@ -4,12 +4,17 @@
 //! Althar fetched; it runs nothing of it, and, for one from outside the project, reaches no network. Its brief says so, and
 //! read_pull_request, which asks the host, reads it the pull request's own words.
 
+use std::path::Path;
+
+use althar_git::Git;
 use althar_kit::js::slice_to;
 use althar_record::rusqlite::Connection;
-use althar_rt_store::ReadError;
 use althar_rt_store::last_message::LAST_MESSAGE_REVIEWING;
 use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
 use serde::Deserialize;
+
+use crate::worktrees::room::Room;
 
 /// What its host calls a pull request: pull request #12.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -78,11 +83,21 @@ pub struct ReviewOf {
 
 /// The pull request a task reviews; none for a task that isn't a review.
 pub fn review_of(connection: &Connection, task_id: &str) -> Result<Option<ReviewOf>, ReadError> {
+    review_in(connection, task_id, None)
+}
+
+/// The pull request a folder of a task's has a copy of, by its link: the task's own review where the folder says none.
+pub fn review_in(
+    connection: &Connection,
+    task_id: &str,
+    url: Option<&str>,
+) -> Result<Option<ReviewOf>, ReadError> {
     let link = first(
         connection,
         "SELECT id, connection_id, product, snapshot FROM external_links WHERE task_id = ?1 AND kind = 'review' AND connection_id IS NOT NULL
+        AND (?2 IS NULL OR url = ?2)
       ORDER BY created_at LIMIT 1",
-        [task_id],
+        [Some(task_id), url],
         |row| {
             let snapshot: String = row.get(3)?;
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, snapshot))
@@ -100,6 +115,25 @@ pub fn review_of(connection: &Connection, task_id: &str) -> Result<Option<Review
     )
 }
 
+/// Makes a review's copy in a new folder: the pull request's `head`, checked out detached in a repository of its own, with its
+/// head and `base_commit`, where its change starts, as refs of the copy's. The same when a copy whose folder went is put back: the
+/// head the lead read, never where its change starts. A disk without the room for it refuses it first, with nothing made.
+pub async fn copy_reviewed(
+    (git, room): (&Git, &Room),
+    repository: &Path,
+    path: &Path,
+    (head, base_commit): (&str, &str),
+) -> Result<(), ActError> {
+    let room = room.for_folder(git, path, repository, head);
+    room.await.map_err(ActError::Refused)?;
+    let refs = [
+        ("refs/althar/review/head", head),
+        ("refs/althar/review/base", base_commit),
+    ];
+    let copied = git.add_read_copy(repository, path, head, &refs).await;
+    copied.map_err(|failed| ActError::Read(failed.into()))
+}
+
 /// How far the person trusts a reviewed pull request's code ("Run it"): with none said, its lead only reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -108,6 +142,25 @@ pub enum Trust {
     Safe,
     /// As the team's code: set up, and with the network.
     Full,
+}
+
+impl Trust {
+    /// As its folder keeps it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::Full => "full",
+        }
+    }
+
+    /// The one a folder keeps, or an agent names; none for any other word.
+    pub fn of(word: &str) -> Option<Self> {
+        match word {
+            "safe" => Some(Self::Safe),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
 }
 
 /// A pull request as people say it: pull request #12.

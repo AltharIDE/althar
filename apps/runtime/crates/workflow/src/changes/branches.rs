@@ -165,12 +165,12 @@ impl Listening {
     /// Pushes a task's branch, in each repository without a pull request, to the remote that repository's work goes to, as the
     /// person would from a terminal: up to the commit they saw, `heads` by the repositories' slugs, their remote, the branch's own
     /// name there, their sign-in, never forced. Nothing is opened there; the task says where a pull request can be, and stays as
-    /// it was.
+    /// it was. Each branch that went, and its remote.
     pub(super) async fn push_branch(
         &self,
         task_id: &str,
         heads: &[(String, String)],
-    ) -> Result<(), Failed> {
+    ) -> Result<Vec<(String, String)>, Failed> {
         self.is_here(task_id).await?;
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| {
@@ -193,11 +193,11 @@ impl Listening {
         let mut refused = None;
         for (one, head) in asked {
             match self.push_one(task_id, one, head).await {
-                Ok(true) => {
-                    pushed.push(one.branch.clone());
+                Ok(Some(remote)) => {
+                    pushed.push((one.branch.clone(), remote));
                     self.lead.host_moved(&project_id);
                 }
-                Ok(false) => {}
+                Ok(None) => {}
                 Err(error) => {
                     refused = Some(error);
                     break;
@@ -207,8 +207,10 @@ impl Listening {
         if pushed.is_empty() {
             return Err(refused.unwrap_or_else(|| ActError::not_found("remote", task_id).into()));
         }
-        self.say_pushed((&project_id, &thread_id), (pushed, 0), refused)
-            .await
+        let branches = pushed.iter().map(|(branch, _)| branch.clone()).collect();
+        self.say_pushed((&project_id, &thread_id), (branches, 0), refused)
+            .await?;
+        Ok(pushed)
     }
 
     /// Refused at one after others went up, those are said all the same: they are on their remote.
@@ -230,14 +232,19 @@ impl Listening {
         }
     }
 
-    /// Pushes one repository's; false where it has no remote its work goes to.
-    async fn push_one(&self, task_id: &str, one: &Branch, head: &str) -> Result<bool, Failed> {
+    /// Pushes one repository's: the remote its work goes to, where it has one.
+    async fn push_one(
+        &self,
+        task_id: &str,
+        one: &Branch,
+        head: &str,
+    ) -> Result<Option<String>, Failed> {
         if !is_commit(head) {
             return Err(moved_on());
         }
         let (git, root, worktree) = (&self.git, one.root.as_path(), one.worktree.as_path());
         let Some(remote) = git.branch_remote_in(root, &one.base, one.target).await else {
-            return Ok(false);
+            return Ok(None);
         };
         let tracked = format!("refs/remotes/{remote}/{}", one.branch);
         let there = git.commits_of(root, &[&tracked]).await.into_iter();
@@ -264,7 +271,7 @@ impl Listening {
         // What the remote has now, as a fetch would say: git notes it itself only where the remote's fetch takes every branch.
         git.outcome(root, ["update-ref", &tracked, &credited.head])
             .await;
-        Ok(true)
+        Ok(Some(remote))
     }
 
     /// Why a push with the person's own git didn't go, with its host by its name where Althar knows it.

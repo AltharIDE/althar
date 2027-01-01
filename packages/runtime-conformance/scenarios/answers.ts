@@ -280,6 +280,20 @@ export const answers: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'an aside that waits for its checkout, cleared before it began: it is held, Up next, and cleared no further',
+    seed: 'opened',
+    folders: MADE,
+    steps: [
+      ...overTheirs,
+      { call: 'ShelveTask', with: { taskId: '$task.id', shelf: 'scratch' } },
+      { call: 'MarkTaskDone', with: { taskId: '$task.id' }, command: 'cleared' },
+      { call: 'MarkTaskDone', with: { taskId: '$task.id' }, command: 'cleared' },
+      ...inBooks,
+      { call: 'MarkTaskDone', with: { taskId: '$task.id' } },
+      ...inBooks,
+    ],
+  },
+  {
     name: 'a task in Local over what the person has not committed, given a worktree by its card',
     seed: 'opened',
     folders: MADE,

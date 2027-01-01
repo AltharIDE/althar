@@ -13,6 +13,7 @@ use althar_rt_read::usage_data::{self, Observation};
 use althar_rt_read::{Connection, host};
 use althar_rt_sessions::sessions::left_running::LeftRunning;
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workers::execution::Told;
 use althar_wire::generated::InstalledSkill;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
@@ -170,6 +171,32 @@ impl Runtime {
                 if !owners.is_empty() {
                     control.post(&json!({ "type": "settled", "owners": owners }));
                 }
+            }
+        });
+    }
+
+    /// Tells the app of the workspace's workers, as they come and go, and once their port opens.
+    pub(crate) fn tells_workers(&self, control: Control, background: &Background, scope: &Scope) {
+        let (told, clock) = (
+            self.services().workers.told().clone(),
+            background.clock().clone(),
+        );
+        background.run("Host.workers", scope, |looping| async move {
+            while let Ok(happened) = looping.take(&told).await {
+                looping
+                    .round(async {
+                        let said = match happened {
+                            Told::Opened(port) => json!({ "type": "listening", "ports": [port] }),
+                            Told::Connection(connected) => {
+                                let outcome = if connected { "connected" } else { "disconnected" };
+                                let properties = json!({ "outcome": outcome });
+                                let event = json!({ "name": "worker_connection", "properties": properties });
+                                json!({ "type": "usage", "usage": event, "usageAt": clock.now_millis() })
+                            }
+                        };
+                        control.post(&said);
+                    })
+                    .await;
             }
         });
     }

@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { ChangeRequest, Product } from '../../src/model/model'
-import { always, makeFakeService, told } from '../held'
+import { always, branches, makeFakeService, pushedTo, told } from '../held'
 
 /*
  * The fake's pull requests, as each host answers for them: read, listed, merged, queued, brought up to date and closed, by
@@ -85,6 +85,22 @@ describe('the fake’s pull requests', () => {
       // Opened by Althar, it is at the head the host says its branch has.
       const third = yield* fake.openChange(repository, { title: 'x', body: '', source: 'x', target: 'main', draft: false })
       assert.strictEqual(third.headSha, 'head-3')
+    }),
+  )
+
+  it.effect('are at the head of their branch where pushes go, until someone puts one elsewhere', () =>
+    Effect.gen(function* () {
+      const { fake, repository, change } = opened('github', {
+        pushUrl: pushedTo('/remotes'),
+        branchAt: branches({ '/remotes/meridian/api.git althar/refunds': 'c0ffee1', '/remotes/meridian/api.git x': 'beef001' }),
+      })
+      assert.strictEqual((yield* fake.change(repository, change.number)).headSha, 'c0ffee1')
+      // One Althar opens is there from the first answer on, and one whose branch isn't there keeps the fake's own name.
+      const asked = { title: 'x', body: '', target: 'main', draft: false }
+      assert.strictEqual((yield* fake.openChange(repository, { ...asked, source: 'x' })).headSha, 'beef001')
+      assert.strictEqual((yield* fake.openChange(repository, { ...asked, source: 'y' })).headSha, 'head-3')
+      fake.pushByHand(2)
+      assert.strictEqual((yield* fake.change(repository, 2)).headSha, 'beef001-pushed')
     }),
   )
 

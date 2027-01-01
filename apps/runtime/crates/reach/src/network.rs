@@ -25,6 +25,7 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use url::Url;
 
+use crate::approvals::security_keys::{ConfirmedBy, Confirming, SecurityKeys, Served as Confirmed};
 use crate::certificates::{CertificateError, Served};
 use crate::door::{
     Answer, Asked, Door, Doorway, Ground, MAX_BODY, ServesApi, Turned, Visitor, challenge, reply,
@@ -46,6 +47,9 @@ const WITHIN: Duration = Duration::from_secs(10);
 pub enum NotListening {
     #[error("the address devices are told isn't an HTTPS one alone")]
     Origin,
+    /// They are for a workspace at an HTTPS address by a name, one for each device.
+    #[error("the security keys installed can't confirm anything at this address")]
+    Keys,
     #[error(transparent)]
     Certificate(#[from] CertificateError),
     #[error("the certificate can't be served: {0}")]
@@ -65,6 +69,8 @@ pub struct NetworkOptions {
     pub served: Served,
     /// The Althar this is, which anyone who can reach it may ask.
     pub version: String,
+    /// The security keys its devices' answers to permissions are confirmed with, where its administrator installed any.
+    pub confirmed_by: Option<ConfirmedBy>,
 }
 
 /// What the listener stands on.
@@ -118,6 +124,7 @@ struct OwnNetwork {
     origin: String,
     host: String,
     version: String,
+    confirming: Option<Confirming>,
 }
 
 impl Door for OwnNetwork {
@@ -139,9 +146,19 @@ impl Door for OwnNetwork {
                 });
                 return Ok(reply(StatusCode::OK, &info));
             }
+            if let Some(page) = self.confirming.as_ref().and_then(|keys| keys.page(&asked)) {
+                return page;
+            }
             if asked.head.method != Method::POST || !asked.sends_json() {
                 return Err(Turned::Away);
             }
+            let asked = match &self.confirming {
+                None => asked,
+                Some(keys) => match keys.answer(asked).await {
+                    Confirmed::Answered(answer) => return answer,
+                    Confirmed::Not(asked) => asked,
+                },
+            };
             if asked.is(&Method::POST, "/v1/connections/challenge") {
                 return challenge(&self.identities, asked).await;
             }
@@ -190,6 +207,23 @@ impl NetworkListener {
             // An address with a host, as every HTTPS one is, takes a port.
             let _ = origin.set_port(Some(port));
         }
+        let confirming = match options.confirmed_by {
+            None => None,
+            Some(ConfirmedBy {
+                credentials,
+                answers,
+            }) => {
+                let workspace_id = &on.identities.instance().workspace_id;
+                let keys = SecurityKeys::new(workspace_id, &origin, credentials);
+                Some(Confirming {
+                    keys: keys.ok_or(NotListening::Keys)?,
+                    answers,
+                    identities: on.identities.clone(),
+                    clock: on.clock.clone(),
+                    origin: said(&origin).0,
+                })
+            }
+        };
         let (origin, host) = said(&origin);
         let door = OwnNetwork {
             identities: on.identities.clone(),
@@ -197,6 +231,7 @@ impl NetworkListener {
             origin: origin.clone(),
             host,
             version: options.version,
+            confirming,
         };
         let scope = scope.child();
         let doorway = Arc::new(Doorway::new(

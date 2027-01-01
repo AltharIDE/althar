@@ -15,6 +15,7 @@ mod hosts;
 mod issues;
 mod own;
 mod pull_requests;
+pub(super) mod reviewable;
 
 use std::collections::{HashMap, HashSet};
 
@@ -121,6 +122,10 @@ pub(super) struct Sighting {
     pub(super) key: String,
     /// Its page; empty where it has none.
     pub(super) url: String,
+    /// How a review of it is asked for: by its number where the project has one repository on a host, else by its link.
+    pub(super) named: String,
+    /// The head its latest review saw, where this is what was pushed after it.
+    pub(super) since: Option<String>,
     /// What it happened to, in a few words, as its run's history names it: `#12 Fix the login`, `DEV-3 Broken export`.
     pub(super) title: String,
     /// A pull request's head as its listing gave it.

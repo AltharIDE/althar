@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import {
+  copyFileSync,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -480,6 +481,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         const wrote = join(home, 'profile', 'logs', `${name}.log`)
         if (existsSync(wrote))
           writeFileSync(join('test-results', `native-${name}-${child.pid}.log`), readFileSync(wrote, 'utf8').slice(-100_000))
+      }
+      // And its store as it stands, which says what a task waits for.
+      for (const beside of ['', '-wal']) {
+        const store = join(home, 'profile', `althar.sqlite${beside}`)
+        try {
+          copyFileSync(store, join('test-results', `native-store-${child.pid}.sqlite${beside}`))
+        } catch {
+          // Not made yet, or not to be read just now: the failure is said without it.
+        }
       }
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)

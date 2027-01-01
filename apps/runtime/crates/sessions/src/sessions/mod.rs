@@ -60,6 +60,7 @@ use althar_agents::system::Variables;
 use althar_git::Git;
 use althar_git::push_guard::Guards;
 use althar_kit::background::{Background, KeyedLock, Latch, Scope};
+use althar_kit::files::TaskRoot;
 use althar_kit::machine::spawner::Spawner;
 use althar_kit::time::Zone;
 use althar_record::Ledger;
@@ -92,7 +93,7 @@ pub struct Parts {
     pub reads: Reads,
     pub launch: Launch,
     pub artifacts: Artifacts,
-    pub worktree_root: PathBuf,
+    pub worktree_root: TaskRoot,
     /// The environment Althar runs in, which its agents' come of.
     pub environment: Variables,
     /// Where Althar keeps the programs it downloads for its agents: one of the person's own is anywhere else.

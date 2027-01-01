@@ -30,6 +30,10 @@ pub trait Agents: Send + Sync {
     /// There is a place for the turn a thread's session asked for one for.
     fn wake(&self, thread_id: &str);
 
+    /// Lets a thread's session go where it is idle and nothing waits to be said to it, looked at under its thread's lock: whether it
+    /// went. What is said to it after starts it again.
+    fn retire_idle<'a>(&'a self, thread_id: &'a str, session_id: &'a str) -> BoxFuture<'a, bool>;
+
     /// Starts the agent last on a thread again; false where none ever was.
     fn start_last<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<bool, SessionError>>;
 }
@@ -81,6 +85,15 @@ impl Agents for Later {
         if let Some(sessions) = self.sessions() {
             sessions.wake(thread_id);
         }
+    }
+
+    fn retire_idle<'a>(&'a self, thread_id: &'a str, session_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match self.sessions() {
+                Some(sessions) => sessions.retire_idle(thread_id, session_id).await,
+                None => false,
+            }
+        })
     }
 
     fn start_last<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<bool, SessionError>> {
