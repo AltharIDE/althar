@@ -43,6 +43,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly as?: Who
   /** The paired device it is made as (`pair`), over the HTTPS listener. */
   readonly by?: string
+  /** It is made over the private socket the person lets the command line in by (`commandLine`). */
+  readonly over?: 'the command line'
   /** The challenge it is approved by, which `BeginApproval` gave, signed by the phone it is made as, or by another's key (`signedBy`). */
   readonly approval?: { readonly of: Ref; readonly signedBy?: string }
   /** The command it is, by a name of the scenario's: steps of one name share its id, as a retry does. Each is its own unless said. */
@@ -105,6 +107,11 @@ export type Step =
   | { readonly online: boolean; readonly during?: true }
   /** The app says whether the person's Althar account is on, as its feature flag does: off as each launch starts; then a settle. */
   | { readonly accounts: boolean }
+  /**
+   * The app says whether the person lets the command line in, off as each launch starts; then the socket is open, or shut: what the
+   * profile says of it, or why a client finds none.
+   */
+  | { readonly commandLine: boolean }
   /** Althar Cloud, faked (cloud.ts), from here on as this says; or, `heard`, every call made of it since that was last asked: the answer. */
   | { readonly cloud: CloudAct | 'heard' }
   /** What one of the person's workers does (workers.ts), by its name, its strings references too; then a settle: the answer. */

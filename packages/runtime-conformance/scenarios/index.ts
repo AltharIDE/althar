@@ -6,6 +6,7 @@ import { approvals } from './approvals'
 import { askedReviews } from './askedReviews'
 import { attention } from './attention'
 import { cutHalfWay } from './cutHalfWay'
+import { commandLine } from './commandLine'
 import { devices } from './devices'
 import { drafts } from './drafts'
 import { editors } from './editors'
@@ -148,6 +149,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...judging,
   ...attention,
   ...devices,
+  ...commandLine,
   ...workers,
   ...workerRuns,
   ...workerMoves,

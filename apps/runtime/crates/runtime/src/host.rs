@@ -50,6 +50,8 @@ struct Told {
     load: bool,
     /// Whether the person's Althar account is on (`accounts`), where that is said before the runtime is open.
     accounts: Option<bool>,
+    /// Whether the person lets the command line in (`command-line`), where that is said before the runtime is open.
+    command_line: Option<bool>,
     /// The proxies its own requests go by (`proxy`), once the app has said others than it started with.
     proxies: Option<Proxies>,
 }
@@ -250,6 +252,9 @@ impl Host {
         if let Some(on) = self.told.accounts.take() {
             runtime.cloud().turn(on);
         }
+        if let Some(on) = self.told.command_line.take() {
+            self.let_command_line_in(&runtime, on);
+        }
         // As the app said while it started.
         runtime.load().meter(self.told.load);
         if let Some(proxies) = &self.told.proxies {
@@ -354,6 +359,14 @@ impl Host {
                     }
                 }
             }
+            Some("command-line") => {
+                if let Some(on) = on("on") {
+                    match self.runtime.clone() {
+                        Some(runtime) => self.let_command_line_in(&runtime, on),
+                        None => self.told.command_line = Some(on),
+                    }
+                }
+            }
             // The computer's settings changed, as a laptop's do between the office and home.
             Some("proxy") => {
                 let proxies = said_proxies(message);
@@ -385,6 +398,14 @@ impl Host {
             _ => {}
         }
         Heard::GoesOn
+    }
+
+    /// Opens the command line's socket, or shuts it, as the person's switch says.
+    fn let_command_line_in(&self, runtime: &Arc<Runtime>, on: bool) {
+        let turning = runtime.command_line().turn(on);
+        // Its own opening and shutting wait for each other, the runtime's stop among them, which it isn't cut short by.
+        self.background
+            .finish("Host.commandLine", &self.clients, turning);
     }
 
     /// A folder the person chose in the app's picker, or dropped on it: its grant goes back, for the window to open it by.
