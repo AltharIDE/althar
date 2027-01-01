@@ -112,7 +112,7 @@ impl Look<'_> {
         let Some(round) = of.checking_on(&self.link.task_id, url).await? else {
             return Ok(false);
         };
-        if of.asks_nobody(&round.task_id).await?.is_some() {
+        if of.asks_nobody().is_some() {
             return Ok(false);
         }
         let Some(pushed) = round.pushed_head.clone() else {

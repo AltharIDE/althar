@@ -476,9 +476,12 @@ describe('a tracker whose issues are a repository’s', () => {
           'https://api.host.test/repos/meridian/api/issues/comments/6',
           { json: { issue_url: 'https://api.host.test/repos/meridian/api/issues/13' } },
         ],
+        ['GET', 'https://api.host.test/repos/meridian/api/issues/comments/7', { json: { issue_url: 'no address' } }],
       ])
       assert.isTrue(yield* commentOnIssue('github', github.api, issue, '5'))
       assert.isFalse(yield* commentOnIssue('github', github.api, issue, '6'))
+      // Whose it is can't be read from an address that can't: it says so, and is neither.
+      assert.strictEqual((yield* Effect.flip(commentOnIssue('github', github.api, issue, '7'))).reason, 'invalid_response')
       const linear = apiOf('linear', [
         [
           'POST',

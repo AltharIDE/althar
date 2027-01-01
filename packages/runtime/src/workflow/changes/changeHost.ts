@@ -2299,13 +2299,16 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       Effect.catchCause((cause) => Effect.as(Effect.logWarning('A task’s pull request did not follow its title', cause), [])),
     )
 
-  /** As `followTitle`, in the background; what a host refused goes in the task's thread, where the person renamed it. */
-  const followTitleLater = (taskId: string) =>
+  /**
+   * As `followTitle`, in the background; what a host refused goes in the task's thread, where the person renamed it. `alone` has
+   * the task to itself as it follows, and reads the title then: of two renames, the last one's is what the host is left with.
+   */
+  const followTitleLater = (taskId: string, alone: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) =>
     Effect.asVoid(
       Effect.forkIn(
         provide(
           Effect.gen(function* () {
-            const { refused } = yield* followTitleOf(taskId)
+            const { refused } = yield* alone(followTitleOf(taskId))
             if (refused.length === 0) return
             const sql = yield* SqlClient.SqlClient
             const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`

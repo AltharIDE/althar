@@ -245,11 +245,23 @@ impl Listening {
             _ => looked,
         };
         let conflicts = round.on()?;
+        // Not come in, the branch here isn't what the lead did: the round waits for its work, unless the person stopped the lead.
+        let away = self.work_back_of(&round).await?;
+        if let Some(away) = away.as_ref().filter(|_| !how.stopped) {
+            return self.awaits_back(&round, &conflicts, away).await;
+        }
+        self.looked_for().came_back(&round.task_id);
         let Standing {
             mut failures,
             uncommitted,
             ..
         } = self.round_stands(&round.task_id, &conflicts).await?;
+        // The workspace's copy may be behind the worker's, which is the branch as it is: nothing is settled, or pushed, on it.
+        if let Some(away) = away {
+            let why =
+                format!("What the lead did on its worker didn't come back to be looked at: {away}");
+            failures.insert(0, why);
+        }
         let ended = self.ended_of(&round.task_id, &conflicts).await?;
         // Asked to fix the checks on what Althar pushed: what it pushed is where a fix goes on top.
         let fixing = round.pushed_head.as_deref();
@@ -337,7 +349,49 @@ impl Listening {
         Ok(self.ledger.write(None, failing).await?)
     }
 
-    async fn say_of(&self, round: &Round, said: Notice) -> Result<(), Failed> {
+    /// A round's lead's work brought back from its worker: none where it came, or it works here; else why not, in a sentence. A
+    /// worker that isn't connected is only said to be away: the round is looked at once its work comes in, with nothing for the
+    /// person to try meanwhile.
+    async fn work_back_of(&self, round: &Round) -> Result<Option<String>, Failed> {
+        let refused = self.work_back.from_worker(&round.task_id, None).await?;
+        Ok(refused.map(|refused| match refused.is_away() {
+            true => format!("{} isn’t connected.", refused.name),
+            false => refused.words,
+        }))
+    }
+
+    /// A round whose lead's work on its worker couldn't come in waits for it: said in the thread once, for as long as the reason
+    /// stays.
+    async fn awaits_back(
+        &self,
+        round: &Round,
+        conflicts: &[Conflict],
+        why: &str,
+    ) -> Result<(), Failed> {
+        const NOT_IN: &str = "The lead’s work on its worker hasn’t come in yet.";
+        let waits = format!("{NOT_IN} {why}");
+        let task = round.task_id.as_str();
+        let is_new = self.looked_for().wait_back(task, &round.id, waits);
+        self.shows_again(task).await?;
+        if !is_new {
+            return Ok(());
+        }
+        let on = where_line(conflicts);
+        let said = Notice::warning(NOT_IN).saying(format!(
+            "{why} Althar looks at the conflict with {on} once it comes in, without asking the lead again."
+        ));
+        self.say_of(round, said).await
+    }
+
+    /// A round that waited for its lead's work, looked at again now it has come in. For whoever has its task to itself.
+    pub(in crate::changes) async fn look_back_again(&self, task_id: &str) -> Result<(), Failed> {
+        match self.looked_for().waits_back(task_id) {
+            Some((round_id, _)) => self.settle_round(&round_id, Settling::default()).await,
+            None => Ok(()),
+        }
+    }
+
+    pub(super) async fn say_of(&self, round: &Round, said: Notice) -> Result<(), Failed> {
         let round = round.clone();
         let saying = move |writing: &Writing<'_>| keeping::say(writing, round.thread(), said);
         Ok(self.ledger.write(None, saying).await?)
@@ -370,11 +424,20 @@ impl Listening {
             return Ok(());
         }
         let conflicts = round.on()?;
-        let standing = self.round_stands(&round.task_id, &conflicts).await?;
         let stopped = self.stop_since(&round).await?.is_some();
+        // Not brought back, the workspace's copy isn't the branch as it is: the lead is asked again rather than the round settled.
+        let away = match round.pushed_head.is_some() || stopped {
+            true => None,
+            false => self.work_back_of(&round).await?,
+        };
+        let standing = self.round_stands(&round.task_id, &conflicts).await?;
         if round.pushed_head.is_some() || standing.unread || stopped {
             let how = Settling::because(STOPPED_MIDWAY);
             return self.settle_round(id, how).await;
+        }
+        // Its lead's work on its worker not in yet, what is here says nothing of how far it got: it waits for that.
+        if let Some(away) = away {
+            return self.awaits_back(&round, &conflicts, &away).await;
         }
         if standing.failures.is_empty() {
             return self.settle_round(id, Settling::default()).await;

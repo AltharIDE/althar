@@ -390,6 +390,21 @@ describe('Jira Cloud', () => {
     }),
   )
 
+  it.effect('names a site to the gateway by its id alone, whatever is in it', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = cloud([
+        ['GET', `${CLOUD}/issue/HHH-20844?${FIELDS}`, { status: 401, text: '' }],
+        ['GET', `${SITE}/_edge/tenant_info`, { json: { cloudId: '../../me?a=b#c' } }],
+        ['GET', /^https:\/\/api\.atlassian\.com\/ex\/jira\//, { json: cloudIssue() }],
+      ])
+      yield* tracker.issue('HHH-20844')
+      assert.strictEqual(
+        sent.at(-1)?.url,
+        `https://api.atlassian.com/ex/jira/..%2F..%2Fme%3Fa%3Db%23c/rest/api/3/issue/HHH-20844?${FIELDS}`,
+      )
+    }),
+  )
+
   it.effect('takes a site by its origin, whatever page of it was pasted', () =>
     Effect.gen(function* () {
       const board = `${SITE}/jira/software/projects/HHH/boards/3`

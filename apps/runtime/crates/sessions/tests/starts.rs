@@ -15,7 +15,9 @@ use althar_rt_sessions::sessions::left_running::{
     InHand, LeftEnded, LeftRunning, command_of_call, exit_code_in, printed_more, serving_at,
     still_busy,
 };
+use althar_rt_sessions::sessions::sent_words;
 use althar_rt_sessions::sessions::start_words::{agent_said, starts_again, while_words};
+use althar_rt_workers::execution::WentThere;
 
 use common::place::{part, same};
 use common::support::home::{list, text};
@@ -140,6 +142,16 @@ fn shown(input: &Json) -> Json {
     }
 }
 
+fn sent(input: &Json) -> Json {
+    let is = |name: &str| input.get(name) == Some(&Json::Bool(true));
+    let went = WentThere {
+        bytes: part(input, "bytes").unwrap(),
+        is_thin: is("thin"),
+        keeps: is("keeps"),
+    };
+    Json::from(sent_words(went, "Studio"))
+}
+
 fn busy(input: &Json) -> Json {
     let background: Vec<LeftRunning> = list(input.get("background")).iter().map(left).collect();
     let hand = InHand {
@@ -175,6 +187,7 @@ fn it_says_and_reads_what_the_typescript_does() {
                 Json::from(command_of_call(call, text(input.get("name").unwrap())))
             }
             "shown" => shown(&input),
+            "sent" => sent(&input),
             _ => busy(&input),
         };
         same(&name, &gave, &kept);

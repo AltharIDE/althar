@@ -1099,6 +1099,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     a view that moves something itself, asking for each next frame, had a board's rows all drawn ahead in one frame of a tab's
     slide. It waits for those too, a second at the most, as some have no end. `Window::once_still` has an app's own work wait
     the same way.
+255. **What a press starts begins as its first frame shows** (`gpui`). A page's first frame takes as long as several, and what moved
+    in it was that much further on in the next: a page came in with its first steps never seen. After a press or a key, the time
+    that what moves reads (`BackgroundExecutor::now`) starts as the next frame shows, late as that may be, and goes on as time
+    does from there, as a browser starts an animation once it can show it. It is the display's again once nothing moves, or is
+    made up for by a twentieth where something always does. What stalls on its way isn't waited for, and neither a scroll nor a
+    timer goes by it.
 
 ### What the patches don't do yet
 

@@ -195,6 +195,7 @@ impl Runs {
             model: Some(next.model),
             said: Some((said, stalled)),
             missed: with_end,
+            itself: true,
             ..Carrying::of(
                 StepAnswer::Retry(onto),
                 inner.sends_by(payload).await?,

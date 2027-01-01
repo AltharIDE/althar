@@ -29,6 +29,7 @@ pub mod left_running;
 pub mod loading;
 mod moving;
 mod natives;
+mod on_worker;
 mod outfitting;
 pub mod ports;
 pub mod pursuing;
@@ -50,6 +51,7 @@ mod stopping;
 mod supervising;
 pub mod switching;
 mod undoing;
+pub mod worker_waits;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -117,6 +119,8 @@ pub struct Parts {
     pub tools: Arc<ToolServer>,
     pub agents: Arc<dyn AgentsHere>,
     pub outfit: Arc<dyn Outfit>,
+    /// The workers tasks run on; none where this runtime has none.
+    pub workers: Option<OnWorkers>,
     pub folders: Arc<dyn FoldersReady>,
     /// The threads an agent can run on.
     pub may_run: Arc<dyn MayRun>,
@@ -189,5 +193,6 @@ impl Core {
     }
 }
 
+pub use self::on_worker::{OnWorkers, sent_words};
 pub use self::service::{NotStarted, Sessions};
 pub use self::starting::Asked;

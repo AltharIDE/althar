@@ -3,6 +3,7 @@ import { accounts } from './accounts'
 import { agentMerges } from './agentMerges'
 import { answers } from './answers'
 import { approvals } from './approvals'
+import { askedReviews } from './askedReviews'
 import { attention } from './attention'
 import { devices } from './devices'
 import { drafts } from './drafts'
@@ -54,6 +55,7 @@ import { pushes } from './pushes'
 import { questions } from './questions'
 import { resolving } from './resolving'
 import { reads } from './reads'
+import { recovering } from './recovering'
 import { releaseActs } from './releaseActs'
 import { releases } from './releases'
 import { resuming } from './resuming'
@@ -152,11 +154,13 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...finishing,
   ...reviewing,
   ...reviewsCut,
+  ...askedReviews,
   ...shipReviews,
   ...handing,
   ...outside,
   ...stopping,
   ...resuming,
+  ...recovering,
   ...rounds,
   ...teams,
   ...questions,

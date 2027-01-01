@@ -93,26 +93,31 @@ const byRole = (all: ReadonlyArray<{ readonly role: Role }>, { named }: Naming) 
   return roles
 }
 
-export const transcriptOf = (ran: Ran, names: Naming): Transcript => {
+/**
+ * What a run told, its ids named in the order it is read: step by step, each answer and then its feed. Where the feed isn't
+ * compared (`feedNames` false), as what it held of a step is a matter of time, it names only what nothing else told.
+ */
+export const transcriptOf = (ran: Ran, names: Naming, feedNames = true): Transcript => {
   const { named } = names
   const answers: Record<string, unknown> = {}
   const feed: Record<string, unknown> = {}
   const told = causesTold()
   const shown = new Map<string, string>()
-  for (const { step, given, feed: heard, during = false } of ran.steps) {
-    answers[step] = alike(byName(given), named, isApart)
-    feed[step] = feedOf(heard as ReadonlyArray<Heard>, names, told, shown, during)
+  const hears = ({ step, feed: heard, during }: Ran['steps'][number]) => {
+    feed[step] = feedOf(heard as ReadonlyArray<Heard>, names, told, shown, during === true)
+  }
+  for (const one of ran.steps) {
+    answers[one.step] = alike(byName(one.given), named, isApart)
+    if (feedNames) hears(one)
   }
   const { sessions, tools, prompts, given, answered } = ran.agents
-  return {
-    answers,
-    feed,
-    agents: {
-      sessions: byWhatTheySay(sessions, names),
-      tools: alike(tools, named),
-      prompts: byWhatTheySay(prompts, names),
-      given: byRole(given, names),
-      answered: byRole(answered, names),
-    },
+  const agents = {
+    sessions: byWhatTheySay(sessions, names),
+    tools: alike(tools, named),
+    prompts: byWhatTheySay(prompts, names),
+    given: byRole(given, names),
+    answered: byRole(answered, names),
   }
+  if (!feedNames) ran.steps.forEach(hears)
+  return { answers, feed, agents }
 }

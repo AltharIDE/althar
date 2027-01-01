@@ -16,10 +16,12 @@ use althar_rt_place::agents::reaching::Start;
 use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_store::ActError;
+use althar_rt_store::worker_wait::WorkerHold;
 use althar_wire::generated::ToolRole;
 use futures_util::future::BoxFuture;
 
 use super::errors::SessionFailed;
+use super::worker_waits::WorkerWait;
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::StandIn;
 
@@ -354,6 +356,15 @@ pub struct PlaceAsked {
 /// out not to.
 pub type Place = Box<dyn Send + Sync>;
 
+/// A task's worker that has no room for its lead's start now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldBy {
+    pub worker_id: String,
+    /// The task it runs, where it is known.
+    pub task_id: Option<String>,
+    pub hold: WorkerHold,
+}
+
 /// A turn that carries what the person said to a task's lead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PersonsTurn {
@@ -365,6 +376,21 @@ pub struct PersonsTurn {
 
 /// What stands around a task's turns: the places agents take on this computer, and what its runs keep as a turn begins.
 pub trait AroundTurns: Send + Sync {
+    /// Whether another task's run on a lead's worker is its to wait for in Up next.
+    fn gates_starts(&self) -> bool {
+        false
+    }
+
+    /// Before a task's lead starts: what lets its worker go for others once the start ends, dropped however it ends; or what
+    /// holds the worker, when the lead starts there once it is free. Where its task runs here, nothing holds it.
+    fn start_gate<'a>(
+        &'a self,
+        _task_id: &'a str,
+        _thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Place, HeldBy>> {
+        Box::pin(async { Ok(Box::new(()) as Place) })
+    }
+
     /// A place for it, where there is one now. None waits for one: `Sessions::wake` says there may be, and it asks again,
     /// keeping its turn in the line.
     fn place(&self, asked: PlaceAsked) -> BoxFuture<'_, Option<Place>>;
@@ -421,6 +447,8 @@ pub struct Times {
     pub coordinator_idle: Duration,
     /// How long a session rests before its agent is asked to compact a full context.
     pub compaction_idle: Duration,
+    /// How a lead's start waits for its task's worker.
+    pub worker_wait: WorkerWait,
 }
 
 /// Every so often, for a while.
@@ -458,6 +486,7 @@ impl Default for Times {
             trails: seconds(1),
             coordinator_idle: seconds(30 * 60),
             compaction_idle: seconds(60 * 60),
+            worker_wait: WorkerWait::default(),
         }
     }
 }

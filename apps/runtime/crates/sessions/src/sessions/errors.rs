@@ -36,6 +36,8 @@ pub struct SessionFailed {
     pub model_refused: Option<String>,
     /// Its thread's stop ended it before it started: what asked for it was stopped, nothing failed of its own.
     pub stopped: bool,
+    /// Another run took its worker before it could start there: it waits for the worker again.
+    pub worker_taken: bool,
     /// Only Althar closing called it off: what it was for goes on in the next launch.
     pub quit: bool,
 }
@@ -48,6 +50,16 @@ impl SessionFailed {
             agent_id: agent_id.to_owned(),
             reason: words.clone(),
             summary: words,
+            ..Self::default()
+        }
+    }
+
+    /// One whose worker another run took, as it is said where it doesn't wait for it again.
+    pub(super) fn worker_taken(reason: &str) -> Self {
+        Self {
+            reason: reason.to_owned(),
+            summary: format!("{reason} Try again once it is free."),
+            worker_taken: true,
             ..Self::default()
         }
     }

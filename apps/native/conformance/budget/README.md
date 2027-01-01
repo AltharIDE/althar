@@ -193,6 +193,8 @@ the same measure, from inside:
 - **A trackpad's flick**, over a long thread and a full board. The fingers quicken for 240 ms to 2,400 px a second and let go,
   and what runs on slows as a Mac's does. The pad says so every 8 ms, up to 1.5 off its beat, and is heard 1 to 2.5 later, in
   step with no display. That is a pad's timing as it is taken to be, not as measured on one.
+  Settings, the automations page and a tree of files end before it does. Both apps are judged to there, by where Electron's frames
+  say the page stood; figures from before 1 January 2027 went on counting past it, in the native app.
 - **A motion**, as the finder opens and shuts, and words and marks as an agent answers: the time each frame's motion was drawn at,
   against when the frame is seen.
 

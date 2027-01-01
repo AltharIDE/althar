@@ -17,7 +17,6 @@ use althar_rt_store::reads::first;
 use althar_rt_store::{ReadError, content};
 
 use super::super::capacity::OnStep;
-use super::super::carrying::{Carrying, Picked, StepAnswer};
 use super::super::record::{Planned, Run};
 use super::super::service::Runs;
 use super::super::stuck_info::StepKind;
@@ -204,30 +203,11 @@ impl Runs {
         let (run, said) = (on.run.clone(), started_again(key));
         let says = inner.write(move |writing| run.say(writing, &said));
         says.await?;
-        let onto = Picked {
-            agent_id: again.agent_id,
-            ..Picked::default()
-        };
         let payload = fields! { "threadId" => &on.run.thread, "startedAgain" => &on.attempt.id };
-        let carrying = Carrying {
-            model: Some(again.model),
-            effort: Some(again.effort),
-            ..Carrying::of(
-                StepAnswer::Retry(onto),
-                inner.sends_by(payload).await?,
-                None,
-            )
-        };
-        let carried = inner.carries_on(&on.run, Some(&on.attempt.id), &asked, carrying);
-        let Err(error) = carried.await else {
+        let Err(error) = inner.tried_again(on, &asked, (again, payload)).await else {
             return Ok(());
         };
-        if error.is_quit() {
-            return Ok(());
-        }
-        let asks = (asked.with("why", "failed_to_start")).with("detail", inner.summarized(error));
-        inner.stuck(&on.run, Some(&on.attempt.id), asks).await?;
-        Ok(())
+        Ok(inner.not_carried_on(on, asked, error).await?)
     }
 
     async fn carries_on_lost(&self, ended: &SessionEnd) -> Result<(), SessionError> {

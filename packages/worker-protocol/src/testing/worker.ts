@@ -5,11 +5,14 @@ import { Client, credentials } from '@grpc/grpc-js'
 
 import { agentPreviewMethod } from '../agentRuns/agentPreviews.ts'
 import { runAgentMethod } from '../agentRuns/agentRuns.ts'
+import { agentToolsMethod } from '../agentRuns/agentTools.ts'
 import {
   type AgentHomeFrame,
   AgentHomeFrameSchema,
   AgentPreviewRequestSchema,
   AgentPreviewResponseSchema,
+  AgentToolsRequestSchema,
+  AgentToolsResponseSchema,
   AgentWorkerFrameSchema,
 } from '../index.ts'
 
@@ -17,6 +20,9 @@ import {
  * A worker's side of its agent stream, for a harness: it comes in over TLS with the certificate the workspace signed for its
  * key, as a worker does, and says what it is told to.
  */
+
+/** The most of what an agent asks of the tools that one frame carries. */
+const TOOLS_CHUNK = 2_048
 
 /** Where a worker reaches its workspace, and what it proves itself with, each PEM. */
 export interface WorkerTarget {
@@ -80,6 +86,29 @@ export const connectWorker = (target: WorkerTarget, hears: (said: HomeSaid) => v
       carries.on('data', (bytes: Buffer) => served.write(fromBinary(AgentPreviewResponseSchema, bytes).data))
       carries.on('end', () => served.end())
       carries.on('error', () => served.destroy())
+    },
+    /** Carries what an agent of a run asks of the workspace's tools, over the connection it made there. */
+    tools: (runId: string, asks: Duplex) => {
+      const { path, requestSerialize, responseDeserialize } = agentToolsMethod
+      const carries = client.makeBidiStreamRequest(path, requestSerialize, responseDeserialize)
+      const says = (payload: MessageInitShape<typeof AgentToolsRequestSchema>['payload']) =>
+        carries.write(
+          Buffer.from(
+            toBinary(
+              AgentToolsRequestSchema,
+              create(AgentToolsRequestSchema, { payload } as MessageInitShape<typeof AgentToolsRequestSchema>),
+            ),
+          ),
+        )
+      says({ case: 'runId', value: runId })
+      asks.on('data', (data: Buffer) => {
+        for (let at = 0; at < data.length; at += TOOLS_CHUNK) says({ case: 'data', value: data.subarray(at, at + TOOLS_CHUNK) })
+      })
+      asks.on('end', () => carries.end())
+      asks.on('error', () => carries.cancel())
+      carries.on('data', (bytes: Buffer) => asks.write(fromBinary(AgentToolsResponseSchema, bytes).data))
+      carries.on('end', () => asks.end())
+      carries.on('error', () => asks.destroy())
     },
     leave: () => {
       call.cancel()

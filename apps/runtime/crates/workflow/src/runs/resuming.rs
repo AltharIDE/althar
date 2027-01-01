@@ -167,7 +167,10 @@ impl Inner {
             model: held.model.clone(),
             effort: None,
         });
-        let carrying = Carrying::of(again.clone(), envelope, None);
+        let carrying = Carrying {
+            itself: true,
+            ..Carrying::of(again.clone(), envelope, None)
+        };
         let carried = self.carries_on(run, Some(&held.attempt_id), &info, carrying);
         let Err(error) = carried.await else {
             return Ok(());

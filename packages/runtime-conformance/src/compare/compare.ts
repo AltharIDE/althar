@@ -47,8 +47,17 @@ const lets = ({ at, scenario, one, other }: Accepted, name: string) => {
     (other === undefined || other === difference.other)
 }
 
-/** Where two runs of a scenario differ, in what they answered, their feed, what their agents received, their stores and what they left on the disk. */
-export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray<Accepted> = accepted()): ReadonlyArray<Difference> => {
+/**
+ * Where two runs of a scenario differ, in what they answered, their feed, what their agents received, their stores and what
+ * they left on the disk. `feedNames` is false where the scenario doesn't have their feeds compared (`transcriptOf`).
+ */
+export const compare = (
+  name: string,
+  one: Ran,
+  other: Ran,
+  letBe: ReadonlyArray<Accepted> = accepted(),
+  feedNames = true,
+): ReadonlyArray<Difference> => {
   const left = (of: 'receipts' | 'observed' | 'owed') =>
     new Set(letBe.flatMap((one) => (one[of] === undefined || (one.scenario ?? name) !== name ? [] : [one[of]])))
   const [receipts, observed, owed] = [left('receipts'), left('observed'), left('owed')]
@@ -56,7 +65,7 @@ export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray
     const ran = withoutDone(withoutObserved(withoutReceipts(whole, receipts), observed), owed)
     const names = naming(ran)
     // The transcript first: the rows' new ids are named by where a client met them, where one did.
-    const { answers, feed, agents } = transcriptOf(ran, names)
+    const { answers, feed, agents } = transcriptOf(ran, names, feedNames)
     return { answers, feed, agents, tables: tablesNamed(ran, names), disk: alike(ran.disk, names.named) }
   }
   const [here, there] = [read(one), read(other)]
@@ -69,6 +78,9 @@ export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray
     ...differencesIn(here.disk, there.disk, 'disk › '),
   ].filter((difference) => !waived.some((let_) => let_(difference)))
 }
+
+/** Whether a scenario has the feeds compared. */
+export const comparesFeed = ({ compared }: Pick<Scenario, 'compared'>) => compared?.some((place) => place.startsWith('feed')) ?? true
 
 /**
  * Those of them where a scenario has the two compared: all of them, unless it says where (`Scenario.compared`). How often a row

@@ -7,7 +7,7 @@ const INPUT_QUIET = 100
 /**
  * How many threads have a turn under way, read from the runtime's own store as it runs: one with an agent, or words
  * queued for one that the clock, standing at `now`, no longer holds back, the earlier going with the last said. One that
- * waits on the person isn't, nor words whose agent ran out of usage: they wait for its reset, or for another agent's session.
+ * waits on the person isn't, nor words whose agent ran out of usage, over a restart too: they wait for its reset, or for another session.
  * Nor those of a lead with no turn now whose step is held, as for its service, or needs the person: they go with its next try.
  * Nor what is left for a lead's helper that ended without it: no turn takes it, unless it is asked more.
  * Nor what is queued to a lead whose task was discarded as its turn ended: no turn takes it.
@@ -24,7 +24,8 @@ export const turnsUnderWay = (profile: string, now: number): number => {
              AND NOT EXISTS (SELECT 1 FROM threads t JOIN tasks k ON k.id = t.task_id AND k.state = 'abandoned' WHERE t.id = thread_id)
              GROUP BY thread_id HAVING max(accepted_at) <= ?
          ) under WHERE NOT EXISTS (
-           SELECT 1 FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id AND s.state = 'active'
+           SELECT 1 FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id
+             AND s.id = (SELECT id FROM provider_sessions WHERE thread_id = under.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
            WHERE d.error_class = 'usage_limit'
              AND d.id = (SELECT id FROM turn_deliveries WHERE thread_id = under.thread_id ORDER BY requested_at DESC, rowid DESC LIMIT 1)
          ) AND NOT EXISTS (

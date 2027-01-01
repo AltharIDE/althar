@@ -27,7 +27,7 @@ import { parseArgs } from 'node:util'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb } from '../../../desktop/scripts/display'
 import { insideElectron, insideNative, type Seen } from './inside'
-import { flick, type Judder, movedUnevenly, scrolledUnevenly, share } from './judder'
+import { flick, type Flick, type Judder, type Shown, shownTo, movedUnevenly, scrolledUnevenly, share } from './judder'
 import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
@@ -237,6 +237,11 @@ const spent = (hand: Hand) => {
     }, 0)
 }
 
+/** How far each page scrolled went in Electron, in px, for the native app to be judged no further. */
+const ends = new Map<string, number>()
+/** One that goes less far than this, in px, says nothing of a scroll. */
+const REACHES = 100
+
 const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof seeded>>) => {
   const { act, at, open } = hand
   /** Every frame a figure is of, for one that is doubted. */
@@ -286,10 +291,13 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   }
 
   const every = (seen: Seen) => seen.showed?.[0]?.every ?? FRAME
-  /** A flick back and forward over (x, y): each frame against where the fingers had it. */
+  /**
+   * A flick back and forward over (x, y): each frame against where the fingers had it, to where the page ends, past which
+   * nothing moves. Electron's frames say where it stood, and it goes first; the native app's say how far it was asked to go.
+   */
   const flicked = async (what: string, x: number, y: number, way: '' | ' across' | ' wandering' = '', first: 1 | -1 = 1) => {
     const seen: Seen[] = []
-    const all: Judder[] = []
+    const all: { frames: ReadonlyArray<Shown>; hand: Flick; every: number }[] = []
     begins()
     for (let n = 0; n < rounds * 2; n++) {
       const hand = flick({ seed: n + 1 })
@@ -298,10 +306,17 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       const one = await act(`flick ${Math.round(x)} ${Math.round(y)}${way} ${JSON.stringify(deltas)}`)
       const frames = (one.showed ?? []).map(({ at, scrolled }) => ({ at, stands: Math.abs(scrolled) }))
       seen.push(one)
-      all.push(scrolledUnevenly(frames, hand, every(one)))
+      all.push({ frames, hand, every: every(one) })
     }
+    if (app === 'electron') ends.set(what, Math.min(...all.map(({ frames }) => frames.at(-1)?.stands ?? 0)))
+    const end = ends.get(what) ?? Number.POSITIVE_INFINITY
+    if (end < REACHES) {
+      say(`  ${what}: left out, it goes ${round(end)} px`)
+      return
+    }
+    const judged = all.map((one) => scrolledUnevenly(shownTo(one.frames, end), one.hand, one.every))
     keep(what, seen)
-    row(`${what}, a trackpad's flick`, evenly(all, 'px', seen))
+    row(`${what}, a trackpad's flick`, evenly(judged, 'px', seen))
   }
 
   /** What moves by itself after an act: each frame's own time against when it was seen. */

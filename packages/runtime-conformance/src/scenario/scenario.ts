@@ -111,8 +111,8 @@ export type Step =
   | { readonly worker: string; readonly does: WorkerAct; readonly during?: true }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string>; readonly during?: true }
-  /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
-  | { readonly relaunch: 'quit' | 'crash' }
+  /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle, or, `during`, what it carries on by itself goes on past it. */
+  | { readonly relaunch: 'quit' | 'crash'; readonly during?: true }
 
 export interface Scenario {
   readonly name: string

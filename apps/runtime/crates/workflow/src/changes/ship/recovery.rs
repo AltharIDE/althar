@@ -54,7 +54,7 @@ struct Left {
 }
 
 /// When Althar last carried a step on, and whether that was after a crash.
-fn last_carried(
+pub(crate) fn last_carried(
     connection: &Connection,
     run: &Run,
     node: &str,
@@ -71,7 +71,11 @@ fn last_carried(
 
 /// Whether Althar crashed on the step twice in a row, the second time within five minutes of carrying it on: nothing
 /// of the task's came after.
-fn crashed_again(connection: &Connection, run: &Run, node: &str) -> Result<bool, ReadError> {
+pub(crate) fn crashed_again(
+    connection: &Connection,
+    run: &Run,
+    node: &str,
+) -> Result<bool, ReadError> {
     let Some((at, true)) = last_carried(connection, run, node)? else {
         return Ok(false);
     };

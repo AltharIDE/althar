@@ -110,6 +110,12 @@ const told = (frames: ReadonlyArray<Shown>, every: number, lag: number, { off, u
   }
 }
 
+/** `frames` while what is scrolled is short of `end`, in px. */
+export const shownTo = (frames: ReadonlyArray<Shown>, end: number) => {
+  const there = frames.findIndex(({ stands }) => stands > end - 1)
+  return there === -1 ? frames : frames.slice(0, there)
+}
+
 /** What is scrolled, in px: each frame against where `flick` has it, at the lag that puts them nearest. */
 export const scrolledUnevenly = (all: ReadonlyArray<Shown>, { stands, judged: [from, to] }: Flick, every: number): Judder => {
   const frames = all.filter(({ at }) => at >= from && at <= to)

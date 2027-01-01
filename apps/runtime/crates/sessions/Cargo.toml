@@ -30,8 +30,10 @@ althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
 althar-rt-store = { path = "../store" }
+althar-rt-workers = { path = "../workers" }
 althar-rules = { path = "../rules" }
 althar-tools = { path = "../tools" }
+althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
@@ -44,6 +46,5 @@ tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
-althar-web = { path = "../web" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
