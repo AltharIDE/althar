@@ -1689,6 +1689,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // queued, for the host to confirm it or name the right one: told once, it is never told again.
         const waits = leaving && now.queueUnconfirmed === true && (before.queueWaits ?? 0) < QUEUE_WAITS
         const leftQueue = leaving && !waits
+        // Told of a send-back an earlier look kept and never ended, its lead still is.
+        const untold =
+          !leaving &&
+          before.queued !== true &&
+          before.leftQueue !== undefined &&
+          now.state === 'open' &&
+          now.queued === false &&
+          (yield* unfinished(link, 'queue_left', `queue_left:${before.leftQueue}`))
         const unsaid = before.queued === true && now.state === 'open' && now.queued === undefined
         const entered = before.queued !== true && now.state === 'open' && now.queued === true
         // What merging needs, read again where anything happened on it, its head moved, or it was read a while ago (DEV-204).
@@ -1716,14 +1724,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // While it is in the queue, it is worth asking about often: it lands, or comes back, as soon as the queue's checks end.
         if (after.queued === true) happened = true
         if (entered) yield* sayOn(link, queuedNote(name, now.target))
-        if (leftQueue) {
+        if (leftQueue || untold) {
           // Sent back for failing checks, or with no reason the host gives: what the merge-group build failed, read again as its
           // host has it, with the default branch on the same jobs.
           const queued =
             now.leftQueue === 'checks' || ((now.leftQueue === 'other' || now.leftQueue == null) && now.queueSha != null)
               ? yield* queueDetailOf(host, repository, now.queueSha, now.queueError, now.queueUnconfirmed === true)
               : null
-          yield* heard(link, 'queue_left', `queue_left:${after.leftQueue}`, {
+          const sentBack = {
             reason: now.leftQueue ?? 'other',
             sha: now.headSha,
             ...(queued === null
@@ -1735,7 +1743,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                   ...(queued.main === null ? {} : { main: queued.main }),
                   ...(queued.jobs === undefined ? {} : { jobs: queued.jobs }),
                 }),
-          })
+          }
           happened = true
           const head = leftQueueNote(name, now.leftQueue)
           const said = leftQueueForLead(name, now.leftQueue, queued)
@@ -1746,7 +1754,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           // The person's line names what failed, each linked to its page, and folds the logs' ends under it; what the lead is told
           // (the logs as text, their framing, its tools) stays the lead's. Where the build couldn't be read, the host's answer folds.
           const taken = leftQueueLinked(name, now.url, now.leftQueue, queued)
-          yield* sayOn(
+          const shown = sayOn(
             link,
             taken.title,
             own || now.leftQueue === 'removed' ? undefined : leftQueueUnclaimed(now.leftQueue, queued, repository.defaultBranch),
@@ -1755,6 +1763,10 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               logs: (queued?.jobs ?? []).map((job) => ({ name: job.name, url: job.url, log: job.tail, missing: job.missing })),
               details: queued !== null && queued.failing.length === 0 && queued.logs.length > 0 ? queued.logs.join('\n\n') : undefined,
             },
+          )
+          // Kept and shown together, once, however many looks its lead being told takes.
+          yield* (yield* SqlClient.SqlClient).withTransaction(
+            Effect.flatMap(heard(link, 'queue_left', `queue_left:${after.leftQueue}`, sentBack), (fresh) => (fresh ? shown : Effect.void)),
           )
           if (own) {
             // Not a conflict: an update from its target is update_branch or the queue, not a new round.
