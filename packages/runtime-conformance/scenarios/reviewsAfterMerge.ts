@@ -12,10 +12,11 @@ const its = { taskId: '$task.id' }
 
 const says = (review: 'review' | 'none' | null, more: With = {}): Step =>
   ({ call: 'SetReviewAfterMerge', with: { ...its, review }, during: true, ...more }) as Step
-const press = (call: 'FixAfterMerge' | 'LeaveAfterMerge', more: With = {}): Step => ({ call, with: its, during: true, ...more }) as Step
+export const press = (call: 'FixAfterMerge' | 'LeaveAfterMerge', more: With = {}): Step =>
+  ({ call, with: its, during: true, ...more }) as Step
 const worktree = '$worktrees/api/round-the-amounts/api'
 /** Merged at the head its lead's work has there. */
-const merges: ReadonlyArray<Step> = [
+export const merges: ReadonlyArray<Step> = [
   { commitAt: worktree, keep: 'one' },
   { call: 'Merge', with: { ...its, head: '$one', how: 'now' }, during: true },
 ]
@@ -35,7 +36,7 @@ const starts = {
 const under: ReadonlyArray<Step> = [...onHost(true).slice(0, -1), { ...starts, during: true }]
 
 /** One whose work Codex reads once it merged: said so before its lead begins. */
-const opened: ReadonlyArray<Step> = [
+export const opened: ReadonlyArray<Step> = [
   ...onHost(true).slice(0, -1),
   { online: false },
   starts,
@@ -44,7 +45,7 @@ const opened: ReadonlyArray<Step> = [
   ...goesOn(6),
 ]
 
-const works = [
+export const works = [
   { commit: 'one.ts', message: 'Round the amounts' },
   reports({ descriptions: [{ text: 'Rounds each amount to a whole cent.' }] }),
   { say: 'It is on its way.' },

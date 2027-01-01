@@ -188,6 +188,23 @@ describe('Merge when checks pass', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
+  it.live('a press that can’t be kept comes back in Althar’s words, never the store’s', () => {
+    const { service, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      yield* (yield* SqlClient.SqlClient).unsafe(
+        `CREATE TRIGGER held BEFORE INSERT ON errands BEGIN SELECT RAISE(ABORT, 'errands: the store said no'); END`,
+      )
+      yield* press(task, `head-${number}`)
+      assert.deepStrictEqual(yield* shown(task), {
+        press: 'cmd_1',
+        state: 'sent_back',
+        reason: 'Althar could not do that, and what it did is in its log. Try again.',
+      })
+    }).pipe(Effect.provide(layer(service)))
+  })
+
   it.live('a push after the press sends it back unmerged, and a press at a head that moved is refused', () => {
     const { service, checks, number } = host()
     const { working } = hosted(['meridian', 'api'])

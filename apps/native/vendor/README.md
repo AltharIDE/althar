@@ -1133,6 +1133,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     was built anew with it: a conversation in each step of a sizing, for its composer, whose field says each time that it is laid out
     otherwise. The one drawn alone takes its place in the other as that is prepainted.
 
+263. **What waits for the window to be still waits for what comes as a motion ends** (`gpui`). `Window::once_still` could run in the
+    moment between the end of a motion and the first frame of what `once_moved` held for it, which moves as it comes in: the
+    rows still to come of the files of a change were drawn in the midst of its lines' colours coming in. And a screen can tell whether the
+    person pressed since it last asked (`presses`), and whether what they pressed is yet to show (`press_is_to_show`), for
+    what it holds while something moves never to hold up a press.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

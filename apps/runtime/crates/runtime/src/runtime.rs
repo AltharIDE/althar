@@ -187,11 +187,14 @@ impl UnderWay {
     }
 }
 
-/// Records that a launch ended, once nothing of it runs any more.
+/// Records that a launch ended, once nothing of it runs any more, and lets go of the profile: what the runtime was made of
+/// holds on to itself, so its store would stay open for as long as this process.
 async fn ends(launch: &Launch, ledger: &Ledger) {
     if let Err(error) = launch.ended(ledger).await {
         tracing::warn!(error = %error, "The end of the launch couldn't be recorded");
     }
+    let store = ledger.store().clone();
+    let _ = tokio::task::spawn_blocking(move || store.close()).await;
 }
 
 /// What only the runtime's host can do, which the runtime asks of it: Althar's app, or a workspace's own service.
@@ -1426,7 +1429,7 @@ impl Runtime {
         self.above.over().await
     }
 
-    /// Records that it ended, once nothing of it runs any more.
+    /// Records that it ended, once nothing of it runs any more, and closes its store.
     pub async fn stop(&self) {
         ends(&self.launch, &self.ledger).await;
     }

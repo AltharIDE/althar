@@ -122,6 +122,9 @@ pub struct Given {
     pub compacts: bool,
     /// The person's own words, sent from their window or a paired device.
     pub persons: bool,
+    /// Said in the turn as it went, its agent didn't take it, and it couldn't be recorded as put back: the turn's end puts
+    /// it back, however it ends.
+    pub untaken: bool,
 }
 
 /// A brief that couldn't be written as its turn was made: no turn goes out without it.

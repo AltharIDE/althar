@@ -15,6 +15,8 @@ try {
     HOME: root,
     PATH: '/usr/bin:/bin',
     LANG: 'C.UTF-8',
+    // The release as it ships, on the Rust runtime, where it is given (scripts/runtimeRelease.ts); else on the JavaScript built.
+    ...(process.env.ALTHAR_HOST_RUNTIME ? { ALTHAR_HOST_RUNTIME: resolve(process.env.ALTHAR_HOST_RUNTIME) } : {}),
     ALTHAR_HOST_RELEASE_SIGNING_KEY: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
   }
   const result: unknown = JSON.parse(
@@ -76,7 +78,7 @@ try {
   execFileSync('/usr/bin/tar', ['-xzf', result.archive, '-C', unpacked])
   if (
     !readFileSync(join(unpacked, 'LICENSE'), 'utf8').includes('Apache License') ||
-    !readFileSync(join(unpacked, 'THIRD_PARTY_NOTICES.txt'), 'utf8').includes('effect@')
+    !readFileSync(join(unpacked, 'THIRD_PARTY_NOTICES.txt'), 'utf8').includes(process.env.ALTHAR_HOST_RUNTIME ? 'tokio' : 'effect@')
   )
     throw new Error('Missing application or bundled dependency license notices')
   // This cwd has no workspace node_modules. Both native provider CLIs and the

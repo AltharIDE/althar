@@ -179,6 +179,7 @@ describe('a task’s shape, at its edges', () => {
   it.live('keeps Small change’s review before Ship and can take it off or name its reviewer', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
+      yield* knownModels
       // Its reviewer, Claude on another model than its lead's, is the one it keeps.
       const task = yield* planned(working, [LEAD, { key: 'review', agentId: 'claude-code', model: 'large', skipped: false }])
       const change = (args: Record<string, unknown>) => callTool(task.lead, 'change_part', { why: 'the person asked', ...args })

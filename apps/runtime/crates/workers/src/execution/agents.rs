@@ -24,6 +24,9 @@ use crate::runs::settled::Refused;
 const HELPER_WAITS: usize = 128 * 1024;
 /// A lead's, beside its run's idle agent: as much as a busy workspace may leave unread of a long turn's output for a while.
 const LEAD_WAITS: usize = 8 * 1024 * 1024;
+/// Why Althar stopped one whose words came faster than the workspace took them in.
+const SAID_TOO_MUCH: &str =
+    "It said more at once than the workspace could take in, so Althar stopped it.";
 /// How much of what an agent is told waits to be sent.
 const TOLD_WAITS: usize = 64 * 1024;
 
@@ -286,8 +289,8 @@ impl Execution {
         });
         Ok(Agent {
             input: Box::new(input),
-            output: Box::new(says),
-            ended: self.ends_as(hold, &managed),
+            output: Box::new(says.clone()),
+            ended: self.ends_as(hold, &managed, &says),
             stop: Box::pin(async move { drop(stops.stop().await) }),
             path,
             tool_port: hold.tool_port,
@@ -313,14 +316,20 @@ impl Execution {
             });
     }
 
-    fn ends_as(&self, hold: &Arc<Hold>, managed: &Managed) -> BoxFuture<'static, Ended> {
+    fn ends_as(
+        &self,
+        hold: &Arc<Hold>,
+        managed: &Managed,
+        says: &Says,
+    ) -> BoxFuture<'static, Ended> {
         let (own, worker_id, exit) = (self.clone(), hold.worker_id.clone(), managed.exit.clone());
+        let over = says.over().clone();
         Box::pin(async move {
             match exit.known_then().await {
                 Ok(ManagedExit { outcome, code }) => Ended {
                     code,
                     is_stopped: outcome == Outcome::Stopped,
-                    reason: None,
+                    reason: over.is_cancelled().then(|| SAID_TOO_MUCH.to_owned()),
                 },
                 // Lost with the folder its worker kept through a dropped connection: said so, rather than gone on its own.
                 Err(error) if [KEPT_RUN_GONE, HELPER_GONE].contains(&error.message.as_str()) => {
@@ -332,7 +341,11 @@ impl Execution {
                         ..Ended::default()
                     }
                 }
-                Err(_) => Ended::default(),
+                // With the connection, or its folder: why is said too.
+                Err(error) => Ended {
+                    reason: Some(error.message),
+                    ..Ended::default()
+                },
             }
         })
     }

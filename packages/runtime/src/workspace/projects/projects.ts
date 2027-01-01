@@ -1298,7 +1298,8 @@ export class Projects extends Context.Service<
             }),
           })
 
-          // The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it.
+          // The worktrees, after the task is committed: each one marked ready, or failed, once git has finished with it. A task
+          // asked for again once it is over gets none: its own may have been cleaned up since.
           const planned = yield* sql<{
             id: string
             bindingId: string
@@ -1307,12 +1308,14 @@ export class Projects extends Context.Service<
             branch: string
             kind: string | null
             toward: string | null
+            over: 0 | 1
           }>`
-            SELECT w.id, w.binding_id, w.state, w.path, w.branch, w.kind, w.toward FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+            SELECT w.id, w.binding_id, w.state, w.path, w.branch, w.kind, w.toward, t.state IN ('done', 'abandoned') AS over
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id JOIN tasks t ON t.id = w.task_id
             WHERE w.task_id = ${created.taskId} AND w.device_id = ${instance.deviceId} ORDER BY b.created_at, b.rowid`
           const ready: Array<{ worktree: string; branch: string }> = []
           for (const folder of planned) {
-            if (folder.state === 'ready') {
+            if (folder.state === 'ready' || folder.over === 1) {
               ready.push({ worktree: folder.path, branch: folder.branch })
               continue
             }

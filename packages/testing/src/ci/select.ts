@@ -93,7 +93,8 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
           'apps/cli',
         ],
       },
-      { name: 'packages/runtime', dirs: ['packages/runtime'], shards: 4 },
+      // Its tests take four machines up to fifteen minutes each, the whole of their job's time: six leave each part room.
+      { name: 'packages/runtime', dirs: ['packages/runtime'], shards: 6 },
     ],
     e2e: false,
   },

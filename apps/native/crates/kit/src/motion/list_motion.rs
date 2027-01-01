@@ -51,7 +51,10 @@ use crate::{
     primitives::Provide,
 };
 
-use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
+use super::{
+    ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop,
+    undisturbed,
+};
 
 /// More than this many items coming, or going, at once is a list drawn afresh: they show, or go, at once.
 pub const FRESH: usize = 6;
@@ -608,6 +611,9 @@ impl State {
                         .is_none_or(|(_, furthest)| far > *furthest)
                     {
                         self.furthest = Some((key.clone(), far));
+                    }
+                    if travel {
+                        undisturbed(now, MOVE.duration);
                     }
                     journey = Some(Journey {
                         by,

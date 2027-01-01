@@ -397,11 +397,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       child.kill('SIGTERM')
     }
     // Where it doesn't end in time, the whole group at once: which fails the spec as it closes, as a quit that hangs is a bug.
+    const asked = performance.now()
     await expect
       .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.medium })
       .toBe(true)
       .catch(() => {
-        stayed.push(`Asked to quit, it was still there ${budget.medium / 1000} s later`)
+        // Less than it is allowed where the test's own time ran out before.
+        stayed.push(`Asked to quit, it was still there ${Math.round((performance.now() - asked) / 1000)} s later`)
         if (PIPED) execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'])
         else process.kill(-pid, 'SIGKILL')
       })

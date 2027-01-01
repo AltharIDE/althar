@@ -3,7 +3,6 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import {
   chmodSync,
   chownSync,
-  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -16,6 +15,7 @@ import {
 } from 'node:fs'
 import { createServer } from 'node:https'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 
 import { isoAfter, ownPort } from '@althar/testing'
@@ -30,9 +30,13 @@ import { folder } from './folders'
  * updatesCutShort.test.ts). Systemd is stood in for by commands that start and stop what the units say, and releases come
  * from a server of the test's. Where the tests run as root, the servers' own account is another's, as nobody sets one up as
  * root.
+ *
+ * With ALTHAR_COMPARE_SYSTEMD=1 a server asked for by its program is on this computer's own systemd instead, by units of their
+ * own in its user's folder, taken away after: for a computer that is nobody's, as the workflow's is
+ * (.github/workflows/host.yml).
  */
+export const SYSTEMD = process.env.ALTHAR_COMPARE_SYSTEMD === '1'
 const host = join(import.meta.dirname, '../../host')
-const launcher = join(import.meta.dirname, '../crates/host/release/althar-host.js')
 export const VERSION = (JSON.parse(readFileSync(join(host, 'package.json'), 'utf8')) as { version: string }).version
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64'
 const ACCOUNT = process.getuid?.() === 0 ? { uid: 65_534, gid: 65_534 } : undefined
@@ -95,14 +99,14 @@ export const updateServers = () => {
       { entry: join(host, 'dist/althar-host.js'), node: process.execPath, version: VERSION, license },
       join(made, 'typescript'),
     )
+    // The Rust one, by the same assembly, of a folder as its workflow makes it.
+    const runtime = join(made, 'runtime')
+    execFileSync(process.execPath, [join(host, 'scripts/runtimeRelease.ts'), program(), runtime], { stdio: 'ignore' })
+    execFileSync('strip', [join(runtime, 'althar-runtime')])
+    const entry = join(host, 'dist/althar-host.js')
+    await assembleBundle({ entry, node: process.execPath, version: VERSION, license, runtime }, join(made, 'rust'))
     // The Node a release carries is this computer's.
-    script(join(made, 'typescript/node/bin/node'), node())
-    cpSync(join(made, 'typescript'), join(made, 'rust'), { recursive: true })
-    rmSync(join(made, 'rust/dist'), { recursive: true })
-    for (const gone of ['node-pty', 'sharp', '@img']) rmSync(join(made, 'rust/node_modules', gone), { recursive: true, force: true })
-    for (const part of ['dist', 'bin']) mkdirSync(join(made, 'rust', part))
-    copyFileSync(launcher, join(made, 'rust/dist/althar-host.js'))
-    execFileSync('strip', ['-o', join(made, 'rust/bin/althar-runtime'), program()])
+    for (const which of ['typescript', 'rust']) script(join(made, which, 'node/bin/node'), node())
     storage = JSON.parse(execFileSync(join(made, 'rust/bin/althar-runtime'), ['release-info', '--json']).toString()) as typeof storage
     const port = await ownPort()
     feed = `https://localhost:${port}`
@@ -186,15 +190,19 @@ export const updateServers = () => {
   }
 
   /** A server of its own, whose systemd starts what the units say and waits until it is ready. */
-  const server = () => {
+  const server = (which?: Which) => {
+    const real = SYSTEMD && which !== undefined
+    const service = real ? `althar-compare-${which}` : 'althar-host'
     const root = folder('server')
     const bin = join(root, 'bin')
     mkdirSync(bin)
-    const [units, state] = [join(root, 'config/systemd/user'), join(root, 'state')]
+    const config = real ? join(homedir(), '.config') : join(root, 'config')
+    const [units, state] = [join(config, 'systemd/user'), join(root, 'state')]
     mkdirSync(state)
-    script(
-      join(bin, 'systemctl'),
-      `echo "systemctl $*" >> ${root}/asked
+    if (!real)
+      script(
+        join(bin, 'systemctl'),
+        `echo "systemctl $*" >> ${root}/asked
 shift
 verb=$1; shift
 # One that ended and nobody has asked the end of yet doesn't run.
@@ -220,8 +228,8 @@ start) [ "$1" = --no-block ] && shift; go "$1" ;;
 enable) for unit in "$@"; do case "$unit" in *-update.*|--now) ;; *) go "$unit" || exit 1;; esac; done ;;
 stop) runs "$1" && { kill "$(cat "${state}/$1")"; while runs "$1"; do sleep 0.1; done; }; rm -f "${state}/$1" ;;
 esac`,
-    )
-    script(join(bin, 'systemd-notify'), `touch ${state}/ready`)
+      )
+    if (!real) script(join(bin, 'systemd-notify'), `touch ${state}/ready`)
     // A service for the time it takes: what comes before \`--\` is asked of systemd, and its variables of the process.
     script(
       join(bin, 'systemd-run'),
@@ -240,7 +248,8 @@ echo $! > ${state}/althar-host-setup.service`,
       SHELL: join(bin, 'login-shell'),
       LANG: 'C.UTF-8',
       TMPDIR: root,
-      XDG_CONFIG_HOME: join(root, 'config'),
+      XDG_CONFIG_HOME: config,
+      ...(real ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.()}` } : {}),
       NODE_EXTRA_CA_CERTS: join(store, 'authority.pem'),
       SSL_CERT_FILE: join(store, 'authority.pem'),
     }
@@ -252,6 +261,7 @@ echo $! > ${state}/althar-host-setup.service`,
     }
     const app = join(root, 'app')
     const at = ['--profile', join(root, 'profile'), '--key-file', join(root, 'keys/master')]
+    const named = real ? ['--service-name', service] : []
     const versions = Array.from({ length: 9 }, (_, patches) => [after(patches), `<version ${patches}>`] as const)
     const plain = (said: string) =>
       versions
@@ -260,6 +270,7 @@ echo $! > ${state}/althar-host-setup.service`,
         .filter((line) => !/^\{"(message|level)"|^\(node:\d+\)|^\(Use `node /.test(line))
         .join('\n')
         .replaceAll(root, '<root>')
+        .replaceAll(service, 'althar-host')
         .replaceAll(/\b(home|dev)_[0-9a-f]{32}\b/g, '<$1>')
         .replaceAll(/\b[0-9a-f]{32}\b/g, '<id>')
         .replaceAll(/"(pid)":\d+/g, '"$1":0')
@@ -326,15 +337,39 @@ echo $! > ${state}/althar-host-setup.service`,
         await new Promise((resolve) => setTimeout(resolve, 150))
       }
     }
-    const systemctl = (...args: ReadonlyArray<string>) => {
+    const systemctl = (...args: ReadonlyArray<string>) =>
+      execFileSync(real ? 'systemctl' : join(bin, 'systemctl'), ['--user', ...args], {
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        ...ACCOUNT,
+      })
+    // What the units' own programs trust the test's releases by.
+    if (real) systemctl('set-environment', `NODE_EXTRA_CA_CERTS=${env.NODE_EXTRA_CA_CERTS}`, `SSL_CERT_FILE=${env.SSL_CERT_FILE}`)
+    const unitFiles = () => (existsSync(units) ? readdirSync(units).filter((unit) => unit.startsWith(service) && unit.includes('.')) : [])
+    /** The same, and how it went. */
+    const manages = (...args: ReadonlyArray<string>) => {
       try {
-        execFileSync(join(bin, 'systemctl'), ['--user', ...args], { env, stdio: 'ignore', ...ACCOUNT })
+        systemctl(...args)
         return 'done'
       } catch {
         return 'failed'
       }
     }
     const stop = () => {
+      if (real) {
+        const left = unitFiles()
+        for (const unit of left)
+          try {
+            systemctl('disable', '--now', unit)
+          } catch {
+            // One that never ran.
+          }
+        for (const unit of left) rmSync(join(units, unit), { force: true })
+        systemctl('daemon-reload')
+        systemctl('unset-environment', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
+        return
+      }
       for (const unit of existsSync(state) ? readdirSync(state).filter((name) => name.endsWith('.service')) : [])
         try {
           process.kill(Number(readFileSync(join(state, unit), 'utf8')), 'SIGKILL')
@@ -348,6 +383,7 @@ echo $! > ${state}/althar-host-setup.service`,
       root,
       app,
       at,
+      named,
       units,
       own,
       run,
@@ -357,8 +393,11 @@ echo $! > ${state}/althar-host-setup.service`,
       stop,
       over,
       lose,
+      service,
       systemctl,
-      asked: () => read(join(root, 'asked')),
+      manages,
+      unitFiles,
+      asked: () => (real ? '' : read(join(root, 'asked'))),
     }
   }
 

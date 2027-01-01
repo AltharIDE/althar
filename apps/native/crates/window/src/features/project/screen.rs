@@ -27,7 +27,7 @@ use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, is_home, shown_of, toggled};
 use super::runs::{RunsLead, have_of, runs_of};
 use super::talk_view::{Said, ShowsTalk, TalkScreen, move_failed};
-use super::view::{On, ProjectIntent, ProjectShown, project};
+use super::view::{On, ProjectIntent, ProjectShown, RoomsShown, project, rooms};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
@@ -57,7 +57,7 @@ use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::window::read_failed::read_failed;
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Live, scope};
+use crate::views::live::{Live, Streams, scope};
 use crate::views::parts;
 use crate::views::{Goes, host, taken, typed};
 
@@ -141,6 +141,8 @@ pub struct ProjectScreen {
     swapped: bool,
     /// The conversation's width beside the board.
     width: BenchWidth,
+    /// Told as that is dragged: the panes alone are drawn again for it.
+    sizes: Entity<Streams>,
     dismissed: Dismissed,
     shown: bool,
     /// The project's name as the store last had it, for what is drawn of the store itself.
@@ -163,6 +165,7 @@ impl ProjectScreen {
     ) -> ProjectScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        let (sizing, sizes) = Streams::part_of(&scope, cx);
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
         let room = ProjectRoom::new(
             workspace.clone(),
@@ -291,7 +294,8 @@ impl ProjectScreen {
             preferences: rooms.preferences,
             visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
-            width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
+            width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &sizing),
+            sizes,
             dismissed: Dismissed::default(),
             shown: false,
             named: None,
@@ -714,18 +718,15 @@ impl ProjectScreen {
     }
 
     /// The divider between the conversation and the board, which draws the conversation wider or narrower.
-    fn divider(&self, width: f32, cx: &mut Context<ProjectScreen>) -> AnyElement {
-        let me = cx.entity().downgrade();
+    fn divider(&self, width: f32) -> AnyElement {
         let hears = |then: fn(&BenchWidth, f64)| {
-            let me = me.clone();
-            move |width: f32, _: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| {
-                    then(&this.width, f64::from(width));
-                    cx.notify();
-                });
+            let (width, sizes) = (self.width.clone(), self.sizes.clone());
+            move |to: f32, _: &mut Window, cx: &mut App| {
+                then(&width, f64::from(to));
+                sizes.update(cx, |_, cx| cx.notify());
             }
         };
-        let resets = me.clone();
+        let (reset, sizes) = (self.width.clone(), self.sizes.clone());
         ResizeHandle::new(
             "project-divider",
             ResizeHandleProps {
@@ -740,12 +741,81 @@ impl ProjectScreen {
         .on_change(hears(|both, width| both.set(width)))
         .on_commit(hears(|both, width| both.keep(width)))
         .on_reset(move |_, cx| {
-            let _ = resets.update(cx, |this, cx| {
-                this.width.reset();
-                cx.notify();
-            });
+            reset.reset();
+            sizes.update(cx, |_, cx| cx.notify());
         })
         .into_any_element()
+    }
+
+    /// The conversation and the board; `lands`: a card comes down on that.
+    fn draw_rooms(
+        &mut self,
+        lands: bool,
+        window: &mut Window,
+        cx: &mut Context<ProjectScreen>,
+    ) -> AnyElement {
+        let panes = shown_of(self.room);
+        // Why a move on an aside failed, over the board where the conversation doesn't show.
+        let failed = (self.talk.as_ref().filter(|_| !panes.talk))
+            .and_then(|talk| move_failed(talk.read(cx).asides().moves()));
+        let docked = self
+            .talk
+            .as_ref()
+            .filter(|_| panes.board && !panes.talk)
+            .map(|talk| talk.read(cx).composer().clone().into_any_element());
+        self.width
+            .resized(f64::from(f32::from(window.viewport_size().width)));
+        let width = self.width.width(None) as f32;
+        // Each is drawn alone as it alone moves, but for what the project draws with it: a card coming down on the board, a
+        // panel the conversation leaves over it.
+        let board = match lands {
+            true => self.board.clone().into_any_element(),
+            false => parts::view(&self.board).into_any_element(),
+        };
+        let over_board = (panes.talk && panes.board).then(|| Over {
+            talk: f64::from(width),
+            room: f64::from(f32::from(window.viewport_size().width)) - f64::from(width),
+            swapped: self.swapped,
+        });
+        let laid = self.talk.as_ref().map(|talk| {
+            let place = talk.read(cx).board_place();
+            place.set(over_board);
+            place.place().into_any_element()
+        });
+        let conversation = match &self.talk {
+            Some(talk) if talk.read(cx).leaves_a_bench() => talk.clone().into_any_element(),
+            // Where the board is matters to it once a panel opens over that, which it is told of then.
+            Some(talk) => parts::view_by(talk, over_board.is_some()).into_any_element(),
+            // Its thread isn't known: being read, or why it couldn't be.
+            None => match self.model.error() {
+                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
+                    ThreadSkeleton::new("project-reading", words().app.shared.pending.thread),
+                )),
+                Some(error) => {
+                    let reads = self.live.read(cx).workspace().reads().clone();
+                    el(&STYLES, "loading").element(read_failed("project-failed", error, &reads))
+                }
+            }
+            .into_any_element(),
+        };
+        rooms(RoomsShown {
+            panes,
+            swapped: self.swapped,
+            talk_width: width,
+            divider: self.divider(width),
+            conversation,
+            laid,
+            docked,
+            // No taller than its room: the lanes scroll, and the composer stays under them.
+            board: div()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .children(failed)
+                .child(div().flex_1().min_h_0().child(board))
+                .into_any_element(),
+        })
     }
 
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {
@@ -866,14 +936,6 @@ impl Render for ProjectScreen {
         };
         let over = over.or_else(|| self.draw_team(cx));
         let panes = shown_of(self.room);
-        // Why a move on an aside failed, over the board where the conversation doesn't show.
-        let failed = (self.talk.as_ref().filter(|_| !panes.talk))
-            .and_then(|talk| move_failed(talk.read(cx).asides().moves()));
-        let docked = self
-            .talk
-            .as_ref()
-            .filter(|_| panes.board && !panes.talk)
-            .map(|talk| talk.read(cx).composer().clone().into_any_element());
         let place = (self.repositories.data())
             .and_then(|all| all.first().map(|one| one.name.clone()))
             .unwrap_or_else(|| name.clone());
@@ -883,8 +945,6 @@ impl Render for ProjectScreen {
                 place,
             });
         });
-        self.width
-            .resized(f64::from(f32::from(window.viewport_size().width)));
         let all = self.repositories.data();
         let listing = all.as_deref().map(Vec::as_slice);
         let trackers = self.header.trackers(lanes.as_ref());
@@ -900,8 +960,6 @@ impl Render for ProjectScreen {
             &trackers,
             Rc::new(move |url| opens.open_page(url)),
         );
-        let width = self.width.width(None) as f32;
-        let divider = self.divider(width, cx);
         // With the board closed there is no card to come down on.
         let flights = (self.talk.as_ref())
             .filter(|_| panes.board && matches!(self.room, Room::Talk | Room::Board | Room::Both))
@@ -910,39 +968,13 @@ impl Render for ProjectScreen {
             .as_ref()
             .and_then(|flights| flights.draw(window, cx));
         let landing = flights.and_then(|flights| flights.landing());
-        // Each is drawn alone as it alone moves, but for what the project draws with it: a card coming down on the board, a
-        // panel the conversation leaves over it.
-        let board = match landing {
-            Some(_) => self.board.clone().into_any_element(),
-            None => parts::view(&self.board).into_any_element(),
-        };
+        let lands = landing.is_some();
         self.board.update(cx, |board, _| board.landing = landing);
-        let over_board = (panes.talk && panes.board).then(|| Over {
-            talk: f64::from(width),
-            room: f64::from(f32::from(window.viewport_size().width)) - f64::from(width),
-            swapped: self.swapped,
+        // Drawn again alone as the conversation is made wider or narrower.
+        let rooms = parts::part_by("rooms-part", lands, cx, move |this, window, cx| {
+            this.sizes.read(cx);
+            this.draw_rooms(lands, window, cx)
         });
-        let laid = self.talk.as_ref().map(|talk| {
-            let place = talk.read(cx).board_place();
-            place.set(over_board);
-            place.place().into_any_element()
-        });
-        let conversation = match &self.talk {
-            Some(talk) if talk.read(cx).leaves_a_bench() => talk.clone().into_any_element(),
-            // Where the board is matters to it once a panel opens over that, which it is told of then.
-            Some(talk) => parts::view_by(talk, over_board.is_some()).into_any_element(),
-            // Its thread isn't known: being read, or why it couldn't be.
-            None => match self.model.error() {
-                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
-                    ThreadSkeleton::new("project-reading", words().app.shared.pending.thread),
-                )),
-                Some(error) => {
-                    let reads = self.live.read(cx).workspace().reads().clone();
-                    el(&STYLES, "loading").element(read_failed("project-failed", error, &reads))
-                }
-            }
-            .into_any_element(),
-        };
         project(
             ProjectShown {
                 name: &name,
@@ -957,23 +989,10 @@ impl Render for ProjectScreen {
                 swapped: self.swapped,
                 keys: self.shown,
                 error: error.as_deref(),
-                talk_width: width,
-                divider: Some(divider),
-                conversation,
+                rooms: rooms.into_any_element(),
                 runs,
                 over,
-                docked,
-                laid,
                 flying,
-                // No taller than its room: the lanes scroll, and the composer stays under them.
-                board: div()
-                    .size_full()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .children(failed)
-                    .child(div().flex_1().min_h_0().child(board))
-                    .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
                     Room::Automations => Some(self.automations.clone().into_any_element()),
@@ -997,7 +1016,95 @@ impl Render for ProjectScreen {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use althar_client::{HERE, Workspaces};
+    use althar_store::sync::Options;
+    use althar_store::testing::TestRuntime;
+    use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
+
     use super::Dismissed;
+    use crate::navigation::place::ProjectSearch;
+    use crate::navigation::{At, Place};
+    use crate::state::Saved;
+    use crate::views::host;
+    use crate::views::window::{Screen, WindowView};
+
+    /// The edge dragged lays the conversation and the board out otherwise, and has nothing else of the screen drawn again.
+    #[gpui_kit::test]
+    fn the_edge_between_the_panes_draws_them_alone(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::views::init(cx);
+        });
+        let runtime = TestRuntime::new();
+        let workspaces = Workspaces::new();
+        workspaces.add(HERE, true);
+        let host = cx.update(|cx| host(cx));
+        let (on, saved, runs) = (workspaces.clone(), Saved::in_memory(), runtime.runtime());
+        let (window, cx) =
+            cx.add_window_view(move |_, cx| WindowView::new(HERE, on, saved, host, runs, cx));
+        let opening = workspaces.open(HERE, runtime.runtime(), Options::default());
+        assert!(runtime.at_once(opening).is_some());
+        cx.run_until_parked();
+        let search = ProjectSearch {
+            room: Some("both".into()),
+            section: None,
+            automation: None,
+        };
+        let project_id = "p1".into();
+        let place = Place::on(HERE, At::Project { project_id, search });
+        window.update(cx, |window, cx| window.go(place, cx));
+        let project = window.read_with(cx, |window, _| match window.asked_screen() {
+            Some(Screen::Board(project)) => project.clone(),
+            _ => panic!("no project"),
+        });
+        // In a window of its own: where nothing is read yet, the app's holds it back.
+        struct Alone(gpui_kit::Entity<super::ProjectScreen>);
+        impl gpui_kit::Render for Alone {
+            fn render(
+                &mut self,
+                _: &mut gpui_kit::Window,
+                _: &mut gpui_kit::Context<Alone>,
+            ) -> impl gpui_kit::IntoElement {
+                use gpui_kit::{ParentElement as _, Styled as _};
+                gpui_kit::div()
+                    .size_full()
+                    .child(crate::views::parts::view(&self.0))
+            }
+        }
+        let shown = project.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Alone(shown));
+        // Once it has come in.
+        for _ in 0..40 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        let wide = |cx: &mut gpui_kit::VisualTestContext| {
+            project.read_with(cx, |project, _| project.width.width(None) as f32)
+        };
+        let (was, told) = (wide(cx), Rc::new(Cell::new(0)));
+        let high = cx.update(|window, _| window.viewport_size().height);
+        let counts = told.clone();
+        let _hearing =
+            cx.update(|_, cx| cx.observe(&project, move |_, _| counts.set(counts.get() + 1)));
+        let at = |x: f32| point(px(x), high / 2.);
+        cx.simulate_mouse_down(at(was - 1.), MouseButton::Left, Modifiers::default());
+        for step in 1..=5 {
+            let to = at(was - 1. + 10. * step as f32);
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            assert_eq!(wide(cx), was + 10. * step as f32);
+        }
+        cx.simulate_mouse_up(at(was + 49.), MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!((wide(cx), told.get()), (was + 50., 0));
+    }
 
     #[test]
     fn an_error_dismissed_shows_again_where_it_comes_back() {

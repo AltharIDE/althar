@@ -1,29 +1,48 @@
-import { readdirSync, readlinkSync, writeFileSync } from 'node:fs'
+import { readlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { describe, expect, it } from '@effect/vitest'
 
-import { sha256, updateServers, VERSION, type Which } from './updateServers'
+import { sha256, SYSTEMD, updateServers, VERSION, type Which } from './updateServers'
 
 /*
  * A workspace on a server whose releases are applied to it, of either program: one made by each, then moved to the other's
  * release and back by the updater each release carries, with releases that fail on the way; and one set up as a window does
  * over SSH. What each says, ends with and leaves is the other's.
+ * The moves are made on this computer's own systemd where ALTHAR_COMPARE_SYSTEMD=1 (updateServers.ts).
  */
 describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in either program', () => {
   const { publish, release, server, sized, signed, known, feed, kept } = updateServers()
 
   const moves = async (which: Which) => {
     const other = which === 'rust' ? 'typescript' : 'rust'
-    const on = server()
+    const on = server(which)
     const first = release(which, join(on.root, 'first'), VERSION)
     on.own(first)
     const said: Array<unknown> = []
     const sums: Array<string> = []
     const managed = ['--installation', on.app]
-    const ask = async (...args: ReadonlyArray<string>) =>
-      said.push([args.map((arg) => arg.replace(on.root, '<root>').replace(`feed-${which}`, 'feed')), await on.run(first, args)])
-    const status = () => ask('update-status', ...managed, '--json')
+    const ask = async (...args: ReadonlyArray<string>) => {
+      // More is asked of the updater in a minute than systemd starts a unit in one.
+      if (SYSTEMD) on.systemctl('reset-failed')
+      said.push([
+        args.map((arg) => arg.replace(on.root, '<root>').replace(`feed-${which}`, 'feed').replace(on.service, 'althar-host')),
+        await on.run(first, args),
+      ])
+    }
+    // Systemd has the updater look again by itself, as its timer is turned on and after each request, which the stand-in leaves
+    // out. What it found is read once it rests: nothing of it runs, and nothing starts it again for a second.
+    const settled = async () => {
+      if (!SYSTEMD) return
+      const state = (unit: string) => on.systemctl('show', '--value', '--property=SubState', `${on.service}-update.${unit}`).trim()
+      for (let rested = 0; rested < 5; await sleep(200))
+        rested = state('service') === 'dead' && state('path') === 'waiting' ? rested + 1 : 0
+    }
+    const status = async () => {
+      await settled()
+      await ask('update-status', ...managed, '--json')
+    }
     const serving = () => ask('status', '--profile', join(on.root, 'profile'), '--json')
     // Each asks its own feed, as what the other publishes isn't its.
     const name = `feed-${which}`
@@ -31,26 +50,29 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
     await ask('update', ...managed)
     await ask('release-info', '--json')
     await ask('verify-release', '--json')
-    await ask('configure-updates', ...managed, ...on.at, '--release-key', kept('key.pem'))
+    await ask('configure-updates', ...managed, ...on.at, ...on.named, '--release-key', kept('key.pem'))
     await ask('init', ...on.at)
     await ask('configure-updates', ...managed, ...on.at)
-    await ask('configure-updates', '--installation', join(on.root, 'profile/app'), ...on.at, '--release-key', kept('key.pem'))
-    await ask('configure-updates', ...managed, ...on.at, '--release-key', kept('authority.pem'))
+    await ask('configure-updates', '--installation', join(on.root, 'profile/app'), ...on.at, ...on.named, '--release-key', kept('key.pem'))
+    await ask('configure-updates', ...managed, ...on.at, ...on.named, '--release-key', kept('authority.pem'))
     await ask(
       'configure-updates',
       ...managed,
       ...on.at,
+      ...on.named,
       '--release-key',
       kept('key.pem'),
       '--update-feed',
       `${feed()}/${name}.json`,
       '--json',
     )
+    await settled()
     sums.push(readlinkSync(join(on.app, 'current')).slice('releases/'.length))
     said.push(
-      readdirSync(on.units)
+      on
+        .unitFiles()
         .toSorted()
-        .map((unit) => [unit, on.read(join(on.units, unit))]),
+        .map((unit) => [unit.replace(on.service, 'althar-host'), on.read(join(on.units, unit))]),
       on.read(join(on.app, 'launcher')),
       on.files(),
     )
@@ -59,7 +81,7 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
     await ask('serve', ...on.at, ...managed, '--json', '--service-name', 'not at all')
     // None published, then one that is got ready and not applied.
     await ask('update', ...managed, '--wait', '--json')
-    await ask('install-service', ...on.at, ...managed, '--start')
+    await ask('install-service', ...on.at, ...on.named, ...managed, '--start')
     await serving()
     sums.push(publish(name, other, 1))
     await ask('update', ...managed, '--wait', '--json')
@@ -83,10 +105,10 @@ describe.skipIf(process.platform !== 'linux')('a workspace’s updates, in eithe
       await serving()
     }
     // Taken up by itself as the service next starts, where its operator has it so.
-    await ask('configure-updates', ...managed, ...on.at, '--automatic-updates', '--json')
+    await ask('configure-updates', ...managed, ...on.at, ...on.named, '--automatic-updates', '--json')
     sums.push(publish(name, other, 5))
     await ask('update', ...managed, '--wait', '--json')
-    for (const verb of ['stop', 'start']) on.systemctl(verb, 'althar-host.service')
+    for (const verb of ['stop', 'start']) on.systemctl(verb, `${on.service}.service`)
     await serving()
     await status()
     said.push((known(on.files(), sums) as ReadonlyArray<string>).toSorted(), on.asked())

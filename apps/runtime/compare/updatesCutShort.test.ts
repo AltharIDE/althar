@@ -76,7 +76,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
       },
       /** The updater starts, as its timer or a request starts it, and is over. */
       updater: async () => {
-        on.systemctl('start', '--no-block', 'althar-host-update.service')
+        on.manages('start', '--no-block', 'althar-host-update.service')
         await on.over('update-worker')
       },
       /** A table written into the workspace's database beside its host. */
@@ -135,7 +135,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     on.note('moved')
     await on.looks('stalled')
     // Nothing starts beside it.
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.lose('updater')
     on.again('prepare-update')
     await on.looks('dead')
@@ -153,7 +153,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     on.note('moved')
     await on.lose()
     on.again('prepare-update')
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.looks('started')
     await on.updater()
     await on.looks('updated')
@@ -166,7 +166,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     on.note('since')
     await on.lose()
     on.again('serve')
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.looks('started')
     await on.updater()
     await on.looks('updated')
@@ -197,14 +197,14 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
       marked(text)
       await on.ask('update', '--apply', ...on.managed, '--wait', '--json')
       await on.looks('asked')
-      on.systemctl('stop', 'althar-host.service')
-      on.said.push(on.systemctl('start', 'althar-host.service'))
+      on.manages('stop', 'althar-host.service')
+      on.said.push(on.manages('start', 'althar-host.service'))
       await on.looks('started again')
       await on.lose()
     }
     // Its own, left by an update that was done.
     marked(JSON.stringify({ format: 1, token: 'a'.repeat(32), owner: on.app }))
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.looks('its own')
   })
 
@@ -216,9 +216,9 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     await on.lose()
     on.again('prepare-update')
     rmSync(join(on.root, 'profile/althar.sqlite.maintenance'))
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.looks('refused')
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.updater()
     await on.looks('still refused')
     await on.ask('update', '--apply', ...on.managed, '--wait', '--json')
@@ -242,7 +242,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     on.made('prepare-update', 'says', JSON.stringify({ homeId }))
     await on.ask('update', '--apply', ...on.managed, '--wait', '--allow-incompatible', '--json')
     await on.looks('failed as it started')
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.updater()
     await on.looks('still')
     // One that is right again.
@@ -263,8 +263,8 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
       on.said.push(at)
       await on.ask('update-status', ...on.managed, '--json')
       await on.ask('update', '--apply', ...on.managed, '--json')
-      on.systemctl('stop', 'althar-host.service')
-      on.said.push(on.systemctl('start', 'althar-host.service'))
+      on.manages('stop', 'althar-host.service')
+      on.said.push(on.manages('start', 'althar-host.service'))
       await on.updater()
     }
     for (const [at, file] of files.entries()) {
@@ -296,7 +296,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     }
     await on.lose()
     for (const name of readdirSync(join(on.app, 'requests'))) rmSync(join(on.app, 'requests', name))
-    on.said.push(on.systemctl('start', 'althar-host.service'))
+    on.said.push(on.manages('start', 'althar-host.service'))
     await on.looks('as it was')
   })
 
@@ -360,7 +360,7 @@ describe.skipIf(process.platform !== 'linux')('an update cut short or damaged, i
     await on.ask('update', '--apply', ...on.managed, '--wait', '--json')
     await on.looks('two names')
     rmSync(join(on.root, 'another.sqlite'))
-    on.systemctl('stop', 'althar-host.service')
+    on.manages('stop', 'althar-host.service')
     renameSync(database, `${database}.away`)
     await on.ask('update', '--apply', ...on.managed, '--wait', '--json')
     renameSync(`${database}.away`, database)

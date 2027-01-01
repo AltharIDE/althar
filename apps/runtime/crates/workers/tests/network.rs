@@ -4,7 +4,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use althar_kit::background::{Background, Scope};
@@ -36,14 +36,20 @@ fn workspace_id() -> String {
     format!("home_{}", "1".repeat(32))
 }
 
+/// One test at a time: on a Mac a port a workspace holds on every address is given to who asks for any on one of them, so a
+/// test's own relay, or its code's port, could answer in another's place.
+static ONE: Mutex<()> = Mutex::new(());
+
 struct Here {
     root: TempDir,
     opens: Opens,
     scope: Scope,
+    _alone: MutexGuard<'static, ()>,
 }
 
 impl Here {
     fn at(clock: SharedClock) -> Self {
+        let alone = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let root = tempfile::tempdir().unwrap();
         let folder = |name: &str| {
             let folder = root.path().join(name);
@@ -62,6 +68,7 @@ impl Here {
             root,
             opens,
             scope: Scope::new(),
+            _alone: alone,
         }
     }
 
@@ -139,7 +146,7 @@ async fn said(
     let socket = TcpStream::connect(("127.0.0.1", port)).await;
     let socket = socket.map_err(|error| format!("nothing is open on {port}: {error}"))?;
     let name = ServerName::try_from(SERVER_NAME).unwrap();
-    // A port let go of may be another test's by now, with certificates of its own.
+    // A port let go of may be another program's by now, with certificates of its own.
     let socket = tls.connect(name, socket).await;
     let mut socket = socket.map_err(|error| format!("{port} isn't its own: {error}"))?;
     let length = body.len();

@@ -22,7 +22,7 @@ use althar_kit::{
     motion::{
         Timing, heard,
         list_motion::{Options as MotionOptions, Version, list_motion},
-        mix, now, reduced_motion,
+        mix, now, reduced_motion, undisturbed,
     },
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, LiveDot, Menu, MenuRadioGroup,
@@ -332,6 +332,9 @@ impl RenderOnce for Board {
                 None => was,
             };
             let since = now(cx);
+            if !reduced_motion(cx) {
+                undisturbed(since, COLUMNS.duration);
+            }
             kept.update(cx, |kept, _| {
                 kept.ease = Some(ColumnsEase { from, since });
             });

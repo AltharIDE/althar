@@ -71,7 +71,9 @@ describe('a task of althar’s own', () => {
     const ended = await session(
       [
         { after: ENDS, types: 'hello\n' },
-        { after: ENDS, types: '\n/help\n/dance\n/allow\n/interrupt /goal\n/agent nobody\n' },
+        { after: ENDS, types: '\n/help\n/dance\n/allow\n/interrupt /goal\n' },
+        // Once the agent has answered: what it says and what the CLI says of this come each in its own time.
+        { after: '● Set an objective with /goal.', types: '/agent nobody\n' },
         { after: '! There is no agent nobody.', types: 'think\n' },
         { after: ENDS, types: 'updates\n' },
         { after: ENDS, types: 'slow\n' },

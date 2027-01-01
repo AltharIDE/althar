@@ -129,6 +129,12 @@ export interface BundleSource {
    * `bin` (socat) goes to the release's `tools/bin`, its `licenses` to `tools/licenses`.
    */
   readonly workerTools?: string
+  /**
+   * The Rust runtime, where the release runs on it rather than on the JavaScript built: a folder with the program, what stands in
+   * the place of each release's JavaScript and starts it, and its notices (scripts/runtimeRelease.ts). Without it a release is
+   * the JavaScript, as an installation made of a source build is.
+   */
+  readonly runtime?: string
 }
 export const copyHostAssets = async (entry: string, destination: string) => {
   const assets = join(dirname(entry), 'assets')
@@ -150,6 +156,23 @@ const copyNotices = async (entry: string, destination: string) => {
       await fs.copyFile(join(dirname(entry), '..', name), join(destination, name), constants.COPYFILE_EXCL)
     }
   }
+}
+
+/** What a release's commands are, at `dist/<name>`: the JavaScript built, or what starts the Rust runtime beside it. */
+const copyCommands = async (source: BundleSource, built: string, name: string, destination: string) => {
+  const dist = join(destination, 'dist')
+  const runtime = source.runtime
+  if (runtime === undefined) {
+    await fs.copyFile(built, join(dist, name), constants.COPYFILE_EXCL)
+    await copyHostAssets(built, dist)
+    return copyNotices(built, destination)
+  }
+  await fs.copyFile(join(runtime, name), join(dist, name), constants.COPYFILE_EXCL)
+  await fs.mkdir(join(destination, 'bin'), { mode: 0o700 })
+  await fs.copyFile(join(runtime, 'althar-runtime'), join(destination, 'bin/althar-runtime'), constants.COPYFILE_EXCL)
+  await fs.chmod(join(destination, 'bin/althar-runtime'), 0o700)
+  for (const notice of ['LICENSE', 'THIRD_PARTY_NOTICES.txt'])
+    await fs.copyFile(join(runtime, notice), join(destination, notice), constants.COPYFILE_EXCL)
 }
 
 /** Node, its license and the release's package.json: what every release runs on. */
@@ -214,9 +237,7 @@ export const keepOwnPty = async (destination: string) => {
 const emptyDestination = async (destination: string) => {
   await privateDirectory(destination, true)
   if ((await fs.readdir(destination)).length !== 0) throw failed()
-  const dist = join(destination, 'dist')
-  await fs.mkdir(dist, { mode: 0o700 })
-  return dist
+  await fs.mkdir(join(destination, 'dist'), { mode: 0o700 })
 }
 
 /**
@@ -225,13 +246,13 @@ const emptyDestination = async (destination: string) => {
  * it carries the sandbox's bubblewrap and ripgrep in its own `tools/bin`, from Codex's package, before that goes.
  */
 export const assembleBundle = async (source: BundleSource, destination: string) => {
-  const dist = await emptyDestination(destination)
-  await fs.copyFile(source.entry, join(dist, 'althar-host.js'), constants.COPYFILE_EXCL)
-  await copyHostAssets(source.entry, dist)
-  await copyNotices(source.entry, destination)
+  await emptyDestination(destination)
+  await copyCommands(source, source.entry, 'althar-host.js', destination)
   await copyNode(source, destination, '@althar/host-release')
-  const placed = await copyDependencies(source.entry, destination, [...AGENT_ADAPTERS, 'sharp', 'node-pty'])
-  await keepOwnPty(destination)
+  // The Rust runtime opens terminals and reads pictures itself.
+  const needs = source.runtime === undefined ? ['sharp', 'node-pty'] : []
+  const placed = await copyDependencies(source.entry, destination, [...AGENT_ADAPTERS, ...needs])
+  if (source.runtime === undefined) await keepOwnPty(destination)
   await copyWorker(source, destination)
   const programs = agentPrograms()
   for (const one of placed) {
@@ -290,10 +311,8 @@ export const assembleWorkerBundle = async (
   destination: string,
 ): Promise<{ readonly parts: ReadonlyArray<WorkerPart> }> => {
   if (source.workerEntry === undefined || source.worker === undefined || source.workerTools === undefined) throw failed()
-  const dist = await emptyDestination(destination)
-  await fs.copyFile(source.workerEntry, join(dist, 'althar-worker.js'), constants.COPYFILE_EXCL)
-  await copyHostAssets(source.workerEntry, dist)
-  await copyNotices(source.workerEntry, destination)
+  await emptyDestination(destination)
+  await copyCommands(source, source.workerEntry, 'althar-worker.js', destination)
   await copyNode(source, destination, '@althar/worker-release')
   const placed = await copyDependencies(source.entry, destination, AGENT_ADAPTERS)
   await copyWorker(source, destination)
