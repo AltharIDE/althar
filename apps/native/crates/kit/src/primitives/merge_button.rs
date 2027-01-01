@@ -11,8 +11,8 @@ use althar_tokens::{self as tokens, motion::spring_easing};
 use gpui_kit::{
     AnyElement, App, Bounds, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Visibility, Window, canvas, div, point, prelude::FluentBuilder as _,
-    px,
+    StyleRefinement, Styled, Visibility, Window, canvas, canvas_again, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -63,9 +63,9 @@ impl gpui_kit::Global for Drawn {}
 /// Says where a Merge is drawn, over it.
 fn placed(id: &ElementId) -> impl IntoElement + use<> {
     let id = id.clone();
-    canvas(
+    canvas_again(
         move |bounds, _, cx| {
-            cx.default_global::<Drawn>().0.insert(id, bounds);
+            cx.default_global::<Drawn>().0.insert(id.clone(), bounds);
         },
         |_, _, _, _| {},
     )
@@ -440,7 +440,7 @@ impl RenderOnce for MergeButton {
                 .style("max-width", "100%")
                 .element(part)
                 .element(
-                    canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {})
+                    canvas_again(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {})
                         .absolute()
                         .size_full(),
                 )

@@ -93,6 +93,8 @@ async fn one_done_in_part_is_told_what_landed_though_issues_move_by_hand() {
         .await
         .unwrap();
     on.open().await.unwrap();
+    // Both move as the pull request opens, in their own time, before issues no longer do.
+    on.stage.home.background.settled().await;
     on.stage
         .run("UPDATE policies SET rules = json_set(rules, '$.moveIssues', json('false'))");
     on.merges(2).await;
@@ -101,9 +103,9 @@ async fn one_done_in_part_is_told_what_landed_though_issues_move_by_hand() {
     let body = format!("Part of this landed in [PR #2]({url}), merged:\n\nRound up");
     let told = on.stage.tracker.issue_comments("MER-13");
     assert_eq!(told, [body.as_str()]);
-    // The one it does whole moved on only while issues still did.
+    // Both moved on while issues still did, the one done in part too, and neither since.
     let review = "1 applied 1 PR #2 opened In Review".to_owned();
-    let said = [review, format!("9 applied 1  {body}")];
+    let said = [review.clone(), review, format!("9 applied 1  {body}")];
     assert_eq!(on.stage.column::<String>(CARDS), said);
     let status = "SELECT count(*) FROM issue_changes WHERE changes ->> '$[0].change.close'";
     assert_eq!(on.stage.one::<i64>(status), 0);

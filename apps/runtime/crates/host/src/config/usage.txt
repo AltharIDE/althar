@@ -1,0 +1,76 @@
+Usage: althar-host <command> [options]
+
+Commands:
+  configure-network  Configure opt-in direct HTTPS/WSS access; restart to apply
+  disable-network  Disable direct access on the next restart
+  pair             Print a single-use, five-minute device pairing code
+  devices          List this workspace's registered client devices
+  revoke-device    Revoke a connection device immediately
+  claim-owner      Make a window's key this workspace's owner; restarts the service
+  configure-workers  Configure an opt-in mutual TLS worker listener
+  disable-workers  Disable the worker listener on the next restart
+  enroll-worker    Register an operator-provisioned worker certificate
+  revoke-worker    Revoke a worker's certificate or a project's agent execution grant
+  worker-run       Queue one Linux diagnostic on an enrolled worker
+  worker-project-run  Queue a named command for a registered project
+  worker-cancel    Cancel a project run
+  worker-result    Read a worker run's durable state and output
+  worker-log       Read received diagnostic output from a byte offset
+  init             Initialize a private profile and a separate encryption key
+  serve            Run the workspace until stopped
+  status           Check the running workspace's private API
+  connect-stdio    Carry an API connection over SSH stdio: socket authority, or
+                   the owner's, signed by its window (--device-id)
+  setup            Launch setup from a verified portable release
+  setup --resume   Resume interrupted setup
+  setup status     Read the setup checkpoint and transcript
+  install-service  Install a systemd user service
+  configure-updates  Configure verified release downloads and managed installation
+  update           Check/download a release; --apply explicitly restarts the host
+  update-status    Show installed/staged versions and the last update result
+  release-info     Print this executable's update compatibility metadata
+  package-release  Assemble and sign a release (release CI only)
+
+Options:
+  --origin <https-origin>    Address clients use to reach this workspace
+  --listen-address <ip>      Bind address (default: 127.0.0.1)
+  --listen-port <port>       HTTPS/WSS port (6769) or worker gRPC port (6770)
+  --tls-certificate <file>   Private RSA/ECDSA PEM certificate file
+  --tls-key <file>           Matching PEM key outside profile/worktrees
+  --approval-keys <file>     Administrator-installed public security keys for this workspace
+  --relay <file>             Private JSON letting paired phones in through Althar's relay
+  --after <dev_id>           Read the next page of devices
+  --device-id <dev_id>       Connection device to revoke, or the owner's for connect-stdio
+  --owner-key <key>          The window's Ed25519 public key for claim-owner (base64url)
+  --owner-name <name>        The window's computer, as the workspace lists its devices
+  --worker-ca <file>        Trusted worker certificate authority for configure-workers
+  --worker-relay <file>     Private JSON link for an outbound worker relay
+  --worker-certificate <file>  Worker client certificate for enroll-worker
+  --worker-id <wrk_id>      Worker for worker-run or revoke-worker
+  --project-id <proj_id>   Workspace project for enroll-worker, revoke-worker or worker-project-run
+  --command-name <name>    Command registered on the worker
+  --attempt-id <id>        Worker attempt for worker-result, worker-log or worker-cancel
+  --offset <bytes>         Start reading worker-log at this byte offset
+  --profile <dir>             Host profile (default: XDG data/althar-host)
+  --worktrees <dir>           Task worktrees (default: <profile>/worktrees)
+  --key-file <file>           Separate 32-byte master key; never a project file
+  --project <dir>             Add an existing repository during init; repeatable
+  --json                     Print machine-readable command results
+  --wait                     Wait for status (30s) or an update result (15min)
+  --service-name <name>       systemd unit name (default: althar-host)
+  --encrypted-credential <file>  Use systemd LoadCredentialEncrypted
+  --start                    Enable and start the installed service
+  --installation <dir>       Managed program directory, separate from project data
+  --release-key <file>        Trusted Ed25519 public key; repeatable for rotation
+  --update-feed <https-url>   Custom signed feed; otherwise use Althar GitHub releases
+  --automatic-updates        Apply compatible staged releases on the next service start
+  --manual-updates           Require explicit application (default)
+  --apply                    Restart into the staged release; may interrupt work
+  --allow-incompatible       Explicitly approve an API or storage-format change
+  --help                     Show this help
+  --home-id <home_id>         Expected workspace for connect-stdio
+  --client-api-version <n>    Client API version for connect-stdio
+  --version                  Print the host version
+
+Local API access is private and restricted. SSH bootstrap, paired-client
+setup and distributed workers are separate features.

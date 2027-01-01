@@ -43,10 +43,10 @@ import { endSession } from './session.ts'
  */
 
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
-/** `althar` on the command line, built by `bun run build` in apps/cli. */
-const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', 'althar.js')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
+/** `althar` on the command line, built by `cargo build -p althar-cli` in the repository. */
+const commandLine = join(import.meta.dirname, '..', '..', '..', '..', 'target', 'debug', windows ? 'althar.exe' : 'althar')
 const updating = !process.argv.includes('--no-update')
 /** A Mac's build for the other processor runs too, Intel's under Rosetta. */
 const arch = process.argv.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length) ?? process.arch
@@ -375,16 +375,12 @@ if (!windows && !mac) {
 }
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
 /** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */
-const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(home, 'profile')], {
+const inspected = spawnSync(commandLine, ['inspect', '--profile', join(home, 'profile')], {
   encoding: 'utf8',
   timeout: 60_000,
 })
 const reached = inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout)
-if (carries.bundle)
-  check('`althar` on the command line reaches it', reached, `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`)
-// Owed before the switch: the runtime in Rust doesn't listen on the profile's private socket. Once it does, this says so.
-else
-  check('OWED: `althar` on the command line doesn’t reach the runtime in Rust yet', !reached, 'it does now: ask it as the bundle is asked')
+check('`althar` on the command line reaches it', reached, `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`)
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 

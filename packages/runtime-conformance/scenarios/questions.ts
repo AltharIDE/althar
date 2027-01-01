@@ -1,4 +1,5 @@
 import type { Scenario } from '../src/index'
+import { usageTold } from './turns'
 import { goesOn, looked, MADE, reports, tells, under } from './finishing'
 import { finds, fixed, half, passes, settles, under as reviewed, works } from './reviewing'
 import type { Step } from './turns'
@@ -93,6 +94,7 @@ export const questions: ReadonlyArray<Scenario> = [
       ...goesOn(2),
       answers(['postgres'], { refused: true }),
       ...looked,
+      ...usageTold,
     ],
   },
   {
@@ -242,7 +244,10 @@ export const questions: ReadonlyArray<Scenario> = [
       ...reads('All of it is in.'),
       ...goesOn(2),
       tells('What does it round to?'),
-      ...goesOn(4),
+      ...goesOn(1),
+      // Its card says it waits for the reset with nothing else to wake it, before the clock moves further.
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: '"waits":{', during: true },
+      ...goesOn(3),
       ...looked,
       { do: 'advance', ms: 65 * 60_000, during: true },
       ...reads('To a whole cent.'),

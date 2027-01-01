@@ -381,6 +381,19 @@ impl<V: View> Element for ViewElement<V> {
         }
     }
 
+    fn again(
+        &mut self,
+        request_layout: &mut Self::RequestLayoutState,
+        prepaint: Self::PrepaintState,
+    ) -> bool {
+        // What is cached is drawn by itself, by its view.
+        if self.cached_style.is_some() {
+            return false;
+        }
+        *request_layout = prepaint;
+        request_layout.as_mut().is_some_and(AnyElement::again)
+    }
+
     fn prepaint(
         &mut self,
         global_id: Option<&GlobalElementId>,

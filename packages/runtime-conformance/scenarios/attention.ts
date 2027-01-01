@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/scenario/scenario'
 import { MADE, reports, under } from './finishing'
-import { coordinator, goesBy, opened, said } from './turns'
+import { coordinator, goesBy, opened, said, usageTold } from './turns'
 
 /*
  * What reaches the person outside the window (`WatchAttention`): how many things wait and whether work runs, as a watch
@@ -66,6 +66,7 @@ export const attention: ReadonlyArray<Scenario> = [
       { answered: 'ready' },
       ...stands(1, false),
       { call: 'GetHome' },
+      ...usageTold,
     ],
   },
 ]

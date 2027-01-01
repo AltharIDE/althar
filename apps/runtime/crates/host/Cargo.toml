@@ -1,0 +1,56 @@
+# The workspace on a server (apps/host; docs/plans/native/runtime.md, R5): what `althar-runtime` does when it is started with
+# a command, as `althar-host` does: its options, its profile and master key, its service, its network and its updates. The
+# runtime it serves is given to it, by the program.
+[package]
+name = "althar-rt-host"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-agents = { path = "../agents" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-relay = { path = "../../../relay" }
+althar-protocol = { path = "../protocol" }
+althar-rt-api = { path = "../api" }
+althar-rt-place = { path = "../place" }
+althar-rt-reach = { path = "../reach" }
+althar-record = { path = "../record" }
+althar-rt-workers = { path = "../workers" }
+althar-web = { path = "../web" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+base64.workspace = true
+bytes.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+if-addrs.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+ring.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "net", "process", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "process", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

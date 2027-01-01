@@ -507,6 +507,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             return { answer: null }
           }
           if ('cloud' in step) {
+            yield* Effect.promise(async () => cloud?.quiet())
             if (step.cloud === 'heard') return { answer: cloud?.heard() }
             cloud?.act(step.cloud)
             return { answer: null }
@@ -594,7 +595,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             yield* Effect.promise(() => setTimeout(20))
             given = yield* asked
           }
-          if ('refused' in given !== (step.refused === true))
+          if (step.either !== true && 'refused' in given !== (step.refused === true))
             return yield* Effect.fail(
               new Error(
                 `${scenario.name}, step ${index + 1}: ${step.call} was ${step.refused === true ? 'answered' : 'refused'}: ${JSON.stringify(given)}`,

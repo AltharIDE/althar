@@ -59,6 +59,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly unanswered?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
+  /** It may be answered or refused, as both runtimes do alike: for a call made of the contract's own shape (missing.ts). */
+  readonly either?: true
 }
 
 export type Step =

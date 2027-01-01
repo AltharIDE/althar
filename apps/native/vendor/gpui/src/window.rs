@@ -459,6 +459,11 @@ impl ElementArenaScope {
         // and when a panic unwinds the draw before `exit` is reached.
         ArenaClearNeeded::new(arena)
     }
+
+    /// Ends the scope of an arena that is kept as it is, and dropped whole.
+    pub(crate) fn leave(mut self) {
+        self.exited = true;
+    }
 }
 
 impl Drop for ElementArenaScope {

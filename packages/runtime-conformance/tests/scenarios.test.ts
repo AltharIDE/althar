@@ -48,21 +48,32 @@ const part = () => {
   return ours.filter((scenario, index) => index % of === at - 1 || firsts.has(scenario))
 }
 
-/** What a step is, by what it is given: a call is one kind, whichever it is, and a knock with a proof another than one without. */
+/** What of a call the harness acts on itself, rather than what is asked. */
+const ASKING = ['approval', 'by', 'over', 'unanswered', 'until'] as const
+
+/** What a step is, by what it is given: a call is one kind, whichever it is, but for how it is asked, one not waited for by its name as a stream goes another way, and a knock with a proof another than one without. */
 const kindsOf = (step: Scenario['steps'][number]): ReadonlyArray<string> =>
   'call' in step
-    ? ['call']
+    ? ['call', ...ASKING.filter((name) => name in step), ...('unanswered' in step ? [`${step.call} unanswered`] : [])]
     : Object.entries(step).flatMap(([name, given]) =>
-        typeof given === 'object' && given !== null && !Array.isArray(given)
-          ? Object.keys(given).map((key) => `${name}.${key}`)
+        typeof given === 'object' && given !== null
+          ? (Array.isArray(given) ? given : [given]).flatMap((one: unknown) =>
+              typeof one === 'object' && one !== null ? Object.keys(one).map((key) => `${name}.${key}`) : [name],
+            )
           : [name, ...(name === 'does' ? [`does ${String(given)}`] : [])],
       )
 
-/** The first scenario to take each kind of step, and to start from each profile; and each a worker does its work in, as what it does is the harness's. */
+/** The first scenario to take each kind of step, to say each thing of itself, and to start from each profile; and each a worker does its work in, as what it does is the harness's. */
 const firstOfEach = (ours: ReadonlyArray<Scenario>): ReadonlySet<unknown> => {
   const firsts = new Map<string, Scenario>()
   for (const scenario of ours)
-    for (const kind of [`seed ${scenario.seed ?? ''}`, ...scenario.steps.flatMap(kindsOf)])
+    for (const kind of [
+      `seed ${scenario.seed ?? ''}`,
+      ...Object.keys(scenario).map((name) => `scenario.${name}`),
+      // What is done by hand isn't settled where the step after it waits for what comes of it.
+      ...(scenario.steps.some((step, at) => 'byHand' in step && 'until' in (scenario.steps[at + 1] ?? {})) ? ['byHand, waited for'] : []),
+      ...scenario.steps.flatMap(kindsOf),
+    ])
       if (!firsts.has(kind)) firsts.set(kind, scenario)
   return new Set([...firsts.values(), ...ours.filter(({ steps }) => steps.some((step) => 'worker' in step))])
 }

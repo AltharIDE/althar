@@ -232,6 +232,10 @@ impl Element for Seen {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,

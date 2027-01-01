@@ -184,10 +184,10 @@ const targetOf = (repository: { readonly baseRef: string | null; readonly defaul
 export const leaveHolds = (instance: Pick<InstanceInfo, 'deviceId' | 'systemId'>, taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const folders = yield* sql<{ id: string; projectId: ProjectId; heldAt: string | null }>`
-      SELECT id, project_id, held_at FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`
-    for (const folder of folders) {
-      if (folder.heldAt === null) continue
+    const held = yield* sql<{ id: string; projectId: ProjectId }>`
+      SELECT id, project_id FROM folders
+      WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND held_at IS NOT NULL`
+    for (const folder of held) {
       const revision = yield* change('folders', folder.id, { heldAt: null })
       yield* fact({
         projectId: folder.projectId,
@@ -198,8 +198,7 @@ export const leaveHolds = (instance: Pick<InstanceInfo, 'deviceId' | 'systemId'>
         actorId: instance.systemId,
       })
     }
-    // A review, which only reads, has none of its own.
-    if (folders.length > 0) yield* touchCard(taskId)
+    yield* touchCard(taskId)
   })
 
 export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => {

@@ -139,6 +139,11 @@ export const canvases: ReadonlyArray<Scenario> = [
       goesBy,
       { call: 'ListCanvases', with: { projectId: '$books.id' }, keep: 'canvases' },
       { call: 'ReadCanvasText', with: { canvasId: '$canvases.0.id', version: 1 } },
+      // Its file a piece at a time, and none past its end or of a version it hasn't.
+      { call: 'ReadCanvasPiece', with: { canvasId: '$canvases.0.id', number: 1, offset: 0, length: 5 }, keep: 'piece' },
+      { call: 'ReadCanvasPiece', with: { canvasId: '$canvases.0.id', number: 1, offset: 5, length: 100, version: '$piece.version' } },
+      { call: 'ReadCanvasPiece', with: { canvasId: '$canvases.0.id', number: 1, offset: 999, length: 5 }, either: true },
+      { call: 'ReadCanvasPiece', with: { canvasId: '$canvases.0.id', number: 9, offset: 0, length: 5 }, refused: true },
       writes({ 'flow/flow.md': '# The flow, again\n' }),
       says('Tighten it.'),
       goesBy,

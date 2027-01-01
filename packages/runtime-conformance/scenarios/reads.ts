@@ -6,6 +6,11 @@ const project = (at: number): ReadonlyArray<Step> => {
   const task = `$board${at}.tasks.0` as const
   return [
     { call: 'GetBoard', with: { projectId }, keep: `board${at}` },
+    // Those settled before the last it says: none, where it says them all.
+    {
+      call: 'GetOlderSettled',
+      with: { projectId, before: `$board${at}.tasks.10.settledAt`, taskId: `$board${at}.tasks.10.taskId` },
+    },
     { call: 'GetPins', with: { projectId } },
     { call: 'ListTasks', with: { projectId } },
     { call: 'GetProjectPulse', with: { projectId } },

@@ -48,6 +48,28 @@ impl LedgerError {
     }
 }
 
+/// How often an operator's command tries a busy ledger again, and how far apart.
+const TRIES: u32 = 40;
+const APART: Duration = Duration::from_millis(25);
+
+/// What an operator's own process does with a workspace's ledger beside the one running (`withWorkerStore`): tried again while the
+/// workspace holds it, never holding the workspace up. It blocks.
+pub fn as_operator<T>(mut asks: impl FnMut() -> Result<T, LedgerError>) -> Result<T, LedgerError> {
+    for _ in 0..TRIES {
+        match asks() {
+            Err(error) if error.is_busy() => std::thread::sleep(APART),
+            done => return done,
+        }
+    }
+    asks().map_err(|error| match error.is_busy() {
+        true => {
+            let why = "The worker ledger is busy. Try the command again.";
+            WorkersError::new(WorkersErrorCode::StorageUnavailable, why).into()
+        }
+        false => error,
+    })
+}
+
 /// When a worker was last connected: since `connected_at`, and until `left_at` where it has left since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {

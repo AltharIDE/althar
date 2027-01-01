@@ -89,6 +89,8 @@ describe('what the API says of things that are not there', () => {
         const noProject = yield* Effect.flip(client.GetProjectTracker({ projectId: GONE }))
         assert.strictEqual(noProject.reason, 'NotFound')
         assert.isNull(yield* client.GetProjectTracker({ projectId: project.id }))
+        const noRules = yield* Effect.flip(client.SetProjectRules({ commandId: commandId(), projectId: GONE, pushCommits: false }))
+        assert.deepInclude(noRules, { reason: 'NotFound', code: { _tag: 'NotFound', what: 'project' } })
         const noContainers = yield* Effect.flip(client.ListContainers({ connectionId: 'conn_none' }))
         assert.strictEqual(noContainers.reason, 'NotFound')
         const noReach = yield* Effect.flip(client.ReadHostReach({ connectionId: 'conn_none' }))

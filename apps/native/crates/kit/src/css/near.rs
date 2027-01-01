@@ -4,7 +4,9 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui_kit::{App, ElementId, IntoElement, ParentElement as _, Styled as _, Window, canvas, div};
+use gpui_kit::{
+    App, ElementId, IntoElement, ParentElement as _, Styled as _, Window, canvas_again, div,
+};
 
 use super::El;
 use crate::text::selection;
@@ -44,9 +46,10 @@ impl Near {
         cx: &mut App,
     ) -> Near {
         let tall = row + gap;
-        // As it is first drawn, where it is isn't known: a window of them from the first.
+        // As it is first drawn, where it is isn't known: a window of them from the first. Then it goes by where it is, whatever
+        // the window comes to be.
         let first = || {
-            let view = f32::from(window.viewport_size().height);
+            let view = f32::from(window.viewport_size_unasked().height);
             RefCell::new(between(0., view, tall, usize::MAX))
         };
         let first = first();
@@ -92,7 +95,7 @@ impl Near {
             })
         };
         let (above, below) = (room(drawn.start), room(count - drawn.end));
-        let watches = canvas(
+        let watches = canvas_again(
             move |bounds, window, _| {
                 let view = window.content_mask().bounds;
                 let top = f32::from(view.top() - bounds.top());

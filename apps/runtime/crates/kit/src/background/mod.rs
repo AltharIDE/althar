@@ -24,7 +24,7 @@ pub use registry::{
     Background, Exit, FINISHES_WITHIN, First, Late, Loop, Outcome, TickError, Work, WorkInfo,
     contained, panic_said,
 };
-pub use scope::Scope;
+pub use scope::{Over, Scope};
 pub use startup::{AfterOpen, Opener, after_open, startup};
 pub use tries::Tries;
 pub use until::{SLEPT_THROUGH, Waited};

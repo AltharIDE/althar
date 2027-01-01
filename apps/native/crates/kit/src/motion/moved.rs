@@ -87,6 +87,7 @@ pub fn moved<E: IntoElement + Styled>(child: E, transform: Transform) -> Moved {
         scale: transform.scale,
         origin: point(0.5, 0.5),
         placed: None,
+        told: false,
         whole_pixels: false,
         from_a_pixel: false,
     }
@@ -104,6 +105,8 @@ pub struct Moved {
     scale: f32,
     origin: Point<f32>,
     placed: Option<Placed>,
+    /// Whether it was told where to go by that, which says so once.
+    told: bool,
     whole_pixels: bool,
     from_a_pixel: bool,
 }
@@ -118,6 +121,7 @@ impl Moved {
             scale,
             origin: point(0.5, 0.5),
             placed: None,
+            told: false,
             whole_pixels: false,
             from_a_pixel: false,
         }
@@ -239,6 +243,10 @@ impl Element for Moved {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        !self.told && self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -250,6 +258,7 @@ impl Element for Moved {
     ) {
         if let Some(placed) = self.placed.take() {
             self.offset = placed(bounds);
+            self.told = true;
         }
         let (whole, rest) = self.moved(bounds, window.scale_factor());
         let origin = self.origin_in(bounds, whole);

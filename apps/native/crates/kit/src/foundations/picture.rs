@@ -535,6 +535,10 @@ impl Element for Raster {
         (laid, ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -623,6 +627,10 @@ impl Element for Picture {
             size(px(across), px(down))
         });
         (laid, ())
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
     }
 
     fn prepaint(

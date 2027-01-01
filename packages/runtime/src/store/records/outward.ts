@@ -61,7 +61,7 @@ export interface Outward<A, E, R, ES = never, RS = never> {
  * the request, was lost, or came back in a shape Althar couldn't read, which
  * a service that did it may send as well as one that didn't.
  */
-export const answerLost = (error: unknown) =>
+export const answerLost = (error: unknown): error is ConnectorFailed =>
   error instanceof ConnectorFailed && error.undone !== true && (error.reason === 'unreachable' || error.reason === 'invalid_response')
 
 export const outward = <A, E, R, ES = never, RS = never>(action: Outward<A, E, R, ES, RS>) =>

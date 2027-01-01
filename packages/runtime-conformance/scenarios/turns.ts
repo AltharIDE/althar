@@ -5,7 +5,7 @@ import { programs } from './tools'
 export const coordinator = '$listed.projects.1.coordinatorThreadId'
 
 /** One dot, as a PNG. */
-const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+export const DOT_PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 export type Step = Scenario['steps'][number]
 
@@ -35,6 +35,9 @@ export const goesBy: Step = { do: 'advance', ms: 60_000 }
 
 /** A minute goes by, and the turn that began waits for words. */
 export const works: Step = { do: 'advance', ms: 60_000, during: true }
+
+/** What usage data the app was told of all this, once the record's last changes were read. */
+export const usageTold: ReadonlyArray<Step> = [{ do: 'advance', ms: 1_000 }, { app: 'told' }]
 
 /** A person's messages, an agent's turns and what stops one, on the thread every project has. */
 export const turns: ReadonlyArray<Scenario> = [
@@ -370,7 +373,7 @@ export const turns: ReadonlyArray<Scenario> = [
           threadId: coordinator,
           body: 'What is this?',
           disposition: 'after_current',
-          images: [{ data: PICTURE, name: 'dot.png' }],
+          images: [{ data: DOT_PICTURE, name: 'dot.png' }],
           dictated: true,
         },
       },

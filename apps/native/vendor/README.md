@@ -1116,6 +1116,22 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 259. **What goes along as the window is sized is moved as it is** (`gpui`). In a window that is sized, a row as large as it was, in a
     list drawn ahead of a scroll, is moved as it was drawn, as a scroll moves it, and drawn where it is once that rests or before
     a pointer or a key is heard: a dialog's list of files was built again in every frame. Not one a round corner comes near.
+260. **A part that is sized is drawn again of what it was built of** (`gpui`, `gpui-base`). As the window's edge or what divides it is
+    dragged, a part is laid out otherwise in each frame, and was built anew for that, which took more than half of the frame.
+    Its elements are now held from the first of those frames, in an arena of their own, and only laid out, prepainted and
+    painted in the next: `Element::again` readies one for that, and says whether it can be, which an element that gives away
+    what it was made with as it is drawn can't (`canvas`; `canvas_again` can). One of them that can't has its part built
+    anew, as has whatever it reads that says it changed: a container's query where its width crosses it. Nothing is held once
+    what is sized rests: each part is built once more, a few a frame. What an element hears is shared with the frame, not
+    given to it.
+261. **What is scrolled past what was drawn of it has the rest moved as it is** (`gpui`). What a box holds is drawn 2,000 px past
+    what shows of it, and is drawn again there as a wheel goes past that: of its rows, those that showed before are now moved as
+    patch 259 moves them, where they were built again. None is that was laid out otherwise since it was drawn, out of sight: the
+    window being sized showed one as wide as it had been. Nor one the end of what is drawn ahead cuts, which was drawn a
+    second time in the same frame.
+262. **A part that is sized is drawn again around one in it that changes** (`gpui`). Of patch 260's, one that held a part drawn alone
+    was built anew with it: a conversation in each step of a sizing, for its composer, whose field says each time that it is laid out
+    otherwise. The one drawn alone takes its place in the other as that is prepainted.
 
 ### What the patches don't do yet
 

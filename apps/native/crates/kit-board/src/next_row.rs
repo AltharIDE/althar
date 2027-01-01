@@ -16,8 +16,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
-    prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas_again,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -226,7 +226,7 @@ impl RenderOnce for NextRow {
         let wraps = rest.get() > ONE_LINE;
         let measured = {
             let rest = rest.clone();
-            canvas(
+            canvas_again(
                 move |bounds, _, _| rest.set(f32::from(bounds.size.height)),
                 |_, _, _, _| {},
             )
@@ -314,10 +314,13 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use althar_kit::primitives::Button;
-    use gpui_kit::{IntoElement, Role};
+    use gpui_kit::{
+        AppContext as _, IntoElement, Modifiers, ParentElement as _, Role, Styled as _, div, point,
+        px,
+    };
 
     use super::{NextRow, NextRowProps, Wait};
-    use crate::harness::{app, click, nodes, open};
+    use crate::harness::{app, click, frame, nodes, open};
 
     /// A press on what stands in its menu's place, as one that opens a menu, isn't the row's.
     #[test]
@@ -356,11 +359,77 @@ mod tests {
         assert_eq!(opened.get(), 1);
     }
 
+    /// Sized a step at a time, a row is drawn of what it was built of at the first, whose reason took as many lines as it did
+    /// then: at rest it is what it would be built anew, and it is as high as its reason once it is pointed at.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn sized_it_is_as_high_as_its_reason_comes_to_be() {
+        use gpui_kit::{TestAppContext, TestDispatcher, VisualTestContext};
+        // With letters as wide as they are, which a test's own aren't.
+        let letters = gpui_kit::platform::current_platform(true).text_system();
+        let mut app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, letters);
+        app.update(althar_kit::init);
+        let wide = app.update(|cx| cx.new(|_| 260_f32));
+        let width = wide.clone();
+        let cx = open(&mut app, move |_, cx| {
+            let row = althar_kit::css::kept("sized", (), |_, _| {
+                let props = NextRowProps {
+                    place: 1,
+                    task: "".into(),
+                    kind: None,
+                    continues: None,
+                    title: "Fix a typo".into(),
+                    wait: Wait::You,
+                    reason: "Held. Starts when you say".into(),
+                    current: false,
+                };
+                let row = NextRow::new("row", props);
+                row.on_open(|_, _| {})
+                    .on_start(|_, _| {})
+                    .into_any_element()
+            });
+            div().w(px(*width.read(cx))).child(row).into_any_element()
+        });
+        let size_to = |now: f32, cx: &mut VisualTestContext| {
+            wide.update(cx, |wide, cx| {
+                *wide = now;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let row = |cx: &mut VisualTestContext| {
+            let article = |node: &althar_kit::observe::Node| node.node.role() == Role::Article;
+            let row = nodes(cx).into_iter().find(article).expect("the row");
+            row.bounds.size.height
+        };
+        let mut heights = Vec::new();
+        for (from, to) in [(258, 130), (130, 258)] {
+            for step in 0..32 {
+                size_to((from + (to - from) * step / 32) as f32, cx);
+                if step % 4 == 3 {
+                    let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+                    assert_eq!(stale, None, "from {from} to {to}, {step}");
+                }
+            }
+            let rests = row(cx);
+            cx.simulate_mouse_move(point(px(40.), px(40.)), None, Modifiers::default());
+            frame(cx);
+            assert_eq!(row(cx), rests, "pointed at, {to} wide");
+            heights.push(rests);
+            cx.simulate_mouse_move(point(px(900.), px(700.)), None, Modifiers::default());
+            frame(cx);
+        }
+        assert!(
+            heights[0] > heights[1],
+            "its reason took a line more: {heights:?}"
+        );
+        assert!(cx.update(|window, _| window.drawn_again()) > 30);
+    }
+
     /// The pointer rests where a row ends whose reason takes two lines: the row stays as high as its button takes the
     /// reason's place, so it is under the pointer still, and the window comes to rest.
     #[test]
     fn it_keeps_its_height_as_it_is_pointed_at() {
-        use gpui_kit::{Modifiers, ParentElement as _, Styled as _, div, point, px};
         let drawn = Rc::new(Cell::new(0));
         let mut app = app();
         let counts = drawn.clone();

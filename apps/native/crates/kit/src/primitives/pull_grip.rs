@@ -4,7 +4,7 @@
 use gpui_kit::{
     App, Bounds, DispatchPhase, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Styled as _, Window,
-    black, canvas, div, fill, point, px, size, white,
+    black, canvas_again, div, fill, point, px, size, white,
 };
 
 /// The corner that takes the pointer, as wide and as tall as a scrollbar is.
@@ -34,11 +34,11 @@ pub(super) fn pull_grip(pulled: Entity<Pulled>, tall: f32, least: f32) -> impl I
             });
         })
         .child(
-            canvas(
+            canvas_again(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
                     paint_strokes(bounds, window);
-                    follow(pulled, least, window);
+                    follow(pulled.clone(), least, window);
                 },
             )
             .size_full(),
