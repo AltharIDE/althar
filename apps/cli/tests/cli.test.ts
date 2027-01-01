@@ -400,6 +400,12 @@ describe('the printer', () => {
     out.answering('e', true)
     out.answering('e', false)
     assert.strictEqual(out.read(thread()), '? The question was withdrawn.\n')
+    // Allowed while the thread was being read, it is said before what that read brings of it, and once.
+    out.read(thread({ attention: [{ ...asked, id: 'f' }] }))
+    out.answering('f', true, 'allow')
+    assert.match(out.read(thread({ attention: [{ ...asked, id: 'g' }] })), /^ {2}allowed\n\? make deploy\n/)
+    assert.strictEqual(out.answered('allow'), '')
+    assert.strictEqual(out.answered('allow'), '  allowed\n')
   })
 
   it('says a call only the window answers in its words, and offers /allow for a permission alone', () => {
