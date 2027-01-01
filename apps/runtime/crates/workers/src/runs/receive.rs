@@ -207,7 +207,13 @@ impl Task {
             tokio::select! {
                 biased;
                 () = self.over.cancelled() => return Ok(()),
-                () = tokio::time::sleep_until(until) => return Err(late),
+                () = tokio::time::sleep_until(until) => {
+                    // Put off meanwhile, as by its worker's heartbeat on another stream of the connection: this one goes on.
+                    let now = of.and_then(|id| self.pool.with(|state, _| state.deadline(id)));
+                    if now.is_none_or(|(until, _)| until <= Instant::now()) {
+                        return Err(late);
+                    }
+                }
                 () = self.changed.notified() => self.owed(),
                 home = asking(&mut self.home) => self.ask(home)?,
                 landed = landing(&mut self.landing) => return self.landed(landed).await,

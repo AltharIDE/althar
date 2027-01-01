@@ -67,8 +67,12 @@ export const reviewsPutOn: ReadonlyArray<Scenario> = [
   {
     ...both,
     name: 'a review put on a task whose branch and pull request moved on before its lead’s turn was over: it reads the branch as it is by then, and sends nothing',
-    // Its lead is told that someone pushed to its pull request, once it rests.
-    turns: { lead: [ships, stays, [{ say: 'Theirs are in hand.' }]], reviewer: [passes('All of it holds.')] },
+    // Its lead is told that someone pushed to its pull request, once it rests, as its reviewer begins: its turn goes
+    // on until the person says more, so the review is over first, each time.
+    turns: {
+      lead: [ships, stays, [{ steered: 'takes' }], [{ say: 'Theirs are in hand.' }]],
+      reviewer: [passes('All of it holds.')],
+    },
     steps: [
       ...up,
       ...atIt,
@@ -77,7 +81,12 @@ export const reviewsPutOn: ReadonlyArray<Scenario> = [
       { host: [{ act: 'push', number: 1, head: 'a'.repeat(40) }], during: true } as Step,
       { call: 'RefreshTask', with: { taskId: '$task.id' }, during: true },
       over,
-      ...goesOn(6),
+      ...goesOn(1),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: 'Reviewed.', during: true },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'Take theirs.', disposition: 'interrupt_and_continue' }, during: true },
+      ...goesOn(1),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: 'Theirs are in hand.', during: true },
+      ...goesOn(4),
       ...looked,
     ],
   },

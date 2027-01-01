@@ -122,7 +122,7 @@ impl Inner {
             } = reviewing;
             let instead = match picked {
                 Some(_) => None,
-                None => (self.instead_of(run, &planned, StepKind::Review, false)).await?,
+                None => (self.instead_of(run, &planned, StepKind::Review, (false, &[]))).await?,
             };
             let step = step_on((&config, &planned), instead.as_ref(), picked.as_ref());
             let place = match &resumed {
@@ -162,7 +162,7 @@ impl Inner {
             // The plan's reviewer nearly out, where the project waits or asks: held or asked before it starts.
             let at = (StepKind::Review, &attempt, round);
             let plans = picked.is_none() && instead.is_none();
-            if !(plans && self.held_low(run, at, &planned).await?) {
+            if !(plans && self.held_low(run, at, &planned, false).await?) {
                 let account = picked.and_then(|picked| picked.account_id);
                 let account = account.or_else(|| instead.map(|instead| instead.account_id));
                 let on = round::Round {

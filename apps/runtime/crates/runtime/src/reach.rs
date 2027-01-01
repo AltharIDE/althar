@@ -19,6 +19,7 @@ use althar_rt_reach::approvals::attestation::revocations::{Revocations, from_goo
 use althar_rt_reach::approvals::challenges::ApprovalChallenges;
 use althar_rt_reach::door::{ServesApi, SocketIn, SocketOut};
 use althar_rt_reach::identities::ClientIdentities;
+use althar_rt_reach::local::{LocalIn, LocalOut, ServesLocal};
 use althar_rt_reach::phones::PhonesGiven;
 use althar_rt_reach::relay::here::{CloudAnswer, CloudRefused, RelayCloud};
 use althar_web::Web;
@@ -151,6 +152,23 @@ impl ServesApi for Serving {
         Box::pin(async move {
             if let Ended::Broken(why) = served.await {
                 tracing::warn!(why, "A device's connection broke the protocol");
+            }
+        })
+    }
+}
+
+impl ServesLocal for Serving {
+    fn serve(
+        &self,
+        identity: ClientIdentity,
+        incoming: LocalIn,
+        outgoing: LocalOut,
+    ) -> BoxFuture<'static, ()> {
+        // Anything running as the person reaches this socket: what is theirs alone stays in the window (ADR-048).
+        let served = Serving::serve(self, identity, incoming, outgoing, false);
+        Box::pin(async move {
+            if let Ended::Broken(why) = served.await {
+                tracing::warn!(why, "The command line's connection broke the protocol");
             }
         })
     }

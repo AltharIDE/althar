@@ -38,9 +38,11 @@
     "clickup",
     "cloneInto",
     "code",
+    "commandLine",
     "commentAsItChanges",
     "compaction",
     "composerPicks",
+    "computers",
     "computerUse",
     "conflicts",
     "connection",
@@ -111,6 +113,7 @@
     "merging",
     "middleScroll",
     "modelBrowser",
+    "movedByOthers",
     "movesFromElectron",
     "mustWork",
     "newProject",
@@ -126,6 +129,7 @@
     "pageLink",
     "pagePrompt",
     "pageSettled",
+    "pairing",
     "panes",
     "parts",
     "phoneApprovals",
@@ -201,19 +205,15 @@
     "webReach",
     "welcome",
     "window",
+    "workspaces",
+    "workspaceSetup",
+    "workspaceTerminal",
     "workspaceTools",
+    "workspaceWork",
     "workSteps",
     "zoom"
   ],
   "left": [
-    {
-      "specs": ["commandLine", "movedByOthers"],
-      "why": "The command line's socket isn't opened in Rust yet."
-    },
-    {
-      "specs": ["computers", "pairing", "workspaces", "workspaceSetup", "workspaceTerminal", "workspaceWork"],
-      "why": "Workers and workspaces on another computer aren't whole in Rust yet (R5, owed.json)."
-    },
     {
       "specs": ["crashes"],
       "why": "The stand-in's: a status command that isn't there reads as unknown in Rust, so nothing fails to be reported, where the TypeScript's stand-in throws. That a check that does fail is reported is held by crates/runtime/tests/agent_checks.rs."

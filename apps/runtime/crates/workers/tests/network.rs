@@ -2,6 +2,7 @@
 //! an operator's relay (packages/runtime/tests/api/workerWorkspace/{workerWorkspaceAdd,workerWorkspaceNetwork}.test.ts).
 #![allow(clippy::disallowed_methods, reason = "a test's own relay")]
 
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +23,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use serde_json::{Value, json};
+use socket2::{Domain, Socket, Type};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -123,15 +125,23 @@ fn trusting(authority: CertificateDer<'static>) -> TlsConnector {
     TlsConnector::from(Arc::new(config))
 }
 
-/// What the enrollment port of a code answers a request, by the workspace's own certificate alone; none where it lets go of it.
-async fn said(code: &Value, method: &str, path: &str, body: &str) -> Option<(u16, String, Value)> {
+/// What the enrollment port of a code answers a request, by the workspace's own certificate alone; else why it gave none, as
+/// where it lets go of it.
+async fn said(
+    code: &Value,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Result<(u16, String, Value), String> {
     let port = u16::try_from(code["port"].as_u64().unwrap()).unwrap();
     let authority = BASE64_URL_SAFE_NO_PAD.decode(code["authority"].as_str().unwrap());
     let tls = trusting(CertificateDer::from(authority.unwrap()));
-    let socket = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+    let socket = TcpStream::connect(("127.0.0.1", port)).await;
+    let socket = socket.map_err(|error| format!("nothing is open on {port}: {error}"))?;
     let name = ServerName::try_from(SERVER_NAME).unwrap();
     // A port let go of may be another test's by now, with certificates of its own.
-    let mut socket = tls.connect(name, socket).await.ok()?;
+    let socket = tls.connect(name, socket).await;
+    let mut socket = socket.map_err(|error| format!("{port} isn't its own: {error}"))?;
     let length = body.len();
     let asked = format!(
         "{method} {path} HTTP/1.1\r\nhost: {SERVER_NAME}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
@@ -139,11 +149,13 @@ async fn said(code: &Value, method: &str, path: &str, body: &str) -> Option<(u16
     socket.write_all(asked.as_bytes()).await.unwrap();
     let mut heard = Vec::new();
     // One let go of may end unsaid.
-    let _ = socket.read_to_end(&mut heard).await;
+    let ended = socket.read_to_end(&mut heard).await;
     let heard = String::from_utf8(heard).unwrap();
-    let (head, body) = heard.split_once("\r\n\r\n")?;
+    let Some((head, body)) = heard.split_once("\r\n\r\n") else {
+        return Err(format!("{port} ended {ended:?} after saying {heard:?}"));
+    };
     let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-    Some((status, head.to_owned(), serde_json::from_str(body).unwrap()))
+    Ok((status, head.to_owned(), serde_json::from_str(body).unwrap()))
 }
 
 async fn enrolls(code: &Value, key: &[u8]) -> (u16, Value) {
@@ -188,27 +200,57 @@ async fn it_opens_when_asked_signs_a_workers_own_key_and_takes_it_and_is_open_ag
     assert!(is_greeted(workers.port(), &again, &pair).await);
 }
 
-/// Something else listening on a port, on every address this computer has.
-async fn held(port: u16) -> std::io::Result<TcpListener> {
-    match TcpListener::bind(("::", port)).await {
-        Ok(listener) => Ok(listener),
-        // A computer without IPv6.
-        Err(_) => TcpListener::bind(("0.0.0.0", port)).await,
+/// Holds a port as another program does that takes it on IPv6 and IPv4 both, on IPv4 alone where there is no IPv6.
+fn held(port: u16) -> std::io::Result<Socket> {
+    let on = |domain, address: SocketAddr| -> std::io::Result<Socket> {
+        let socket = Socket::new(domain, Type::STREAM, None)?;
+        if domain == Domain::IPV6 {
+            socket.set_only_v6(false)?;
+        }
+        // One just let go of, as `TcpListener` takes it.
+        #[cfg(unix)]
+        socket.set_reuse_address(true)?;
+        socket.bind(&address.into())?;
+        socket.listen(1)?;
+        Ok(socket)
+    };
+    match on(
+        Domain::IPV6,
+        SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+    ) {
+        // Held already: taken for IPv4 alone, which Windows lets, it would be free again for both once that one lets go.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Err(error),
+        Err(_) => on(
+            Domain::IPV4,
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        ),
+        held => held,
     }
+}
+
+/// As `held`, once the tests beside this one that open their workers there have let it go; none where a program of this
+/// computer's keeps it, which holds it as well.
+async fn held_at_last(port: u16) -> Option<Socket> {
+    for _ in 0..300 {
+        if let Ok(listener) = held(port) {
+            return Some(listener);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_something_else_holds_is_another_kept_for_next_time_and_a_kept_one_taken_is_for_this_run()
  {
     let here = Here::new();
-    // Held, where nothing holds it already.
-    let _holder = held(WORKER_PORT).await;
+    let _holder = held_at_last(WORKER_PORT).await;
     let workers = here.open().await;
     let port = workers.port();
     assert_ne!(port, WORKER_PORT);
     assert_eq!(here.configuration(), json!({ "version": 2, "port": port }));
     workers.close().await;
-    let _holder = held(port).await.unwrap();
+    let _holder = held(port).unwrap();
     let workers = here.kept().await.unwrap().unwrap();
     assert_ne!(workers.port(), port);
     assert_eq!(here.configuration(), json!({ "version": 2, "port": port }));
@@ -247,7 +289,7 @@ async fn a_machine_without_ssh_enrolls_with_a_one_time_code_once_and_again_for_a
     assert!(
         said(&code, "POST", "/v1/workers/enroll", &long)
             .await
-            .is_none()
+            .is_err()
     );
 }
 

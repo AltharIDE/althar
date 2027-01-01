@@ -6,6 +6,7 @@ import { approvals } from './approvals'
 import { askedReviews } from './askedReviews'
 import { attention } from './attention'
 import { cutHalfWay } from './cutHalfWay'
+import { commandLine } from './commandLine'
 import { devices } from './devices'
 import { drafts } from './drafts'
 import { editors } from './editors'
@@ -20,6 +21,7 @@ import { hosting } from './hosting'
 import { asked } from './asked'
 import { app } from './app'
 import { appTools } from './appTools'
+import { around } from './around'
 import { attaching } from './attaching'
 import { canvases } from './canvases'
 import { computerChats } from './chats'
@@ -37,6 +39,7 @@ import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { integrations } from './integrations'
 import { issues } from './issues'
+import { issuesFollow } from './issuesFollow'
 import { keeps } from './keeps'
 import { leadPushes } from './leadPushes'
 import { leads } from './leads'
@@ -73,6 +76,7 @@ import { runs } from './runs'
 import { setups } from './setups'
 import { settings } from './settings'
 import { shipping } from './shipping'
+import { situations } from './situations'
 import { stacks } from './stacks'
 import { steps } from './steps'
 import { stopping } from './stopping'
@@ -87,8 +91,11 @@ import { towards } from './towards'
 import { elsewhere } from './elsewhere'
 import { helpers } from './helpers'
 import { waiting } from './waiting'
+import { workerCrews } from './workerCrews'
+import { workerMoves } from './workerMoves'
 import { workerCanvases } from './workerCanvases'
 import { workerRuns } from './workerRuns'
+import { workerTools } from './workerTools'
 import { screenshots } from './screenshots'
 import { onTheHost } from './onTheHost'
 import { judging } from './judging'
@@ -119,10 +126,12 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...conflicts,
   ...resolving,
   ...attaching,
+  ...around,
   ...shipping,
   ...drafts,
   ...errands,
   ...issues,
+  ...issuesFollow,
   ...integrations,
   ...stacks,
   ...mergeLine,
@@ -145,9 +154,14 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...judging,
   ...attention,
   ...devices,
+  ...commandLine,
   ...workers,
   ...workerRuns,
+  ...workerMoves,
+  ...workerTools,
+  ...workerCrews,
   ...workerCanvases,
+  ...situations,
   ...waiting,
   ...plans,
   ...steps,

@@ -149,10 +149,7 @@ pub(crate) struct Aside(TempDir);
 impl Aside {
     /// A new folder in `within`, its name `start` and a few letters.
     pub(crate) fn new(within: &Path, start: &str) -> Result<Self, String> {
-        tempfile::Builder::new()
-            .prefix(start)
-            .rand_bytes(6)
-            .tempdir_in(within)
+        althar_kit::files::private_temp_in(within, start)
             .map(Self)
             .map_err(|error| {
                 let named = format!("{start}XXXXXX");

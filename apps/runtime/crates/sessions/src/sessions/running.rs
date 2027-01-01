@@ -319,11 +319,17 @@ pub struct Summary {
     pub moved: bool,
     /// Its turn is tried again only once the person says so.
     pub held_for_recovery: bool,
+    /// Its agent runs on its task's worker, in the copy made there as it started.
+    pub on_worker: bool,
 }
 
 impl Running {
     /// How it stands now.
     pub fn summary(&self) -> Summary {
+        let on_worker = {
+            let holds = self.holds.lock().unwrap_or_else(PoisonError::into_inner);
+            holds.as_ref().is_some_and(|holds| holds.there.is_some())
+        };
         let now = self.now();
         Summary {
             session_id: self.session_id.clone(),
@@ -336,6 +342,7 @@ impl Running {
             handing_over: now.handing_over,
             moved: now.moves.moved || now.moves.moving,
             held_for_recovery: now.held == Some(Held::Recovery),
+            on_worker,
         }
     }
 

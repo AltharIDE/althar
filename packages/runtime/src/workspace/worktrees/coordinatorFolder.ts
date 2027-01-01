@@ -187,6 +187,18 @@ const formerWorktree = (common: string, path: string, dotGit: string): string | 
 }
 
 /**
+ * A folder of its own at `path`: a link or a file left there goes, only it, never what it points at, so what is made in
+ * the folder, and thrown away there, is never anyone else's.
+ */
+const ownFolder = (path: string) =>
+  Effect.sync(() => {
+    // A link or a file alone, never recursively, so nothing it points at goes; clearing the place is the work, which fails if it can't.
+    // oxlint-disable-next-line althar/one-removal
+    if (kindOf(path) !== 'folder') rmSync(path, { force: true })
+    mkdirSync(path, { recursive: true })
+  })
+
+/**
  * A folder of its own at `path`, and no git folder in it: a link or a file
  * left there goes (only it, never what it points at), and so does the git
  * folder, whatever it is. One a worktree of the repository's left behind, as
@@ -196,10 +208,7 @@ const formerWorktree = (common: string, path: string, dotGit: string): string | 
 const clearedFor = (repository: string, path: string) =>
   Effect.gen(function* () {
     const common = realpathSync(resolve(repository, yield* git(repository, 'rev-parse', '--git-common-dir')))
-    // A link or a file alone, never recursively, so nothing it points at goes; clearing the place is the work, which fails if it can't.
-    // oxlint-disable-next-line althar/one-removal
-    if (kindOf(path) !== 'folder') rmSync(path, { force: true })
-    mkdirSync(path, { recursive: true })
+    yield* ownFolder(path)
     const dotGit = join(path, '.git')
     const former = formerWorktree(common, path, dotGit)
     const cleared = (gone: string) =>
@@ -398,7 +407,7 @@ export const coordinatorFolder = (projectId: string, signedIn?: SignedIn) =>
     const folder = coordinatorFolderAt(config.worktreeRoot, project.slug)
     // Beside the coordinator's folder, never in it: what its commands may write is only that folder.
     const mirrors = join(projectFolder, '.coordinator-mirrors')
-    mkdirSync(folder, { recursive: true })
+    yield* ownFolder(folder)
     mkdirSync(mirrors, { recursive: true })
     const repositories = yield* Effect.forEach(bindings, (binding) =>
       Effect.gen(function* () {

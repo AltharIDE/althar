@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -440,6 +440,25 @@ describe('the coordinator approving and publishing', () => {
   })
 })
 
+describe('a run asked to run again whose answer is lost', () => {
+  it.live('is said as not known, to be read before it is asked for again', () => {
+    const { host, working } = github()
+    const losing: FakeService = {
+      ...host,
+      rerunFailed: () => Effect.fail(new ConnectorFailed({ product: 'github', reason: 'unreachable', message: 'No answer came' })),
+    }
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      host.tagByHand(PATH, 'v0.7.0', OTHER)
+      host.startRun(PATH, { ref: 'v0.7.0', state: 'failed' })
+      assert.include(
+        yield* callTool(coordinator, 'rerun_failed_jobs', { tag: 'v0.7.0' }),
+        "Althar couldn't tell whether release runs again: No answer came. Read it with read_release before you ask for it again.",
+      )
+    }).pipe(Effect.provide(withHost(losing)))
+  })
+})
+
 describe('the coordinator where there is nothing to do yet', () => {
   it.live('reads no release before its draft, approves nothing before a run, and runs nothing again where nothing failed', () => {
     const { host, working } = github()
@@ -509,6 +528,27 @@ describe('the coordinator releasing on Bitbucket', () => {
         yield* callTool(coordinator, 'publish_release', { tag: 'v0.7.0', files: ['Althar-0.7.0.zip'], message: word }),
         'Put Althar-0.7.0.zip in meridian/api',
       )
+      assert.deepStrictEqual(host.published, ['v0.7.0'])
+    }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live.skipIf(process.platform === 'win32')('puts a file asked for by a link in Downloads under the name it was asked by, once', () => {
+    const host = makeFakeService({ product: 'bitbucket_cloud' })
+    const repository = host.addRepository(PATH)
+    const { working } = hosted(PATH)
+    writeFileSync(join(working, 'build-4127.out'), 'zip')
+    symlinkSync('build-4127.out', join(working, 'Althar-latest.zip'))
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      host.tagByHand(PATH, 'v0.7.0', OTHER)
+      const word = yield* turn(coordinator, 'Publish 0.7.0')
+      const publish = callTool(coordinator, 'publish_release', { tag: 'v0.7.0', files: ['Althar-latest.zip'], message: word })
+      assert.include(yield* publish, 'Put Althar-latest.zip in meridian/api')
+      assert.deepStrictEqual(
+        ((yield* host.release(repository, 'v0.7.0'))?.files ?? []).map((file) => file.name),
+        ['Althar-latest.zip'],
+      )
+      assert.include(yield* publish, 'holds')
       assert.deepStrictEqual(host.published, ['v0.7.0'])
     }).pipe(Effect.provide(withHost(host)))
   })
@@ -1069,6 +1109,11 @@ describe('the coordinator preparing release branches', () => {
       assert.include(yield* create('release/0.7', initial), 'already')
       assert.include(yield* create('release/0.7'), 'never moves a branch that is there')
       assert.strictEqual(at('release/0.7'), initial)
+      // What that read of main left here isn't taken for a start that isn't there, once the branch is gone from the host.
+      git('--git-dir', bare, 'update-ref', '-d', 'refs/heads/release/0.7')
+      assert.include(yield* create('release/0.7', 'no-such-ref'), 'has no branch, tag or commit no-such-ref')
+      assert.include(yield* create('release/0.7', 'f'.repeat(40)), 'has no branch, tag or commit')
+      assert.throws(() => at('release/0.7'))
     }).pipe(Effect.provide(withHost(host)))
   })
 

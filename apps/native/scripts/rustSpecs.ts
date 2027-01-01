@@ -32,7 +32,8 @@ if (!ours.includes('--built')) {
 }
 
 const { held } = JSON.parse(readFileSync(join(root, 'apps/runtime/specs.json'), 'utf8')) as { readonly held: ReadonlyArray<string> }
-const specs = (named.length === 0 ? held : named).map((name) => `e2e/${name}.spec.ts`)
+// Pairing keeps its key in the system's keyring, which has to be there and unlocked: run by name alone.
+const specs = (named.length === 0 ? held.filter((one) => one !== 'pairing') : named).map((name) => `e2e/${name}.spec.ts`)
 // Given no file, Playwright runs them all.
 if (specs.length === 0) {
   console.error('None is held to pass on the runtime in Rust yet (apps/runtime/specs.json): name those to run')

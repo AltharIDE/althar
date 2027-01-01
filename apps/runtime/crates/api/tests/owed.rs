@@ -23,8 +23,8 @@ fn written(calls: &[&str]) -> String {
 fn the_ledger_names_what_the_router_leaves_out() {
     let owed = owed();
     let text = std::fs::read_to_string(ledger()).unwrap();
-    let kept: Value = serde_json::from_str(&text).unwrap();
-    let kept: Vec<&str> = kept["calls"]
+    let ledger_now: Value = serde_json::from_str(&text).unwrap();
+    let kept: Vec<&str> = ledger_now["calls"]
         .as_array()
         .unwrap()
         .iter()
@@ -39,9 +39,10 @@ fn the_ledger_names_what_the_router_leaves_out() {
         std::fs::write(ledger(), written(&owed)).unwrap();
         return;
     }
+    // By what it says: the repository's formatter puts a short list on one line.
+    let says: Value = serde_json::from_str(&written(&owed)).unwrap();
     assert_eq!(
-        text,
-        written(&owed),
+        ledger_now, says,
         "apps/runtime/owed.json names calls served now: ALTHAR_OWED=update takes them out"
     );
 }

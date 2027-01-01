@@ -100,7 +100,7 @@ impl Branching {
     }
 
     /// Where `from` is, fetched here: a commit, else a branch, else a tag; none where the repository has none by that name. What
-    /// an earlier read left is never taken for it, as the TypeScript takes it where nothing could be fetched.
+    /// an earlier read left is never taken for it.
     async fn start_of(&self) -> Option<String> {
         let (git, clone, target, from) =
             (&self.projects.git, &self.clone, &self.target, &self.from);

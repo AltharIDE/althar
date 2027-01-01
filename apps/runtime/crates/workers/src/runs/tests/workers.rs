@@ -98,6 +98,10 @@ async fn a_worker_is_there_while_it_beats_and_said_gone_only_once_it_stays_away(
     call.beats(4);
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(home.pool.connected().len(), 1);
+    // Silent itself for twenty seconds, it is there, and hears its workspace.
+    other.beats(1);
+    let hears = |said: &said::Payload| matches!(said, said::Payload::Heartbeat(_));
+    other.until(hears).await;
     let why = "The worker’s connection went quiet.";
     call.fails(Code::Unavailable, why).await;
     other.fails(Code::Unavailable, why).await;

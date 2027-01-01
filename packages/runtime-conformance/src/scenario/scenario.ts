@@ -43,6 +43,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly as?: Who
   /** The paired device it is made as (`pair`), over the HTTPS listener. */
   readonly by?: string
+  /** It is made over the private socket the person lets the command line in by (`commandLine`). */
+  readonly over?: 'the command line'
   /** The challenge it is approved by, which `BeginApproval` gave, signed by the phone it is made as, or by another's key (`signedBy`). */
   readonly approval?: { readonly of: Ref; readonly signedBy?: string }
   /** The command it is, by a name of the scenario's: steps of one name share its id, as a retry does. Each is its own unless said. */
@@ -72,8 +74,8 @@ export type Step =
    * as what starts it is still under way; then let go, those after too.
    */
   | { readonly starts: 'held' | 'reached' | 'let' }
-  /** Waited for until the store says so: how far a call that is still to be answered has got. */
-  | { readonly recorded: Recorded }
+  /** Waited for until the store says so: how far a call that is still to be answered has got, or an agent at work as it goes on (`during`). */
+  | { readonly recorded: Recorded; readonly during?: true }
   /** Waited for until there is such a path, as a hook of a repository's says that git has come to it. */
   | { readonly there: string }
   /**
@@ -105,6 +107,11 @@ export type Step =
   | { readonly online: boolean; readonly during?: true }
   /** The app says whether the person's Althar account is on, as its feature flag does: off as each launch starts; then a settle. */
   | { readonly accounts: boolean }
+  /**
+   * The app says whether the person lets the command line in, off as each launch starts; then the socket is open, or shut: what the
+   * profile says of it, or why a client finds none.
+   */
+  | { readonly commandLine: boolean }
   /** Althar Cloud, faked (cloud.ts), from here on as this says; or, `heard`, every call made of it since that was last asked: the answer. */
   | { readonly cloud: CloudAct | 'heard' }
   /** What one of the person's workers does (workers.ts), by its name, its strings references too; then a settle: the answer. */
@@ -124,6 +131,8 @@ export interface Scenario {
   readonly folders?: Readonly<Record<string, Folder>>
   /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept, or a finding its turn's prompt names, `$found.0`. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
+  /** How its computer is pressed, whenever the runtime asks: short of memory, or every core busy with work waiting; not at all unless said. */
+  readonly pressure?: 'memory' | 'cpu'
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true
   /** What of it the Rust runtime doesn't do yet where no call of its says so: a run of what is served leaves it out. */

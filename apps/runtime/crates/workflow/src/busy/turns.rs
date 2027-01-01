@@ -191,6 +191,7 @@ impl Inner {
             how: None,
             since: since.unwrap_or(now),
             session_id: Some(asked.session_id.clone()),
+            worker: None,
         };
         let session_id = asked.session_id.clone();
         (mind.kept()).turn_waits(thread.to_owned(), Turn { waiter, session_id });

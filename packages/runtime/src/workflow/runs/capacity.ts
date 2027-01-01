@@ -165,10 +165,18 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const lighterModel = (run: RunRow, agentId: string, model: string | null) =>
     model === null
       ? Effect.succeed(undefined)
-      : autoModels.lighter({ taskId: run.taskId, projectId: run.projectId, threadId: run.threadId, agentId, model }).pipe(
-          Effect.flatMap((next) =>
-            Effect.map(workerChoice(run, 'implement'), (worker) =>
-              next === undefined || worker?.accepts(next) === false ? undefined : next,
+      : workerChoice(run, 'implement').pipe(
+          Effect.flatMap((worker) =>
+            Effect.map(
+              autoModels.lighter({
+                taskId: run.taskId,
+                projectId: run.projectId,
+                threadId: run.threadId,
+                agentId,
+                model,
+                ...(worker === undefined ? {} : { accepts: worker.accepts }),
+              }),
+              (next) => (next === undefined || worker?.accepts(next) === false ? undefined : next),
             ),
           ),
           Effect.catchCause(() => Effect.succeed(undefined)),

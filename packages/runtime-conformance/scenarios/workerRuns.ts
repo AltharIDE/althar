@@ -5,10 +5,10 @@ import type { Scenario } from '../src/index'
  * for it as the task's lead's start would open it, its setup and all; its files read there; and its work brought back and pushed.
  */
 
-const BOOKS = '$books.id'
+export const BOOKS = '$books.id'
 const AT = '2026-11-30T09:00:00.000Z'
 const GO = 'until [ -e go ]; do sleep 0.05; done\n'
-const books = {
+export const books = {
   books: {},
   'books/ledger': {
     git: 'committed',
@@ -21,8 +21,37 @@ const books = {
   },
 } as const
 
+/** What answers there, on a port the worker's computer gives it: a page, two that send elsewhere, and, asked for no page, what it heard said back. */
+const SERVES = `const server = require('node:net').createServer((socket) => {
+  const at = 'http://127.0.0.1:' + server.address().port
+  const sends = (head, body = '') => socket.end(['HTTP/1.1 ' + head, 'content-length: ' + body.length, '', body].join('\\r\\n'))
+  socket.on('error', () => {})
+  socket.on('data', (data) => {
+    const said = String(data)
+    if (said.startsWith('GET /moved ')) sends('302 Found\\r\\nlocation: ' + at + '/there?page=2#end')
+    else if (said.startsWith('GET /away ')) sends('302 Found\\r\\nlocation: https://away.invalid/')
+    else if (said.startsWith('GET ')) sends('200 OK\\r\\ncontent-type: text/html', '<p>Books</p>')
+    else if (said.startsWith('HEAD ')) sends('204 No Content')
+    else socket.write('heard ' + said)
+  })
+})
+server.listen(0, '127.0.0.1', () => console.log('ready on http://127.0.0.1:' + server.address().port + '/'))
+`
+const serving = {
+  books: {},
+  'books/ledger': { git: 'committed', files: { Procfile: 'web: node serve.cjs\n', 'serve.cjs': SERVES } },
+} as const
+const page = (path: string, method: 'GET' | 'HEAD' = 'GET') =>
+  ({ call: 'ReadLaunchPreview', with: { projectId: '$books.id', id: '$run.id', path, method } }) as const
+const sent = (words: string) => Buffer.from(words).toString('base64')
+const writes = (data: string) => ({ call: 'WriteLaunchPreviewSocket', with: { socket: '$socket', data } }) as const
+
 /** A task placed on the worker, as an accepted plan places it. */
-const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
+const placed = (
+  digit: string,
+  taskId: '$task.id' | '$other.id',
+  parameters: Readonly<Record<string, unknown>> = { steps: [], here: true, workerId: '$added.workerId' },
+) =>
   ({
     into: 'task_plans',
     row: {
@@ -30,7 +59,7 @@ const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
       project_id: BOOKS,
       task_id: taskId,
       workflow_version_id: `wver_${'5'.repeat(32)}`,
-      parameters: { steps: [], reason: null, end: null, here: true, workerId: '$added.workerId' },
+      parameters: { reason: null, end: null, ...parameters },
       proposed_by_actor_id: { lastOf: 'actors' },
       state: 'accepted',
       proposed_at: AT,
@@ -38,14 +67,21 @@ const placed = (digit: string, taskId: '$task.id' | '$other.id') =>
     },
   }) as const
 
-/** The books' project with a task in these repositories placed on a worker that does the work, as an accepted plan places it. */
-export const placedIn = (repositories: ReadonlyArray<string>): Scenario['steps'] => [
+/** The books' project, and a worker that works on it, its agents and the models each has there as said: codex alone, on any, unless. */
+export const withWorker = (runs: true | Readonly<Record<string, ReadonlyArray<string>>> = true): Scenario['steps'] => [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
   { call: 'AddWorker', with: { publicKey: '$worker.box', name: 'box' }, keep: 'added' },
   { worker: 'box', does: { granted: '$added' } },
   { call: 'SetWorkerProjects', with: { workerId: '$added.workerId', projectIds: [BOOKS] } },
-  { worker: 'box', does: { connects: {}, works: true } },
+  { worker: 'box', does: { connects: {}, works: runs } },
+]
+
+/** A task placed on it, or as its plan says, in the ledger unless. */
+export const placedAs = (
+  parameters?: Readonly<Record<string, unknown>>,
+  repositories: ReadonlyArray<string> = ['ledger'],
+): Scenario['steps'] => [
   { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories }, keep: 'task' },
   {
     beside: [
@@ -61,20 +97,54 @@ export const placedIn = (repositories: ReadonlyArray<string>): Scenario['steps']
           created_at: AT,
         },
       },
-      placed('5', '$task.id'),
+      placed('5', '$task.id', parameters),
     ],
   },
 ]
 
+/** The books' project with a task in these repositories placed on a worker that does the work, as an accepted plan places it. */
+export const placedIn = (repositories: ReadonlyArray<string>): Scenario['steps'] => [...withWorker(), ...placedAs(undefined, repositories)]
+
 /** With the task in the one repository. */
 export const onWorker = placedIn(['ledger'])
 
-const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
-const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
-const RUN = { projectId: BOOKS, taskId: '$task.id', threadId: '$task.threadId' } as const
+export const LAUNCHES = { call: 'ListLaunches', with: { projectId: BOOKS } } as const
+export const THREAD = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
+export const RUN = { projectId: BOOKS, taskId: '$task.id', threadId: '$task.threadId' } as const
 const FIRST = 'term_first001'
 const TASK = { projectId: BOOKS, taskId: '$task.id' } as const
 const PIECE = { call: 'ReadFilePiece', with: { threadId: '$task.threadId', path: 'amount.txt', offset: 0, length: 100 } } as const
+const PLAN = '$last.plan'
+export const leads = (agentId: 'codex' | 'claude-code', model: string | null = null) =>
+  ({ key: 'implement', agentId, model, skipped: false }) as const
+/** A task of the books started on the worker by its plan. */
+const startsThere = (agentId: 'codex' | 'claude-code', more: Readonly<Record<string, unknown>> = {}, model: string | null = null) =>
+  ({
+    call: 'StartTask',
+    with: {
+      projectId: BOOKS,
+      title: 'Round it',
+      steps: [leads(agentId, model)],
+      repositories: ['ledger'],
+      workerId: '$added.workerId',
+      ...more,
+    },
+  }) as const
+/** As `startsThere`, its lead at work from then on. */
+export const startedThere = (agentId: 'codex' | 'claude-code') => ({ ...startsThere(agentId), keep: 'task', during: true }) as const
+/** The same on this computer. */
+export const startsHere = {
+  call: 'StartTask',
+  with: { projectId: BOOKS, title: 'Round it', steps: [leads('codex')], repositories: ['ledger'] },
+  keep: 'task',
+} as const
+/** Time goes by a few seconds at a time, so what each end leads to is under way before the next. */
+export const goesOn = Array.from({ length: 6 }, () => ({ do: 'advance', ms: 5_000, during: true }) as const)
+export const lookedAt = [
+  { ...THREAD, during: true },
+  { call: 'GetBoard', with: { projectId: BOOKS }, during: true },
+  { call: 'GetHome', during: true },
+] as const
 const WORKTREE = '$worktrees/books/round-it/ledger'
 
 export const workerRuns: ReadonlyArray<Scenario> = [
@@ -107,6 +177,66 @@ export const workerRuns: ReadonlyArray<Scenario> = [
       { call: 'GetWorkers', until: '"connected":false' },
       { call: 'RunProject', with: { ...RUN, threadId: null }, refused: true },
       THREAD,
+    ],
+  },
+  {
+    name: 'what a run on a worker serves there: its pages read, and a connection to it written to, closed, and let go of where nobody reads it',
+    seed: 'opened',
+    folders: serving,
+    steps: [
+      ...onWorker,
+      { call: 'RunProject', with: RUN, keep: 'run' },
+      { ...LAUNCHES, until: 'althar-preview' },
+      page('/'),
+      page('/', 'HEAD'),
+      page('/moved'),
+      // Never followed off the run's own address, nor asked for anything but a path of it.
+      { ...page('/away'), refused: true },
+      { ...page('//away.invalid/'), refused: true },
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, keep: 'socket' },
+      writes(sent('hello')),
+      // Its client's alone: neither another connection of the person's reads it (a stream has one of its own here), nor another client.
+      { call: 'ReadLaunchPreviewSocket', with: { socket: '$socket' }, refused: true },
+      { ...writes(sent('hello')), as: 'device', refused: true },
+      // Only what is whole goes.
+      { ...writes('aGVsbG8'), refused: true },
+      writes(sent('hello')),
+      { call: 'CloseLaunchPreviewSocket', with: { socket: '$socket' } },
+      { ...writes(sent('hello')), refused: true },
+      // One nobody reads is let go of a few seconds on.
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, keep: 'unread' },
+      { do: 'advance', ms: 4_000 },
+      { ...writes(sent('hello')), with: { socket: '$unread', data: sent('hello') } },
+      { do: 'advance', ms: 1_000 },
+      { ...writes(sent('hello')), with: { socket: '$unread', data: sent('hello') }, refused: true },
+      { call: 'StopLaunch', with: { id: '$run.id' } },
+      { ...page('/'), refused: true },
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, refused: true },
+    ],
+  },
+  {
+    name: 'a worker that started again with work nobody had brought back, which the task finds there as it runs again',
+    seed: 'opened',
+    folders: books,
+    steps: [
+      ...onWorker,
+      { call: 'RunProject', with: RUN, keep: 'run' },
+      { ...LAUNCHES, until: 'althar-preview' },
+      { worker: 'box', does: { commits: { 'amount.txt': 'rounded\n' }, words: 'Round each amount' } },
+      // What ran there is gone with it; its folder isn't.
+      { worker: 'box', does: 'restarts' },
+      { call: 'GetWorkers', until: '"connected":false' },
+      { worker: 'box', does: { connects: {}, works: true } },
+      { call: 'GetWorkers', until: '"connected":true' },
+      LAUNCHES,
+      THREAD,
+      { call: 'RunProject', with: RUN, keep: 'again' },
+      { ...LAUNCHES, until: 'althar-preview' },
+      { worker: 'box', does: 'holds' },
+      THREAD,
+      { call: 'PushFromWorker', with: { taskId: '$task.id' } },
+      THREAD,
+      { call: 'StopLaunch', with: { id: '$again.id' } },
     ],
   },
   {
@@ -318,6 +448,172 @@ export const workerRuns: ReadonlyArray<Scenario> = [
       { call: 'GetBoard', with: { projectId: BOOKS } },
       THREAD,
       { call: 'StopSession', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a lead its worker can’t start, asked for and picked, and one of the models it has there',
+    seed: 'opened',
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }], [{ say: 'And counting.' }]] },
+    steps: [
+      ...withWorker({ codex: ['small', 'medium'] }),
+      ...placedAs(),
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex', model: 'large' }, refused: true },
+      THREAD,
+      { call: 'StartSession', with: { threadId: '$task.threadId', agentId: 'codex', model: 'small' } },
+      { ...THREAD, until: 'Rounding.' },
+      { do: 'advance', ms: 60_000 },
+      { call: 'SetModel', with: { threadId: '$task.threadId', model: 'large' }, refused: true },
+      { call: 'SetAgent', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
+      { call: 'SwitchAgent', with: { threadId: '$task.threadId', agentId: 'claude-code' }, refused: true },
+      { call: 'SetEffort', with: { threadId: '$task.threadId', effort: 'high' } },
+      { do: 'advance', ms: 60_000 },
+      { call: 'Send', with: { threadId: '$task.threadId', body: 'And count them.', disposition: 'after_current' } },
+      { do: 'advance', ms: 60_000, during: true },
+      { ...THREAD, until: 'And counting.' },
+      { do: 'advance', ms: 60_000 },
+      THREAD,
+      { call: 'StopSession', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
+    name: 'a lead out of usage on its worker: the other agent there takes its step',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: {
+      lead: [
+        [{ say: 'Reading.' }, { fail: 'usage-limit' }],
+        [{ say: 'Rounding.' }, { steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: [], 'claude-code': [] }),
+      startedThere('codex'),
+      { ...THREAD, until: 'takes the work over', during: true },
+      ...goesOn,
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a lead out of usage on a worker with no other agent: its step waits, is handed to nobody it lacks, and goes on at the reset',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: {
+      lead: [
+        [{ say: 'Reading.' }, { fail: 'usage-limit' }],
+        [{ say: 'Rounding.' }, { steered: 'takes' }],
+      ],
+    },
+    leftAtWork: true,
+    steps: [
+      ...withWorker(),
+      startedThere('codex'),
+      { ...THREAD, until: 'limit', during: true },
+      { do: 'advance', ms: 5_000, during: true },
+      ...lookedAt,
+      { call: 'HandOverHeld', with: { taskId: '$task.id', agentId: 'claude-code' }, refused: true, during: true },
+      { do: 'advance', ms: 61 * 60_000, during: true },
+      // Its agent there speaks in a time of its own, so the clock moves once alone.
+      { do: 'advance', ms: 30_000, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a task started on a worker whose one agent is out of usage already: its step waits for the reset, and then asks the person',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { coordinator: [[{ fail: 'usage-limit' }]], lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker(),
+      { call: 'StartSession', with: { threadId: '$books.coordinatorThreadId', agentId: 'codex' } },
+      { call: 'Send', with: { threadId: '$books.coordinatorThreadId', body: 'Are you there?', disposition: 'after_current' } },
+      { do: 'advance', ms: 60_000, during: true },
+      startedThere('codex'),
+      { do: 'advance', ms: 5_000, during: true },
+      ...lookedAt,
+      { do: 'advance', ms: 61 * 60_000, during: true },
+      // Its agent there speaks in a time of its own, so the clock moves once alone.
+      { do: 'advance', ms: 30_000, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'tasks started on a worker that can’t take them, and one it can, by any free one',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: ['small'] }),
+      { ...startsThere('claude-code'), refused: true },
+      { ...startsThere('claude-code', { workerId: 'auto' }), refused: true },
+      { ...startsThere('codex', { chat: true }), refused: true },
+      { ...startsThere('codex', { repositories: ['No such one'] }), refused: true },
+      // Made, and its plan held, as its model is looked at as it starts.
+      { ...startsThere('codex', {}, 'large'), refused: true },
+      { call: 'GetBoard', with: { projectId: BOOKS } },
+      { ...startedThere('codex'), with: { ...startsThere('codex').with, workerId: 'auto' } },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+    ],
+  },
+  {
+    name: 'a plan placed on a worker while it is held, its latest place kept, and started there',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: ['small'] }),
+      { online: false },
+      startsHere,
+      { call: 'HoldPlan', with: { planId: PLAN } },
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: 'auto', chosenAt: 2 } },
+      ...lookedAt,
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: null, chosenAt: 1 } },
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: '$added.workerId', chosenAt: 3 } },
+      { call: 'ChangePlan', with: { planId: PLAN, steps: [leads('claude-code')] } },
+      ...lookedAt,
+      { call: 'StartPlan', with: { planId: PLAN }, refused: true },
+      { call: 'ChangePlan', with: { planId: PLAN, steps: [leads('codex')] } },
+      { call: 'StartPlan', with: { planId: PLAN }, during: true },
+      ...lookedAt,
+      { online: true, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: null }, refused: true, during: true },
+    ],
+  },
+  {
+    name: 'a task that waits here to start, placed on a worker, where it starts',
+    seed: 'opened',
+    compared: ['answers', 'agents', 'database', 'disk'],
+    folders: books,
+    turns: { lead: [[{ say: 'Rounding.' }, { steered: 'takes' }]] },
+    leftAtWork: true,
+    steps: [
+      ...withWorker({ codex: ['small'] }),
+      { online: false },
+      startsHere,
+      ...lookedAt,
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: `wrk_${'0'.repeat(32)}` }, refused: true },
+      { call: 'PlacePlan', with: { planId: PLAN, workerId: '$added.workerId' }, during: true },
+      ...lookedAt,
+      { online: true, during: true },
+      { ...THREAD, until: 'Rounding.', during: true },
+      ...lookedAt,
+      { call: 'GetWorkers', during: true },
     ],
   },
 ]

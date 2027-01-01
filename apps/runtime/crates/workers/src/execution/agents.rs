@@ -108,37 +108,38 @@ where
 }
 
 impl Execution {
-    /// The canvases above a repository set's repositories come back: the workspace's made what the worker's are.
+    /// A folder's canvases come back: the workspace's made what the worker's are.
     async fn canvases_home(&self, hold: &Hold) -> Result<(), String> {
         use crate::folder::canvases::CANVASES;
 
         let offers = hold.process.facts.offers;
-        let Some(root) = hold
-            .root()
-            .filter(|_| offers.folder_files && offers.file_reads)
-        else {
+        if !(offers.folder_files && offers.file_reads) {
             return Ok(());
-        };
-        // None there, or more than it lists: the workspace's stay as they are.
-        let Ok(listed) = hold.process.list_files(CANVASES, "").await else {
-            return Ok(());
-        };
-        let mut files = std::collections::BTreeMap::new();
-        // A file it lists but couldn't send keeps the workspace's bytes, and nothing goes that it didn't list whole.
-        let mut is_whole = true;
-        for one in listed {
-            let path = format!("{CANVASES}/{}", one.path);
-            match hold.process.read_file(&path, "").await {
-                Ok(file) => drop(files.insert(path, file.bytes)),
-                Err(_) => is_whole = false,
-            }
         }
-        let into = root.clone();
-        let mirror = move || mirror_canvases(&into, &files, is_whole);
-        let mirrored = tokio::task::spawn_blocking(mirror).await;
-        let mirrored = mirrored.map_err(|error| error.to_string())?;
-        mirrored.map_err(|error| error.to_string())?;
-        self.agrees_now(hold, root).await;
+        for (folder, folder_id) in hold.canvas_places() {
+            // None there, or more than it lists: the workspace's stay as they are.
+            let Ok(listed) = hold.process.list_files(CANVASES, &folder_id).await else {
+                continue;
+            };
+            let mut files = std::collections::BTreeMap::new();
+            // A file it lists but couldn't send keeps the workspace's bytes, and nothing goes that it didn't list whole, nor where the
+            // workspace's never all got there.
+            let mut is_whole = self.has_all_canvases(hold);
+            for one in listed {
+                let path = format!("{CANVASES}/{}", one.path);
+                match hold.process.read_file(&path, &folder_id).await {
+                    Ok(file) => drop(files.insert(path, file.bytes)),
+                    Err(_) => is_whole = false,
+                }
+            }
+            let mirror = move || mirror_canvases(&folder, &files, is_whole);
+            let mirrored = tokio::task::spawn_blocking(mirror).await;
+            let mirrored = mirrored.map_err(|error| error.to_string())?;
+            mirrored.map_err(|error| error.to_string())?;
+        }
+        if let Some(root) = hold.root() {
+            self.agrees_now(hold, root).await;
+        }
         Ok(())
     }
 
