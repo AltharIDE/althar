@@ -125,6 +125,7 @@ describe('a worker that runs tasks side by side', () => {
           projectIds: [],
         },
       ],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           opened.push(request.folderId)
@@ -243,6 +244,7 @@ describe('a worker that runs tasks side by side', () => {
           providers: ['codex'],
           projectIds: [],
         })),
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           openedOn.push(request.workerId)
@@ -293,6 +295,7 @@ describe('a worker that runs tasks side by side', () => {
     const workers: NonNullable<RuntimeOptions['workers']> = {
       list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
       enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           opened.push(request.folderId)
@@ -340,6 +343,7 @@ describe('a worker that runs tasks side by side', () => {
     const workers: NonNullable<RuntimeOptions['workers']> = {
       list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
       enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           const path = repository()
@@ -416,6 +420,7 @@ describe('a worker that runs tasks side by side', () => {
     const workers: NonNullable<RuntimeOptions['workers']> = {
       list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
       enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           const path = repository()

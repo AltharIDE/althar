@@ -602,6 +602,10 @@ impl Element for OverlayBoundary {
         (laid, ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -914,6 +918,10 @@ impl Element for Trigger {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -1020,6 +1028,8 @@ pub struct WithOverlay {
     id: ElementId,
     child: AnyElement,
     overlay: Option<AnyElement>,
+    /// Whether that was given to the window, to be drawn over it.
+    opened: bool,
     priority: usize,
 }
 
@@ -1035,6 +1045,7 @@ impl WithOverlay {
             id: id.into(),
             child: child.into_any_element(),
             overlay,
+            opened: false,
             priority: priority.max(0) as usize,
         }
     }
@@ -1062,6 +1073,11 @@ impl Element for WithOverlay {
         (self.child.request_layout(window, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        // What is over the window was given to it.
+        !self.opened && self.child.again()
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1073,6 +1089,7 @@ impl Element for WithOverlay {
     ) {
         self.child.prepaint(window, cx);
         if let Some(overlay) = self.overlay.take() {
+            self.opened = true;
             // One handle for as long as it is open: what asked whether the focus is in it asks the same the next frame, where
             // another each frame would have it drawn anew by every letter written in it.
             let within = window
@@ -1618,6 +1635,10 @@ impl Element for InLayer {
             within(self.layer.as_ref(), || child.request_layout(window, cx)),
             (),
         )
+    }
+
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        self.child.again()
     }
 
     fn prepaint(

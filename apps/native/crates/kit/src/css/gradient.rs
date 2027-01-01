@@ -234,6 +234,10 @@ impl Element for Layers {
         (window.request_layout(style, None, cx), ())
     }
 
+    fn again(&mut self, _: &mut Self::RequestLayoutState, _: Self::PrepaintState) -> bool {
+        true
+    }
+
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,

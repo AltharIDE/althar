@@ -2,7 +2,7 @@ import type { Put, Scenario } from '../src/index'
 import { goesOn, looked } from './finishing'
 import { atWork, commits, folders, models, ran, reached, started } from './pushes'
 import { finds, fixed, half, passes, settles } from './reviewing'
-import { reading } from './reviewsCut'
+import { reading, unadmitted } from './reviewsCut'
 import { compared as shipped } from './shipping'
 
 const task = { taskId: '$task.id' }
@@ -90,6 +90,26 @@ export const shipReviews: ReadonlyArray<Scenario> = [
       { host: [{ act: 'push', number: 1, head: '$three' }] },
       { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'retry', agentId: 'claude-code' } }, during: true },
       ...goesOn(8),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a Ship whose review couldn’t be: the person is asked, and it is read and goes up as they try again',
+    seed: 'fresh',
+    folders,
+    recordInAnyOrder: true,
+    looksInOwnTime: true,
+    compared,
+    turns: { reviewer: [passes('It retries once, as it says.')] },
+    steps: [
+      ...waiting,
+      { beside: [unadmitted('review')] },
+      ships('push'),
+      ...goesOn(2),
+      ...looked,
+      { beside: [{ takes: 'node_attempts' }] },
+      { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'retry', agentId: 'codex' } }, during: true },
+      ...goesOn(6),
       ...looked,
     ],
   },

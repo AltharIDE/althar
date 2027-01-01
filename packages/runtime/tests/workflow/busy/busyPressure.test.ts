@@ -131,6 +131,7 @@ describe('pressure and the real admission queue', () => {
           projectIds: [],
         },
       ],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           opened.push(request.folderId)
@@ -299,6 +300,7 @@ describe('pressure and the real admission queue', () => {
         },
       ],
       enrolled: () => [{ workerId, name: 'build-box', connected: true, busy: false, providers: ['codex'], projectIds: [] }],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           opened.push(request.folderId)
@@ -418,6 +420,7 @@ describe('pressure and the real admission queue', () => {
           },
         ],
         enrolled: () => [{ workerId, name: 'build-box', connected: true, busy: false, providers: ['codex'], projectIds: [] }],
+        pushFrom: () => Effect.succeed('here'),
         open: (request) =>
           Effect.gen(function* () {
             const path = repository()
@@ -549,6 +552,7 @@ describe('pressure and the real admission queue', () => {
           projectIds: [],
         },
       ],
+      pushFrom: () => Effect.succeed('here'),
       open: (request) =>
         Effect.gen(function* () {
           if (preparing || (holds !== null && holds !== request.folderId))

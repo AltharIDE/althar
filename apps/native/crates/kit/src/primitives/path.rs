@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
     App, ElementId, FontWeight, Hsla, IntoElement, Refineable as _, RenderOnce, Rgba, SharedString,
-    StyleRefinement, Styled, Window, canvas,
+    StyleRefinement, Styled, Window, canvas_again,
 };
 
 use crate::{
@@ -270,7 +270,7 @@ impl RenderOnce for Path {
             path = path.attr("title", self.path);
         }
         path.element(
-            canvas(
+            canvas_again(
                 move |bounds, window, cx| {
                     let now = f32::from(bounds.size.width);
                     let was = room.replace(Some(now));

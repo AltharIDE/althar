@@ -526,6 +526,13 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
     ) -> (LayoutId, Self::RequestLayoutState) {
         self.inner.request_layout(id, inspector, window, cx)
     }
+    fn again(
+        &mut self,
+        layout: &mut Self::RequestLayoutState,
+        (prepaint, _): Self::PrepaintState,
+    ) -> bool {
+        self.inner.again(layout, prepaint)
+    }
     fn prepaint(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -620,7 +627,10 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         let shown = window.paint_scale().map_bounds(bounds);
         let clipped = shown
             .intersect(&window.shown_mask().bounds)
-            .intersect(&Bounds::new(Default::default(), window.viewport_size_unasked()));
+            .intersect(&Bounds::new(
+                Default::default(),
+                window.viewport_size_unasked(),
+            ));
         let focused = self.focused(window, cx);
         {
             let mut facts = paint.1.facts.borrow_mut();
@@ -722,6 +732,13 @@ impl<E: Element> Element for ObservedText<E> {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         self.inner.request_layout(id, inspector, window, cx)
+    }
+    fn again(
+        &mut self,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: Self::PrepaintState,
+    ) -> bool {
+        self.inner.again(layout, prepaint)
     }
     fn prepaint(
         &mut self,

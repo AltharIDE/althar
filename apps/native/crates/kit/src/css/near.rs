@@ -4,7 +4,9 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui_kit::{App, ElementId, IntoElement, ParentElement as _, Styled as _, Window, canvas, div};
+use gpui_kit::{
+    App, ElementId, IntoElement, ParentElement as _, Styled as _, Window, canvas_again, div,
+};
 
 use super::El;
 use crate::text::selection;
@@ -92,7 +94,7 @@ impl Near {
             })
         };
         let (above, below) = (room(drawn.start), room(count - drawn.end));
-        let watches = canvas(
+        let watches = canvas_again(
             move |bounds, window, _| {
                 let view = window.content_mask().bounds;
                 let top = f32::from(view.top() - bounds.top());

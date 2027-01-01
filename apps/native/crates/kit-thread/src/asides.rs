@@ -30,7 +30,7 @@ use gpui_kit::{
     MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
     base::input::{InputEditorStyle, InputEvent, InputState},
-    canvas, div,
+    canvas_again, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -696,7 +696,7 @@ impl RenderOnce for HeadingButton {
         }
         if let Some(placed) = placed {
             heading = heading.element(
-                canvas(
+                canvas_again(
                     move |bounds, _, _| placed.set(Some(bounds)),
                     |_, (), _, _| {},
                 )
