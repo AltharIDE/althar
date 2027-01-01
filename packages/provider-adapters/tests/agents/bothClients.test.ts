@@ -1,8 +1,8 @@
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { assert, describe, it } from '@effect/vitest'
+import { afterAll, assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { SessionEvent } from '../../src/connection/events'
@@ -26,6 +26,8 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'althar-both-')))
 for (const name of Object.keys(process.env))
   if (!/^(PATH|TMPDIR|LANG|NODE|VITEST.*|ALTHAR_RUST_AGENT_CLIENT)$/.test(name)) delete process.env[name]
 process.env.HOME = home
+// An agent may unpack hundreds of megabytes there.
+afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }))
 
 /** What it offers, said whenever it has read it: in a turn or before one, and once or twice. */
 const OFFERED = new Set(['CommandsSeen', 'OptionsChanged'])
